@@ -183,6 +183,7 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         XCTAssertEqual(line(call("x", "execute", .completed, summary: "List files, and open the log")), "Listed files, and opened the log")
         // Claude Code's placeholder titles before the real one comes.
         XCTAssertEqual(line(call("Read File", "read", .inProgress)), "Reading a file")
+        XCTAssertEqual(line(call("Read", "read", .inProgress)), "Reading a file")
         XCTAssertEqual(line(call("Terminal", "execute", .inProgress)), "Running a command")
         XCTAssertNil(AgentPaneToolText.literal(for: call("Terminal", "execute", .inProgress)))
         XCTAssertEqual(line(call("Preparing file…", "edit", .inProgress)), "Editing files")

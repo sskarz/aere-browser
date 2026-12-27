@@ -112,7 +112,7 @@ struct AgentPaneAfar: Equatable {
     }
 }
 
-/// A run of thoughts and tool calls ("Ran 2 commands, read a file · thought 6 s"), expandable to every tool's title, input and output.
+/// A run of thoughts and tool calls ("Ran 2 commands, read a file · 1:12"), expandable to every tool's title, input and output.
 struct AgentPaneActivity: Equatable {
     /// The newest `AgentPaneChat.maxToolsPerActivity` tool calls (older ones are only counted in `droppedTools`).
     var tools: [AgentChatToolCall] = []
@@ -4353,20 +4353,19 @@ final class AgentPaneChat {
     var stepsUnderWay: [AgentLineStep] { phase == .running ? Self.stepsUnderWay(entries) : [] }
 
     static func stepsUnderWay(_ entries: [AgentPaneEntry]) -> [AgentLineStep] {
-        var steps: [[AgentLineStep]] = []
+        var steps: [AgentLineStep] = []
         for entry in entries.reversed() {
             if startsTurn(entry) { break }
             switch entry.kind {
-            // (What it wrote ends the steps above it: only those that still run count.)
-            case .activity(let activity) where activity.isRunning: steps.append(AgentLineStep.of(activity.tools, AgentPaneToolText.lineStep))
+            case .activity(let activity) where activity.isRunning || activity.hasOpenStep:
+                AgentLineStep.add(AgentLineStep.of(activity.tools, AgentPaneToolText.lineStep), isRunning: activity.isRunning, above: &steps)
             case .card(let card):
-                if case .artifact(let artifact) = card.kind, artifact.state == .making {
-                    steps.append([AgentLineStep(id: "artifact \(card.id)", verb: "Making", rest: "an artifact", group: .artifacts, isOpen: true)])
-                }
+                guard case .artifact(let artifact) = card.kind, artifact.state == .making else { continue }
+                AgentLineStep.add([AgentLineStep(id: "artifact \(card.id)", verb: "Making", rest: "an artifact", group: .artifacts, isOpen: true)], isRunning: true, above: &steps)
             default: continue
             }
         }
-        return steps.reversed().flatMap(\.self)
+        return steps
     }
 
     /// How many tools run now. (Claude Code calls a tool pending until its answer is there.)
@@ -4993,9 +4992,9 @@ final class AgentPaneChat {
         call.keepTime(of: nil)
         activity.tools.append(call)
         if activity.tools.count > maxToolsPerActivity {
-            let extra = activity.tools.count - maxToolsPerActivity
-            activity.tools.removeFirst(extra)
-            activity.droppedTools += extra
+            // (Not one that still runs: a helper is the oldest of its own steps.)
+            activity.tools.remove(at: activity.tools.firstIndex { !$0.isOpen } ?? 0)
+            activity.droppedTools += 1
         }
     }
 

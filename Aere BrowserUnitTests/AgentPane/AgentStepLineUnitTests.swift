@@ -157,6 +157,35 @@ final class AgentStepLineUnitTests: XCTestCase {
         XCTAssertTrue(play.shown?.isByHand == true)
     }
 
+    func testOnlyThoseOfAKindAreCounted() {
+        var play = Play()
+        play.start(read("1", "a.swift"))
+        play.start(read("2", "b.swift"))
+        play.start(run("3", "npm test"))
+        play.wait(1)
+        play.end("3")
+        play.wait(1)
+        XCTAssertEqual(play.sentence, "Reading 2 files", "the command was none of them")
+        play.end("1")
+        play.end("2")
+        play.start(run("4", "npm test"))
+        play.start(run("5", "swift build"))
+        play.start(run("6", "ls"))
+        play.wait(1)
+        XCTAssertEqual(play.sentence, "Running 3 commands")
+    }
+
+    func testTheSecondsOfSeveralEndWithThem() {
+        var play = Play()
+        for index in 1...2 { play.start(read("\(index)", "\(index).swift")) }
+        play.wait(5)
+        for index in 1...2 { play.end("\(index)") }
+        play.wait(0.1)
+        XCTAssertEqual(play.clock, "5 s")
+        play.wait(1.1)
+        XCTAssertEqual(play.clock, "5 s")
+    }
+
     func testOfDifferentOnesTheLongestRunningIsNamedUntilItEnds() {
         var play = Play()
         play.start(run("1", "npm test"))
@@ -283,6 +312,15 @@ final class AgentStepLineUnitTests: XCTestCase {
         XCTAssertEqual(AgentStepWords.page("https://me:secret@www.apple.com/mac/?token=1"), "apple.com/mac")
         XCTAssertEqual(AgentStepWords.page("https://hooks.example.com/services/T0/a8Fh29sKq01LmZx77Pq0Z"), "hooks.example.com/services/T0/…")
         XCTAssertNil(AgentStepWords.page("not an address"))
+    }
+
+    func testTheLineNeverHasAnAddressWithItsQuery() {
+        for step in [run("1", #"open "https://me:pw@site.com/cb?token=SECRET""#), run("2", "python3 https://site.com/cb?token=SECRET"),
+                     Step(id: "3", title: "Read https://site.com/cb?token=SECRET", kind: "read"), Step(id: "4", title: "Open https://site.com/cb?token=SECRET now", kind: "other")] {
+            let line = AgentLineStep(step)
+            XCTAssertTrue(line.rest.contains("site.com/cb"), line.rest)
+            XCTAssertFalse(line.rest.contains("SECRET") || line.rest.contains("pw"), line.rest)
+        }
     }
 
     func testEveryTenseHasItsWords() {

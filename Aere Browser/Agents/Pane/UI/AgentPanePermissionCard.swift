@@ -484,8 +484,7 @@ enum AgentPanePermissionText {
     /// nil for anything else (Antigravity's steps read "Run MCP Tool navigate").
     static func stepLine(_ call: AgentChatToolCall) -> String? {
         guard let (what, detail) = step(call) else { return nil }
-        let words = detail.isEmpty ? what : "\(what) · \(detail)"
-        return call.waitsForPermission || call.wasRefused ? AgentPaneToolText.asked(words, call.tense) : words
+        return AgentPaneToolText.asked(detail.isEmpty ? what : "\(what) · \(detail)", call.tense)
     }
 
     /// The same for the line that says what goes on: "open apple.com/mac", "read the page". Of what the call takes only the

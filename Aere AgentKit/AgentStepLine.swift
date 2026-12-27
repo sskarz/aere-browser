@@ -45,7 +45,7 @@ nonisolated public struct AgentLineStep: Equatable, Sendable {
         let parts = phrase.parts(in: tense == .refused ? .refused : .runs)
         let isHelper = step.isHelper, isKnown = !parts.verb.isEmpty
         self.init(id: step.id, verb: isHelper ? isKnown ? "A helper is \(parts.verb.lowercased())" : "A helper:" : parts.verb,
-                  link: parts.link, rest: AgentStepWords.oneLine(parts.rest, limit: 160), group: group ?? AgentStepWords.group(of: step),
+                  link: parts.link, rest: AgentStepWords.oneLine(AgentStepWords.withoutAddresses(parts.rest), limit: 160), group: group ?? AgentStepWords.group(of: step),
                   isOpen: tense == .runs, isVague: phrase.isVague, began: step.began, ended: step.ended)
     }
 
@@ -54,6 +54,14 @@ nonisolated public struct AgentLineStep: Equatable, Sendable {
         let own = steps.filter { step in step.helper == nil || step.helper == step.id }
         let last = own.indices.last { ![.runs, .waits].contains(own[$0].tense) }
         return own.indices.filter { own[$0].tense == .runs || $0 == last }.map { make(own[$0]) }
+    }
+
+    /// The same for a whole turn, from its newest row of steps up. What the agent wrote ends the rows above it: of those only a step that
+    /// still runs counts, and only while nothing newer does (some harnesses never say that a step ended).
+    public static func add(_ row: [AgentLineStep], isRunning: Bool, above steps: inout [AgentLineStep]) {
+        guard !steps.contains(where: \.isOpen) else { return }
+        let isNewest = steps.isEmpty
+        steps = row.filter { $0.isOpen || isRunning && isNewest } + steps
     }
 }
 
@@ -112,8 +120,8 @@ nonisolated public struct AgentStepLine {
     private var shownAt = Date.distantPast
     /// The step it is about.
     private var step: String?
-    /// How many ran at once, at most, until none did.
-    private var peak = 0
+    /// How many of one kind ran at once, at most, until only one did or another kind came.
+    private var peak = 0, peakGroup: AgentStepWords.Group?
     /// Since when only one of them runs.
     private var lastSince: Date?
     /// When a step last ran, for one that doesn't say when it ended.
@@ -142,7 +150,9 @@ nonisolated public struct AgentStepLine {
                 look(at: named)
                 return named <= now
             }
-            peak = open.count > 1 ? max(peak, open.count) : open.count
+            let group = open.count > 1 && open.allSatisfy { $0.group == open[0].group } ? open[0].group : nil
+            peak = group != nil && group == peakGroup ? max(peak, open.count) : open.count
+            peakGroup = group
             if let first = open.first {
                 ranAt = now
                 let isLastOfSeveral = open.count == 1 && shown?.isSeveral == true
@@ -157,7 +167,10 @@ nonisolated public struct AgentStepLine {
             } else if let last = work.steps.last(where: { !$0.isOpen }), let until = rests(last), until > now {
                 look(at: until)
                 // Several of a kind that ended together keep their number.
-                if let shown, shown.isSeveral { want = shown } else {
+                if let shown, shown.isSeveral {
+                    want = shown
+                    want.to = last.ended ?? ranAt
+                } else {
                     want = Shown(key: "step \(last.id) \(last.verb) \(last.rest)", verb: last.verb, link: last.link, rest: last.rest, from: last.began, to: last.ended ?? ranAt)
                     step = last.id
                 }

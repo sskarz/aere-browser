@@ -252,6 +252,10 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertFalse(tool.isFailure)
         tool.permission = nil
         XCTAssertTrue(tool.isFailure)
+        tool.stopped = true
+        XCTAssertEqual(PhoneText.line(tool), "Stopped listing files")
+        XCTAssertFalse(tool.isFailure, "the turn ended before it did")
+        tool.stopped = nil
         (tool.status, tool.permission) = ("completed", "refused")
         XCTAssertEqual(PhoneText.line(tool), "Listed files", "it ran all the same")
     }

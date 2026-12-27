@@ -190,8 +190,8 @@ public enum PhoneText {
 }
 
 extension RemoteTool {
-    /// It failed, for the person to see: a plan that they sent back, and what they didn't allow, only failed for the agent.
-    public var isFailure: Bool { status == "failed" && plan == nil && !wasRefused }
+    /// It failed, for the person to see: a plan that they sent back, and what they didn't allow or stopped, only failed for the agent.
+    public var isFailure: Bool { status == "failed" && plan == nil && !wasRefused && stopped != true }
 }
 
 extension RemoteNames {

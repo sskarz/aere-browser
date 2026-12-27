@@ -301,8 +301,9 @@ nonisolated public enum AgentStepWords {
         if let path = distinct.first { return Phrase(verb: verb(base), rest: lastPart(path)) }
         var rest = title.replacingOccurrences(of: "`", with: "")
         var dropped = false
-        for prefix in prefixes where rest.lowercased().hasPrefix(prefix) {
-            rest.removeFirst(prefix.count)
+        // (Some send only the tool's name first: "Read".)
+        for prefix in prefixes where (rest.lowercased() + " ").hasPrefix(prefix) {
+            rest = String(rest.dropFirst(prefix.count))
             dropped = true
             break
         }
@@ -315,6 +316,7 @@ nonisolated public enum AgentStepWords {
 
     /// The last part of a path ("/a/b/File.swift" → "File.swift"; a name stays).
     public static func lastPart(_ path: String) -> String {
+        if path.contains("://") { return page(path) ?? "a page" }
         let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: " /"))
         let last = (trimmed as NSString).lastPathComponent
         return oneLine(last.isEmpty ? path : last, limit: 80)
@@ -360,6 +362,11 @@ nonisolated public enum AgentStepWords {
         let folders = parts.path.split(separator: "/").map(String.init)
         let shown = folders.prefix { !mayBeKey($0) }
         return oneLine(([host] + shown + (shown.count < folders.count ? ["…"] : [])).joined(separator: "/"), limit: 100)
+    }
+
+    /// `text` with each address as `page` says it.
+    public static func withoutAddresses(_ text: String) -> String {
+        text.contains("://") ? text.replacing(#/[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\s"'<>“”‘’]+/#) { page(String($0.output)) ?? "a page" } : text
     }
 
     private static func mayBeKey(_ part: String) -> Bool {

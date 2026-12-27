@@ -1102,7 +1102,6 @@ final class AgentPaneActivityRow: AgentPaneRowView {
     /// The person opened or folded the steps.
     func setOpen(_ open: Bool) {
         let was = isExpanded
-        // (Kept also when nothing moves: steps under way would fold by themselves at the end.)
         userExpanded = open
         guard open != was else { return }
         apply()
@@ -1163,9 +1162,6 @@ final class AgentPaneActivityRow: AgentPaneRowView {
                 step.onHeightChange = { [weak self] in self?.onHeightChange?() }
                 step.onToggle = { [weak self] open in
                     if open { self?.memory?.openSteps.insert(identifier) } else { self?.memory?.openSteps.remove(identifier) }
-                    // Opening a step is choosing to keep its trail open: it doesn't fold under the person when the
-                    // turn ends or the row is made again.
-                    if open, self?.userExpanded == nil { self?.userExpanded = true }
                 }
                 if memory?.openSteps.contains(identifier) == true { step.setExpanded(true) }
                 details.addSubview(step)
@@ -1879,7 +1875,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             guard let self, let row, let index = self.rows.firstIndex(where: { $0 === row }) else { return }
             // (One above what is in view, whose links got their state, say: nobody opened anything there.)
             let isAbove = row.frame.maxY <= self.contentView.bounds.minY
-            let follow = self.isAtBottom && (index == self.rows.count - 1 || isAbove)
+            let follow = self.isAtBottom && (index == self.rows.count - 1 || row === self.liveRow || isAbove)
             let held = isAbove && !follow ? self.rowInView() : nil
             self.heights[index] = row.height(forWidth: self.rowWidth)
             self.arranging {
@@ -2114,7 +2110,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         let follow = isAtBottom
         let hide = work == nil
         if let work { working.show(work, phrase: phrase) }
-        liveRow?.tick()
+        rows.forEach { ($0 as? AgentPaneActivityRow)?.tick() }
         guard working.isHidden != hide else { return }
         settling(hide ? working : nil) {
             working.isHidden = hide

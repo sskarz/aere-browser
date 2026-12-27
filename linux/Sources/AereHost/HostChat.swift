@@ -507,7 +507,8 @@ final class HostChat {
             tool.take(began: Date(), ended: call.isOpen ? nil : Date())
             row.tools.append(tool)
             if row.tools.count > Self.maxTools {
-                row.tools.removeFirst()
+                // (Not one that still runs: a helper is the oldest of its own steps.)
+                row.tools.remove(at: row.tools.firstIndex { !$0.isOpen } ?? 0)
                 row.dropped += 1
             }
         }

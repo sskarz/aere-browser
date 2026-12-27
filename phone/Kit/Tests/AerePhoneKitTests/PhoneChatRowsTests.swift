@@ -30,7 +30,7 @@ final class PhoneChatRowsTests: XCTestCase {
     private func answer(_ id: Int) -> RemoteEntry { RemoteEntry(id: id, kind: "agent", text: "Fine") }
     private func steps(_ id: Int, _ count: Int = 1, kind: String = "read", running: Bool = false) -> RemoteEntry {
         var entry = RemoteEntry(id: id, kind: "activity")
-        entry.activity = RemoteActivity(tools: (0..<count).map { RemoteTool(id: "\(id).\($0)", title: "Read", kind: kind, status: running ? "inProgress" : "completed") }, isRunning: running)
+        entry.activity = RemoteActivity(tools: (0..<count).map { RemoteTool(id: "\(id).\($0)", title: "Read Notes.md", kind: kind, status: running ? "inProgress" : "completed") }, isRunning: running)
         return entry
     }
     private func rows(_ entries: [RemoteEntry], inCoordinator: Bool = true, isWhole: Bool = true) -> [PhoneChatRow] {
@@ -158,6 +158,11 @@ final class PhoneChatRowsTests: XCTestCase {
         own.activity?.tools[0].summary = "Look at what changed"
         XCTAssertEqual(says([own]), "Looking at what changed")
         XCTAssertEqual(says([said(0, "Go"), own, answer(2)]), "Looking at what changed", "it goes on below what the agent says")
+        var left = own
+        left.activity?.isRunning = false
+        XCTAssertEqual(says([said(0, "Go"), left, answer(2)]), "Looking at what changed", "a host closes the row when the agent writes")
+        XCTAssertEqual(says([said(0, "Go"), left, answer(2), steps(3, running: true)]), "Reading Notes.md", "what is newer comes first")
+        XCTAssertEqual(says([said(0, "Go"), steps(1), answer(2)]), "(writing)")
         XCTAssertEqual(says([own, said(1, "Go")]), "(thinking)", "a step of the turn before")
         own.activity?.tools[0].permission = "waiting"
         XCTAssertEqual(says([own]), "Waiting for you")

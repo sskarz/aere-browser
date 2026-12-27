@@ -347,21 +347,23 @@ public enum PhoneWork: Equatable, Sendable {
 
     /// As the Mac has them (`AgentPaneChat.stepsUnderWay`). `ahead`: how far this phone's clock is ahead of that machine's.
     private static func steps(_ entries: [RemoteEntry], ahead: TimeInterval?) -> [AgentLineStep] {
-        var steps: [[AgentLineStep]] = []
+        func here(_ date: Date?) -> Date? { date.flatMap { date in ahead.map(date.addingTimeInterval) } }
+        var steps: [AgentLineStep] = []
         for entry in entries.reversed() {
             if entry.kind == "user" { break }
             if let activity = entry.activity {
-                guard activity.isRunning else { continue }
-                steps.append(AgentLineStep.of(activity.tools).map { step in
+                guard activity.isRunning || activity.tools.contains(where: \.runs) else { continue }
+                let row = AgentLineStep.of(activity.tools).map { step in
                     var step = step
-                    (step.began, step.ended) = (step.began.flatMap { began in ahead.map(began.addingTimeInterval) }, step.ended.flatMap { ended in ahead.map(ended.addingTimeInterval) })
+                    (step.began, step.ended) = (here(step.began), here(step.ended))
                     return step
-                })
+                }
+                AgentLineStep.add(row, isRunning: activity.isRunning, above: &steps)
             } else if case .artifact(let artifact)? = RemoteCard(entry)?.kind, artifact.state == "making" {
-                steps.append([AgentLineStep(id: "artifact \(entry.id)", verb: "Making", rest: "an artifact", group: .artifacts, isOpen: true)])
+                AgentLineStep.add([AgentLineStep(id: "artifact \(entry.id)", verb: "Making", rest: "an artifact", group: .artifacts, isOpen: true)], isRunning: true, above: &steps)
             }
         }
-        return steps.reversed().flatMap(\.self)
+        return steps
     }
 }
 
