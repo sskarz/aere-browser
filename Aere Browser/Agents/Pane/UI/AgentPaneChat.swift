@@ -584,6 +584,7 @@ final class AgentPaneChat {
     /// (Inkwell review) What the chat knew before its agent woke from rest, shown until the new process reports each part
     /// afresh (its first reports are partial: an account, a plan).
     private var usageBeforeWake = AgentChatUsage()
+    private var totalBeforeWake: AgentChatUsage.Tokens?
     /// (Chat redesign) Files waiting to go with the next message, and the copies of sent ones (removed on close).
     let attachments = AgentPaneAttachmentStore()
     /// (Media in chats) The pictures, videos and sounds of its answers and steps.
@@ -4621,6 +4622,12 @@ final class AgentPaneChat {
             clientSendsTurnEnded = true
             turnEndsSeen += 1
             if phase == .running { turnEndedEarly = true }
+            let kept = usageBeforeWake.afterTurn(total: usage.chatTotal, was: totalBeforeWake)
+            if kept != usageBeforeWake {
+                usageBeforeWake = kept
+                (usage.lastTurn, usage.lastTurnModels) = (nil, [])
+                onChange?(.usage)
+            }
         case .background(let tasks, let inTurn):
             backgroundChanged(tasks: tasks, inTurn: inTurn)
         case .usage(let reported):
@@ -5346,7 +5353,7 @@ final class AgentPaneChat {
                 let client = try launcher.makeClient(for: self.choice.kind, model: self.model,
                                                      projectFolder: self.workplace.workingFolder ?? self.keptFolder,
                                                      profileID: self.profileID, kit: kit)
-                self.usageBeforeWake = self.usage
+                (self.usageBeforeWake, self.totalBeforeWake) = (self.usage, self.usage.chatTotal)
                 self.attach(client)
                 let info = try await self.sayingWhenAsked { try await client.start() }
                 guard self.phase == .starting else { return }

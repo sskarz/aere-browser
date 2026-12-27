@@ -23,6 +23,117 @@ nonisolated public struct RemoteUsage: Codable, Equatable, Sendable {
     public var isComing: Bool?
     /// Its person has to sign in on that Mac first.
     public var needsSignIn: Bool?
+    // Of a chat (another kind of report leaves them out, as does an Aere before beta 55):
+    /// The last reply's tokens, and the whole chat's.
+    public var reply: Tokens?
+    public var whole: Tokens?
+    /// What the chat cost ("$0.06"), or at API rates on a plan that doesn't charge it.
+    public var spent: String?
+    public var atRates: String?
+    /// The account's last days, the oldest first.
+    public var days: [Day]?
+
+    /// What tokens went to, as the agent counts them. A part it doesn't report is nil.
+    public struct Tokens: Codable, Equatable, Sendable {
+        public var total: Int
+        public var cacheRead: Int?
+        public var cacheWrite: Int?
+        public var newInput: Int?
+        /// In place of `newInput` from an agent whose counts don't add up in a known way.
+        public var input: Int?
+        public var answer: Int?
+        public var thinking: Int?
+        public var models: [Model]?
+
+        public struct Model: Codable, Equatable, Sendable {
+            public var name: String
+            public var total: Int
+            public init(name: String, total: Int) {
+                self.name = name
+                self.total = total
+            }
+        }
+
+        public init(total: Int, cacheRead: Int? = nil, cacheWrite: Int? = nil, newInput: Int? = nil, input: Int? = nil, answer: Int? = nil, thinking: Int? = nil, models: [Model]? = nil) {
+            self.total = total
+            self.cacheRead = cacheRead
+            self.cacheWrite = cacheWrite
+            self.newInput = newInput
+            self.input = input
+            self.answer = answer
+            self.thinking = thinking
+            self.models = models
+        }
+
+        public struct Part: Equatable, Identifiable, Sendable {
+            public enum Kind: String, CaseIterable, Sendable { case cacheRead, cacheWrite, newInput, input, answer, thinking }
+            public var kind: Kind
+            public var count: Int
+            public var id: Kind { kind }
+            /// The agent wrote it; the rest is what it read.
+            public var isWritten: Bool { kind == .answer || kind == .thinking }
+            public var name: String {
+                switch kind {
+                case .cacheRead: "Read from cache"
+                case .cacheWrite: "Written to cache"
+                case .newInput: "New input"
+                case .input: "Input"
+                case .answer: "Answer"
+                case .thinking: "Thinking"
+                }
+            }
+        }
+
+        /// The parts there are, in the order they are shown.
+        public var parts: [Part] {
+            zip(Part.Kind.allCases, [cacheRead, cacheWrite, newInput, input, answer, thinking]).compactMap { kind, count in
+                count.flatMap { $0 > 0 ? Part(kind: kind, count: $0) : nil }
+            }
+        }
+        /// They are all of it, each counted once: a bar can be drawn of them.
+        public var addsUp: Bool { !parts.isEmpty && parts.reduce(0) { $0 + $1.count } == total }
+
+        /// Where each part of the bar starts and how wide it is: `gap` between two, and never too narrow to see (`least`). One with
+        /// nothing in it has no width and no gap.
+        public static func spots(_ shares: [Double], in width: Double, gap: Double = 2, least: Double = 5) -> [(start: Double, width: Double)] {
+            let shown = shares.filter { $0 > 0 }
+            var room = max(0, width - gap * Double(max(0, shown.count - 1))), sum = shown.reduce(0, +), small = Set<Double>()
+            // What the narrowest ones get more is taken from the rest.
+            for share in shown.sorted() where sum > 0 && share / sum * room < least && small.count < shown.count - 1 {
+                small.insert(share)
+                room -= least
+                sum -= share
+            }
+            var x = 0.0
+            return shares.map { share in
+                guard share > 0 else { return (x, 0) }
+                let part = small.contains(share) ? least : sum > 0 ? share / sum * room : 0
+                defer { x += part + gap }
+                return (x, part)
+            }
+        }
+    }
+
+    public struct Day: Codable, Equatable, Sendable {
+        /// "2026-12-25".
+        public var date: String
+        public var tokens: Int
+        public init(date: String, tokens: Int) {
+            self.date = date
+            self.tokens = tokens
+        }
+    }
+
+    /// Which tokens are shown.
+    public enum Span: String, Sendable { case reply, whole }
+
+    /// The ones there are.
+    public var spans: [Span] { (reply == nil ? [] : [.reply]) + (whole == nil ? [] : [.whole]) }
+    /// `wanted`, or the other when the agent doesn't report that.
+    public func span(_ wanted: Span) -> Span? { spans.contains(wanted) ? wanted : spans.first }
+    public func tokens(_ span: Span) -> Tokens? { span == .reply ? reply : whole }
+    /// There is more to say than the total.
+    public var hasDetails: Bool { [reply, whole].contains { $0?.parts.isEmpty == false || $0?.models?.isEmpty == false } || atRates != nil || days?.isEmpty == false || spans.count > 1 }
 
     /// One allowance: the plan's, or that of one model.
     public struct Limits: Codable, Equatable, Sendable, Identifiable {
@@ -92,6 +203,45 @@ nonisolated public enum RemoteUsageText {
     }
 
     public static func tone(_ fraction: Double, isReached: Bool = false) -> Tone { isReached || fraction >= 0.95 ? .out : fraction >= 0.8 ? .low : .calm }
+
+    /// 950, 84k, 1.2M (tokens).
+    public static func count(_ n: Int) -> String {
+        switch n {
+        case ..<1_000: "\(n)"
+        case ..<9_950: short(Double(n) / 1_000, digits: 1) + "k"
+        case ..<999_500: "\(Int((Double(n) / 1_000).rounded()))k"
+        case ..<9_995_000: short(Double(n) / 1_000_000, digits: 2) + "M"
+        case ..<999_950_000: short(Double(n) / 1_000_000, digits: 1) + "M"
+        default: short(Double(n) / 1_000_000_000, digits: 2) + "B"
+        }
+    }
+
+    /// Without zeros at its end.
+    public static func short(_ value: Double, digits: Int) -> String {
+        var text = String(format: "%.\(digits)f", value)
+        while text.contains("."), text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text
+    }
+
+    /// "Today", "Yesterday", "Dec 25".
+    public static func day(_ date: String, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let parts = date.split(separator: "-").compactMap { Int($0) }
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        guard parts.count == 3, let day = gregorian.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return date }
+        // (An agent may count in another time zone, where tomorrow has begun.)
+        switch gregorian.dateComponents([.day], from: day, to: gregorian.startOfDay(for: now)).day ?? 0 {
+        case ...0: return "Today"
+        case 1: return "Yesterday"
+        default:
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US")
+            formatter.timeZone = gregorian.timeZone
+            formatter.dateFormat = "MMM d"
+            return formatter.string(from: day)
+        }
+    }
 
     public static func percent(_ fraction: Double) -> String {
         let value = fraction * 100
