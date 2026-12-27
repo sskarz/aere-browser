@@ -154,7 +154,9 @@ final class VideoGlow: AerePageFeature {
 
       // ---- A fade
       const begin = (glow, animation) => {
-        const from = glow.missed ? blurred(glow.under, glow.size) : shown(glow), to = blurred(glow.over, glow.size), { easing, duration } = animation.effect.getComputedTiming();
+        // The last step of a fade can come after the next one has begun: then its picture is whole all the same.
+        const done = glow.fade && glow.fade.animation.playState === 'finished' && !glow.missed;
+        const from = done ? glow.fade.to : glow.missed ? blurred(glow.under, glow.size) : shown(glow), to = blurred(glow.over, glow.size), { easing, duration } = animation.effect.getComputedTiming();
         const theirs = +(/^steps\((\d+)/.exec(easing) || [])[1] || STEPS;
         glow.missed = false;
         glow.fade = { animation, easing, from, to, step: 0, steps: Math.min(STEPS, theirs), length: duration };
