@@ -34,7 +34,15 @@ extension BrowserModel {
     }
 
     /// The cover goes, or the person is asked as soon as the app is in front (`wake`): before that iOS doesn't.
-    func cameBackToPrivate() { if isPrivateLocked, showsPrivate { asksOnReturn = true } else { uncoverPrivate() } }
+    func cameBackToPrivate() {
+        guard isPrivateLocked, showsPrivate else { return uncoverPrivate() }
+        // (iOS may have taken the app's scene away meanwhile, and the cover with it.)
+        if cover?.windowScene?.activationState ?? .unattached == .unattached {
+            uncoverPrivate()
+            coverPrivate()
+        }
+        asksOnReturn = true
+    }
 
     /// The person went to their private tabs, or away from them.
     func showLock() {
