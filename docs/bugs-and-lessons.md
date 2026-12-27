@@ -6992,8 +6992,8 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 ### 2468. Codex's links stood there as typed (2026-12-27)
 - **Area:** Agent pane, Markdown, on the Mac and the iPhone
 - **Symptom:** `[Open the mockup](</Users/…/Application Support/…/index.html>)` showed with its brackets and its whole path.
-- **Root Cause:** `escapingHTML` writes `\<` for every `<`, so an address in angle brackets was none any more. Paths were no links at all.
-- **Files / Symbols:** `AgentPaneMarkdownAddress`, `AereInlineRefs.filePath`, `AgentPaneController.showFile`, `ArtifactRender.linkParts`, `PhoneText.markdown`.
+- **Root Cause:** `escapingHTML` writes `\<` for every `<`, so an address in angle brackets was none any more. Paths were no links at all. A bare `<https://…>` kept its brackets, and the link took the ">" along (`…/docs%3E`).
+- **Files / Symbols:** `AgentPaneMarkdownAddress`, `AereInlineRefs.filePath`, `AgentPaneController.showFile`, `ArtifactRender.linkParts`, `PhoneText.markdown`, `AgentPaneMarkdownStyle.escapingHTML`.
 - **Fix / Mitigation:** Such addresses are spelled out before the text is read, also while it streams. A file of an artifact opens the artifact in Aere; any other is shown in Finder, never opened. The iPhone opens artifacts only.
 - **Verification:** `AgentPaneInlineLinksUnitTests`, `AgentPaneStreamingMarkdownUnitTests`, `PhoneProjectSetupTests`.
 - **Lesson:** Each agent writes its own Markdown. Try a new agent's real answers, not only the forms the others use.

@@ -179,6 +179,10 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         let text = paragraph("See [the site](<https://example.com/a b?q=1#top>).")
         XCTAssertEqual(text.string, "See the site.")
         XCTAssertEqual(text.attribute(.link, at: 5, effectiveRange: nil) as? URL, URL(string: "https://example.com/a%20b?q=1#top"))
+        // Alone: without the brackets, and ">" isn't the address's.
+        let bare = paragraph("See <https://example.com/docs>, <b>not</b> <https://example.com/a b> and `<https://a.example>`.")
+        XCTAssertEqual(bare.string, "See https://example.com/docs, <b>not</b> <https://example.com/a b> and <https://a.example>.")
+        XCTAssertEqual(bare.attribute(.link, at: 5, effectiveRange: nil) as? URL, URL(string: "https://example.com/docs"))
     }
 
     func testOtherAddressesAreNoLinks() {

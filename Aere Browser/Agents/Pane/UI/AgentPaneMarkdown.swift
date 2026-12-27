@@ -90,7 +90,8 @@ enum AgentPaneMarkdownStyle {
         return out
     }
 
-    /// `<` outside code spans becomes `\<`, so HTML-looking text (`<script>`, `<b>`) shows as typed, never as markup.
+    /// `<` outside code spans becomes `\<`, so HTML-looking text (`<script>`, `<b>`) shows as typed, never as markup. A web address
+    /// in such brackets (`<https://example.com>`) is a link without them.
     static func escapingHTML(_ text: String) -> String {
         guard text.contains("<") else { return text }
         var out = ""
@@ -115,10 +116,25 @@ enum AgentPaneMarkdownStyle {
                 if index < text.endIndex { out.append(text[index]); index = text.index(after: index) }
                 continue
             }
-            if c == "<", openTicks == 0 { out += "\\<" } else { out.append(c) }
+            if c == "<", openTicks == 0 {
+                if let end = webAddress(text, at: index) {
+                    out += text[index..<end]
+                    index = end
+                    continue
+                }
+                out += "\\<"
+            } else { out.append(c) }
             index = text.index(after: index)
         }
         return out
+    }
+
+    /// The place after the ">" of the web address whose "<" stands at `start`.
+    private static func webAddress(_ text: String, at start: String.Index) -> String.Index? {
+        let rest = text[text.index(after: start)...], scheme = rest.prefix(8).lowercased()
+        guard scheme.hasPrefix("https://") || scheme.hasPrefix("http://"),
+              let end = rest.firstIndex(where: { $0 == ">" || $0 == "<" || $0.isWhitespace }), rest[end] == ">" else { return nil }
+        return rest.index(after: end)
     }
 
     /// What `text(_:)` puts down for `block` alone, without the line break it adds before it when text came first; nil
