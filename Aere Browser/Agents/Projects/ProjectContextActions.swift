@@ -18,6 +18,7 @@ final class ProjectContextActions {
     // (Project settings)
     /// Opens the project's settings at a page.
     var onOpenSettings: ((ProjectSettingsCard.Section) -> Void)?
+    var onOpenInstructions: (() -> Void)?
     var onRenameProject: ((UUID, String) -> Void)?
     var onPickIcon: ((NSView) -> Void)?
     var onSwitchNotifications: ((Bool) -> Void)?

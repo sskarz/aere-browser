@@ -23,6 +23,7 @@ extension BrowserWindowController {
 
     func wireProjectSettings(_ context: ProjectContextActions) {
         context.popUpMenu = { [weak self] menu, view in self?.popUpProjectMenu(menu, from: view) }
+        context.onOpenInstructions = { [weak self] in self?.showProjectSettings(at: .init(writes: true)) }
         context.onOpenSettings = { [weak self] section in self?.showProjectSettings(at: .init(section: section)) }
         context.onRenameProject = { [weak self] id, name in
             AereProjects.edit(id) { $0.name = name }

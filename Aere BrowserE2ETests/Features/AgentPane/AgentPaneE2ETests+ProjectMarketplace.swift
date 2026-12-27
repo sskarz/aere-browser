@@ -112,6 +112,19 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         await paneSnapshot(window, "project-plugin-card-light")
         await paneSnapshot(window, "project-plugin-card-dark")
+        // What it runs can be selected: Tab from there stays in the card, and Return adds nothing.
+        press("aere.pluginCard.scripts", in: window)
+        window.layoutIfNeeded()
+        let runs = try XCTUnwrap(details.scriptLabel)
+        XCTAssertTrue(runs.stringValue.contains("echo hello"), runs.stringValue)
+        XCTAssertTrue(window.makeFirstResponder(runs))
+        driver.pressKey("\r", keyCode: 36, in: window)
+        XCTAssertEqual(details.statusLabel.stringValue, "")
+        for _ in 1...4 {
+            driver.pressKey("\t", keyCode: 48, in: window)
+            let editor = window.firstResponder as? NSTextView, view = editor?.delegate as? NSView ?? window.firstResponder as? NSView
+            XCTAssertTrue(view?.isDescendant(of: details) ?? false, "\(String(describing: window.firstResponder))")
+        }
         press("aere.pluginCard.save", in: window)
         XCTAssertEqual(details.statusLabel.stringValue, "Paste the key for ACME_TOKEN.")
         XCTAssertTrue(ProjectPlugins.plugins(in: space.id).isEmpty)

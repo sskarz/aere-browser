@@ -8,6 +8,7 @@
 
 import AereAgentKit
 import Foundation
+import AppKit
 import XCTest
 @testable import Aere_Browser
 
@@ -124,7 +125,8 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
           {"name": "linear", "source": {"source": "local", "path": "./plugins/linear"}, "category": "Productivity"},
           {"name": "sly", "source": {"source": "local", "path": "./plugins/sly"}, "category": "Design"},
           {"name": "busy-one", "source": {"source": "local", "path": "./plugins/busy-one"}, "category": "Developer Tools"},
-          {"name": "elsewhere", "source": {"source": "git-subdir", "url": "https://github.com/acme/tools.git", "path": "a/b"}}]}
+          {"name": "gone", "source": {"source": "local", "path": "./plugins/gone"}, "policy": {"installation": "NOT_AVAILABLE"}},
+          {"name": "elsewhere", "policy": {"installation": "AVAILABLE"}, "source": {"source": "git-subdir", "url": "https://github.com/acme/tools.git", "path": "a/b"}}]}
         """
     }
 
@@ -140,7 +142,8 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
             guard let text = files[path] else { throw URLError(.badServerResponse) }
             return Data(text.utf8)
         }
-        let list = try await ProjectMarketplace.codexPublicList(get: get)
+        let reading = try await ProjectMarketplace.codexPublicList(get: get), list = reading.list
+        XCTAssertFalse(reading.isWhole, "one manifest is missing")
         XCTAssertEqual(list.map(\.name), ["Linear", "Sly", "Busy One", "Elsewhere"], "one whose manifest can't be read has its name")
         XCTAssertEqual(list[0].summary, "Plan and build products")
         XCTAssertEqual(list[0].maker, "Linear Orbit")
@@ -156,7 +159,7 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         // The words it had when they were last read stay.
         var older = list[2]
         older.summary = "Read before"
-        let again = try await ProjectMarketplace.codexPublicList(older: [older], get: get)
+        let again = try await ProjectMarketplace.codexPublicList(older: [older], get: get).list
         XCTAssertEqual(again[2].summary, "Read before")
 
         // Beside the person's own marketplaces nothing is there twice.
@@ -171,13 +174,199 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         let file = Data(openAIFile.utf8)
         for answers in [[:], [ProjectPluginCatalog.codexFile: file], [ProjectPluginCatalog.codexFile: Data("busy".utf8)]] {
             do {
-                let list = try await ProjectMarketplace.codexPublicList { path in
+                let reading = try await ProjectMarketplace.codexPublicList { path in
                     guard let data = answers[path] else { throw URLError(.timedOut) }
                     return data
                 }
-                XCTFail("so the list that was kept stays: \(list)")
+                XCTFail("so the list that was kept stays: \(reading)")
             } catch {}
         }
+    }
+
+    private nonisolated final class Count: @unchecked Sendable {
+        private let lock = NSLock()
+        private var names: [String] = []
+        func add(_ name: String) { lock.withLock { names.append(name) } }
+        var all: [String] { lock.withLock { names } }
+    }
+
+    func testOpenAIsMarketplaceIsWholeOrIsAskedAgainSoon() async throws {
+        let many = (0..<40).map { #"{"name": "p\#($0)", "source": {"source": "local", "path": "./plugins/p\#($0)"}}"# }.joined(separator: ",")
+        let file = Data("{\"plugins\": [\(many)]}".utf8), manifest = Data(#"{"version": "1"}"#.utf8)
+        func read(_ manifests: @escaping @Sendable (String) throws -> Data) async throws -> (ProjectMarketplace.Reading, asked: Int) {
+            let asked = Count()
+            let reading = try await ProjectMarketplace.codexPublicList { path in
+                if path == ProjectPluginCatalog.codexFile { return file }
+                asked.add(path)
+                return try manifests(path)
+            }
+            return (reading, asked.all.count)
+        }
+        var (reading, asked) = try await read { _ in manifest }
+        XCTAssertTrue(reading.isWhole)
+        XCTAssertEqual(asked, 40)
+        (reading, asked) = try await read { if $0.contains("p7/") { throw ProjectPluginDownload.Failure.notThere } else { return manifest } }
+        XCTAssertTrue(reading.isWhole, "a plugin without a manifest is all there")
+        (reading, asked) = try await read { if $0.contains("p7/") { throw ProjectPluginDownload.Failure.unreachable } else { return manifest } }
+        XCTAssertFalse(reading.isWhole)
+        XCTAssertEqual(asked, 40)
+        // Asked too often: only those already on their way.
+        (reading, asked) = try await read { if $0.contains("p0/") { return manifest } else { throw ProjectPluginDownload.Failure.tooOften } }
+        XCTAssertFalse(reading.isWhole)
+        XCTAssertLessThanOrEqual(asked, 9)
+        XCTAssertEqual(reading.list.count, 40, "the others have their names")
+    }
+
+    /// A list that fails is asked for again by itself, not before two minutes, and the good ones stay for their hour.
+    func testEachListIsKeptByItself() async {
+        let market = ProjectMarketplace(), asked = Count()
+        var time = Date(timeIntervalSince1970: 1_000_000), bad: Result<ProjectMarketplace.Reading?, Error> = .failure(URLError(.timedOut))
+        market.now = { time }
+        let good = listing("good", [offer("a/good")]), slow = listing("slow", [offer("a/slow", market: .codex)])
+        market.testAsks = [.init(key: "good", market: .claude) { _ in
+            asked.add("good")
+            return .init(list: [good])
+        }, .init(key: "bad", market: .codex) { older in
+            asked.add("bad\(older.count)")
+            return try bad.get()
+        }]
+        func open(after seconds: TimeInterval) async -> [String] {
+            let before = asked.all.count
+            time += seconds
+            market.load()
+            await market.task?.value
+            return asked.all.dropFirst(before).sorted()
+        }
+        var now = await open(after: 0)
+        XCTAssertEqual(now, ["bad0", "good"])
+        XCTAssertEqual(market.failed, [.codex])
+        XCTAssertEqual(market.listings.map(\.id), ["good"])
+        now = await open(after: 60)
+        XCTAssertEqual(now, [], "Back from a card asks nobody")
+        XCTAssertEqual(market.failed, [.codex])
+        now = await open(after: 60)
+        XCTAssertEqual(now, ["bad0"])
+        // Some of it came: shown, and asked for again soon.
+        bad = .success(.init(list: [slow], isWhole: false))
+        now = await open(after: 120)
+        XCTAssertEqual(now, ["bad0"])
+        XCTAssertEqual(market.failed, [])
+        XCTAssertEqual(market.listings.map(\.id), ["good", "slow"])
+        now = await open(after: 119)
+        XCTAssertEqual(now, [])
+        // It fails with an older one to show: that stays, nothing is said, and it is still asked again.
+        bad = .failure(URLError(.timedOut))
+        now = await open(after: 1)
+        XCTAssertEqual(now, ["bad1"])
+        XCTAssertEqual(market.failed, [])
+        XCTAssertEqual(market.listings.map(\.id), ["good", "slow"])
+        now = await open(after: 119)
+        XCTAssertEqual(now, [])
+        bad = .success(.init(list: [slow]))
+        now = await open(after: 1)
+        XCTAssertEqual(now, ["bad1"])
+        now = await open(after: 3000)
+        XCTAssertEqual(now, [])
+        // Its agent isn't on this Mac: no failure, and no asking all the time.
+        bad = .success(nil)
+        now = await open(after: 601)
+        XCTAssertEqual(now, ["bad1", "good"])
+        now = await open(after: 130)
+        XCTAssertEqual(now, [])
+        XCTAssertEqual(market.failed, [])
+    }
+
+    func testABusyServerIsAskedAgain() async throws {
+        func get(_ answers: [String], tries: Int = 3, stops: Bool = false) async -> (Result<Data, Error>, asked: Int) {
+            let asked = Count()
+            do {
+                let data = try await ProjectPluginDownload.get(tries: tries, stopsWhenTooOften: stops, wait: 1) {
+                    let why = answers[min(asked.all.count, answers.count - 1)]
+                    asked.add(why)
+                    return why == "ok" ? .success(Data("x".utf8), etag: nil, lastModified: nil) : .failure(why)
+                }
+                return (.success(data), asked.all.count)
+            } catch {
+                return (.failure(error), asked.all.count)
+            }
+        }
+        for busy in ["HTTP 503", "HTTP 500", "HTTP 429"] {
+            let (answer, asked) = await get([busy, busy, "ok"])
+            XCTAssertEqual(try answer.get(), Data("x".utf8), busy)
+            XCTAssertEqual(asked, 3)
+        }
+        for (why, stops, failure, times) in [("HTTP 503", false, ProjectPluginDownload.Failure.unreachable, 3), ("HTTP 429", false, .tooOften, 3), ("HTTP 429", true, .tooOften, 1),
+                                             ("HTTP 404", false, .notThere, 1), ("offline", false, .unreachable, 1)] {
+            let (answer, asked) = await get([why], stops: stops)
+            XCTAssertThrowsError(try answer.get()) { XCTAssertEqual($0 as? ProjectPluginDownload.Failure, failure, why) }
+            XCTAssertEqual(asked, times, why)
+        }
+        // The card closed while it rested: it isn't asked again.
+        let asked = Count()
+        let waiting = Task {
+            try await ProjectPluginDownload.get(tries: 5, wait: 60_000) {
+                asked.add("once")
+                return .failure("HTTP 503")
+            }
+        }
+        while asked.all.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        waiting.cancel()
+        let end = await waiting.result
+        XCTAssertThrowsError(try end.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+        XCTAssertEqual(asked.all.count, 1)
+    }
+
+    /// Several cards from one repository: one download, for a while.
+    func testTheLastRepositoryIsKeptForTheNextCard() async throws {
+        let archives = ProjectPluginArchives(), asked = Count(), folder = root
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { archives.forget() }
+        func copy(_ name: String, from archives: ProjectPluginArchives) async throws -> String {
+            let file = folder.appendingPathComponent(UUID().uuidString), address = try XCTUnwrap(ProjectPluginDownload.address(.init(repo: "a/\(name)")))
+            try await archives.copy(address, to: file) {
+                asked.add(name)
+                return Data(name.utf8)
+            }
+            return String(decoding: try Data(contentsOf: file), as: UTF8.self)
+        }
+        for name in ["one", "one", "two", "one"] {
+            let text = try await copy(name, from: archives)
+            XCTAssertEqual(text, name)
+        }
+        XCTAssertEqual(asked.all, ["one", "two", "one"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: archives.folder.path).count, 1, "never more than one")
+        NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: nil)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: archives.folder.path))
+
+        let short = ProjectPluginArchives(keptFor: .milliseconds(20))
+        _ = try await copy("one", from: short)
+        for _ in 0..<500 where FileManager.default.fileExists(atPath: short.folder.path) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: short.folder.path))
+        _ = try await copy("one", from: short)
+        XCTAssertEqual(asked.all.count, 5)
+        short.forget()
+    }
+
+    /// OpenAI's marketplace names no commit: what is added is the newest, whatever the list said an hour ago.
+    func testAPluginOfOpenAIsIsOlderOnlyThanANewerVersion() async throws {
+        let project = project(), source = ProjectPluginSource(repo: "openai/plugins", path: "plugins/acme")
+        var card = listing("acme", [.init(market: .codex, source: source, version: "1.9.0")])
+        let first = try await fetched(plugin("1.10.0"), commit: commit)
+        let failure = await ProjectPlugins.add(.init(folder: first.folder, source: .init(repo: source.repo, ref: commit, path: source.path), contents: first.contents),
+                                               from: card.offers[0], of: card, keys: [:], to: project)
+        XCTAssertNil(failure)
+        var added = try XCTUnwrap(ProjectPlugins.plugin(of: card, in: project))
+        XCTAssertEqual(added.offered, "1.10.0")
+        XCTAssertFalse(added.isOlder(than: card.offers[0]), "the list is the older one")
+        card.offers[0].version = "1.10.0"
+        XCTAssertFalse(added.isOlder(than: card.offers[0]), "the project has it")
+        card.offers[0].version = "1.11.0"
+        XCTAssertTrue(added.isOlder(than: card.offers[0]))
+        // Added while its manifest couldn't be read, by an Aere that didn't look in the files.
+        added.offered = nil
+        XCTAssertTrue(added.isOlder(than: card.offers[0]))
+        card.offers[0].version = nil
+        XCTAssertFalse(added.isOlder(than: card.offers[0]))
     }
 
     /// (Until 2026-12-27 they came from the copy an older Codex kept on this Mac.)

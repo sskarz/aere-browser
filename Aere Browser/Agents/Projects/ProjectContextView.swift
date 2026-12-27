@@ -143,7 +143,7 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
         searchBox.isHidden = true
         nameButton.onPress = { [weak self] in self?.sort(by: .name) }
         editedButton.onPress = { [weak self] in self?.sort(by: .edited) }
-        instructions.onOpen = { [weak self] in self?.actions.onOpenSettings?(.general) }
+        instructions.onOpen = { [weak self] in self?.actions.onOpenInstructions?() }
         instructions.onDelete = { [weak self] in self?.actions.onDeleteInstructions?() }
         marketTile.onOpen = { [weak self] in self?.actions.onOpenMarket?() }
         scroll.drawsBackground = false

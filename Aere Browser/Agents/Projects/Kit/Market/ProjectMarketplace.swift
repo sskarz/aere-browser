@@ -15,7 +15,8 @@
 //                  `<storage folder>/Project Kits/marketplaces.json`, for every project
 //
 //  The lists arrive one by one, so the first can be used while a slower one is on its way. One that can't be read is said by
-//  name, and the others stay.
+//  name, and the others stay. Each is kept for an hour; one that couldn't be read is asked again by itself, two minutes later at
+//  the earliest.
 //
 
 import AereAgentKit
@@ -27,8 +28,10 @@ final class ProjectMarketplace {
 
     private(set) var listings: [ProjectPluginListing] = []
     private(set) var isLoading = false
-    /// Marketplaces that couldn't be read this time.
-    private(set) var failed: [ProjectMarket] = []
+    /// Marketplaces that couldn't be read, with nothing older to show.
+    var failed: [ProjectMarket] {
+        Set(failures.filter { lists[$0.key] == nil }.values.map(\.market)).sorted { ($0.order, $0.name) < ($1.order, $1.name) }
+    }
     /// The marketplaces that are open, one in a window.
     private var watchers: [(owner: () -> AnyObject?, changed: () -> Void)] = []
 
@@ -47,10 +50,32 @@ final class ProjectMarketplace {
     static var testLists: [[ProjectPluginListing]]?
     /// Read again after this long.
     static let keptFor: TimeInterval = 3600
+    /// One that couldn't be read, or not all of it.
+    static let askedAgainAfter: TimeInterval = 120
+
+    /// One list to ask for. Nil: its agent isn't on this Mac.
+    struct Ask {
+        var key: String
+        var market: ProjectMarket
+        var read: @MainActor (_ older: [ProjectPluginListing]) async throws -> Reading?
+    }
+
+    /// What was read. `isWhole`: false, some of it is missing, and is asked for again soon.
+    nonisolated struct Reading: Sendable {
+        var list: [ProjectPluginListing]
+        var isWhole = true
+    }
+
+    /// (Tests) Others to ask, and another clock.
+    var testAsks: [Ask]?
+    var now: () -> Date = Date.init
 
     private var lists: [String: [ProjectPluginListing]] = [:]
-    private var readAt: Date?
-    private var task: Task<Void, Never>?
+    private var readAt: [String: Date] = [:]
+    private var failures: [String: (market: ProjectMarket, at: Date)] = [:]
+    /// Counts the times the lists were joined: only the newest is shown.
+    private var joins = 0
+    private(set) var task: Task<Void, Never>?
 
     func listing(_ id: String) -> ProjectPluginListing? { listings.first { $0.id == id } }
 
@@ -70,49 +95,66 @@ final class ProjectMarketplace {
         Set(listings.flatMap(\.markets)).sorted { ($0.order, $0.name) < ($1.order, $1.name) }
     }
 
-    func load(again: Bool = false) {
+    private static var asks: [Ask] {
+        [.init(key: "claude", market: .claude) { _ in .init(list: try await file(of: ProjectPluginCatalog.claudeRepo, market: .claude)) },
+         .init(key: "claude-list", market: .directory) { _ in try await claudeList().map { .init(list: $0) } },
+         .init(key: "codex", market: .codex) { older in try await codexPublicList(older: older) },
+         .init(key: "codex-own", market: .own("codex", "your own Codex marketplaces")) { _ in try await codexList().map { .init(list: $0) } }]
+            + ProjectPluginCatalog.antigravityFiles.map { file in .init(key: file, market: .antigravity) { _ in .init(list: try await antigravityList(file)) } }
+            + added.map { repo in .init(key: "github:" + repo, market: .repo(repo)) { _ in .init(list: try await file(of: repo, market: .repo(repo))) } }
+    }
+
+    private func isDue(_ ask: Ask) -> Bool {
+        if let failure = failures[ask.key] { return now().timeIntervalSince(failure.at) >= Self.askedAgainAfter }
+        return readAt[ask.key].map { now().timeIntervalSince($0) > Self.keptFor } ?? true
+    }
+
+    /// Asks for the lists that are due.
+    func load() {
         if let lists = Self.testLists {
             listings = ProjectPluginCatalog.merged(lists)
             tell()
             return
         }
-        guard !isLoading, again || readAt.map({ Date().timeIntervalSince($0) > Self.keptFor }) ?? true else { return }
+        let due = (testAsks ?? Self.asks).filter(isDue)
+        guard !isLoading, !due.isEmpty else { return }
         isLoading = true
-        failed = []
+        due.forEach { failures[$0.key] = nil }
         tell()
         task = Task { @MainActor [weak self] in
             await withTaskGroup(of: Void.self) { group in
-                group.addTask { await self?.read("claude", .claude) { try await Self.file(of: ProjectPluginCatalog.claudeRepo, market: .claude) } }
-                group.addTask { await self?.read("claude-list", .directory) { try await Self.claudeList() } }
-                group.addTask { await self?.read("codex", .codex) { try await Self.codexPublicList(older: self?.lists["codex"] ?? []) } }
-                group.addTask { await self?.read("codex-own", .own("codex", "your own Codex marketplaces")) { try await Self.codexList() } }
-                for file in ProjectPluginCatalog.antigravityFiles { group.addTask { await self?.read(file, .antigravity) { try await Self.antigravityList(file) } } }
-                for repo in Self.added { group.addTask { await self?.read("github:" + repo, .repo(repo)) { try await Self.file(of: repo, market: .repo(repo)) } } }
+                for ask in due { group.addTask { await self?.read(ask) } }
             }
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             self.isLoading = false
-            // (With one of them not read, opening it again tries again; what was read stays meanwhile.)
-            self.readAt = self.listings.isEmpty || !self.failed.isEmpty ? nil : Date()
             self.tell()
         }
     }
 
-    private func read(_ key: String, _ market: ProjectMarket, _ ask: @Sendable () async throws -> [ProjectPluginListing]?) async {
+    private func read(_ ask: Ask) async {
         do {
-            guard let list = try await ask() else { return }
-            lists[key] = list
+            let reading = try await ask.read(lists[ask.key] ?? [])
+            guard !Task.isCancelled else { return }
+            readAt[ask.key] = now()
+            guard let reading else { return }
+            lists[ask.key] = reading.list
+            if !reading.isWhole { failures[ask.key] = (ask.market, now()) }
+            // (The next card has files at least as new as what the list says.)
+            ProjectPluginArchives.shared.forget()
         } catch {
+            guard !Task.isCancelled else { return }
             // (An older list is better than none.)
-            if lists[key] == nil, !failed.contains(market) { failed.append(market) }
+            failures[ask.key] = (ask.market, now())
         }
         await show()
     }
 
     private func show() async {
-        let all = lists.sorted { $0.key < $1.key }.map(\.value)
+        joins += 1
+        let join = joins, all = lists.sorted { $0.key < $1.key }.map(\.value)
         let merged = await AgentToolsFiles.offMain { ProjectPluginCatalog.merged(all) }
         // (Another list may have come in meanwhile, and shows both.)
-        guard all.count == lists.count else { return }
+        guard join == joins else { return }
         listings = merged
         tell()
     }
@@ -183,33 +225,42 @@ final class ProjectMarketplace {
     }
 
     /// OpenAI's public marketplace: its file, and each plugin's manifest, which has the words and the picture for people. One whose
-    /// manifest can't be read is as it was in `older`, or has only its name. `get`: what is at a path of the repository.
+    /// manifest can't be read is as it was in `older`, or has only its name; then the reading isn't whole. After an answer that
+    /// says it was asked too often, no more are asked for. `get`: what is at a path of the repository.
     nonisolated static func codexPublicList(older: [ProjectPluginListing] = [], limit: TimeInterval = 40,
-                                            get: @escaping @Sendable (String) async throws -> Data = ProjectMarketplace.codexFile) async throws -> [ProjectPluginListing] {
+                                            get: @escaping @Sendable (String) async throws -> Data = ProjectMarketplace.codexFile) async throws -> Reading {
         let file = try await get(ProjectPluginCatalog.codexFile), end = Date().addingTimeInterval(limit)
         let paths = ProjectPluginCatalog.codexManifests(file)
         guard !paths.isEmpty else { throw ProjectPluginArchive.broken }
-        let manifests = await withTaskGroup(of: (String, Data?).self) { group in
+        let manifests = await withTaskGroup(of: (String, Result<Data, Error>).self) { group in
             var rest = paths[...], found: [String: Data] = [:]
             func next() {
                 guard Date() < end, let path = rest.popFirst() else { return }
-                group.addTask { (path, try? await get(path)) }
+                group.addTask {
+                    do { return (path, .success(try await get(path))) } catch { return (path, .failure(error)) }
+                }
             }
             // (Eight at a time.)
             for _ in 0..<8 { next() }
-            for await (path, data) in group {
-                found[path] = data
+            for await (path, answer) in group {
+                switch answer {
+                case .success(let data): found[path] = data
+                // (It has none: that is all there is to know.)
+                case .failure(ProjectPluginDownload.Failure.notThere): found[path] = Data("{}".utf8)
+                case .failure(ProjectPluginDownload.Failure.tooOften): rest = []
+                case .failure: break
+                }
                 next()
             }
             return found
         }
         guard !manifests.isEmpty else { throw ProjectPluginArchive.broken }
-        return ProjectPluginCatalog.codexPublic(file, manifests: manifests, older: older)
+        return .init(list: ProjectPluginCatalog.codexPublic(file, manifests: manifests, older: older), isWhole: manifests.count == Set(paths).count)
     }
 
     nonisolated static func codexFile(_ path: String) async throws -> Data {
         guard let url = URL(string: ProjectPluginCatalog.codexHome + path) else { throw ProjectPluginArchive.broken }
-        return try await ProjectPluginDownload.get(url, limit: 2 * 1_048_576, staysOnHost: true, tries: 6)
+        return try await ProjectPluginDownload.get(url, limit: 2 * 1_048_576, staysOnHost: true, tries: 6, stopsWhenTooOften: path != ProjectPluginCatalog.codexFile)
     }
 
     // MARK: Marketplaces the person added
@@ -243,6 +294,8 @@ final class ProjectMarketplace {
             let list = try await Self.file(of: repo, market: .repo(repo))
             guard Self.write(Self.added + [repo]) else { return ProjectKit.saveFailure }
             lists["github:" + repo] = list
+            readAt["github:" + repo] = now()
+            failures["github:" + repo] = nil
             await show()
             return nil
         } catch {
@@ -255,14 +308,14 @@ final class ProjectMarketplace {
         let added = Self.added
         guard let index = added.firstIndex(of: repo), Self.write(added.filter { $0 != repo }) else { return nil }
         let list = lists.removeValue(forKey: "github:" + repo)
-        failed.removeAll { $0 == .repo(repo) }
+        failures["github:" + repo] = nil
         Task { await show() }
         return {
             var now = Self.added
             guard !now.contains(where: { $0.lowercased() == repo.lowercased() }) else { return false }
             now.insert(repo, at: min(index, now.count))
             guard Self.write(now) else { return false }
-            if let list { self.lists["github:" + repo] = list } else { self.readAt = nil }
+            if let list { self.lists["github:" + repo] = list } else { self.readAt["github:" + repo] = nil }
             Task { await self.show() }
             return true
         }
@@ -273,9 +326,9 @@ final class ProjectMarketplace {
         Self.testLists = nil
         listings = []
         lists = [:]
-        failed = []
+        failures = [:]
         isLoading = false
-        readAt = nil
+        readAt = [:]
         watchers = []
     }
 }

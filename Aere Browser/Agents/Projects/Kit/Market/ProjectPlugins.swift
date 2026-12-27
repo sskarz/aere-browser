@@ -48,8 +48,11 @@ nonisolated struct ProjectPlugin: Codable, Equatable, Identifiable, Sendable {
     func isOlder(than offer: ProjectPluginListing.Offer) -> Bool {
         guard offer.market == market, offer.source.isSamePlace(as: source) else { return false }
         if offer.source.isFixed, source.isFixed { return offer.source.ref != source.ref }
-        if let new = offer.version, let offered { return new != offered }
-        return false
+        guard let new = offer.version else { return false }
+        // OpenAI's marketplace says the version in the plugin's own manifest, and names no commit: what was added is always the
+        // newest, and the list may be the older of the two.
+        if offer.source.isNewestOfOpenAI { return (offered ?? version).map { new.compare($0, options: .numeric) == .orderedDescending } ?? false }
+        return offered.map { new != $0 } ?? false
     }
 }
 
@@ -118,7 +121,7 @@ enum ProjectPlugins {
         guard old != nil || plugins(in: project).count < maxPlugins else { return "A project can have \(maxPlugins) plugins." }
         var plugin = ProjectPlugin(id: old?.id ?? freeID(for: listing, in: project), name: listing.name, summary: listing.summary, listing: listing.id,
                                    market: offer.market, source: download.source, version: download.contents.version ?? offer.version,
-                                   offered: offer.version, contents: download.contents, isOn: old?.isOn ?? true, logo: listing.logo ?? old?.logo)
+                                   offered: offer.source.isNewestOfOpenAI ? download.contents.version ?? offer.version : offer.version, contents: download.contents, isOn: old?.isOn ?? true, logo: listing.logo ?? old?.logo)
         let had = tools(of: plugin.id, in: project)
         let tools = plugin.contents.servers.map { server in
             tool(server, of: plugin, keeping: had.first { $0.plugin?.server == server.name })

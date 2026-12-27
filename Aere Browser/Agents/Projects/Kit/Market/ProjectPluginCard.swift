@@ -41,6 +41,8 @@ final class ProjectPluginCard: OverlayCardView {
     private let keyHint = ScribbleLabels.body("Kept in your Keychain, for this project only.", size: 11.5)
     let statusLabel = ScribbleLabels.body("", size: 12.5)
     let pageButton: ProjectTextLinkButton
+    /// What it runs, while it is shown.
+    private(set) weak var scriptLabel: NSTextField?
     let scriptsButton = ProjectTextLinkButton(title: "See what it runs", identifier: "aere.pluginCard.scripts", size: 11.5)
     private(set) var saveButton: ScribbleNSButton!
     private(set) var cancelButton: ScribbleNSButton!
@@ -129,6 +131,12 @@ final class ProjectPluginCard: OverlayCardView {
         }
     }
 
+    /// Return in what it runs, which can be selected, adds nothing.
+    override func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)), (control as? NSTextField)?.isEditable == false { return true }
+        return super.control(control, textView: textView, doCommandBy: commandSelector)
+    }
+
     // MARK: What is in it
 
     private func showContents() {
@@ -141,6 +149,11 @@ final class ProjectPluginCard: OverlayCardView {
             let label = ScribbleLabels.body(text, size: 13, swatch: swatch), title = heading.map { ScribbleLabels.body($0, size: 13, swatch: .ink, weight: .semibold) }
             wrap(label, lines: most)
             label.isSelectable = id == "script"
+            // (So that Tab in it stays in the card.)
+            if label.isSelectable {
+                label.delegate = self
+                scriptLabel = label
+            }
             ScribbleLabels.identify(label, "aere.pluginCard.\(id)", label: heading.map { "\($0): \(text)" } ?? text)
             title?.setAccessibilityElement(false)
             [title, label].compactMap { $0 }.forEach(document.addSubview)

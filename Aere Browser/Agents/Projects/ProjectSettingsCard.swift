@@ -62,6 +62,8 @@ final class ProjectSettingsCard: ProjectPanelCard {
     nonisolated struct Place {
         var section = Section.general
         var scrolled: CGFloat = 0
+        /// The keyboard is in the instructions: the person came to write them.
+        var writes = false
     }
 
     let actions: ProjectContextActions
@@ -129,7 +131,16 @@ final class ProjectSettingsCard: ProjectPanelCard {
         apply(model)
         if !model.isArchived, let project = model.project, let draft = Self.drafts.removeValue(forKey: project) { instructions.take(draft) }
         showSection()
-        if let chosen = tabButtons.first(where: \.isChosen) { focus(chosen) }
+        if place.writes, !model.isArchived {
+            focus(instructions.bodyBox.field)
+            // (After what is there: a field that gets the keyboard selects all of it, and the first key would replace it.)
+            DispatchQueue.main.async { [weak self] in
+                guard let field = self?.instructions.bodyBox.field else { return }
+                field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
+            }
+        } else if let chosen = tabButtons.first(where: \.isChosen) {
+            focus(chosen)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -317,6 +328,8 @@ final class ProjectSettingsCard: ProjectPanelCard {
 
     @objc private func tabPressed(_ sender: SettingsTabButton) {
         guard let index = tabButtons.firstIndex(where: { $0 === sender }) else { return }
+        // (What had the keyboard goes with its page: the arrows go on from here.)
+        window?.makeFirstResponder(sender)
         select(Section.allCases[index])
     }
 

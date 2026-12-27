@@ -77,6 +77,9 @@ nonisolated struct ProjectPluginSource: Codable, Hashable, Sendable {
             && mine.path.split(separator: "/").filter { $0 != "." } == its.path.split(separator: "/").filter { $0 != "." }
     }
 
+    /// In OpenAI's repository, with no commit named.
+    var isNewestOfOpenAI: Bool { repo == ProjectPluginCatalog.codexRepo && ref == nil }
+
     /// One added from Codex's copy of OpenAI's marketplace on this Mac (until 2026-12-27) is the one in OpenAI's repository.
     private var onTheWeb: ProjectPluginSource {
         guard repo == nil, archive == nil, let copy = path.range(of: "/.tmp/plugins/plugins/") else { return self }
@@ -194,7 +197,9 @@ nonisolated enum ProjectPluginCatalog {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
         let base = (object["metadata"] as? [String: Any])?["pluginRoot"] as? String
         return (object["plugins"] as? [[String: Any]] ?? []).compactMap { plugin in
-            listing(plugin, market: market, repo: repo, base: base)
+            // (Codex's word for one that nobody can add now.)
+            guard (plugin["policy"] as? [String: Any])?["installation"] as? String != "NOT_AVAILABLE" else { return nil }
+            return listing(plugin, market: market, repo: repo, base: base)
         }
     }
 

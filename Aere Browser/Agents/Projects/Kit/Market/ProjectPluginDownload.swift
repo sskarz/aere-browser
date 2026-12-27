@@ -7,9 +7,10 @@
 //  From GitHub over https, as one archive of the very commit the marketplace names (or the newest, where it names none); from
 //  Google, as the very zip Antigravity's marketplace names; or from Codex's own copy of its marketplace on this Mac. Nothing
 //  is asked for but the public archive: no sign-in, no cookies, and nothing about the person or the project. Nothing in it is run; it is read, shown, and kept only when the
-//  person presses Add (`ProjectPlugins`).
+//  person presses Add (`ProjectPlugins`). The last archive stays for the next card (`ProjectPluginArchives`).
 //
 
+import AppKit
 import CryptoKit
 import Foundation
 
@@ -108,24 +109,95 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
             try FileManager.default.copyItem(at: testArchive(url), to: file)
             return
         }
-        try await get(url, limit: maxArchive).write(to: file)
+        guard source.repo != nil else { return try await get(url, limit: maxArchive).write(to: file) }
+        try await ProjectPluginArchives.shared.copy(url, to: file) { try await get(url, limit: maxArchive) }
+    }
+
+    enum Failure: LocalizedError, Equatable {
+        case notThere, tooOften, unreachable
+
+        var errorDescription: String? {
+            switch self {
+            case .notThere: "Its files aren’t where its marketplace says they are."
+            case .tooOften: "Its server was asked too often. Try again in a few minutes."
+            case .unreachable: "Aere couldn’t download it. Check your connection, then try again."
+            }
+        }
     }
 
     /// One capped GET over https. `staysOnHost`: another server it is sent on to is refused. `tries`: how often to ask a server
-    /// that says it is busy (GitHub's does at times, for a few seconds).
-    static func get(_ url: URL, limit: Int, staysOnHost: Bool = false, tries: Int = 1, wait: Int = 400) async throws -> Data {
+    /// that says it is busy (GitHub's does at times, for a few seconds). `stopsWhenTooOften`: not when it
+    /// says it was asked too often.
+    static func get(_ url: URL, limit: Int, staysOnHost: Bool = false, tries: Int = 1, stopsWhenTooOften: Bool = false) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
-        switch await CappedFetcher(limit: limit, host: staysOnHost ? url.host() : nil).run(request, session: session) {
+        return try await get(tries: tries, stopsWhenTooOften: stopsWhenTooOften) { await CappedFetcher(limit: limit, host: staysOnHost ? url.host() : nil).run(request, session: session) }
+    }
+
+    /// `ask`, until it has an answer. `wait`: before the second time, in milliseconds.
+    static func get(tries: Int, stopsWhenTooOften: Bool = false, wait: Int = 400, ask: () async -> FilterListManager.FetchResult) async throws -> Data {
+        switch await ask() {
         case .success(let data, _, _): return data
         case .notModified: throw ProjectPluginArchive.broken
         case .failure("too large"): throw ProjectPluginArchive.tooBig
-        case .failure(let why) where tries > 1 && (why.hasPrefix("HTTP 5") || why == "HTTP 429"):
+        case .failure(let why) where tries > 1 && (why.hasPrefix("HTTP 5") || why == "HTTP 429" && !stopsWhenTooOften):
             // (A longer rest each time, and not all of them at once.)
             try await Task.sleep(for: .milliseconds(wait * Int.random(in: 70...130) / 100))
-            return try await get(url, limit: limit, staysOnHost: staysOnHost, tries: tries - 1, wait: wait * 2)
-        case .failure("HTTP 404"): throw AgentToolsFailure("Its files aren’t where its marketplace says they are.")
-        case .failure: throw AgentToolsFailure("Aere couldn’t download it. Check your connection, then try again.")
+            return try await get(tries: tries - 1, stopsWhenTooOften: stopsWhenTooOften, wait: wait * 2, ask: ask)
+        case .failure("HTTP 404"): throw Failure.notThere
+        case .failure("HTTP 429"): throw Failure.tooOften
+        case .failure: throw Failure.unreachable
+        }
+    }
+}
+
+/// The last repository that was downloaded, for the next card from the same one: OpenAI's, with all its plugins, is 31 MB. One
+/// file in the temporary folder, for ten minutes at most, and never after Aere quits.
+nonisolated final class ProjectPluginArchives: @unchecked Sendable {
+    static let shared = ProjectPluginArchives()
+
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-plugin-archive-\(UUID().uuidString)", isDirectory: true)
+    private let keptFor: Duration
+    private let lock = NSLock()
+    private var kept: (address: URL, file: URL)?
+    private var end: Task<Void, Never>?
+    private var quitObserver: NSObjectProtocol?
+
+    init(keptFor: Duration = .seconds(600)) { self.keptFor = keptFor }
+
+    /// The archive at `address` (a repository and which version of it), as `file`. `get`: when it isn't the one that is kept.
+    func copy(_ address: URL, to file: URL, get: () async throws -> Data) async throws {
+        // (A copy: another card may put its own in this one's place meanwhile. On this Mac's disk that takes no room.)
+        let isHere = lock.withLock { kept?.address == address && (try? FileManager.default.copyItem(at: kept!.file, to: file)) != nil }
+        guard !isHere else { return }
+        try await get().write(to: file)
+        try Task.checkCancellation()
+        keep(file, of: address)
+    }
+
+    private func keep(_ file: URL, of address: URL) {
+        forget()
+        lock.withLock {
+            let place = folder.appendingPathComponent(UUID().uuidString)
+            guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil,
+                  (try? FileManager.default.copyItem(at: file, to: place)) != nil else { return }
+            kept = (address, place)
+            end = Task { [weak self, keptFor] in
+                guard (try? await Task.sleep(for: keptFor)) != nil else { return }
+                self?.forget()
+            }
+            if quitObserver == nil {
+                quitObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in self?.forget() }
+            }
+        }
+    }
+
+    func forget() {
+        lock.withLock {
+            end?.cancel()
+            end = nil
+            kept = nil
+            try? FileManager.default.removeItem(at: folder)
         }
     }
 }

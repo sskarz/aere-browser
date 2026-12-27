@@ -96,6 +96,15 @@ extension AgentPaneE2ETests {
         var settings = try XCTUnwrap(controller.projectSettingsCard)
         var box = settings.instructions
         XCTAssertFalse(box.isEdited)
+        // The person can write at once. A page that is clicked takes the keyboard, and the arrows go on from it.
+        let writes = await waitUntil { box.bodyBox.field.currentEditor() != nil }
+        XCTAssertTrue(writes, "\(String(describing: window.firstResponder))")
+        press("aere.projectSettings.tab.folders", in: window)
+        XCTAssertTrue(window.firstResponder === settings.tabButtons[3])
+        driver.pressKey("\u{F700}", keyCode: 126, in: window)
+        XCTAssertEqual(settings.section, .kit)
+        XCTAssertTrue(window.firstResponder === settings.tabButtons[2])
+        press("aere.projectSettings.tab.general", in: window)
         driver.typeText("Keep posts short.", into: box.bodyBox.field)
         XCTAssertTrue(box.isEdited)
         XCTAssertEqual(box.countLabel.stringValue, "17 of \(ProjectInstructions.maxLength.formatted())")
@@ -130,6 +139,8 @@ extension AgentPaneE2ETests {
         XCTAssertNil(controller.rootView.overlay)
         press("aere.context.instructions", in: window)
         XCTAssertEqual(controller.projectSettingsCard?.instructions.bodyBox.text, "Keep posts short.", "thrown away")
+        let after = await waitUntil { controller.projectSettingsCard?.instructions.bodyBox.field.currentEditor()?.selectedRange == NSRange(location: 17, length: 0) }
+        XCTAssertTrue(after, "a key that is pressed goes after the words, not over them")
         // Anything else that takes the settings away keeps it.
         driver.typeText("Keep posts very short.", into: try XCTUnwrap(controller.projectSettingsCard).instructions.bodyBox.field)
         controller.rootView.dismissOverlay()
