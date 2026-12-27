@@ -122,6 +122,31 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(older == nil || older!.isHiddenOrHasHiddenAncestor, "the older line has no link")
     }
 
+    /// A thread that asked the person something (its question waits without a turn) isn't finished without a report.
+    func testAThreadWhoseQuestionStillWaitsIsNotCalledFinished() async throws {
+        let rig = paneRig()
+        let (controller, _, space) = try inboxProject("asking-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let thread = try await startPersonThread(controller, space.id, task: "[slow] Pick a colour")
+        _ = await waitUntil(timeout: 8) { thread.phase == .running && thread.entries.count >= 2 }
+        XCTAssertTrue(thread.askPerson(AgentChatQuestion(text: "Which colour?", options: [.init(label: "Red"), .init(label: "Blue")])))
+        try XCTUnwrap(rig.launcher.clients.last).endSlowTurn()
+        /// What the coordinator was told, or will be.
+        func notes() -> String {
+            let told = coordinator.entries.compactMap { if case .user(let text, _) = $0.kind, $0.from == AgentPaneChat.aereNoteSource { text } else { nil } }
+            return (told + ProjectInbox.waitingNotes(in: space.id)).joined(separator: "\n")
+        }
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && !notes().isEmpty }
+        XCTAssertTrue(notes().contains("ended its turn. It is waiting for the person to answer a question."), notes())
+        func has(_ matches: (AgentPaneCard.Kind) -> Bool) -> Bool { inboxCards(coordinator).contains { matches($0.kind) } }
+        XCTAssertTrue(has { if case .question = $0 { true } else { false } })
+        XCTAssertFalse(has { if case .ended = $0 { true } else { false } })
+
+        thread.answerPermission(requestID: thread.pendingPermission?.id, optionID: "choice.0")
+        let isTold = await waitUntil(timeout: 8) { has { if case .ended = $0 { true } else { false } } }
+        XCTAssertTrue(isTold, "the turn that goes on with the answer has its end told")
+    }
+
     /// (Second review) A quiet command sent while the thread's background work was still to be told doesn't swallow it:
     /// the command's turn takes that work over, so its end is told.
     func testAQuietCommandDoesNotSwallowWorkWaitingInTheBackground() async throws {

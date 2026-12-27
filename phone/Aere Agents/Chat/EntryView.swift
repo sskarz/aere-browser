@@ -116,8 +116,10 @@ private struct ActivityView: View {
 
     private var tools: [RemoteTool] { entry.activity?.tools ?? [] }
     private var isRunning: Bool { entry.activity?.isRunning ?? false }
-    /// Nothing of it worked, or the person said no (to a plan: no failure either): no check mark then.
+    private var waits: Bool { PhoneText.waitsForPermission(entry) }
+    /// Nothing of it worked, or the person said no (no failure either): no check mark then.
     private var mark: PenIcon {
+        if waits { return .pause }
         guard !tools.isEmpty, tools.allSatisfy({ $0.status == "failed" }) else { return .check }
         return tools.contains(where: \.isFailure) ? .close : .stop
     }
@@ -126,7 +128,7 @@ private struct ActivityView: View {
         VStack(alignment: .leading, spacing: 8) {
             Button { withAnimation(.snappy) { isOpen.toggle() } } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if isRunning { LoopMark(side: 15).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } } else { PenMark(mark, side: 15, weight: 2.8).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
+                    if isRunning, !waits { LoopMark(side: 15).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } } else { PenMark(mark, side: 15, weight: 2.8).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
                     Text(PhoneText.activity(entry)).multilineTextAlignment(.leading).lineLimit(isOpen ? nil : 2)
                     if !tools.isEmpty { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0)).alignmentGuide(.firstTextBaseline) { $0[.bottom] } }
                 }
@@ -156,7 +158,7 @@ private struct StepView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(PhoneText.step(tool)).foregroundStyle(tool.isFailure ? Color.signal : .inkSoft)
+            Text(PhoneText.line(tool)).foregroundStyle(tool.isFailure ? Color.signal : .inkSoft)
             if tool.title != PhoneText.step(tool), !tool.title.isEmpty {
                 Text(verbatim: tool.title).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).lineLimit(4).textSelection(.enabled)
             }

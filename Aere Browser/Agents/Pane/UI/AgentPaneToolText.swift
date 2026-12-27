@@ -29,6 +29,13 @@ enum AgentPaneToolText {
         var verb: Verb?
         var rest: String
 
+        func text(for call: AgentChatToolCall) -> String {
+            guard let verb, call.waitsForPermission || call.wasRefused else { return text(for: call.status) }
+            // (Permissions) It runs only once the person says yes, and after a no it never did.
+            let start = (call.wasRefused ? "Didn't " : "Waiting to ") + verb.base.lowercased()
+            return AgentPaneToolText.capitalized(rest.isEmpty ? start : start + " " + rest)
+        }
+
         func text(for status: AgentChatToolStatus) -> String {
             guard let verb else { return AgentPaneToolText.capitalized(rest) }
             let word: String
@@ -111,7 +118,7 @@ enum AgentPaneToolText {
 
     /// The step as a sentence in its tense.
     static func line(for call: AgentChatToolCall) -> String {
-        AgentAttentionCaption.singleLine(phrase(for: call).text(for: call.status), limit: 160)
+        AgentAttentionCaption.singleLine(phrase(for: call).text(for: call), limit: 160)
     }
 
     /// The call as the agent sent it, when the sentence hides it (a command, an unusual title); nil when the sentence

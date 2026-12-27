@@ -1343,6 +1343,7 @@ public actor CodexAppServerClient: AgentChatClient {
         default:
             return nil  // user / agent messages, reasoning, plans, … have their own events
         }
+        if item["status"] as? String == "declined" { call.permission = .refused }
         // (`.pending` is a status this client doesn't know: the step is over all the same.)
         if finished, call.status == .inProgress || call.status == .pending { call.status = .completed }
         if tools[id] == nil {
@@ -1523,7 +1524,9 @@ public actor CodexAppServerClient: AgentChatClient {
             }
             let server = (params["serverName"] as? String) ?? "mcp"
             let message = AgentChatText.line((params["message"] as? String) ?? "Allow \(server) to continue?")
-            let call = AgentChatToolCall(id: "elicitation-\(nextPermission)", title: message, kind: "mcp", status: .pending,
+            // It doesn't say which step it asks about: the only open one of that server.
+            let steps = tools.values.filter { $0.kind == "mcp" && $0.isOpen && $0.title.hasPrefix(server + ".") }
+            let call = AgentChatToolCall(id: steps.count == 1 ? steps[0].id : "elicitation-\(nextPermission)", title: message, kind: "mcp", status: .pending,
                                          detail: AgentChatText.line("Server: \(server)"))
             ask(id: id, kind: .elicitation, call: call, options: [
                 .init(id: "accept", name: "Allow", kind: "allow_once"),

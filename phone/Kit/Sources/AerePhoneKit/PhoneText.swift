@@ -101,6 +101,17 @@ public enum PhoneText {
         return RemoteNames.oneLine(text ?? "Used a tool")
     }
 
+    /// The same among the steps of a chat, with how the person's permission for it stands.
+    public static func line(_ tool: RemoteTool) -> String {
+        tool.waitsForPermission ? "Waiting for you: \(step(tool))" : tool.wasRefused && tool.plan == nil ? "Didn\u{2019}t run: \(step(tool))" : step(tool)
+    }
+
+    /// Nothing runs in these steps until the person allows one.
+    public static func waitsForPermission(_ entry: RemoteEntry) -> Bool {
+        guard let activity = entry.activity, activity.isRunning else { return false }
+        return runs(activity)?.waitsForPermission ?? false
+    }
+
     /// "now", "5m ago". That Mac's clock may be a little ahead: never "in 0s".
     public static func ago(_ date: Date, now: Date = Date()) -> String {
         now.timeIntervalSince(date) < 60 ? "now" : date.formatted(Date.RelativeFormatStyle(presentation: .numeric, unitsStyle: .narrow))
@@ -139,8 +150,8 @@ public enum PhoneText {
     /// No turn runs in the chat.
     public static func isOver(_ state: RemoteChatState) -> Bool { state.turnSeconds == nil && ["ready", "resting", "failed"].contains(state.status) }
 
-    /// The step that runs.
-    private static func runs(_ activity: RemoteActivity) -> RemoteTool? { activity.tools.last { $0.status == "inProgress" || $0.status == "pending" } }
+    /// The step that runs, else one that waits for the person's permission.
+    private static func runs(_ activity: RemoteActivity) -> RemoteTool? { activity.tools.last(where: \.runs) ?? activity.tools.last(where: \.isOpen) }
 
     /// What Aere told an agent that took over from another. Nil: it is something else, or has a message in it too.
     public static func pickUp(_ entry: RemoteEntry) -> AgentPickUp? {
@@ -193,7 +204,7 @@ public enum PhoneText {
     /// "4 steps", "Thought for 12 s, 4 steps": an activity that is over, when the Mac sent no words for it.
     public static func activity(_ entry: RemoteEntry) -> String {
         guard let activity = entry.activity else { return entry.text }
-        if activity.isRunning { return runs(activity).map(step) ?? "Thinking" }
+        if activity.isRunning { return runs(activity).map(line) ?? "Thinking" }
         if !entry.text.isEmpty { return entry.text }
         let count = activity.tools.count + max(0, activity.dropped)
         return count == 0 ? "Thought about it" : count == 1 ? "1 step" : "\(count) steps"
@@ -201,8 +212,8 @@ public enum PhoneText {
 }
 
 extension RemoteTool {
-    /// It failed, for the person to see: a plan that they sent back only failed for the agent.
-    public var isFailure: Bool { status == "failed" && plan == nil }
+    /// It failed, for the person to see: a plan that they sent back, and what they didn't allow, only failed for the agent.
+    public var isFailure: Bool { status == "failed" && plan == nil && !wasRefused }
 }
 
 extension RemoteNames {

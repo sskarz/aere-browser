@@ -86,6 +86,7 @@ enum RemoteOut {
 
     static func tool(_ call: AgentChatToolCall) -> RemoteTool {
         var tool = RemoteTool(id: call.id, title: call.title, kind: call.kind, status: call.status.rawValue)
+        tool.permission = call.permission?.rawValue
         tool.detail = call.detail
         tool.output = call.output
         tool.summary = call.summary
@@ -183,6 +184,7 @@ enum RemoteIn {
                                      status: AgentChatToolStatus(rawValue: remote.status) ?? .inProgress, detail: remote.detail, output: remote.output,
                                      diffs: (remote.changes ?? []).map { AgentChatDiff(path: $0.path, oldText: $0.old, newText: $0.new, isPatch: $0.isPatch == true) },
                                      paths: remote.paths ?? [], summary: remote.summary)
+        call.permission = remote.permission.flatMap(AgentChatToolPermission.init)
         call.plan = remote.plan
         call.words = remote.words.map { AgentAttentionCaption.singleLine($0, limit: 160) }.flatMap { $0.isEmpty ? nil : $0 }
         return call

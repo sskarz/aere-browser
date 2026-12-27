@@ -818,7 +818,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         header.attributedTitle = title
         header.setAccessibilityLabel(title.string.trimmingCharacters(in: .whitespaces))
         header.setAccessibilityValue(call.status.rawValue)
-        spinner.isHidden = !(call.status == .inProgress || call.status == .pending)
+        spinner.isHidden = !call.runs
         if isExpanded { showDetails() }
         needsDisplay = true
         needsLayout = true
@@ -1096,7 +1096,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         let running = activity.isRunning
         let count = activity.tools.count + activity.droppedTools
         // (Friendly steps) While it runs, the step under way in words ("Reading Package.swift · 3 steps").
-        let current = activity.tools.last { $0.status == .inProgress || $0.status == .pending }
+        let current = activity.currentStep
         let doing = current.map { AgentPanePermissionText.stepLine($0).map { "Aere: " + $0 } ?? AgentPaneToolText.line(for: $0) } ?? "Working"
         let title = running && count > 0 ? "\(doing) · \(count) step\(count == 1 ? "" : "s")" : activity.summary
         let chevron = isExpanded ? "⌄  " : "›  "
@@ -1169,6 +1169,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         for call in activity.tools {
             let mark: String
             switch call.status {
+            case _ where call.wasRefused: mark = "–"
             case .pending: mark = "○"
             case .inProgress: mark = "▸"
             case .completed: mark = "✓"
@@ -1249,7 +1250,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         ctx.addLine(to: CGPoint(x: trailX, y: bottom))
         ctx.strokePath()
         // A dot by a step that runs (a red ring) or failed (red).
-        for step in steps where step.call.isFailure || [.pending, .inProgress].contains(step.call.status) {
+        for step in steps where step.call.isFailure || step.call.runs {
             let center = CGPoint(x: trailX, y: details.frame.minY + step.frame.minY + 11)
             let dot = CGRect(x: center.x - 4.5, y: center.y - 4.5, width: 9, height: 9)
             ctx.setFillColor(style.ground.cgColor(dark: dark))

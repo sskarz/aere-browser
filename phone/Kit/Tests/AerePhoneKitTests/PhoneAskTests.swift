@@ -231,6 +231,28 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(PhoneText.activity(entry), "1 step")
     }
 
+    /// Bug class: a step that waited for the person looked as if it ran, and one they didn't allow as if it had failed.
+    func testAStepSaysHowItsPermissionStands() {
+        var tool = RemoteTool(id: "1", title: "ls -la", kind: "execute", status: "pending")
+        tool.permission = "waiting"
+        var entry = RemoteEntry(id: 1, kind: "activity")
+        entry.activity = RemoteActivity(tools: [tool], isRunning: true)
+        XCTAssertEqual(PhoneText.activity(entry), "Waiting for you: ls -la")
+        XCTAssertTrue(PhoneText.waitsForPermission(entry))
+        XCTAssertEqual(PhoneText.shown([entry, RemoteEntry(id: 2, kind: "agent", text: "a")]).first?.activity?.isRunning, true)
+        entry.activity?.tools.insert(RemoteTool(id: "2", title: "make", kind: "execute", status: "inProgress"), at: 0)
+        XCTAssertEqual(PhoneText.activity(entry), "make", "what runs comes first")
+        XCTAssertFalse(PhoneText.waitsForPermission(entry))
+
+        (tool.status, tool.permission) = ("failed", "refused")
+        XCTAssertEqual(PhoneText.line(tool), "Didn\u{2019}t run: ls -la")
+        XCTAssertFalse(tool.isFailure)
+        tool.permission = nil
+        XCTAssertTrue(tool.isFailure)
+        (tool.status, tool.permission) = ("completed", "refused")
+        XCTAssertEqual(PhoneText.line(tool), "ls -la", "it ran all the same")
+    }
+
     /// Bug class: every row of steps with a card below it read "Thinking" and turned until the turn ended.
     func testOnlyTheNewestStepsTurn() {
         func steps(_ id: Int, _ status: String) -> RemoteEntry {
