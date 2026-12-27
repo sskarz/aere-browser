@@ -348,7 +348,9 @@ final class AppModel {
     func addressee(in box: MessageBox) -> Addressee? {
         let message = self[box], all = addressees(in: box)
         if let picked = message.addressee, all.contains(picked) || !message.isEmpty { return all.contains(picked) ? picked : nil }
-        return projectsAgent(in: box).flatMap { all.contains($0) ? $0 : nil } ?? last.flatMap { all.contains($0) ? $0 : nil } ?? all.first { !isSignedOut($0) } ?? all.first
+        // (Gone from that Mac: another is for the person to pick.)
+        if let own = projectsAgent(in: box) { return all.contains(own) ? own : nil }
+        return last.flatMap { all.contains($0) ? $0 : nil } ?? all.first { !isSignedOut($0) } ?? all.first
     }
 
     /// The one its project's threads use. Nil: it is no thread, or that Mac doesn't say.
@@ -360,6 +362,8 @@ final class AppModel {
     func addressees(in box: MessageBox) -> [Addressee] {
         if box == .newProject { return shown.links.filter(\.makesProjects).flatMap { addressees(on: $0) }.filter { if case .agent = $0 { true } else { false } } }
         guard case .thread(let mac, _) = box else { return shown.links.flatMap { addressees(on: $0) } }
+        // (That Mac hasn't said which agents it has.)
+        if let link = shown[mac], link.agentsAndSignedOut?.isEmpty != false, !isWithoutAgents(link), let own = projectsAgent(in: box) { return [own] }
         return (shown[mac].map { addressees(on: $0) } ?? []).filter { if case .agent = $0 { true } else { false } }
     }
 

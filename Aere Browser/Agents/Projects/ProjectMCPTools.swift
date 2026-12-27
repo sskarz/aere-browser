@@ -236,8 +236,8 @@ enum ProjectMCPTools {
                 + "request; at most \(maxProposals) at once.",
              ["threads": ["type": "array", "maxItems": maxProposals, "items": [
                  "type": "object",
-                 "properties": ["agent": ["type": "string", "enum": agents],
-                                "title": ["type": "string", "description": "A short name for the thread."],
+                 "properties": ["agent": ["type": "string", "enum": agents, "description": "As in start_thread."],
+                                "title": string,
                                 "task": ["type": "string", "maxLength": maxPlanTaskCharacters,
                                          "description": "Its first message (at most \(maxPlanTaskCharacters) characters)."]],
                  "required": ["task"]] as [String: Any]]],
@@ -415,6 +415,7 @@ enum ProjectMCPTools {
     }
 
     private static func startThreadTool(from coordinator: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) async -> [String: Any] {
+        let isNamed = (arguments["agent"] as? String)?.isEmpty == false
         guard let kind = threadAgent(arguments["agent"], in: space) else { return error("agent is \(agentNames). Leave it out for the project's own.") }
         let task = (arguments["task"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let title = AgentAttentionCaption.singleLine(arguments["title"] as? String ?? "", limit: maxTitleCharacters)
@@ -432,6 +433,8 @@ enum ProjectMCPTools {
         }
         guard forwarding || !task.isEmpty else { return error("start_thread needs task, or pass_on \"latest\" to forward the person's message.") }
         switch await startThread(kind, title: title, task: task, in: space, ownCopy: ownCopy, byCoordinator: coordinator, forwarding: forwarding) {
+        case .failure where !isNamed && ProjectSpaces.availableKinds?.contains(kind) == false:
+            return error("\(AereAgent(kind: kind).displayName) is this project's agent for threads, and it isn't set up on this Mac. Don't use another one: ask the person.")
         case .failure(let why): return error(why.text)
         case .success(let started):
             let first = started.forwarded

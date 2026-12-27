@@ -140,6 +140,16 @@ extension AgentPaneE2ETests {
         AgentPaneLastAgent.save(.claude)
         XCTAssertEqual(controller.projectDesk.threadsPanel.defaultAgent(), .opencode)
 
+        // Not set up any more: nobody takes its place unasked.
+        let all = rig.launcher.choiceList
+        rig.launcher.choiceList.removeAll { $0.kind == .opencode }
+        let gone = await projectCall(mcp, "start_thread", ["title": "More", "task": "Write more docs", "pass_on": "none"])
+        XCTAssertTrue(gone.isError)
+        XCTAssertTrue(gone.text.contains("Don't use another one"), gone.text)
+        XCTAssertTrue(controller.projectDesk.threadsPanel.availableAgents().contains(.opencode), "the card still says OpenCode")
+        rig.launcher.choiceList = all
+        _ = await ProjectSpaces.availableChoice(.opencode)
+
         // Back to how it was: the coordinator's agent, on Automatic.
         try choose("claude.automatic")
         XCTAssertNil(ProjectModels.pickedThreadAgent(in: space))

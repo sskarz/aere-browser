@@ -60,9 +60,11 @@ extension BrowserWindowController {
             self.agentPaneController.threadPane?.toggleUsageMenu(from: view)
         }
         panel.onStartThread = { [weak self] kind, task in self?.startThreadFromPanel(kind, task: task) }
-        panel.availableAgents = {
+        panel.availableAgents = { [weak self] in
             let ready = ProjectSpaces.availableKinds
-            return AgentThreadCommand.aliases.map(\.kind).filter { ready?.contains($0) ?? true }
+            // (The one picked for threads also when it isn't set up any more: Start says so, instead of another taking its place.)
+            let picked = self?.openProject.flatMap { ProjectModels.pickedThreadAgent(in: $0.id) }
+            return AgentThreadCommand.aliases.map(\.kind).filter { $0 == picked || ready?.contains($0) ?? true }
         }
         // The one its settings say, as for the coordinator's threads.
         panel.defaultAgent = { [weak self] in self?.openProject.flatMap { ProjectModels.threadAgent(of: $0) } ?? AgentPaneLastAgent.load() }

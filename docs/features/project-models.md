@@ -40,7 +40,8 @@ in Aere has to change.
   row kept showing the coordinator's.
 - "Automatic" of the coordinator's agent lets the threads follow the coordinator's agent again. A pick made before under another
   agent isn't lost: it counts when a thread is asked for with that agent (`start_thread`'s `agent`, only when the person asks).
-- A picked agent that isn't set up any more stays picked, and starting a thread says so.
+- A picked agent that isn't set up any more stays picked, and starting a thread says so. On the iPhone the person picks another.
+- A plan card's threads keep the agent the card shows, also when the setting changes before Start.
 - A pick stays when newer models come out. If the agent stops offering it, Automatic takes over and the row says so.
 - The coordinator takes a change at once. Threads take the project's model when they start or wake.
 - The coordinator's own model chip changes the same setting. A thread's chip changes only that thread

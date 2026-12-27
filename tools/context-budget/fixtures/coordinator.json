@@ -214,6 +214,7 @@
             "items" : {
               "properties" : {
                 "agent" : {
+                  "description" : "As in start_thread.",
                   "enum" : [
                     "claude",
                     "codex",
@@ -229,7 +230,6 @@
                   "type" : "string"
                 },
                 "title" : {
-                  "description" : "A short name for the thread.",
                   "type" : "string"
                 }
               },
