@@ -92,7 +92,8 @@ struct StartPage: View {
             // goes bit by bit, as the card grows under a finger: nothing jumps, and nothing comes after the card.
             let hasWords = room >= line + 72, said = (line + 12) * min(1, max(0, (room - line - 48) / 24)), high = min(130, room - said), hasDrawing = high >= 40, tall = max(0, min(high, high * 4 - 120))
             VStack(spacing: 0) {
-                drawing.frame(height: tall).animation(.fade) { $0.opacity(hasDrawing ? 1 : 0) }
+                // (Quickly gone: what little room is left would press it flat meanwhile.)
+                drawing.frame(height: tall).animation(hasDrawing ? .fade : .easeOut(duration: 0.04)) { $0.opacity(hasDrawing ? 1 : 0) }
                 // (Cut to the room they have by then: let go, the card is still growing while they come.)
                 Color.clear.frame(height: said).overlay(alignment: .top) { words.frame(height: line).padding(.top, 12).animation(.fade) { $0.opacity(hasWords ? 1 : 0) }.accessibilityHidden(!hasWords) }.clipped()
                 if hasField { field.padding(.top, min(16, tall * 0.4)).transition(.opacity) }
