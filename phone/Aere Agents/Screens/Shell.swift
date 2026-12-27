@@ -191,7 +191,7 @@ private struct TabStack: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        NavigationStack(path: Binding { app.pages(of: tab) } set: { app.setPages($0, of: tab) }) {
+        NavigationStack(path: Binding { app.stack(of: tab) } set: { app.setStack($0, of: tab) }) {
             Group {
                 // Without a Mac the first run is over it.
                 if app.shown.links.isEmpty { Color.clear.onPaper().toolbar(.hidden, for: .navigationBar) } else {
@@ -242,10 +242,12 @@ private struct KeepsStripFree: ViewModifier {
 }
 
 private struct PageView: View {
+    /// As iOS knows it (`AppModel.now`).
     let page: Page
     @Environment(AppModel.self) private var app
 
     var body: some View {
+        let page = app.now(page)
         if let link = app.shown[page.mac] {
             switch page {
             case .project(_, let project): ProjectScreen(link: link, project: project)

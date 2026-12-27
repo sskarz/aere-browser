@@ -48,7 +48,7 @@ struct PickUpLine: View {
                     }
                     HStack(spacing: 8) {
                         Text(line).fontWeight(.medium).multilineTextAlignment(.leading)
-                        if opens { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0)).soft() }
+                        if opens { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0)).soft().transition(.opacity) }
                     }
                     .offset(x: isThere || isCalm ? 0 : -6)
                     .opacity(isThere ? 1 : 0)
@@ -66,6 +66,8 @@ struct PickUpLine: View {
         }
         .font(.subheadline)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // (What it was told comes once its Mac says so.)
+        .animation(.fade, value: opens)
         .onAppear { isDrawn = true }
     }
 
