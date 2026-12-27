@@ -407,7 +407,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             self?.selectTab(id: id)
         }
         sidebar.onCloseTab = { [weak self] id in self?.requestCloseTab(id: id) }
-        sidebar.onGoHome = { [weak self] id in self?.backToPinnedURL(id) }
+        sidebar.onGoHome = { [weak self] id in
+            self?.leaveLibrary()
+            self?.backToPinnedURL(id)
+        }
         sidebar.onToggleMute = { [weak self] id in self?.toggleMute(id) }
         sidebar.onNewTab = { [weak self] in self?.showCommandBar(.newTab) }
         sidebar.onActivateAddress = { [weak self] in self?.showCommandBar(.currentTab) }
@@ -1120,6 +1123,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// ⌘F: opens the find bar on the focused tab (or focuses it again, text selected).
     func showFind() {
         guard let tab = selectedTab as? WebKitTab, tab.isLoaded else { return AereSound.beep() }
+        leaveLibrary()
         rootView.showFindBar(findSession.bar)
         findSession.retarget(tab)
         let field = findSession.bar.inputBox.field
@@ -3656,6 +3660,7 @@ extension BrowserWindowController {
     /// window refuses (page notice). Returns whether the pane is open afterwards.
     @discardableResult
     func toggleAgentPane() -> Bool {
+        leaveLibrary()  // (the pane opens at the page's far edge)
         agentPaneController.toggle()
         return agentPaneController.isOpen
     }

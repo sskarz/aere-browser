@@ -254,11 +254,13 @@ final class OverlayView: ScribbleDrawnView {
     var drawerOffset: CGFloat = 0 {
         didSet { if drawerOffset != oldValue, isDrawer { placeDrawer() } }
     }
+    var drawerWidth: CGFloat = 0 {
+        didSet { if drawerWidth != oldValue, isDrawer { placeDrawer() } }
+    }
 
     private func placeDrawer() {
         guard case .drawer(let trailing) = placement else { return }
-        let width = min(card.preferredSize(maxWidth: bounds.width).width, bounds.width)
-        card.frame = NSRect(x: trailing ? bounds.width + drawerOffset : drawerOffset - width, y: 0, width: width, height: bounds.height)
+        card.frame = NSRect(x: trailing ? bounds.width + drawerOffset : drawerOffset - drawerWidth, y: 0, width: drawerWidth, height: bounds.height)
     }
 
     init(card: OverlayCardView, placement: Placement, identifier: String = "aere.overlay") {

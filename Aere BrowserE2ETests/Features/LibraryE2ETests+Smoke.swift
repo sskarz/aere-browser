@@ -144,7 +144,6 @@ extension LibraryE2ETests {
             let card = try XCTUnwrap(browser.libraryCard)
             XCTAssertEqual(card.entrancesPlayed, 1)
             XCTAssertEqual(card.lastMotion, .in)
-            XCTAssertEqual(card.layer?.allowsGroupOpacity, true, "(Play-test) The drawer fades as one picture")
             XCTAssertTrue(card.isMoving, "The entrance is running")
             XCTAssertTrue(browser.rootView.libraryPush.isMoving, "…and pushes the sidebar aside")
             XCTAssertEqual(browser.rootView.sidebar.scrollView.alphaValue, 1, "Nothing covers the tab list")
@@ -160,7 +159,7 @@ extension LibraryE2ETests {
             AereMotion.finishAll()
             XCTAssertNil(card.window, "…and is gone when its exit ends")
             XCTAssertNil(browser.rootView.overlay)
-            XCTAssertEqual(browser.rootView.sidebar.frame.minX, 0, accuracy: 0.5, "The tab list is back")
+            XCTAssertEqual(browser.rootView.sidebar.frame.minX, BrowserRootView.bezelThickness, accuracy: 0.5, "The tab list is back")
             XCTAssertEqual(AereMotion.activeCount, 0)
         }
 

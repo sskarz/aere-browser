@@ -94,7 +94,7 @@ extension LibraryE2ETests {
             AereMotion.finishAll()
             XCTAssertNil(open.window, "\(name): gone when the exit ends")
             XCTAssertNil(browser.rootView.overlay, name)
-            XCTAssertEqual(browser.rootView.sidebar.frame.minX, 0, accuracy: 0.5, "\(name): the sidebar is back")
+            XCTAssertEqual(browser.rootView.sidebar.frame.minX, BrowserRootView.bezelThickness, accuracy: 0.5, "\(name): the sidebar is back")
         }
         XCTAssertEqual(AereMotion.activeCount, 0, "An idle drawer runs nothing")
 

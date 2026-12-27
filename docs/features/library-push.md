@@ -13,6 +13,8 @@ animated. Picked from a mockup. What the Library lists is in [library-drawer-202
   in with the Library.
 - The sidebar beside it works on. Picking something for the page there (a tab, a chat, a project, a new Sketchbook, the reader)
   puts the Library away. A click on the page, Esc, ⇧⌘L, the back arrow and the shelf button close it.
+- What opens at the page's far edge (⌘F, an answer about the page, the agent pane) puts the Library away first.
+- In a small window the Library is narrower, down to 340 pt.
 - Hidden sidebar: the Library alone pushes the page. Slid in: it stays as long as the Library does. ⌘S while the Library is open
   folds the sidebar away beside it. On the right, all of it is mirrored; changing the side closes it.
 

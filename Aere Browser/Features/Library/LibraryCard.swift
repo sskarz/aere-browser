@@ -254,6 +254,8 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
 
     /// The rail, the pane's card and the gap to the sidebar.
     static let width: CGFloat = LibraryRailView.width + 340 + 4
+    /// In a small window.
+    static let leastWidth: CGFloat = 340
     /// Above and below the pane's card, like the page's.
     static let inset: CGFloat = 8
     static let detailHeight: CGFloat = 148
@@ -1005,6 +1007,9 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
     @objc private func deletePressed() { if let record = selectedCapture { actions.deleteCapture(record) } }
 
     // MARK: Layout
+
+    /// (Said over it where the page has no room for it.)
+    override var showsNoticesAbove: Bool { true }
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         NSSize(width: min(Self.width, maxWidth), height: 600)

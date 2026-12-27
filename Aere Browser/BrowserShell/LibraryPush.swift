@@ -121,8 +121,30 @@ final class LibraryPush {
 // MARK: - The root view's side of it
 
 extension BrowserRootView {
-    /// The Library's width in this window.
-    var libraryWidth: CGFloat { min(LibraryCard.width, bounds.width) }
+    /// The Library's width in this window: in a small one it is narrower, for the sidebar's sake.
+    var libraryWidth: CGFloat {
+        min(bounds.width, max(LibraryCard.leastWidth, min(LibraryCard.width, bounds.width - effectiveSidebarWidth - 2 * Self.bezelThickness)))
+    }
+
+    /// How far everything will be pushed once the Library is where it is going.
+    var libraryPushEnd: CGFloat { libraryPush.target == 0 ? 0 : isSidebarOnRight ? -libraryWidth : libraryWidth }
+
+    /// What can be seen of the page card once the Library is where it is going: a toast stays where it is put.
+    var seenPage: NSRect {
+        let card = settled(container.convert(container.cardRect, to: self))
+        return libraryPush.target == 0 ? card : seenPart(of: card.offsetBy(dx: libraryPushEnd, dy: 0))
+    }
+
+    /// Something opens at the page's far edge, or the sidebar changes sides: an open Library goes.
+    func leaveDrawer() {
+        if let overlay, overlay.isDrawer { overlay.onDismiss?() }
+    }
+
+    /// A Library on its way out, moving or fading, is gone at once.
+    func landLibrary() {
+        for view in outgoingOverlays where view.isDrawer { (view.card as? OverlayChoreography)?.landMotion() }
+        if libraryPush.target == 0 { libraryPush.finish() }
+    }
 
     /// How far the Library has everything pushed now, on whole pixels: to the right, or to the left with the sidebar on the
     /// right.

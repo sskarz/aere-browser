@@ -29,11 +29,10 @@ final class BrowserRootView: NSView {
     var chatControls: (() -> [NSRect])?
     /// Where a toast with an Undo may stand: the page card, or as much of it as is above the message boxes at its bottom.
     var toastAnchor: NSRect {
-        var card = settled(container.convert(container.cardRect, to: self))
-        // (The toast stays where it is put: where the card ends up, not where the Library has it now.)
-        if libraryPush.target != 0 { card = seenPart(of: card.offsetBy(dx: isSidebarOnRight ? -libraryWidth : libraryWidth, dy: 0)) }
+        var card = seenPage
         let toast: CGFloat = 46 + AereTheme.compactShadowOffset
-        for controls in (chatControls?() ?? []).sorted(by: { $0.minY > $1.minY }) {
+        let boxes = (chatControls?() ?? []).map { settled($0).offsetBy(dx: libraryPushEnd, dy: 0) }
+        for controls in boxes.sorted(by: { $0.minY > $1.minY }) {
             let strip = NSRect(x: card.minX + 20, y: card.maxY - 16 - toast, width: max(0, card.width - 40), height: toast)
             // (The toast ends 16 above its anchor's bottom, and 10 above the box, like the notice.)
             let height = controls.minY + 6 - card.minY
@@ -83,8 +82,8 @@ final class BrowserRootView: NSView {
             guard isSidebarOnRight != oldValue else { return }
             setAccessibilityValue(layoutDescription)
             // (The Library is on the sidebar's side: it doesn't change sides while it is open.)
-            if let overlay, overlay.isDrawer { overlay.onDismiss?() }
-            libraryPush.finish()
+            leaveDrawer()
+            landLibrary()
             needsLayout = true
             layoutSubtreeIfNeeded()
         }
@@ -92,7 +91,9 @@ final class BrowserRootView: NSView {
     /// The Library coming in at the window's edge, and everything it pushes aside (LibraryPush.swift).
     private(set) lazy var libraryPush = LibraryPush(root: self)
     /// Whether the collapsed sidebar is slid in over the page.
-    private(set) var isSidebarRevealed = false
+    private(set) var isSidebarRevealed = false {
+        didSet { if isSidebarRevealed != oldValue, libraryPush.isMoving { libraryPush.aimLights() } }
+    }
     /// The checker shadow under the floating sidebar.
     let floatingShadow = FloatingSidebarShadowView()
     /// (2026-12-18) The floating sidebar's ink outline, above it (and a Space slide's preview), below the header.
@@ -267,6 +268,7 @@ final class BrowserRootView: NSView {
         card.onCancel = onDismiss
         view.frame = bounds
         if view.isDrawer {
+            view.drawerWidth = libraryWidth
             view.drawerOffset = libraryPushOffset
             // The sidebar beside it goes on working.
             view.passesThrough = { [weak self] point in
@@ -323,6 +325,7 @@ final class BrowserRootView: NSView {
 
     func showFindBar(_ bar: FindBarView) {
         guard findBar !== bar else { return }
+        leaveDrawer()
         finishFindBarBlend()
         findBar?.removeFromSuperview()
         findBar = bar
@@ -336,6 +339,7 @@ final class BrowserRootView: NSView {
     /// (M16c) Shows the Ask on Page answer card under the find bar (no blend: it appears with the first question).
     func showAskCard(_ card: AskCardView) {
         guard askCard !== card else { return }
+        leaveDrawer()
         askCard?.removeFromSuperview()
         askCard = card
         addSubview(card, positioned: .below, relativeTo: floatsSidebar ? floatingShadow : bezel)
@@ -599,7 +603,7 @@ final class BrowserRootView: NSView {
         landCollapseTransition()
         finishFloatingSlide()
         // (The Library on its way out moves the sidebar too.)
-        if libraryPush.target == 0 { libraryPush.finish() }
+        if overlay?.isDrawer != true { landLibrary() }
     }
 
     /// Ends a collapse / expand transition in flight at its final state: settled layout, panes fill the card. A floating
@@ -946,7 +950,10 @@ final class BrowserRootView: NSView {
         // ⌘S beside the open Library: the sidebar goes towards the window's edge, which is under the Library now.
         let veil = push == 0 ? 1 : 1 - (transition?.hidden ?? 0)
         for view in [sidebar, floatingOutline] as [NSView] where view.alphaValue != veil { view.alphaValue = veil }
-        for view in [overlay].compactMap({ $0 }) + outgoingOverlays where view.isDrawer { view.drawerOffset = push }
+        for view in [overlay].compactMap({ $0 }) + outgoingOverlays where view.isDrawer {
+            view.drawerWidth = libraryWidth
+            view.drawerOffset = push
+        }
         // `headerInset` no longer lays the sidebar out on every pass: a new size still does (as it always did).
         if sidebar.frame.size != sidebarFrame.size { sidebar.needsLayout = true }
         sidebar.frame = sidebarFrame
@@ -980,7 +987,7 @@ final class BrowserRootView: NSView {
         // (Pushed aside by the Library, the page card runs off the window: what is said on it stays in view.)
         let seen = seenPart(of: card)
         let zoomSize = ZoomIndicatorView.size
-        zoomIndicator.frame = NSRect(x: card.midX - zoomSize.width / 2, y: card.minY + 14, width: zoomSize.width,
+        zoomIndicator.frame = NSRect(x: seen.midX - zoomSize.width / 2, y: card.minY + 14, width: zoomSize.width,
                                      height: zoomSize.height)
         if !cue.isHidden {
             let cueWidth = cue.preferredWidth(maxWidth: max(CueView.mascotSize, card.width - 32))
@@ -998,8 +1005,8 @@ final class BrowserRootView: NSView {
         }
         pageNotice.frame = notice
         if !sharedSpaceOffer.isHidden {
-            let offerWidth = sharedSpaceOffer.preferredWidth(maxWidth: max(120, card.width - 40))
-            sharedSpaceOffer.frame = NSRect(x: card.midX - offerWidth / 2, y: card.minY + 14, width: offerWidth,
+            let offerWidth = sharedSpaceOffer.preferredWidth(maxWidth: max(120, seen.width - 40))
+            sharedSpaceOffer.frame = NSRect(x: seen.midX - offerWidth / 2, y: card.minY + 14, width: offerWidth,
                                             height: SharedSpaceOfferView.height)
         }
         // (2026-12-11) The download tag follows the Downloads button (or the page card's corner while the sidebar is away).
@@ -1217,7 +1224,10 @@ final class BrowserRootView: NSView {
     private func layoutHeader(_ frame: NSRect) {
         guard spreadsHeader else {
             header.spread = nil
-            header.frame = frame
+            // (In a small window the Library pushes a sidebar on the right partly out: the window's buttons stay in.)
+            let least = Self.bezelThickness + 12
+            let start = isSidebarOnRight && libraryPush.isShowing && !floatsSidebar ? max(frame.minX, least) : frame.minX
+            header.frame = NSRect(x: start, y: frame.minY, width: max(TrafficLightsView.fittingWidth, frame.maxX - start), height: frame.height)
             return
         }
         let corner = Self.bezelThickness + 12 - libraryPush.lightsAway * libraryWidth

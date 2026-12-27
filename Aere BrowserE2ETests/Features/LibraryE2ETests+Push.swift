@@ -148,4 +148,31 @@ extension LibraryE2ETests {
         XCTAssertEqual(root.libraryPush.place, 0)
         XCTAssertEqual(root.libraryPush.movesStarted, moves)
     }
+
+    /// (Review) What opens at the page's far edge puts the Library away first, and a small window keeps its buttons in sight.
+    func testFindAndTheAgentPanePutTheLibraryAwayAndASmallWindowKeepsItsButtons() async throws {
+        let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        _ = try await openTabAndWait(fixtureURL("/page-a"))
+        let root = browser.rootView
+        browser.showLibrary()
+        browser.showFind()
+        XCTAssertNil(browser.libraryCard)
+        window.layoutIfNeeded()
+        XCTAssertTrue(root.bounds.contains(try XCTUnwrap(driver.findView(identifier: "aere.findBar", in: window)).frame))
+        browser.closeFind()
+
+        window.setContentSize(NSSize(width: 560, height: 420))
+        defer { AereSettings.shared.setSidebarOnRight(false) }
+        for isRight in [false, true] {
+            AereSettings.shared.setSidebarOnRight(isRight)
+            browser.showLibrary()
+            window.layoutIfNeeded()
+            let lights = try XCTUnwrap(driver.findView(identifier: "aere.trafficLights", in: window))
+            XCTAssertTrue(root.bounds.contains(lights.convert(lights.bounds, to: root)), "In the window (right: \(isRight))")
+            let card = try XCTUnwrap(browser.libraryCard)
+            XCTAssertTrue(root.bounds.contains(card.convert(card.bounds, to: root)))
+            browser.dismissOverlay()
+        }
+    }
 }

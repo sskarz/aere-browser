@@ -18,6 +18,7 @@
 
 import AppKit
 import QuartzCore
+import SwiftUI
 
 final class RecentDownloadsCard: OverlayCardView, DownloadListCard {
     private typealias T = AereMotion.Timing.DownloadsMenu
@@ -132,9 +133,9 @@ final class RecentDownloadsCard: OverlayCardView, DownloadListCard {
 
     func downloadsChanged() {
         let all = provider()
-        let finished = all.filter { $0.status == .finished }.map(\.id)
-        if !finished.isEmpty { actions.markDownloadsSeen(finished) }
         let next = Self.recent(all)
+        let finished = next.filter { $0.status == .finished }.map(\.id)
+        if !finished.isEmpty { actions.markDownloadsSeen(finished) }
         let signature = DownloadRows.signature(of: next), structure = DownloadRows.structure(of: next)
         guard signature != self.signature else { return }
         self.signature = signature
