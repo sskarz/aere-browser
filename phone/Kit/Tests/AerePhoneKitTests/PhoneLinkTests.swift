@@ -1335,6 +1335,9 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(PhoneText.agentBefore(entry), "Codex")
         XCTAssertEqual(PhoneText.pickUp(entry)?.asked, "Fix it")
         var other = entry
+        other.from = "thread t3"
+        XCTAssertNil(PhoneText.agentBefore(other), "another agent's words, not Aere's line")
+        other = entry
         other.text += "\n\nAnd the header"
         XCTAssertNil(PhoneText.pickUp(other))
         entry.from = nil

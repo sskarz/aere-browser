@@ -127,7 +127,8 @@ public enum PhoneText {
 
     /// What Aere told an agent that took over from another. Nil: it is something else, or has a message in it too.
     public static func pickUp(_ entry: RemoteEntry) -> AgentPickUp? {
-        guard entry.kind == "user", entry.from != nil, let note = AgentPickUp(note: entry.text) else { return nil }
+        // (Only from Aere itself: a message of another agent's can begin with the same words.)
+        guard entry.kind == "user", let from = entry.from, from.hasPrefix("your chat with ") || from.hasSuffix(" (hand-off)") || from.hasPrefix("Aere · "), let note = AgentPickUp(note: entry.text) else { return nil }
         return AgentPickUp.end(in: entry.text).map { entry.text[$0...].allSatisfy(\.isWhitespace) } ?? true ? note : nil
     }
 

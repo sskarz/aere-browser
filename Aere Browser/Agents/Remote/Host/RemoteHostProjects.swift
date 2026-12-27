@@ -218,7 +218,7 @@ enum RemoteHostProjects {
             // As picked in the chat's own agent menu here, under the key it has on the phone.
             guard let next = await pane.handOver(source, to: choice, key: key) else { return RemoteHostActions.couldNotStart }
             guard next.takeFromAfar(message) else {
-                pane.goBack(from: next)
+                await pane.goBack(from: next)
                 return RemoteHostActions.cantTake
             }
             RemoteHostOptions.setUp(next, with: picks, from: offered)

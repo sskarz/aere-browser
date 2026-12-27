@@ -28,6 +28,13 @@ nonisolated public struct AgentPickUp: Equatable, Sendable {
     public static let askFirst = "Ask what to go on with."
     public static let endings = [personFollows, messageFollows, carryOn, askFirst]
 
+    private static let parts = [asked, askedLast, gotTo, summary, unread]
+
+    /// What was said, as the note quotes it: it can't look like the note's next part, and so not end the note early.
+    public static func quoted(_ text: String) -> String {
+        parts.reduce(text) { $0.replacingOccurrences(of: "\\n{2,}(?=\(NSRegularExpression.escapedPattern(for: $1)))", with: "\n", options: .regularExpression) }
+    }
+
     // MARK: What it says
 
     /// The agent before, as the note names it ("Claude Code").
@@ -49,7 +56,7 @@ nonisolated public struct AgentPickUp: Equatable, Sendable {
             agent = name.isEmpty ? nil : String(name)
         }
         // What was asked can hold blank lines: a part ends where the next one of the note begins, not at the next blank line.
-        let marks = ["\n\n" + Self.asked, "\n\n" + Self.askedLast, "\n\n" + Self.gotTo, "\n\n" + Self.summary, "\n\n" + Self.unread]
+        let marks = Self.parts.map { "\n\n" + $0 }
         var rest = note[first.endIndex...]
         func part(_ mark: String) -> String? {
             guard let begins = rest.range(of: mark) else { return nil }

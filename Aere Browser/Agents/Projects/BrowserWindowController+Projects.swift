@@ -409,7 +409,7 @@ extension BrowserWindowController {
             return parts.joined(separator: "\n\n")
         }
         func clip(_ text: String, _ limit: Int) -> String {
-            text.count > limit ? String(text.prefix(limit)) + "…" : text
+            AgentPickUp.quoted(text.count > limit ? String(text.prefix(limit)) + "…" : text)
         }
         // A chat that itself carried on from another: what that one was asked, not Aere's note about it.
         let notes = [AgentPaneChat.aereNoteSource, AgentPaneChat.aereAnswerSource, AgentPaneChat.codexAnswerSource]

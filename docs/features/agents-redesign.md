@@ -271,7 +271,7 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 ### Switch agent (mid-chat)
 
 (2026-12-27) Now it goes on in the same chat, with one line and nothing asked:
-[earlier-chat-and-memory.md](earlier-chat-and-memory.md#another-agent-takes-over). What follows is how it was.
+[earlier-chat-and-memory.md](earlier-chat-and-memory.md#another-agent-takes-over). Until then:
 
 - After the first message the chip's menu is **"Switch agent"**: the current agent says "This chat", the others
   "Continue in a new chat".

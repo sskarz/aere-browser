@@ -3294,42 +3294,57 @@ final class AgentPaneController {
     /// chat gets one line of it ("Codex picks up"); the note behind that goes to the agent with the next message, or at once when the one
     /// before was cut off (`AgentPaneChat.takeOver`). Nothing is asked. Until then, picking the agent before again takes it all back.
     func switchAgent(of chat: AgentPaneChat, to choice: AgentPaneAgentChoice) {
-        switchWait?.cancel()
+        let last = switchWait
+        last?.cancel()
         switchWait = Task { [weak self, weak chat] in
-            // (Mini, 2026-12-25) Its agent still brings back what was said: without it there is nothing to pass on.
-            let end = Date().addingTimeInterval(30)
-            while let chat, chat.isBeingReopened, Date() < end {
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            }
+            // (The one picked before may be waiting for the turn to stop: that one gives the chat back first.)
+            await last?.value
+            await Self.waitUntilOpened(chat)
             guard let self, let chat, !Task.isCancelled, self.chats.contains(where: { $0 === chat }) else { return }
+            defer { if !Task.isCancelled { self.switchWait = nil } }
             guard !chat.isBeingReopened else {
-                self.switchWait = nil
                 self.browser?.rootView.pageNotice.show("That chat is still being opened. Try again in a moment.", kind: .problem)
                 return
             }
             // Nothing went to the one picked before: the chat is still the one before that's.
-            let from = chat.isTakingOver ? self.goBack(from: chat) : chat
+            let from = chat.isTakingOver ? await self.goBack(from: chat) : chat
             if let from, from === chat || from.choice.kind != choice.kind { _ = await self.handOver(from, to: choice) }
-            self.switchWait = nil
         }
+    }
+
+    /// (Mini, 2026-12-25) Its agent still brings back what was said: without it there is nothing to pass on.
+    private static func waitUntilOpened(_ chat: AgentPaneChat?) async {
+        let end = Date().addingTimeInterval(30)
+        while let chat, chat.isBeingReopened, Date() < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
     /// `chat` goes on with `choice` in its place. `key`: the one it gets there (a phone picked the agent), else its own. Nil: it couldn't.
     func handOver(_ chat: AgentPaneChat, to choice: AgentPaneAgentChoice, key: UUID? = nil) async -> AgentPaneChat? {
-        guard !chat.isSetAside else { return nil }
         if chat.isTakingOver {
-            guard let earlier = goBack(from: chat) else { return nil }
+            guard let earlier = await goBack(from: chat) else { return nil }
             return await handOver(earlier, to: choice, key: key)
         }
+        await Self.waitUntilOpened(chat)
+        guard !chat.isSetAside, !chat.isBeingReopened, !Task.isCancelled, chats.contains(where: { $0 === chat }) else { return nil }
         let carriesOn = key == nil && chat.wasCutOff
-        let unsent = chat.stopForNext()
+        var unsent = chat.stopForNext()
         // Its last words are kept, and two agents never work in one folder.
         let end = Date().addingTimeInterval(3)
-        while chat.isBusy, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
-        guard let index = chats.firstIndex(where: { $0 === chat }), chat.phase != .closed, browser?.isClosingWindow == false else { return nil }
+        while chat.isBusy, Date() < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+        // (What the turn already had of the queue, and didn't get to.)
+        unsent.afar += chat.takeWaitingFromAfar()
+        guard let index = chats.firstIndex(where: { $0 === chat }), chat.phase != .closed, browser?.isClosingWindow == false else {
+            if chat.phase != .closed { chat.keep(unsent) }
+            return nil
+        }
+        // Another agent was picked meanwhile, its own say.
+        guard !Task.isCancelled else {
+            chat.goOnAfterAll(with: unsent)
+            return nil
+        }
         let queued = chat.takeDraftToRestore()
         queued.map { chat.putBackIntoBox($0.files) }
-        let typed = [queued?.text, takeDraft(of: chat)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let typed = [chat.takeUnsentText(), queued?.text, takeDraft(of: chat)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         let wasHere = chat === self.chat, wasInPanel = !isThreadPane && chat === threadPane?.chat
         if chat.isNewChat, unsent.isEmpty {
             // Its only message had not gone out: the agent starts with that, from the box.
@@ -3364,13 +3379,13 @@ final class AgentPaneController {
 
     /// The chat with the agent before, as it was, before the picked one got anything. Nil: it did.
     @discardableResult
-    func goBack(from chat: AgentPaneChat) -> AgentPaneChat? {
+    func goBack(from chat: AgentPaneChat) async -> AgentPaneChat? {
         guard let index = chats.firstIndex(where: { $0 === chat }) else { return nil }
         let wasHere = chat === self.chat, wasInPanel = !isThreadPane && chat === threadPane?.chat
-        guard var earlier = chat.giveBack() else { return nil }
+        guard var (earlier, unsent) = chat.giveBack() else { return nil }
         let queued = chat.takeDraftToRestore()
         queued.map { chat.putBackIntoBox($0.files) }
-        let typed = [queued?.text, takeDraft(of: chat)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let typed = [chat.takeUnsentText(), queued?.text, takeDraft(of: chat)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         let files = chat.attachments.handOverPending()
         // Before the other one ends: the folder they share is this one's again.
         chats.insert(earlier, at: index)
@@ -3378,10 +3393,14 @@ final class AgentPaneController {
         keepsPanel = wasInPanel
         closeChat(chat, ask: false, reselect: false)
         keepsPanel = false
-        let key = earlier.projectKey
-        Task { await EarlierChats.dropOwnPart(of: key) }
-        if earlier.wasEndedForNext, let again = startAgain(earlier, words: "", shows: false) { earlier = again }
+        if earlier.wasEndedForNext, let again = startAgain(earlier, words: "", shows: false) {
+            unsent.afar += earlier.takeUnsentFromAfar()
+            earlier = again
+        }
+        earlier.goOnAfterAll(with: unsent)
         show(earlier, wasHere: wasHere, wasInPanel: wasInPanel, words: typed, files: files)
+        // Before another one takes over and writes its own. (One that a phone picked had a key of its own.)
+        if chat.projectKey == earlier.projectKey { await EarlierChats.dropOwnPart(of: chat.projectKey) } else { EarlierChats.drop(chat.projectKey) }
         return earlier
     }
 
@@ -3540,7 +3559,7 @@ final class AgentPaneController {
             next = startChat(choice, model: failed.model, workplace: Self.place(after: earlier),
                              project: spaceID.map { AgentProjectStart(spaceID: $0, isCoordinator: isCoordinator, startedByCoordinator: byCoordinator,
                                                                       origin: isCoordinator ? nil : origin, key: key) },
-                             shows: shows, profileID: failed.profileID, takingOver: (earlier, .init(), failed.carriesOnByItself), key: key)
+                             shows: shows, profileID: failed.profileID, takingOver: (earlier, failed.unsentForAgain, failed.carriesOnByItself), key: key)
             if next != nil { failed.handOnBefore() }
         } else if let spaceID {
             if var record = ProjectChatStore.record(key) {

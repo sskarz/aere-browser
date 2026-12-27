@@ -268,6 +268,66 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(first.isAlive, "the one before is let go of once Codex has the chat")
     }
 
+    /// (Review) Another agent is picked before the first one got anything: only the last pick counts, and it can look up what was said.
+    func testTheLastPickCounts() async throws {
+        let rig = paneRig()
+        let kinds: [AgentPaneAgentKind] = [.claude, .codex, .antigravity]
+        rig.launcher.choiceList = kinds.map { AgentPaneAgentChoice(kind: $0, displayName: AereAgent(kind: $0).displayName, isAvailable: true, unavailableReason: nil, models: []) }
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("rename the export button", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let old = try XCTUnwrap(panes.chat)
+        panes.agentPicked(.codex)
+        _ = await waitUntil(timeout: 5) { panes.chat?.choice.kind == .codex && panes.chat?.phase == .ready }
+        panes.agentPicked(.antigravity)
+        _ = await waitUntil(timeout: 5) { panes.chat?.choice.kind == .antigravity && panes.chat?.phase == .ready }
+        let last = try XCTUnwrap(panes.chat)
+        XCTAssertTrue(last.before === old)
+        XCTAssertEqual(try paneView(controller).transcript.pickUpRows.map(\.agents), [.init(before: "Claude Code", now: AereAgent(kind: .antigravity).displayName)])
+        let kept = await EarlierChats.record(last.projectKey)
+        XCTAssertEqual(kept?.parts.count, 1, "the note says to look there")
+
+        // Picked while the turn of the one before still stops.
+        panes.agentPicked(.claude)
+        _ = await waitUntil(timeout: 5) { panes.chat === old }
+        try await paneSend("[slow] and make it blue", controller: controller, window: window)
+        _ = await waitUntil(timeout: 5) { old.isRunning }
+        let codexes = rig.launcher.clients.filter { $0.kind == .codex }.count
+        panes.agentPicked(.codex)
+        _ = await waitUntil(timeout: 5) { old.isSetAside || panes.chat !== old }
+        panes.agentPicked(.antigravity)
+        _ = await waitUntil(timeout: 8) { panes.chat?.choice.kind == .antigravity && panes.chat?.isTakingOver == false }
+        XCTAssertEqual(panes.chat?.choice.kind, .antigravity)
+        XCTAssertTrue(rig.launcher.clients.filter { $0.kind == .codex }.dropFirst(codexes).allSatisfy { $0.prompts.isEmpty }, "Codex was told nothing")
+        XCTAssertEqual(panes.chats.count, 1)
+        panes.chat?.cancel()
+        _ = await paneWaitTurn(controller)
+    }
+
+    /// (Review) A message the picked agent didn't take isn't lost when the one before is picked again.
+    func testAMessageTheNextAgentRefusedComesBack() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = chipChoices()
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("rename the export button", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let old = try XCTUnwrap(panes.chat), rows = old.entries.count
+        panes.agentPicked(.codex)
+        _ = await waitUntil(timeout: 5) { panes.chat !== old && panes.chat?.phase == .ready }
+        try await paneSend("[signed-out] and make it blue", controller: controller, window: window)
+        let refused = try XCTUnwrap(panes.chat)
+        _ = await waitUntil(timeout: 5) { !refused.isBusy && refused.turnProblem != nil }
+        XCTAssertTrue(refused.isTakingOver)
+        panes.agentPicked(.claude)
+        _ = await waitUntil(timeout: 5) { panes.chat === old }
+        XCTAssertEqual(old.entries.count, rows)
+        XCTAssertEqual(try paneView(controller).composer.string, "[signed-out] and make it blue")
+    }
+
     /// (PR 2 review) In a project Space the new chat box is not a thread: no number, not listed, and a thread that
     /// starts (here "@claude …") takes its place instead of sitting beside it.
     func testProjectNewChatBoxIsNotAThreadAndGivesWayToOne() async throws {

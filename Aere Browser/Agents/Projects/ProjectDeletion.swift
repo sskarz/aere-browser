@@ -196,7 +196,7 @@ enum ProjectDeletion {
     static func loss(ofThread key: UUID) -> Loss? {
         if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }) {
             if chat.isAtWork { return .work }
-            return chat.hasBeenTalkedIn && !chat.canBeReopened ? .session : nil
+            return chat.hasBeenTalkedIn && !chat.keptAs.canBeReopened ? .session : nil
         }
         guard let record = ProjectChatStore.record(key), !record.entries.isEmpty else { return nil }
         return record.sessionID == nil ? .session : nil

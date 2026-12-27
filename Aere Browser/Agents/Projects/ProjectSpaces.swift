@@ -35,7 +35,6 @@ enum ProjectSpaces {
     /// Posted (no object) when a thread, the coordinator, the inbox or a project changed.
     static let didChangeNotification = Notification.Name("aere.projectSpaces.didChange")
     static let mutedKey = "aere.projects.muted"
-    /// (2026-12-25) Another key than before: who agreed to a note going is told once that the whole chat can be looked up.
     /// At most this many threads per project at once (the coordinator can't start more; the person can, as before, up to the
     /// window's chat limit).
     static var maxThreadsForCoordinator = 6
