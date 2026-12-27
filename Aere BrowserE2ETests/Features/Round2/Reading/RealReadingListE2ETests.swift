@@ -27,12 +27,6 @@ final class RealReadingListE2ETests: AereE2ETestCase {
         try super.tearDownWithError()
     }
 
-    private static func looksLikeBotWall(_ title: String) -> Bool {
-        let lower = title.lowercased()
-        return ["just a moment", "attention required", "access denied", "are you a robot", "verify you are human",
-                "unusual traffic", "request blocked", "403 forbidden", "too many requests"].contains { lower.contains($0) }
-    }
-
     /// Loads `address` once, adds it by the page menu, opens its saved copy; returns nothing, prints the result.
     private func check(_ slug: String, _ address: String, expect phrase: String) async throws {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])

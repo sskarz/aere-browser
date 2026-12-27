@@ -78,7 +78,6 @@ final class AgentsOnboardingStep: NSObject, OnboardingAgentsStep {
             self.listings = AereAgentRoster.merge(choices: choices, statuses: list,
                                                   trustsChoices: AereAgentRoster.trustsChoices(from: launcher))
             AereAgentRoster.lastSeen = self.listings
-            AereAgentRoster.lastStatuses = list
             if self.connectAll { self.picked = Set(self.found.map(\.target)) }
             self.panel.setStatus("")
             self.render()

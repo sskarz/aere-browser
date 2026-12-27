@@ -49,28 +49,8 @@ final class ReadmeClipRecorder {
         try? FileManager.default.removeItem(at: output)
         writer = try AVAssetWriter(outputURL: output, fileType: .mp4)
         let width = Int(Self.outputSize.width), height = Int(Self.outputSize.height)
-        input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: width,
-            AVVideoHeightKey: height,
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-            ],
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: 6_000_000,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-                AVVideoExpectedSourceFrameRateKey: Int(Self.fps),
-                AVVideoMaxKeyFrameIntervalKey: Int(Self.fps) * 2,
-            ],
-        ])
-        input.expectsMediaDataInRealTime = false
-        adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: width,
-            kCVPixelBufferHeightKey as String: height,
-        ])
+        input = .demoVideo(width: width, height: height, bitrate: 6_000_000, fps: Self.fps)
+        adaptor = input.demoPixels(width: width, height: height)
         writer.add(input)
         guard writer.startWriting() else {
             throw SmoothnessDemoRecorder.RecorderError.writer(writer.error?.localizedDescription ?? "startWriting failed")

@@ -46,6 +46,10 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         await saveComposedSnapshot(window: window, "pages-auth-sheet-light")
 
         try typeInto("aere.httpAuthUsername", "alice", in: window)
+        driver.pressKey("\t", keyCode: 48, in: window)
+        let passwordField = try XCTUnwrap(driver.findView(identifier: "aere.httpAuthPassword", in: window) as? NSTextField)
+        XCTAssertTrue(window.firstResponder === passwordField.currentEditor(), "Tab goes to the password")
+        XCTAssertNotNil(tab.state.httpAuthPrompt, "Tab sends nothing")
         try typeInto("aere.httpAuthPassword", "wrong", in: window)
         try realPress("aere.httpAuthLogInButton", in: window)
         let retried = await waitUntil(timeout: 8) { self.driver.findView(identifier: "aere.httpAuthFailedNote", in: window) != nil }

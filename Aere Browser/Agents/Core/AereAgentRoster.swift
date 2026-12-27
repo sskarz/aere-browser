@@ -171,8 +171,6 @@ enum AereAgentRoster {
 
     /// The last merged list any place read (menus built at once show what was last seen).
     @MainActor static var lastSeen: [AereAgentListing]?
-    /// The connector's statuses as last read (a list drawn before its own read uses them, so its words don't flip).
-    @MainActor static var lastStatuses: [AgentConnectTargetStatus]?
 
     /// Whether the chat detection `launcher` gives can be trusted for presence (see `merge`).
     @MainActor static func trustsChoices(from launcher: (any AgentPaneLaunching)?) -> Bool {
@@ -198,7 +196,6 @@ enum AereAgentRoster {
             }
         }
         let statuses = await AgentServices.shared.connectors?.targets()
-        if let statuses { lastStatuses = statuses }
         // The caller keeps it as `lastSeen` once it knows the answer isn't stale.
         return merge(choices: choices, statuses: statuses, trustsChoices: given != nil || trustsChoices(from: launcher))
     }

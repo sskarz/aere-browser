@@ -1437,8 +1437,6 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     private var beforeResize: AgentPaneRowsBefore?
     private var laidOutWidth: CGFloat = 0
-    /// Row relayouts (tests: a streamed chunk relays out one row, not all).
-    private(set) var measuredRows = 0
     /// The Aere working mark below the last row while a turn runs.
     let working = AgentPaneWorkingView(frame: .zero)
     /// Opens a link from an answer (the controller opens it in a new tab).
@@ -1634,7 +1632,6 @@ final class AgentPaneTranscriptView: NSScrollView {
             }
             (rows[index] as? AgentPaneRelayRow)?.isStart = index == firstMessage
             heights[index] = rows[index].height(forWidth: width)
-            measuredRows += 1
         }
         let pickUps = AgentPickUpRow.agents(in: entries, now: agentName)
         for (index, agents) in pickUps where index < rows.count { (rows[index] as? AgentPickUpRow)?.agents = agents }
