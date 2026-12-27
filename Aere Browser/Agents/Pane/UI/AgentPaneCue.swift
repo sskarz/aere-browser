@@ -7,7 +7,7 @@
 //  the box takes him along when the first message goes. He shows what the agent does:
 //
 //    at rest     looks at what is being typed, or at the pointer when it is near; fidgets once, asleep after a while
-//    at work     thinks under a cloud, reads line by line, writes his card full, or looks at the pen of the working line; two
+//    at work     thinks beside a cloud, reads line by line, writes his card full, or looks at the pen of the working line; two
 //                more look over the edge while several tools run at once
 //    needs you   comes up with a red "!", looks at the question, knocks, and leans to the answer under the pointer
 //    done        turns over: happy eyes and a red check, for a moment; after a long job he jumps for joy
@@ -36,7 +36,8 @@ final class CuePerchView: CueStageView {
             self = switch phrase {
             case "thinking": .think
             case "writing", "editing files", "making an artifact", "working on an artifact": .write
-            case "using the browser", "searching", _ where ["reading", "looking", "checking"].contains(where: phrase.hasPrefix): .read
+            case "using the browser", "searching": .read
+            case _ where ["reading", "looking", "checking"].contains(where: phrase.hasPrefix): .read
             default: .other
             }
         }
@@ -432,7 +433,7 @@ final class CuePerchView: CueStageView {
         switch mood {
         case .rest: isAsleep ? 33 : 36
         // (What he writes is low on his card.)
-        case .work: doing == .write ? 54 : 41
+        case .work: doing == .write ? 54 : doing == .think ? 38 : 41
         case .ask: 52
         case .done: 50
         case .stuck: 44
@@ -446,7 +447,7 @@ final class CuePerchView: CueStageView {
         guard !figure.play.isOut else { return }
         let k = ledge?.scale ?? 0, x = (ledge?.point.x ?? 0) + figure.play.rest
         let hasRoom = ledge?.sides.map { x + (Self.mateX[1] + 45) * k < $0.upperBound } ?? false
-        let shows = isMany && mood == .work && !isDucked && !isAside && ledge?.isNew == false && hasRoom
+        let shows = isMany && mood == .work && doing != .think && !isDucked && !isAside && ledge?.isNew == false && hasRoom
         guard shows || !mates.isEmpty else { return }
         if mates.isEmpty {
             mates = Self.mateX.map { _ in

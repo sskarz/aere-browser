@@ -29,7 +29,7 @@ him with it.
 | Agent | Cue |
 | --- | --- |
 | at rest | looks at the caret while the box has words and the keyboard, else at a pointer within 190 pt (anywhere, in a new chat); fidgets once after 4 s, asleep after 9.5 s, awake again with either |
-| thinks | a cloud over him, his eyes wander |
+| thinks | a cloud beside him, his eyes wander |
 | reads, searches, uses the browser | his eyes go line by line |
 | writes, edits | he writes his card full, turns it over and goes on |
 | does anything else | looks at the pen of the working line; blinks |

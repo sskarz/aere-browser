@@ -39,7 +39,7 @@ struct CueFace: Equatable {
     var mark: Mark?
     /// Words stand on his card.
     var hasWords = false
-    /// A cloud over him: he thinks.
+    /// A cloud beside him: he thinks.
     var thinks = false
     /// Sound comes to him from both sides.
     var hears = false
@@ -218,8 +218,8 @@ final class CueBody {
     static let ear: CGFloat = 27
 
     private static func corner(_ x: CGFloat, _ y: CGFloat, from degrees: CGFloat) -> [CGPoint] {
-        (0...5).map { step in
-            let angle = (degrees + 18 * CGFloat(step)) * .pi / 180
+        (0...8).map { step in
+            let angle = (degrees + 11.25 * CGFloat(step)) * .pi / 180
             return CGPoint(x: x + CueArt.radius * cos(angle), y: y + CueArt.radius * sin(angle))
         }
     }

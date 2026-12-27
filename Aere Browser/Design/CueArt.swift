@@ -55,12 +55,12 @@ enum CueArt {
         })
     }
 
-    /// Where the cloud floats, and the cloud: two puffs that lead to it, and itself.
-    static let cloudPoint = CGPoint(x: 66, y: -20)
+    /// Where the cloud floats, and the cloud: two puffs that lead to it, and itself. (Beside him: over him are the last words of the chat.)
+    static let cloudPoint = CGPoint(x: 90, y: 32)
     static var cloud: CGPath {
         let path = CGMutablePath()
-        path.addEllipse(in: CGRect(x: -35.5, y: 22.5, width: 9, height: 9))
-        path.addEllipse(in: CGRect(x: -28.5, y: 8.5, width: 13, height: 13))
+        path.addEllipse(in: CGRect(x: -43, y: 14, width: 8, height: 8))
+        path.addEllipse(in: CGRect(x: -34, y: 5, width: 11, height: 11))
         func curve(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat, _ x: CGFloat, _ y: CGFloat) {
             path.addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: a, y: b), control2: CGPoint(x: c, y: d))
         }
