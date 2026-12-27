@@ -154,7 +154,7 @@ final class TopTabsParts: NSObject {
         }
         let kept = Set((next.pinned + next.today).map(\.id))
         let gone = zip(s.content.pinned + s.content.today, s.pinnedRows + s.todayRows).filter { !kept.contains($0.0.id) }.map(\.1)
-        change.wasInSight = selectedRow.map { $0.frame.minX >= inSight.lowerBound && $0.frame.maxX <= inSight.upperBound } ?? false
+        change.wasInSight = isSelectedInSight
         guard !gone.isEmpty else { return change }
         if held == nil, hover.hasPointer { held = .init(tab: tabs.tab, named: tabs.named) }
         guard s.settlesChanges, s.swipeOffset == 0, InkSettle(in: s) != nil else { return change }
@@ -275,7 +275,10 @@ final class TopTabsParts: NSObject {
         s.addressPill.frame = first.pill
         s.layoutPageTools()
 
+        // (In a window that gets narrower too.)
+        let keeps = s.bounds.size != lastSize && isSelectedInSight
         layoutTabs(width: width)
+        if keeps { showSelected(animated: false) }
         s.dropIndicator.frame = s.bounds
         s.lookOverlay?.frame = s.lookBounds
         if s.swipeOffset != 0 { for view in spaceParts { view.frame.origin.x += s.swipeOffset } }
@@ -495,6 +498,11 @@ final class TopTabsParts: NSObject {
     private var selectedRow: NSView? {
         guard let selected = sidebar.content.selectedID else { return nil }
         return line.first { ($0 as? SidebarDraggable)?.dragItemID == selected }
+    }
+
+    private var isSelectedInSight: Bool {
+        let clear = inSight
+        return selectedRow.map { $0.frame.minX >= clear.lowerBound && $0.frame.maxX <= clear.upperBound } ?? false
     }
 
     /// What of the line isn't under a pile.
