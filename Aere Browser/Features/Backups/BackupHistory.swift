@@ -198,7 +198,7 @@ nonisolated extension BackupFiles {
     private static func cleanSavedTabs(inDatabase url: URL) throws -> Bool {
         let db = try SQLiteConnection(url: url)
         defer { db.close() }
-        guard try AereStore.cleanSavedTabs(db) || db.scalarInt("PRAGMA freelist_count") > 0 else { return false }
+        guard try AereStore.cleanSavedTabs(AereStore.savedTabs(db), in: db) || db.scalarInt("PRAGMA freelist_count") > 0 else { return false }
         try writeAnew(db, at: url)
         return true
     }

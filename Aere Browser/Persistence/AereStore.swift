@@ -1137,36 +1137,50 @@ nonisolated final class AereStore: @unchecked Sendable {
     /// older one may have written meanwhile. Whether there was anything; nil: it didn't get done, so it has to be tried again.
     func cleanSavedTabs(build: String) async -> Bool? {
         let mark = "SELECT value FROM meta WHERE key = 'saved_tabs_clean'"
-        let found: Bool? = await read(nil) { db in try db.scalarString(mark) == build ? false : try Self.cleanSavedTabs(db) }
-        guard let found else { return nil }
-        // (Of its own: what waits for the database comes in between.)
+        guard let rows = await read([SavedTabRow]?.none, { db in try db.scalarString(mark) == build ? [] : try Self.savedTabs(db) }) else { return nil }
+        var found = false
+        // (A few at a time: what else waits for the database comes in between.)
+        for start in stride(from: 0, to: rows.count, by: 20) {
+            let some = rows[start..<min(start + 20, rows.count)]
+            guard let isChanged = await read(Bool?.none, { db in try Self.cleanSavedTabs(some, in: db) }) else { return nil }
+            found = found || isChanged
+        }
+        let isFound = found
         return await read(nil) { db in
             let last = try db.scalarString(mark)
-            guard last != build else { return found }
+            guard last != build else { return isFound }
             // (Earlier states of the same tabs lie in the free pages.)
-            if try found || (last == nil && db.scalarInt("PRAGMA freelist_count") > 0) {
+            if try isFound || (last == nil && db.scalarInt("PRAGMA freelist_count") > 0) {
                 defer { try? db.execute("PRAGMA temp_store=MEMORY") }
                 try db.execute("PRAGMA temp_store=FILE; VACUUM")
             }
             try db.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('saved_tabs_clean', ?)", [.text(build)])
             _ = try db.scalarString("PRAGMA wal_checkpoint(TRUNCATE)")
-            return found
+            return isFound
+        }
+    }
+
+    struct SavedTabRow: Sendable {
+        var table: String
+        var row: Int64
+    }
+
+    static func savedTabs(_ db: SQLiteConnection) throws -> [SavedTabRow] {
+        try ["sidebar_items", "archived_tabs"].flatMap { table in
+            try db.rows("SELECT rowid FROM \(table) WHERE interaction_state IS NOT NULL", []) { SavedTabRow(table: table, row: $0.int64(0)) }
         }
     }
 
     /// Whether anything had to be left out. The caller writes the file anew then.
-    static func cleanSavedTabs(_ db: SQLiteConnection) throws -> Bool {
+    static func cleanSavedTabs(_ rows: some Sequence<SavedTabRow>, in db: SQLiteConnection) throws -> Bool {
         var found = false
         try db.transaction {
-            for table in ["sidebar_items", "archived_tabs"] {
-                for row in try db.rows("SELECT rowid FROM \(table) WHERE interaction_state IS NOT NULL", [], { $0.int64(0) }) {
-                    // (One at a time: together they can be large.)
-                    guard let state = try db.rows("SELECT interaction_state FROM \(table) WHERE rowid = ?", [.integer(row)], { $0.data(0) }).first else { continue }
-                    let kept = SavedTabState.forDisk(state)
-                    guard kept != state else { continue }
-                    try db.run("UPDATE \(table) SET interaction_state = ? WHERE rowid = ?", [.optionalBlob(kept), .integer(row)])
-                    found = true
-                }
+            for row in rows {
+                guard let state = try db.rows("SELECT interaction_state FROM \(row.table) WHERE rowid = ?", [.integer(row.row)], { $0.data(0) }).first else { continue }
+                let kept = SavedTabState.forDisk(state)
+                guard kept != state else { continue }
+                try db.run("UPDATE \(row.table) SET interaction_state = ? WHERE rowid = ?", [.optionalBlob(kept), .integer(row.row)])
+                found = true
             }
             // (A stop before the file is written anew: the next start does it.)
             if found { try db.run("DELETE FROM meta WHERE key = 'saved_tabs_clean'") }
