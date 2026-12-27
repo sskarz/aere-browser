@@ -25,7 +25,7 @@ struct SpaceLists: View {
         ZStack(alignment: .topLeading) {
             ForEach(Array(model.sidebar.spaces.enumerated()), id: \.element.id) { index, space in
                 if stage.drawn.contains(index) {
-                    SpaceList(space: space, edges: edges)
+                    SpaceList(space: space, clip: clip, edges: edges)
                         .frame(width: width, height: clip, alignment: .top)
                         .modifier(SpaceInk(look: space.look))
                         // (As the phone is, not as the Space beside it.)
@@ -61,9 +61,13 @@ nonisolated private struct AcrossNow: ViewModifier, Animatable {
 /// One Space: what stays, then Today. What is on screen lies on a card that glides from row to row.
 private struct SpaceList: View {
     let space: PhoneSpace
+    /// How high it is, or is going to be.
+    let clip: CGFloat
     let edges: EdgeInsets
     /// Where it is on the screen: rows are found by that.
     @State private var corner = CGPoint.zero
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var rest = ListRest()
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var isCalm
@@ -76,43 +80,53 @@ private struct SpaceList: View {
     }
 
     private func list(_ sidebar: PhoneSidebar, _ pinned: [PhoneItem], _ today: [PhoneItem], _ shown: UUID?, _ devices: [PhoneDevice]) -> some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                VStack(alignment: .leading, spacing: ListSize.between) {
-                    SyncNote()
-                    if !pinned.isEmpty {
-                        ListHeading(text: "Pinned") { EmptyView() }.rises(0)
-                        PinnedList(items: pinned, space: space.id, start: 1)
-                    }
-                    if !today.isEmpty || !devices.isEmpty { TodayHeading(space: space.id, hasTabs: !today.isEmpty).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage.noteRow(space.id, $0) }.padding(.top, pinned.isEmpty ? 0 : 6).rises(pinned.count + 1).transition(.opacity) }
-                    if !today.isEmpty { TodayList(items: today, space: space.id, start: pinned.count + 2) }
-                    if !devices.isEmpty {
-                        VStack(alignment: .leading, spacing: ListSize.between) { DeviceLists(devices: devices, space: space.id, start: pinned.count + today.count + 2) }.padding(.top, today.isEmpty ? 0 : 8).transition(.opacity)
+        ScrollView {
+            VStack(alignment: .leading, spacing: ListSize.between) {
+                SyncNote()
+                if !pinned.isEmpty {
+                    ListHeading(text: "Pinned") { EmptyView() }.rises(0)
+                    PinnedList(items: pinned, space: space.id, start: 1)
+                }
+                if !today.isEmpty || !devices.isEmpty { TodayHeading(space: space.id, hasTabs: !today.isEmpty).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage.noteRow(space.id, $0) }.padding(.top, pinned.isEmpty ? 0 : 6).rises(pinned.count + 1).transition(.opacity) }
+                if !today.isEmpty { TodayList(items: today, space: space.id, start: pinned.count + 2) }
+                if !devices.isEmpty {
+                    VStack(alignment: .leading, spacing: ListSize.between) { DeviceLists(devices: devices, space: space.id, start: pinned.count + today.count + 2) }.padding(.top, today.isEmpty ? 0 : 8).transition(.opacity)
+                }
+            }
+            .padding(edges)
+            .backgroundPreferenceValue(ShownRow.self) { Slab(row: $0) }
+            .backgroundPreferenceValue(RestingRow.self) { row in
+                GeometryReader { list in
+                    Color.clear.onChange(of: ListRest.Spot(row: row.map { list[$0].maxY }, all: list.size.height), initial: true) { _, spot in
+                        rest.spot = spot
+                        settle()
                     }
                 }
-                .padding(edges)
-                .backgroundPreferenceValue(ShownRow.self) { Slab(row: $0) }
-                .overlay { if space.id == sidebar.current { DropMark().transition(.opacity) } }
-                .environment(\.rowShown, shown)
-                .environment(\.rowBeside, space.id == sidebar.current ? shown.flatMap { model.pair?.other(than: $0) } : nil)
-                .animation(Feel.panel.moving(isCalm), value: Rows(items: sidebar.items.filter { $0.space == space.id }))
-                .animation(Feel.panel.moving(isCalm), value: shown)
-                .animation(Feel.panel.moving(isCalm), value: notes)
-                .animation(Feel.panel.moving(isCalm), value: devices)
-                .animation(Feel.panel.moving(isCalm), value: model.browser.openDevices)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stage.measured($0, of: space.id) }
             }
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize)
-            .modifier(SoftEnds(axis: .vertical, most: 26))
-            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { corner = $0 }
-            .onDrop(of: [.aereTab], delegate: RowDrop(space: space.id, corner: corner, hasHeading: !today.isEmpty || !devices.isEmpty, model: model, stage: stage))
-            .sensoryFeedback(.selection, trigger: stage.place) { _, new in new != nil }
-            // Where the person is, in a long list. (No further than it takes: the headings stay whole.)
-            .onAppear { reveal(in: reader) }
-            .onChange(of: stage.rises) { reveal(in: reader) }
-            .onChange(of: model.isBesideTabs) { reveal(in: reader) }
+            .overlay { if space.id == sidebar.current { DropMark().transition(.opacity) } }
+            .environment(\.rowShown, shown)
+            .environment(\.rowBeside, space.id == sidebar.current ? shown.flatMap { model.pair?.other(than: $0) } : nil)
+            .animation(Feel.panel.moving(isCalm), value: Rows(items: sidebar.items.filter { $0.space == space.id }))
+            .animation(Feel.panel.moving(isCalm), value: shown)
+            .animation(Feel.panel.moving(isCalm), value: notes)
+            .animation(Feel.panel.moving(isCalm), value: devices)
+            .animation(Feel.panel.moving(isCalm), value: model.browser.openDevices)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stage.measured($0, of: space.id) }
         }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollPosition($position)
+        .modifier(SoftEnds(axis: .vertical, most: 26))
+        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { corner = $0 }
+        .onDrop(of: [.aereTab], delegate: RowDrop(space: space.id, corner: corner, hasHeading: !today.isEmpty || !devices.isEmpty, model: model, stage: stage))
+        .sensoryFeedback(.selection, trigger: stage.place) { _, new in new != nil }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, new in rest.offset = new }
+        .onScrollPhaseChange { _, phase in if phase == .tracking || phase == .interacting { rest.isMoved = true } }
+        // Where the person is, in a long list. (No further than it takes: the headings stay whole.)
+        .onChange(of: stage.rises) { reveal() }
+        .onChange(of: model.isBesideTabs) { reveal() }
+        .onChange(of: clip) { settle(isNewHeight: true) }
+        .onDisappear { rest = ListRest() }
     }
 
     /// What brings the note at the top, or takes it away.
@@ -121,12 +135,48 @@ private struct SpaceList: View {
         return "\(sync.isOn)\(sync.trouble?.words.title ?? "")\(sync.stopped?.words ?? "")\(model.hasNoMac)\(model.sidebar.spaces.count)"
     }
 
-    private func reveal(in reader: ScrollViewProxy) { if let shown = model.row(of: space) { reader.scrollTo(shown) } }
+    private func reveal() {
+        (rest.isNew, rest.isMoved) = (true, false)
+        settle()
+    }
+
+    /// iOS leaves a list where it was when it gets more room, also with nothing left to scroll: its heading would stay cut off.
+    private func settle(isNewHeight: Bool = false) {
+        guard let y = rest.place(in: clip, below: edges.bottom, isNewHeight: isNewHeight) else { return }
+        withAnimation(rest.isMoved ? Feel.quiet.moving(isCalm) : nil) { if y == 0 { position.scrollTo(edge: .top) } else { position.scrollTo(y: y) } }
+    }
 
     /// What moves a row when it changes.
     private struct Rows: Equatable {
         let ids: [UUID], open: [Bool]
         init(items: [PhoneItem]) { (ids, open) = (items.map(\.id), items.map(\.isExpanded)) }
+    }
+}
+
+/// How far down a list is, and how far it has to be. (Nothing is drawn by it.)
+private final class ListRest {
+    struct Spot: Equatable {
+        /// The lower end of the row on screen, where it lies once it has risen. Nil: it isn't in this list.
+        var row: CGFloat?
+        var all: CGFloat = 0
+    }
+    var spot = Spot()
+    var offset: CGFloat = 0
+    /// It just came: the row on screen is to be in sight.
+    var isNew = true
+    /// The person has moved it since. Then it only goes back from where there is nothing.
+    var isMoved = false
+
+    /// Where to go. Nil: it is right where it is.
+    func place(in height: CGFloat, below: CGFloat, isNewHeight: Bool) -> CGFloat? {
+        guard spot.all > 0, height > 0 else { return nil }
+        let now = max(0, offset), most = max(0, spot.all - height), wanted = spot.row.map { max(0, $0 + below - height) }
+        var y = min(now, most)
+        if isNew, let wanted { y = min(most, wanted) } else if isNewHeight, !isMoved, let wanted { y = min(y, wanted) }
+        isNew = false
+        guard abs(y - now) > 0.5 else { return nil }
+        offset = y
+        return y
     }
 }
 
@@ -223,6 +273,18 @@ private struct DropMark: View {
 }
 
 // MARK: - The card under what is on screen
+
+/// The row on screen, as `ShownRow`, but where it lies and not where it is while it rises.
+private struct RestingRow: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
+private struct Resting: ViewModifier {
+    let id: UUID
+    @Environment(\.rowShown) private var shown
+    func body(content: Content) -> some View { content.anchorPreference(key: RestingRow.self, value: .bounds) { id == shown ? $0 : nil } }
+}
 
 private struct ShownRow: PreferenceKey {
     static var defaultValue: Anchor<CGRect>? { nil }
@@ -399,7 +461,7 @@ private struct PinnedList: View {
                 // (Type-erased, since a folder holds folders.)
                 if item.isExpanded { AnyView(PinnedList(items: model.sidebar.pinned(in: space, folder: item.id), space: space, start: start + index, depth: depth + 1)) }
             } else {
-                TabRow(item: item).padding(.leading, inset).rises(start + index).transition(Settling())
+                TabRow(item: item).padding(.leading, inset).rises(start + index).modifier(Resting(id: item.id)).transition(Settling())
             }
         }
     }
@@ -417,9 +479,9 @@ private struct TodayList: View {
         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
             if item.kind == .folder {
                 FolderRow(item: item).rises(start + index).transition(Settling())
-                if item.isExpanded { ForEach(model.sidebar.today(in: space, folder: item.id)) { TabRow(item: $0).padding(.leading, 20).rises(start + index).transition(Settling()) } }
+                if item.isExpanded { ForEach(model.sidebar.today(in: space, folder: item.id)) { TabRow(item: $0).padding(.leading, 20).rises(start + index).modifier(Resting(id: $0.id)).transition(Settling()) } }
             } else {
-                TabRow(item: item).rises(start + index).transition(Settling())
+                TabRow(item: item).rises(start + index).modifier(Resting(id: item.id)).transition(Settling())
             }
         }
     }
