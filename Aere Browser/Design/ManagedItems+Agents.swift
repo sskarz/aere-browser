@@ -290,6 +290,17 @@ nonisolated extension ManagedItems {
             noRow: "One line with one button, not a list."
         ),
         .init(
+            name: "OpenCode account",
+            found: "Settings ▸ AI Agents, under OpenCode.",
+            made: "Add account… on OpenCode's row.",
+            opened: nil,
+            renamed: nil,
+            closed: nil,
+            removed: "Sign Out… on its line, on right-click, or ⌫.",
+            removal: .confirm(because: "You sign in again in the browser."),
+            sources: [.row("OpenCodeAccountsView.Row")]
+        ),
+        .init(
             name: "API key",
             found: "Settings ▸ AI Agents, “Your own keys”.",
             made: "Add a key.",

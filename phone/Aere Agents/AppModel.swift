@@ -175,6 +175,9 @@ final class AppModel {
         set { if newValue != setupNow, !isWriting || (newValue != nil && newValue != .commands) { Keyboard.putAway() }; setupNow = newValue }
     }
     private var setupNow: Setup?
+    /// "Tokens" is unfolded in a chat's usage, and whose are shown there.
+    var showsTokens = false
+    var tokenSpan = RemoteUsage.Span.reply
     /// The threads or artifacts on screen are searched.
     var searchesPage: Bool {
         get { searchesPageNow }

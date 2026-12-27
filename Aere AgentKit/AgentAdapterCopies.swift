@@ -16,9 +16,9 @@ import Foundation
 nonisolated public struct AgentAdapterCopies: Sendable {
     public static let package = "@agentclientprotocol/claude-agent-acp"
     /// The version Aere has checked. Moving it also moves the copies that are there. Look at its `engines.node` too.
-    public static let version = "0.119.2"
+    public static let version = "0.120.1"
     /// (AG-6) npm takes nothing published after this. It moves with `version`.
-    public static let reviewed = "2026-12-23T00:00:00Z"
+    public static let reviewed = "2026-12-27T00:00:00Z"
     public static let program = "claude-agent-acp"
 
     /// Aere's agents folder.

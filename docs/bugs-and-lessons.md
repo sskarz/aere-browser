@@ -7060,3 +7060,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The rules are in the phone's Kit, without any drawing, and have the Mac's cases as tests.
 - **Verification:** `PhoneChatRowsTests`.
 - **Lesson:** Parity is not the same entries, it is the same page. Put both apps' screens of one real chat beside each other.
+
+### 2475. DigitalOcean looked like the way to sign in to OpenCode, and a signed-in OpenCode still said "Sign in…" (2026-12-27)
+- **Area:** Settings ▸ AI Agents, the sign-in sheet
+- **Symptom:** The sheet's black button, the one Return presses, was DigitalOcean; OpenCode's own account was sixth. After signing in, the row still offered "Sign in…", didn't say which account it had and had no way to sign out.
+- **Root Cause:** The providers were sorted by name and the first button was always the primary one. The row never asked OpenCode for its accounts.
+- **Files / Symbols:** `OpenCodeIntegration.isBefore`, `AgentSignInSheetController.openCodePrimary`, `OpenCodeAccountsView`, `AgentPaneSignInMemory.heard`.
+- **Fix / Mitigation:** OpenCode's own account is first and the only one that can be primary. The row lists the accounts, each with Sign Out…, and asks again whenever Settings comes to the front.
+- **Verification:** `testOpenCodesOwnAccountComesFirstAndIsTheOnlyOneThatCanLookPicked`, `testOpenCodeSignsOneAccountOut`, `testSignedInSomewhereElse`, `testOpenCodeAddsAnAccountFromItsReadyRow`.
+- **Lesson:** A primary button is a recommendation: it goes to the answer we'd give, never to whatever sorts first. A state that another program can change is asked for when its window comes to the front.
