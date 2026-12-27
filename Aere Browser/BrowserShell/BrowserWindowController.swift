@@ -3385,6 +3385,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func windowWillClose(_ notification: Notification) {
         isClosingWindow = true
+        if rootView.tabsOnTop { rootView.fullScreenBars.stop() }
         // A Delete still asking ends with its window: nothing is deleted.
         tabsAskedToDelete.forEach { $0.tab?.withdrawCloseQuestion() }
         ArtifactCommentsController.keepNotes(in: window)

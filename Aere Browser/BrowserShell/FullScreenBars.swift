@@ -16,7 +16,9 @@ import AppKit
 final class FullScreenBars: NSResponder {
     private weak var root: BrowserRootView?
     private var link: CADisplayLink?
-    private var area: NSTrackingArea?
+    private var areas: [NSTrackingArea] = []
+    /// A menu is open: what it belongs to stays where it is.
+    private var hasMenu = false
     /// When they were last out, or the pointer at the edge.
     private var lastSeen: CFTimeInterval = 0
     private var lastReach: CGFloat = 0
@@ -39,6 +41,7 @@ final class FullScreenBars: NSResponder {
         super.init()
         // The keyboard brings the menu bar too (⌃F2).
         NotificationCenter.default.addObserver(self, selector: #selector(menuOpened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(menuClosed(_:)), name: NSMenu.didEndTrackingNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -47,22 +50,30 @@ final class FullScreenBars: NSResponder {
 
     func updateTrackingArea() {
         guard let root else { return }
-        area.map(root.removeTrackingArea)
-        area = nil
+        areas.forEach(root.removeTrackingArea)
+        areas = []
         guard root.tabsOnTop, !AereLaunchOptions.current.isXCTestHost else { return }
-        let area = NSTrackingArea(rect: NSRect(x: 0, y: 0, width: root.bounds.width, height: Self.edge),
-                                  options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
-        root.addTrackingArea(area)
-        self.area = area
+        // The edge, and everything: where the window begins below the camera, a quick pointer is past the edge at once.
+        areas = [Self.edge, root.bounds.height].map {
+            NSTrackingArea(rect: NSRect(x: 0, y: 0, width: root.bounds.width, height: $0),
+                           options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
+        }
+        areas.forEach(root.addTrackingArea)
     }
 
-    override func mouseEntered(with event: NSEvent) { watch() }
-    override func mouseExited(with event: NSEvent) {}
+    override func mouseEntered(with event: NSEvent) { if event.trackingArea === areas.first { watch() } }
+    override func mouseExited(with event: NSEvent) {
+        guard let root, let window = root.window else { return }
+        if root.convert(window.mouseLocationOutsideOfEventStream, from: nil).y < Self.edge { watch() }
+    }
 
     @objc private func menuOpened(_ note: Notification) {
+        hasMenu = true
         guard let menu = note.object as? NSMenu, menu === NSApp.mainMenu, root?.window?.isMainWindow == true else { return }
         watch()
     }
+
+    @objc private func menuClosed(_ note: Notification) { hasMenu = false }
 
     private func watch() {
         guard isNeeded, let root else { return }
@@ -83,6 +94,8 @@ final class FullScreenBars: NSResponder {
         } else if !isInUse {
             // Up again with them, or by itself if they have gone before.
             give(AereTheme.reduceMotion ? reach : max(reach, room - CGFloat(link.targetTimestamp - link.timestamp) * Self.speed))
+        } else {
+            give(room)
         }
         lastReach = reach
         // Only the pointer's place is of interest while nothing moves.
@@ -95,7 +108,9 @@ final class FullScreenBars: NSResponder {
     /// The pointer is on the tabs or above them, or a card of theirs is open.
     private var isInUse: Bool {
         guard let root, let window = root.window else { return false }
-        if root.overlay != nil { return true }
+        if hasMenu || root.sidebar.press != nil || root.sidebar.dragState != nil { return true }
+        // (A drawer or a sheet needs the whole height.)
+        if let overlay = root.overlay, case .anchored = overlay.placement { return true }
         let point = root.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         let foot = root.floatsSidebar ? root.isSidebarRevealed ? root.floatingSidebarFrame.maxY : 0 : root.sidebar.frame.maxY
         return point.x >= 0 && point.x <= root.bounds.width && point.y >= -room && point.y <= foot + 6
@@ -103,7 +118,9 @@ final class FullScreenBars: NSResponder {
 
     /// As far as they come: the menu bar and the title bar under it.
     private var limit: CGFloat {
-        (NSApp.mainMenu?.menuBarHeight ?? 0) + (root?.window?.standardWindowButton(.closeButton)?.superview?.bounds.height ?? 0)
+        guard let window = root?.window else { return 0 }
+        let below = window.screen.map { max(0, $0.frame.maxY - window.frame.maxY) } ?? 0
+        return max(0, (NSApp.mainMenu?.menuBarHeight ?? 0) - below) + (window.standardWindowButton(.closeButton)?.superview?.bounds.height ?? 0)
     }
 
     /// How far over the window the title bar's lower edge is. In full screen it stands in a window of its own, which macOS slides in.
@@ -121,6 +138,9 @@ final class FullScreenBars: NSResponder {
         guard let root, root.frame.origin.y != -room else { return }
         root.setFrameOrigin(NSPoint(x: root.frame.origin.x, y: -room))
     }
+
+    /// The Space's colour changed.
+    func colorChanged() { if room > 0 { gap.needsDisplay = true } }
 
     /// Everything stands where it does without them.
     func stop() {

@@ -180,6 +180,7 @@ final class BrowserRootView: NSView {
             sidebar.spaceColor = spaceColor
             bezel.spaceColor = spaceColor
             needsDisplay = true
+            if tabsOnTop { fullScreenBars.colorChanged() }
         }
     }
 
@@ -218,6 +219,7 @@ final class BrowserRootView: NSView {
         let fade = colorTransition.from.map { (look: $0, alpha: colorTransition.alpha) }
         sidebar.colorFade = fade
         bezel.colorFade = fade
+        if tabsOnTop { fullScreenBars.colorChanged() }
         // (#1021) The window's background is paper for every look without a colour (a preset theme only changes the
         // bezel): a fade between two such looks paints the same paper on every frame, so it isn't repainted.
         let paintsColor = spaceColor != nil || (fade?.look.color != nil && fade!.alpha > 0)
