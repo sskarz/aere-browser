@@ -99,7 +99,7 @@ struct AskScreen: View {
                                  answer: { option, words in answer(option, words, as: option == AgentChatQuestion.skipID ? AgentChatQuestion.skipID : "send") },
                                  move: { back in send(as: back ? "back" : "keep", isGiven: !back) { .move(id: $0, chat: chat, request: shown.id, back: back) } })
                 } else {
-                    PermissionView(ask: PhoneAsk(shown), place: [link.name, link.project(project)?.folderLine ?? ""].filter { !$0.isEmpty }.joined(separator: ", "), isOff: isOff, phase: phase,
+                    PermissionView(ask: PhoneAsk(shown), place: PhoneText.place(of: link.chats[chat]?.state, line: link.project(project)?.folderLine, on: link.name), isOff: isOff, phase: phase,
                                    allow: { option in allow(option) }, deny: { option in answer(option.id, nil, as: option.id) })
                 }
             }

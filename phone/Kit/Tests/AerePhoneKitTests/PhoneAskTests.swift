@@ -299,4 +299,16 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(card("{\"id\":\"\(id)\",\"kind\":{\"report\":{\"text\":1}}}")?.kind, .other)
         XCTAssertNil(card("{"))
     }
+
+    /// A project gives new threads a copy of their own; the one that asks works in the folder itself, and the other way round.
+    func testAQuestionSaysWhereItsOwnChatWorks() {
+        var state = RemoteChatState(title: "Fix it", agent: "claude", agentName: "Claude Code")
+        let line = "site \u{00B7} own copy per thread"
+        XCTAssertEqual(PhoneText.place(of: state, line: line, on: "fern"), "fern, site")
+        state.folder = "~/code/app"
+        XCTAssertEqual(PhoneText.place(of: state, line: line, on: "fern"), "fern, app")
+        state.isOwnCopy = true
+        XCTAssertEqual(PhoneText.place(of: state, line: "app \u{00B7} works in the folder", on: "fern"), "fern, app \u{00B7} own copy")
+        XCTAssertEqual(PhoneText.place(of: nil, line: nil, on: "fern"), "fern")
+    }
 }

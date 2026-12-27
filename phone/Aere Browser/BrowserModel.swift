@@ -816,10 +816,10 @@ final class BrowserModel {
     func offerDeletedSpace() {
         guard let gone = browser.sync.deletedSpaces.first, isFree, note == nil, cover == nil, UIApplication.shared.applicationState == .active else { return }
         let had = [(gone.tabs, "pinned tab"), (gone.notes ?? 0, "note")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }
-        say("\(gone.name) was deleted on your \(gone.device)", detail: "It had \(had.joined(separator: " and "))", button: "Put It Back", isSeen: { [weak self] in self?.browser.sync.leave(gone) }) { [weak self] in
+        say("\(gone.name) was deleted on your \(gone.device)", detail: "It had \(had.joined(separator: " and "))", button: "Put It Back") { [weak self] in
             self?.browser.sync.putBack(gone)
             self?.dismissNote()
-        }
+        } isSeen: { [weak self] in self?.browser.sync.leave(gone) }
     }
 
     // MARK: Folders that fill themselves
@@ -1375,8 +1375,9 @@ final class BrowserModel {
 
     // MARK: A word at the bottom
 
+    /// `action`: what its button does. (First of the two: Swift gives a closure after the brackets to the first there is, so Undo ran when its time was up.)
     /// `isSeen`: it had its time, or was answered. Not when another word took its place.
-    func say(_ text: String, detail: String? = nil, button: String? = nil, isSeen: (() -> Void)? = nil, action: @escaping () -> Void = {}) {
+    func say(_ text: String, detail: String? = nil, button: String? = nil, action: @escaping () -> Void = {}, isSeen: (() -> Void)? = nil) {
         note = Note(text: text, detail: detail, button: button, comesAgain: isSeen != nil, action: action)
         noteTimer?.cancel()
         noteTimer = Task { [weak self] in
