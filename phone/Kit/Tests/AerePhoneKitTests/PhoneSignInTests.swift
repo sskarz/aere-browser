@@ -636,4 +636,14 @@ final class PhoneSignInTests: XCTestCase {
         link.stopSigningIn("opencode")
         macs.sleep()
     }
+
+    /// Another agent took over below: what the first one refused was still said in vain, but it is nothing that waits for the new one.
+    func testWhatWasRefusedStaysInVainWhereAnotherAgentTookOver() {
+        var note = RemoteEntry(id: 3, kind: "user", text: "Picking up from \"Site\" (Claude Code).")
+        note.from = "your chat with Claude Code"
+        let refused = [RemoteEntry(id: 1, kind: "user", text: "Fix it"), RemoteEntry(id: 2, kind: "notice", text: "Claude Code isn't signed in. Sign in from Settings > AI Agents.")]
+        XCTAssertEqual(PhoneText.lastInVain(refused).map(\.id), [1])
+        XCTAssertEqual(PhoneText.inVain(refused + [note]).map(\.id), [1])
+        XCTAssertEqual(PhoneText.lastInVain(refused + [note]).map(\.id), [])
+    }
 }

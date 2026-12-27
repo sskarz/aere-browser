@@ -974,8 +974,9 @@ public final class PhoneLink: Identifiable {
     public func watch(_ chat: UUID) {
         watching[chat, default: 0] += 1
         guard watching[chat] == 1 else { return }
-        most[chat] = Self.firstEntries
-        ask(.watch(chat: chat, have: nil, most: Self.firstEntries))
+        // (Where it goes on with another agent: as much as is on the page.)
+        most[chat] = max(Self.firstEntries, wentOnFrom[chat].flatMap { most[$0] } ?? 0)
+        ask(.watch(chat: chat, have: nil, most: most[chat]))
     }
 
     public func unwatch(_ chat: UUID) {

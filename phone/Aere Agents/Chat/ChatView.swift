@@ -35,16 +35,24 @@ struct ChatView: View {
     /// What the page shows.
     private var there: RemoteChat? { before ?? shown }
 
-    /// An entry, or the line where another agent takes over right now. That one stays the same, with its pen, once its Mac says it too.
+    /// An entry, or the line where another agent took over while the chat was open here (by the chat that went on). That one stays the
+    /// same, with its pen, once its Mac says it too.
     private struct Row: Identifiable {
-        enum ID: Hashable { case entry(Int), pickUp }
+        enum ID: Hashable { case entry(Int), pickUp(UUID) }
         let id: ID
         let entry: RemoteEntry?
     }
 
     private func rows(of there: RemoteChat, _ chat: UUID) -> [Row] {
-        let entries = entries, isBefore = there.id != chat, line = isBefore || app.wentOn != chat ? nil : entries.last { PhoneText.agentBefore($0) != nil }?.id
-        return entries.map { Row(id: $0.id == line ? .pickUp : .entry($0.id), entry: $0) } + (isBefore ? [Row(id: .pickUp, entry: nil)] : [])
+        let isBefore = there.id != chat
+        var rows = entries.map { Row(id: .entry($0.id), entry: $0) }, one = isBefore ? app.wentOn[chat] : chat
+        for index in rows.indices.reversed() {
+            guard let now = one, let before = app.wentOn[now] else { break }
+            guard let entry = rows[index].entry, PhoneText.agentBefore(entry) != nil else { continue }
+            rows[index] = Row(id: .pickUp(now), entry: entry)
+            one = before
+        }
+        return rows + (isBefore ? [Row(id: .pickUp(chat), entry: nil)] : [])
     }
 
     private var entries: [RemoteEntry] {
@@ -111,7 +119,7 @@ struct ChatView: View {
                         } else if outgoing.isEmpty {
                             Text("What should it do?").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.top, 70)
                         }
-                        if there == nil, let chat, let earlier = link.earlier(of: chat) { pickUp(in: chat, after: earlier.agentName) }
+                        if there == nil, let chat, let earlier = link.earlier(of: chat) { PickUpLine(before: earlier.agentName, now: agentName(of: chat)) }
                         ForEach(outgoing) { OutgoingView(link: link, message: $0) }
                         if let signsIn { SignInCard(link: link, agent: signsIn, chat: chat).id("sign in \(signsIn)").transition(.opacity) }
                         if let line = UpdateLine(link) { line.transition(.opacity) }
@@ -212,7 +220,7 @@ struct ChatView: View {
         }
         .animation(.fade, value: app.wentOn)
         .watching(shown?.entries.isEmpty == false ? nil : chat.flatMap { link.earlier(of: $0)?.chat }, on: link)
-        .onChange(of: before.map { [$0.id, chat] }, initial: true) { if let before, let chat { kept = (chat, before) } }
+        .onChange(of: before?.entries, initial: true) { kept = before.flatMap { before in chat.map { ($0, before) } } }
         .scrollDismissesKeyboard(.interactively)
         .overlay { SetupVeil(isDark: setup != nil, isOn: setup != nil) { Keyboard.putAway(); setup = nil } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -245,12 +253,18 @@ struct ChatView: View {
         seen.scroll?.contentOffset.y += new.height - old.height
     }
 
-    /// `entry`: what its Mac says of it. Nil: that is still to come.
-    private func pickUp(_ entry: RemoteEntry? = nil, in chat: UUID, after before: String) -> some View {
-        let kind = link.start(of: chat)?.agent, state = entry == nil ? nil : shown?.state
-        let now = entry == nil ? link.agents?.first { $0.kind == kind }?.name ?? kind ?? link.thread(chat)?.agentName : state?.agentName
-        return PickUpLine(before: before, now: now, told: entry.flatMap(PhoneText.pickUp)?.rows() ?? [],
-                          earlier: state?.earlier.map { .chat(mac: link.id, project: RemoteWire.noProject, $0) }, isNew: app.wentOn == chat)
+    /// `entry`: what the Mac says of it. Nil: that is still to come. `chat`: the one that went on there.
+    private func pickUp(_ entry: RemoteEntry?, in chat: UUID, of there: RemoteChat) -> some View {
+        PickUpLine(before: entry.flatMap(PhoneText.agentBefore) ?? there.state.agentName,
+                   now: entry.map { PhoneText.agentAfter($0, in: there.entries, now: there.state.agentName) } ?? agentName(of: chat),
+                   told: entry.flatMap(PhoneText.pickUp)?.rows() ?? [],
+                   earlier: entry == nil ? nil : there.state.earlier.map { .chat(mac: link.id, project: RemoteWire.noProject, $0) }, isNew: app.picksUp == chat)
+    }
+
+    /// Of a chat its Mac hasn't got yet.
+    private func agentName(of chat: UUID) -> String? {
+        let kind = link.start(of: chat)?.agent
+        return link.agents?.first { $0.kind == kind }?.name ?? kind ?? link.thread(chat)?.agentName
     }
 
     private var jump: some View {
@@ -274,7 +288,7 @@ struct ChatView: View {
             Text("Earlier messages are on \(link.name).").font(.small).soft().frame(maxWidth: .infinity)
         }
         ForEach(rows(of: there, chat)) { row in
-            if row.id == .pickUp { pickUp(row.entry, in: chat, after: row.entry.flatMap(PhoneText.agentBefore) ?? there.state.agentName) }
+            if case .pickUp(let next) = row.id { pickUp(row.entry, in: next, of: there) }
             else if let entry = row.entry { EntryView(entry: entry, link: link, project: project, chat: there.id) }
         }
         ForEach(link.waiting(in: there)) { one in

@@ -475,6 +475,29 @@ final class PhoneMediaTests: XCTestCase {
         XCTAssertEqual(one.chat, next)
     }
 
+    /// That Mac went back to the agent before: the earlier id is the chat's again.
+    @MainActor func testPicturesComeAgainWhereTheAgentBeforeIsBack() async {
+        let mac = FakeMac(), name = PhoneMediaName(target: photo)
+        mac[\.media] = [photo: here(.jpeg)]
+        mac[\.data] = [photo: Data(repeating: 1, count: 900)]
+        let link = await known(mac), old = link.chats[chat], next = link.startChat(agent: "codex", text: "Go on", goesOnFrom: chat)
+        link.watch(next)
+        mac.send(.gone(chat: chat))
+        await wait("gone") { link.chats[chat] == nil }
+        // What nobody could say yet isn't an error: its Mac hasn't got the new one.
+        let early = link.media.item(name, in: next)
+        early.look()
+        try? await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(early.state, .looking)
+        if let old { mac.send(.chat(old)) }
+        await wait("back") { link.chats[chat] != nil }
+        let one = link.media.item(name, in: chat)
+        XCTAssertEqual(one.chat, chat)
+        one.look()
+        one.comes(near: true, at: here)
+        await wait("picture") { one.picture != nil }
+    }
+
     /// An older Aere there: a chat of its own beside the earlier one.
     @MainActor func testTheEarlierChatKeepsItsPicturesWhereItStays() async {
         let mac = FakeMac(), name = PhoneMediaName(target: photo)
