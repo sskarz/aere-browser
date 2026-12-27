@@ -41,4 +41,4 @@ The comparison of nine browsers (`power-2026-12-24/README.md`) found a local 108
 | `AVPlayer` without WebKit | 0.35 W | |
 | Chrome, server without a limit | 0.39 to 0.42 W | 66 MB a minute |
 
-So at a real connection's speed a plain file costs WebKit what it costs Apple's own player. Chrome wasn't measured with the limit, and the gap of the nine browsers' run didn't show here: that row has to be measured again. The bench server (`realworld.py`) sends at 20 Mbit/s since then; older numbers for "Local H.264 file" can't be set beside new ones.
+So at a real connection's speed a plain file costs WebKit what it costs Apple's own player. The limit explains only part of the nine browsers' gap: it saved WebKit 0.08 to 0.15 W, the gap was 0.26 and 0.36 W. Chrome wasn't measured with it. That row will be measured again. The bench server (`realworld.py`) sends at 20 Mbit/s since then; older numbers for "Local H.264 file" can't be set beside new ones.
