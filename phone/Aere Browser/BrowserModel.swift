@@ -490,6 +490,8 @@ final class BrowserModel {
         window.accessibilityViewIsModal = true
         unread = scene.windows.filter { $0 !== window && !$0.accessibilityElementsHidden }
         for window in unread { window.accessibilityElementsHidden = true }
+        // The keyboard lies over every window: it would write on in the page, and offer its last words.
+        if isPrivateLocked { scene.windows.forEach { $0.endEditing(true) } }
     }
 
     func uncoverPrivate() {

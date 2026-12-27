@@ -6949,8 +6949,9 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `BrowserModel.coverPrivate`, `uncoverPrivate`, `unread`.
 - **Fix / Mitigation:** The cover's window is modal itself, and the windows under it hide their elements until it goes.
   The review also found that the cover stays behind with a scene iOS took away in the background: coming back lays a new one over the new scene (`cameBackToPrivate`).
+  The keyboard lies over every window too: it stayed on the lock, wrote on in the page and offered its last word. A locked cover ends all writing now (`endEditing`), and the search field takes the keyboard back after unlocking.
 - **Verification:** The same test tool, by hand in the simulator. VoiceOver isn't in the simulator, and a scene that goes away wasn't tried.
-- **Lesson:** What is covered isn't hidden. Whatever locks something must also take it from the accessibility tree.
+- **Lesson:** What is covered isn't hidden. Whatever locks something must also take it from the accessibility tree and put the keyboard away.
 
 ### 2462. A saved tab kept more than its list of pages (2026-12-26)
 - **Area:** Persistence / WebKit, on the Mac and the iPhone
