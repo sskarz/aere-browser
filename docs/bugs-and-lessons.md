@@ -6962,7 +6962,25 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `SavedTabStateUnitTests` with WebKit's own states, `testWhatTabsSavedOfFormsGoes`, `SavedTabStateTests` in the iPhone package.
 - **Lesson:** Before an opaque value from a framework goes to disk, look at what is in it. "Where the tab was" can be everything the person did there.
 
-### 2463. Switching between Tabs and Agents took a second with a long chat (2026-12-27)
+### 2463. Cancel on the way to a Mac that was connected already took the connection away (2026-12-27)
+- **Area:** Your Machines
+- **Symptom:** Found by reading. Somebody who pressed Connect for a Mac that is known here already, and then Cancel, was forgotten on that Mac. Beside it: Don't Allow for a device that had been allowed before left it in the list.
+- **Root Cause:** Cancel was written for a Mac nobody knew before the press: then both sides forget it. Don't Allow was written for a device that isn't in the list.
+- **Files / Symbols:** `RemotePairing.leave`, `RemoteHost.answer`.
+- **Fix / Mitigation:** Only what this press began is undone. Don't Allow takes a known device off the list; a question nobody answered doesn't. The rules for new devices are written down in `docs/features/your-machines.md`.
+- **Verification:** `testCancelLeavesAKnownMacAsItWas`, `testDontAllowEndsWhatWasAllowedBefore`, `testOnlyAnAnswerTakesADeviceOffTheList`, `testAMacThatIsConnectedFromHereIsNotAskedAboutAnyMore`.
+- **Lesson:** Undoing a step needs to know what was there before it.
+
+### 2466. Moving WebKit's folder, and what keeps other programs out of it (2026-12-27)
+- **Area:** Persistence / WebKit / signing
+- **Symptom:** None reported. The database and WebKit's folder lay outside what macOS guards for an app.
+- **Root Cause:** An app without the sandbox gets no protection for `Application Support` or `~/Library/WebKit/<bundle id>`. WebKit has no public way to name another folder.
+- **Files / Symbols:** `ProtectedStorage`, `AereLaunchOptions.protectedRoot`, `tools/sync-signing.py`, `tools/make-aere-browser-dmg.sh`.
+- **Fix / Mitigation:** A release keeps them in its app group container. WebKit's folder is moved whole and leaves a link, which WebKit and its processes follow. A folder and its link change places in one step (`renamex_np` with `RENAME_SWAP`), so an older Aere never finds nothing and starts anew.
+- **Verification:** `ProtectedStorageUnitTests`. In a virtual Mac with macOS 27.3 and System Integrity Protection on: an unrelated app, a LaunchAgent, Terminal and `sudo` were all refused, by the new and the old paths, also after a restart; Aere, a changed build of it and beta 53 (same team) got in without a question.
+- **Lesson:** Test a protection of macOS' with System Integrity Protection on; the usual test image has it off. And look at what a read returned, not at whether a question came: macOS refused all of these without asking.
+
+### 2468. Switching between Tabs and Agents took a second with a long chat (2026-12-27)
 - **Area:** Agent chats
 - **Symptom:** Sanskar: going from Tabs to Agents and back "gets really slow" with a busy or long chat. Measured with 130 questions: Aere stood still for 1.0 s on the way there and 0.65 s on the way back; with 3 questions 0.08 and 0.06 s.
 - **Root Cause:** The chat's view is thrown away on leaving and made again on coming back, and the transcript made a view for every message, also those far out of sight. Leaving set `isInTab` to false first, which drew the whole chat again in the style beside a page just before it went. AppKit then took as long again to lay out and free all those views.

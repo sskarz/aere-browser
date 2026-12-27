@@ -149,6 +149,21 @@ final class AgentPaneLongChatUnitTests: AereUnitTestCase {
         XCTAssertEqual((transcript.rows[5] as? AgentPaneAgentRow)?.entry, entries[5], "and it comes in as it is now")
     }
 
+    /// Where another agent picked the chat up, far above what is in view.
+    func testALineOfAnotherAgentFarUpKnowsItsAgentsWhenItIsMade() {
+        let note = "\(AgentPickUp.start)Export\" (Claude Code).\n\n\(AgentPickUp.asked)Fix it\n\n\(EarlierChatTool.pointer)\n\n\(AgentPickUp.personFollows)"
+        let entries = chat(20) + [entry(.user(text: note, context: nil), from: "your chat with Claude Code")] + chat(40)
+        let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 800, height: 700))
+        transcript.agentName = "Codex"
+        transcript.reload(entries, chat: ObjectIdentifier(self))
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertTrue(transcript.pickUpRows.isEmpty)
+        XCTAssertEqual(transcript.rows[60].frame.height, AgentPickUpRow.lineHeight, "its place is as high as the line")
+        scroll(transcript, to: transcript.rows[60].frame.minY - 100)
+        XCTAssertEqual(transcript.pickUpRows.map(\.agents), [.init(before: "Claude Code", now: "Codex")])
+        XCTAssertEqual(transcript.pickUpRows.first?.frame.height, AgentPickUpRow.lineHeight)
+    }
+
     /// Bug class: the row was remembered as taking no room, so its line never came.
     func testStepsThatLostTheirNoteHaveTheirOwnLineAgain() {
         let steps = entry(.activity(AgentPaneActivity(tools: [.init(id: "s", title: "Read", kind: "read", status: .completed)], isRunning: false)))

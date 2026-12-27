@@ -329,9 +329,19 @@ final class AgentPaneAttachmentStore {
         }
     }
 
+    /// Folders of the chats this one took over from (another agent was picked): what was sent there shows here too.
+    private var inherited: [URL] = []
+
+    func inherit(from other: AgentPaneAttachmentStore) {
+        inherited += other.inherited + [other.folderURL].compactMap { $0 }
+        (other.inherited, other.folderURL) = ([], nil)
+    }
+
     /// The chat ended: its folder goes.
     func removeAll() {
         pending = []
+        inherited.forEach { try? FileManager.default.removeItem(at: $0) }
+        inherited = []
         if let folderURL { try? FileManager.default.removeItem(at: folderURL) }
         folderURL = nil
     }

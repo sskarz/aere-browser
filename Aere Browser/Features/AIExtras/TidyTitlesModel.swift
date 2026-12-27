@@ -87,7 +87,7 @@ final class TabTitleCenter {
 
     var storageRoot: URL? {
         guard let workspace, !workspace.isIncognito, workspace.store != nil else { return nil }
-        return AereAppController.shared.launchOptions.isolatedStorageRoot
+        return AereAppController.shared.launchOptions.protectedRoot
     }
 
     // MARK: Reading and writing one tab's title

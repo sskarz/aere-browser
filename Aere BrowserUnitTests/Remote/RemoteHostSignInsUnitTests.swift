@@ -195,6 +195,22 @@ final class RemoteHostSignInsUnitTests: AereUnitTestCase {
         XCTAssertEqual(signIns.offers, [])
     }
 
+    /// It was asked whose account it is right before the person signed it out here.
+    func testAnAnswerFromBeforeSigningOutHereChangesNothing() async throws {
+        let route = AgentSignInRoute.acp(try launch(["--acp", "--methods", "claude"]))
+        AgentPaneServices.testSignInRoute = { [signIns] kind in
+            guard kind == .claude else { return nil }
+            signIns.signedOutHere(.claude)
+            return route
+        }
+        try write("you@example.test", "signed-in")
+        signIns.look()
+        let hasAnswered = await waitUntil(timeout: 20) { self.signIns.looking == nil }
+        XCTAssertTrue(hasAnswered)
+        XCTAssertEqual(signIns.known["claude"]?.isSignedOutHere, true)
+        XCTAssertNil(signIns.known["claude"]?.account)
+    }
+
     func testWhenASignInEnds() async throws {
         use(.claude, .acp(try launch(["--acp", "--methods", "claude"])))
         try write("you@example.test", "signed-in")

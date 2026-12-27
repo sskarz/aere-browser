@@ -20,6 +20,8 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
     /// A passing note or steps: made together with the ones next to it, which share a line.
     let sharesLine: Bool
     private let isNote: Bool
+    /// "Codex picks up".
+    private let isPickUp: Bool
     /// The steps are open.
     private let isOpen: Bool
     /// How high the row was at `width` when it was last there.
@@ -31,16 +33,19 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
         var height: CGFloat
     }
 
-    init(entry: AgentPaneEntry, isHidden hides: Bool, isStart: Bool, isOpen: Bool, known: Known?) {
+    init(entry: AgentPaneEntry, isNote: Bool, isHidden: Bool, isStart: Bool, isOpen: Bool, known: Known?) {
+        // (In the order the transcript's `makeRow` asks.)
+        self.isNote = isNote
+        isPickUp = !isNote && AgentPickUpRow.isPickUp(entry)
+        let hides = isHidden && !isNote && !isPickUp
         self.isStart = hides && isStart
         isNothing = hides && !isStart
         self.isOpen = isOpen
         self.known = known
-        isNote = !hides && ProjectNoteLine.isNote(entry)
         var shares = isNote || isNothing
         switch entry.kind {
         case _ where hides: part = .divider
-        case _ where isNote: part = .line
+        case _ where isNote || isPickUp: part = .line
         case .user: part = entry.from == nil || entry.from == AgentPaneChat.forwardedSource ? .person : .card
         case .agent: part = .answer
         case .activity: part = .line; shares = true
@@ -49,7 +54,7 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
         }
         sharesLine = shares
         super.init(entry: entry)
-        isHidden = true
+        self.isHidden = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -60,6 +65,7 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
         switch entry.kind {
         case _ where isStart: return AgentPaneRelayRow.lineHeight
         case _ where isNote: return ProjectNoteLineRow.lineHeight
+        case _ where isPickUp: return AgentPickUpRow.lineHeight
         case .user(let text, let context):
             let words = text.isEmpty ? 0 : lines(text, width: width * style.bubbleFraction - 2 * style.bubblePad.width, most: AgentPastedText.foldedLines + 2)
                 + 2 * style.bubblePad.height

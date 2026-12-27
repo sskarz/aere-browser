@@ -50,7 +50,7 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
         let names = [profile.uuidString: ["http://jira.quagga": day(-10).timeIntervalSinceReferenceDate, "http://wiki.acme": day(-0.1).timeIntervalSinceReferenceDate],
                      other.uuidString: ["http://jira.quagga": 1.0]]
         let settings = try PropertyListSerialization.data(fromPropertyList: [OpenedNameAddresses.defaultsKey: names, "aere.theme": "ink"], format: .xml, options: 0)
-        return try BackupFiles.finishBackup(partial: partial, final: root.appendingPathComponent(name, isDirectory: true), storageRoot: storage,
+        return try BackupFiles.finishBackup(partial: partial, final: root.appendingPathComponent(name, isDirectory: true), storage: .init(pictures: storage, protected: storage),
                                             settingsPlist: settings, snapshot: info, appVersion: "1", now: date)
     }
 
@@ -89,9 +89,10 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
                        [BackupFiles.databaseName, BackupFiles.settingsName, BackupManifest.fileName])
         XCTAssertNoThrow(try BackupFiles.verify(backup.url))
 
-        let live = folder.appendingPathComponent("Live", isDirectory: true)
-        try FileManager.default.createDirectory(at: live, withIntermediateDirectories: true)
-        _ = try BackupFiles.restore(backup: backup.url, storageRoot: live, backupsRoot: root, now: now)
+        // (Pictures and what only Aere reads are in two places.)
+        let live = folder.appendingPathComponent("Live", isDirectory: true), pictures = folder.appendingPathComponent("Pictures", isDirectory: true)
+        for place in [live, pictures] { try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true) }
+        _ = try BackupFiles.restore(backup: backup.url, storage: .init(pictures: pictures, protected: live), backupsRoot: root, now: now)
         XCTAssertFalse(isCompressed(live.appendingPathComponent(BackupFiles.databaseName)))
         XCTAssertEqual(try pages(in: live), ["news.quagga.test", "kept.test", "zebra.test"])
         XCTAssertTrue(isCompressed(database), "the backup is as it was")

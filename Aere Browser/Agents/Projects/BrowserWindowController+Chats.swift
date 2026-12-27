@@ -133,7 +133,7 @@ extension BrowserWindowController {
     /// The menu of a row of the pane's History (the agent's own list).
     func historyChatMenu(_ session: AgentChatSessionSummary, title: String, kind: AgentPaneAgentKind, profileID: UUID?, in row: NSView,
                          open: @escaping () -> Void) -> ItemMenu? {
-        let live = ProjectSpaces.allChats.first { $0.choice.kind == kind && $0.phase != .closed && $0.listedSessionID == session.id }
+        let live = ProjectSpaces.allChats.first { $0.listedKind == kind && $0.phase != .closed && $0.listedSessionID == session.id }
         // A project's chat is in that list too: there it can only be opened.
         guard live?.projectSpaceID == nil, !AgentChatRemoval.belongsToProject(session.id, kind: kind) else {
             return ItemMenu(open: [.init("Open Chat", "aere.menu.chat.open", open)])
@@ -220,7 +220,7 @@ extension BrowserWindowController {
         switch row.id {
         case .open(let key):
             let chat = ProjectSpaces.chat(key)
-            return AgentChatRemoval.work(kind: row.kind, sessionID: chat?.listedSessionID, open: chat)
+            return AgentChatRemoval.work(kind: chat?.listedKind ?? row.kind, sessionID: chat?.listedSessionID, open: chat)
         case .recent(let saved):
             return AgentChatRemoval.work(kind: saved.kind, sessionID: saved.sessionID, open: nil)
         }
@@ -229,21 +229,21 @@ extension BrowserWindowController {
     /// Delete Chat: it goes at once with 8 s to undo, then Aere forgets it and its agent deletes it from its own history
     /// (`AgentChatRemoval`). It asks first only while the agent is at work in it, the background included: that ends.
     func deleteSidebarChat(_ row: ProjectSectionModel.ChatRow, anchor: NSView?) {
-        var open: AgentPaneChat?
+        var open: AgentPaneChat?, kind = row.kind
         let sessionID: String?
         let profile: UUID?
         switch row.id {
         case .open(let key):
             guard let chat = ProjectSpaces.chat(key) else { return }
-            open = chat
+            (open, kind) = (chat, chat.listedKind)
             sessionID = chat.listedSessionID
             profile = chat.profileID ?? currentSpace.profileID
         case .recent(let saved):
             sessionID = saved.sessionID
             profile = saved.profileID
         }
-        let kind = row.kind, title = row.title
-        let go = { [weak self, weak open] in
+        let title = row.title
+        let go = { [weak self, weak open, kind] in
             guard let self, let key = AgentChatRemoval.begin(kind: kind, sessionID: sessionID, title: title, profileID: profile,
                                                              open: open, in: self) else { return }
             if self.hasAgentPaneController { self.agentPaneController.chatListChanged() }
@@ -297,9 +297,9 @@ extension BrowserWindowController {
         // chats stay for its own Spaces.
         closedAgentChats.removeAll { saved in
             AgentDeletedChats.contains(saved.sessionID, kind: saved.kind)
-                || ProjectSpaces.allChats.contains { ($0.listedSessionID == saved.sessionID || $0.sessionsBefore.contains(saved.sessionID)) && $0.phase != .closed }
+                || ProjectSpaces.allChats.contains { ($0.listedSessionID == saved.sessionID || $0.sessionsBefore.contains(.init(kind: saved.kind, id: saved.sessionID))) && $0.phase != .closed }
                 // It went on in a new session since, and was closed again.
-                || AgentPaneRecentChats.load().contains { $0.earlierSessions?.contains(saved.sessionID) == true && $0.wireKey == saved.wireKey }
+                || AgentPaneRecentChats.load().contains { $0.sessionsBefore.contains(.init(kind: saved.kind, id: saved.sessionID)) && $0.wireKey == saved.wireKey }
         }
         guard let index = closedAgentChats.lastIndex(where: { $0.profileID == profile && !AgentChatRemoval.isGone($0.sessionID, kind: $0.kind) })
         else { return false }
