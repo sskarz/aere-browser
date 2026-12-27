@@ -147,6 +147,7 @@ final class BackupCenter {
         presentNotices(in: app)
         clearBackups()
         automaticSettingChanged()
+        if !launch.isUITesting { cleanSavedTabs(of: store, in: resolved) }
     }
 
     func sessionWillClose() {
@@ -334,6 +335,34 @@ final class BackupCenter {
             showList()
         }
     }
+
+    // MARK: Tabs saved before
+
+    /// (2026-12-26) What tabs saved of sent forms before Aere left it out: gone from the database, then from the backups. Some
+    /// time after the start, which has enough to do; the next one goes on when it didn't get done.
+    private func cleanSavedTabs(of store: AereStore, in options: Options) {
+        let session = sessionToken, takenOffNames = takenOffNames, defaults = AereSettings.shared.defaults
+        Task {
+            try? await Task.sleep(for: .seconds(options.launchDelay / 3))
+            guard sessionToken == session, let found = await store.cleanSavedTabs(build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?") else { return }
+            // (An older Aere wrote it, and may have made backups.)
+            if found { defaults.removeObject(forKey: Self.savedTabsCleanKey) }
+            guard !defaults.bool(forKey: Self.savedTabsCleanKey) else { return }
+            while sessionToken == session, isRunning || isClearing || clearingsUnderWay > 0 { try? await Task.sleep(for: .seconds(1)) }
+            guard sessionToken == session else { return }
+            isClearing = true
+            let isDone = await Task.detached(priority: .utility) {
+                BackupFiles.cleanSavedTabs(inAllUnder: options.backupsRoot, takenOff: takenOffNames)
+            }.value
+            guard sessionToken == session else { return }
+            isClearing = false
+            if isDone { defaults.set(true, forKey: Self.savedTabsCleanKey) }
+            listChanges += 1
+            showList()
+            clearBackups()
+        }
+    }
+    private static let savedTabsCleanKey = "aere.backups.savedTabsClean"
 
     /// The Settings export: this launch's `aere.*` defaults, minus the backup switch itself (a restore must not undo it).
     static func settingsPlist() -> Data? {

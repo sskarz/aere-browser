@@ -5,6 +5,7 @@
 //  (Owner 2026-12-24) Clear History and Forget This Site reach the backups too, and what a restore set aside (`Replaced-*`).
 //  Each folder is worked on as a copy and swapped in whole, so a crash or a full disk leaves the old one as it was. A damaged
 //  backup, which can't be restored, is left alone. `BackupCenter` does this in the background and finishes it at the next start.
+//  (2026-12-26) So does what tabs saved of sent forms before Aere left it out (`SavedTabState`), once.
 //
 
 import Foundation
@@ -35,6 +36,18 @@ nonisolated struct HistoryClearing: Codable, Equatable, Sendable {
 nonisolated extension BackupFiles {
     /// Clears every backup and `Replaced-*` folder under `root`. False: one couldn't be written, so it has to be tried again.
     static func clear(_ clearing: HistoryClearing, inAllUnder root: URL, takenOff: BackupsTakenOff) -> Bool {
+        change(allUnder: root, madeBefore: clearing.date) { try clear(clearing, in: $0, takenOff: takenOff) }
+    }
+
+    /// The same for what tabs saved of sent forms.
+    static func cleanSavedTabs(inAllUnder root: URL, takenOff: BackupsTakenOff, now: Date = Date()) -> Bool {
+        change(allUnder: root, madeBefore: now) { folder in
+            let manifest = folder.lastPathComponent.hasPrefix(replacedPrefix) ? nil : try quickCheck(folder)
+            try change(folder, manifest: manifest, takenOff: takenOff, database: cleanSavedTabs(inDatabase:))
+        }
+    }
+
+    private static func change(allUnder root: URL, madeBefore date: Date, _ change: (URL) throws -> Void) -> Bool {
         guard FileManager.default.fileExists(atPath: root.path) else { return true }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return false }
         // (What a crash in the middle of one left holds what was cleared.)
@@ -43,13 +56,13 @@ nonisolated extension BackupFiles {
         for name in names where name.hasSuffix(".partial") && isBackupFolderName(String(name.dropLast(".partial".count))) {
             let url = root.appendingPathComponent(name)
             let began = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.creationDate] as? Date
-            if let began, began < clearing.date { try? FileManager.default.removeItem(at: url) }
+            if let began, began < date { try? FileManager.default.removeItem(at: url) }
         }
         var isDone = true
         for name in names where isBackupFolderName(name) || name.hasPrefix(replacedPrefix) {
             let folder = root.appendingPathComponent(name, isDirectory: true)
             do {
-                try clear(clearing, in: folder, takenOff: takenOff)
+                try change(folder)
             } catch is BackupError {
                 continue  // damaged
             } catch let error as SQLiteError where [SQLITE_ERROR, SQLITE_CORRUPT, SQLITE_NOTADB].contains(error.code & 0xFF) {
@@ -68,7 +81,6 @@ nonisolated extension BackupFiles {
     /// False: the folder held nothing of it and is as it was.
     @discardableResult
     static func clear(_ clearing: HistoryClearing, in folder: URL, takenOff: BackupsTakenOff, compressing: Bool = true) throws -> Bool {
-        let fileManager = FileManager.default
         let name = folder.lastPathComponent
         var manifest: BackupManifest?
         /// The earliest and the latest it can be from.
@@ -86,7 +98,15 @@ nonisolated extension BackupFiles {
         if made.0 > clearing.date { return false }
         // (A minute more: the name and the manifest have whole seconds, and the database is copied a little later.)
         if case .since(let start?) = clearing.pages, made.1.addingTimeInterval(60) < start { return false }
+        return try change(folder, manifest: manifest, takenOff: takenOff, compressing: compressing,
+                          database: { try clear(clearing, inDatabase: $0) }, settings: { try clear(clearing, inSettings: $0) })
+    }
 
+    /// Works on a copy and swaps it in. `database` and `settings` say whether they changed their file. False: neither did.
+    @discardableResult
+    private static func change(_ folder: URL, manifest: BackupManifest?, takenOff: BackupsTakenOff, compressing: Bool = true,
+                               database changeDatabase: (URL) throws -> Bool, settings changeSettings: (URL) throws -> Bool = { _ in false }) throws -> Bool {
+        let fileManager = FileManager.default
         // (Named like a restore's: `rotate` removes what a crash leaves.)
         let copy = folder.deletingLastPathComponent().appendingPathComponent(stagingPrefix + UUID().uuidString, isDirectory: true)
         try fileManager.createDirectory(at: copy, withIntermediateDirectories: false)
@@ -104,11 +124,11 @@ nonisolated extension BackupFiles {
         var changed: [String] = []
         if fileManager.fileExists(atPath: database.path) {
             try check(databaseName)
-            if try clear(clearing, inDatabase: database) { changed.append(databaseName) }
+            if try changeDatabase(database) { changed.append(databaseName) }
         }
         if fileManager.fileExists(atPath: settings.path), manifest == nil || manifest?.files.contains(where: { $0.path == settingsName }) == true {
             try check(settingsName)
-            if try clear(clearing, inSettings: settings) { changed.append(settingsName) }
+            if try changeSettings(settings) { changed.append(settingsName) }
         }
         guard !changed.isEmpty else { return false }
 
@@ -135,7 +155,6 @@ nonisolated extension BackupFiles {
     /// Deletes the pages and, like Aere does, the Privacy Report's rows of the same days or site; then writes the database anew,
     /// so that nothing of them is left in its free pages or in the words of the search index.
     private static func clear(_ clearing: HistoryClearing, inDatabase url: URL) throws -> Bool {
-        let written = url.appendingPathExtension("new")
         let db = try SQLiteConnection(url: url)
         defer { db.close() }
         let tables = Set(try db.rows("SELECT name FROM sqlite_master WHERE type = 'table'") { $0.string(0) })
@@ -172,6 +191,21 @@ nonisolated extension BackupFiles {
         if tables.contains("sync_records") { try delete(AereStore.forgetDevices, []) }
         guard removed > 0 else { return false }
         if tables.contains("history_fts") { try db.execute(AereStore.rebuildHistoryIndex) }
+        try writeAnew(db, at: url)
+        return true
+    }
+
+    private static func cleanSavedTabs(inDatabase url: URL) throws -> Bool {
+        let db = try SQLiteConnection(url: url)
+        defer { db.close() }
+        guard try AereStore.cleanSavedTabs(db) || db.scalarInt("PRAGMA freelist_count") > 0 else { return false }
+        try writeAnew(db, at: url)
+        return true
+    }
+
+    /// Closes the database and puts one without free pages in its place.
+    private static func writeAnew(_ db: SQLiteConnection, at url: URL) throws {
+        let written = url.appendingPathExtension("new")
         let schema = try db.scalarInt("PRAGMA user_version")
         try db.execute("VACUUM INTO '\(written.path.replacingOccurrences(of: "'", with: "''"))'")
         db.close()
@@ -179,7 +213,6 @@ nonisolated extension BackupFiles {
         try FileManager.default.moveItem(at: written, to: url)
         // (Not a `BackupError`, which says that the backup itself is damaged.)
         do { try checkDatabase(url, expectedSchema: schema) } catch { throw CocoaError(.fileWriteUnknown) }
-        return true
     }
 
     /// The names opened without a search (`OpenedNameAddresses`), which are in the settings.

@@ -6950,3 +6950,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The cover's window is modal itself, and the windows under it hide their elements until it goes.
 - **Verification:** The same test tool, by hand in the simulator. VoiceOver isn't in the simulator.
 - **Lesson:** What is covered isn't hidden. Whatever locks something must also take it from the accessibility tree.
+
+### 2462. A saved tab kept more than its list of pages (2026-12-26)
+- **Area:** Persistence / WebKit, on the Mac and the iPhone
+- **Symptom:** None reported; found while going through what Aere keeps in plain text. The database, its backups and the phone's files held what forms had sent.
+- **Root Cause:** `WKWebView.interactionState` was saved as WebKit gives it. For each page behind Back it holds the scroll position, what was typed into fields, and the body of the request that made the page.
+- **Files / Symbols:** `SavedTabState`, `AereStore.saveInteractionState`, `archive`, `cleanSavedTabs`, `BackupFiles.cleanSavedTabs`, `PhoneStore.keepPlace`, `cleanOldPlaces`.
+- **Fix / Mitigation:** What goes to disk is written again without sent forms, on the Mac also without typed text (it stays in memory while Aere runs). What was saved before is cleaned: the database in the background after the first start of each version (an older one may have written meanwhile), the backups when that found something, the phone's files once.
+- **Verification:** `SavedTabStateUnitTests` with WebKit's own states, `testWhatTabsSavedOfFormsGoes`, `SavedTabStateTests` in the iPhone package.
+- **Lesson:** Before an opaque value from a framework goes to disk, look at what is in it. "Where the tab was" can be everything the person did there.

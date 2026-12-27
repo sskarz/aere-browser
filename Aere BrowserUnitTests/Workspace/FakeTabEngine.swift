@@ -10,6 +10,23 @@ final class FakeTab: BrowserTabHandle {
         var urls: [URL]
         var index: Int
         var current: URL? { urls.indices.contains(index) ? urls[index] : nil }
+
+        init(urls: [URL], index: Int) { (self.urls, self.index) = (urls, index) }
+
+        /// In WebKit's wrapping: `SavedTabState` keeps nothing else.
+        init?(saved: Data) {
+            guard let list = try? PropertyListSerialization.propertyList(from: saved.dropFirst(4), format: nil) as? [String: Data],
+                  let history = list["FakeTab"].flatMap({ try? JSONDecoder().decode(History.self, from: $0) }) else { return nil }
+            self = history
+        }
+
+        var saved: Data? {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            guard let history = try? encoder.encode(self),
+                  let list = try? PropertyListSerialization.data(fromPropertyList: ["FakeTab": history], format: .binary, options: 0) else { return nil }
+            return Data([0, 0, 0, 2]) + list
+        }
     }
 
     let id: UUID
@@ -33,7 +50,7 @@ final class FakeTab: BrowserTabHandle {
         self.profile = profile
         self.spaceID = spaceID
         self.openerID = openerID
-        let saved = interactionState.flatMap { try? JSONDecoder().decode(History.self, from: $0) }
+        let saved = interactionState.flatMap(History.init(saved:))
         history = saved ?? History(urls: [], index: -1)
         isRestoring = saved?.current != nil
         state.url = saved?.current ?? url
@@ -106,10 +123,7 @@ final class FakeTab: BrowserTabHandle {
     func setAudioMuted(_ muted: Bool) { state.isAudioMuted = muted }
 
     func captureInteractionState() -> Data? {
-        guard history.current != nil else { return nil }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        return try? encoder.encode(history)
+        history.current == nil ? nil : history.saved
     }
 
     func checkCanHibernate(_ completion: @escaping @MainActor (Bool) -> Void) { completion(!isBusy) }

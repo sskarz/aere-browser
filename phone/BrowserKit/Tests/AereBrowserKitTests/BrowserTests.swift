@@ -350,9 +350,10 @@ struct PageRulesTests {
 
     @Test func placesOfTabs() async {
         let store = PhoneStore(folder: nil), one = UUID(), two = UUID(), page = url("https://a.example/b"), website = UUID()
-        store.keepPlace(of: one, Data("one".utf8), at: page, website: website)
-        store.keepPlace(of: two, Data("two".utf8), at: page, website: website)
-        #expect(store.place(of: one, at: page, website: website) == Data("one".utf8))
+        let state = SavedStates.state([.init(address: "https://a.example/b", typed: ["note", "half a letter"])])
+        store.keepPlace(of: one, state, at: page, website: website)
+        store.keepPlace(of: two, state, at: page, website: website)
+        #expect(store.place(of: one, at: page, website: website) == state, "with what was typed")
         #expect(store.place(of: one, at: url("https://a.example/c"), website: website) == nil, "it went somewhere else since")
         #expect(store.place(of: one, at: page, website: UUID()) == nil, "another profile's sign-ins")
         store.forgetPlaces(but: [two])
