@@ -345,7 +345,36 @@ final class AgentStepLineUnitTests: XCTestCase {
         // Not the same command as without the arrow.
         XCTAssertEqual(AgentStepWords.shellCommand("bash -c 'ls' > a"), "'ls' > a")
         XCTAssertEqual(AgentStepWords.shellCommand("bash -c ls; >a"), "ls; >a")
+        XCTAssertEqual(AgentStepWords.shellCommand("bash -c 'ls' )"), "'ls' )")
         XCTAssertEqual(AgentStepWords.shellCommand("bash -c 'ls -la'"), "ls -la")
+    }
+
+    func testACommandThatDeletesSaysSoWhereverThatStands() {
+        for (command, words) in [
+            ("ls; rm -rf /a/build", "Listing files and deleting build"), ("rg x && sudo rm a b", "Searching for “x” and deleting files"),
+            ("rm a; ls; rm b", "Deleting files"), ("rm a && ls", "Deleting a"), ("rm a b", "Deleting files"),
+            ("bash -lc 'ls | xargs rm'", "Listing files and deleting files"), ("find . -name '*.o' -delete", "Deleting files"),
+            ("git status; git clean -fd", "Checking the changes and deleting files"), ("for f in *; do rm $f; done", "Running a command and deleting files"),
+            ("ls; (rm a)", "Listing files and deleting a"), ("echo $(rm a)", "Printing a message and deleting a"), ("cat rm; grep rm a", "Reading rm"),
+            ("find . -name rm", "Finding files"), ("find . -exec rm {} +", "Deleting files"), ("git commit -m clean", "Saving a commit"),
+        ] {
+            XCTAssertEqual(says(run("1", command)), words, command)
+            let line = AgentLineStep(run("1", command))
+            XCTAssertEqual([line.verb, line.link, line.rest].filter { !$0.isEmpty }.joined(separator: " "), words)
+        }
+        let step = run("1", "ls; rm a")
+        XCTAssertEqual(says(step, .done), "Listed files and deleted a")
+        XCTAssertEqual(says(step, .failed), "Couldn't list files and delete a")
+        XCTAssertEqual(says(step, .waits), "Waiting to list files and delete a")
+        XCTAssertEqual(says(step, .stopped), "Stopped listing files and deleting a")
+        // What its own words leave out.
+        var own = Step(title: "Terminal", kind: "execute", detail: #"{"command":"ls; rm -rf build"}"#)
+        for (summary, words) in [("List files", "Listing files and deleting build"), ("Tidy", "Tidy and deleting build"), ("Remove the old build", "Removing the old build")] {
+            own.summary = summary
+            XCTAssertEqual(says(own), words)
+        }
+        own.summary = String(repeating: "Look at files ", count: 30)
+        XCTAssertTrue(says(own).hasSuffix("… and deleting build"), says(own))
     }
 
     func testAClockThatWasPutBackAndAnyTimeAreFine() {

@@ -67,6 +67,8 @@ nonisolated public enum AgentStepWords {
         public var rest: String
         /// The agent hasn't said yet what it is: "a tool".
         public var isVague = false
+        /// What the step deletes besides: never left unsaid ("Listing files and deleting build").
+        public var deletes: String?
 
         public init(verb: Verb?, link: String = "", rest: String, isVague: Bool = false) {
             self.verb = verb
@@ -76,16 +78,21 @@ nonisolated public enum AgentStepWords {
         }
 
         public func text(in tense: Tense) -> String {
-            guard let verb else { return asked(capitalized(rest), tense) }
+            guard let verb else { return asked(capitalized(rest) + also(tense), tense) }
             // (Play-test) "List files, show the name and check disk space": every verb of the list in the tense.
             let tail = tense == .runs || tense == .done ? laterVerbs(in: rest, isDone: tense == .done) : rest
-            return capitalized([Self.start(verb, tense), link, tail].filter { !$0.isEmpty }.joined(separator: " "))
+            return capitalized([Self.start(verb, tense), link, tail].filter { !$0.isEmpty }.joined(separator: " ")) + also(tense)
+        }
+
+        private func also(_ tense: Tense) -> String {
+            guard let deletes else { return "" }
+            return " and \(tense == .runs || tense == .stopped ? "deleting" : tense == .done ? "deleted" : "delete") \(deletes)"
         }
 
         /// The sentence in the parts that change by themselves on the one line, while it runs or right after it.
         public func parts(in tense: Tense) -> (verb: String, link: String, rest: String) {
-            guard let verb else { return ("", "", asked(capitalized(rest), tense)) }
-            return (capitalized(Self.start(verb, tense)), link, tense == .runs ? laterVerbs(in: rest, isDone: false) : rest)
+            guard let verb else { return ("", "", asked(capitalized(rest) + also(tense), tense)) }
+            return (capitalized(Self.start(verb, tense)), link, tense == .runs ? laterVerbs(in: rest, isDone: false) + also(tense) : rest + also(tense))
         }
 
         private static func start(_ verb: Verb, _ tense: Tense) -> String {
@@ -185,7 +192,13 @@ nonisolated public enum AgentStepWords {
         // body for a tracker's "create issue") is its content.
         if step.kind == "execute" || step.kind == "think" || step.isHelper,
            let summary = step.summary.map({ oneLine($0, limit: 160) }), !summary.isEmpty {
-            return described(summary)
+            guard step.kind == "execute", !["delet", "remov", "clean", "trash"].contains(where: summary.lowercased().contains) else { return described(summary) }
+            let command = step.detail.flatMap { jsonObject(in: $0) }.flatMap { string($0, ["command", "CommandLine"]) } ?? step.title
+            guard let deleted = deleted(programs(in: shellCommand(command))) else { return described(summary) }
+            // (Cut before it, so that it always stands there.)
+            var phrase = described(oneLine(summary, limit: 100))
+            phrase.deletes = deleted
+            return phrase
         }
         // (Project tools) "Used Discord: send message".
         if let words = step.words { return Phrase(verb: verb("use"), rest: words) }
@@ -404,7 +417,7 @@ nonisolated public enum AgentStepWords {
         let words = text.split(separator: " ", maxSplits: 2).map(String.init)
         if words.count == 3, ["sh", "bash", "zsh"].contains(lastPart(words[0])), words[1].hasPrefix("-"), words[1].contains("c") {
             let inner = commands(in: words[2])
-            return inner.count == 1 && inner[0].words.count == 1 && !inner[0].hasArrows ? inner[0].words[0] : words[2]
+            return inner.count == 1 && inner[0].words.count == 1 && !inner[0].isPart ? inner[0].words[0] : words[2]
         }
         return text
     }
@@ -414,8 +427,8 @@ nonisolated public enum AgentStepWords {
         var words: [String] = []
         /// The file that what it prints goes to.
         var writes: String?
-        /// Something of it goes to a file, or comes from one.
-        var hasArrows = false
+        /// There is more to it than its words: an arrow to a file, or brackets around it.
+        var isPart = false
     }
 
     /// The commands of a shell line and their words, without the quotes, which may change inside a word
@@ -451,18 +464,18 @@ nonisolated public enum AgentStepWords {
                 while let more = rest.first, "<>&|-".contains(more) { arrow.append(rest.removeFirst()) }
                 if arrow.hasPrefix("<<"), !arrow.hasPrefix("<<<") { hasText = true }
                 file = arrow.contains(">") && !arrow.hasSuffix("&") && (number ?? "1") == "1"
-                out[out.count - 1].hasArrows = true
-            case (";", nil), ("&", nil), ("|", nil), ("\n", nil):
+                out[out.count - 1].isPart = true
+            case (";", nil), ("&", nil), ("|", nil), ("\n", nil), ("(", nil), (")", nil):
                 endWord()
                 file = nil
                 if next == "\n", hasText { rest = "" }
-                out.append(Command())
+                out.append(Command(isPart: "()".contains(next)))
             case (_, nil) where next.isWhitespace: endWord()
             default: word = (word ?? "") + String(next)
             }
         }
         endWord()
-        return out.filter { !$0.words.isEmpty || $0.hasArrows }
+        return out.filter { !$0.words.isEmpty || $0.isPart }
     }
 
     /// (Security review N5, SEC-E3) Whether a shell step's input holds the same command as the one shown (`literal`): its
@@ -494,16 +507,50 @@ nonisolated public enum AgentStepWords {
         let line = shellCommand(title)
         guard !line.isEmpty else { return Phrase(verb: verb("run"), rest: "a command", isVague: true) }
         if isAereCommand(line) { return Phrase(verb: verb("use"), rest: "the browser") }
-        for command in commands(in: line) {
-            var words = command.words
-            while let first = words.first, first == "env" || first == "sudo" || first == "time" || first == "nohup"
-                    || (first.contains("=") && !first.hasPrefix("-")) { words.removeFirst() }
-            guard let first = words.first else { continue }
-            let program = lastPart(first)
-            if program == "cd" || program == "export" || program == "source" || program == "set" { continue }
-            return commandPhrase(program, Array(words.dropFirst()), writes: command.writes)
+        let programs = programs(in: line)
+        guard let first = programs.first else { return Phrase(verb: verb("run"), rest: "a command") }
+        var phrase = commandPhrase(first.name, first.args, writes: first.writes)
+        guard let deleted = deleted(programs) else { return phrase }
+        if deletes(first) { return Phrase(verb: verb("delete"), rest: deleted) }
+        phrase.deletes = deleted
+        return phrase
+    }
+
+    private typealias Program = (name: String, args: [String], writes: String?)
+
+    /// The programs a line runs, without what only prepares them (`cd …`, `env`, assignments).
+    private static func programs(in line: String) -> [Program] {
+        commands(in: String(line.prefix(4_096))).compactMap { command in
+            let words = command.words.drop {
+                ["env", "sudo", "time", "nohup", "do", "then", "else", "{", "!"].contains($0) || ($0.contains("=") && !$0.hasPrefix("-"))
+            }
+            guard let name = words.first.map(lastPart), !["cd", "export", "source", "set"].contains(name) else { return nil }
+            return (name, Array(words.dropFirst()), command.writes)
         }
-        return Phrase(verb: verb("run"), rest: "a command")
+    }
+
+    private static let deleters: Set<String> = ["rm", "rmdir", "trash", "unlink", "shred"]
+
+    private static func deletes(_ program: Program) -> Bool {
+        let args = program.args
+        /// (Not a name it looks for, or a commit's words.)
+        func has(_ isIt: (String, String) -> Bool) -> Bool { zip(args, args.dropFirst()).contains(where: isIt) }
+        return switch program.name {
+        case "xargs": args.contains(where: deleters.contains)
+        case "find", "fd": args.contains("-delete") || has { ["-exec", "-execdir", "-ok", "-x", "-X"].contains($0) && deleters.contains($1) }
+        case "git": has { $0 == "clean" && $1.hasPrefix("-") }
+        default: deleters.contains(program.name)
+        }
+    }
+
+    /// What they delete, wherever in the line that stands. Nil: nothing.
+    private static func deleted(_ programs: [Program]) -> String? {
+        let all = programs.filter(deletes)
+        guard let one = all.first else { return nil }
+        let names = one.args.filter { !$0.hasPrefix("-") }
+        // (A name that the shell fills in says nothing.)
+        guard all.count == 1, names.count == 1, deleters.contains(one.name), !names[0].contains(where: { "$*".contains($0) }) else { return "files" }
+        return oneLine(lastPart(names[0]), limit: 40)
     }
 
     private static func commandPhrase(_ program: String, _ args: [String], writes: String?) -> Phrase {
@@ -536,7 +583,6 @@ nonisolated public enum AgentStepWords {
                 ?? Phrase(verb: verb("search"), rest: "files")
         case "find", "fd", "mdfind", "locate": return Phrase(verb: verb("find"), rest: "files")
         case "mkdir": return Phrase(verb: verb("make"), rest: "a folder")
-        case "rm", "rmdir", "trash": return Phrase(verb: verb("delete"), rest: plain.count == 1 ? target("files") : "files")
         case "cp", "rsync", "ditto": return Phrase(verb: verb("copy"), rest: "files")
         case "mv": return Phrase(verb: verb("move"), rest: "files")
         case "touch": return Phrase(verb: verb("create"), rest: target("a file"))
