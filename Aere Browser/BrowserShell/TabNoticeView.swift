@@ -302,6 +302,11 @@ final class TabNoticeView: ScribbleDrawnView {
             configure(tertiaryButton, spec: spec, style: .secondary)
             tertiaryButton.action = #selector(tertiaryClicked)
         }
+        if let usernameBox, let passwordBox {
+            // Tab goes from the user name to the password, then on to whatever else the keyboard may reach here, and round.
+            let stops: [NSView] = [usernameBox.field, passwordBox.field] + [rememberToggle, secondaryButton, primaryButton].compactMap { $0 }
+            for (stop, next) in zip(stops, stops.dropFirst() + [usernameBox.field]) { stop.nextKeyView = next }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
