@@ -312,6 +312,7 @@ extension SidebarView: NSDraggingSource {
         guard let target = updateDrop(atWindowPoint: point) else {
             return routesElsewhere ? (dragElsewhere?(itemID, point, true) ?? false) : false
         }
+        if isAcross { top.dropped = (itemID, point, CACurrentMediaTime()) }
         return onDrop?(itemID, target) ?? false
     }
 
@@ -348,11 +349,16 @@ extension SidebarView: NSDraggingSource {
         let pasteboardItem = SidebarDragPayload.pasteboardItem(itemID: itemID, url: payload?.url, title: payload?.title ?? "",
                                                               profile: payload?.profile)
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-        let image = NSImage(size: view.bounds.size)
+        var image = NSImage(size: view.bounds.size)
         if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            let pale = view.alphaValue
+            if isAcross { view.alphaValue = 1 }
             view.cacheDisplay(in: view.bounds, to: bitmap)
+            view.alphaValue = pale
             image.addRepresentation(bitmap)
         }
+        // It goes over other tabs and the page.
+        if isAcross { image = TopTabs.onPaper(image, dark: AereTheme.Swatch.isDark(effectiveAppearance)) }
         draggingItem.setDraggingFrame(view.bounds, contents: image)
         let session = view.beginDraggingSession(with: [draggingItem], event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true

@@ -39,6 +39,9 @@ final class TopTabsParts: NSObject {
     /// The agents' column came or went (the root view makes room).
     var onColumnChange: (() -> Void)?
 
+    /// A tab that was just let go, and where (window coordinates): it goes to its place from there.
+    var dropped: (id: UUID, at: NSPoint, time: CFTimeInterval)?
+
     private var motion: InkSettle?
     private var lastSize = NSSize.zero
     private var lastSpace: UUID?
@@ -390,8 +393,12 @@ final class TopTabsParts: NSObject {
         fadeLeaving()
         guard could, now.contains(where: { before[ObjectIdentifier($0)]?.frame.origin != $0.frame.origin }), let run = InkSettle(in: s) else { return }
         run.take(over: motion)
+        let drop = dropped.flatMap { CACurrentMediaTime() - $0.time < 0.5 ? $0 : nil }
+        dropped = nil
         for view in now {
-            if let place = before[ObjectIdentifier(view)] {
+            if let drop, let line = view.superview, (view as? SidebarDraggable)?.dragItemID == drop.id {
+                run.glide(view, by: CGVector(dx: line.convert(drop.at, from: nil).x - view.frame.midX, dy: 0))
+            } else if let place = before[ObjectIdentifier(view)] {
                 run.glide(view, from: place)
             } else if !had.contains(ObjectIdentifier(view)) {
                 // Out of the page's edge.
@@ -399,6 +406,12 @@ final class TopTabsParts: NSObject {
             }
         }
         motion = run
+        if !tabs.overflows {
+            // The line gets shorter at once, its tabs are still on their way: they aren't cut off meanwhile.
+            let clips: [NSView] = [s.scrollView, s.scrollView.contentView]
+            clips.forEach { $0.clipsToBounds = false }
+            run.then { clips.forEach { $0.clipsToBounds = true } }
+        }
         run.start()
     }
 

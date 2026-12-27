@@ -208,3 +208,16 @@ final class DividerPileView: ScribbleDrawnButton {
         }
     }
 }
+
+extension TopTabs {
+    /// A dragged tab's picture on a card of its own, to be read over anything.
+    @MainActor static func onPaper(_ picture: NSImage, dark: Bool) -> NSImage {
+        let paper = NSColor(cgColor: AereTheme.Swatch.card.cgColor(dark: dark)) ?? .textBackgroundColor
+        return NSImage(size: picture.size, flipped: false) { rect in
+            paper.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+            picture.draw(in: rect)
+            return true
+        }
+    }
+}
