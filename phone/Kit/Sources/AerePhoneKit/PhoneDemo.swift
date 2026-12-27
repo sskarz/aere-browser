@@ -538,6 +538,8 @@ public final class PhoneDemo: @unchecked Sendable {
                 if let first { parts.append(AgentPickUp.asked + first) }
                 if let final, final != first { parts.append(AgentPickUp.askedLast + final) }
                 if let answer = words(before.entries.last { $0.kind == "agent" }) { parts.append(AgentPickUp.gotTo + answer) }
+                // (As a Mac's note goes on: without it what follows was read as the end of the answer.)
+                parts.append(AgentPickUp.summary + "Aere's earlier_chat tool has the whole earlier chat, word for word.")
                 last += 1
                 var note = Self.entry(last, "user", (parts + [AgentPickUp.personFollows]).joined(separator: "\n\n"))
                 note.from = "your chat with " + before.state.agentName

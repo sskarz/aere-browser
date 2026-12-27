@@ -179,7 +179,7 @@ final class PhoneDemoTests: XCTestCase {
         XCTAssertEqual(Set(entries.map(\.id)).count, entries.count)
         let told = try XCTUnwrap(PhoneText.pickUp(entries[line]))
         XCTAssertEqual(told.asked, entries.first { $0.kind == "user" }?.text)
-        XCTAssertNotNil(told.gotTo)
+        XCTAssertEqual(told.gotTo, entries[..<line].last { $0.kind == "agent" }?.text, "the answer alone, not the note's own words after it")
         await wait("one row in the list") { link.plainChats?.contains { $0.id == old.id } == false }
         XCTAssertEqual(link.thread(new)?.agentName, "Codex")
     }
