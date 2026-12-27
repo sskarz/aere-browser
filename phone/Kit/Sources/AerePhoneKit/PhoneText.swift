@@ -182,7 +182,7 @@ extension RemoteTool {
 }
 
 extension RemoteNames {
-    static func oneLine(_ text: String, limit: Int = 200) -> String {
+    public static func oneLine(_ text: String, limit: Int = 200) -> String {
         let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return line.count > limit ? String(line.prefix(limit)) + "\u{2026}" : line
     }
