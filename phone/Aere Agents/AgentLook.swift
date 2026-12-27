@@ -73,7 +73,7 @@ struct WritingPage<Content: View>: View {
 
     var body: some View {
         ScrollViewReader { page in
-            ScrollView { content.id(WritingPlace.top) }
+            ScrollView { content.putsKeyboardAway().id(WritingPlace.top) }
                 .scrollDismissesKeyboard(.interactively)
                 .environment(\.writingPage, WritingPlace(frame: frame, show: { page.scrollTo(WritingPlace.box, anchor: .bottom) }))
                 // Without what the keyboard and the buttons take: they are safe area, which this ends at.
@@ -129,7 +129,10 @@ struct WritingBox: View {
         .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card).strokeBorder(isWriting.wrappedValue ? Color.ink : .line, lineWidth: 2) }
         // Around the field too: it is one line high at its top, however much room the box shows.
         .contentShape(.rect)
-        .onTapGesture { isWriting.wrappedValue = true }
+        .onTapGesture {
+            KeyboardFinger.wrote = .now
+            isWriting.wrappedValue = true
+        }
         .id(WritingPlace.box)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in show() }
         .onChange(of: isWriting.wrappedValue) { show() }

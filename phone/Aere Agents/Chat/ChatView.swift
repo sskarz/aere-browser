@@ -100,6 +100,7 @@ struct ChatView: View {
                     .motion(value: signsIn)
                     .modifier(OnThePage())
                     .background { ScrollFinder { seen.scroll = $0 } }
+                    .putsKeyboardAway()
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
                     .id(Self.all)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
@@ -271,33 +272,6 @@ struct ChatView: View {
             NeedNote(title: "Needs you on \(link.name)", line: what)
         } else if ["working", "starting", "waiting"].contains(shown.state.status), shown.entries.last?.activity?.isRunning != true {
             WorkingLine(text: shown.state.line.isEmpty ? "Working" : shown.state.line).font(.subheadline).soft()
-        }
-    }
-}
-
-/// Tells which scroll view it stands in.
-private struct ScrollFinder: UIViewRepresentable {
-    let found: (UIScrollView) -> Void
-
-    func makeUIView(context: Context) -> Finder {
-        let view = Finder()
-        view.found = found
-        view.isUserInteractionEnabled = false
-        return view
-    }
-
-    func updateUIView(_ view: Finder, context: Context) {}
-
-    final class Finder: UIView {
-        var found: ((UIScrollView) -> Void)?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            // (Not as it leaves: the page made anew has said its own by then.)
-            guard window != nil else { return }
-            var above = superview
-            while let view = above, !(view is UIScrollView) { above = view.superview }
-            if let scroll = above as? UIScrollView { found?(scroll) }
         }
     }
 }

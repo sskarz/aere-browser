@@ -350,7 +350,9 @@ struct NoteScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                if draft.file != nil, problem != .gone, !start.isInConflict { Button { delete() } label: { PenMark(.bin, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Delete") }
+                // The page is all paper to write on: there is nothing beside it to tap.
+                if focus != nil { Button { Keyboard.putAway() } label: { PenMark(.check, side: 20, weight: 2.6).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Done") }
+                else if draft.file != nil, problem != .gone, !start.isInConflict { Button { delete() } label: { PenMark(.bin, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Delete") }
             }
         }
         // Read again once somebody asks for it, or that Mac is back.
