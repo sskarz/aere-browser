@@ -820,10 +820,13 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { other.isWelcome }
         other.ask(.askAgain)
         _ = await waitUntil(timeout: 5) { other.hasEnded != nil }
-        await other.come(isPressed: false)
-        _ = await waitUntil(timeout: 5) { other.isWelcome || other.refusal != nil }
-        XCTAssertTrue(other.isWelcome)
-        XCTAssertNil(RemoteHost.shared.asking)
+        // On a line of its own, and on the one of the press, which is still open.
+        for isNew in [false, true] {
+            if isNew { await other.come(isPressed: false) } else { other.comeOnTheSameLine() }
+            _ = await waitUntil(timeout: 5) { other.isWelcome || other.refusal != nil }
+            XCTAssertTrue(other.isWelcome, isNew ? "a new line" : "the same line")
+            XCTAssertNil(RemoteHost.shared.asking)
+        }
         await other.come()
         _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
         XCTAssertEqual(RemoteHost.shared.asking?.code, other.code)

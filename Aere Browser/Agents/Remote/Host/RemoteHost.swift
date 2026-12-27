@@ -169,6 +169,8 @@ final class RemoteHost {
     /// The other Mac doesn't know this one, so its person has to see digits.
     func askAgain(_ device: String, on connection: RemoteHostConnection) {
         toAskAgain.insert(device)
+        // That press is over; the one that raises the question comes on a line of its own.
+        connection.line?.isToConnect = false
         connection.end(.removed)
     }
 
