@@ -48,7 +48,7 @@ struct EntryView: View {
         case "card":
             if let card = RemoteCard(entry) { CardView(card: card, words: entry.text, link: link, project: project, chat: chat) } else { NoticeView(text: entry.text) }
         // With the air a line of steps has: the space around it is the same.
-        case "notice" where PhoneText.savedSteps(entry) != nil: NoticeView(text: entry.text).padding(.vertical, 11)
+        case "notice" where PhoneText.savedSteps(entry) != nil: NoticeView(text: entry.text).padding(.vertical, NoteLine.air)
         // A notice, and anything a newer Aere adds: its words.
         default: NoticeView(text: entry.text, isProblem: entry.isProblem ?? false, isUnder: isUnder)
         }
@@ -142,6 +142,7 @@ private struct ActivityView: View {
                     Text(PhoneText.activity(entry)).multilineTextAlignment(.leading).lineLimit(isOpen ? nil : 2).contentTransition(.opacity)
                 }
                 .foregroundStyle(isFailure ? Color.signal : .inkSoft)
+                .padding(.vertical, NoteLine.air)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(.rect)
             }

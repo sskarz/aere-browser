@@ -42,13 +42,16 @@ struct NoteLine: View {
         VStack(alignment: .leading, spacing: 4) {
             Button { if let only { open(only) } else { unfold() } } label: {
                 HStack(alignment: textSize.isAccessibilitySize ? .top : .center, spacing: 8) {
-                    mark
-                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    mark.padding(.top, textSize.isAccessibilitySize ? Self.air : 0)
+                    pieces {
                         words
-                        if let around { Text("\u{00B7} \(around)").lineLimit(1).fixedSize() }
-                        if needs { NeedDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }.transition(.scale.combined(with: .opacity)) }
-                        if opens || only != nil { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0)).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            if let around { Text(verbatim: isStacked ? around : "\u{00B7} \(around)").lineLimit(1).fixedSize(horizontal: !isStacked, vertical: false) }
+                            if needs { NeedDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }.transition(.scale.combined(with: .opacity)) }
+                            if opens || only != nil { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0)).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
+                        }
                     }
+                    .padding(.vertical, Self.air)
                     .offset(x: isThere || isCalm ? 0 : -6)
                     .opacity(isThere ? 1 : 0)
                     .animation(isCalm ? .fade : .easeOut(duration: 0.3).delay(0.3), value: isDrawn)
@@ -78,6 +81,12 @@ struct NoteLine: View {
     }
 
     // MARK: The line
+
+    /// Above and below the words, as much as the space around a line counts on (`PhoneChatRow.gap`), also where they run over more lines.
+    static let air = 11.0
+    /// With large text the steps have no room beside the words.
+    private var isStacked: Bool { textSize.isAccessibilitySize && around != nil }
+    private var pieces: AnyLayout { isStacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 7)) }
 
     private var mark: some View {
         ZStack(alignment: .leading) {
