@@ -285,8 +285,12 @@ final class AgentPaneLongChatUnitTests: AereUnitTestCase {
             back(transcript, page)
             XCTAssertEqual(transcript.documentView!.frame.height - visible(transcript).maxY, place, accuracy: 24, "trip \(trip)")
         }
-        // Down at the end it follows the end again.
-        transcript.scrollToBottom()
+        // Up and down to the end by hand: it follows the end again.
+        beside(transcript)
+        scroll(transcript, to: visible(transcript).minY - 200)
+        scroll(transcript, to: transcript.documentView!.frame.height - visible(transcript).height)
+        back(transcript, page)
+        XCTAssertEqual(visible(transcript).maxY, transcript.documentView!.frame.height, accuracy: 1)
         beside(transcript)
         back(transcript, page)
         XCTAssertEqual(visible(transcript).maxY, transcript.documentView!.frame.height, accuracy: 1)

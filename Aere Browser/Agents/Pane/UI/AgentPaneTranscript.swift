@@ -1515,6 +1515,8 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// (Not while its frame changes: what is round it isn't there yet. The layout says it.)
     @objc private func scrolled() {
         guard !isPlacing else { return }
+        // (The person scrolled: back at the same height later, that place isn't what they read.)
+        if !isArranging, let heldPlace, abs(heldPlace.y - contentView.bounds.minY) >= 0.5 { self.heldPlace = nil }
         makeNear()
         onWordsMoved?()
     }
@@ -2047,6 +2049,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             reflectScrolledClipView(contentView)
         }
         heldPlace = nil
+        heldBeforeResize = nil
         makeNear(atEnd: true)
     }
 
