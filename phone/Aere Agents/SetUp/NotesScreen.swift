@@ -349,7 +349,9 @@ struct NoteScreen: View {
         .navigationTitle("Note")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                // The page is all paper to write on: there is nothing beside it to tap. (Before the bin, which keeps its place: a second tap deletes nothing.)
+                if focus != nil { Button { Keyboard.putAway() } label: { PenMark(.check, side: 20, weight: 2.6).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Done") }
                 if draft.file != nil, problem != .gone, !start.isInConflict { Button { delete() } label: { PenMark(.bin, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Delete") }
             }
         }

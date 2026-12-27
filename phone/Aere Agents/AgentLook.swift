@@ -70,15 +70,32 @@ struct WritingPage<Content: View>: View {
     var toTop = 0
     @ViewBuilder var content: Content
     @State private var frame = CGRect.zero
+    /// By a finger, or it still runs on.
+    @State private var isMoving = false
+
+    /// How far it is below its end, or below its start where all of it fits.
+    nonisolated private static func past(_ page: ScrollGeometry) -> CGFloat {
+        let top = page.contentOffset.y + page.contentInsets.top
+        return min(top, top + page.containerSize.height - page.contentSize.height)
+    }
 
     var body: some View {
         ScrollViewReader { page in
-            ScrollView { content.id(WritingPlace.top) }
+            ScrollView { content.putsKeyboardAway().id(WritingPlace.top) }
                 .scrollDismissesKeyboard(.interactively)
                 .environment(\.writingPage, WritingPlace(frame: frame, show: { page.scrollTo(WritingPlace.box, anchor: .bottom) }))
                 // Without what the keyboard and the buttons take: they are safe area, which this ends at.
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
                 .onChange(of: toTop) { withAnimation { page.scrollTo(WritingPlace.top, anchor: .top) } }
+                // The card grows as the keyboard goes, and iOS left the page where it was: past its end, with the question cut off at the top.
+                // (Under a finger once that is up.)
+                .onScrollPhaseChange { _, now, at in
+                    isMoving = now.isScrolling
+                    if !isMoving, Self.past(at.geometry) > 1 { page.scrollTo(WritingPlace.top, anchor: .bottom) }
+                }
+                .onScrollGeometryChange(for: CGFloat.self) { Self.past($0) } action: { _, past in
+                    if past > 1, !isMoving { page.scrollTo(WritingPlace.top, anchor: .bottom) }
+                }
         }
     }
 }
@@ -129,7 +146,10 @@ struct WritingBox: View {
         .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card).strokeBorder(isWriting.wrappedValue ? Color.ink : .line, lineWidth: 2) }
         // Around the field too: it is one line high at its top, however much room the box shows.
         .contentShape(.rect)
-        .onTapGesture { isWriting.wrappedValue = true }
+        .onTapGesture {
+            KeyboardFinger.wrote = .now
+            isWriting.wrappedValue = true
+        }
         .id(WritingPlace.box)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in show() }
         .onChange(of: isWriting.wrappedValue) { show() }
