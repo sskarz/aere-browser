@@ -88,7 +88,8 @@ final class RemoteHostConnection {
             guard let self, !self.isEnded else { return }
             guard let identity else { return self.refuse(.tryLater) }
             self.identity = identity
-            self.handshake = RemoteHostHandshake(identity: identity, name: RemoteMac.name, binding: binding)
+            self.handshake = RemoteHostHandshake(identity: identity, name: RemoteMac.name, binding: binding,
+                                                  allowsOwnKey: RemoteMachines.playsBoth || binding == nil && self.host?.isVouched(identity.id, by: identity) == true)
             let lines = self.early
             self.early = []
             lines.forEach(self.receive)
@@ -118,10 +119,11 @@ final class RemoteHostConnection {
         guard !isWaiting, let greeting = RemoteWire.read(RemoteGreeting.self, from: line) else { return }
         // Before this Mac says its name: nobody it doesn't know gets that far while its page isn't open.
         if isDirect, case .hello(_, _, let id, _, _, _) = greeting, let host {
-            guard host.mayAsk(id, on: self.line) else { return refuse(.notLooking) }
-            guard host.mayTry(id, on: self) else { return refuse(.tryLater) }
+            guard host.mayAsk(id, on: self) else { return refuse(.notLooking) }
         }
         guard let step = handshake?.receive(greeting) else { return }
+        // Before the answer goes out. One that is refused anyway doesn't count.
+        if case .hello(_, _, let id, _, _, _) = greeting, case .send = step, let host, !host.mayTry(id, on: self) { return refuse(.tryLater) }
         switch step {
         case .send(let greeting): sendLine(RemoteWire.line(greeting))
         case .refuse(let why): refuse(why)

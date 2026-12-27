@@ -137,6 +137,47 @@ final class HostSafetyTests: XCTestCase {
         XCTAssertTrue(machine.run(["status"]).text.contains("Aere is running"))
     }
 
+    /// Only so many new Macs may begin within five minutes. One that is allowed isn't counted.
+    func testNewMacsMayBeginOnlySoOften() throws {
+        machine = try Machine()
+        let identity = RemoteIdentity()
+        _ = try connect(identity)
+        for _ in 0..<5 {
+            let other = try Mac(machine)
+            guard case .send = other.greet(isBegunOnly: true) else { return XCTFail("refused too early") }
+            other.close()
+        }
+        let last = try Mac(machine)
+        macs.append(last)
+        XCTAssertEqual(last.greet(), .refused(.tryLater))
+        for _ in 0..<2 {
+            let known = try Mac(machine, identity: identity)
+            macs.append(known)
+            guard case .welcome = known.greet() else { return XCTFail("a known Mac is let in") }
+        }
+    }
+
+    /// Macs try again by themselves. Those that come while another one is asked about don't keep the next one out.
+    func testMacsThatComeWhileOneIsAskedAboutDontCount() throws {
+        machine = try Machine()
+        let asking = try Mac(machine)
+        guard case .showCode = asking.greet() else { return XCTFail("it came in") }
+        for _ in 0..<8 {
+            let other = try Mac(machine)
+            XCTAssertEqual(other.greet(), .refused(.tryLater))
+            other.close()
+        }
+        asking.close()
+        // Until the machine has noticed.
+        for _ in 0..<20 {
+            let next = try Mac(machine)
+            macs.append(next)
+            if case .showCode = next.greet() { return }
+            usleep(100_000)
+        }
+        XCTFail("nobody can be asked about any more")
+    }
+
     func testStopSaysGoodbyeAndLasts() throws {
         machine = try Machine()
         let identity = RemoteIdentity()

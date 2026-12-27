@@ -6961,3 +6961,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** What goes to disk is written again without sent forms, on the Mac also without typed text (it stays in memory while Aere runs). What was saved before is cleaned: the database in the background after the first start of each version (an older one may have written meanwhile), the backups when that found something, the phone's files once.
 - **Verification:** `SavedTabStateUnitTests` with WebKit's own states, `testWhatTabsSavedOfFormsGoes`, `SavedTabStateTests` in the iPhone package.
 - **Lesson:** Before an opaque value from a framework goes to disk, look at what is in it. "Where the tab was" can be everything the person did there.
+
+### 2463. Cancel on the way to a Mac that was connected already took the connection away (2026-12-27)
+- **Area:** Your Machines
+- **Symptom:** Found by reading. Somebody who pressed Connect for a Mac that is known here already, and then Cancel, was forgotten on that Mac. Beside it: Don't Allow for a device that had been allowed before left it in the list.
+- **Root Cause:** Cancel was written for a Mac nobody knew before the press: then both sides forget it. Don't Allow was written for a device that isn't in the list.
+- **Files / Symbols:** `RemotePairing.leave`, `RemoteHost.answer`.
+- **Fix / Mitigation:** Only what this press began is undone. Don't Allow takes a known device off the list; a question nobody answered doesn't. The rules for new devices are written down in `docs/features/your-machines.md`.
+- **Verification:** `testCancelLeavesAKnownMacAsItWas`, `testDontAllowEndsWhatWasAllowedBefore`, `testOnlyAnAnswerTakesADeviceOffTheList`, `testAMacThatIsConnectedFromHereIsNotAskedAboutAnyMore`.
+- **Lesson:** Undoing a step needs to know what was there before it.

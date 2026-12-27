@@ -18,6 +18,8 @@ final class HostConnection {
     private let sendLine: (Data) -> Void
     private let close: () -> Void
     private var handshake: RemoteHostHandshake?
+    /// It was new when it began, and counted (`HostDevices.mayTry`).
+    var isCounted = false
     private var isWaiting = false
     private var isEnded = false
     private var number = 0
@@ -49,7 +51,10 @@ final class HostConnection {
             HostFiles.note("this machine's key can't be read: \(HostFiles.identity.path)")
             return refuse(.tryLater)
         }
-        guard !isWaiting, let greeting = RemoteWire.read(RemoteGreeting.self, from: line), let step = handshake?.receive(greeting) else { return }
+        guard !isWaiting, let greeting = RemoteWire.read(RemoteGreeting.self, from: line) else { return }
+        guard let step = handshake?.receive(greeting) else { return }
+        // Before the answer goes out. One that is refused anyway doesn't count.
+        if case .hello(_, _, let id, _, _, _) = greeting, case .send = step, !center.devices.mayTry(id, on: self) { return refuse(.tryLater) }
         switch step {
         case .send(let greeting): sendLine(RemoteWire.line(greeting))
         case .refuse(let why): refuse(why)
