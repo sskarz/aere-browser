@@ -81,32 +81,6 @@ final class ExtensionsToolbarView: FlippedView {
 
     static let rowHeight: CGFloat = 28
 
-    /// (Tabs on top) One line with no more than so many; a button lists the others (nil: all of them, in rows).
-    var most: Int? {
-        didSet {
-            guard most != oldValue else { return }
-            needsLayout = true
-            layoutSubtreeIfNeeded()
-        }
-    }
-    private(set) lazy var restButton: ScribbleIconButton = {
-        let button = ScribbleIconButton(glyph: .puzzle, identifier: "aere.extensionsRest", label: "More Extensions")
-        button.target = self
-        button.action = #selector(restClicked)
-        button.isHidden = true
-        addSubview(button)
-        return button
-    }()
-    /// How many stand in the line. (One alone never gives its place to the button that would list it.)
-    private var inLine: Int {
-        guard let most, buttons.count > most else { return buttons.count }
-        return buttons.count == 1 ? 1 : max(0, most)
-    }
-    var lineWidth: CGFloat {
-        let count = inLine + (inLine < buttons.count ? 1 : 0)
-        return max(0, CGFloat(count) * (Self.rowHeight + Self.spacing) - Self.spacing)
-    }
-
     override init(frame: NSRect) {
         super.init(frame: frame)
         ScribbleLabels.identify(self, "aere.extensionsToolbar", label: "Extensions")
@@ -169,33 +143,8 @@ final class ExtensionsToolbarView: FlippedView {
         }
     }
 
-    /// The button of one extension, or of the list it is in (nil: it isn't in the toolbar).
-    func button(for id: UUID) -> NSView? {
-        ids.firstIndex(of: id).flatMap { buttons.indices.contains($0) ? buttons[$0].isHidden ? restButton : buttons[$0] : nil }
-    }
-
-    @objc private func restClicked() {
-        let menu = NSMenu()
-        for button in buttons where button.isHidden {
-            let item = NSMenuItem(title: button.badge.isEmpty ? button.accessibilityLabel() ?? "" : "\(button.accessibilityLabel() ?? "") (\(button.badge))",
-                                  action: #selector(restPicked(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = button.tag
-            item.isEnabled = button.isEnabled
-            item.image = button.iconImage.flatMap { icon in
-                let small = icon.copy() as? NSImage
-                small?.size = NSSize(width: 16, height: 16)
-                return small
-            }
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: restButton.bounds.maxY + 4), in: restButton)
-    }
-
-    @objc private func restPicked(_ item: NSMenuItem) {
-        guard ids.indices.contains(item.tag) else { return }
-        onAction?(ids[item.tag])
-    }
+    /// The button of one extension (nil: it isn't in the toolbar).
+    func button(for id: UUID) -> NSView? { ids.firstIndex(of: id).flatMap { buttons.indices.contains($0) ? buttons[$0] : nil } }
 
     @objc private func buttonClicked(_ sender: NSButton) {
         guard ids.indices.contains(sender.tag) else { return }
@@ -204,18 +153,6 @@ final class ExtensionsToolbarView: FlippedView {
 
     override func layout() {
         super.layout()
-        if most != nil {
-            let step = Self.rowHeight + Self.spacing
-            for (index, button) in buttons.enumerated() {
-                button.isHidden = index >= inLine
-                button.frame = NSRect(x: CGFloat(min(index, inLine)) * step, y: 0, width: Self.rowHeight, height: Self.rowHeight)
-            }
-            restButton.isHidden = inLine >= buttons.count
-            restButton.frame = NSRect(x: CGFloat(inLine) * step, y: 0, width: Self.rowHeight, height: Self.rowHeight)
-            return
-        }
-        if buttons.contains(where: \.isHidden) { restButton.isHidden = true }
-        buttons.forEach { $0.isHidden = false }
         let columns = Self.columns(forWidth: bounds.width)
         for (index, button) in buttons.enumerated() {
             let column = index % columns, row = index / columns

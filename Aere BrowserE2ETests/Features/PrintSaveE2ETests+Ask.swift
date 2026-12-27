@@ -296,7 +296,7 @@ extension PrintSaveE2ETests {
         let incognito = AereAppController.shared.openIncognitoWindow()
         let privateWindow = try XCTUnwrap(incognito.window)
         // (Round 2) Plus "Lock Private Windows" while a private window is open and unlocked.
-        XCTAssertEqual(incognito.availableCommands, AppCommand.pageCommands + AppCommand.windowCommands.filter { $0 != .tabsOnLeft } + [.checkForUpdates, .reportBug, .showLibrary, .showDownloads]
+        XCTAssertEqual(incognito.availableCommands, AppCommand.pageCommands + AppCommand.windowCommands + [.checkForUpdates, .reportBug, .showLibrary, .showDownloads]
                        + (PrivateLockController.shared.hasUnlockedPrivateWindows ? [.lockPrivateWindows] : []),
                        "Incognito offers page and window commands, plus Check for Updates and Report a Bug (app-wide, record nothing) and "
                        + "the Library and Downloads (that window's downloads only, M14) (#612)")

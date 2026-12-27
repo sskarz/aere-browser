@@ -15,8 +15,6 @@
 //  or smoothly springs back to 0 on cancel, on the display's refresh rate (`CADisplayLink`). The switch itself
 //  (`performSwitch`) happens when p reaches ±1, so a slide never reloads a web view and the page card changes with
 //  the sidebar's last frame.
-//  (Tabs on top) The tabs' line moves by a sidebar's width and the two Spaces' tabs pass into each other as they go; the
-//  first line, the same in every Space, stays.
 //
 //  Gates: Reduce Motion, a window that isn't on screen, and the XCTest host (unless `animationOverride` is set) land
 //  at once. A new gesture, an immediate switch, an overlay opening, a resize or the window closing end a slide in
@@ -458,7 +456,6 @@ final class SpaceSlideController: NSObject {
         made.clip.frame = root.sidebar.frame
         // (Round 3) A stock built while the floating sidebar was hidden (or before it changed side) is realigned to
         // where the sidebar is now instead of being rebuilt: the key holds no position.
-        made.sidebarOverlay.frame = root.sidebar.lookBounds
         made.sidebarOverlay.realign(canvas: root.sidebar.convert(root.bounds, from: root), phase: root.sidebar.frame.origin)
         made.clip.isHidden = false
         // (2026-12-18) A floating sidebar's card: the preview and the look over the sidebar stay inside its outline.
@@ -491,14 +488,13 @@ final class SpaceSlideController: NSObject {
         // (2026-12-17, no pop-in) The target's Split View marks its panes' rows (as `reloadSidebar` does).
         content.splitIDs = selected.flatMap { owner.workspace.splitGroup(containing: $0) }
             .flatMap { $0.spaceID == space.id ? Set($0.itemIDs) : nil } ?? []
-        // (On top the number of tabs is on the line itself: all of them.)
-        if !sidebar.isAcross { content = Self.visiblePart(of: content, height: sidebar.bounds.height) }
+        content = Self.visiblePart(of: content, height: sidebar.bounds.height)
         let selectedTab = selected.flatMap { owner.workspace.items[$0] }.flatMap { owner.workspace.tab(for: $0) }
         let key = PreviewKey(
             spaceID: space.id, name: space.name, look: SpaceLook(theme: space.theme, color: space.color),
             appearance: space.color?.appearanceName, content: content.previewSignature,
             selectedTab: selectedTab.map(ObjectIdentifier.init), sidebarBounds: sidebar.bounds.size,
-            isAcross: sidebar.isAcross, headerInset: sidebar.headerInset, showsEaselButton: sidebar.showsEaselButton,
+            headerInset: sidebar.headerInset, showsEaselButton: sidebar.showsEaselButton,
             canvas: root.bounds.size, bezelOrigin: root.bezel.frame.origin, bezelSize: root.bezel.bounds.size,
             bezelThickness: root.bezel.thickness, systemDark: AereTheme.Swatch.isDark(root.effectiveAppearance))
         return (key, content, selected)
@@ -515,14 +511,6 @@ final class SpaceSlideController: NSObject {
         root.addSubview(clip, positioned: .above, relativeTo: sidebar)
         let ghost = SidebarView(frame: NSRect(origin: .zero, size: sidebar.bounds.size))
         ghost.drawsBackdrop = false
-        if sidebar.isAcross {
-            ghost.isAcross = true
-            ghost.isFloating = sidebar.isFloating
-            ghost.acrossHeader = sidebar.acrossHeader
-            for part in ghost.top.commonParts { part.alphaValue = 0 }
-            // (Its page would bring its own tools over the address, which stays.)
-            ghost.addressPill.onToolsVisibilityChange = nil
-        }
         ghost.headerInset = sidebar.headerInset
         ghost.showsEaselButton = sidebar.showsEaselButton
         ghost.appearance = space.color?.appearanceName.flatMap(NSAppearance.init(named:))
@@ -543,7 +531,7 @@ final class SpaceSlideController: NSObject {
         let systemDark = inputs.key.systemDark
         let canvas = root.bounds
         let sidebarOverlay = SpaceLookOverlayView(
-            frame: sidebar.lookBounds, look: look, canvas: sidebar.convert(canvas, from: root),
+            frame: sidebar.bounds, look: look, canvas: sidebar.convert(canvas, from: root),
             phase: sidebar.frame.origin, systemDark: systemDark)
         let bezel = root.bezel
         let ring = SpaceLookOverlayView(
@@ -634,7 +622,6 @@ final class SpaceSlideController: NSObject {
         sidebarOverlay = nil
         bezelOverlay = nil
         root.sidebar.swipeOffset = 0
-        root.sidebar.swipeFade = 0
         root.sidebar.setSlideClipping(false)
         root.onLayoutPass = nil
     }
@@ -643,7 +630,7 @@ final class SpaceSlideController: NSObject {
     /// move by the same damped shift in points as the sidebar's contents, up to one card width.
     private func cardProgress(forSidebar p: CGFloat) -> CGFloat {
         guard let root else { return 0 }
-        let shift = p * root.sidebar.slideWidth
+        let shift = p * root.sidebar.bounds.width
         return min(1, max(0, shift / max(1, root.container.spacePushWidth)))
     }
 
@@ -664,7 +651,7 @@ final class SpaceSlideController: NSObject {
         guard let root else { return }
         let started = CACurrentMediaTime()
         let sidebar = root.sidebar
-        let width = sidebar.slideWidth
+        let width = sidebar.bounds.width
         if !sidebar.clipsToBounds { sidebar.setSlideClipping(true) }
         // (2026-12-24) On whole pixels, like the card's push: text first drawn between two kept that shift, and moved by it when
         // the slide landed.
@@ -674,12 +661,8 @@ final class SpaceSlideController: NSObject {
         if let preview, let clip = previewClip {
             clip.frame = sidebar.frame
             let rest = onPixel(CGFloat(direction) * width * (1 - min(1, abs(progress))))
-            preview.frame = NSRect(x: rest, y: 0, width: sidebar.bounds.width, height: sidebar.bounds.height)
+            preview.frame = NSRect(x: rest, y: 0, width: width, height: sidebar.bounds.height)
             let alpha = min(1, abs(progress))
-            if sidebar.isAcross {
-                sidebar.swipeFade = alpha
-                preview.alphaValue = alpha
-            }
             sidebarOverlay?.alphaValue = alpha
             bezelOverlay?.alphaValue = alpha
             root.container.setSpacePush(progress: pushProgress())

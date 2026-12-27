@@ -111,6 +111,7 @@ final class AereSettings {
         showsEaselButton = defaults.object(forKey: Self.showEaselButtonKey) as? Bool ?? true
         legacyCompactModeWasOn = defaults.bool(forKey: Self.legacyCompactModeKey)
         defaults.removeObject(forKey: Self.legacyCompactModeKey)
+        defaults.removeObject(forKey: Self.legacyTabsOnTopKey)
     }
 
     func setShowsEaselButton(_ on: Bool) {

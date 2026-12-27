@@ -25,10 +25,6 @@ extension SidebarView {
 
     /// Call before a part is hidden: its picture goes out with the next layout.
     func willHide(_ part: NSView) {
-        if isAcross {
-            if !part.isHidden, part.alphaValue > 0.5 { top.willHide(part) }
-            return
-        }
         guard settlesChanges, !part.isHidden, part.alphaValue > 0.5, InkSettle(in: self) != nil,
               let ghost = InkPicture(of: part)?.ghost(part.bounds, frame: InkSettle.place(of: part).shown) else { return }
         leavingParts.append((part, ghost))
