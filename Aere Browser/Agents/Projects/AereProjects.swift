@@ -429,6 +429,8 @@ enum AereProjects {
 enum ProjectFolderPresence {
     private static var known: [String: Bool] = [:]
     private static var checking = Set<String>()
+    /// When something in it last changed, as far as the folder itself (and Git's own list of its files) says.
+    private(set) static var dates: [String: Date] = [:]
 
     /// Missing as last seen (unknown: not missing); starts a fresh look.
     static func isMissing(_ path: String) -> Bool {
@@ -441,8 +443,14 @@ enum ProjectFolderPresence {
         Task.detached(priority: .utility) {
             var isDirectory: ObjCBool = false
             let present = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+            let date = [path, path + "/.git/index"].compactMap { (try? FileManager.default.attributesOfItem(atPath: $0))?[.modificationDate] as? Date }.max()
             await MainActor.run {
                 checking.remove(path)
+                // (By the minute, as it is shown.)
+                if let date, dates[path].map({ abs($0.timeIntervalSince(date)) >= 60 }) ?? true {
+                    dates[path] = date
+                    ProjectSpaces.changed()
+                }
                 guard known[path] != present else { return }
                 let wasKnown = known[path] != nil
                 known[path] = present

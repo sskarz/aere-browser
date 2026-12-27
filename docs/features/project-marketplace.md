@@ -6,7 +6,7 @@ A service that needs a sign-in gets a **Sign In** button on the plugin's row ([h
 
 ## For the person
 
-**+ Add** in the project's Context tab (at Tools, Skills or From the marketplace) opens **Add to <project>**: search, five kinds, and a menu to see one marketplace only. Popular leaves out what is only in Claude Code's wider directory (thousands, many hardly used); typing looks through all of them.
+The **Marketplace** tile in the project's Context tab, **+ ▸ Marketplace…** and **Marketplace** in the project's settings (Tools and skills) open it: search, Popular and five kinds down the side, and a menu to see one marketplace only or to add another. Popular leaves out what is only in Claude Code's wider directory (thousands, many hardly used); typing looks through all of them.
 
 A card opens the plugin's details. Aere fetches its files first, so the card shows what is in it and not only what its maker says:
 
@@ -15,9 +15,9 @@ A card opens the plugin's details. Aere fetches its files first, so the card sho
 - whether anything runs by itself in Claude Code's chats, and what (**See what it runs**, all of it, never cut);
 - its keys, each with who gets it, in its maker's words where it has some. They go to the Keychain. So does an address of the person's own ("your n8n's address"), which shows while it is typed. A setting its maker names a default for can be left empty.
 
-**Add to Project** adds it at once, then checks its tools in the background and says how it went. Its row (**From the marketplace**, above Tools) has **Details…**, **Update…** when its marketplace has another version, **Check Again**, **Turn Off** and **Remove from Project**, with Undo. Nothing updates by itself: a new version may run something new, so the person sees it first.
+**Add to Project** adds it at once, then checks its tools in the background and says how it went. Its tile is in the Context tab, its row in the project's settings; both have **Details…**, **Update…** when its marketplace has another version, **Check Again**, **Turn Off** and **Remove from Project**, with Undo. Nothing updates by itself: a new version may run something new, so the person sees it first.
 
-Under the list, for what isn't in any marketplace: **Your Own Tool…** and **Skill Folder…** (parts 1 and 2), and **Another Marketplace…**, which takes a GitHub repository with a `marketplace.json`. The menu of marketplaces removes one again.
+At the foot of the side, for what isn't in any marketplace: **Your Own Tool…** and **Skill Folder…** (parts 1 and 2), and **Marketplaces…**, whose menu shows one only, removes one, and has **Another Marketplace…**, which takes a GitHub repository with a `marketplace.json`.
 
 Aere says a change is for new chats, and for an open one when its agent next starts, as with tools.
 
@@ -26,11 +26,23 @@ Aere says a change is for new chats, and for an open one when its agent next sta
 | Marketplace | How Aere reads it |
 |---|---|
 | Claude Code | `.claude-plugin/marketplace.json` of `anthropics/claude-plugins-official`, and, when Claude Code is installed, `claude plugin list --available --json` (how often each was installed, and the wider directory) |
-| Codex | `plugin/list` of `codex app-server`, when Codex is installed. Its entries are folders on this Mac |
+| Codex | OpenAI's public repository `openai/plugins`: `.agents/plugins/api_marketplace.json` (the plugins that need no ChatGPT account; 54 on 2026-12-27), and each plugin's `.codex-plugin/plugin.json` for its name, words and picture (50 small files, 90 KB together); with or without Codex installed. And, when Codex is installed, `plugin/list` of `codex app-server` with `marketplaceKinds: ["local"]`, for the marketplaces the person added to Codex |
 | Antigravity | its two files, Google's plugins and its partners' (`https://www.gstatic.com/antigravity/plugins/marketplace.json`, `…/plugins-partners/marketplace.json`; 170 plugins on 2026-12-22), with or without Antigravity installed. The ones it bundles (Gmail, Google Docs and the like) share a sign-in and programs only Antigravity has, so they are left out |
 | One the person added | the same file in that repository |
 
 They are read when the marketplace opens, at most once an hour (`ProjectMarketplace`). A list that can't be read is named, and an older one is kept. The same plugin in several marketplaces is one card (`ProjectPluginCatalog.merged`): plugins called the same are one. That goes for the agents' own, chosen lists. In the wider directory and in a marketplace the person added, anyone can use any name, so one from there joins a card only when its files are in the same repository; else it is a card of its own, with its repository in its id. A project's plugin is matched to its card by where its files are from (`ProjectPluginSource.isSamePlace`), never by name, so an update can't come from someone else.
+
+A server that says it is busy (GitHub's file server does at times) is asked up to six times, with a longer rest each time. Each list is kept for an hour by itself. One that couldn't be read, or only some of it, is asked for again when the marketplace is opened, two minutes later at the earliest, also when an older list of it is shown meanwhile; the good ones aren't asked again with it. When GitHub says it was asked too often, no more of OpenAI's small files are asked for that time. (Tests give `testAsks` and `now`.)
+
+**Downloads.** GitHub gives a repository as one archive, whatever plugin in it is wanted, and OpenAI's is 31 MB. The last archive is kept for the next card from the same repository and version: one, for ten minutes, in the temporary folder, and never after Aere quits or a list was read again (`ProjectPluginArchives`).
+
+**Versions of OpenAI's plugins.** Their marketplace names no commit, so what is added is always the newest, while the list may be an hour old. The project keeps the version its files say, and an update is offered only for a higher one.
+
+**Why not Codex's own list** (2026-12-27). Until then Aere asked Codex for all of `plugin/list`, which was a copy on this Mac. Codex 0.179 has `features.remote_plugin` on: it asks OpenAI's server, which gave no answer in 150 seconds on the Mac mini, and its entries have the source `remote`, with no files another agent could have. So no plugin of Codex's was ever shown there. Codex with that switched off does fetch the public list, but as a copy of the whole repository (113 MB on disk, 8 to 24 seconds the first time), in a home folder Aere would have to keep for it. It is the same repository and the same 54 plugins, so Aere reads it itself. A plugin a project added from the old copy is the same one (`ProjectPluginSource.isSamePlace`) and still gets its updates.
+
+### Their pictures (`ProjectPluginIcons`)
+
+A card, a tile and a row show the picture the marketplace has for the plugin, on a white tile (many are black). Counted on 2026-12-26: Antigravity has one for 172 of its 176 plugins, on `www.gstatic.com`; Codex for 48 of 54, in OpenAI's repository (`raw.githubusercontent.com/openai/plugins/`); Claude Code's marketplace has no field for one, so its plugins have the picture another marketplace has for the same card, else their first letter. Only PNG and SVG from those two places (and files on this Mac, in a marketplace the person added to Codex) are read, without cookies, up to 2 MB, only for what is on screen, and once: they are kept in the caches folder.
 
 ## What is fetched, and how it is read
 

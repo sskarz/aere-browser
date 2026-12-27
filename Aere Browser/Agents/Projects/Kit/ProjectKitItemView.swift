@@ -2,8 +2,8 @@
 //  ProjectKitItemView.swift
 //  Aere Browser
 //
-//  (Project tools and skills, 2026-12-22) A row of the Context tab's Tools and Skills sections: a glyph, the name, two lines,
-//  and `···`. What it opens and what its menu has is the tool's or the skill's own (`ProjectToolRowView`,
+//  (Project tools and skills, 2026-12-22) A row of "Tools and skills" in a project's settings: its picture, the name, two lines,
+//  its switch and `···`. What it opens and what its menu has is the tool's or the skill's own (`ProjectToolRowView`,
 //  `ProjectSkillRowView`).
 //
 
@@ -18,18 +18,21 @@ class ProjectKitItemView: KeyedItemView {
         var detail: String
         var isOn: Bool
         var hasProblem: Bool
-        var glyph: ScribbleGlyph
+        var picture: ProjectItemPictureView.Face
         /// (Project sign-in) What it needs of the person now, as a button on the row: "Sign In".
         var action: String?
     }
 
     /// An archived project's: it can only be taken out.
-    var isReadOnly = false
+    var isReadOnly = false { didSet { if isReadOnly != oldValue { toggle.isHidden = isReadOnly; needsLayout = true } } }
     let baseID: String
     let moreButton: ScribbleIconButton
     let actionButton: ProjectTextLinkButton
+    let toggle: ScribbleToggle
     var onAction: (() -> Void)?
+    var onSwitch: ((Bool) -> Void)?
     private var look: Look?
+    private let picture = ProjectItemPictureView(.glyph(.puzzle))
     private let nameLabel = ScribbleLabels.body("", size: 15, swatch: .ink, weight: .medium)
     private let lineLabel = ScribbleLabels.body("", size: 13)
     private let detailLabel = ScribbleLabels.body("", size: 12.5)
@@ -41,7 +44,9 @@ class ProjectKitItemView: KeyedItemView {
         baseID = identifier
         moreButton = ScribbleIconButton(glyph: .chevronDown, identifier: identifier + ".more", label: optionsLabel)
         actionButton = ProjectTextLinkButton(title: "", identifier: identifier + ".action", size: 14)
+        toggle = ScribbleToggle(identifier: identifier + ".toggle", label: "On in this project")
         super.init(itemID: itemID, kind: kind)
+        toggle.look = .onOff
         ScribbleLabels.identify(self, identifier, label: "")
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -55,7 +60,14 @@ class ProjectKitItemView: KeyedItemView {
         itemMenu = { [weak self] in self?.rowMenu() ?? ItemMenu() }
         actionButton.isHidden = true
         actionButton.onPress = { [weak self] in self?.onAction?() }
-        [nameLabel, lineLabel, detailLabel, actionButton, moreButton].forEach(addSubview)
+        toggle.target = self
+        toggle.action = #selector(switched)
+        onSpace = { [weak self] in
+            guard let self, !self.isReadOnly else { return }
+            self.toggle.performClick(nil)
+        }
+        let parts: [NSView] = [picture, nameLabel, lineLabel, detailLabel, actionButton, toggle, moreButton]
+        parts.forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -67,6 +79,10 @@ class ProjectKitItemView: KeyedItemView {
         lineLabel.stringValue = look.line
         lineLabel.textColor = (look.hasProblem ? AereTheme.Swatch.warningText : .inkSecondary).nsColor
         detailLabel.stringValue = look.detail
+        picture.face = look.picture
+        picture.isDim = !look.isOn
+        toggle.isOn = look.isOn
+        toggle.setAccessibilityLabel("\(look.name) in this project")
         let action = isReadOnly ? nil : look.action
         actionButton.isHidden = action == nil
         if let action, actionButton.title != action { actionButton.title = action }
@@ -87,6 +103,13 @@ class ProjectKitItemView: KeyedItemView {
         case .wantsMore, .done: return [press("Sign In Again…"), .action(.init("Sign Out", "\(baseID).signOut", onSignOut))]
         }
     }
+
+    /// What a tile or a line in the Context tab says of it.
+    var hasProblem: Bool { look?.hasProblem ?? false }
+    var isOn: Bool { look?.isOn ?? true }
+    var face: ProjectItemPictureView.Face { picture.face }
+
+    @objc private func switched() { onSwitch?(toggle.isOn) }
 
     /// (Each kind of row has its own.)
     func rowMenu() -> ItemMenu { ItemMenu() }
@@ -119,31 +142,22 @@ class ProjectKitItemView: KeyedItemView {
 
     override func layout() {
         super.layout()
-        let x: CGFloat = 36
-        let right = bounds.width - 34
-        moreButton.frame = NSRect(x: right + 4, y: 10, width: 24, height: 24)
-        let action = actionButton.isHidden ? 0 : actionButton.preferredWidth
-        actionButton.frame = NSRect(x: right - action, y: 5, width: action, height: 22)
-        nameLabel.frame = NSRect(x: x, y: 6, width: max(0, right - x - 4 - action), height: 21)
-        lineLabel.frame = NSRect(x: x, y: 27, width: right - x - 4, height: 18)
-        detailLabel.frame = NSRect(x: x, y: 45, width: right - x - 4, height: 17)
+        let x: CGFloat = 58, right = bounds.width - 34
+        picture.place(NSRect(x: 10, y: (bounds.height - 36) / 2, width: 36, height: 36))
+        moreButton.frame = NSRect(x: right + 4, y: (bounds.height - 24) / 2, width: 24, height: 24)
+        let size = toggle.isHidden ? .zero : toggle.intrinsicContentSize
+        toggle.frame = NSRect(x: right - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+        let action = actionButton.isHidden ? 0 : actionButton.preferredWidth, end = right - (size.width == 0 ? 0 : size.width + 10)
+        actionButton.frame = NSRect(x: end - action, y: (bounds.height - 22) / 2, width: action, height: 22)
+        let width = max(0, end - x - 6 - action)
+        nameLabel.frame = NSRect(x: x, y: 6, width: width, height: 21)
+        lineLabel.frame = NSRect(x: x, y: 27, width: width, height: 18)
+        detailLabel.frame = NSRect(x: x, y: 45, width: width, height: 17)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let look, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        if hovering {
-            ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 8, seed: AereTheme.seed(for: itemID),
-                                                     wobble: 0.35, outline: false).cgPath)
-            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.16) ?? .clear)
-            ctx.fillPath()
-        }
-        ctx.addPath(look.glyph.path(in: CGRect(x: 10, y: 9, width: 18, height: 18), seed: AereTheme.seed(for: look.name)))
-        let swatch: AereTheme.Swatch = look.hasProblem ? .warningText : look.isOn ? .ink : .inkFaint
-        ctx.setStrokeColor(swatch.cgColor(dark: dark))
-        ctx.setLineWidth(1.4)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        ctx.strokePath()
+        guard hovering, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ScribbleFlat.fill(ctx, CGPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), cornerWidth: 9, cornerHeight: 9, transform: nil), .settingsHover,
+                          dark: AereTheme.Swatch.isDark(effectiveAppearance))
     }
 }

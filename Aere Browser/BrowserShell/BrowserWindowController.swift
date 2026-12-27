@@ -47,6 +47,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// Where a project's removed folders and "without asking" rules were, for Undo.
     var removedFolders: [UUID: RemovedPlaces<String>] = [:]
     var removedRules: [UUID: RemovedPlaces<String>] = [:]
+    /// The project settings the open card came from.
+    var projectSettingsReturn: ProjectSettingsReturn?
     /// (2026-12-16) This window had its look at whether it opened on a project's page.
     var showedFirstProjectPage = false
     /// (2026-12-16) Which wait to show a project's page is the newest (`showAgentsPageSoon`; selecting a tab ends it).
@@ -2735,6 +2737,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// Shows `card` over the window; a click outside closes it (`dismissOverlay`).
     func presentCard(_ card: OverlayCardView, _ placement: OverlayView.Placement, identifier: String = "aere.overlay") {
+        noteProjectSettings(before: card)
         rootView.presentOverlay(card, placement: placement, identifier: identifier) { [weak self] in self?.dismissOverlay() }
     }
 
@@ -2744,7 +2747,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     func dismissOverlay() {
+        let card = rootView.overlay?.card
         rootView.dismissOverlay()
+        if returnToProjectSettings(from: card) { return }
         focusSelectedContent()
     }
 
