@@ -237,6 +237,9 @@ MIX = [(0, "https://en.wikipedia.org/wiki/Internet"), (1, "https://www.theverge.
        (0, "https://github.com/microsoft/vscode"), (1, None), (0, None),
        (1, "https://en.wikipedia.org/wiki/World_Wide_Web")]
 CLIP = "/tmp/aere-bench/clip-1080p30.mp4"       # made once by make_clip()
+# Bytes a second, a 20 Mbit/s connection. Without a limit WebKit got the rest of the file each time it asked for a little
+# more (2.9 GB a minute, Chrome 66 MB) and the test measured that (docs/features/video-power.md).
+CLIP_SPEED = 2_500_000
 
 SUITES = ["coldstart", "loads", "workflows", "video", "tabs", "launch", "tabops", "memory", "idle", "power",
           "linktabs", "everyday", "playback"]
@@ -1039,13 +1042,15 @@ def send_clip(handler, path=CLIP):
     try:
         with open(path, "rb") as f:
             f.seek(first)
-            left = last - first + 1
+            left, due = last - first + 1, time.monotonic()
             while left > 0:
-                chunk = f.read(min(left, 1 << 18))
+                chunk = f.read(min(left, 1 << 16))
                 if not chunk:
                     break
                 handler.wfile.write(chunk)
                 left -= len(chunk)
+                due = max(due, time.monotonic()) + len(chunk) / CLIP_SPEED
+                time.sleep(max(0, due - time.monotonic()))
     except (BrokenPipeError, ConnectionResetError):
         pass        # the player has enough and asks again later
 

@@ -1,0 +1,115 @@
+@testable import Aere_Browser
+import AppKit
+import Foundation
+import WebKit
+import XCTest
+
+extension MediaE2ETests {
+    // MARK: - YouTube's glow (docs/features/video-power.md)
+
+    /// User story: a video plays on YouTube's dark page. The glow around it looks as YouTube drew it, follows the video, and
+    /// is drawn by Aere: no blur for macOS to work out again and again, no frames for YouTube's fade. What YouTube builds
+    /// anew or takes away is let go.
+    func testTheGlowAroundAVideoLooksTheSameWithoutItsBlur() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        fixtureServer.registerRoute("/glow") { _ in .html(Self.glowPage) }
+        let url = fixtureURL("/glow"), hosts = VideoGlow.hosts
+        defer { VideoGlow.hosts = hosts }
+
+        VideoGlow.hosts = []
+        let theirs = try await openTabAndWait(url)
+        _ = await waitUntil { (try? self.webView(of: theirs).window) != nil }
+        let untouched = await glow(of: theirs, "typeof window.__aereGlow") as? String
+        XCTAssertEqual(untouched, "undefined", "Other sites don't get the script")
+        // Halfway from one picture to the other.
+        try await holdFade(in: theirs)
+        let original = try await glowColors(in: theirs)
+        XCTAssertGreaterThan(original[0].r, 0.2, "The page glows (\(original))")
+
+        VideoGlow.hosts = [try XCTUnwrap(url.host())]
+        let ours = try await openTabAndWait(url)
+        _ = await waitUntil { (try? self.webView(of: ours).window) != nil }
+        let taken = await waitUntilAsync(timeout: 8) { await self.glow(of: ours, "!!(window.__aereGlow && window.__aereGlow.glow)") as? Bool == true }
+        XCTAssertTrue(taken, "Aere draws the glow")
+        let filter = try await js("getComputedStyle(box).filter + ' ' + document.querySelectorAll('#cinematics canvas').length", in: ours) as? String
+        XCTAssertEqual(filter, "none 3", "One canvas instead of the blur")
+        let still = await waitUntilAsync(timeout: 5) { (try? await self.js("fade.effect.getTiming().easing", in: ours)) as? String == "steps(1)" }
+        XCTAssertTrue(still, "YouTube's own fade asks for no frames")
+        try await holdFade(in: ours)
+        let halfway = await waitUntilAsync(timeout: 5) {
+            await self.glow(of: ours, "window.__aereGlow.glow.fade ? Math.abs(window.__aereGlow.glow.fade.step / window.__aereGlow.glow.fade.steps - 0.5) < 0.02 : false") as? Bool == true
+        }
+        XCTAssertTrue(halfway, "The fade is held halfway")
+        for (theirs, ours) in zip(original, try await glowColors(in: ours)) {
+            XCTAssertEqual(theirs.r, ours.r, accuracy: 0.03, "\(theirs) \(ours)")
+            XCTAssertEqual(theirs.g, ours.g, accuracy: 0.03, "\(theirs) \(ours)")
+            XCTAssertEqual(theirs.b, ours.b, accuracy: 0.03, "\(theirs) \(ours)")
+        }
+
+        // Another scene comes in with the next fade.
+        _ = try await js("holds = false; scenes = [['#0a0', '#0a0']]; fade.play(); 0", in: ours)
+        let follows = await waitUntilAsync(timeout: 8) { (try? await self.glowColors(in: ours)).map { $0[0].g > 0.3 && $0[0].r < 0.1 } ?? false }
+        XCTAssertTrue(follows, "The glow follows the video")
+
+        // The box is styled anew: YouTube's own shows again, then Aere's with the new blur.
+        _ = try await js("window.last = document.querySelector('#cinematics canvas:last-child'); box.style.filter = 'blur(20px)'; 0", in: ours)
+        let again = await waitUntilAsync(timeout: 8) {
+            (try? await self.js("!last.isConnected && document.querySelectorAll('#cinematics canvas').length === 3", in: ours)) as? Bool == true
+        }
+        XCTAssertTrue(again, "The new blur is taken over too")
+        let radius = await glow(of: ours, "window.__aereGlow.glow && window.__aereGlow.glow.radius") as? Double
+        XCTAssertEqual(radius, 20)
+        // The glow is switched off.
+        _ = try await js("document.getElementById('cinematics').remove(); 0", in: ours)
+        let gone = await waitUntilAsync(timeout: 5) { await self.glow(of: ours, "!window.__aereGlow.glow && !window.__aereGlow.failed") as? Bool == true }
+        XCTAssertTrue(gone, "Nothing is drawn for a glow that is gone")
+    }
+
+    private func glow(of tab: BrowserTabHandle, _ expression: String) async -> Any? {
+        await (tab as? WebKitTab)?.evaluateInAereWorld("return " + expression)
+    }
+
+    /// The page's fade from its first scene to its second stands still halfway.
+    private func holdFade(in tab: BrowserTabHandle) async throws {
+        _ = try await js("holds = true; 0", in: tab)
+        let held = await waitUntilAsync(timeout: 8) { (try? await self.js("fade.playState", in: tab)) as? String == "paused" }
+        XCTAssertTrue(held)
+    }
+
+    private struct NoGlow: Error {}
+
+    /// Left of, above and right of the player.
+    private func glowColors(in tab: BrowserTabHandle) async throws -> [(r: Double, g: Double, b: Double)] {
+        guard let size = try? await js("[innerWidth, innerHeight]", in: tab) as? [Double],
+              let data = await snapshotImage(of: try webView(of: tab), timeout: 3)?.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: data) else { throw NoGlow() }
+        return try [(170.0, 200.0), (280, 75), (480, 200)].map { x, y in
+            guard let color = driver.srgbColor(in: bitmap, x: Int(x / size[0] * Double(bitmap.pixelsWide)),
+                                               y: Int(y / size[1] * Double(bitmap.pixelsHigh))) else { throw NoGlow() }
+            return (Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent))
+        }
+    }
+
+    /// Built as YouTube's watch page builds it (looked at on 2026-12-27), with a shorter fade.
+    nonisolated private static let glowPage = """
+    <!doctype html><html><head><meta charset="utf-8"><title>Glow</title><style>body{margin:0;background:#0f0f0f;height:500px}
+    #cinematics,#player{position:absolute;left:200px;top:100px;width:240px;height:200px}
+    #cinematics>div{display:flex;width:100%;height:100%}#box{position:relative;width:100%;height:100%;filter:blur(40px);transform:scale(1.5,2)}
+    #box canvas{position:absolute;width:100%;height:100%}#player{background:#222}</style></head><body>
+    <div id="cinematics"><div><div id="box"><canvas width="110" height="75"></canvas><canvas width="110" height="75"></canvas></div></div></div>
+    <video id="player" src="/media/sample.mp4" muted autoplay loop playsinline></video>
+    <script>
+    let scenes = [['#d02040', '#3060d0'], ['#208030', '#c0a020']], shown = scenes[0], fade = null, holds = false;
+    const box = document.getElementById('box'), [under, over] = box.querySelectorAll('canvas');
+    const draw = (canvas, [left, right]) => { const pen = canvas.getContext('2d'); pen.fillStyle = left; pen.fillRect(0, 0, 55, 75); pen.fillStyle = right; pen.fillRect(55, 0, 55, 75); };
+    const next = () => {
+      const first = shown === scenes[0];
+      draw(under, shown); shown = scenes[(scenes.indexOf(shown) + 1) % scenes.length]; draw(over, shown);
+      fade = over.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700, easing: 'steps(75)' });
+      fade.onfinish = next;
+      setTimeout(() => { if (holds && first) { fade.pause(); fade.currentTime = 350; } }, 350);
+    };
+    next();
+    </script></body></html>
+    """
+}

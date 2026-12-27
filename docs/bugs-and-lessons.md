@@ -6961,3 +6961,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** What goes to disk is written again without sent forms, on the Mac also without typed text (it stays in memory while Aere runs). What was saved before is cleaned: the database in the background after the first start of each version (an older one may have written meanwhile), the backups when that found something, the phone's files once.
 - **Verification:** `SavedTabStateUnitTests` with WebKit's own states, `testWhatTabsSavedOfFormsGoes`, `SavedTabStateTests` in the iPhone package.
 - **Lesson:** Before an opaque value from a framework goes to disk, look at what is in it. "Where the tab was" can be everything the person did there.
+
+### 2465. YouTube emptied the battery in the dark (2026-12-27)
+- **Area:** Power, video
+- **Symptom:** The battery drained much faster while YouTube played. Power tests had found nothing.
+- **Root Cause:** Not the video. YouTube's dark page draws a glow around the player: a 40 px blur over two small canvases, one fading in over the other 15 times a second. The window server computes the blur again for each step, which costs more than decoding and showing 4K at 60 frames.
+- **Files / Symbols:** `VideoGlow`.
+- **Fix / Mitigation:** Aere blurs the small picture once and paints the blend itself, in as few steps as can't be seen (`docs/features/video-power.md`).
+- **Verification:** `testTheGlowAroundAVideoLooksTheSameWithoutItsBlur`; chip power of single parts of the page switched off, on the Mac mini.
+- **Lesson:** Measure the page people use, in the look they use it in: the tests had played YouTube's bare embed, which has no glow. And switch parts off one by one before believing a suspect; the 120 Hz setting, the favourite, was innocent.
