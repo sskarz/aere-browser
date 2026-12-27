@@ -5,6 +5,7 @@
 //  An agent's answer: headings, lists, code, tables. The text is the agent's, so it is drawn as text only (`PhoneBlock`).
 //
 
+import AereAgentKit
 import AerePhoneKit
 import Foundation
 import SwiftUI
