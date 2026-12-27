@@ -42,8 +42,8 @@ final class ProjectAntigravityMarketUnitTests: AereUnitTestCase {
 
     func testItsListIsRead() throws {
         let found = list([
-            entry("acme-notes", sum: sum, more: #", "displayName": "Acme Notes", "description": "Notes.", "version": "1.2", "logo": "https://x.y/l.svg", "category": ["Cloud", "Design"], "skills": ["a"]"#),
-            entry("words", sum: sum, more: #", "keywords": ["acme", "analytics"]"#),
+            entry("acme-notes", sum: sum, more: #", "displayName": "Acme Notes", "description": "Notes.", "version": "1.2", "logo": "https://www.gstatic.com/antigravity/plugins/acme-notes/logo.svg", "category": ["Cloud", "Design"], "skills": ["a"]"#),
+            entry("words", sum: sum, more: #", "logo": "https://x.y/l.svg", "keywords": ["acme", "analytics"]"#),
             entry("elsewhere", url: "https://example.com/antigravity/a.zip", sum: sum),
             entry("above", url: "https://www.gstatic.com/antigravity/../a.zip", sum: sum),
             entry("unnamed", sum: "123"),
@@ -54,7 +54,8 @@ final class ProjectAntigravityMarketUnitTests: AereUnitTestCase {
         let notes = try XCTUnwrap(found.first)
         XCTAssertEqual(notes.name, "Acme Notes")
         XCTAssertEqual(notes.kind, .design)
-        XCTAssertNil(notes.logo, "no picture is fetched from the web")
+        XCTAssertEqual(notes.logo, "https://www.gstatic.com/antigravity/plugins/acme-notes/logo.svg")
+        XCTAssertNil(found[1].logo, "only from its own server")
         XCTAssertEqual(notes.offers, [.init(market: .antigravity, source: .init(ref: sum, archive: "https://www.gstatic.com/antigravity/plugins/acme-notes/acme-notes.zip?v=abababababab"),
                                             version: "1.2")])
         XCTAssertEqual(found[1].kind, .data)

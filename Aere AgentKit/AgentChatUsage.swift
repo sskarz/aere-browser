@@ -177,6 +177,13 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
     /// The agent reported limits to show.
     public var hasLimits: Bool { pools.contains { !$0.meters.isEmpty || $0.description != nil } }
 
+    /// When a plan that is used up can be used again (`distantFuture`: the agent didn't say). Nil: none is.
+    public var spentUntil: Date? {
+        let spent = pools.filter { pool in pool.state == "exhausted" || pool.meters.contains { $0.status == "exceeded" } }
+        guard !spent.isEmpty else { return nil }
+        return spent.flatMap(\.meters).filter { $0.status == "exceeded" }.compactMap(\.resetsAt).max() ?? .distantFuture
+    }
+
     /// This report with the parts it hasn't reported yet taken from `earlier`: a woken chat's new agent process starts
     /// with nothing, and its first reports are partial (an account, a plan), so the chat keeps what it knew until the
     /// agent reports it afresh.

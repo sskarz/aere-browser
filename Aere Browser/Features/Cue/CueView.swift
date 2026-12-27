@@ -6,10 +6,10 @@
 //  words as they are heard, then what he did. (2026-12-24) He is the Cue of the agents now, whole (`CueFigure`): until then
 //  he was a wider card of his own.
 //    resting    eyes closed, a slow sway (still under Reduce Motion and tests)
-//    listening  eyes open, the words it hears scribble onto its lines
+//    listening  eyes open, sound comes to him and the words he hears scribble onto his card
 //    thinking   eyes look up, the card turns round
 //    done       happy eyes and a red check stamp; the bubble says what it did
-//    confused / failed  tilted, a red "?"; the bubble says why
+//    confused / failed  tilted, one eye larger than the other, a red "?"; the bubble says why
 //    `aere.cue`        the mascot (a button: click to talk / stop); accessibility value = the state code
 //    `aere.cue.line`   the bubble's text
 //
@@ -130,17 +130,17 @@ final class CueMascotView: CueStageView {
         var face: CueFigure.Face {
             switch self {
             case .resting: .init(eyes: .shut, tilt: -4)
-            case .listening: .init(tilt: -2, hasWords: true)
+            case .listening: .init(tilt: -2, hasWords: true, hears: true)
             case .thinking: .init(tilt: 0)
             case .happy: .init(eyes: .happy, tilt: -4, isStamped: true)
-            case .puzzled: .init(tilt: 6, mark: .question)
+            case .puzzled: .init(eyes: .puzzled, tilt: 6, mark: .question)
             }
         }
 
         var loop: CueFigure.Loop? {
             switch self {
             case .resting: .sway
-            case .listening: .write
+            case .listening: .hear
             case .thinking: .turn
             case .happy, .puzzled: nil
             }

@@ -132,8 +132,8 @@ struct RemoteTroubleText: Equatable {
             detail = isInGuide ? "Connect it to the internet or your Wi-Fi, then try again." : "Aere connects to \(name) again by itself when it is back online."
             if !isInGuide { help = nil }
         case .tryLater:
-            title = "\(name) is busy with another request"
-            detail = "Wait a moment, then try again."
+            title = "\(name) can\u{2019}t be asked right now"
+            detail = "It is busy with another request, or it was asked too often. Try again in a few minutes."
         case .removed:
             title = "\(name) removed this Mac"
             detail = "Somebody took it off the list there. If that was a mistake, " + (usesOwnKey ? "connect it again." : "ask again.")

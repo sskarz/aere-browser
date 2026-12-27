@@ -12,7 +12,7 @@ import AppKit
 import Foundation
 
 extension BrowserWindowController {
-    func wireProjectMemory(_ context: ProjectContextView) {
+    func wireProjectMemory(_ context: ProjectContextActions) {
         context.onNewNote = { [weak self] in self?.editProjectNote(nil) }
         context.onOpenNote = { [weak self] file in self?.editProjectNote(file) }
         context.onRenameNote = { [weak self] file, view in self?.renameProjectNote(file, at: view) }
@@ -20,10 +20,7 @@ extension BrowserWindowController {
         context.onRestoreNote = { [weak self] file, url in self?.restoreProjectNote(file, from: url) }
         context.noteVersions = { [weak self] file in self?.projectNoteVersions(file) ?? [] }
         context.onShowMemoryInFinder = { [weak self] file in self?.showProjectMemoryInFinder(file) }
-        context.onForgetMemory = { [weak self, weak context] in
-            guard let context else { return }
-            self?.forgetProjectMemory(at: context.forgetMemoryButton)
-        }
+        context.onForgetMemory = { [weak self] view in self?.forgetProjectMemory(at: view) }
         // (Project memory, part 3) The background tidy.
         context.onTidyNow = { [weak self] in self?.tidyProjectMemory { await ProjectMemoryTidy.tidyNow($0) } }
         context.onAllowTidy = { [weak self] in self?.tidyProjectMemory { await ProjectMemoryTidy.allowAndTidy($0) } }

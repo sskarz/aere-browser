@@ -17,7 +17,7 @@
 //  gives other digits. Each side fixes its random bytes before it knows the other's: the device by the hash, the host by
 //  answering it. So someone in between, who meets each Mac separately, can't choose bytes that make both show the same digits.
 //  But a device knows the digits from `challenge` on, before anybody is asked, and can leave and begin again: each `challenge` is
-//  one chance in a million. So whoever takes the host's side on an open network counts them (`RemoteHost.mayTry`), not the questions.
+//  one chance in a million. So whoever takes the host's side counts them (`RemoteHost.mayTry`, `HostDevices.mayTry`), not the questions.
 //
 
 #if canImport(CryptoKit)
@@ -45,7 +45,7 @@ nonisolated public enum RemoteDeviceKind: String, Codable, Equatable, Sendable {
     case mac, phone
 
     /// What a device calls itself. One this Aere doesn't know may do as little as a phone.
-    init(said: String?) { self = said == nil || said == RemoteDeviceKind.mac.rawValue ? .mac : .phone }
+    public init(said: String?) { self = said == nil || said == RemoteDeviceKind.mac.rawValue ? .mac : .phone }
 }
 
 nonisolated public enum RemoteRefusal: String, Codable, Equatable, Sendable {
@@ -127,6 +127,9 @@ nonisolated public struct RemoteIdentity: Sendable {
 
     func sign(_ data: Data) -> String { ((try? key.signature(for: data)) ?? Data()).base64EncodedString() }
 
+    /// A public key, written the one way it is written here.
+    static func isID(_ text: String) -> Bool { Data(base64Encoded: text).map { $0.count == 32 && $0.base64EncodedString() == text } ?? false }
+
     static func isSigned(_ data: Data, by id: String, _ signature: String) -> Bool {
         guard let raw = Data(base64Encoded: id), let key = try? Curve25519.Signing.PublicKey(rawRepresentation: raw),
               let signature = Data(base64Encoded: signature) else { return false }
@@ -193,12 +196,16 @@ nonisolated public struct RemoteDeviceHandshake: Sendable {
     /// The host this machine was the last time. Nil: the first time.
     private let knownHost: String?
     private let binding: String?
+    private let allowsOwnKey: Bool
     private var host: (id: String, name: String)?
     private var code: String?
 
-    public init(identity: RemoteIdentity, name: String, kind: RemoteDeviceKind = .mac, knownHost: String?, binding: String? = nil) {
+    /// `allowsOwnKey`: a machine doesn't take itself for another one, except where it was connected before to one with the same key, as a
+    /// Mac that was set up from its backup has. (Tests: one process plays both.)
+    public init(identity: RemoteIdentity, name: String, kind: RemoteDeviceKind = .mac, knownHost: String?, binding: String? = nil, allowsOwnKey: Bool = false) {
         self.identity = identity
         self.binding = binding
+        self.allowsOwnKey = allowsOwnKey
         self.kind = kind
         self.name = RemoteNames.cleaned(name)
         self.knownHost = knownHost
@@ -216,7 +223,7 @@ nonisolated public struct RemoteDeviceHandshake: Sendable {
         case .refused(let why):
             return .refused(why)
         case .challenge(let version, let id, let hostName, let hostNonce, let signature):
-            guard host == nil, RemoteNonce.isOne(hostNonce) else { return .refused(.wrongProof) }
+            guard host == nil, RemoteIdentity.isID(id), allowsOwnKey || id != identity.id, RemoteNonce.isOne(hostNonce) else { return .refused(.wrongProof) }
             guard version >= oldest else { return .refused(.hostIsOlder) }
             guard version <= RemoteWire.version else { return .refused(.deviceIsOlder) }
             let digest = RemoteTranscriptDigest(version: version, device: identity.id, deviceName: name, deviceSealed: RemoteNonce.sealed(nonce),
@@ -251,13 +258,16 @@ nonisolated public struct RemoteHostHandshake: Sendable {
     private let identity: RemoteIdentity
     private let name: String
     private let binding: String?
+    private let allowsOwnKey: Bool
     private let nonce = RemoteNonce.make()
     private var device: (id: String, name: String, kind: RemoteDeviceKind, sealed: String, digest: RemoteTranscriptDigest)?
     private var isDone = false
 
-    public init(identity: RemoteIdentity, name: String, binding: String? = nil) {
+    /// `allowsOwnKey`: as in `RemoteDeviceHandshake`.
+    public init(identity: RemoteIdentity, name: String, binding: String? = nil, allowsOwnKey: Bool = false) {
         self.identity = identity
         self.binding = binding
+        self.allowsOwnKey = allowsOwnKey
         self.name = RemoteNames.cleaned(name)
     }
 
@@ -266,7 +276,7 @@ nonisolated public struct RemoteHostHandshake: Sendable {
         case .hello(let version, let oldest, let id, let deviceName, let sealed, let kind) where device == nil:
             guard version >= RemoteWire.oldestVersion else { return .refuse(.deviceIsOlder) }
             guard oldest <= RemoteWire.version else { return .refuse(.hostIsOlder) }
-            guard Data(base64Encoded: id)?.count == 32, RemoteNonce.isOne(sealed), deviceName == RemoteNames.cleaned(deviceName)
+            guard RemoteIdentity.isID(id), allowsOwnKey || id != identity.id, RemoteNonce.isOne(sealed), deviceName == RemoteNames.cleaned(deviceName)
             else { return .refuse(.wrongProof) }
             let spoken = min(version, RemoteWire.version)
             let digest = RemoteTranscriptDigest(version: spoken, device: id, deviceName: deviceName, deviceSealed: sealed,

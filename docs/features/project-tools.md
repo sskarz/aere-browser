@@ -4,7 +4,7 @@
 
 ## For the person
 
-The project's **Context tab ▸ Tools ▸ + Add** opens the [marketplace](project-marketplace.md), made of the agents' own. A tool that isn't in it: **Your Own Tool…** lists the tools the person's agents already have, each with **Move Here** ([below](#the-agents-own-tools)). **Set Up a Tool…** opens a card for a new one: a name, the command it runs or its web address, and its keys. **Add to Project** first tries the tool ("It works: 14 tools found."). When it doesn't work the card says why, and **Add Anyway** adds it all the same. Each row says what the tool is and whether it works; its `···` or right-click has **Edit…**, **Check Again**, **Turn Off** and **Remove from Project** (with Undo).
+**Marketplace** in the project's Context tab, or in its settings under Tools and skills, opens the [marketplace](project-marketplace.md), made of the agents' own. A tool that isn't in it: **Your Own Tool…** lists the tools the person's agents already have, each with **Move Here** ([below](#the-agents-own-tools)). **Set Up a Tool…** opens a card for a new one: a name, the command it runs or its web address, and its keys. **Add to Project** first tries the tool ("It works: 14 tools found."). When it doesn't work the card says why, and **Add Anyway** adds it all the same. Each row says what the tool is and whether it works; its `···` or right-click has **Edit…**, **Check Again**, **Turn Off** and **Remove from Project** (with Undo).
 
 Chats read the list when their agent starts. New chats have a change at once; an open chat has it the next time its agent starts, and a notice says so.
 
@@ -19,7 +19,7 @@ A web address takes a key in a header, or [a sign-in on the service's page](proj
    - a command: it becomes that program (`execve`), so the agent talks to it directly. The program gets the agent's environment without Aere's variables, the login PATH, and its keys as environment variables. It starts in the home folder: `npx` and others read files of the folder they start in, and a project's folder may hold anyone's.
    - a web address: it relays each line to the address (`ProjectToolWebBridge`, MCP's Streamable HTTP) with the keys as headers.
 
-A tool that can't start never stops a chat. The helper then answers as an MCP server with no tools, the row in the Context tab turns to "Couldn't start: …", and the chat says it once. That goes for a web address that refuses the key too. Some agents open a session only when its MCP servers have answered: when that takes longer than their 30 s, the chat opens without the project's tools and says so.
+A tool that can't start never stops a chat. The helper then answers as an MCP server with no tools, its tile in the Context tab gets a red mark, its row in the project's settings turns to "Couldn't start: …", and the chat says it once. That goes for a web address that refuses the key too. Some agents open a session only when its MCP servers have answered: when that takes longer than their 30 s, the chat opens without the project's tools and says so.
 
 **Check** does the same with a one-time key (`aere_toolcheck_…`, accepted once and only from a helper Aere itself started), then asks the tool for `initialize` and `tools/list` and stops it (90 s at most: a first `npx` run downloads).
 
@@ -81,4 +81,4 @@ Check runs a program in the person's login environment. In a chat it gets what t
 
 ## Tests
 
-`ProjectSharedToolsUnitTests` (what each agent's settings say, the switches, moving and what stops it) and `AgentPaneE2ETests+ProjectInstructions` (the same in the Context tab). `ProjectToolsUnitTests` (names, what may be typed, the file and the keys, check sentences, the event stream) and `AgentPaneE2ETests+ProjectTools` (the real helper with a chat's key: a program, a web address, one that can't start, the refusals; the Context tab and its card).
+`ProjectSharedToolsUnitTests` (what each agent's settings say, the switches, moving and what stops it) and `AgentPaneE2ETests+ProjectInstructions` (the same in the project's settings). `ProjectToolsUnitTests` (names, what may be typed, the file and the keys, check sentences, the event stream) and `AgentPaneE2ETests+ProjectTools` (the real helper with a chat's key: a program, a web address, one that can't start, the refusals; the Context tab and its card).

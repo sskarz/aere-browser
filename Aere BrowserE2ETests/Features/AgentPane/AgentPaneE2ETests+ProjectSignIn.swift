@@ -124,7 +124,7 @@ extension AgentPaneE2ETests {
         var space: Space
         var keys: InMemoryProjectToolKeyStore
         var service: SignInService
-        var context: ProjectContextView
+        var context: ShownProjectSettings
     }
 
     /// (Agents are on first: `startAgentsForPane`, before `paneRig`, which turns them on too and then nothing starts the socket.)
@@ -153,13 +153,11 @@ extension AgentPaneE2ETests {
         window.setFrame(frame, display: true)
         let service = SignInService(base: fixtureURL("").absoluteString.trimmingCharacters(in: ["/"]))
         service.open(on: fixtureServer)
-        return SignInRig(controller: controller, window: window, space: space, keys: keys, service: service, context: controller.projectDesk.threadsPanel.context)
+        return SignInRig(controller: controller, window: window, space: space, keys: keys, service: service, context: ShownProjectSettings(controller: controller))
     }
 
-    private func showContext(_ rig: SignInRig) {
-        rig.controller.showProjectContext()
-        rig.controller.refreshProjectDesk()
-        rig.window.layoutIfNeeded()
+    private func showSettings(_ rig: SignInRig) {
+        showProjectSettings(rig.controller, rig.window, at: .kit)
     }
 
     func testAToolThatWantsASignInIsAddedSignedInToAndUsedByAChat() async throws {
@@ -169,7 +167,7 @@ extension AgentPaneE2ETests {
         let rig = try await signInRig()
         let (controller, window, space, service) = (rig.controller, rig.window, rig.space, rig.service)
         _ = try await paneCoordinator(controller, space.id)
-        showContext(rig)
+        showSettings(rig)
 
         // The card finds out that it wants a sign-in, and offers that.
         press("aere.context.tools.add", in: window)
@@ -193,7 +191,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(controller.workspace.items.count, tabs, "the page's tab is closed")
         XCTAssertEqual(controller.openProjectID, space.id)
         let tool = try XCTUnwrap(ProjectKit.tools(in: space.id).first)
-        showContext(rig)
+        showSettings(rig)
         XCTAssertEqual(rig.context.toolRows.map(\.item.line), ["2 tools · this project only"])
         XCTAssertEqual(rig.context.toolRows.map(\.item.detail), ["127.0.0.1 · signed in"])
         XCTAssertTrue(rig.context.toolRows[0].actionButton.isHidden)
@@ -231,14 +229,14 @@ extension AgentPaneE2ETests {
         mcp.helper.closeInput()
 
         // Sign Out: gone here and at the service, and the row asks for it again.
-        showContext(rig)
+        showSettings(rig)
         let menu = try rightClickMenu(on: rig.context.toolRows[0])
         XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.delete]), [], "\(menu.items.map(\.title))")
         try press("aere.context.tools.0.signOut", in: menu)
         let signedOut = await waitUntil(timeout: 10) { rig.keys.count == 0 && !service.state.withLock { $0.ended }.isEmpty }
         XCTAssertTrue(signedOut)
         XCTAssertEqual(service.state.withLock { $0.ended }.first, "refresh-token-1-1")
-        showContext(rig)
+        showSettings(rig)
         XCTAssertEqual(rig.context.toolRows[0].actionButton.title, "Sign In")
     }
 
@@ -260,7 +258,7 @@ extension AgentPaneE2ETests {
 
         // The page waits for the person. Back in the project, the row says so and can give it up.
         service.state.withLock { $0.asks = true }
-        showContext(rig)
+        showSettings(rig)
         let tabs = controller.workspace.items.count, row = try XCTUnwrap(rig.context.toolRows.first)
         XCTAssertEqual(row.item.line, "Sign in to use it")
         await paneSnapshot(window, "project-sign-in-wanted-light")
@@ -269,7 +267,7 @@ extension AgentPaneE2ETests {
         let isOpen = await waitUntil(timeout: 20) { controller.workspace.items.count == tabs + 1 }
         XCTAssertTrue(isOpen, "its page is in a tab")
         controller.openProjectPage(space.id)
-        showContext(rig)
+        showSettings(rig)
         XCTAssertEqual(rig.context.toolRows[0].item.line, "Waiting for you to sign in…")
         XCTAssertEqual(rig.context.toolRows[0].actionButton.title, "Cancel")
         rig.context.toolRows[0].actionButton.onPress?()
@@ -280,7 +278,7 @@ extension AgentPaneE2ETests {
 
         // Signed in to here: the other project still isn't.
         service.state.withLock { $0.asks = false }
-        showContext(rig)
+        showSettings(rig)
         rig.context.toolRows[0].actionButton.onPress?()
         let signedIn = await waitUntil(timeout: 20) { ProjectKit.tool(tool.id, in: space.id)?.toolCount == 2 }
         XCTAssertTrue(signedIn)

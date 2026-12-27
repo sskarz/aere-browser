@@ -233,7 +233,7 @@ struct SettingsPage<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) { content }.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 24)
+            VStack(alignment: .leading, spacing: 24) { content }.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 24).putsKeyboardAway()
         }
         .scrollBounceBehavior(.basedOnSize)
         .onAppear { if let scene { show.play(scene) } }

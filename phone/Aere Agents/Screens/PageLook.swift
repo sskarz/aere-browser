@@ -228,6 +228,7 @@ struct ListPage<Content: View>: View {
             .padding(.bottom, 26 + lift)
             .animation(.fade, value: title)
             .animation(Feel.far.animation, value: isUnderCoach)
+            .putsKeyboardAway()
         }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 46 } action: { _, now in isScrolled = now }
         .scrollDismissesKeyboard(.interactively)
@@ -259,6 +260,11 @@ struct PageSearch: View {
         .padding(.horizontal, 13)
         .frame(minHeight: 46)
         .onInk(corner: 16, shadow: 3)
+        .contentShape(.rect)
+        .onTapGesture {
+            KeyboardFinger.wrote = .now
+            isSearching = true
+        }
         .padding(.bottom, 12)
         .padding(.trailing, 4)
         // (Not when the person comes back to what they found.)

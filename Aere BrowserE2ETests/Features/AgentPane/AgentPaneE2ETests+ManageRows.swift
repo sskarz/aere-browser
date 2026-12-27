@@ -125,10 +125,7 @@ extension AgentPaneE2ETests {
         ProjectCoordinator.allow("read", in: space.id)
         ProjectCoordinator.allow("edit", in: space.id)
         _ = try await paneCoordinator(controller, space.id)
-        controller.showProjectContext()
-        controller.refreshProjectDesk()
-        window.layoutIfNeeded()
-        let context = controller.projectDesk.threadsPanel.context
+        let context = showProjectSettings(controller, window, at: .folders)
         XCTAssertEqual(context.folderRows.count, 2)
 
         XCTAssertTrue(window.makeFirstResponder(context.folderRows[0]))
@@ -139,10 +136,7 @@ extension AgentPaneE2ETests {
         controller.undoToasts.last?.onUndo?()
         XCTAssertEqual(AereProjects.project(space.id)?.folders.map(\.path), folders, "back in its place")
 
-        controller.refreshProjectDesk()
-        window.layoutIfNeeded()
-        // (Under the tools, skills and folders: scrolled to, as a person does.)
-        context.allowedRows[0].scrollToVisible(context.allowedRows[0].bounds)
+        showProjectSettings(controller, window, at: .allowed)
         let menu = try rightClickMenu(on: context.allowedRows[0])
         XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.delete]), [])
         try press("aere.menu.allowed.revoke", in: menu)

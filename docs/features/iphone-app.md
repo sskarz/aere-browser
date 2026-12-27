@@ -160,7 +160,7 @@ And in the app:
 - **A project's menu** (press and hold it, or its name over its chat): Rename, Mute, Settings, Archive, Delete (`RemoteProjectChange`, `RemoteHostProjectSettings`). Deleting is
   asked on the phone, never touches the project's folders, and always keeps copies with work nobody committed. Archived projects stand folded below the others (`RemoteProjects.archived`), with
   Bring Back.
-- **A project's Settings** have what its Context tab has on the Mac (`RemoteProjectSettings`): icon, instructions, models, folders, plugins, tools, skills, memory (`MemorySheet`), what is
+- **A project's Settings** have what a project's settings have on the Mac (`RemoteProjectSettings`): icon, instructions, models, folders, plugins, tools, skills, memory (`MemorySheet`), what is
   allowed without asking, and a new coordinator chat. A change shows at once and goes back if the Mac refuses. The Mac says each change to the project a phone looked at last, whoever made it
   (`RemoteEvent.projectSetup`). Instructions that were changed on the Mac meanwhile aren't written over: the phone says so, and a second Save does it. An Aere without
   `RemoteProjects.setsUpProjects` is offered instructions and models only.

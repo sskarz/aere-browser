@@ -5,6 +5,8 @@ import XCTest
 
 /// Bug class: an agent that is offered an update it hasn't got, one that is offered forever, and a phone that starts anything else.
 final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
+    private let phone = "phone"
+
     private final class World {
         var installed: [AgentPaneAgentKind: String] = [.codex: "0.180.0", .opencode: "2.6.4"]
         var newest: [AgentPaneAgentKind: String] = [.codex: "0.181.2", .opencode: "2.6.4"]
@@ -80,13 +82,109 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         center.resetForTests()
         updates.resetForTests()
         updates.speaksInTests = true
+        let settings = AereSettings.shared, wasOn = settings.agentsEnabled
+        settings.setAgentsEnabled(true)
+        settings.defaults.set(true, forKey: RemoteHost.sharingKey)
+        allow([phone, "another"])
         addTeardownBlock { @MainActor in
             QuietUpdate.shared.wasRefused()
             center.resetForTests()
             updates.resetForTests()
-            [AereUpdateCenter.namesKey, QuietUpdate.lastKey].forEach { AereSettings.shared.defaults.removeObject(forKey: $0) }
+            settings.setAgentsEnabled(wasOn)
+            [AereUpdateCenter.namesKey, QuietUpdate.lastKey, RemoteHost.sharingKey, RemoteHost.devicesKey].forEach { AereSettings.shared.defaults.removeObject(forKey: $0) }
         }
         return (center, updates, .preview)
+    }
+
+    private func allow(_ phones: [String]) {
+        let devices = phones.map { RemoteAllowedDevice(id: $0, name: $0, allowedAt: Date(), kind: RemoteDeviceKind.phone.rawValue) }
+        AereSettings.shared.defaults.set(try? JSONEncoder().encode(devices), forKey: RemoteHost.devicesKey)
+    }
+
+    func testAWishGoesWithThePhoneThatHadIt() async {
+        let (center, updates, offer) = rig()
+        center.showFound(offer, downloaded: true, userInitiated: false, informationOnly: false) { _ in }
+        _ = await updates.take(.whenDone(build: offer.build), from: phone)
+        XCTAssertEqual(updates.now()?.waits, true)
+        updates.forget("another")
+        XCTAssertEqual(updates.now()?.waits, true, "somebody else's")
+        updates.forget(phone)
+        XCTAssertNil(updates.now()?.waits)
+        _ = await updates.take(.whenDone(build: offer.build), from: phone)
+        updates.forget()
+        XCTAssertNil(updates.now()?.waits, "none is let in")
+
+        // Between the answer to the press and the restart.
+        center.resetForTests()
+        var restarts = 0
+        center.showReadyOnQuit(offer) { restarts += 1 }
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: []), from: phone)
+        _ = await waitUntil(timeout: 5) { updates.isLeaving }
+        XCTAssertTrue(updates.isLeaving)
+        updates.forget(phone)
+        XCTAssertFalse(updates.isLeaving)
+        let restarted = await waitUntil(timeout: 1.5) { restarts > 0 }
+        XCTAssertFalse(restarted)
+    }
+
+    func testAnotherPhonesWishStays() async {
+        let (center, updates, offer) = rig()
+        center.showFound(offer, downloaded: true, userInitiated: false, informationOnly: false) { _ in }
+        for one in [phone, "another"] { _ = await updates.take(.whenDone(build: offer.build), from: one) }
+        updates.forget("another")
+        XCTAssertEqual(updates.now()?.waits, true)
+        updates.forget(phone)
+        XCTAssertNil(updates.now()?.waits)
+
+        // It presses in the moment before the first one's restart. That one is called off, and it waits.
+        center.resetForTests()
+        var restarts = 0
+        center.showReadyOnQuit(offer) { restarts += 1 }
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: []), from: phone)
+        _ = await waitUntil(timeout: 5) { updates.isLeaving }
+        let answer = await updates.take(.now(build: offer.build, stopping: [], others: []), from: "another")
+        XCTAssertNil(answer)
+        XCTAssertEqual(restarts, 0)
+        updates.forget(phone)
+        XCTAssertFalse(updates.isLeaving)
+        XCTAssertEqual(updates.now()?.waits, true)
+        updates.forget()
+        XCTAssertNil(updates.now()?.waits)
+    }
+
+    func testAWishThatWasDownloadedForGoesWithItsPhone() async {
+        let (center, updates, offer) = rig()
+        var choices: [AereUpdateCenter.Choice] = [], restarts = 0
+        center.showFound(offer, downloaded: false, userInitiated: false, informationOnly: false) { choices.append($0) }
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: []), from: phone)
+        _ = await waitUntil(timeout: 5) { !choices.isEmpty }
+        XCTAssertEqual(choices, [.install])
+        updates.forget(phone)
+        center.showReadyOnQuit(offer) { restarts += 1 }
+        let restarted = await waitUntil(timeout: 1.5) { restarts > 0 }
+        XCTAssertFalse(restarted)
+        XCTAssertEqual(center.newer, offer, "it is still offered")
+    }
+
+    func testAPhoneHasToBeLetInWhenThePagesHaveAnswered() async {
+        let (center, updates, offer) = rig()
+        var restarts = 0
+        center.showReadyOnQuit(offer) { restarts += 1 }
+        updates.pagesInTests = {
+            self.allow(["another"])
+            return true
+        }
+        let answer = await updates.take(.now(build: offer.build, stopping: [], others: []), from: phone)
+        XCTAssertEqual(answer, RemoteHost.isNotLetIn)
+        allow([phone])
+        updates.pagesInTests = {
+            AereSettings.shared.setAgentsEnabled(false)
+            return true
+        }
+        let off = await updates.take(.now(build: offer.build, stopping: [], others: []), from: phone)
+        XCTAssertEqual(off, RemoteHost.isNotLetIn)
+        let restarted = await waitUntil(timeout: 1.5) { restarts > 0 }
+        XCTAssertFalse(restarted)
     }
 
     /// Bug class: messages from every phone held for good, because a restart that never came was never called off.
@@ -95,7 +193,7 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         // One that Sparkle has to open first: somebody has to type a password at the Mac, and closes that.
         var choices: [AereUpdateCenter.Choice] = []
         center.showFound(offer, downloaded: true, userInitiated: false, informationOnly: false) { choices.append($0) }
-        let answer = await updates.take(.now(build: offer.build, stopping: [], others: []))
+        let answer = await updates.take(.now(build: offer.build, stopping: [], others: []), from: phone)
         XCTAssertNil(answer)
         _ = await waitUntil(timeout: 5) { !choices.isEmpty }
         XCTAssertEqual(choices, [.install])
@@ -118,7 +216,7 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         center.resetForTests()
         var restarts = 0
         center.showReadyOnQuit(offer) { restarts += 1 }
-        _ = await updates.take(.now(build: offer.build, stopping: [], others: []))
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: []), from: phone)
         _ = await waitUntil(timeout: 5) { restarts == 1 }
         XCTAssertTrue(updates.isLeaving)
         center.showFailure(NSError(domain: "SUSparkleErrorDomain", code: 4005, userInfo: [NSLocalizedDescriptionKey: "No room"])) {}
@@ -131,18 +229,18 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         let (center, updates, offer) = rig()
         var restarts = 0
         center.showReadyOnQuit(offer) { restarts += 1 }
-        _ = await updates.take(.now(build: offer.build, stopping: [], others: []))
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: []), from: phone)
         _ = await waitUntil(timeout: 5) { restarts == 1 }
         XCTAssertEqual(LeavePageGate.answersForPerson?(), .stay)
         center.quitWasRefused()
         XCTAssertNil(LeavePageGate.answersForPerson?())
         XCTAssertEqual(updates.now()?.others?.contains("page"), true)
-        _ = await updates.take(.look)
+        _ = await updates.take(.look, from: phone)
         XCTAssertEqual(updates.now()?.others?.contains("page"), true)
         XCTAssertEqual(updates.now()?.problem, RemoteHostUpdates.aPageHolds)
 
         // Told of it, it goes.
-        _ = await updates.take(.now(build: offer.build, stopping: [], others: updates.now()?.others ?? []))
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: updates.now()?.others ?? []), from: phone)
         _ = await waitUntil(timeout: 5) { restarts == 2 }
         XCTAssertEqual(LeavePageGate.answersForPerson?(), .leave)
 
@@ -157,7 +255,7 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         let (center, updates, offer) = rig()
         var choices: [AereUpdateCenter.Choice] = [], restarts: [AereUpdateCenter.Choice] = []
         center.showFound(offer, downloaded: true, userInitiated: false, informationOnly: false) { choices.append($0) }
-        _ = await updates.take(.now(build: offer.build, stopping: [], others: []))
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: []), from: phone)
         _ = await waitUntil(timeout: 5) { !choices.isEmpty }
         XCTAssertNil(LeavePageGate.answersForPerson?(), "somebody who quits Aere meanwhile is asked")
         center.showReadyToRelaunch { restarts.append($0) }
@@ -171,7 +269,7 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         let (center, updates, offer) = rig()
         var choices: [AereUpdateCenter.Choice] = [], restarts = 0
         center.showFound(offer, downloaded: false, userInitiated: false, informationOnly: false) { choices.append($0) }
-        _ = await updates.take(.now(build: offer.build, stopping: [], others: []))
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: []), from: phone)
         _ = await waitUntil(timeout: 5) { !choices.isEmpty }
         XCTAssertEqual(choices, [.install])
         XCTAssertFalse(updates.isLeaving, "it only downloads")
