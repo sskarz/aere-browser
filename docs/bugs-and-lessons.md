@@ -6967,6 +6967,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** Found by reading. Somebody who pressed Connect for a Mac that is known here already, and then Cancel, was forgotten on that Mac. Beside it: Don't Allow for a device that had been allowed before left it in the list.
 - **Root Cause:** Cancel was written for a Mac nobody knew before the press: then both sides forget it. Don't Allow was written for a device that isn't in the list.
 - **Files / Symbols:** `RemotePairing.leave`, `RemoteHost.answer`.
-- **Fix / Mitigation:** Only what this press began is undone. Don't Allow takes a known device off the list; a question nobody answered doesn't. The rules for new devices are written down in `docs/features/your-machines.md`.
-- **Verification:** `testCancelLeavesAKnownMacAsItWas`, `testDontAllowEndsWhatWasAllowedBefore`, `testOnlyAnAnswerTakesADeviceOffTheList`, `testAMacThatIsConnectedFromHereIsNotAskedAboutAnyMore`.
+- **Fix / Mitigation:** Only what this press began is undone. Don't Allow takes a known device off the list; a question nobody answered doesn't. The Mac that was refused is shown as connected one way, since this one still opens it. The rules for new devices are written down in `docs/features/your-machines.md`.
+- **Verification:** `testCancelLeavesAKnownMacAsItWas`, `testDontAllowEndsWhatWasAllowedBefore`, `testAMacThatIsRefusedAgainIsShownAsOneWay`, `testOnlyAnAnswerTakesADeviceOffTheList`, `testAMacThatIsConnectedFromHereIsNotAskedAboutAnyMore`.
 - **Lesson:** Undoing a step needs to know what was there before it.

@@ -555,7 +555,7 @@ extension AgentPaneE2ETests {
         let mine = await RemoteMac.identity()
         RemoteHost.shared.allow(other.identity.id, name: "Studio", by: try XCTUnwrap(mine))
         page.refresh()
-        XCTAssertEqual(page.foundRows.first?.notes.first?.stringValue, "Opens only one way until now. Connect opens both.")
+        XCTAssertEqual(page.foundRows.first?.notes.first?.stringValue, "Opens only one way. Connect opens both.")
         other.answer = .knows
         try pressConnect(page)
         _ = await waitUntil(timeout: 5) { RemoteMachines.shared.list.count == 1 }
@@ -785,6 +785,33 @@ extension AgentPaneE2ETests {
             _ = await waitUntil(timeout: 5) { other.isWelcome }
             XCTAssertTrue(other.isWelcome, "as before")
         }
+    }
+
+    /// This Mac still opens that one after a Don't Allow. Its row says that it goes only one way, and one Connect makes it both again.
+    func testAMacThatIsRefusedAgainIsShownAsOneWay() async throws {
+        let (_, window, page, other) = try await connectRig()
+        let (machine, link) = try await connected(page, other)
+        XCTAssertFalse(RemoteSettingsView.isOneWay(machine))
+        await other.come()
+        _ = await waitUntil(timeout: 5) { other.isWelcome }
+        XCTAssertTrue(other.isWelcome)
+        other.ask(.askAgain)
+        _ = await waitUntil(timeout: 5) { other.hasEnded != nil }
+        await other.come()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        try press(page.pairingView.denyButton)
+        _ = await waitUntil(timeout: 5) { other.refusal != nil && page.foundRows.count == 1 }
+        XCTAssertEqual(other.refusal, .denied)
+        XCTAssertTrue(link.isOn, "this Mac opens it as before")
+        XCTAssertEqual(page.machineRows.map { $0.notes.first?.stringValue }, ["Connected one way. It can\u{2019}t open this Mac. 1 project"])
+        XCTAssertEqual(page.foundRows.map { $0.notes.first?.stringValue }, ["Opens only one way. Connect opens both."])
+        saveSnapshot(window: window, "connect-one-way-light")
+
+        _ = try await connected(page, other)
+        _ = await waitUntil(timeout: 5) { page.foundRows.isEmpty }
+        XCTAssertEqual(page.machineRows.map { $0.notes.first?.stringValue }, ["Connected. 1 project"])
+        XCTAssertEqual(page.foundRows.count, 0)
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.id), [other.identity.id])
     }
 
     /// Nobody is at the other Mac, or at this one.
