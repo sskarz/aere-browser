@@ -56,7 +56,7 @@ Paths are in `docs/features/` unless linked. "Arch N" is section N of `architect
 | MCP, `aere` command | `m18-agent-bridge.md`, `agent-script.md` |
 | Agent chats, projects | `m18-agent-pane.md`, `agents-redesign.md`, `chat-media.md`, `context-budget.md` |
 | Other Macs, iPhone, sync | `your-machines.md`, `iphone-app.md`, `iphone-browser.md`, `iphone-first-run.md`, `sync-design.md` |
-| Speed, memory | `many-tab-idle.md`, `speed-and-power-2026-12-23/README.md` |
+| Speed, memory | `many-tab-idle.md`, `speed-and-power-2026-12-23/README.md`, `video-power.md` |
 | Releases | `updates-and-releases.md` |
 
 Anything else: [the index](README.md) names every feature page. Settled decisions and open items: [`current-state.md`](current-state.md).
