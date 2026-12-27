@@ -821,7 +821,7 @@ final class AgentPaneController {
             isDesk = false
             deskWasBeside = false
             deskWasTab = false
-            if !SwitchProbe.trials.contains("norestyle") { view?.isInTab = false }
+            // (The view goes: it isn't drawn as one beside the page first.)
             SwitchProbe.time("pane.removeFromSuperview") { view?.removeFromSuperview() ?? () }
             browser.removeAgentChatTab()
         } else {

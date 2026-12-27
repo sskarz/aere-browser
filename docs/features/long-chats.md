@@ -1,0 +1,31 @@
+# Long chats
+
+A chat makes the views of the messages near what is in view and no others, so that a chat with hundreds of messages opens
+as fast as a short one. (2026-12-27; before, every message was made each time the person went from Tabs to Agents, and
+drawn again in another style just before it was thrown away on the way back.)
+
+## How it works (`AgentPaneTranscriptView`)
+
+- `rows` has one row for every entry. An entry nobody has come near has an `AgentPaneWaitingRow`: no view in the window,
+  only about how high it will be.
+- `makeNear` makes the real rows in view and three quarters of a screen above and below. It runs after a scroll, a layout, a change of
+  the entries or of a row's height. The last 12 rows are always made: a chat comes in before it has a size.
+- A row made above what is read can be higher or lower than it was taken for. The first made row in view stays where it is,
+  or the chat's end when that is in view.
+- Passing notes and the steps next to them share a line, so they are made together (`sharesLine`).
+- A row that was made stays until the chat goes. Its text selection, half-written card and playing video stay with it.
+- With VoiceOver on, every row is made: it goes through them without scrolling first.
+- When the same chat comes in again, waiting rows are as high as the rows were (`drawn`), so the reader's place is kept.
+
+## Rules
+
+- Nothing that happens to a chat may cost more the longer it is, apart from adding up its heights. A change from the agent
+  touches its own row.
+- A view that is about to go isn't drawn again (`AgentPaneController.dismissView`).
+- Code that goes through `rows` meets waiting rows. They are hidden and have no superview; ask for the row's class before using it.
+
+## Measured
+
+On the Mac mini, an optimized test build with checks on (compare the numbers with each other, not with the app you use).
+Longest standstill with 130 questions (390 rows), before: 1.0 s to Agents, 0.65 s back to Tabs; with 3 questions 0.08 and
+0.06 s.

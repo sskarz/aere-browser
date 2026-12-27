@@ -6961,3 +6961,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** What goes to disk is written again without sent forms, on the Mac also without typed text (it stays in memory while Aere runs). What was saved before is cleaned: the database in the background after the first start of each version (an older one may have written meanwhile), the backups when that found something, the phone's files once.
 - **Verification:** `SavedTabStateUnitTests` with WebKit's own states, `testWhatTabsSavedOfFormsGoes`, `SavedTabStateTests` in the iPhone package.
 - **Lesson:** Before an opaque value from a framework goes to disk, look at what is in it. "Where the tab was" can be everything the person did there.
+
+### 2463. Switching between Tabs and Agents took a second with a long chat (2026-12-27)
+- **Area:** Agent chats
+- **Symptom:** Sanskar: going from Tabs to Agents and back "gets really slow" with a busy or long chat. Measured with 130 questions: Aere stood still for 1.0 s on the way there and 0.65 s on the way back; with 3 questions 0.08 and 0.06 s.
+- **Root Cause:** The chat's view is thrown away on leaving and made again on coming back, and the transcript made a view for every message, also those far out of sight. Leaving set `isInTab` to false first, which drew the whole chat again in the style beside a page just before it went. AppKit then took as long again to lay out and free all those views.
+- **Files / Symbols:** `AgentPaneTranscriptView.makeNear`, `AgentPaneWaitingRow`, `AgentPaneController.dismissView`.
+- **Fix / Mitigation:** Only the rows near what is in view are made, the others when the reader comes near them. What goes isn't drawn again. `docs/features/long-chats.md`.
+- **Verification:** `AgentPaneLongChatUnitTests`.
+- **Lesson:** Measure with a chat as long as real ones get. Markdown and text layout looked like the cause and were a small part; the number of views was the cause.
