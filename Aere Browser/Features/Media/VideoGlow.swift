@@ -194,6 +194,11 @@ final class VideoGlow: AerePageFeature {
           paint(found, to);
         }
         if (state.glow && !isSeen(found.canvas)) { found.missed = true; return playing ? 500 : 0; }
+        if (state.glow && found.missed) {
+          // Seen again: the current colours at once, not only with the next fade.
+          found.missed = false;
+          if (!found.fade || !['running', 'paused'].includes(found.fade.animation.playState)) { found.fade = null; paint(found, blurred(found.over, found.size)); }
+        }
         // Not longer than half a second: a jump in the video starts another fade.
         const next = found.fade ? go(found) : 0;
         if (next) { return Math.min(500, next); }
