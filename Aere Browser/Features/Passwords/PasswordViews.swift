@@ -147,7 +147,7 @@ final class PasswordsCard: OverlayCardView {
     let editorTitle = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .semibold)
     let siteBox = ScribbleFieldBox(identifier: "aere.passwordEditor.site", placeholder: "github.com")
     let usernameBox = ScribbleFieldBox(identifier: "aere.passwordEditor.username", placeholder: "User name or email")
-    let passwordBox = SecureFieldBox(identifier: "aere.passwordEditor.password", placeholder: "Password")
+    let passwordBox = ScribbleFieldBox(identifier: "aere.passwordEditor.password", placeholder: "Password", isSecret: true)
     private let captions = ["Site", "User name", "Password"].map { ScribbleLabels.body($0, size: 11, swatch: .inkSecondary, weight: .semibold) }
     let saveButton: ScribbleNSButton
     let cancelButton: ScribbleNSButton

@@ -76,7 +76,7 @@ def prompt(id, params):
             {"optionId": "yes", "name": "Allow", "kind": "allow_once"}, {"optionId": "no", "name": "Reject", "kind": "reject_once"}]}})
         done.wait()
         outcome = answers.pop(f"ask-{id}")[1]["outcome"]
-        update(session, {"sessionUpdate": "tool_call_update", "toolCallId": call["toolCallId"], "status": "completed"})
+        update(session, {"sessionUpdate": "tool_call_update", "toolCallId": call["toolCallId"], "status": "completed" if outcome.get("optionId") == "yes" else "failed"})
         if outcome["outcome"] == "cancelled":
             reason = "cancelled"
         else:

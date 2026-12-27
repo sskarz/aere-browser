@@ -211,6 +211,12 @@ nonisolated enum LinkSafety {
         return true
     }
 
+    /// Whether `host` leads nowhere but inside: one public address among them, or none at all, and it doesn't. Blocking, as above.
+    static func resolvesOnlyToPrivateAddresses(_ host: String) -> Bool {
+        guard let addresses = resolve(host), !addresses.isEmpty else { return false }
+        return addresses.allSatisfy { if case .refused = classify($0) { true } else { false } }
+    }
+
     // MARK: Action-looking addresses
 
     private static let actionWords: Set<String> = [

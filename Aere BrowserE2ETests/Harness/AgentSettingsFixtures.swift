@@ -72,11 +72,6 @@ final class AgentFakeCLIs {
         return try writeScript("counting-shell", in: root, "echo run >> '\(runs)'\n/bin/sleep \(delay)\n\(banner)\(answer)")
     }
 
-    var shellRunCount: Int {
-        ((try? String(contentsOf: root.appendingPathComponent("shell-runs.txt"), encoding: .utf8)) ?? "")
-            .split(separator: "\n").count
-    }
-
     /// A file called `name` that is not executable (must not count as found).
     func installNotExecutable(_ name: String) throws {
         let url = bin.appendingPathComponent(name)

@@ -26,6 +26,13 @@ import CryptoKit
 import Foundation
 import os
 
+/// Why a copy that Aere downloads itself couldn't be made; each runtime says it with its own name.
+nonisolated protocol AgentRuntimeFailure: Error {
+    static func downloadFailed(_ why: String) -> Self
+    static var checksumMismatch: Self { get }
+    static func unpackFailed(_ why: String) -> Self
+}
+
 nonisolated enum AgentNodeRuntime {
     /// The pinned Node.js release (LTS "Lithium", 2026-12-07).
     static let version = "26.15.0"
@@ -49,7 +56,7 @@ nonisolated enum AgentNodeRuntime {
 
     static var folderName: String { "node-v\(version)-darwin-\(arch)" }
 
-    enum Failure: LocalizedError, Equatable {
+    enum Failure: AgentRuntimeFailure, LocalizedError, Equatable {
         case downloadFailed(String)
         case checksumMismatch
         case unpackFailed(String)
@@ -124,55 +131,73 @@ nonisolated enum AgentNodeRuntime {
 
     /// Downloads, verifies and unpacks the pinned Node.js into `parent`. Returns its `bin` folder.
     static func install(progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
-        let manager = FileManager.default
-        let parent = parent
-        do {
-            try manager.createDirectory(at: parent, withIntermediateDirectories: true)
-        } catch {
-            throw Failure.unpackFailed("its folder couldn't be made")
-        }
-        let staging = parent.appendingPathComponent(".staging-\(UUID().uuidString.lowercased())", isDirectory: true)
-        try? manager.createDirectory(at: staging, withIntermediateDirectories: true)
-        defer { try? manager.removeItem(at: staging) }
-
-        let source = source
-        let archive = staging.appendingPathComponent("node.tar.gz")
-        try await download(source.url, to: archive, label: "Node.js, which it runs on", progress: progress)
-
-        progress("Checking the Node.js download…")
-        guard let digest = sha256Hex(of: archive), !source.sha256.isEmpty,
-              digest.caseInsensitiveCompare(source.sha256) == .orderedSame else {
-            try? manager.removeItem(at: archive)
-            log.error("node runtime checksum mismatch")
-            throw Failure.checksumMismatch
-        }
-
-        progress("Unpacking Node.js…")
-        let unpacked = staging.appendingPathComponent("unpacked", isDirectory: true)
-        try? manager.createDirectory(at: unpacked, withIntermediateDirectories: true)
-        let env = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
-        let untar = await AgentDetector.run("/usr/bin/tar", ["-xzf", archive.path, "-C", unpacked.path, "--no-same-owner"],
-                                            environment: env, timeout: 180, keepsTail: true, includeErrors: true)
-        guard untar.status == 0 else {
-            throw Failure.unpackFailed(untar.timedOut ? "it took too long" : AgentAdapterInstaller.summarize(untar.output))
-        }
-        // The archive holds one top-level folder, `node-v<version>-darwin-<arch>` (tests may use another name).
-        let top = (try? manager.contentsOfDirectory(at: unpacked, includingPropertiesForKeys: nil))?
-            .first { !$0.lastPathComponent.hasPrefix(".") }
-        guard let top, manager.isExecutableFile(atPath: top.appendingPathComponent("bin/node").path) else {
-            throw Failure.unpackFailed("node wasn't in the archive")
-        }
-        let final = parent.appendingPathComponent(folderName, isDirectory: true)
-        try? manager.removeItem(at: final)
-        do {
-            try manager.moveItem(at: top, to: final)
-        } catch {
-            throw Failure.unpackFailed("it couldn't be moved into place")
+        try await fetch("Node.js", label: "Node.js, which it runs on", from: source, into: parent, archive: "node.tar.gz",
+                        failure: Failure.self, progress: progress) { unpacked in
+            let manager = FileManager.default
+            // The archive holds one top-level folder, `node-v<version>-darwin-<arch>` (tests may use another name).
+            let top = (try? manager.contentsOfDirectory(at: unpacked, includingPropertiesForKeys: nil))?
+                .first { !$0.lastPathComponent.hasPrefix(".") }
+            guard let top, manager.isExecutableFile(atPath: top.appendingPathComponent("bin/node").path) else {
+                throw Failure.unpackFailed("node wasn't in the archive")
+            }
+            let final = parent.appendingPathComponent(folderName, isDirectory: true)
+            try? manager.removeItem(at: final)
+            do {
+                try manager.moveItem(at: top, to: final)
+            } catch {
+                throw Failure.unpackFailed("it couldn't be moved into place")
+            }
         }
         removeOtherVersions(keeping: folderName)
         log.notice("node runtime \(version, privacy: .public) installed")
         guard let bin = installedBin() else { throw Failure.unpackFailed("node isn't runnable") }
         return bin
+    }
+
+    /// The steps every copy Aere downloads itself goes through (also Antigravity's and OpenCode's): the pinned archive into a
+    /// staging folder in `folder`, its SHA-256, and unpacking. `place` moves what it needs out of the unpacked folder.
+    static func fetch<Problem: AgentRuntimeFailure>(_ name: String, label: String? = nil, from source: Source, into folder: URL,
+                                                    archive archiveName: String, failure: Problem.Type,
+                                                    progress: @escaping @Sendable (String) -> Void,
+                                                    place: (_ unpacked: URL) throws -> Void) async throws {
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            throw Problem.unpackFailed("its folder couldn't be made")
+        }
+        let staging = folder.appendingPathComponent(".staging-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try? manager.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: staging) }
+
+        let archive = staging.appendingPathComponent(archiveName)
+        do {
+            try await download(source.url, to: archive, label: label ?? name, progress: progress)
+        } catch AgentNodeRuntime.Failure.downloadFailed(let why) {
+            throw Problem.downloadFailed(why)
+        }
+
+        progress("Checking the \(name) download…")
+        guard let digest = sha256Hex(of: archive), !source.sha256.isEmpty,
+              digest.caseInsensitiveCompare(source.sha256) == .orderedSame else {
+            try? manager.removeItem(at: archive)
+            log.error("\(name, privacy: .public) checksum mismatch")
+            throw Problem.checksumMismatch
+        }
+
+        progress("Unpacking \(name)…")
+        let unpacked = staging.appendingPathComponent("unpacked", isDirectory: true)
+        try? manager.createDirectory(at: unpacked, withIntermediateDirectories: true)
+        let env = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
+        // ditto for a zip (not unzip): keeps the program's mode and refuses entries that would land outside `unpacked`.
+        let (tool, arguments) = archiveName.hasSuffix(".zip")
+            ? ("/usr/bin/ditto", ["-x", "-k", archive.path, unpacked.path])
+            : ("/usr/bin/tar", ["-xzf", archive.path, "-C", unpacked.path, "--no-same-owner"])
+        let result = await AgentDetector.run(tool, arguments, environment: env, timeout: 180, keepsTail: true, includeErrors: true)
+        guard result.status == 0 else {
+            throw Problem.unpackFailed(result.timedOut ? "it took too long" : AgentAdapterInstaller.summarize(result.output))
+        }
+        try place(unpacked)
     }
 
     /// Removes runtimes of other (older) pinned versions and leftover staging folders.

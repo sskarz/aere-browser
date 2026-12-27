@@ -121,7 +121,10 @@ extension SpaceSwipeE2ETests {
 
     /// When `.began` is lost and the first `.changed` (or `.stationary`) arrives over the page card, the gesture must
     /// be marked `.rejected` so later `.changed` events crossing onto the sidebar never hijack it.
+    /// Runs with the swipe log on.
     func scenarioMissingBeganPageOriginatedGestureNeverHijacks() throws {
+        SwipeLog.isEnabled = true
+        defer { SwipeLog.isEnabled = false }
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let (browser, spaces) = try qaThreeSpaces()
         let pagePt = qaPagePoint(browser)
@@ -171,6 +174,12 @@ extension SpaceSwipeE2ETests {
         _ = qaSendScroll(at: sidebarPt, in: window, dx: 0, dy: 0, cgPhase: .ended, t: 1.58, base: base)
         browser.spaceSlide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, spaces[1].id, "Fresh missing-.began over sidebar recovers")
+        XCTAssertEqual(browser.spaceSlide.mode, .idle)
+        XCTAssertNil(browser.spaceSlide.preview)
+        XCTAssertEqual(browser.rootView.sidebar.swipeOffset, 0)
+        XCTAssertNil(browser.rootView.sidebar.lookOverlay)
+        XCTAssertFalse(browser.spaceSlide.hasClock)
+        XCTAssertFalse(browser.spaceSwipe.isTracking)
     }
 
     // MARK: 2. Scrollable list boundary & clamping + non-scrollable regions
@@ -333,7 +342,7 @@ extension SpaceSwipeE2ETests {
     // MARK: 3. Physics adversarial edge cases (real window.sendEvent)
 
     /// Tests `.stationary` events interspersed mid-flick and before `.ended`, 40 ms lift-off lag vs 150 ms rest,
-    /// lift-off roll-back above vs below threshold, and haptic threshold-crossing counts (including single-Space).
+    /// lift-off roll-back above vs below threshold. (The haptic's crossings are in the haptic scenario below.)
     func scenarioPhysicsStationaryGapRollbackAndHaptic() throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let (browser, spaces) = try qaThreeSpaces()
@@ -406,41 +415,6 @@ extension SpaceSwipeE2ETests {
         XCTAssertEqual(browser.spaceSwipe.lastOutcome, .cancelled, "Dragging back below threshold cancels")
         browser.spaceSlide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, spaces[2].id)
-
-        // 5. Threshold crossing haptic hook via real events: cross above (1), stay above (1), below (2), above (3).
-        t = 4.0
-        var haptics = 0
-        browser.spaceSwipe.onThresholdCrossed = { haptics += 1 }
-        defer { browser.spaceSwipe.onThresholdCrossed = nil }
-        _ = qaSendScroll(at: pt, in: window, dx: -8, dy: 0, cgPhase: .began, t: t, base: base)
-        for i in 1...15 { // 8 + 15*4 = 68 pt at 80 pt/s -> below 70.56
-            _ = qaSendScroll(at: pt, in: window, dx: -4, dy: 0, cgPhase: .changed, t: t + Double(i) * 0.05, base: base)
-        }
-        XCTAssertEqual(haptics, 0)
-        _ = qaSendScroll(at: pt, in: window, dx: -4, dy: 0, cgPhase: .changed, t: t + 0.80, base: base) // 72 pt -> crosses!
-        XCTAssertEqual(haptics, 1, "Crossing into commit fires haptic once")
-        _ = qaSendScroll(at: pt, in: window, dx: -8, dy: 0, cgPhase: .changed, t: t + 0.85, base: base) // 80 pt -> still above
-        XCTAssertEqual(haptics, 1, "Staying above threshold does not re-fire")
-        _ = qaSendScroll(at: pt, in: window, dx: 30, dy: 0, cgPhase: .changed, t: t + 0.90, base: base) // 50 pt -> below
-        XCTAssertEqual(haptics, 2, "Dragging back below threshold fires once")
-        _ = qaSendScroll(at: pt, in: window, dx: -30, dy: 0, cgPhase: .changed, t: t + 0.95, base: base) // 80 pt -> above again
-        XCTAssertEqual(haptics, 3, "Crossing back above threshold fires once")
-        _ = qaSendScroll(at: pt, in: window, dx: 0, dy: 0, cgPhase: .ended, t: t + 0.96, base: base)
-        browser.spaceSlide.advance(toFraction: 1)
-
-        // 6. Single-Space rubber band NEVER fires threshold crossing.
-        let singleWindow = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        let singleBrowser = try self.browser
-        XCTAssertEqual(try self.workspace.spaces.count, 1)
-        var singleHaptics = 0
-        singleBrowser.spaceSwipe.onThresholdCrossed = { singleHaptics += 1 }
-        let singlePt = qaSidebarPoint(singleBrowser)
-        _ = qaSendScroll(at: singlePt, in: singleWindow, dx: -20, dy: 0, cgPhase: .began, t: 0.0, base: base)
-        for i in 1...7 {
-            _ = qaSendScroll(at: singlePt, in: singleWindow, dx: -20, dy: 0, cgPhase: .changed, t: Double(i) * 0.02, base: base)
-        }
-        _ = qaSendScroll(at: singlePt, in: singleWindow, dx: 0, dy: 0, cgPhase: .ended, t: 0.16, base: base)
-        XCTAssertEqual(singleHaptics, 0, "Single-Space rubber band must never fire threshold crossing")
     }
 
     // MARK: 4. Non-phased mouse wheel adversarial cases
@@ -596,7 +570,10 @@ extension SpaceSwipeE2ETests {
 
     /// Verifies stale `press` / `dragState` clearing on resignKey / reloadSidebar / performSwitch allows immediate swipe,
     /// and a collapsed floating sidebar stays revealed past `hideDelay` (0.35 s) while tracker is `.undecided`.
+    /// Runs with the swipe log on.
     func scenarioLockoutsAndFloatingUndecidedHold() async throws {
+        SwipeLog.isEnabled = true
+        defer { SwipeLog.isEnabled = false }
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let (browser, spaces) = try qaThreeSpaces()
         let root = browser.rootView
@@ -622,6 +599,17 @@ extension SpaceSwipeE2ETests {
                                                        location: NSPoint(x: pt.x, y: pt.y + 10),
                                                        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
                                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+
+        // 0. A press that never became a drag is cleared as well.
+        let pressed = try XCTUnwrap(sidebar.rows.first)
+        sidebar.beginPress(pressed, event: down)
+        XCTAssertNotNil(sidebar.press)
+        browser.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: window))
+        XCTAssertNil(sidebar.press, "windowDidResignKey clears a press without a drag")
+        sidebar.beginPress(pressed, event: down)
+        browser.performSwitch(to: spaces[1].id)
+        XCTAssertNil(sidebar.press, "performSwitch clears a press without a drag")
+        browser.switchToSpace(spaces[0].id)
 
         // 1. Stale dragState/press cleared on windowDidResignKey -> immediate swipe succeeds.
         let row1 = try XCTUnwrap(sidebar.rows.first)
@@ -672,6 +660,7 @@ extension SpaceSwipeE2ETests {
         _ = qaSendScroll(at: floatPt, in: window, dx: -1, dy: 0, cgPhase: .changed, t: t + 0.008, base: base)
         XCTAssertTrue(browser.spaceSwipe.isUndecided)
         XCTAssertFalse(browser.spaceSwipe.isTracking)
+        XCTAssertTrue(root.isSpaceSwipeActive(), "isSpaceSwipeActive includes .undecided")
 
         if let moveOut = NSEvent.mouseEvent(with: .mouseMoved, location: qaPagePoint(browser), modifierFlags: [],
                                             timestamp: 0, windowNumber: window.windowNumber,
@@ -697,6 +686,7 @@ extension SpaceSwipeE2ETests {
         let slide = browser.spaceSlide
         let root = browser.rootView
         let container = root.container
+        XCTAssertFalse(browser.spaceSwipe.isTracking, "\(label): no gesture tracked", file: file, line: line)
         XCTAssertEqual(slide.mode, .idle, "\(label): slide idle", file: file, line: line)
         XCTAssertEqual(slide.progress, 0, "\(label): progress == 0", file: file, line: line)
         XCTAssertNil(slide.preview, "\(label): preview == nil", file: file, line: line)
@@ -744,6 +734,22 @@ extension SpaceSwipeE2ETests {
                           "Greatest finite magnitude stays finite and bounded for width=\(width)")
         }
 
+        // The curve's own numbers at the default width: about a third of the travel at first, then less and less.
+        let w: CGFloat = 252
+        XCTAssertEqual(SpaceSwipeModel.dampedPreviewProgress(travel: 30, width: w) * w, 9.42, accuracy: 0.2, "30 pt -> ~9.4 pt (~1:3.2)")
+        XCTAssertEqual(SpaceSwipeModel.dampedPreviewProgress(travel: 90, width: w) * w, 25.36, accuracy: 0.2, "90 pt -> ~25.4 pt (~1:3.5)")
+        let at550 = SpaceSwipeModel.dampedPreviewProgress(travel: 550, width: w) * w
+        XCTAssertGreaterThan(at550, 80, "550 pt matches Zen's ~87-100 pt damped strip shift")
+        XCTAssertLessThan(at550, 105)
+        var last: CGFloat = 0
+        for travel in stride(from: CGFloat(10), through: 2000, by: 25) {
+            let p = SpaceSwipeModel.dampedPreviewProgress(travel: travel, width: w)
+            XCTAssertGreaterThan(p, last, "Strictly monotonic at \(travel)")
+            XCTAssertLessThan(p, travel / w, "Strictly less than raw 1:1 at \(travel)")
+            XCTAssertEqual(SpaceSwipeModel.dampedPreviewProgress(travel: -travel, width: w), -p, accuracy: 1e-9, "Odd symmetry")
+            last = p
+        }
+
         // 1b. Real window drag with loaded pages: narrow (200 pt) and wide (420 pt) sidebars, multi-reversal through 0,
         //     and 0 root layout passes across 30-event drag + 250 ms commit + cancel spring-back.
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
@@ -778,7 +784,7 @@ extension SpaceSwipeE2ETests {
         let base = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         var t = 0.0
 
-        for targetWidth in [CGFloat(200), CGFloat(420)] {
+        for targetWidth in [CGFloat(200), SidebarWidth.default, CGFloat(420)] {
             AereSettings.shared.setSidebarWidth(targetWidth)
             window.layoutIfNeeded()
             XCTAssertEqual(sidebar.bounds.width, targetWidth, accuracy: 1.0, "Sidebar resized to \(targetWidth)")
@@ -804,6 +810,8 @@ extension SpaceSwipeE2ETests {
             }
             let p1 = SpaceSwipeModel.dampedPreviewProgress(travel: browser.spaceSwipe.travel, width: width)
             XCTAssertEqual(-sidebar.swipeOffset, p1 * width, accuracy: 0.5)
+            XCTAssertEqual(-container.spaceOutgoingOffset, p1 * width, accuracy: 1.0, "Card matches damped sidebar shift")
+            XCTAssertLessThan(p1 * width, browser.spaceSwipe.travel * 0.35)
             XCTAssertEqual(slide.blendAlpha, p1, accuracy: 0.01)
             XCTAssertEqual(container.spacePushProgress, min(1, p1 * width / max(1, container.spacePushWidth)), accuracy: 0.01)
 
@@ -816,6 +824,7 @@ extension SpaceSwipeE2ETests {
             XCTAssertEqual(slide.preview?.accessibilityValue() as? String, spaces[2].name)
             let p2 = abs(SpaceSwipeModel.dampedPreviewProgress(travel: browser.spaceSwipe.travel, width: width))
             XCTAssertEqual(sidebar.swipeOffset, p2 * width, accuracy: 0.5)
+            XCTAssertEqual(container.spaceOutgoingOffset, p2 * width, accuracy: 1.0)
             XCTAssertEqual(slide.blendAlpha, p2, accuracy: 0.01)
             XCTAssertEqual(container.spacePushProgress, min(1, p2 * width / max(1, container.spacePushWidth)), accuracy: 0.01)
 
@@ -828,6 +837,7 @@ extension SpaceSwipeE2ETests {
             XCTAssertEqual(slide.preview?.accessibilityValue() as? String, spaces[1].name)
             let p3 = SpaceSwipeModel.dampedPreviewProgress(travel: browser.spaceSwipe.travel, width: width)
             XCTAssertEqual(-sidebar.swipeOffset, p3 * width, accuracy: 0.5)
+            XCTAssertEqual(-container.spaceOutgoingOffset, p3 * width, accuracy: 1.0)
             XCTAssertEqual(slide.blendAlpha, p3, accuracy: 0.01)
             XCTAssertEqual(container.spacePushProgress, min(1, p3 * width / max(1, container.spacePushWidth)), accuracy: 0.01)
             XCTAssertEqual(layoutPasses, 0, "Width \(targetWidth): zero root layout passes across 30-event multi-reversal drag")
@@ -891,6 +901,9 @@ extension SpaceSwipeE2ETests {
     /// 2. Fixed 250 ms commit (both fast flick and deep drag) in lockstep, smooth cancel spring-back, and all 5
     ///    mid-flight interruptions at fraction == 0.4 of a 250 ms commit settle.
     func scenarioFixed250msCommitCancelAndMidFlightInterruptions() async throws {
+        XCTAssertEqual(SpaceSlideController.commitSwitchSeconds, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(SpaceSlideController.commitDuration(), 0.25, accuracy: 1e-9)
+
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let (browser, spaces) = try qaThreeSpaces()
         let root = browser.rootView
@@ -924,7 +937,8 @@ extension SpaceSwipeE2ETests {
 
         func assertMonotonicCommit(_ label: String, expectSpace: Space) {
             XCTAssertEqual(slide.mode, .settling, label)
-            XCTAssertEqual(slide.lastAnimationDuration, 0.25, accuracy: 0.001, "\(label): fixed 250 ms")
+            XCTAssertEqual(slide.lastAnimationDuration, 0.25, accuracy: 1e-6, "\(label): fixed 250 ms")
+            let startCard = -container.spaceOutgoingOffset
             var prevSidebar = abs(sidebar.swipeOffset)
             var prevCard = container.spacePushProgress
             for frac in [0.25, 0.5, 0.75] as [CGFloat] {
@@ -935,6 +949,7 @@ extension SpaceSwipeE2ETests {
                 XCTAssertGreaterThan(curCard, prevCard, "\(label): card monotonic at \(frac)")
                 XCTAssertLessThan(curSidebar, sidebar.bounds.width, "\(label): not yet landed at \(frac)")
                 XCTAssertLessThan(curCard, 1.0, "\(label): card not yet landed at \(frac)")
+                if frac == 0.5 { XCTAssertGreaterThan(-container.spaceOutgoingOffset, startCard, "\(label): the page moves on") }
                 prevSidebar = curSidebar
                 prevCard = curCard
             }
@@ -974,8 +989,10 @@ extension SpaceSwipeE2ETests {
         XCTAssertEqual(browser.spaceSwipe.lastOutcome, .cancelled)
         XCTAssertEqual(slide.mode, .settling)
         XCTAssertGreaterThanOrEqual(slide.lastAnimationDuration, 0.10 - 1e-6)
+        XCTAssertGreaterThanOrEqual(slide.lastAnimationDuration, AereMotion.Timing.spaceSettleFloor - 1e-6)
         XCTAssertLessThanOrEqual(slide.lastAnimationDuration, 0.25 + 1e-6)
         // (The slide's progress: the sidebar itself moves on whole pixels, and is home once less than half of one is left.)
+        let cancelStart = abs(sidebar.swipeOffset)
         var prevCancelSide = abs(slide.progress)
         var prevCancelCard = container.spacePushProgress
         for frac in [0.25, 0.5, 0.75] as [CGFloat] {
@@ -986,6 +1003,10 @@ extension SpaceSwipeE2ETests {
             XCTAssertLessThan(curSide, prevCancelSide, "Cancel sidebar decreasing at \(frac)")
             XCTAssertGreaterThan(curSide, 0)
             XCTAssertLessThan(curCard, prevCancelCard, "Cancel card decreasing at \(frac)")
+            if frac == 0.5 {
+                XCTAssertLessThan(abs(sidebar.swipeOffset), cancelStart)
+                XCTAssertGreaterThan(abs(sidebar.swipeOffset), 0)
+            }
             prevCancelSide = curSide
             prevCancelCard = curCard
         }
@@ -1097,6 +1118,7 @@ extension SpaceSwipeE2ETests {
         _ = qaSendScroll(at: rmPt, in: rmWindow, dx: 0, dy: 0, cgPhase: .ended, t: 0.07, base: base)
         XCTAssertEqual(rmSlide.lastAnimationDuration, 0)
         XCTAssertEqual(rmSlide.instantCount, beforeInstant + 1)
+        XCTAssertEqual(rmSlide.instantCount, 1, "the first of this session")
         XCTAssertEqual(rmBrowser.currentSpaceID, rmSpaces[1].id)
         qaAssertSlideAndPushClean(rmBrowser, "--reduce-motion instant commit")
 
@@ -1165,10 +1187,13 @@ extension SpaceSwipeE2ETests {
             _ = qaSendScroll(at: pt, in: window, dx: -4, dy: 0, cgPhase: .changed, t: t, base: base)
         }
         XCTAssertEqual(haptics, 0)
+        XCTAssertEqual(browser.spaceSwipe.thresholdCrossedCount, 0)
         // Cross above (+1 direction) -> 1.
         t += 0.05
         _ = qaSendScroll(at: pt, in: window, dx: -4, dy: 0, cgPhase: .changed, t: t, base: base) // 72 pt left
         XCTAssertEqual(haptics, 1, "1st crossing into +1 commit")
+        XCTAssertEqual(browser.spaceSwipe.thresholdCrossedCount, 1)
+        XCTAssertLessThan(-browser.rootView.sidebar.swipeOffset, 30, "Damped preview stays ~1:3 even past commit threshold")
         // Continue past threshold -> zero spam.
         for _ in 0..<5 {
             t += 0.05
@@ -1238,6 +1263,11 @@ extension SpaceSwipeE2ETests {
         _ = qaSendScroll(at: singlePt, in: singleWindow, dx: -25, dy: 0, cgPhase: .began, t: 0.0, base: base)
         for i in 1...19 { // 500 pt total pull
             _ = qaSendScroll(at: singlePt, in: singleWindow, dx: -25, dy: 0, cgPhase: .changed, t: Double(i) * 0.01, base: base)
+            if i == 5 { // 150 pt
+                let sidebar = singleBrowser.rootView.sidebar
+                let withANeighbour = SpaceSwipeModel.dampedPreviewProgress(travel: 150, width: sidebar.bounds.width) * sidebar.bounds.width
+                XCTAssertLessThan(abs(sidebar.swipeOffset), withANeighbour * 0.3, "One Space alone resists more than a drag towards another")
+            }
         }
         _ = qaSendScroll(at: singlePt, in: singleWindow, dx: 0, dy: 0, cgPhase: .ended, t: 0.21, base: base)
         singleBrowser.spaceSlide.advance(toFraction: 1)

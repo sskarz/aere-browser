@@ -246,6 +246,8 @@ final class ScribbleFieldBox: ScribbleDrawnView {
         super.init(frame: .zero)
         ScribbleLabels.makePlain(field, font: AereTheme.nsBodyFont(size: 14), multiline: false, placeholder: placeholder)
         ScribbleLabels.identify(field, identifier, label: placeholder)
+        // Only Return acts: leaving a field (Tab, a click elsewhere) must not send a half-filled form.
+        field.cell?.sendsActionOnEndEditing = false
         addSubview(field)
     }
 

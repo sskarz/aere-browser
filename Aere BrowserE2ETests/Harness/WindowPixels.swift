@@ -6,9 +6,9 @@ import XCTest
 /// What a window shows, as pixels: web views' own pictures stand in for them (a plain capture leaves them blank).
 /// (Moved here 2026-12-17 from the Space switch tests, for the project page slide test.)
 extension AereE2ETestCase {
-    func composedWindow(_ window: NSWindow) async throws -> NSBitmapImageRep {
-        let content = try XCTUnwrap(window.contentView)
-        content.layoutSubtreeIfNeeded()
+    /// Puts each visible web view's own picture right above it, so that what is drawn over the page stays on top. The caller
+    /// takes the views away again.
+    func showWebPictures(in content: NSView) async -> [NSView] {
         var webViews: [WKWebView] = []
         func walk(_ view: NSView) {
             if let web = view as? WKWebView {
@@ -27,6 +27,13 @@ extension AereE2ETestCase {
             superview.addSubview(imageView, positioned: .above, relativeTo: web)
             stand.append(imageView)
         }
+        return stand
+    }
+
+    func composedWindow(_ window: NSWindow) async throws -> NSBitmapImageRep {
+        let content = try XCTUnwrap(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        let stand = await showWebPictures(in: content)
         defer { stand.forEach { $0.removeFromSuperview() } }
         return try XCTUnwrap(driver.captureBitmap(for: content))
     }

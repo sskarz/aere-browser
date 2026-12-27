@@ -72,7 +72,6 @@ final class VideoOnlyPresentation {
     enum Failure: Error, Equatable, CustomStringConvertible {
         case unavailable(String)
         case busy
-        case noWebView
         case page(String)
         case timedOut
         /// The claim was withdrawn (the miniplayer moved on) or its host view went away before WebKit presented.
@@ -82,7 +81,6 @@ final class VideoOnlyPresentation {
             switch self {
             case let .unavailable(reason): return "unavailable:\(reason)"
             case .busy: return "busy"
-            case .noWebView: return "no-web-view"
             case let .page(answer): return "page:\(answer)"
             case .timedOut: return "timed-out"
             case .cancelled: return "cancelled"
@@ -106,7 +104,6 @@ final class VideoOnlyPresentation {
         fileprivate(set) weak var pipController: NSObject?
         fileprivate(set) var container: NSView?
         fileprivate(set) var isEnded = false
-        fileprivate(set) var endReason: EndReason?
         let requestedAt: TimeInterval
         var onEnd: ((EndReason) -> Void)?
 
@@ -493,7 +490,6 @@ final class VideoOnlyPresentation {
     private func end(_ session: Session, reason: EndReason) {
         guard !session.isEnded else { return }
         session.isEnded = true
-        session.endReason = reason
         if let container = session.container, container.superview === session.host {
             session.host?.onSubviewRemoved = nil
             container.removeFromSuperview()

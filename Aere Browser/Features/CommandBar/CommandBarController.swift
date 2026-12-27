@@ -867,8 +867,12 @@ final class CommandBarPanel: NSPanel {
 final class CommandBarController: NSObject {
     enum Mode { case newTab, currentTab, splitPane }
 
-    let panel = CommandBarPanel()
-    private let card = CommandBarCardView()
+    /// As high as the card can get, and clear around it: another height for the window can cost a key 0.2 s, while AppKit waits for the
+    /// window server. Clicks beside and under the card go through, as they do through any clear part of a window that has never been told
+    /// about the mouse (`endDismissal`).
+    private(set) var panel = CommandBarPanel()
+    let card = CommandBarCardView()
+    private let stage = FlippedView()
     var input: NSTextField { card.input }
     /// (M9) Site icons for rows (the window's profile).
     var faviconProvider: ((URL) -> NSImage?)? {
@@ -977,9 +981,9 @@ final class CommandBarController: NSObject {
 
     override init() {
         super.init()
-        panel.contentView = card
-        panel.delegate = self
-        panel.onCancel = { [weak self] in self?.dismiss() }
+        stage.wantsLayer = true
+        stage.addSubview(card)
+        fillPanel()
         card.input.delegate = self
         card.onRowClicked = { [weak self] index in
             self?.selectedIndex = index
@@ -989,6 +993,12 @@ final class CommandBarController: NSObject {
             guard let self, self.panel.isVisible, !self.isDismissing else { return }
             self.render(self.input.stringValue, keepingSelection: true)
         }
+    }
+
+    private func fillPanel() {
+        panel.contentView = stage
+        panel.delegate = self
+        panel.onCancel = { [weak self] in self?.dismiss() }
     }
 
     /// Shows the bar over `window`, centred over `anchor` (window coordinates, typically the page card).
@@ -1038,12 +1048,23 @@ final class CommandBarController: NSObject {
         }
     }
 
+    /// Gone in this moment, with no fade: it lists tab titles.
+    func dismissAtOnce() {
+        dismiss()
+        blendRun?.finish()
+    }
+
     /// The fade-out ended (or was cut short): the panel really goes now.
     private func endDismissal() {
         isDismissing = false
-        panel.ignoresMouseEvents = false
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
+        // Not `ignoresMouseEvents = false`: from then on its clear part would take clicks too. A new one doesn't.
+        panel.delegate = nil
+        panel.onCancel = nil
+        panel.contentView = nil
+        panel = CommandBarPanel()
+        fillPanel()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         card.layer?.opacity = 1
@@ -1304,11 +1325,20 @@ final class CommandBarController: NSObject {
     private func reposition() {
         guard let window = parentWindow else { return }
         let width = min(640, max(360, anchorRect.width - 80))
-        let height = card.preferredHeight
+        let cardHeight = card.preferredHeight
         let anchorInScreen = window.convertToScreen(anchorRect)
         let x = anchorInScreen.midX - width / 2
         let top = anchorInScreen.maxY - min(140, anchorRect.height * 0.18)
+        let height = Self.panelHeight(card: cardHeight, below: window.screen.map { top - $0.frame.minY })
+        card.frame = NSRect(x: 0, y: 0, width: width, height: cardHeight)
         panel.setFrame(NSRect(x: x, y: top - height, width: width, height: height), display: true)
+    }
+
+    /// The same for every number of rows. Only where the screen ends sooner (`below`: how far down it goes) does it follow the card: a
+    /// window that is mostly on the next screen would be shown there.
+    static func panelHeight(card: CGFloat, below: CGFloat?) -> CGFloat {
+        let highest = CommandBarCardView.height(rows: CommandBarSuggestion.maxRows)
+        return max(card, min(highest, below.map { floor($0) } ?? highest))
     }
 }
 
@@ -1424,9 +1454,10 @@ final class CommandBarCardView: ScribbleDrawnView {
 
     override var isFlipped: Bool { true }
 
-    var preferredHeight: CGFloat {
-        let rowsHeight = rows.isEmpty ? 0 : CGFloat(rows.count) * Self.rowHeight + 14
-        return Self.inputHeight + rowsHeight + AereTheme.shadowOffset + 2
+    var preferredHeight: CGFloat { Self.height(rows: rows.count) }
+
+    static func height(rows: Int) -> CGFloat {
+        inputHeight + (rows == 0 ? 0 : CGFloat(rows) * rowHeight + 14) + AereTheme.shadowOffset + 2
     }
 
     func setRows(_ suggestions: [CommandBarSuggestion], selected: Int) {

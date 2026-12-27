@@ -9,8 +9,7 @@
 //  no real Focus.
 //
 //  Left out (decisions in docs/features/system-2026-12-10.md): hiding the other Spaces' dots (it needs sidebar
-//  changes), windows opened while the filter is on (they open on the Space they would have anyway), and a filter that
-//  is still on when the app quits (the system sends it again when the app next runs).
+//  changes), and a filter that is still on when the app quits (the system sends it again when the app next runs).
 //
 
 import AppIntents

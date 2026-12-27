@@ -1612,7 +1612,8 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     /// The check on a resolved thread's filled circle.
     private let check = CAShapeLayer()
     /// The working glyph: a small endless ink trail (no pen).
-    private let feed = InkFeedLayer()
+    private let trail = InkFeedView(showsPen: false)
+    var isTrailMoving: Bool { trail.isAnimating }
     private let ring = CAShapeLayer()
     private let stamp = CATextLayer()
     private(set) var ringShown = false
@@ -1672,7 +1673,7 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         timeLabel.alignment = .right
         timeLabel.setAccessibilityElement(false)
         logo.setAccessibilityElement(false)
-        [titleLabel, logo, lineLabel, timeLabel].forEach(addSubview)
+        [titleLabel, logo, lineLabel, timeLabel, trail].forEach(addSubview)
         for layer in [glyph, check, ring] {
             layer.fillColor = nil
             layer.lineCap = .round
@@ -1687,11 +1688,9 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         stamp.contentsScale = 2
         stamp.opacity = 0
         stamp.cornerRadius = 8
-        feed.showsPen = false
-        feed.isHidden = true
+        trail.isHidden = true
         layer?.addSublayer(glyph)
         layer?.addSublayer(check)
-        layer?.addSublayer(feed)
         layer?.addSublayer(ring)
         layer?.addSublayer(stamp)
     }
@@ -1895,16 +1894,13 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
             check.strokeColor = AereTheme.Swatch.card.cgColor(dark: dark)
             check.lineWidth = 1.7
         }
-        feed.isHidden = row.group != .working
+        trail.isHidden = row.group != .working
         if row.group == .working {
-            feed.frame = box
-            feed.configure(geometry: .init(penX: box.width - 1, midY: box.height / 2, amplitude: 3.6, wavelength: 9,
-                                           lineWidth: 1.8, fadeLeft: 4, fadeRight: 3),
-                           ink: AereTheme.Swatch.ink.cgColor(dark: dark), penColor: nil)
+            trail.frame = box
+            trail.show(.init(penX: box.width - 1, midY: box.height / 2, amplitude: 3.6, wavelength: 9,
+                             lineWidth: 1.8, fadeLeft: 4, fadeRight: 3), ink: .ink)
         }
         CATransaction.commit()
-        // The trail slides along endlessly (still under Reduce Motion).
-        if row.group == .working, !AereTheme.reduceMotion { feed.start() } else { feed.stop() }
     }
 
     private func styleRing() {

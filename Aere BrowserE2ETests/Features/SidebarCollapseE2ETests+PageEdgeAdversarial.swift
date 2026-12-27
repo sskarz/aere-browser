@@ -350,7 +350,7 @@ extension SidebarCollapseE2ETests {
         let start = CACurrentMediaTime()
         press(window)
         XCTAssertTrue(root.transitionIsRunning, "moving in the turn of the key press")
-        var quickest = CACurrentMediaTime() - start
+        var quickest = [CACurrentMediaTime() - start, .infinity]  // hiding, showing
         root.advanceTransition(toFraction: 0.02)
         root.layoutSubtreeIfNeeded()
         XCTAssertNotEqual(cardRect(browser).minX, before.minX, "the card moved by the first tick")
@@ -361,13 +361,25 @@ extension SidebarCollapseE2ETests {
         run(root, to: [1])
         assertFillsCard(browser, "hung page, landed")
         // A wait for the hung page is in every press; a busy Mac is late for one of them.
-        for _ in 0..<3 {
-            let start = CACurrentMediaTime()
-            press(window)
-            quickest = min(quickest, CACurrentMediaTime() - start)
-            run(root, to: [1])
+        func pressAgain(_ times: Int) {
+            for _ in 0..<times {
+                let way = root.isSidebarCollapsed ? 1 : 0
+                let start = CACurrentMediaTime()
+                press(window)
+                quickest[way] = min(quickest[way], CACurrentMediaTime() - start)
+                run(root, to: [1])
+            }
         }
-        XCTAssertLessThan(quickest, 0.05, "no wait anywhere")
+        pressAgain(5)
+        XCTAssertLessThan(quickest[0], 0.05, "no wait when it hides")
+        XCTAssertLessThan(quickest[1], 0.05, "no wait when it shows")
+        AereSettings.shared.setSidebarOnRight(true)
+        defer { AereSettings.shared.setSidebarOnRight(false) }
+        root.layoutSubtreeIfNeeded()
+        quickest = [.infinity, .infinity]
+        pressAgain(6)
+        XCTAssertLessThan(quickest[0], 0.05, "on the right: no wait when it hides")
+        XCTAssertLessThan(quickest[1], 0.05, "on the right: no wait when it shows")
         kill(pid, SIGKILL)
         _ = await waitUntil(timeout: 10) { tab.state.isCrashed }
     }

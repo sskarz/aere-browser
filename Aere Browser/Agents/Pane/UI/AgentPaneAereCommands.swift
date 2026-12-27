@@ -8,7 +8,7 @@
 //  used to a harness's commands uses them the same way; only the window differs. So each agent gets only the commands
 //  its own terminal has (Codex `/new`, OpenCode `/sessions`, Antigravity `/quota`…), with the names (and aliases) it
 //  uses, and only when the agent didn't send one of that name itself (then the agent's own runs: it wins on a clash).
-//  Pure terminal cosmetics (themes, vim, key maps, status lines, voice, editors) are not listed. The full table per
+//  Pure terminal cosmetics (themes, vim, key maps, status lines, voice, editors) are not listed. The table per
 //  agent is in docs/features/m18-agent-pane.md ("Agent commands, as in each terminal").
 //
 

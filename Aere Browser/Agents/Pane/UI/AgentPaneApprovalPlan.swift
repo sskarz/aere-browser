@@ -63,8 +63,8 @@ final class AgentPaneApprovalPlanView: FlippedDrawnView {
 }
 
 extension AgentChatToolCall {
-    /// It failed, for the person to see. (Plan card) A plan that they sent back is a call that failed for the agent only.
-    var isFailure: Bool { status == .failed && plan == nil }
+    /// It failed, for the person to see. (Plan card) A plan that they sent back, and what they didn't allow, failed for the agent only.
+    var isFailure: Bool { status == .failed && plan == nil && !wasRefused }
 }
 
 /// (Plan card) What Aere says about a call that asks to approve a plan.

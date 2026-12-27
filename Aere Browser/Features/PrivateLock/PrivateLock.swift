@@ -290,7 +290,8 @@ extension BrowserWindowController {
         state.lockCount += 1
 
         // Transient surfaces that live outside the content view go; the Command Bar closes (it lists tab titles).
-        commandBar.dismiss()
+        // At once: still fading it would be one of the windows below, and come back empty with the unlock.
+        commandBar.dismissAtOnce()
         tabSwitcher.cancel()
         // A swipe the fingers hold or a slide settling would be left half-done behind the card (its `.ended` never
         // reaches the tracker while locked); sheets (print, save) sit on the window itself and show the page (#1341, #1342).

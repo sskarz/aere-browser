@@ -27,7 +27,7 @@ final class SpaceSwipeE2ETests: AereE2ETestCase {
         try super.tearDownWithError()
     }
 
-    /// `startsSession`: the scenario relaunches first thing itself (no second relaunch).
+    /// `startsSession`: the scenario relaunches first thing itself (no second relaunch), or feeds only the model and needs no session.
     /// One part of a consolidated test: every static hook back to the default plus the set the old class's setUp used,
     /// a fresh event clock, and the failure prefix naming the old test.
     func scenario(_ name: String, _ hooks: SwipeHooks, startsSession: Bool = false, _ body: () async throws -> Void) async throws {
@@ -132,26 +132,26 @@ final class SpaceSwipeE2ETests: AereE2ETestCase {
     /// Merged from: ZenSpaceSwipeE2ETests.testSlowDragsSwitchByDistanceAndShortOnesSpringBack; ZenSpaceSwipeE2ETests.testSpeedHelpsTheDistanceTheWayZenDoes; ZenSpaceSwipeE2ETests.testPausingBeforeTheLiftIsNotAFlick; ZenSpaceSwipeE2ETests.testPullingBackAtLiftOffCancels; ZenSpaceSwipeE2ETests.testACancelledGestureNeverSwitches; ZenSpaceSwipeE2ETests.testBothDirectionsAndTheEdges.
     /// Guards lessons: #623.
     func testModelCommitRules() async throws {
-        try await scenario("ZenSpaceSwipeE2ETests.testSlowDragsSwitchByDistanceAndShortOnesSpringBack", .slide) { scenarioSlowDragsSwitchByDistanceAndShortOnesSpringBack() }
-        try await scenario("ZenSpaceSwipeE2ETests.testSpeedHelpsTheDistanceTheWayZenDoes", .slide) { scenarioSpeedHelpsTheDistanceTheWayZenDoes() }
-        try await scenario("ZenSpaceSwipeE2ETests.testPausingBeforeTheLiftIsNotAFlick", .slide) { scenarioPausingBeforeTheLiftIsNotAFlick() }
-        try await scenario("ZenSpaceSwipeE2ETests.testPullingBackAtLiftOffCancels", .slide) { scenarioPullingBackAtLiftOffCancels() }
-        try await scenario("ZenSpaceSwipeE2ETests.testACancelledGestureNeverSwitches", .slide) { scenarioACancelledGestureNeverSwitches() }
-        try await scenario("ZenSpaceSwipeE2ETests.testBothDirectionsAndTheEdges", .slide) { scenarioBothDirectionsAndTheEdges() }
+        try await scenario("ZenSpaceSwipeE2ETests.testSlowDragsSwitchByDistanceAndShortOnesSpringBack", .slide, startsSession: true) { scenarioSlowDragsSwitchByDistanceAndShortOnesSpringBack() }
+        try await scenario("ZenSpaceSwipeE2ETests.testSpeedHelpsTheDistanceTheWayZenDoes", .slide, startsSession: true) { scenarioSpeedHelpsTheDistanceTheWayZenDoes() }
+        try await scenario("ZenSpaceSwipeE2ETests.testPausingBeforeTheLiftIsNotAFlick", .slide, startsSession: true) { scenarioPausingBeforeTheLiftIsNotAFlick() }
+        try await scenario("ZenSpaceSwipeE2ETests.testPullingBackAtLiftOffCancels", .slide, startsSession: true) { scenarioPullingBackAtLiftOffCancels() }
+        try await scenario("ZenSpaceSwipeE2ETests.testACancelledGestureNeverSwitches", .slide, startsSession: true) { scenarioACancelledGestureNeverSwitches() }
+        try await scenario("ZenSpaceSwipeE2ETests.testBothDirectionsAndTheEdges", .slide, startsSession: true) { scenarioBothDirectionsAndTheEdges() }
     }
 
     /// Model starts: vertical is the list's, a wandering start stays open and becomes a swipe, a 45 degree diagonal is a scroll, the start-noise population (old against new claim rate), the pace table; momentum after a flick is swallowed once and expires, the list's momentum is left alone, a lost end ends without switching.
     /// Merged from: ZenSpaceSwipeE2ETests.testVerticalIsTheListsAndHorizontalIsOurs; ZenSpaceSwipeE2ETests.testAWanderingStartStaysOpenAndBecomesASwipe; ZenSpaceSwipeE2ETests.testADiagonalIsAScrollAfterTheBudget; ZenSpaceSwipeE2ETests.testStartNoisePopulationOldAgainstNewClaimRate; ZenSpaceSwipeE2ETests.testPaceTableOldAgainstNew; ZenSpaceSwipeE2ETests.testMomentumAfterTheFlickIsSwallowedOnceAndExpires; ZenSpaceSwipeE2ETests.testTheListsMomentumIsLeftAlone; ZenSpaceSwipeE2ETests.testALostEndEndsWithoutSwitchingAndTheNextGestureIsFresh.
     /// Guards lessons: #620, #625.
     func testModelStartsClaimsAndMomentum() async throws {
-        try await scenario("ZenSpaceSwipeE2ETests.testVerticalIsTheListsAndHorizontalIsOurs", .slide) { scenarioVerticalIsTheListsAndHorizontalIsOurs() }
-        try await scenario("ZenSpaceSwipeE2ETests.testAWanderingStartStaysOpenAndBecomesASwipe", .slide) { scenarioAWanderingStartStaysOpenAndBecomesASwipe() }
-        try await scenario("ZenSpaceSwipeE2ETests.testADiagonalIsAScrollAfterTheBudget", .slide) { scenarioADiagonalIsAScrollAfterTheBudget() }
-        try await scenario("ZenSpaceSwipeE2ETests.testStartNoisePopulationOldAgainstNewClaimRate", .slide) { scenarioStartNoisePopulationOldAgainstNewClaimRate() }
-        try await scenario("ZenSpaceSwipeE2ETests.testPaceTableOldAgainstNew", .slide) { scenarioPaceTableOldAgainstNew() }
-        try await scenario("ZenSpaceSwipeE2ETests.testMomentumAfterTheFlickIsSwallowedOnceAndExpires", .slide) { scenarioMomentumAfterTheFlickIsSwallowedOnceAndExpires() }
-        try await scenario("ZenSpaceSwipeE2ETests.testTheListsMomentumIsLeftAlone", .slide) { scenarioTheListsMomentumIsLeftAlone() }
-        try await scenario("ZenSpaceSwipeE2ETests.testALostEndEndsWithoutSwitchingAndTheNextGestureIsFresh", .slide) { scenarioALostEndEndsWithoutSwitchingAndTheNextGestureIsFresh() }
+        try await scenario("ZenSpaceSwipeE2ETests.testVerticalIsTheListsAndHorizontalIsOurs", .slide, startsSession: true) { scenarioVerticalIsTheListsAndHorizontalIsOurs() }
+        try await scenario("ZenSpaceSwipeE2ETests.testAWanderingStartStaysOpenAndBecomesASwipe", .slide, startsSession: true) { scenarioAWanderingStartStaysOpenAndBecomesASwipe() }
+        try await scenario("ZenSpaceSwipeE2ETests.testADiagonalIsAScrollAfterTheBudget", .slide, startsSession: true) { scenarioADiagonalIsAScrollAfterTheBudget() }
+        try await scenario("ZenSpaceSwipeE2ETests.testStartNoisePopulationOldAgainstNewClaimRate", .slide, startsSession: true) { scenarioStartNoisePopulationOldAgainstNewClaimRate() }
+        try await scenario("ZenSpaceSwipeE2ETests.testPaceTableOldAgainstNew", .slide, startsSession: true) { scenarioPaceTableOldAgainstNew() }
+        try await scenario("ZenSpaceSwipeE2ETests.testMomentumAfterTheFlickIsSwallowedOnceAndExpires", .slide, startsSession: true) { scenarioMomentumAfterTheFlickIsSwallowedOnceAndExpires() }
+        try await scenario("ZenSpaceSwipeE2ETests.testTheListsMomentumIsLeftAlone", .slide, startsSession: true) { scenarioTheListsMomentumIsLeftAlone() }
+        try await scenario("ZenSpaceSwipeE2ETests.testALostEndEndsWithoutSwitchingAndTheNextGestureIsFresh", .slide, startsSession: true) { scenarioALostEndEndsWithoutSwitchingAndTheNextGestureIsFresh() }
     }
 
     /// The recorded sequences played as real scroll events through the window: a flick and its momentum tail switch once, distance or speed switch and slow ones spring back, where a swipe may start, a wandering start is claimed.
@@ -217,24 +217,15 @@ final class SpaceSwipeE2ETests: AereE2ETestCase {
     }
 
     /// Zen parity Stream 1: scroll-aware recognition, stationary/ended-gap velocity/haptic physics, non-phased mouse
-    /// wheel & Ctrl+vertical wheel with 200 ms cooldown, stale press / undecided floating / missing-began recovery.
+    /// wheel & Ctrl+vertical wheel with 200 ms cooldown.
     func testZenScrollAwarePhysicsWheelAndRecovery() async throws {
         try await scenario("ZenStream1.scrollAwareRecognitionNonScrollableAndScrollable", .slideSidebar, startsSession: true) { try scenarioScrollAwareRecognitionNonScrollableAndScrollable() }
         try await scenario("ZenStream1.stationaryEndedGapVelocityAndThresholdHaptic", .slideSidebar, startsSession: true) { try scenarioStationaryEndedGapVelocityAndThresholdHaptic() }
         try await scenario("ZenStream1.nonPhasedMouseWheelAndCtrlVerticalWheel", .slideSidebar, startsSession: true) { try scenarioNonPhasedMouseWheelAndCtrlVerticalWheel() }
-        try await scenario("ZenStream1.lockoutRecoveryAndLogging", .slideSidebar, startsSession: true) { try await scenarioLockoutRecoveryAndLogging() }
-    }
-
-    /// Zen parity Stream 2: damped ~1:3 drag preview on sidebar and page card, fixed 250 ms commit settle animation,
-    /// smooth spring-back on cancel, Reduce Motion instant landing, and single-crossing trackpad haptic tick.
-    func testZenMotionPreviewAndHaptic() async throws {
-        try await scenario("ZenStream2.dampedPreviewCurveAndCardLockstep", .slideWarming, startsSession: true) { try scenarioDampedPreviewCurveAndCardLockstep() }
-        try await scenario("ZenStream2.fixed250msCommitAndCancelSpringBack", .slideWarming, startsSession: true) { try scenarioFixed250msCommitAndCancelSpringBack() }
-        try await scenario("ZenStream2.realDragHapticThresholdCrossingOncePerCrossing", .slideWarming, startsSession: true) { try scenarioRealDragHapticThresholdCrossingOncePerCrossing() }
     }
 
     /// Adversarial QA for Zen parity Stream 1: missing-.began page hijack, scrollable boundary/clamping & non-scrollable
-    /// regions, .stationary & lift-off gap/rollback/haptic physics, non-phased wheel regions/cooldown/gates, and
+    /// regions, .stationary & lift-off gap/rollback physics, non-phased wheel regions/cooldown/gates, and
     /// stale press/drag lockouts + floating sidebar .undecided hold.
     func testZenParityQA() async throws {
         try await scenario("ZenParityQA.missingBeganPageOriginatedGestureNeverHijacks", .slideSidebar, startsSession: true) { try scenarioMissingBeganPageOriginatedGestureNeverHijacks() }
