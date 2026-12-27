@@ -10,7 +10,7 @@ drawn again in another style just before it was thrown away on the way back.)
   only about how high it will be.
 - `makeNear` makes the real rows in view and three quarters of a screen above and below. It runs after a scroll, a layout, a change of
   the entries or of a row's height. The last 12 rows are always made: a chat comes in before it has a size.
-- A row made above what is read can be higher or lower than it was taken for. The first made row in view stays where it is,
+- A row made above what is read can be higher or lower than it was taken for, and a row there can change. The first made row in view stays where it is,
   or the chat's end when that is in view.
 - Passing notes and the steps next to them share a line, so they are made together (`sharesLine`).
 - A row that was made stays until the chat goes. Its text selection, half-written card and playing video stay with it.

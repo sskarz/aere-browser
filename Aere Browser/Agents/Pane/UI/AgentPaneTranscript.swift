@@ -1561,7 +1561,12 @@ final class AgentPaneTranscriptView: NSScrollView {
         document.addSubview(working)
         ScribbleLabels.identify(self, "aere.agentPane.transcript", label: "Conversation")
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
+        // VoiceOver was turned on while the chat is open: it needs every row.
+        voiceOver = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self] _, _ in
+            Task { @MainActor in self?.makeNear() }
+        }
     }
+    private var voiceOver: NSKeyValueObservation?
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -1639,11 +1644,14 @@ final class AgentPaneTranscriptView: NSScrollView {
         let width = rowWidth
         // (A chat that comes in: `makeNear` makes the rows it needs. A row or two that arrive are made here.)
         let waits = isReloading || entries.count - known > Self.fewestMade
+        let held = follow || isReloading ? nil : rowInView()
         for index in changed.sorted() where index < entries.count {
             let entry = entries[index]
             if index >= rows.count || ProjectNoteLine.isNote(entry) { notesChanged = true }
             if case .activity = entry.kind { stepsChanged = true }
-            if index < rows.count, rows[index] is AgentPaneWaitingRow {
+            if index < rows.count, let waiting = rows[index] as? AgentPaneWaitingRow {
+                // (As it was: it keeps the height it is known to have.)
+                if waiting.entry == entry, waiting.isStart == (hides(entry) && index == firstMessage) { continue }
                 rows[index] = waitingRow(entry, at: index)
             } else if index < rows.count, sameRow(rows[index].entry, entry) {
                 rows[index].update(entry)
@@ -1667,7 +1675,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         let arrived = notesChanged ? layOutNotes(entries, width: width, from: known) : []
         if notesChanged || stepsChanged || order.count != rows.count { joinSteps() }
         place()
-        if follow { scrollToBottom() }
+        if follow { scrollToBottom() } else if let held { keep(held) }
         if !isReloading { for (threads, row) in arrived { onNotes?(threads, row) } }
         return follow
     }
@@ -1720,8 +1728,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         let from = visible.minY - visible.height * 0.75, to = visible.maxY + visible.height * 0.75
         // (VoiceOver goes through the rows without scrolling to them first.)
         let all = NSWorkspace.shared.isVoiceOverEnabled
-        for (index, row) in rows.enumerated() where row is AgentPaneWaitingRow && !near.contains(index) {
-            guard all || index >= rows.count - Self.fewestMade || heights[index] > 0 && row.frame.maxY > from && row.frame.minY < to else { continue }
+        for (index, row) in rows.enumerated() {
+            guard let waiting = row as? AgentPaneWaitingRow, !near.contains(index) else { continue }
+            // (One that took no room before, as part of a line above, can have its own now. What shows nothing isn't looked for.)
+            guard all || index >= rows.count - Self.fewestMade || !waiting.isNothing && row.frame.maxY >= from && row.frame.minY <= to else { continue }
             // The notes and steps next to each other share a line: all of them or none.
             var first = index, last = index
             if sharesLine(index) {
@@ -1998,9 +2008,12 @@ final class AgentPaneTranscriptView: NSScrollView {
     }
 
     func scrollToBottom() {
-        let y = max(0, document.frame.height - contentSize.height)
-        contentView.scroll(to: NSPoint(x: 0, y: y))
-        reflectScrolledClipView(contentView)
+        arranging {
+            let y = max(0, document.frame.height - contentSize.height)
+            contentView.scroll(to: NSPoint(x: 0, y: y))
+            reflectScrolledClipView(contentView)
+        }
+        makeNear(atEnd: true)
     }
 
     /// (2026-12-14) Whether the end was in view before the last change of size (a permission card or the plan coming

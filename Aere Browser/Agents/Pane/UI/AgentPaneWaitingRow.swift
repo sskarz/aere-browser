@@ -16,7 +16,7 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
     /// Nothing will show for it (a message between agents).
     let isNothing: Bool
     /// The line "Started by the coordinator".
-    private let isStart: Bool
+    let isStart: Bool
     /// A passing note or steps: made together with the ones next to it, which share a line.
     let sharesLine: Bool
     private let isNote: Bool
@@ -82,7 +82,7 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
         }
         for byte in text.utf8 {
             // (The bytes of one character count once.)
-            if byte == 0x0A { end() } else if byte & 0xC0 != 0x80 { length += 1 }
+            if byte == 0x0A { end(); if full >= most { break } } else if byte & 0xC0 != 0x80 { length += 1 }
         }
         end()
         let line = ceil(style.bodySize * 1.25) + style.lineSpacing

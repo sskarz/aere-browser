@@ -101,6 +101,29 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(controller.isShowingAgentChat, "a Space on its Tabs side shows its tab")
     }
 
+    /// Bug class (2026-12-27, review): the view went with its menu open, the menu still counted as open, and its button did
+    /// nothing in the next view.
+    func testAMenuLeftOpenOpensAgainAfterTheTabsSide() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        let (_, second) = try await twoSpaces(controller)
+        let panes = controller.agentPaneController
+        controller.switchToSpace(second)
+        let chat = try await talkOnAgentsSide(controller, window, "Fix the login")
+        try paneOpenMenu("model", in: window)
+        XCTAssertEqual(panes.openMenuName, "model")
+        controller.flipProjectSide()
+        XCTAssertEqual(controller.projectSide, .tabs)
+        XCTAssertNil(panes.openMenuName)
+        controller.flipProjectSide()
+        _ = await waitUntil(timeout: 3) { controller.showsProjectDesk && panes.chat === chat }
+        window.layoutIfNeeded()
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.menu", in: window))
+        try paneOpenMenu("model", in: window)
+        XCTAssertEqual(panes.openMenuName, "model")
+        panes.view?.closeMenu()
+    }
+
     func testAChatBesideAPageComesBackAfterAnotherSpacesAgentsSide() async throws {
         _ = paneRig()
         let (controller, window) = try paneWindow()

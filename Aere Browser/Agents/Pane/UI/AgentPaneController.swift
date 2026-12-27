@@ -812,6 +812,8 @@ final class AgentPaneController {
         if let box = chat, box.isNewChat { closeChat(box, ask: false, reselect: false) }
         putDraftBy()
         chatOnItsWay = nil
+        // (Its button would do nothing in the next view: the menu counted as open.)
+        view?.closeMenu()
         stopObserving()
         if let pane = view, browser.window?.firstResponder.map({ ($0 as? NSView)?.isDescendant(of: pane) ?? false }) == true {
             browser.window?.makeFirstResponder(nil)

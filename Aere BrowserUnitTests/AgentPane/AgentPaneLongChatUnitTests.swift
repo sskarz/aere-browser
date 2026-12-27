@@ -29,6 +29,7 @@ final class AgentPaneLongChatUnitTests: AereUnitTestCase {
 
     private func transcript(_ entries: [AgentPaneEntry], height: CGFloat = 700, hidesRelays: Bool = true) -> AgentPaneTranscriptView {
         let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 800, height: height))
+        transcript.scrollerStyle = .overlay  // (a scroller that takes room would make the rows narrower)
         transcript.style = AgentPaneStyle(kind: .page, tint: .blue)
         transcript.hidesRelays = hidesRelays
         transcript.reload(entries, chat: ObjectIdentifier(self))
@@ -146,5 +147,36 @@ final class AgentPaneLongChatUnitTests: AereUnitTestCase {
         XCTAssertEqual(visible(transcript).maxY, transcript.documentView!.frame.height, accuracy: 1)
         scroll(transcript, to: 0)
         XCTAssertEqual((transcript.rows[5] as? AgentPaneAgentRow)?.entry, entries[5], "and it comes in as it is now")
+    }
+
+    /// Bug class: the row was remembered as taking no room, so its line never came.
+    func testStepsThatLostTheirNoteHaveTheirOwnLineAgain() {
+        let steps = entry(.activity(AgentPaneActivity(tools: [.init(id: "s", title: "Read", kind: "read", status: .completed)], isRunning: false)))
+        let note = entry(.card(AgentPaneCard(kind: .threadStarted(thread: UUID(), label: "t1", agent: .claude, title: "Title"))))
+        let rest = chat(20), transcript = transcript([note, steps] + rest)
+        scroll(transcript, to: 0)
+        XCTAssertEqual(transcript.rows[1].frame.height, 0, "opened from the note's line")
+        transcript.reload([steps] + rest, chat: ObjectIdentifier(self))
+        scroll(transcript, to: 0)
+        XCTAssertEqual((transcript.rows[0] as? AgentPaneActivityRow)?.frame.height, AgentPaneActivityRow.headerHeight)
+    }
+
+    /// Another Mac's chat says "from here on" for every change: what is the same keeps its height, and the reader their place.
+    func testWhoeverReadsFurtherUpStaysThereWhenRowsAboveChange() throws {
+        var entries = chat(60)
+        let transcript = transcript(entries)
+        while visible(transcript).minY > 0 { scroll(transcript, to: max(0, visible(transcript).minY - 300)) }
+        let middle = transcript.rows[90].frame.minY + 10
+        transcript.reload(entries, chat: ObjectIdentifier(self))
+        scroll(transcript, to: middle)
+        let height = transcript.documentView!.frame.height
+        let held = try XCTUnwrap(transcript.rows.first { !$0.isHidden && $0.frame.height > 0 && $0.frame.intersects(visible(transcript)) })
+        let place = held.frame.minY - visible(transcript).minY
+        transcript.apply(entries, changed: IndexSet(3..<180))
+        XCTAssertEqual(transcript.documentView!.frame.height, height, accuracy: 1)
+        entries[5].kind = .agent(text: String(repeating: "Much longer now. ", count: 200))
+        transcript.apply(entries, changed: IndexSet(3..<180))
+        XCTAssertEqual(held.frame.minY - visible(transcript).minY, place, accuracy: 1)
+        XCTAssertEqual(holes(transcript), 0)
     }
 }
