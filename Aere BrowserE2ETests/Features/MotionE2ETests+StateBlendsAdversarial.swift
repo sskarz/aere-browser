@@ -496,7 +496,7 @@ extension MotionE2ETests {
         bar.onCommit = { _, _ in commits += 1 }
         try typeInCommandBar("zzqq")
         at(0.2)
-        (bar.panel.contentView as? CommandBarCardView)?.onRowClicked?(0)
+        bar.card.onRowClicked?(0)
         XCTAssertEqual(commits, 1)
         AereMotion.finishAll()
         XCTAssertFalse(bar.panel.isVisible)
@@ -665,7 +665,7 @@ extension MotionE2ETests {
             AereMotion.finishAll()
             // Command Bar.
             browser.showCommandBar(.newTab)
-            let barCard = try XCTUnwrap(browser.commandBar.panel.contentView)
+            let barCard = browser.commandBar.card
             XCTAssertLessThanOrEqual(duration(barCard.layer, "aere.motion.opacity") ?? 99, 0.1 + 1e-9)
             XCTAssertNil(barCard.layer?.animation(forKey: "aere.motion.transform"))
             browser.commandBar.dismiss()

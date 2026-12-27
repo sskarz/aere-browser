@@ -171,7 +171,7 @@ extension MotionE2ETests {
         let bar = browser.commandBar
         browser.showCommandBar(.newTab)
         XCTAssertTrue(bar.isVisible)
-        let card = try XCTUnwrap(bar.panel.contentView)
+        let card = bar.card
         XCTAssertEqual(bar.blendsStarted, 1)
         XCTAssertEqual(opacity(card.layer), 0, accuracy: 0.01)
         XCTAssertEqual(scale(card.layer), 0.97, accuracy: 0.01)
