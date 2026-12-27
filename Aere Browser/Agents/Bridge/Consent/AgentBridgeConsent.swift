@@ -254,44 +254,29 @@ final class AgentBridgeConsent {
 
 /// The card (`aere.agentConsentCard`), drawn like the grant card: a Scribble card over the window's root view, presses
 /// ignored for its first 0.5 s, no Return / Esc default, never first responder.
-final class AgentConsentCardView: ScribbleDrawnView {
+final class AgentConsentCardView: AgentAskingCardView {
     nonisolated(unsafe) static var answerGuardDelay: TimeInterval = 0.5
+    override class var guardDelay: TimeInterval { answerGuardDelay }
     static let cardWidth: CGFloat = 400
 
     let agentName: String
     /// The name came with a key Connect issued (else the program chose it, and there is no Always).
     let isVerified: Bool
     var onAnswer: ((AgentBridgeConsent.Answer) -> Void)?
-    /// Presses ignored because they came too soon (tests).
-    private(set) var ignoredPresses = 0
-
-    private var shownAt = ProcessInfo.processInfo.systemUptime
-    private let titleLabel = NSTextField(wrappingLabelWithString: "")
-    private let messageLabel = NSTextField(wrappingLabelWithString: "")
     private let originLabel = NSTextField(wrappingLabelWithString: "")
     private let denyButton = ScribbleNSButton(frame: .zero)
     private let onceButton = ScribbleNSButton(frame: .zero)
     private let alwaysButton = ScribbleNSButton(frame: .zero)
-    private var cardRect: NSRect = .zero
 
     init(agentName: String, verified: Bool = false, startedBy: String? = nil) {
         self.agentName = agentName
         self.isVerified = verified
-        super.init(frame: .zero)
-        autoresizingMask = [.width, .height]
+        super.init(cardID: "aere.agentConsentCard")
         let title = verified ? "\(agentName) wants to use Aere" : "\u{201C}\(agentName)\u{201D} (unverified name) wants to use Aere"
-        ScribbleLabels.identify(self, "aere.agentConsentCard", label: title)
-        setAccessibilityValue(title)
-        titleLabel.stringValue = title
-        titleLabel.font = AereTheme.nsTitleFont(size: 16, weight: .bold)
-        titleLabel.textColor = AereTheme.Swatch.ink.nsColor
-        titleLabel.maximumNumberOfLines = 3
         ScribbleLabels.identify(titleLabel, "aere.agentConsentTitle", label: title)
-        messageLabel.stringValue = "It gets its own browser tabs and can see the titles and addresses of your open tabs. "
+        setText(title: title, message: "It gets its own browser tabs and can see the titles and addresses of your open tabs. "
             + "Aere still asks before it opens or acts on a site or reads your page or history, and "
-            + "it never types into password, card or code fields."
-        messageLabel.font = AereTheme.nsBodyFont(size: 12)
-        messageLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
+            + "it never types into password, card or code fields.")
         let who = verified
             ? "Set up from Settings > Agents > Connect."
             : "The program chose this name and Aere can't check it. Connect the agent from Settings > Agents to make it known."
@@ -310,45 +295,9 @@ final class AgentConsentCardView: ScribbleDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { false }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    private func configure(_ button: ScribbleNSButton, _ title: String, _ identifier: String,
-                           _ style: ScribbleNSButton.Style, _ action: Selector) {
-        button.title = title
-        button.style = style
-        button.seed = AereTheme.seed(for: identifier)
-        ScribbleLabels.identify(button, identifier, label: title)
-        button.target = self
-        button.action = action
-        button.refusesFirstResponder = true
-        addSubview(button)
-    }
-
-    func restartGuard() { shownAt = ProcessInfo.processInfo.systemUptime }
-
-    private var acceptsAnswer: Bool {
-        guard ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerGuardDelay else {
-            ignoredPresses += 1
-            return false
-        }
-        return true
-    }
-
     @objc private func denyPressed() { if acceptsAnswer { onAnswer?(.deny) } }
     @objc private func oncePressed() { if acceptsAnswer { onAnswer?(.once) } }
     @objc private func alwaysPressed() { if isVerified, acceptsAnswer { onAnswer?(.always) } }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let local = superview.map { convert(point, from: $0) } ?? point
-        guard cardRect.insetBy(dx: -4, dy: -4).contains(local) else { return nil }
-        return super.hitTest(point) ?? self
-    }
-
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) {}
 
     override func layout() {
         super.layout()
@@ -379,29 +328,5 @@ final class AgentConsentCardView: ScribbleDrawnView {
         let denySize = denyButton.intrinsicContentSize
         denyButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: denySize.width, height: denySize.height)
         needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let seed = AereTheme.seed(for: "aere.agentConsentCard")
-        let off = AereTheme.shadowOffset
-        let shadow = ScribblePen.roughRoundedRect(cardRect.offsetBy(dx: off, dy: off), radius: AereTheme.cornerRadius,
-                                                  seed: seed, wobble: 0.6, outline: false).cgPath
-        ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark), cell: AereTheme.checkerCell)
-        ctx.addPath(ScribblePen.roughRoundedRect(cardRect, radius: AereTheme.cornerRadius, seed: seed, wobble: 0.6, outline: false).cgPath)
-        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
-        ctx.fillPath()
-        ctx.addPath(ScribblePen.roughRoundedRect(cardRect, radius: AereTheme.cornerRadius, seed: seed, wobble: 0.6, outline: true).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
-        ctx.setLineWidth(AereTheme.line)
-        ctx.setLineCap(.round)
-        ctx.strokePath()
-        let title = titleLabel.frame
-        let underlineWidth = min(title.width, titleLabel.attributedStringValue.size().width + 6)
-        ctx.addPath(ScribblePen.underline(in: CGRect(x: title.minX - 2, y: title.maxY - 1, width: underlineWidth, height: 6), seed: seed).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-        ctx.setLineWidth(AereTheme.marker)
-        ctx.strokePath()
     }
 }

@@ -403,13 +403,6 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
 
     // MARK: Layout
 
-    override func height(forWidth width: CGFloat) -> CGFloat { plan(width: width, apply: false) }
-
-    override func layout() {
-        super.layout()
-        _ = plan(width: bounds.width, apply: true)
-    }
-
     /// Column x positions and widths for a table `width` wide.
     fileprivate static func columns(width: CGFloat) -> [(x: CGFloat, width: CGFloat)] {
         let menu: CGFloat = 44
@@ -426,7 +419,7 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         return result
     }
 
-    private func plan(width: CGFloat, apply: Bool) -> CGFloat {
+    override func plan(width: CGFloat, apply: Bool) -> CGFloat {
         var y = headerBlock(width: width, apply: apply)
         let addSize = addPicker.intrinsicContentSize, top = y
         if apply { addPicker.frame = NSRect(x: width - addSize.width, y: y, width: addSize.width, height: addSize.height) }

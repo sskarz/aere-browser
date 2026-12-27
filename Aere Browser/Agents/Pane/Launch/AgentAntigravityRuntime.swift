@@ -70,7 +70,7 @@ nonisolated enum AgentAntigravityRuntime {
         [home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
     }
 
-    enum Failure: LocalizedError, Equatable {
+    enum Failure: AgentRuntimeFailure, LocalizedError, Equatable {
         case downloadFailed(String)
         case checksumMismatch
         case unpackFailed(String)
@@ -125,54 +125,22 @@ nonisolated enum AgentAntigravityRuntime {
 
     /// Downloads, verifies and unpacks the pinned build into `folder`. Returns the program's path.
     static func install(progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
-        let manager = FileManager.default
-        let folder = folder
-        do {
-            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        } catch {
-            throw Failure.unpackFailed("its folder couldn't be made")
-        }
-        let staging = folder.appendingPathComponent(".staging-\(UUID().uuidString.lowercased())", isDirectory: true)
-        try? manager.createDirectory(at: staging, withIntermediateDirectories: true)
-        defer { try? manager.removeItem(at: staging) }
-
-        let source = source
-        let archive = staging.appendingPathComponent("antigravity.tar.gz")
         progress("Downloading Antigravity from Google…")
-        do {
-            try await AgentNodeRuntime.download(source.url, to: archive, label: "Antigravity", progress: progress)
-        } catch AgentNodeRuntime.Failure.downloadFailed(let why) {
-            throw Failure.downloadFailed(why)
-        }
-
-        progress("Checking the Antigravity download…")
-        guard let digest = AgentNodeRuntime.sha256Hex(of: archive), !source.sha256.isEmpty,
-              digest.caseInsensitiveCompare(source.sha256) == .orderedSame else {
-            try? manager.removeItem(at: archive)
-            log.error("antigravity checksum mismatch")
-            throw Failure.checksumMismatch
-        }
-
-        progress("Unpacking Antigravity…")
-        let unpacked = staging.appendingPathComponent("unpacked", isDirectory: true)
-        try? manager.createDirectory(at: unpacked, withIntermediateDirectories: true)
-        let env = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
-        let untar = await AgentDetector.run("/usr/bin/tar", ["-xzf", archive.path, "-C", unpacked.path, "--no-same-owner"],
-                                            environment: env, timeout: 180, keepsTail: true, includeErrors: true)
-        guard untar.status == 0 else {
-            throw Failure.unpackFailed(untar.timedOut ? "it took too long" : AgentAdapterInstaller.summarize(untar.output))
-        }
-        let program = unpacked.appendingPathComponent(archivedProgram)
-        var isDirectory: ObjCBool = false
-        guard manager.fileExists(atPath: program.path, isDirectory: &isDirectory), !isDirectory.boolValue,
-              manager.isExecutableFile(atPath: program.path) else {
-            throw Failure.unpackFailed("the program wasn't in the archive")
-        }
-        let final = programURL
-        // rename(2) replaces a copy already there in one step (staging is in the same folder), so a failed move leaves
-        // the old copy working instead of none.
-        guard rename(program.path, final.path) == 0 else {
-            throw Failure.unpackFailed("it couldn't be moved into place")
+        try await AgentNodeRuntime.fetch("Antigravity", from: source, into: folder, archive: "antigravity.tar.gz", failure: Failure.self,
+                                         progress: progress) { unpacked in
+            let manager = FileManager.default
+            let program = unpacked.appendingPathComponent(archivedProgram)
+            var isDirectory: ObjCBool = false
+            guard manager.fileExists(atPath: program.path, isDirectory: &isDirectory), !isDirectory.boolValue,
+                  manager.isExecutableFile(atPath: program.path) else {
+                throw Failure.unpackFailed("the program wasn't in the archive")
+            }
+            let final = programURL
+            // rename(2) replaces a copy already there in one step (staging is in the same folder), so a failed move leaves
+            // the old copy working instead of none.
+            guard rename(program.path, final.path) == 0 else {
+                throw Failure.unpackFailed("it couldn't be moved into place")
+            }
         }
         log.notice("antigravity \(version, privacy: .public) installed")
         guard let path = installedProgram() else { throw Failure.unpackFailed("it isn't runnable") }

@@ -36,8 +36,6 @@ public final class HostServer {
     let center: HostCenter
     private var listener: (any DispatchSourceRead)?
     private var open: [ObjectIdentifier: Line] = [:]
-    /// A newer `aere` was installed: this one ends as soon as no agent works.
-    private var isRetiring = false
     public var onQuit: () -> Void = {}
 
     public init(center: HostCenter) { self.center = center }
@@ -187,7 +185,6 @@ public final class HostServer {
         case ("retire", _):
             // Said by a newer `aere`. An agent that works is left to finish.
             guard center.isWorking else { quit(); return HostAnswer(text: "quitting") }
-            isRetiring = true
             Task {
                 while center.isWorking { try? await Task.sleep(for: .seconds(5)) }
                 quit()

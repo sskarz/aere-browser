@@ -514,7 +514,6 @@ enum ProjectSpaces {
         }
         if let open {
             model.threads = threads(in: open.id).map(row)
-            model.workingCount = model.threads.filter { $0.status == .working }.count
         }
         // The profile's chats that belong to no project, all of them, the one used last first.
         var chats: [ProjectSectionModel.ChatRow] = []
@@ -812,7 +811,6 @@ struct ProjectSectionModel: Equatable {
     var inboxCount = 0
     var isMuted = false
     var threads: [Thread] = []
-    var workingCount = 0
     /// (Flip side) Which face shows, and what waits on the person.
     var side: ProjectSide = .agents
     var attention: Attention?

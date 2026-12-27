@@ -104,7 +104,7 @@ final class TabNoticeView: ScribbleDrawnView {
     private let warningLabel = NSTextField(wrappingLabelWithString: "")
     private let noteLabel = NSTextField(wrappingLabelWithString: "")
     private let usernameBox: ScribbleFieldBox?
-    private let passwordBox: SecureFieldBox?
+    private let passwordBox: ScribbleFieldBox?
     private let rememberToggle: ScribbleToggle?
     private let rememberLabel = NSTextField(labelWithString: "")
     private let disclosureButton: ScribbleNSButton?
@@ -207,7 +207,7 @@ final class TabNoticeView: ScribbleDrawnView {
         secondaryButton = content.secondary == nil ? nil : ScribbleNSButton(frame: .zero)
         tertiaryButton = content.tertiary == nil ? nil : ScribbleNSButton(frame: .zero)
         usernameBox = content.credentials.map { ScribbleFieldBox(identifier: $0.usernameIdentifier, placeholder: "User name") }
-        passwordBox = content.credentials.map { SecureFieldBox(identifier: $0.passwordIdentifier, placeholder: "Password") }
+        passwordBox = content.credentials.map { ScribbleFieldBox(identifier: $0.passwordIdentifier, placeholder: "Password", isSecret: true) }
         rememberToggle = content.credentials?.remember.map {
             ScribbleToggle(identifier: $0.identifier, label: $0.title, isOn: content.credentials?.rememberByDefault ?? false)
         }
@@ -524,36 +524,5 @@ final class TabNoticeView: ScribbleDrawnView {
         ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
         ctx.setLineWidth(AereTheme.marker)
         ctx.strokePath()
-    }
-}
-
-/// (Pages 2026-12-13) A boxed password field (characters hidden), drawn like `ScribbleFieldBox`.
-final class SecureFieldBox: ScribbleDrawnView {
-    let field = NSSecureTextField(string: "")
-    private let seed: Int
-
-    init(identifier: String, placeholder: String) {
-        seed = AereTheme.seed(for: identifier)
-        super.init(frame: .zero)
-        ScribbleLabels.makePlain(field, font: AereTheme.nsBodyFont(size: 14), multiline: false, placeholder: placeholder)
-        ScribbleLabels.identify(field, identifier, label: placeholder)
-        addSubview(field)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { true }
-
-    override func layout() {
-        super.layout()
-        let height = field.fittingSize.height
-        field.frame = NSRect(x: 10, y: (bounds.height - height) / 2, width: bounds.width - 20, height: height)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ScribbleCardPainter.drawCard(ctx, rect: bounds.insetBy(dx: 1, dy: 1), seed: seed, dark: dark, radius: 8, offset: 0,
-                                     face: .paper, lineWidth: AereTheme.hairline, wobble: 0.4)
     }
 }

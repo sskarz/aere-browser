@@ -144,24 +144,7 @@ extension AereE2ETestCase {
     func saveComposedSnapshot(window: NSWindow, _ name: String) async {
         guard let content = window.contentView else { return }
         content.layoutSubtreeIfNeeded()
-        var webViews: [WKWebView] = []
-        func walk(_ view: NSView) {
-            if let web = view as? WKWebView {
-                if !web.isHiddenOrHasHiddenAncestor, web.bounds.width > 1, web.bounds.height > 1 { webViews.append(web) }
-                return
-            }
-            view.subviews.forEach(walk)
-        }
-        walk(content)
-        var stand: [NSView] = []
-        for web in webViews {
-            guard let superview = web.superview, let image = await snapshotImage(of: web) else { continue }
-            let imageView = NSImageView(frame: web.frame)
-            imageView.image = image
-            imageView.imageScaling = .scaleAxesIndependently
-            superview.addSubview(imageView, positioned: .above, relativeTo: web)
-            stand.append(imageView)
-        }
+        let stand = await showWebPictures(in: content)
         saveSnapshot(window: window, name)
         stand.forEach { $0.removeFromSuperview() }
     }

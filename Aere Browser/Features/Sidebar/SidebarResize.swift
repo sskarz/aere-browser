@@ -65,34 +65,23 @@ extension AereSettings {
     }
 }
 
-/// The strip straddling the sidebar's inner edge that resizes it.
-final class SidebarResizeHandle: ScribbleDrawnView {
+/// A strip on the edge of a part of the window that resizes it when dragged: invisible until pointed at, then a short ink
+/// stroke (red while pressed).
+class EdgeHandleView: ScribbleDrawnView {
     static let thickness: CGFloat = 10
 
-    unowned let root: BrowserRootView
     private(set) var isHovering = false
-    private(set) var isDragging = false
+    var isDragging = false { didSet { needsDisplay = true } }
     private var trackingArea: NSTrackingArea?
+    private let seedName: String
 
-    private struct Session {
-        var startX: CGFloat
-        var startWidth: CGFloat
-        /// +1 for a left sidebar (dragging right widens), -1 for a right one.
-        var direction: CGFloat
-        /// The drag folded the sidebar away; going back past the threshold brings it back (Zen's `reveal`).
-        var foldedAway = false
-        var moved = false
-    }
-    private var session: Session?
-
-    init(root: BrowserRootView) {
-        self.root = root
+    init(identifier: String, label: String, toolTip: String, seedName: String) {
+        self.seedName = seedName
         super.init(frame: .zero)
-        ScribbleLabels.identify(self, "aere.sidebarResizeHandle", label: "Resize Sidebar")
+        ScribbleLabels.identify(self, identifier, label: label)
         setAccessibilityElement(true)
         setAccessibilityRole(.splitter)
-        toolTip = "Drag to resize the sidebar. Double-click to reset."
-        updateAccessibilityValue()
+        self.toolTip = toolTip
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -104,10 +93,6 @@ final class SidebarResizeHandle: ScribbleDrawnView {
 
     /// The cursor over the handle (tests read it; the real one comes from the cursor rect).
     var cursor: NSCursor { .resizeLeftRight }
-
-    func updateAccessibilityValue() {
-        setAccessibilityValue("\(Int(root.effectiveSidebarWidth.rounded()))")
-    }
 
     override func resetCursorRects() {
         discardCursorRects()
@@ -133,6 +118,54 @@ final class SidebarResizeHandle: ScribbleDrawnView {
         needsDisplay = true
     }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        isHidden ? nil : super.hitTest(point)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isHovering || isDragging, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let length = min(56, bounds.height * 0.5)
+        let x = bounds.midX
+        let a = CGPoint(x: x, y: bounds.midY - length / 2), b = CGPoint(x: x, y: bounds.midY + length / 2)
+        let points = ScribblePen.linePoints(from: a, to: b, seed: AereTheme.seed(for: seedName), wobble: 0.6)
+        let path = ScribblePen.curve(through: points).cgPath
+        ctx.addPath(path)
+        ctx.setLineCap(.round)
+        ctx.setLineWidth(AereTheme.line * 1.4)
+        ctx.setStrokeColor((isDragging ? AereTheme.Swatch.accent : AereTheme.Swatch.ink).cgColor(dark: dark))
+        ctx.strokePath()
+    }
+}
+
+/// The strip straddling the sidebar's inner edge that resizes it.
+final class SidebarResizeHandle: EdgeHandleView {
+    unowned let root: BrowserRootView
+
+    private struct Session {
+        var startX: CGFloat
+        var startWidth: CGFloat
+        /// +1 for a left sidebar (dragging right widens), -1 for a right one.
+        var direction: CGFloat
+        /// The drag folded the sidebar away; going back past the threshold brings it back (Zen's `reveal`).
+        var foldedAway = false
+        var moved = false
+    }
+    private var session: Session?
+
+    init(root: BrowserRootView) {
+        self.root = root
+        super.init(identifier: "aere.sidebarResizeHandle", label: "Resize Sidebar",
+                   toolTip: "Drag to resize the sidebar. Double-click to reset.", seedName: "sidebarHandle")
+        updateAccessibilityValue()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func updateAccessibilityValue() {
+        setAccessibilityValue("\(Int(root.effectiveSidebarWidth.rounded()))")
+    }
+
     // MARK: Dragging
 
     override func mouseDown(with event: NSEvent) {
@@ -144,7 +177,6 @@ final class SidebarResizeHandle: ScribbleDrawnView {
         let x = root.convert(event.locationInWindow, from: nil).x
         session = Session(startX: x, startWidth: root.effectiveSidebarWidth, direction: root.isSidebarOnRight ? -1 : 1)
         isDragging = true
-        needsDisplay = true
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -173,28 +205,6 @@ final class SidebarResizeHandle: ScribbleDrawnView {
         guard let finished = session else { return }
         session = nil
         isDragging = false
-        needsDisplay = true
         root.sidebarResizeEnded(changed: finished.moved)
-    }
-
-    // MARK: Drawing
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        isHidden ? nil : super.hitTest(point)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard isHovering || isDragging, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let length = min(56, bounds.height * 0.5)
-        let x = bounds.midX
-        let a = CGPoint(x: x, y: bounds.midY - length / 2), b = CGPoint(x: x, y: bounds.midY + length / 2)
-        let points = ScribblePen.linePoints(from: a, to: b, seed: AereTheme.seed(for: "sidebarHandle"), wobble: 0.6)
-        let path = ScribblePen.curve(through: points).cgPath
-        ctx.addPath(path)
-        ctx.setLineCap(.round)
-        ctx.setLineWidth(AereTheme.line * 1.4)
-        ctx.setStrokeColor((isDragging ? AereTheme.Swatch.accent : AereTheme.Swatch.ink).cgColor(dark: dark))
-        ctx.strokePath()
     }
 }

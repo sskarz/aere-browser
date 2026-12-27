@@ -11,45 +11,16 @@
 import AppKit
 import Foundation
 
-final class BackupNoticeCard: OverlayCardView {
-    let messageLabel: NSTextField
-    private(set) var okButton: ScribbleNSButton!
-    var onDone: (() -> Void)?
-
+final class BackupNoticeCard: OneButtonCard {
     init(title: String, message: String) {
-        messageLabel = ScribbleLabels.body(message, size: 13, swatch: .ink)
-        super.init(identifier: "aere.backupNoticeCard", title: title)
-        messageLabel.lineBreakMode = .byWordWrapping
-        messageLabel.maximumNumberOfLines = 0
-        ScribbleLabels.identify(messageLabel, "aere.backupNoticeMessage", label: message)
-        okButton = .make("OK", identifier: "aere.backupNoticeOK", style: .primary, target: self, action: #selector(okClicked))
-        [messageLabel, okButton].forEach(addSubview)
+        super.init(identifier: "aere.backupNoticeCard", title: title, message: message,
+                   messageID: "aere.backupNoticeMessage", okID: "aere.backupNoticeOK", width: 420)
+        messageLabel.setAccessibilityLabel(message)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    @objc private func okClicked() { onDone?() }
     override func cancelOperation(_ sender: Any?) { onDone?() }
-
-    private let width: CGFloat = 420
-
-    override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let cardWidth = min(width, maxWidth)
-        messageLabel.preferredMaxLayoutWidth = cardWidth - 2 * Self.padding - AereTheme.shadowOffset - 2
-        let h = 16 + titleLabel.fittingSize.height + 14 + messageLabel.fittingSize.height + 16
-            + okButton.intrinsicContentSize.height + Self.padding + AereTheme.shadowOffset + 2
-        return NSSize(width: cardWidth, height: h)
-    }
-
-    override func layout() {
-        super.layout()
-        let rect = contentRect
-        messageLabel.preferredMaxLayoutWidth = rect.width
-        let height = messageLabel.fittingSize.height
-        messageLabel.frame = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: height)
-        let ok = okButton.intrinsicContentSize
-        okButton.frame = NSRect(x: rect.maxX - ok.width, y: rect.minY + height + 16, width: ok.width, height: ok.height)
-    }
 }
 
 /// One backup: its date, size and what is inside (press to pick it for Restore), Show in Finder, Delete.
