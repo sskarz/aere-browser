@@ -29,6 +29,7 @@ struct NewProjectScreen: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .motion(value: app.addressedMac(in: .newProject)?.trouble == nil)
+            .putsKeyboardAway()
         }
         .onGeometryChange(for: Bool.self) { $0.size.height < 230 } action: { isLow = $0 }
         // In the middle of what the box and the keyboard leave.

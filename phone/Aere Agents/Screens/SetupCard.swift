@@ -274,6 +274,8 @@ struct SetupCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(7)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [deep] new in if deep == self.deep { tall = new } }
+                        // (Not by a tap: after a command or a model the person writes on.)
+                        .putsKeyboardAway(byTap: false)
                 }
                 .defaultScrollAnchor(start)
                 .scrollBounceBehavior(.basedOnSize)

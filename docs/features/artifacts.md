@@ -45,7 +45,7 @@ An id is `a1`, `a2`… per project, or per profile for chats outside projects. A
 - **Search:** every word must be in the title or id. The shelf shows only matches, unfolded. "Nothing matches" shows only when neither a thread nor an artifact matches. Return opens the first thread, or the first artifact when no thread matches.
 - **A thread's chip** ("▤ 2") shows only that thread's artifacts on the shelf ("Artifacts by t3 · 2"). "Show all" goes back. A search looks through all of them.
 - **Right-click on a card:** Open, Open in Tab, Delete artifact….
-- **Context tab:** About ends with "6 artifacts · 12 MB" when there are any.
+- **The project's settings:** the About line ends with "6 artifacts · 12 MB" when there are any.
 
 The list is read once per refresh and counted once for every row's chip.
 

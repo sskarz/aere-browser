@@ -89,6 +89,7 @@ struct Sidebar: View {
             // What was closed or deleted leaves room for the others.
             .motion(value: chats.count)
             .motion(value: projects.map { "\($0.id)\($0.project?.isMuted == true)" })
+            .putsKeyboardAway()
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .top, spacing: 0) { top }

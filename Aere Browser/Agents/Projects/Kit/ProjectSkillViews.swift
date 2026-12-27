@@ -2,7 +2,7 @@
 //  ProjectSkillViews.swift
 //  Aere Browser
 //
-//  (Project skills, 2026-12-22) The Context tab's Skills section: a row per skill of the project, and what its menu and
+//  (Project skills, 2026-12-22) "Tools and skills" in a project's settings: a row per skill of the project, and what its menu and
 //  the marketplace's "Skill Folder…" do. Everything here is a press of the person's; no agent can reach it.
 //
 
@@ -12,7 +12,6 @@ import Foundation
 final class ProjectSkillRowView: ProjectKitItemView {
     private(set) var skill: ProjectOwnSkill
     var onShowInFinder: (() -> Void)?
-    var onSwitch: ((Bool) -> Void)?
 
     init(skill: ProjectOwnSkill, identifier: String) {
         self.skill = skill
@@ -35,7 +34,7 @@ final class ProjectSkillRowView: ProjectKitItemView {
 
     func apply(_ skill: ProjectOwnSkill) {
         self.skill = skill
-        show(.init(name: skill.name, line: line, detail: detail, isOn: skill.isOn, hasProblem: skill.isOn && skill.problem != nil, glyph: .reader))
+        show(.init(name: skill.name, line: line, detail: detail, isOn: skill.isOn, hasProblem: skill.isOn && skill.problem != nil, picture: .glyph(.reader)))
     }
 
     override func rowMenu() -> ItemMenu {
@@ -56,8 +55,8 @@ extension BrowserWindowController {
     static var testPickedSkills: (() -> [URL])?
     static var testOpenedSkill: ((URL) -> Void)?
 
-    func wireProjectSkills(_ context: ProjectContextView) {
-        context.onAddSkill = { [weak self] in self?.showProjectMarket() }
+    func wireProjectSkills(_ context: ProjectContextActions) {
+        context.onAddOwnSkill = { [weak self] in self?.pickProjectSkills() }
         context.onOpenSkill = { [weak self] id in self?.openProjectSkill(id) }
         context.onShowSkillInFinder = { [weak self] id in
             guard let project = self?.openProjectID, AgentPaneController.testRevealsInFinder else { return }

@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Project models, owner request 2026-12-22) Which model a project's coordinator and its threads use, set per project in
-//  the panel's Context tab ▸ Models (`ProjectModelsView`).
+//  the project's settings ▸ General (`ProjectModelsView`).
 //
 //    - Automatic (nothing stored): the agent's biggest model coordinates, a smaller one runs the threads, worked out from
 //      the agent's own list each time a chat starts (`AgentModelPairing`), so newer models are used as the agent lists
@@ -23,7 +23,7 @@ import Foundation
 enum ProjectModelRole: String, CaseIterable {
     case coordinator, thread
 
-    /// Its row's name in the Context tab.
+    /// Its row's name in the settings.
     var title: String { self == .coordinator ? "Coordinator" : "Threads" }
 }
 
@@ -93,7 +93,7 @@ enum ProjectModels {
 
     static func resetForTests() { AereSettings.shared.defaults.removeObject(forKey: key) }
 
-    // MARK: What the Context tab shows
+    // MARK: What the settings show
 
     /// "Opus 5.6" of "Opus 5.6 (recommended)", as the chat box's model chip shortens it.
     static func name(of value: String, in option: AgentChatConfigOption) -> String {

@@ -32,6 +32,7 @@ final class ProjectPluginCard: OverlayCardView {
     private(set) var contents: ProjectPluginContents?
     private let listing: ProjectPluginListing
     private let savedKeys: Set<String>
+    private let picture: ProjectItemPictureView
     private let byLabel: NSTextField
     private let listScroll = NSScrollView()
     private let document = FlippedView()
@@ -40,6 +41,8 @@ final class ProjectPluginCard: OverlayCardView {
     private let keyHint = ScribbleLabels.body("Kept in your Keychain, for this project only.", size: 11.5)
     let statusLabel = ScribbleLabels.body("", size: 12.5)
     let pageButton: ProjectTextLinkButton
+    /// What it runs, while it is shown.
+    private(set) weak var scriptLabel: NSTextField?
     let scriptsButton = ProjectTextLinkButton(title: "See what it runs", identifier: "aere.pluginCard.scripts", size: 11.5)
     private(set) var saveButton: ScribbleNSButton!
     private(set) var cancelButton: ScribbleNSButton!
@@ -62,11 +65,13 @@ final class ProjectPluginCard: OverlayCardView {
         self.listing = listing
         self.purpose = purpose
         self.savedKeys = savedKeys
+        picture = ProjectItemPictureView(.plugin(name: listing.name, logo: listing.logo))
         let maker = listing.maker.map { "By \($0) · " } ?? ""
         byLabel = ScribbleLabels.body("\(maker)\(listing.from)", size: 12.5)
         let page = listing.homepage ?? listing.offers.first?.source.page
         pageButton = ProjectTextLinkButton(title: "Open its page", identifier: "aere.pluginCard.page", size: 11.5)
         super.init(identifier: "aere.pluginCard", title: listing.name)
+        keepsTabInside = true
         ScribbleLabels.identify(statusLabel, "aere.pluginCard.status")
         for label in [statusLabel, keyHint] { wrap(label, lines: 4) }
         byLabel.lineBreakMode = .byTruncatingTail
@@ -88,7 +93,8 @@ final class ProjectPluginCard: OverlayCardView {
         listScroll.autohidesScrollers = true
         listScroll.scrollerStyle = .overlay
         listScroll.documentView = document
-        let parts: [NSView] = [byLabel, pageButton, listScroll, statusLabel, saveButton, cancelButton, retryButton]
+        titleLabel.lineBreakMode = .byTruncatingTail
+        let parts: [NSView] = [picture, byLabel, pageButton, listScroll, statusLabel, saveButton, cancelButton, retryButton]
         parts.forEach(addSubview)
         contents = known
         showContents()
@@ -125,9 +131,25 @@ final class ProjectPluginCard: OverlayCardView {
         }
     }
 
+    /// Return in what it runs, which can be selected, adds nothing.
+    override func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)), (control as? NSTextField)?.isEditable == false { return true }
+        return super.control(control, textView: textView, doCommandBy: commandSelector)
+    }
+
     // MARK: What is in it
 
     private func showContents() {
+        // What has the keyboard is made anew here, or taken out and put back: it keeps it, or Tab would start from the window.
+        let writesIn = keyBoxes.first { $0.box.field.currentEditor() != nil }?.name, isOnScripts = window?.firstResponder === scriptsButton
+        defer {
+            if let field = keyBoxes.first(where: { $0.name == writesIn })?.box.field {
+                window?.makeFirstResponder(field)
+                field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
+            } else if isOnScripts, scriptsButton.superview != nil {
+                window?.makeFirstResponder(scriptsButton)
+            }
+        }
         let typed = Dictionary(keyBoxes.map { ($0.name, $0.box.field.stringValue) }, uniquingKeysWith: { first, _ in first })
         document.subviews.forEach { $0.removeFromSuperview() }
         lines = []
@@ -137,6 +159,11 @@ final class ProjectPluginCard: OverlayCardView {
             let label = ScribbleLabels.body(text, size: 13, swatch: swatch), title = heading.map { ScribbleLabels.body($0, size: 13, swatch: .ink, weight: .semibold) }
             wrap(label, lines: most)
             label.isSelectable = id == "script"
+            // (So that Tab in it stays in the card.)
+            if label.isSelectable {
+                label.delegate = self
+                scriptLabel = label
+            }
             ScribbleLabels.identify(label, "aere.pluginCard.\(id)", label: heading.map { "\($0): \(text)" } ?? text)
             title?.setAccessibilityElement(false)
             [title, label].compactMap { $0 }.forEach(document.addSubview)
@@ -315,7 +342,12 @@ final class ProjectPluginCard: OverlayCardView {
         let r = contentRect
         var y = r.minY - 4
         let page = pageButton.isHidden ? 0 : pageButton.preferredWidth
-        byLabel.frame = NSRect(x: r.minX, y: y, width: r.width - page - 6, height: 18)
+        // Its picture stands before its name and its maker.
+        let side: CGFloat = 46, beside = side + 13
+        picture.place(NSRect(x: r.minX, y: (titleLabel.frame.minY + y + 18 - side) / 2 + 1, width: side, height: side))
+        titleLabel.frame.origin.x += beside
+        titleLabel.frame.size.width -= beside
+        byLabel.frame = NSRect(x: r.minX + beside, y: y, width: max(0, r.width - beside - page - 6), height: 18)
         pageButton.frame = NSRect(x: r.maxX - page, y: y - 2, width: page, height: 22)
         y += 32
         let foot = r.maxY - 38, status = height(of: statusLabel, width: r.width)
