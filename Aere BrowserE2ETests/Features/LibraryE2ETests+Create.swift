@@ -248,7 +248,7 @@ extension LibraryE2ETests {
         let incognito = AereAppController.shared.openIncognitoWindow()
         defer { incognito.window?.close() }
         let incognitoWindow = try XCTUnwrap(incognito.window)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.sidebar.libraryButton", in: incognitoWindow))
+        incognito.showLibrary()
         card = try XCTUnwrap(incognito.libraryCard)
         incognitoWindow.layoutIfNeeded()
         XCTAssertEqual(card.sections, [.downloads])

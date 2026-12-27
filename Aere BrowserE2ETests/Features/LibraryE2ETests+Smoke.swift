@@ -120,11 +120,13 @@ extension LibraryE2ETests {
             try runCommand("Library", in: browser)
             XCTAssertNotNil(browser.libraryCard)
 
-            // An outside click closes it.
+            // A click on the page beside it closes it.
             let root = try XCTUnwrap(window.contentView)
             let card = try XCTUnwrap(browser.libraryCard)
             let cardRect = card.convert(card.bounds, to: nil)
-            let outside = NSPoint(x: cardRect.maxX + 6, y: cardRect.midY)
+            let page = browser.rootView.container.convert(browser.rootView.container.cardRect, to: nil)
+            let outside = NSPoint(x: (page.minX + min(page.maxX, root.bounds.maxX)) / 2, y: page.midY)
+            XCTAssertGreaterThan(page.minX, cardRect.maxX)
             XCTAssertTrue(root.bounds.contains(root.convert(outside, from: nil)), "There is room beside the card: \(cardRect) in \(root.bounds)")
             driver.clickInWindow(at: outside, in: window)
             XCTAssertNil(browser.libraryCard)
@@ -137,15 +139,15 @@ extension LibraryE2ETests {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             browser.showLibrary()
-            // (2026-12-14 drawer) The drawer plays its own entrance: the tab list turns away, the drawer slides in, the
-            // ink draws (LibraryDrawerMotion.swift).
+            // The drawer plays its own entrance: it pushes the sidebar and the page aside, and its ink draws
+            // (LibraryDrawerMotion.swift, LibraryPush.swift).
             let card = try XCTUnwrap(browser.libraryCard)
             XCTAssertEqual(card.entrancesPlayed, 1)
             XCTAssertEqual(card.lastMotion, .in)
             XCTAssertEqual(card.layer?.allowsGroupOpacity, true, "(Play-test) The drawer fades as one picture")
             XCTAssertTrue(card.isMoving, "The entrance is running")
-            XCTAssertNotNil(card.pageLift, "The sidebar's tab list is lifted as a page")
-            XCTAssertEqual(browser.rootView.sidebar.scrollView.alphaValue, 0, "…and the real list hides under it")
+            XCTAssertTrue(browser.rootView.libraryPush.isMoving, "…and pushes the sidebar aside")
+            XCTAssertEqual(browser.rootView.sidebar.scrollView.alphaValue, 1, "Nothing covers the tab list")
             XCTAssertNotNil(driver.findView(identifier: "aere.libraryCard", in: window), "Findable at once")
             AereMotion.advanceAll(toFraction: 1)
             XCTAssertFalse(card.isMoving)
@@ -158,8 +160,7 @@ extension LibraryE2ETests {
             AereMotion.finishAll()
             XCTAssertNil(card.window, "…and is gone when its exit ends")
             XCTAssertNil(browser.rootView.overlay)
-            XCTAssertNil(card.pageLift)
-            XCTAssertEqual(browser.rootView.sidebar.scrollView.alphaValue, 1, "The tab list is back")
+            XCTAssertEqual(browser.rootView.sidebar.frame.minX, 0, accuracy: 0.5, "The tab list is back")
             XCTAssertEqual(AereMotion.activeCount, 0)
         }
 

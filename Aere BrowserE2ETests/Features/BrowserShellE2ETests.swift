@@ -1159,7 +1159,7 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         XCTAssertTrue(started)
         let slow = try XCTUnwrap(downloads.items.first { $0.filename == "slow-large.bin" })
 
-        XCTAssertTrue(driver.pressElement(identifier: "aere.sidebar.libraryButton", in: window))
+        browser.showDownloads()
         XCTAssertNotNil(driver.findView(identifier: "aere.libraryCard", in: window))
         let rows = await waitUntil {
             self.driver.findView(identifier: self.downloadID(.row, "slow-large.bin"), in: window) != nil
