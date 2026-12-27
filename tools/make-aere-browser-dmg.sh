@@ -170,8 +170,8 @@ if [[ -n "$SYNC_PROFILE" ]]; then
   chmod 644 "$APP/Contents/embedded.provisionprofile"
   SIGNED_FOR="$SYNC_PROFILE"
 else
-  # (The team of the certificate the build was signed with. The group in the app must begin with it.)
-  SIGNED_FOR="$(codesign -d --verbose=2 "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+  # (The team of $IDENTITY, which has just signed the helper. The group in the app must begin with it.)
+  SIGNED_FOR="$(codesign -d --verbose=2 "$HELPER" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
 fi
 /usr/bin/python3 "$ROOT/tools/sync-signing.py" entitlements "$SIGNED_FOR" "$STAGE/app.entitlements"
 codesign --force --sign "$IDENTITY" --options runtime --timestamp --preserve-metadata=identifier,flags --entitlements "$STAGE/app.entitlements" "$APP"

@@ -89,9 +89,10 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
                        [BackupFiles.databaseName, BackupFiles.settingsName, BackupManifest.fileName])
         XCTAssertNoThrow(try BackupFiles.verify(backup.url))
 
-        let live = folder.appendingPathComponent("Live", isDirectory: true)
-        try FileManager.default.createDirectory(at: live, withIntermediateDirectories: true)
-        _ = try BackupFiles.restore(backup: backup.url, storage: .init(pictures: live, protected: live), backupsRoot: root, now: now)
+        // (Pictures and what only Aere reads are in two places.)
+        let live = folder.appendingPathComponent("Live", isDirectory: true), pictures = folder.appendingPathComponent("Pictures", isDirectory: true)
+        for place in [live, pictures] { try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true) }
+        _ = try BackupFiles.restore(backup: backup.url, storage: .init(pictures: pictures, protected: live), backupsRoot: root, now: now)
         XCTAssertFalse(isCompressed(live.appendingPathComponent(BackupFiles.databaseName)))
         XCTAssertEqual(try pages(in: live), ["news.quagga.test", "kept.test", "zebra.test"])
         XCTAssertTrue(isCompressed(database), "the backup is as it was")

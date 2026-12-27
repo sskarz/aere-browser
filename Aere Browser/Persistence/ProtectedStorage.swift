@@ -12,10 +12,10 @@
 //  Everything else stays in Application Support: programs that aren't Aere read it (agents, their helper's socket).
 //
 //  `settle` runs at every launch, before the database opens and before WebKit starts. Both places are on one volume, so nothing is
-//  copied: a rename moves an item in one step, however large it is, and a link takes its old place. The link is made first,
-//  beside the old item, so a full disk is noticed while nothing has changed. Stopped at any point, an item is either in the old
-//  place or in the new one, whole, and the next launch carries on. WebKit finds its folder through the link (it has no public way
-//  to name another one), and so does an Aere from before beta 54.
+//  copied: a rename moves an item in one step, however large it is. The database goes last. Until it is in the container, Aere uses
+//  the old places, and what already moved goes back; stopped at any point, an item is whole in one of the two places, and the next
+//  launch carries on. The database and WebKit's folder leave links: WebKit has no public way to name another folder, and an older
+//  Aere finds its data. What that one then writes beside them is taken over at the next launch of a newer one.
 //
 
 import Foundation
@@ -34,9 +34,9 @@ nonisolated struct ProtectedStorage: Sendable {
     var protectedWebKit: URL { container.appendingPathComponent("WebKit", isDirectory: true) }
     var setAsideRoot: URL { container.appendingPathComponent("Set Aside", isDirectory: true) }
 
-    /// What moves out of `storageRoot`, after the database. Whoever adds one: nothing but Aere may have to read it.
-    static let storageNames = ["Backups", "TabTitles", "Favicons", "Paused Downloads.json", "Finished Downloads.json",
-                               "StrictTransportSecurity.json"]
+    /// What moves out of `storageRoot`, before the database. Whoever adds one: nothing but Aere may have to read it.
+    static let storageNames = ["Backups", "TabTitles", "Favicons", "StrictTransportSecurity.json"]
+        + ["Paused Downloads.json", "Finished Downloads.json"].flatMap { list in ["", ".next", ".bad", ".bad.parts"].map { list + $0 } }
     static let databaseName = "aere.sqlite"
     /// How long what was set aside is kept.
     static let keepSeconds: TimeInterval = 30 * 24 * 3600
@@ -49,8 +49,8 @@ nonisolated struct ProtectedStorage: Sendable {
     // MARK: At launch
 
     /// The storage root of this launch: the container's, with everything in it, or `storageRoot` as it was when this build has no
-    /// container, another Aere has the data open, or the database can't move now (the next launch tries again).
-    static func rootAtLaunch(storageRoot: URL, bundleIdentifier: String, anotherIsRunning: Bool) -> URL {
+    /// container or something can't move now (the next launch tries again). `mayMove` is false while another Aere has the data open.
+    static func rootAtLaunch(storageRoot: URL, bundleIdentifier: String, mayMove: Bool) -> URL {
         let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
         guard let library, let group = ownGroup(),
               let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
@@ -59,11 +59,7 @@ nonisolated struct ProtectedStorage: Sendable {
         let storage = ProtectedStorage(storageRoot: storageRoot,
                                        webKitFolder: library.appendingPathComponent("WebKit/\(bundleIdentifier)", isDirectory: true),
                                        container: container)
-        if anotherIsRunning {
-            // Nothing moves under a running Aere. What it uses is what this one uses.
-            return Self.kind(of: storage.storageRoot.appendingPathComponent(databaseName)) == .item ? storageRoot : storage.protectedRoot
-        }
-        return storage.settle()
+        return mayMove ? storage.settle() : storage.rootAsItIs
     }
 
     /// The app group this program was signed for by its own team. macOS lets it into that container without a question, and only into

@@ -188,7 +188,7 @@ AERE_SYNC_PROFILE=~/asc-keys/Aere_Browser_Developer_ID.provisionprofile tools/ma
 A release keeps its database, backups, tab titles, site icons, lists of downloads and everything of WebKit's in its app group container, `~/Library/Group Containers/<team>.com.sanskarthapa.Aere-Browser/` (`ProtectedStorage`; what is where: [architecture, section 21](architecture.md)). It gets in because it is signed for that group: `tools/make-aere-browser-dmg.sh` adds it (`tools/sync-signing.py entitlements`) and refuses to package an app without it, since that one wouldn't find anybody's data.
 
 - **A Dev build stays in `Application Support/Aere Browser Dev`** and isn't signed for a group, so tests and play-tests can read and clear its folders. To try the move with one: sign the built app again with an entitlements file that names the group `<team>.com.sanskarthapa.Aere-Browser.dev`, and start it with `--protected-storage`. Best in a virtual Mac with System Integrity Protection on.
-- **Going back to beta 53 or older works:** links in the old places lead to the data. macOS may then ask whether that app may read it. What it writes beside a link is taken over at the next start of a newer one.
+- **Going back to beta 53 or older works:** links in the old places lead to the database and to WebKit's folder. macOS may then ask whether that app may read them. It shows no tab names, earlier downloads or backups; they are back in a newer one, with what it wrote meanwhile.
 - **New data that only Aere reads** goes under `AereLaunchOptions.protectedRoot`; what agents or other programs read by its path stays under `isolatedStorageRoot`.
 
 ### Sync

@@ -24,8 +24,11 @@ struct AereLaunchOptions: Sendable {
         if !options.isUITesting, arguments.dropFirst() != ["--version"], !identity.isDev || arguments.contains("--protected-storage") {
             let another = NSRunningApplication.runningApplications(withBundleIdentifier: identity.bundleIdentifier)
                 .contains { $0.processIdentifier != getpid() && !$0.isTerminated }
-            options.protectedRoot = ProtectedStorage.rootAtLaunch(storageRoot: options.isolatedStorageRoot,
-                                                                  bundleIdentifier: identity.bundleIdentifier, anotherIsRunning: another)
+            // Opened from its disk image it offers to be installed; until then the installed one, maybe an older one, stays in use.
+            var isOnDiskImage = false
+            if case .diskImage = InstallLocation.current { isOnDiskImage = true }
+            options.protectedRoot = ProtectedStorage.rootAtLaunch(storageRoot: options.isolatedStorageRoot, bundleIdentifier: identity.bundleIdentifier,
+                                                                  mayMove: !another && !isOnDiskImage)
         }
         return options
     }()

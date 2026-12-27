@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import os
 
 nonisolated extension ProtectedStorage {
     enum Kind { case nothing, link, item }
@@ -17,6 +18,12 @@ nonisolated extension ProtectedStorage {
         return info.st_mode & S_IFMT == S_IFLNK ? .link : .item
     }
 
+    /// Where the data is when nothing may move.
+    var rootAsItIs: URL {
+        let old = storageRoot.appendingPathComponent(Self.databaseName), new = protectedRoot.appendingPathComponent(Self.databaseName)
+        return Self.kind(of: old) != .item && Self.kind(of: new) != .nothing ? protectedRoot : storageRoot
+    }
+
     /// Moves what is still in the old places and gives the storage root to use from here on.
     func settle(now: Date = Date()) -> URL {
         let files = FileManager.default
@@ -24,38 +31,26 @@ nonisolated extension ProtectedStorage {
             for folder in [storageRoot, protectedRoot] { try files.createDirectory(at: folder, withIntermediateDirectories: true) }
         } catch {
             Self.log.error("The protected folder can't be used: \(error.localizedDescription, privacy: .public)")
-            return storageRoot
+            return rootAsItIs
         }
         // WebKit's folder doesn't depend on the rest: through its link, or in the old place, WebKit always finds it.
         attempt("WebKit") {
-            try move(webKitFolder, to: protectedWebKit, now: now) { mergeWebKit(now: now) }
+            try moveLeavingALink(webKitFolder, to: protectedWebKit) { mergeWebKit(now: now) }
             // A new Aere, or one whose container was emptied: WebKit makes no folder behind a link that leads nowhere.
-            if Self.kind(of: webKitFolder) != .item, Self.kind(of: protectedWebKit) == .nothing {
-                try files.createDirectory(at: protectedWebKit, withIntermediateDirectories: true)
-                if Self.kind(of: webKitFolder) == .nothing { try link(from: webKitFolder, to: protectedWebKit) }
-            }
+            if isOurs(webKitFolder, pointsTo: protectedWebKit) { try files.createDirectory(at: protectedWebKit, withIntermediateDirectories: true) }
         }
-        // The database decides for the rest: Aere has one storage root, not two.
-        let moved = attempt(Self.databaseName) { try moveDatabase(now: now) }
-        // (Without its link, but in the container, it is used there: in the old place Aere would start an empty one.)
-        guard Self.kind(of: storageRoot.appendingPathComponent(Self.databaseName)) != .item,
-              moved || Self.kind(of: protectedRoot.appendingPathComponent(Self.databaseName)) != .nothing else { return storageRoot }
-        for name in Self.storageNames {
-            let old = storageRoot.appendingPathComponent(name), new = protectedRoot.appendingPathComponent(name)
-            attempt(name) {
-                try move(old, to: new, now: now) {
-                    // An older Aere wrote these since, or they couldn't move until now. Of backups both sides stay.
-                    if name == "Backups" {
-                        try mergeFolder(old, into: new, now: now)
-                    } else {
-                        try setAside(Self.lastWritten(old) >= Self.lastWritten(new) ? new : old, now: now)
-                    }
-                }
+        // Aere has one storage root, not two, and the database says which: it goes last, once the rest is there.
+        var isAllThere = true
+        for name in Self.storageNames where !attempt(name, { try moveItem(name, now: now) }) { isAllThere = false }
+        if isAllThere || rootAsItIs == protectedRoot { attempt(Self.databaseName) { try moveDatabase(now: now) } }
+        let database = storageRoot.appendingPathComponent(Self.databaseName)
+        guard rootAsItIs == protectedRoot || isOurs(database, pointsTo: protectedRoot.appendingPathComponent(Self.databaseName)) else {
+            // What did move goes back, or this launch would miss it.
+            for name in Self.storageNames {
+                let old = storageRoot.appendingPathComponent(name), new = protectedRoot.appendingPathComponent(name)
+                if Self.kind(of: old) == .nothing, Self.kind(of: new) != .nothing { attempt("\(name), going back") { try put(new, at: old) } }
             }
-        }
-        // What was moved aside as damaged holds the same. No Aere looks for it, so no link stays.
-        for name in (try? files.contentsOfDirectory(atPath: storageRoot.path)) ?? [] where name.hasPrefix(Self.databaseName + ".corrupt-") {
-            attempt(name) { try put(storageRoot.appendingPathComponent(name), at: protectedRoot.appendingPathComponent(name)) }
+            return storageRoot
         }
         attempt("Set Aside") { try clearSetAside(now: now) }
         return protectedRoot
@@ -74,25 +69,25 @@ nonisolated extension ProtectedStorage {
 
     // MARK: One item
 
-    /// `old` becomes a link to `new`. `makeWay` is asked when both are there: afterwards one of them must be gone.
-    private func move(_ old: URL, to new: URL, now: Date, makeWay: () throws -> Void) throws {
+    /// `old` becomes a link to `new`: WebKit's folder and the database, which an older Aere must find, or it starts without data.
+    /// `makeWay` is asked when both are there: afterwards `new` is gone, or `old` is the link.
+    private func moveLeavingALink(_ old: URL, to new: URL, makeWay: () throws -> Void) throws {
         switch (Self.kind(of: old), Self.kind(of: new)) {
-        case (.nothing, .nothing): return
-        case (.link, _):
-            // Somebody else's link (a folder kept on another disk) is moved like any item, unless ours is there already.
-            guard !isOurs(old, pointsTo: new) else { return }
-            if Self.kind(of: new) == .nothing, isAbsoluteLink(old) { return try swap(old, for: new) }
-            guard Self.kind(of: new) != .nothing else { throw Problem.foreignLink(old.lastPathComponent) }
-            try setAside(old, now: now)
-            try link(from: old, to: new)
         case (.nothing, _):
-            // Stopped between the two renames, or a cleaner took the link.
+            // A new Aere, or stopped between the two renames, or a cleaner took the link.
             try link(from: old, to: new)
+        case (.link, _):
+            guard !isOurs(old, pointsTo: new) else { return }
+            // Somebody else's link (a folder kept on another disk) is moved like any item, unless the disk isn't there.
+            let leadsSomewhere = (try? FileManager.default.destinationOfSymbolicLink(atPath: old.path))?.hasPrefix("/") == true
+                && FileManager.default.fileExists(atPath: old.path)
+            guard Self.kind(of: new) == .nothing, leadsSomewhere else { throw Problem.foreignLink(old.lastPathComponent) }
+            try swap(old, for: new)
         case (.item, .nothing):
             try swap(old, for: new)
         case (.item, _):
             try makeWay()
-            if Self.kind(of: old) == .nothing { try link(from: old, to: new) } else { try swap(old, for: new) }
+            if Self.kind(of: old) == .item { try swap(old, for: new) }
         }
     }
 
@@ -126,10 +121,6 @@ nonisolated extension ProtectedStorage {
         (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) == new.path
     }
 
-    private func isAbsoluteLink(_ link: URL) -> Bool {
-        (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path))?.hasPrefix("/") == true
-    }
-
     /// Never over something: an item that is there already is a mistake here, and stays.
     private func put(_ item: URL, at target: URL) throws {
         try beforeStep("put \(item.lastPathComponent)")
@@ -145,18 +136,79 @@ nonisolated extension ProtectedStorage {
         case databaseInUse
     }
 
+    /// One of `storageNames`. No link stays: an older Aere does without these, and it would write beside a link, delete it with
+    /// the last download, or not write through it.
+    private func moveItem(_ name: String, now: Date) throws {
+        let old = storageRoot.appendingPathComponent(name), new = protectedRoot.appendingPathComponent(name)
+        guard Self.kind(of: old) != .nothing else { return }
+        guard Self.kind(of: new) != .nothing else { return try put(old, at: new) }
+        // An older Aere, or a launch that couldn't move everything, made this one since. The container's has what was there before.
+        switch name {
+        case "Backups":
+            for backup in try FileManager.default.contentsOfDirectory(atPath: old.path) {
+                let place = new.appendingPathComponent(backup)
+                if Self.kind(of: place) == .nothing { try put(old.appendingPathComponent(backup), at: place) }
+            }
+        case TabTitleFile.folderName:
+            for profile in TabTitleFile.profilesWithFiles(root: storageRoot) {
+                let since = TabTitleFile.read(root: storageRoot, profile: profile)
+                TabTitleFile.write(root: protectedRoot, profile: profile,
+                                   entries: TabTitleFile.read(root: protectedRoot, profile: profile).merging(since) { $1 })
+            }
+        case _ where name.hasSuffix(" Downloads.json"):
+            // (`DownloadCenter` puts a list and the `.next` beside it together.)
+            let next = new.appendingPathExtension("next")
+            if Self.kind(of: next) == .nothing { return try put(old, at: next) }
+        default: break
+        }
+        try setAside(old, now: now)
+    }
+
     // MARK: The database
 
     /// The file goes alone: what is in its `-wal` is written into it first, and if that can't be done it doesn't move.
     private func moveDatabase(now: Date) throws {
         let old = storageRoot.appendingPathComponent(Self.databaseName), new = protectedRoot.appendingPathComponent(Self.databaseName)
         if Self.kind(of: old) == .item { try Self.emptyLog(of: old) }
-        try move(old, to: new, now: now) {
-            // An older Aere started a database of its own (it restored a backup, or the link was gone): that is the one the person saw last.
-            try Self.emptyLog(of: new)
-            try setAside(new, now: now)
+        try moveLeavingALink(old, to: new) {
+            // An older Aere started another: it restored a backup, or moved a damaged one aside, and that moved only the link. The
+            // file goes where its link went, and otherwise where a restore puts what it replaces.
+            var place = linksElsewhere().first
+            if place?.lastPathComponent.contains(".corrupt-") != true { try? Self.emptyLog(of: new) }
+            if place == nil {
+                let folder = protectedRoot.appendingPathComponent("Backups/\(BackupFiles.replacedPrefix)\(BackupFiles.timestampName(now))", isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                place = folder.appendingPathComponent(Self.databaseName)
+            }
+            guard let place else { return }
+            if Self.kind(of: place) == .link { unlink(place.path) }
+            // (A damaged one may still have them.)
+            for sidecar in ["-wal", "-journal"] where Self.kind(of: URL(fileURLWithPath: new.path + sidecar)) != .nothing {
+                try put(URL(fileURLWithPath: new.path + sidecar), at: URL(fileURLWithPath: place.path + sidecar))
+            }
+            unlink(new.path + "-shm")
+            try put(new, at: place)
         }
         for sidecar in ["-wal", "-shm"] { unlink(old.path + sidecar) }
+        // Whoever takes one of these for a copy would change the database itself.
+        for link in linksElsewhere() { unlink(link.path) }
+        // What was moved aside as damaged holds the same. No Aere looks for it.
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: storageRoot.path)) ?? [] where name.hasPrefix(Self.databaseName + ".corrupt-") {
+            attempt(name) { try put(storageRoot.appendingPathComponent(name), at: protectedRoot.appendingPathComponent(name)) }
+        }
+    }
+
+    /// Links to the container's database that an older Aere moved, taking them for the file.
+    private func linksElsewhere() -> [URL] {
+        func names(_ folder: URL) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() }
+        let database = protectedRoot.appendingPathComponent(Self.databaseName)
+        let damaged = names(storageRoot).filter { $0.hasPrefix(Self.databaseName + ".corrupt-") }.map(storageRoot.appendingPathComponent)
+        let replaced = [storageRoot, protectedRoot].flatMap { root in
+            let backups = root.appendingPathComponent("Backups", isDirectory: true)
+            return names(backups).filter { $0.hasPrefix(BackupFiles.replacedPrefix) }
+                .map { backups.appendingPathComponent($0).appendingPathComponent(Self.databaseName) }
+        }
+        return (damaged + replaced).filter { isOurs($0, pointsTo: database) }
     }
 
     static func emptyLog(of database: URL) throws {
@@ -176,47 +228,49 @@ nonisolated extension ProtectedStorage {
         guard logBytes() == 0 else { throw Problem.databaseInUse }
     }
 
-    // MARK: In both places
-
-    /// What `folder` holds and `target` doesn't goes over; the rest of it is set aside.
-    private func mergeFolder(_ folder: URL, into target: URL, now: Date) throws {
-        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
-            let new = target.appendingPathComponent(name)
-            if Self.kind(of: new) == .nothing { try put(folder.appendingPathComponent(name), at: new) }
-        }
-        try setAside(folder, now: now)
-    }
-
-    /// When a file, or one straight in a folder, was last written.
-    private static func lastWritten(_ item: URL) -> Date {
-        let inside = (try? FileManager.default.contentsOfDirectory(atPath: item.path)) ?? []
-        return ([item] + inside.map(item.appendingPathComponent)).compactMap {
-            (try? FileManager.default.attributesOfItem(atPath: $0.path))?[.modificationDate] as? Date
-        }.max() ?? .distantPast
-    }
+    // MARK: WebKit, in both places
 
     /// WebKit keeps one folder per profile (`WebsiteDataStore/<id>/`) and per extension. Those are whole or useless, so each comes from
     /// one side: the old place's where the container has none, or where its cookies are newer (an older Aere ran without the link).
     private func mergeWebKit(now: Date) {
-        attempt("WebKit, in both places") {
+        var moved: [(from: URL, to: URL)] = []
+        func take(_ item: URL, to place: URL) throws {
+            try put(item, at: place)
+            moved.append((item, place))
+        }
+        let isDone = attempt("WebKit, in both places") {
             let files = FileManager.default
             for kind in try files.contentsOfDirectory(atPath: webKitFolder.path) {
                 let old = webKitFolder.appendingPathComponent(kind), new = protectedWebKit.appendingPathComponent(kind)
                 if Self.kind(of: new) == .nothing {
-                    try put(old, at: new)
+                    try take(old, to: new)
                     continue
                 }
                 for name in (try? files.contentsOfDirectory(atPath: old.path)) ?? [] {
                     let mine = old.appendingPathComponent(name), theirs = new.appendingPathComponent(name)
                     if Self.kind(of: theirs) != .nothing {
-                        guard let written = Self.cookiesWritten(mine), written > Self.cookiesWritten(theirs) ?? .distantPast else { continue }
-                        try setAside(theirs, now: now)
+                        let mineWritten = Self.cookiesWritten(mine), theirsWritten = Self.cookiesWritten(theirs)
+                        let isNewer = mineWritten == nil && theirsWritten == nil ? Self.lastWritten(mine) > Self.lastWritten(theirs)
+                            : mineWritten ?? .distantPast > theirsWritten ?? .distantPast
+                        guard isNewer else { continue }
+                        try take(theirs, to: try placeAside(for: theirs, now: now))
                     }
-                    try put(mine, at: theirs)
+                    try take(mine, to: theirs)
                 }
             }
-            try setAside(webKitFolder, now: now)
+            try take(webKitFolder, to: try placeAside(for: webKitFolder, now: now))
+            try link(from: webKitFolder, to: protectedWebKit)
         }
+        // WebKit uses the old folder now, and it must have all it had.
+        if !isDone { for step in moved.reversed() { attempt("WebKit, going back") { try put(step.to, at: step.from) } } }
+    }
+
+    /// When an item, or one straight in it, was last written.
+    private static func lastWritten(_ item: URL) -> Date {
+        let inside = (try? FileManager.default.contentsOfDirectory(atPath: item.path)) ?? []
+        return ([item] + inside.map(item.appendingPathComponent)).compactMap {
+            (try? FileManager.default.attributesOfItem(atPath: $0.path))?[.modificationDate] as? Date
+        }.max() ?? .distantPast
     }
 
     private static func cookiesWritten(_ store: URL) -> Date? {
@@ -225,12 +279,20 @@ nonisolated extension ProtectedStorage {
 
     // MARK: Set aside
 
-    private func setAside(_ url: URL, now: Date) throws {
+    private func setAside(_ url: URL, now: Date) throws { try put(url, at: try placeAside(for: url, now: now)) }
+
+    private func placeAside(for url: URL, now: Date) throws -> URL {
         // The date is in the name: the folder's own changes when somebody looks into it.
         let folder = setAsideRoot.appendingPathComponent("\(Int(now.timeIntervalSince1970))-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try put(url, at: folder.appendingPathComponent(url.lastPathComponent))
-        Self.log.notice("\(url.lastPathComponent, privacy: .public) was in both places; one is in Set Aside for 30 days")
+        Self.log.notice("\(url.lastPathComponent, privacy: .public) was in both places; one goes to Set Aside for 30 days")
+        return folder.appendingPathComponent(url.lastPathComponent)
+    }
+
+    /// Clear Browsing Data and Forget This Site: sites can't be told apart in there, so all of it goes.
+    static func forgetSetAside(of launch: AereLaunchOptions) {
+        guard launch.protectedRoot != launch.isolatedStorageRoot else { return }
+        try? FileManager.default.removeItem(at: launch.protectedRoot.deletingLastPathComponent().appendingPathComponent("Set Aside"))
     }
 
     private func clearSetAside(now: Date) throws {

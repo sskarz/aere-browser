@@ -8,6 +8,7 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
     private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("protected-storage-\(UUID().uuidString)", isDirectory: true)
     private let now = Date(timeIntervalSince1970: 1_798_000_000)
     private let profile = UUID().uuidString
+    private let tab = UUID()
     private var made = 0
 
     override func tearDownWithError() throws {
@@ -46,6 +47,12 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
         connection.close()
     }
 
+    private func name(_ tabs: [UUID: String], in root: URL) {
+        TabTitleFile.write(root: root, profile: UUID(uuidString: profile)!, entries: tabs.mapValues { .init(title: $0, source: "page", named: true) })
+    }
+
+    private func names(in root: URL) -> [UUID: String] { TabTitleFile.read(root: root, profile: UUID(uuidString: profile)!).mapValues(\.title) }
+
     private func visits(in file: URL) throws -> [String] {
         let connection = try SQLiteConnection(url: file)
         defer { connection.close() }
@@ -56,7 +63,7 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
     private func fill(_ storage: ProtectedStorage) throws {
         try makeDatabase(["one", "two"], at: storage.storageRoot.appendingPathComponent("aere.sqlite"))
         try write("backup", to: storage.storageRoot.appendingPathComponent("Backups/2026-12-26-190000/aere.sqlite"))
-        try write("title", to: storage.storageRoot.appendingPathComponent("TabTitles/\(profile).json"))
+        name([tab: "title"], in: storage.storageRoot)
         try write("icon", to: storage.storageRoot.appendingPathComponent("Favicons/a.png"))
         try write("paused", to: storage.storageRoot.appendingPathComponent("Paused Downloads.json"))
         try write("damaged", to: storage.storageRoot.appendingPathComponent("aere.sqlite.corrupt-20261201-101010"))
@@ -74,18 +81,34 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProtectedStorage.kind(of: storage.setAsideRoot), .nothing, "\(when): nothing had to make way")
     }
 
+    private func checkItems(root: URL, _ when: String) {
+        for (name, text) in ["Backups/2026-12-26-190000/aere.sqlite": "backup", "Favicons/a.png": "icon", "Paused Downloads.json": "paused"] {
+            XCTAssertEqual(read(root.appendingPathComponent(name)), text, "\(when): \(name)")
+        }
+        XCTAssertEqual(names(in: root), [tab: "title"], when)
+    }
+
     private func checkMoved(_ storage: ProtectedStorage, root: URL, _ when: String) throws {
         XCTAssertEqual(root, storage.protectedRoot, when)
         try checkAll(storage, root: root, when)
-        for (name, text) in ["Backups/2026-12-26-190000/aere.sqlite": "backup", "TabTitles/\(profile).json": "title", "Favicons/a.png": "icon",
-                             "Paused Downloads.json": "paused", "aere.sqlite.corrupt-20261201-101010": "damaged"] {
-            XCTAssertEqual(read(root.appendingPathComponent(name)), text, "\(when): \(name)")
+        checkItems(root: root, when)
+        XCTAssertEqual(read(root.appendingPathComponent("aere.sqlite.corrupt-20261201-101010")), "damaged", when)
+        // Outside the container there are what other programs read and two links.
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storage.storageRoot.path).sorted(), ["EaselImages", "aere.sqlite"], when)
+        for link in [storage.storageRoot.appendingPathComponent("aere.sqlite"), storage.webKitFolder] { XCTAssertEqual(ProtectedStorage.kind(of: link), .link, when) }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storage.webKitFolder.deletingLastPathComponent().path), [storage.webKitFolder.lastPathComponent], when)
+    }
+
+    /// Stands for the disk: every change on it, or one, fails.
+    private nonisolated final class Steps: @unchecked Sendable {
+        private(set) var taken = 0
+        private let failing: Int, andAfter: Bool
+        init(failing: Int, andAfter: Bool) { (self.failing, self.andAfter) = (failing, andAfter) }
+        var reached: Bool { taken >= failing }
+        func take() throws {
+            taken += 1
+            if taken == failing || andAfter && taken > failing { throw CocoaError(.fileWriteOutOfSpace) }
         }
-        // Outside the container there are only links, and what other programs read.
-        let left = try FileManager.default.contentsOfDirectory(atPath: storage.storageRoot.path)
-        XCTAssertEqual(left.filter { ProtectedStorage.kind(of: storage.storageRoot.appendingPathComponent($0)) == .item }, ["EaselImages"], when)
-        XCTAssertFalse(left.contains { $0.hasSuffix(".aere-link") }, when)
-        XCTAssertEqual(ProtectedStorage.kind(of: storage.webKitFolder), .link, when)
     }
 
     // MARK: The move
@@ -95,35 +118,52 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
         try fill(storage)
         let root = storage.settle(now: now)
         try checkMoved(storage, root: root, "first start")
-        // Beta 53 finds all of it in its old places.
+        // Beta 53 finds its database in the old place, and WebKit's folder (`checkAll` looks there).
         XCTAssertEqual(try visits(in: storage.storageRoot.appendingPathComponent("aere.sqlite")), ["one", "two"])
-        XCTAssertEqual(read(storage.storageRoot.appendingPathComponent("TabTitles/\(profile).json")), "title")
         try checkMoved(storage, root: storage.settle(now: now), "second start")
     }
 
-    /// From some step on nothing works any more, as when the power goes; then the next launch comes.
+    /// From some step on nothing works any more, as when the power goes, or one step fails; then the next launch comes.
     func testStoppedAtAnyStepNothingIsLost() throws {
-        final class Steps: @unchecked Sendable { var taken = 0 }
         for crash in [true, false] {
             var step = 0, stopped = true
             while stopped {
                 step += 1
                 var storage = empty()
                 try fill(storage)
-                let steps = Steps(), last = step
-                storage.beforeStep = { name in
-                    steps.taken += 1
-                    if crash ? steps.taken >= last : steps.taken == last { throw CocoaError(.fileWriteOutOfSpace, userInfo: [NSFilePathErrorKey: name]) }
-                }
+                let steps = Steps(failing: step, andAfter: crash)
+                storage.beforeStep = { _ in try steps.take() }
                 let root = storage.settle(now: now)
-                stopped = steps.taken >= last
+                stopped = steps.reached
                 let when = "\(crash ? "stopped at" : "failed only at") step \(step)"
                 XCTAssertEqual(try visits(in: root.appendingPathComponent("aere.sqlite")), ["one", "two"], "\(when): this launch's database")
-                if !crash { try checkAll(storage, root: root, "\(when), this launch") }
+                if !crash {
+                    try checkAll(storage, root: root, "\(when), this launch")
+                    checkItems(root: root, "\(when), this launch")
+                }
                 storage.beforeStep = { _ in }
                 try checkMoved(storage, root: storage.settle(now: now), when)
             }
-            XCTAssertGreaterThan(step, 15, "every item takes a few steps")
+            XCTAssertGreaterThan(step, 10, "every item takes a step")
+        }
+    }
+
+    /// A launch that couldn't move everything goes on and writes: next time that and what was there before are put together.
+    func testWhatALaunchWroteThatCouldNotMoveComesAlong() throws {
+        let later = UUID()
+        for step in 1...30 {
+            var storage = empty()
+            try fill(storage)
+            let steps = Steps(failing: step, andAfter: true)
+            storage.beforeStep = { _ in try steps.take() }
+            let root = storage.settle(now: now)
+            name(names(in: root).merging([later: "later"]) { $1 }, in: root)
+            try write("later", to: root.appendingPathComponent("Backups/2026-12-27-190000/aere.sqlite"))
+            storage.beforeStep = { _ in }
+            XCTAssertEqual(storage.settle(now: now), storage.protectedRoot, "step \(step)")
+            XCTAssertEqual(names(in: storage.protectedRoot), [tab: "title", later: "later"], "step \(step)")
+            XCTAssertEqual(["26", "27"].map { read(storage.protectedRoot.appendingPathComponent("Backups/2026-12-\($0)-190000/aere.sqlite")) },
+                           ["backup", "later"], "step \(step)")
         }
     }
 
@@ -134,10 +174,13 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
         // What WebKit then makes is in the container.
         try write("new", to: storage.webKitFolder.appendingPathComponent("WebsiteDataStore/a"))
         XCTAssertEqual(read(storage.protectedWebKit.appendingPathComponent("WebsiteDataStore/a")), "new")
-        // Its database gets a link at the next start, for an older Aere.
-        try makeDatabase(["first"], at: storage.protectedRoot.appendingPathComponent("aere.sqlite"))
+        // Whichever Aere starts the database, there is one.
+        let older = try SQLiteConnection(url: storage.storageRoot.appendingPathComponent("aere.sqlite"))
+        try older.execute("PRAGMA journal_mode=WAL; CREATE TABLE history(url TEXT); INSERT INTO history VALUES ('first');")
+        older.close()
+        XCTAssertEqual(ProtectedStorage.kind(of: storage.protectedRoot.appendingPathComponent("aere.sqlite")), .item)
         XCTAssertEqual(storage.settle(now: now), storage.protectedRoot)
-        XCTAssertEqual(try visits(in: storage.storageRoot.appendingPathComponent("aere.sqlite")), ["first"])
+        XCTAssertEqual(try visits(in: storage.protectedRoot.appendingPathComponent("aere.sqlite")), ["first"])
         // Somebody empties the container: WebKit's link must not lead nowhere.
         try FileManager.default.removeItem(at: storage.container)
         XCTAssertEqual(storage.settle(now: now), storage.protectedRoot)
@@ -152,6 +195,16 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
         try checkAll(storage, root: storage.storageRoot, "no container")
     }
 
+    /// Another Aere has the data open, or this one runs from its disk image.
+    func testTheRootWhenNothingMayMove() throws {
+        let storage = empty()
+        XCTAssertEqual(storage.rootAsItIs, storage.storageRoot)
+        try fill(storage)
+        XCTAssertEqual(storage.rootAsItIs, storage.storageRoot)
+        _ = storage.settle(now: now)
+        XCTAssertEqual(storage.rootAsItIs, storage.protectedRoot)
+    }
+
     func testADatabaseSomebodyReadsStaysWithTheRest() throws {
         let storage = empty()
         try fill(storage)
@@ -162,6 +215,7 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
         XCTAssertEqual(storage.settle(now: now), storage.storageRoot)
         XCTAssertEqual(ProtectedStorage.kind(of: file), .item)
         XCTAssertEqual(ProtectedStorage.kind(of: storage.storageRoot.appendingPathComponent("TabTitles")), .item)
+        checkItems(root: storage.storageRoot, "this launch")
         try reader.execute("COMMIT;")
         reader.close()
         try checkMoved(storage, root: storage.settle(now: now), "nobody reads it any more")
@@ -169,59 +223,101 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
 
     // MARK: In both places
 
-    func testWhatAnOlderAereWroteSinceIsKept() throws {
+    /// Beta 53 restores a backup: it moves what it takes for the database, which is the link, into `Replaced-…`.
+    func testARestoreInAnOlderAereIsKeptWithWhatItReplaced() throws {
         let storage = empty()
         try fill(storage)
         _ = storage.settle(now: now)
-        // It saves its lists as new files, which replaces their links, and restored a backup.
-        let old = storage.storageRoot
-        for name in ["aere.sqlite", "Paused Downloads.json", "Backups"] { try FileManager.default.removeItem(at: old.appendingPathComponent(name)) }
+        let old = storage.storageRoot, replaced = old.appendingPathComponent("Backups/Replaced-2027-01-02-190000/aere.sqlite")
+        try FileManager.default.createDirectory(at: replaced.deletingLastPathComponent(), withIntermediateDirectories: true)
+        XCTAssertEqual(rename(old.appendingPathComponent("aere.sqlite").path, replaced.path), 0)
         try makeDatabase(["restored", "seen last"], at: old.appendingPathComponent("aere.sqlite"))
-        try write("paused later", to: old.appendingPathComponent("Paused Downloads.json"), at: Date().addingTimeInterval(60))
-        try write("later backup", to: old.appendingPathComponent("Backups/2027-01-02-190000/aere.sqlite"))
-        XCTAssertEqual(storage.settle(now: now), storage.protectedRoot)
-        XCTAssertEqual(try visits(in: storage.protectedRoot.appendingPathComponent("aere.sqlite")), ["restored", "seen last"])
-        XCTAssertEqual(read(storage.protectedRoot.appendingPathComponent("Paused Downloads.json")), "paused later")
-        XCTAssertEqual(read(storage.protectedRoot.appendingPathComponent("Backups/2026-12-26-190000/aere.sqlite")), "backup")
-        XCTAssertEqual(read(storage.protectedRoot.appendingPathComponent("Backups/2027-01-02-190000/aere.sqlite")), "later backup")
-        // The one that made way is whole, and goes after 30 days.
-        let aside = try FileManager.default.subpathsOfDirectory(atPath: storage.setAsideRoot.path)
-        let kept = try XCTUnwrap(aside.first { $0.hasSuffix("/aere.sqlite") && !$0.contains("Backups") })
-        XCTAssertEqual(try visits(in: storage.setAsideRoot.appendingPathComponent(kept)), ["one", "two"])
+        let since = UUID()
+        name([since: "since"], in: old)
+        try write("paused later", to: old.appendingPathComponent("Paused Downloads.json"))
+        try write("later backup", to: old.appendingPathComponent("Backups/2027-01-02-200000/aere.sqlite"))
+        let root = storage.settle(now: now)
+        XCTAssertEqual(root, storage.protectedRoot)
+        XCTAssertEqual(try visits(in: root.appendingPathComponent("aere.sqlite")), ["restored", "seen last"])
+        let before = root.appendingPathComponent("Backups/Replaced-2027-01-02-190000/aere.sqlite")
+        XCTAssertEqual(ProtectedStorage.kind(of: before), .item)
+        XCTAssertEqual(try visits(in: before), ["one", "two"])
+        XCTAssertEqual(names(in: root), [tab: "title", since: "since"])
+        // `DownloadCenter` reads both.
+        XCTAssertEqual(["", ".next"].map { read(root.appendingPathComponent("Paused Downloads.json" + $0)) }, ["paused", "paused later"])
+        XCTAssertEqual(["2026-12-26-190000", "2027-01-02-200000"].map { read(root.appendingPathComponent("Backups/\($0)/aere.sqlite")) }, ["backup", "later backup"])
+    }
+
+    /// Beta 53 finds the database damaged: it moves the link aside and starts an empty one. The damaged file is kept, with its log.
+    func testADatabaseAnOlderAereFoundDamagedIsKept() throws {
+        let storage = empty()
+        try makeDatabase(["one"], at: storage.storageRoot.appendingPathComponent("aere.sqlite"))
+        let root = storage.settle(now: now), old = storage.storageRoot, aside = "aere.sqlite.corrupt-20270102-190000"
+        try write("not a database", to: root.appendingPathComponent("aere.sqlite"))
+        try write("its log", to: root.appendingPathComponent("aere.sqlite-wal"))
+        XCTAssertEqual(rename(old.appendingPathComponent("aere.sqlite").path, old.appendingPathComponent(aside).path), 0)
+        try makeDatabase(["new"], at: old.appendingPathComponent("aere.sqlite"))
+        XCTAssertEqual(storage.settle(now: now), root)
+        XCTAssertEqual(try visits(in: root.appendingPathComponent("aere.sqlite")), ["new"])
+        XCTAssertEqual(read(root.appendingPathComponent(aside)), "not a database")
+        XCTAssertEqual(read(root.appendingPathComponent(aside + "-wal")), "its log")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: old.path), ["aere.sqlite"])
+    }
+
+    /// The link was gone when an older Aere ran, so it started an empty one: what was there is beside the backups.
+    func testADatabaseThatMakesWayIsBesideTheBackups() throws {
+        let storage = empty()
+        try fill(storage)
+        let root = storage.settle(now: now)
+        try FileManager.default.removeItem(at: storage.storageRoot.appendingPathComponent("aere.sqlite"))
+        try makeDatabase(["new"], at: storage.storageRoot.appendingPathComponent("aere.sqlite"))
+        XCTAssertEqual(storage.settle(now: now), root)
+        XCTAssertEqual(try visits(in: root.appendingPathComponent("aere.sqlite")), ["new"])
+        XCTAssertEqual(try visits(in: root.appendingPathComponent("Backups/Replaced-\(BackupFiles.timestampName(now))/aere.sqlite")), ["one", "two"])
+    }
+
+    func testWhatWasSetAsideGoesAfterThirtyDays() throws {
+        let storage = empty()
+        try write("container", to: storage.protectedRoot.appendingPathComponent("Favicons/a.png"))
+        try write("older Aere", to: storage.storageRoot.appendingPathComponent("Favicons/a.png"))
+        _ = storage.settle(now: now)
+        XCTAssertEqual(read(storage.protectedRoot.appendingPathComponent("Favicons/a.png")), "container")
+        func aside() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: storage.setAsideRoot.path) }
         _ = storage.settle(now: now.addingTimeInterval(29 * 86_400))
-        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: storage.setAsideRoot.path).isEmpty)
+        XCTAssertEqual(try aside().count, 1)
         _ = storage.settle(now: now.addingTimeInterval(31 * 86_400))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storage.setAsideRoot.path), [])
-        XCTAssertEqual(try visits(in: storage.protectedRoot.appendingPathComponent("aere.sqlite")), ["restored", "seen last"])
+        XCTAssertEqual(try aside(), [])
     }
 
     func testStoppedWhileBothPlacesComeTogetherTheLastWrittenStays() throws {
-        final class Steps: @unchecked Sendable { var taken = 0 }
-        let cookies = "WebsiteDataStore/\(profile)/Cookies/Cookies.binarycookies"
-        var step = 0, stopped = true
-        while stopped {
-            step += 1
-            var storage = empty()
-            try makeDatabase(["old"], at: storage.protectedRoot.appendingPathComponent("aere.sqlite"))
-            try makeDatabase(["seen last"], at: storage.storageRoot.appendingPathComponent("aere.sqlite"))
-            try write("signed out", to: storage.protectedWebKit.appendingPathComponent(cookies), at: now.addingTimeInterval(-60))
-            try write("signed in", to: storage.webKitFolder.appendingPathComponent(cookies), at: now)
-            try write("a", to: storage.protectedRoot.appendingPathComponent("Backups/a/aere.sqlite"))
-            try write("b", to: storage.storageRoot.appendingPathComponent("Backups/b/aere.sqlite"))
-            let steps = Steps(), last = step
-            storage.beforeStep = { _ in
-                steps.taken += 1
-                if steps.taken >= last { throw CocoaError(.fileWriteOutOfSpace) }
+        let cookies = "WebsiteDataStore/\(profile)/Cookies/Cookies.binarycookies", other = "WebsiteDataStore/other/Cookies/Cookies.binarycookies"
+        for crash in [true, false] {
+            var step = 0, stopped = true
+            while stopped {
+                step += 1
+                var storage = empty()
+                try makeDatabase(["old"], at: storage.protectedRoot.appendingPathComponent("aere.sqlite"))
+                try makeDatabase(["seen last"], at: storage.storageRoot.appendingPathComponent("aere.sqlite"))
+                try write("signed out", to: storage.protectedWebKit.appendingPathComponent(cookies), at: now.addingTimeInterval(-60))
+                try write("signed in", to: storage.webKitFolder.appendingPathComponent(cookies), at: now)
+                try write("only here", to: storage.webKitFolder.appendingPathComponent(other), at: now)
+                try write("a", to: storage.protectedRoot.appendingPathComponent("Backups/a/aere.sqlite"))
+                try write("b", to: storage.storageRoot.appendingPathComponent("Backups/b/aere.sqlite"))
+                let steps = Steps(failing: step, andAfter: crash), when = "\(crash ? "stopped at" : "failed only at") step \(step)"
+                storage.beforeStep = { _ in try steps.take() }
+                let root = storage.settle(now: now)
+                stopped = steps.reached
+                XCTAssertEqual(try visits(in: root.appendingPathComponent("aere.sqlite")), ["seen last"], "\(when), this launch")
+                func signIns() -> [String?] { [cookies, other].map { read(storage.webKitFolder.appendingPathComponent($0)) } }
+                if !crash { XCTAssertEqual(signIns(), ["signed in", "only here"], "\(when), this launch") }
+                storage.beforeStep = { _ in }
+                XCTAssertEqual(storage.settle(now: now), storage.protectedRoot, when)
+                XCTAssertEqual(try visits(in: storage.protectedRoot.appendingPathComponent("aere.sqlite")), ["seen last"], when)
+                XCTAssertEqual(signIns(), ["signed in", "only here"], when)
+                XCTAssertEqual(["a", "b"].map { read(storage.protectedRoot.appendingPathComponent("Backups/\($0)/aere.sqlite")) }, ["a", "b"], when)
             }
-            _ = storage.settle(now: now)
-            stopped = steps.taken >= last
-            storage.beforeStep = { _ in }
-            XCTAssertEqual(storage.settle(now: now), storage.protectedRoot, "step \(step)")
-            XCTAssertEqual(try visits(in: storage.protectedRoot.appendingPathComponent("aere.sqlite")), ["seen last"], "step \(step)")
-            XCTAssertEqual(read(storage.webKitFolder.appendingPathComponent(cookies)), "signed in", "step \(step)")
-            XCTAssertEqual(["a", "b"].map { read(storage.protectedRoot.appendingPathComponent("Backups/\($0)/aere.sqlite")) }, ["a", "b"], "step \(step)")
+            XCTAssertGreaterThan(step, 10)
         }
-        XCTAssertGreaterThan(step, 10)
     }
 
     /// Per profile, the cookies that were written last.
@@ -255,5 +351,11 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
             XCTAssertEqual(root, storage.protectedRoot)
         }
         XCTAssertEqual(ProtectedStorage.kind(of: elsewhere), .item)
+        // One to a disk that isn't there stays as it is.
+        let away = empty()
+        try FileManager.default.createDirectory(at: away.webKitFolder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: away.webKitFolder.path, withDestinationPath: "/Volumes/Not There/WebKit")
+        _ = away.settle(now: now)
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: away.webKitFolder.path), "/Volumes/Not There/WebKit")
     }
 }

@@ -90,7 +90,7 @@ One small `nonisolated` value type. `AereBuildIdentity.current` reads `Bundle.ma
 | Test pasteboards | `<bundle id>.test-passwords.<storage id>`; Little Arc `<bundle id>.test.<uuid>` (released when the panel closes) | bundle id + a unique id. Little Arc's was a fixed name shared by every run, lesson #182 |
 | Test data-store ledger | `/tmp/aere-test-datastores-<bundle id>.txt` | bundle id (was `/tmp/aere-test-datastores.txt`, lesson #180) |
 
-Since beta 54 a release has the store and WebKit's folder in its app group container, with links in the places above ([architecture, section 21](../architecture.md)). A Dev build has them where the table says.
+Since beta 54 a release has the store, the site icons and WebKit's folder in its app group container ([architecture, section 21](../architecture.md)). A Dev build has them where the table says.
 
 Left as they are, on purpose:
 - **`os.Logger` subsystems** (`com.sanskarthapa.Aere-Browser`): logs only, not storage. Filter Console by process name to tell the apps apart.

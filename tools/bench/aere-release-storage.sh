@@ -70,12 +70,22 @@ case "$cmd" in
     [[ -f "$ACTIVE" ]] || die "no active stash"
     dest="$(cat "$ACTIVE")"
     [[ -d "$dest/files" ]] || die "stash folder $dest is missing"
-    rm -f "$dest/COMPLETE"     # from here on the stash is partly back: never wipe against it again
     left="$dest/leftovers/$(date +%Y%m%d-%H%M%S)"
+    # The benchmark's copies are set aside first, also where the owner had nothing: their Aere would take one for theirs. (After a
+    # stash that stopped halfway, or a restore that did, what is there may be the owner's own.)
+    if [[ -f "$dest/COMPLETE" ]]; then
+      for p in "${PATHS[@]}"; do
+        rel="${p#$L/}"
+        [[ -e "$p" || -L "$p" ]] || continue
+        mkdir -p "$left/${rel:h}"
+        mv "$p" "$left/$rel" || die "could not move the benchmark's $rel aside; run restore again"
+      done
+    fi
+    rm -f "$dest/COMPLETE"     # from here on the stash is partly back: never wipe against it again
     for p in "${PATHS[@]}"; do
       rel="${p#$L/}"
       [[ -e "$dest/files/$rel" || -L "$dest/files/$rel" ]] || continue     # nothing of the owner's to put back
-      if [[ -e "$p" || -L "$p" ]]; then                                      # the benchmark's copy: set it aside
+      if [[ -e "$p" || -L "$p" ]]; then                                      # made since: set it aside
         mkdir -p "$left/${rel:h}"
         mv "$p" "$left/$rel" || die "could not move the benchmark's $rel aside; nothing else changed for it"
       fi
