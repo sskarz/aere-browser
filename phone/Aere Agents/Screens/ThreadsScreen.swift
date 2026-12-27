@@ -16,7 +16,7 @@ struct ThreadsScreen: View {
     @State private var words = ""
     @State private var folded: Set<String> = ["resolved"]
     @State private var filter: PhoneThreadFilter?
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     private static let groups = [("needsYou", "Needs you"), ("review", "Ready for review"), ("working", "Working"), ("idle", "Idle")]
@@ -114,7 +114,7 @@ private struct ThreadRow: View {
     let thread: RemoteThread
     /// By it, the newest change first.
     let made: [RemoteArtifactItem]
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
 
     /// Where code begins or ends, with its language: the line comes without its breaks, so only a known one is told from the code.

@@ -156,7 +156,7 @@ struct AskCard: View {
     let title: String
     let line: String
     let asking: Asking
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         Button { app.ask(asking) } label: {

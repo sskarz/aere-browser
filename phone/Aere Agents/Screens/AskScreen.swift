@@ -19,7 +19,7 @@ struct AskScreen: View {
     let project: UUID
     let chat: UUID
     let close: () -> Void
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(AskFits.self) private var fits
     @State private var shown: RemoteAsk?
     @State private var phase = Phase.asking

@@ -17,14 +17,16 @@ struct ChatView: View {
     /// Nil: nobody has written to this project's coordinator yet.
     let chat: UUID?
     let placeholder: String
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     @Environment(\.verticalSizeClass) private var height
     /// At the end of the page while its agent works: for Cue, who looks over the box then. (Not on a phone on its side.)
     private var room: CGFloat { height == .compact ? 0 : 30 }
 
-    private var shown: RemoteChat? { chat.flatMap { link.chats[$0] } }
+    private var shown: RemoteChat? { chat.flatMap { link.chats[$0] ?? (left?.id == $0 && !link.gone.contains($0) ? left : nil) } }
+    /// As it was when another page came over this one, until its Mac sends it again: the page stays where the reader was.
+    @State private var left: RemoteChat?
     private var outgoing: [PhoneLink.Outgoing] { link.outgoing(project: project, chat: chat) }
 
     private var box: MessageBox { .chat(mac: link.id, project: project, chat == link.project(project)?.coordinator?.id ? nil : chat) }
@@ -299,7 +301,17 @@ struct ChatView: View {
             unfolding.starts = { unfolds = Unfolds(row: $0, shows: $1, number: (unfolds?.number ?? 0) + 1) }
         }
         // (They hold this page, which holds them.)
-        .onDisappear { (heights.changed, unfolding.starts) = (nil, nil) }
+        .onDisappear {
+            (heights.changed, unfolding.starts) = (nil, nil)
+            // (`watching` lets go of it a moment later.)
+            left = chat.flatMap { link.gone.contains($0) ? nil : link.chats[$0] ?? left }
+        }
+        // (Set up again, or another Mac.)
+        .onChange(of: ObjectIdentifier(link)) { left = nil }
+        .onChange(of: chat.map { link.chats[$0] != nil }) { _, isHere in
+            // What came meanwhile doesn't draw itself.
+            if isHere == true, left != nil { (left, opened) = (nil, entries.last?.id) }
+        }
         .watching(chat, on: link)
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
     }
@@ -435,7 +447,7 @@ private struct Waits: View {
 private struct OutgoingView: View {
     let link: PhoneLink
     let message: PhoneLink.Outgoing
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     /// Most are there before anybody could press.
     @State private var isSlow = false
 
@@ -519,7 +531,7 @@ private struct WriteBox: View {
     @State private var own = UUID()
     /// The keyboard came for this box, not for one beside it. Until it is gone, which is later than the focus.
     private var isMine: Bool { app.writer == own }
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.isOverKeyboard) private var isOverKeyboard

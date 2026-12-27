@@ -21,7 +21,7 @@ struct NoteLine: View {
     let isNew: Bool
     @State private var isOpen = false
     @State private var isDrawn = false
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.unfolding) private var unfolding
