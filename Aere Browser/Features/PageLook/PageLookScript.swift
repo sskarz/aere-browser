@@ -212,7 +212,9 @@ nonisolated enum PageLookScript {
       const logoMark = (img) => {
         const src = img.currentSrc || img.src || '';
         const w = img.clientWidth, h = img.clientHeight;
-        if (!w || !h || h > 120 || w > 400 || !img.complete || !img.naturalWidth || /\.(jpe?g|avif)([?#]|$)/i.test(src)) { return null; }
+        // (A site can size its logo by the letters the person chose: Wikipedia's is 464 wide on a phone with the largest.)
+        const grown = Math.max(1, parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 || 1);
+        if (!w || !h || h > 120 * grown || w > 400 * grown || !img.complete || !img.naturalWidth || /\.(jpe?g|avif)([?#]|$)/i.test(src)) { return null; }
         if (logos.has(src)) { return logos.get(src); }
         let result = null;
         try {
