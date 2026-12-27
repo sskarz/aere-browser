@@ -134,7 +134,7 @@ message goes to it (`AppModel.goOn`). Each says who makes it, with the same line
 
 - That is `newChat` with `RemoteChatSetup.goesOnFrom`. The Mac takes the place of the earlier chat (its folder, or the same copy), hands over its record, and sends the short
   note in one turn with the message (`AgentPaneChat.openingNote`).
-- It is the same chat on the phone too: what was said stays on screen, and "Codex picks up" comes under it. The line opens to what the agent was told; from a Mac with an
+- It is the same chat on the phone too: what was said stays on screen, and "Codex picks up" comes under it. The page stays the one it was, though the chat has another id from then on (`AppModel.goOn`, `shownAs`): the pen draws its stroke to the end and pictures stay (`PhoneMedia.moves`). The line opens to what the agent was told; from a Mac with an
   Aere older than 2026-12-27, where the earlier chat is one of its own, also to that chat (`RemoteChatState.earlier`).
 - An earlier chat that isn't open on the Mac is opened there first, out of sight. Refused while it works or asks something, and when it can't be opened and Aere has no copy.
 

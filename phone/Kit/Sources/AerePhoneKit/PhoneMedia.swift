@@ -48,7 +48,6 @@ public final class PhoneMediaItem {
     }
 
     public nonisolated let name: PhoneMediaName
-    nonisolated let chat: UUID
     public private(set) var state = State.looking
     /// The person pressed it, and nothing has come yet.
     public private(set) var isWaiting = false
@@ -86,6 +85,8 @@ public final class PhoneMediaItem {
     /// Counts the pictures it had: another one is drawn anew.
     public private(set) var version = 0
 
+    /// (A chat goes on with another agent under another id: `PhoneMedia.moves`.)
+    @ObservationIgnored fileprivate(set) var chat: UUID
     @ObservationIgnored private weak var media: PhoneMedia?
     /// Where it stands about to be seen. (The same one can stand in a step and in the answer.)
     @ObservationIgnored private var near: Set<UUID> = []
@@ -384,7 +385,7 @@ public final class PhoneMedia {
     init(_ link: PhoneLink) { self.link = link }
 
     public func item(_ name: PhoneMediaName, in chat: UUID) -> PhoneMediaItem {
-        let key = Key(chat: chat, target: name.target)
+        let chat = now(chat), key = Key(chat: chat, target: name.target)
         if let item = items[key] { return item }
         let item = PhoneMediaItem(name, in: chat, of: self)
         if let size = sizes[key] { item.take(size) }
@@ -395,6 +396,31 @@ public final class PhoneMedia {
     // MARK: From the link
 
     private var sizes: [Key: CGSize] = [:]
+    /// The id a chat goes on under. The page may still ask for what is in the earlier one.
+    private var moved: [UUID: UUID] = [:]
+    private func now(_ chat: UUID) -> UUID {
+        var chat = chat
+        while let next = moved[chat] { chat = next }
+        return chat
+    }
+
+    /// The chat goes on with another agent as `new`: what is on screen stays as it is.
+    func moves(from old: UUID, to new: UUID) {
+        guard moved[old] == nil, now(new) != old else { return }
+        moved[old] = new
+        for (key, item) in items where key.chat == old {
+            items[key] = nil
+            let key = Key(chat: new, target: key.target)
+            // (What was sent with the message that went on is there already.)
+            guard items[key] == nil else { continue }
+            item.chat = new
+            items[key] = item
+        }
+        for (key, size) in sizes where key.chat == old {
+            sizes[key] = nil
+            sizes[Key(chat: new, target: key.target)] = size
+        }
+    }
 
     /// All of a chat came. Before the page has it.
     func comes(_ chat: RemoteChat) {
