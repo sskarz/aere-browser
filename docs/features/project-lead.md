@@ -25,9 +25,8 @@ injected prompt, no forced mode or permissions; Aere adds tools and a skill file
   message says "From <thread> (hand-off)".
 - **Reports** from threads (and the Lead) land in **Needs you** as "Report: <thread> · <text>".
 - **Hand to ▸ <agent>** in a thread's right-click menu: Aere writes a note (what the thread was asked, where it works,
-  its latest answer), the person edits it in a sheet ("Hand Off" / "Cancel"), and the other agent starts with it as its
-  first message, in the same folder or copy. The first hand-off in a project adds one line: "The note goes to <agent>,
-  and so to its provider, like anything you send it." The original thread goes on until the person ends it, and its
+  its latest answer) and the other agent starts with it, in the same folder or copy. (Until 2026-12-27 a sheet showed the note first; now one
+  line in the new thread does: [earlier-chat-and-memory.md](earlier-chat-and-memory.md#another-agent-takes-over).) The original thread goes on until the person ends it, and its
   copy is kept while the new chat works in it.
 
 ## The tools (`ProjectMCPTools`, served by `AgentMCPServer` to pane chats of a project)
@@ -58,4 +57,4 @@ changed. It holds no key and changes no setting.
 skill written, row, one per project), every tool end to end, the "From the Lead" marker (light/dark snapshots
 `project-lead-*`), threads limited to `report`, the thread limit, bad arguments, another project's Lead refused, a
 thread's question left to the person with Lead messages queued (cap 5) and sent in order after the answer, Hand to
-(note, edit, privacy line once, Cancel), and the skill file.
+(at once, one line), and the skill file.

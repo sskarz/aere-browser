@@ -172,7 +172,7 @@ enum EarlierChats {
 
     /// The same by its words, for a chat whose agent told it again (it doesn't know who wrote what).
     static func isNote(text: String) -> Bool { text.hasPrefix(noteStart) || text.contains(EarlierChatTool.pointer) }
-    nonisolated static let noteStart = "Picking up from \""
+    nonisolated static let noteStart = AgentPickUp.start
 
     /// The name of the chat that `note` is about: the chat that goes on from it keeps it. Nil for anything else, and for a chat that had no name.
     nonisolated static func title(in note: String) -> String? {
@@ -188,9 +188,9 @@ enum EarlierChats {
         return title.isEmpty ? nil : title
     }
 
-    /// How a note ends that the person's message follows in the same turn (`AgentPaneChat.openingNote`).
-    nonisolated static let messageFollows = "What the person writes next comes right after this note."
-    nonisolated static func endOfOpeningNote(in text: String) -> String.Index? { text.hasPrefix(noteStart) ? text.range(of: messageFollows)?.upperBound : nil }
+    /// Where the note that a chat goes on with ends in what its agent tells (the message that went with it comes right after), and
+    /// whether that is all of it.
+    nonisolated static func endOfOpeningNote(in text: String) -> String.Index? { AgentPickUp.end(in: text) }
     nonisolated static func isWholeOpeningNote(_ text: String) -> Bool { endOfOpeningNote(in: text) == text.endIndex }
 
     /// Whether a message from `from` is the note a chat that carries on begins with.

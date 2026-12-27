@@ -253,6 +253,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             return refreshState()
         }
         transcript.hidesRelays = !shown.state.isCoordinator
+        transcript.agentName = shown.state.agentName
         var entries = shown.entries.map { RemoteIn.entry($0) }
         if shown.isCut {
             // Its own number: no entry has a negative one.

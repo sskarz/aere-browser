@@ -809,8 +809,10 @@ extension AgentPaneE2ETests {
         let old = try await paneCoordinator(controller, space.id, message: "Plan the site")
         let first = try XCTUnwrap(old.agentSessionID)
         controller.agentPaneController.switchAgent(of: old, to: rig.launcher.choiceList[0])
-        await soon(8) { ProjectSpaces.coordinator(in: space.id).map { $0 !== old && $0.phase == .ready && $0.entries.count >= 2 } ?? false }
+        await soon(8) { ProjectSpaces.coordinator(in: space.id).map { $0 !== old && $0.phase == .ready } ?? false }
         let next = try XCTUnwrap(ProjectSpaces.coordinator(in: space.id))
+        XCTAssertTrue(next.send("Go on", context: [], contextNames: nil))
+        await soon(8) { !next.isTakingOver && !next.isBusy }
         ProjectCoordinator.saveNow(next)
         XCTAssertEqual(ProjectChatStore.record(next.projectKey)?.earlierSessions, [.init(kind: .claude, id: first)])
         let second = try XCTUnwrap(next.agentSessionID)

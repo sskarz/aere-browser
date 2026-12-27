@@ -48,7 +48,6 @@ public final class PhoneMediaItem {
     }
 
     public nonisolated let name: PhoneMediaName
-    nonisolated let chat: UUID
     public private(set) var state = State.looking
     /// The person pressed it, and nothing has come yet.
     public private(set) var isWaiting = false
@@ -86,6 +85,8 @@ public final class PhoneMediaItem {
     /// Counts the pictures it had: another one is drawn anew.
     public private(set) var version = 0
 
+    /// (A chat goes on with another agent under another id: `PhoneMedia.moves`.)
+    @ObservationIgnored fileprivate(set) var chat: UUID
     @ObservationIgnored private weak var media: PhoneMedia?
     /// Where it stands about to be seen. (The same one can stand in a step and in the answer.)
     @ObservationIgnored private var near: Set<UUID> = []
@@ -153,10 +154,11 @@ public final class PhoneMediaItem {
         isAsking = true
         asked = Date()
         if press != nil { isWaiting = true }
-        let answer = await media.ask(.init(name.target, press: press, part: isNear && kind != .audio ? .init(of: .small) : nil), in: chat)
+        let place = chat, answer = await media.ask(.init(name.target, press: press, part: isNear && kind != .audio ? .init(of: .small) : nil), in: place)
         isAsking = false
         if press != nil { isWaiting = false }
-        if let answer { take(answer) } else if media.isOn(chat), press != nil || state == .looking { state = .known(.offline) }
+        // (Another agent took over meanwhile: asked for in the chat's old place.)
+        if let answer { take(answer) } else if place != chat { asksAgain = true } else if media.isOn(chat), press != nil || state == .looking { state = .known(.offline) }
         guard asksAgain else { return }
         asksAgain = false
         lookAgain()
@@ -244,7 +246,13 @@ public final class PhoneMediaItem {
             (data, from, mark) = (first.data, first.data.count, first.mark)
         }
         while true {
-            guard !Task.isCancelled, let media, let answer = await media.ask(.init(name.target, part: .init(of: size, from: from)), in: chat), !Task.isCancelled else { return nil }
+            let place = chat, answer = await media?.ask(.init(name.target, part: .init(of: size, from: from)), in: place)
+            guard !Task.isCancelled else { return nil }
+            guard let answer else {
+                // (Another agent took over meanwhile.)
+                if place != chat, media?.isOn(chat) == true { continue }
+                return nil
+            }
             guard let part = answer.part else {
                 if answer.state != .here { take(answer) }
                 return nil
@@ -384,7 +392,7 @@ public final class PhoneMedia {
     init(_ link: PhoneLink) { self.link = link }
 
     public func item(_ name: PhoneMediaName, in chat: UUID) -> PhoneMediaItem {
-        let key = Key(chat: chat, target: name.target)
+        let chat = now(chat), key = Key(chat: chat, target: name.target)
         if let item = items[key] { return item }
         let item = PhoneMediaItem(name, in: chat, of: self)
         if let size = sizes[key] { item.take(size) }
@@ -395,9 +403,36 @@ public final class PhoneMedia {
     // MARK: From the link
 
     private var sizes: [Key: CGSize] = [:]
+    /// The id a chat goes on under. The page may still ask for what is in the earlier one.
+    private var moved: [UUID: UUID] = [:]
+    private func now(_ chat: UUID) -> UUID {
+        var chat = chat
+        while let next = moved[chat] { chat = next }
+        return chat
+    }
+
+    /// The chat goes on with another agent as `new`: what is on screen stays as it is.
+    func moves(from old: UUID, to new: UUID) {
+        guard moved[old] == nil, now(new) != old else { return }
+        moved[old] = new
+        for (key, item) in items where key.chat == old {
+            items[key] = nil
+            let key = Key(chat: new, target: key.target)
+            // (What was sent with the message that went on is there already.)
+            guard items[key] == nil else { continue }
+            item.chat = new
+            items[key] = item
+        }
+        for (key, size) in sizes where key.chat == old {
+            sizes[key] = nil
+            sizes[Key(chat: new, target: key.target)] = size
+        }
+    }
 
     /// All of a chat came. Before the page has it.
     func comes(_ chat: RemoteChat) {
+        // (That Mac went back to the agent before.)
+        moved[chat.id] = nil
         for (target, size) in chat.sizes ?? [:] where size.count == 2 && size.allSatisfy({ $0 >= 1 && $0.isFinite }) {
             let key = Key(chat: chat.id, target: target), size = CGSize(width: size[0], height: size[1])
             sizes[key] = size
@@ -441,7 +476,9 @@ public final class PhoneMedia {
     }
 
     var second: Double { link?.second ?? 1 }
-    func isOn(_ chat: UUID) -> Bool { link?.isOn == true && link?.isWatching(chat) == true }
+    func isOn(_ chat: UUID) -> Bool { link?.isOn == true && link?.isWatching(chat) == true && (link?.chats[chat] != nil || !isMoved(to: chat)) }
+    /// Its Mac may not have it yet.
+    private func isMoved(to chat: UUID) -> Bool { moved.values.contains(chat) }
 
     func ask(_ ask: RemoteMediaAsk, in chat: UUID) async -> RemoteMedia? {
         // (What the person pressed waits for nothing.)

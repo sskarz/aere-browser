@@ -858,7 +858,7 @@ extension AgentPaneE2ETests {
 
     // MARK: Hand to
 
-    func testHandToStartsAnotherAgentWithAnEditableNote() async throws {
+    func testHandToStartsAnotherAgentOnTheWorkAtOnce() async throws {
         let rig = paneRig()
         let (controller, window, space, _) = try coordinatorProject("handoff-site")
         let panes = controller.agentPaneController
@@ -872,12 +872,6 @@ extension AgentPaneE2ETests {
         try await paneSend("Fix the export button", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
 
-        var shownNote: String?
-        BrowserWindowController.testHandOffAnswer = { note in
-            shownNote = note
-            return note + "\nAlso check Safari."
-        }
-        addTeardownBlock { MainActor.assumeIsolated { BrowserWindowController.testHandOffAnswer = nil } }
         let menu = try XCTUnwrap(controller.threadRowMenu(.live(source.projectKey)))
         let handTo = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.handTo")?.submenu)
         let claude = try XCTUnwrap(handTo.item(withIdentifier: "aere.menu.handTo.claude"))
@@ -889,29 +883,77 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(next === source)
         XCTAssertEqual(next.projectSpaceID, space.id)
         XCTAssertEqual(next.workplace.workingFolder, source.workplace.workingFolder, "it works where the thread worked")
-        let note = try XCTUnwrap(shownNote)
+        XCTAssertNil(window.attachedSheet, "nothing is asked")
+        let first = try XCTUnwrap(next.entries.first)
+        XCTAssertEqual(first.from, "Fix the export button (hand-off)")
+        guard case .user(let note, _) = first.kind else { return XCTFail("\(first.kind)") }
         XCTAssertTrue(note.hasPrefix("Picking up from \"Fix the export button\" (Claude Code)."), note)
         XCTAssertTrue(note.contains("What it was asked:\nFix the export button"), note)
         XCTAssertTrue(note.contains("Where it got to:\nYou said: Fix the export button"), note)
-        XCTAssertNotNil(BrowserWindowController.lastHandOffPrivacyLine, "the first hand-off says the note goes to the provider")
-        let first = try XCTUnwrap(next.entries.first)
-        XCTAssertEqual(first.from, "Fix the export button (hand-off)")
-        if case .user(let text, _) = first.kind { XCTAssertTrue(text.hasSuffix("Also check Safari."), text) } else { XCTFail() }
+        XCTAssertTrue(note.hasSuffix(AgentPickUp.carryOn), note)
         XCTAssertTrue(panes.panelThread === next, "the hand-off is on screen, in the panel")
         XCTAssertFalse(source.phase == .closed, "the first thread goes on until the person ends it")
 
-        // The second hand-off in the project doesn't repeat the line; Cancel starts nothing.
-        var askedAgain = false
-        BrowserWindowController.testHandOffAnswer = { _ in
-            askedAgain = true
-            return nil
-        }
-        let again = try XCTUnwrap(controller.threadRowMenu(.live(source.projectKey))?.item(withIdentifier: "aere.menu.handTo")?.submenu)
-        let pickAgain = try XCTUnwrap(again.item(withIdentifier: "aere.menu.handTo.claude"))
-        again.performActionForItem(at: again.index(of: pickAgain))
-        let offered = await waitUntil(timeout: 5) { askedAgain }
-        XCTAssertTrue(offered, "the note was offered again")
-        XCTAssertNil(BrowserWindowController.lastHandOffPrivacyLine)
-        XCTAssertEqual(panes.chats.count, 3, "the coordinator, the thread and its hand-off")
+        // One line, not the note as a message.
+        // (Rows are drawn a moment after their entries come.)
+        _ = await waitUntil(timeout: 2) { panes.threadPane?.view?.transcript.pickUpRows.isEmpty == false }
+        window.layoutIfNeeded()
+        let line = try XCTUnwrap(panes.threadPane?.view?.transcript.pickUpRows.first)
+        XCTAssertEqual(line.line, "Claude Code picks up")
+        XCTAssertFalse(line.agents.isSwitch, "the same agent: one logo")
+        XCTAssertEqual(line.told.first?.text, "Fix the export button")
+    }
+
+    // MARK: Another agent takes over
+
+    /// (2026-12-27) A project's coordinator and a thread go on as themselves: the same key, number and rows, and the project's agent
+    /// changes with the first message, not before.
+    func testAnotherAgentTakesOverACoordinatorAndAThread() async throws {
+        let rig = paneRig()
+        let choices = [AgentPaneAgentKind.claude, .codex].map { AgentPaneAgentChoice(kind: $0, displayName: AereAgent(kind: $0).displayName, isAvailable: true, unavailableReason: nil, models: []) }
+        rig.launcher.choiceList = choices
+        rig.launcher.historyByKind = [.claude: [], .codex: []]
+        let (controller, window, space, _) = try coordinatorProject("switch-site")
+        let panes = controller.agentPaneController
+        let old = try await paneCoordinator(controller, space.id, message: "Plan the site")
+        _ = await paneWaitTurn(controller)
+        let rows = old.entries.count, before = AereProjects.project(space.id)?.coordinator
+        panes.switchAgent(of: old, to: choices[1])
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id).map { $0 !== old && $0.phase == .ready } == true }
+        let lead = try XCTUnwrap(ProjectSpaces.coordinator(in: space.id))
+        XCTAssertEqual(lead.choice.kind, .codex)
+        XCTAssertEqual(lead.projectKey, old.projectKey)
+        XCTAssertEqual(lead.entries.count, rows + 1)
+        XCTAssertTrue(lead.isTakingOver)
+        XCTAssertEqual(AereProjects.project(space.id)?.coordinator, before, "not before it has something of it")
+        ProjectCoordinator.saveNow(lead)
+        XCTAssertEqual(ProjectChatStore.record(lead.projectKey)?.kind, .claude, "quitting now leaves it as it was")
+        XCTAssertEqual(ProjectChatStore.record(lead.projectKey)?.sessionID, old.agentSessionID)
+        XCTAssertEqual(try paneView(controller).transcript.pickUpRows.map(\.line), ["Codex picks up"])
+        XCTAssertTrue(lead.send("Go on", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 8) { rig.launcher.clients.last?.prompts.count == 1 && !lead.isBusy }
+        XCTAssertFalse(lead.isTakingOver)
+        XCTAssertEqual(AereProjects.project(space.id)?.coordinator, .codex)
+        ProjectCoordinator.saveNow(lead)
+        let record = try XCTUnwrap(ProjectChatStore.record(lead.projectKey))
+        XCTAssertEqual(record.kind, .codex)
+        XCTAssertEqual(record.earlierSessions?.map(\.kind), [.claude])
+        XCTAssertEqual(old.phase, .closed)
+
+        // A thread, open in the panel, cut off half way.
+        controller.startAgentThread(.claude, task: "[slow] Fix the footer")
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).first?.isRunning == true }
+        let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first), number = thread.projectThreadNumber
+        XCTAssertNotNil(number)
+        panes.switchAgent(of: thread, to: choices[1])
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).first.map { $0 !== thread && $0.choice.kind == .codex && $0.isRunning } == true }
+        let next = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
+        XCTAssertEqual(ProjectSpaces.threads(in: space.id).count, 1, "the same thread")
+        XCTAssertEqual(next.projectKey, thread.projectKey)
+        XCTAssertEqual(next.projectThreadNumber, number)
+        XCTAssertTrue(next.isRunning, "it carries on by itself")
+        next.cancel()
+        _ = await waitUntil(timeout: 5) { !next.isBusy }
+        _ = window
     }
 }
