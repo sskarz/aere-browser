@@ -4,7 +4,7 @@
 //
 //  (Agents redesign PR 4, 2026-12-14) The window's side of a project's coordinator: the threads panel's rows, and
 //  changing the coordinator's agent (it carries on with a summary, like Switch agent). (Agent experience PR A) What
-//  threads may do without asking moved to the panel's Context tab (BrowserWindowController+ProjectPage.swift).
+//  threads may do without asking is in the project's settings (ProjectSettingsCard.swift).
 //
 
 import AppKit

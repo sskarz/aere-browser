@@ -167,7 +167,7 @@ extension BrowserWindowController {
     // MARK: The project menu (PR 3; Agent experience PR A)
 
     /// The project menu (▾ in the page header, ··· on the sidebar row, a right-click on it). Changing the coordinator's agent
-    /// is its composer chip; what threads may do without asking is in the Context tab.
+    /// is its composer chip; what threads may do without asking is in its settings.
     func projectMenu(_ id: UUID) -> NSMenu? {
         let menu = projectItemMenu(id)?.build()
         if menu != nil { Self.lastProjectMenu = menu }
@@ -183,8 +183,9 @@ extension BrowserWindowController {
             menu.own.append(.action(.init("Start a New Coordinator Chat" + (asks ? "…" : ""), "aere.menu.project.newCoordinator",
                                           isEnabled: hasCoordinatorChat(in: id)) { [weak self] in self?.startNewCoordinatorChat(in: id) }))
         }
+        menu.own.append(.action(.init("Project Settings…", "aere.menu.project.settings") { [weak self] in self?.showProjectSettings(id) }))
         menu.own.append(.action(.init("Change Icon…", "aere.menu.project.icon") { [weak self] in self?.changeProjectIcon(id) }))
-        menu.own.append(.action(.init("Folders…", "aere.menu.project.folders") { [weak self] in self?.showProjectFolders(id) }))
+        menu.own.append(.action(.init("Folders…", "aere.menu.project.folders") { [weak self] in self?.showProjectSettings(id, at: .folders) }))
         let muted = ProjectSpaces.isMuted(id)
         menu.own.append(.action(.init("Mute Notifications", "aere.menu.muteProject", isOn: muted) { ProjectSpaces.setMuted(id, !muted) }))
         if project.isArchived {
@@ -203,10 +204,10 @@ extension BrowserWindowController {
         return menu
     }
 
-    /// "Folders…": the project's page with its Context tab.
-    func showProjectFolders(_ id: UUID) {
+    /// "Project Settings…" and "Folders…": the project's page with its settings over it.
+    func showProjectSettings(_ id: UUID, at section: ProjectSettingsCard.Section = .general) {
         if openProjectID != id || !showsProjectPage { openProjectPage(id) }
-        showProjectContext()
+        showProjectSettings(at: .init(section: section))
     }
 
     /// "Change Icon…": the icon popover (as in New project), under the page header's stamp or the sidebar row.

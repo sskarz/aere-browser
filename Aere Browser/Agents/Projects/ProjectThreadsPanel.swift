@@ -1167,12 +1167,12 @@ final class ProjectFilterButton: FlippedDrawnView {
     }
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
 
-    init() {
+    init(identifier: String = "aere.threads.filter", label: String = "Filter threads") {
         super.init(frame: .zero)
-        ScribbleLabels.identify(self, "aere.threads.filter", label: "Filter threads")
+        ScribbleLabels.identify(self, identifier, label: label)
         setAccessibilityElement(true)
         setAccessibilityRole(.popUpButton)
-        toolTip = "Filter threads"
+        toolTip = label
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

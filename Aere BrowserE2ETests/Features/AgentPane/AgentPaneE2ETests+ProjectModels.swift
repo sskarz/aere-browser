@@ -3,7 +3,7 @@ import AereAgentKit
 import AppKit
 import XCTest
 
-/// (Project models) A project's coordinator and threads start on the models its Context tab says: Automatic at first, then
+/// (Project models) A project's coordinator and threads start on the models its settings say: Automatic at first, then
 /// the person's picks. What is picked in a project never changes the chats outside it.
 extension AgentPaneE2ETests {
     private static func models(_ opus: String = "opus") -> [AgentChatConfigOption] {
@@ -51,12 +51,9 @@ extension AgentPaneE2ETests {
         let first = try await startModelsThread(controller, space, "Tidy the README")
         XCTAssertEqual(model(first), "sonnet", "Automatic: a smaller one")
 
-        // The Context tab shows both and changes them.
-        controller.showProjectContext()
-        controller.refreshProjectDesk()
-        window.layoutIfNeeded()
-        let section = controller.projectDesk.threadsPanel.context.modelsSection
-        XCTAssertEqual(section.rows.map(\.value), ["Opus 5.6", "Sonnet 5.6"])
+        // The project's settings show both and changes them.
+        let section = try XCTUnwrap(showProjectSettings(controller, window, at: .general).card).modelsView
+        XCTAssertEqual(section.models.map(\.value), ["Opus 5.6", "Sonnet 5.6"])
         XCTAssertNotNil(driver.findView(identifier: "aere.context.models.coordinator", in: window))
         await paneSnapshot(window, "project-models-light")
         await paneSnapshot(window, "project-models-dark")

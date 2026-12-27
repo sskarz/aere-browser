@@ -4,7 +4,7 @@ import AppKit
 import XCTest
 
 /// (Agent experience PR C) Where artifacts are listed, in a real window: the shelf and the grid of a project's panel,
-/// the search over both, a thread's chip, the Context tab's About line, Library ▸ Artifacts and the Command Bar. Every
+/// the search over both, a thread's chip, the About line in the project's settings, Library ▸ Artifacts and the Command Bar. Every
 /// artifact is made through `AereArtifacts.create`, into a temporary folder. design.md mockups 01, 05 and 14.
 extension AgentPaneE2ETests {
     private func artifactProject(_ name: String) async throws -> (BrowserWindowController, NSWindow, Space) {
@@ -125,9 +125,8 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(panel.showsGrid)
         XCTAssertNotNil(driver.findView(identifier: "aere.artifacts.shelf", in: window))
 
-        controller.showProjectContext()
-        controller.refreshProjectDesk()
-        XCTAssertTrue(panel.context.aboutText.contains("3 artifacts"), panel.context.aboutText)
+        let about = try XCTUnwrap(showProjectSettings(controller, window, at: .general).card).aboutText
+        XCTAssertTrue(about.contains("3 artifacts"), about)
     }
 
     func testLibraryListsTheProfilesArtifactsByProject() async throws {

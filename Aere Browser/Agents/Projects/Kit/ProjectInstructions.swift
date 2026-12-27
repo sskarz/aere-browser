@@ -4,8 +4,8 @@
 //
 //  (Project instructions, 2026-12-22, part 3 of "Build all three") What the person wrote for every chat of one project.
 //
-//    - One text, `<storage folder>/Project Kits/<project>/instructions.md`, written only in the Context tab
-//      (`ProjectInstructionsCard`). No agent can change it.
+//    - One text, `<storage folder>/Project Kits/<project>/instructions.md`, written only in the project’s
+//      settings (`ProjectInstructionsBox`). No agent can change it.
 //    - A chat of the project, with any agent, gets it word for word when its agent starts, through that agent's own way of
 //      adding to its instructions; Aere puts nothing before, after or into it. This is the one text of the person's that
 //      Aere hands to an agent as instructions (Sanskar's pick, 2026-12-22, an exception to "no injected prompts"):

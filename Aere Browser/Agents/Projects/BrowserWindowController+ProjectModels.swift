@@ -2,7 +2,7 @@
 //  BrowserWindowController+ProjectModels.swift
 //  Aere Browser
 //
-//  (Project models, 2026-12-22) The Context tab's Models section: its rows and the menu that changes one. The models
+//  (Project models, 2026-12-22) The Models in a project's settings: its rows and the menu that changes one. The models
 //  listed are the agent's own (as it last sent them), never a list of Aere's.
 //
 
@@ -11,8 +11,8 @@ import AppKit
 import Foundation
 
 extension BrowserWindowController {
-    func wireProjectModels(_ context: ProjectContextView) {
-        context.modelsSection.onPress = { [weak self] role, view in
+    func wireProjectModels(_ context: ProjectContextActions) {
+        context.onPressModel = { [weak self] role, view in
             guard let self, let project = self.openProject, !project.isArchived else { return }
             self.popUpProjectMenu(self.projectModelMenu(role, for: project), from: view)
         }
