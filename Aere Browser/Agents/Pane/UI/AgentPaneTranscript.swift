@@ -10,6 +10,8 @@
 //
 //  Rows are AppKit views stacked in a flipped document view. A flush from the chat updates only the rows that changed
 //  and moves the ones below them (no full rebuild per chunk); the view follows the bottom while it is scrolled there.
+//  A chat that comes in makes only the rows round what is in view; the others wait (`AgentPaneWaitingRow`) until the reader
+//  comes near them (`makeNear`, docs/features/long-chats.md).
 //
 
 import AereAgentKit
@@ -298,7 +300,8 @@ final class AgentPaneRelayRow: AgentPaneRowView {
         text.font = AereTheme.nsBodyFont(size: style.noteSize)
     }
 
-    override func height(forWidth width: CGFloat) -> CGFloat { line == nil ? 0 : 22 }
+    override func height(forWidth width: CGFloat) -> CGFloat { line == nil ? 0 : Self.lineHeight }
+    static let lineHeight: CGFloat = 22
 
     override func layout() {
         super.layout()
@@ -1418,6 +1421,7 @@ final class AgentPaneWorkingView: FlippedView {
 /// The scrolling transcript.
 final class AgentPaneTranscriptView: NSScrollView {
     private let document = FlippedView()
+    /// One for every entry; those the reader hasn't come near are `AgentPaneWaitingRow`s, which aren't in the window.
     private(set) var rows: [AgentPaneRowView] = []
     private var heights: [CGFloat] = []
     /// Trails and steps the person opened or folded (kept when rows are made again for the same chat).
@@ -1509,7 +1513,11 @@ final class AgentPaneTranscriptView: NSScrollView {
     var onSelecting: (() -> Void)?
 
     /// (Not while its frame changes: what is round it isn't there yet. The layout says it.)
-    @objc private func scrolled() { if !isPlacing { onWordsMoved?() } }
+    @objc private func scrolled() {
+        guard !isPlacing else { return }
+        makeNear()
+        onWordsMoved?()
+    }
 
     /// Whether something of the chat is in `rect` of `view`.
     func hasWords(in rect: NSRect, of view: NSView) -> Bool {
@@ -1525,12 +1533,15 @@ final class AgentPaneTranscriptView: NSScrollView {
         didSet {
             guard style != oldValue else { return }
             let follow = isAtBottom || rows.isEmpty
-            rows.forEach { $0.style = style }
-            joinSteps()
-            let width = rowWidth
-            heights = rows.map { $0.height(forWidth: width) }
-            place()
-            if follow { scrollToBottom() }
+            arranging {
+                rows.forEach { $0.style = style }
+                joinSteps()
+                let width = rowWidth
+                heights = rows.map { $0.height(forWidth: width) }
+                place()
+                if follow { scrollToBottom() }
+            }
+            makeNear(atEnd: follow)
         }
     }
     /// The rows from top to bottom, by their place in `rows`: a note's line stands above the steps it opens, also those
@@ -1549,7 +1560,12 @@ final class AgentPaneTranscriptView: NSScrollView {
         document.addSubview(working)
         ScribbleLabels.identify(self, "aere.agentPane.transcript", label: "Conversation")
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
+        // VoiceOver was turned on while the chat is open: it needs every row.
+        voiceOver = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self] _, _ in
+            Task { @MainActor [weak self] in self?.makeNear() }
+        }
     }
+    private var voiceOver: NSKeyValueObservation?
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -1576,13 +1592,26 @@ final class AgentPaneTranscriptView: NSScrollView {
         let leaving = chat == shownChat ? nil : chatLeaving()
         defer { if let leaving { fade(leaving) } }
         if chat != shownChat { expansion.clear() }
+        drawn = chat == nil || chat != shownChat ? [:] : heightsNow()
         shownChat = chat
-        rows.forEach { $0.removeFromSuperview() }
-        rows = []
-        heights = []
         isReloading = true
+        arranging {
+            rows.forEach { $0.removeFromSuperview() }
+            rows = []
+            heights = []
+        }
         apply(entries, changed: IndexSet(integersIn: 0..<entries.count))
         isReloading = false
+        drawn = [:]
+    }
+    /// While the same chat comes in again: how high its rows were, so that someone who reads further up finds their place.
+    private var drawn: [Int: (entry: AgentPaneEntry, known: AgentPaneWaitingRow.Known)] = [:]
+
+    private func heightsNow() -> [Int: (entry: AgentPaneEntry, known: AgentPaneWaitingRow.Known)] {
+        let width = rowWidth
+        var now: [Int: (entry: AgentPaneEntry, known: AgentPaneWaitingRow.Known)] = [:]
+        for (row, height) in zip(rows, heights) { now[row.entry.id] = (row.entry, .init(width: width, style: style, height: height)) }
+        return now
     }
     private var isReloading = false
 
@@ -1592,6 +1621,13 @@ final class AgentPaneTranscriptView: NSScrollView {
     }
 
     private func update(_ entries: [AgentPaneEntry], changed: IndexSet) {
+        var follow = false
+        arranging { follow = arrange(entries, changed: changed) }
+        makeNear(atEnd: follow)
+    }
+
+    /// Returns whether the end stays in view.
+    private func arrange(_ entries: [AgentPaneEntry], changed: IndexSet) -> Bool {
         // (Demo feedback 2026-12-12) A message the person just sent always brings the view down to it, even when an
         // opened tool step above had scrolled the bottom out of view.
         let sentNow = changed.contains { index in
@@ -1601,7 +1637,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             return !isNote(entries[index]) && entries[index].from != AgentPaneChat.forwardedSource && !hides(entries[index])
         }
         // (Review) "Started by …" only for the chat's real first message: none once earlier ones were trimmed away.
-        let firstMessage = entries.firstIndex { if case .user = $0.kind { true } else { false } }.flatMap { first in
+        firstMessage = entries.firstIndex { if case .user = $0.kind { true } else { false } }.flatMap { first in
             entries[..<first].contains { entry in
                 guard case .notice(let text, _) = entry.kind else { return false }
                 return text.hasPrefix(AgentPaneChat.trimmedNotePrefix) || text == ProjectChatStore.trimmedNotice
@@ -1613,40 +1649,171 @@ final class AgentPaneTranscriptView: NSScrollView {
         var stepsChanged = false
         let follow = isAtBottom || rows.isEmpty || sentNow
         let width = rowWidth
+        // (A chat that comes in: `makeNear` makes the rows it needs. A row or two that arrive are made here.)
+        let waits = isReloading || entries.count - known > Self.fewestMade
+        let held = follow || isReloading ? nil : rowInView()
         for index in changed.sorted() where index < entries.count {
             let entry = entries[index]
             if index >= rows.count || isNote(entry) { notesChanged = true }
             if case .activity = entry.kind { stepsChanged = true }
-            if index < rows.count, sameRow(rows[index].entry, entry) {
+            if index < rows.count, let waiting = rows[index] as? AgentPaneWaitingRow {
+                // (As it was: it keeps the height it is known to have.)
+                if waiting.entry == entry, waiting.isStart == (hides(entry) && index == firstMessage) { continue }
+                rows[index] = waitingRow(entry, at: index)
+            } else if index < rows.count, sameRow(rows[index].entry, entry) {
                 rows[index].update(entry)
             } else if index < rows.count {
                 rows[index].removeFromSuperview()
-                rows[index] = makeRow(entry)
+                rows[index] = makeRow(entry, before: index)
             } else {
                 while rows.count < index {
-                    let row = makeRow(entries[rows.count])
+                    let row = waits ? waitingRow(entries[rows.count], at: rows.count) : makeRow(entries[rows.count])
                     (row as? AgentPaneRelayRow)?.isStart = rows.count == firstMessage
                     rows.append(row)
                     heights.append(row.height(forWidth: width))
                 }
-                rows.append(makeRow(entry))
+                rows.append(waits ? waitingRow(entry, at: index) : makeRow(entry))
                 heights.append(0)
             }
             (rows[index] as? AgentPaneRelayRow)?.isStart = index == firstMessage
             heights[index] = rows[index].height(forWidth: width)
             measuredRows += 1
         }
-        let pickUps = AgentPickUpRow.agents(in: entries, now: agentName)
-        for (index, agents) in pickUps where index < rows.count { (rows[index] as? AgentPickUpRow)?.agents = agents }
+        namePickUps(in: entries)
         let arrived = notesChanged ? layOutNotes(entries, width: width, from: known) : []
         if notesChanged || stepsChanged || order.count != rows.count { joinSteps() }
         place()
-        if follow { scrollToBottom() }
-        guard !isReloading else { return }
+        if follow { scrollToBottom() } else if let held { keep(held) }
+        guard !isReloading else { return follow }
         for (threads, row) in arrived { onNotes?(threads, row) }
         for case let row as AgentPickUpRow in rows.dropFirst(known) where !row.entry.isReplayed {
             row.layoutSubtreeIfNeeded()
             row.reveal()
+        }
+        return follow
+    }
+
+    // MARK: Only what is near is made
+
+    /// The place in `rows` of the chat's real first message, whose row says "Started by …".
+    private var firstMessage: Int?
+    /// A chat's last rows are always made (it has no size yet when it comes in).
+    static let fewestMade = 12
+    /// Rows, heights and places are being changed: what is near is looked at once they fit together again.
+    private var isArranging = false
+
+    private func arranging(_ change: () -> Void) {
+        let was = isArranging
+        isArranging = true
+        change()
+        isArranging = was
+    }
+
+    private func waitingRow(_ entry: AgentPaneEntry, at index: Int) -> AgentPaneWaitingRow {
+        let before = drawn[entry.id]
+        var isOpen = false
+        if case .activity(let activity) = entry.kind { isOpen = expansion.activities[entry.id] ?? activity.isRunning }
+        let row = AgentPaneWaitingRow(entry: entry, isNote: isNote(entry), isHidden: hides(entry),
+                                      isStart: index == firstMessage, isOpen: isOpen, known: before?.entry == entry ? before?.known : nil)
+        row.style = style
+        return row
+    }
+
+    /// Makes the rows in view and close to it, so that they are there before they scroll in. What is in view stays where it is
+    /// (`atEnd`: the end does) while rows above it turn out higher or lower than they were taken for.
+    private func makeNear(atEnd: Bool = false) {
+        guard !isArranging else { return }
+        arranging {
+            while true {
+                let near = waitingNear()
+                guard !near.isEmpty else { break }
+                let held = atEnd ? nil : rowInView()
+                make(near)
+                place()
+                if atEnd { scrollToBottom() } else if let held { keep(held) }
+            }
+        }
+    }
+
+    private func waitingNear() -> IndexSet {
+        var near = IndexSet()
+        let visible = contentView.documentVisibleRect
+        let from = visible.minY - visible.height * 0.75, to = visible.maxY + visible.height * 0.75
+        // (VoiceOver goes through the rows without scrolling to them first.)
+        let all = NSWorkspace.shared.isVoiceOverEnabled
+        for (index, row) in rows.enumerated() {
+            guard let waiting = row as? AgentPaneWaitingRow, !near.contains(index) else { continue }
+            // (One that took no room before, as part of a line above, can have its own now. What shows nothing isn't looked for.)
+            guard all || index >= rows.count - Self.fewestMade || !waiting.isNothing && row.frame.maxY >= from && row.frame.minY <= to else { continue }
+            // The notes and steps next to each other share a line: all of them or none.
+            var first = index, last = index
+            if sharesLine(index) {
+                while first > 0, sharesLine(first - 1) { first -= 1 }
+                while last + 1 < rows.count, sharesLine(last + 1) { last += 1 }
+            }
+            for index in first...last where rows[index] is AgentPaneWaitingRow { near.insert(index) }
+        }
+        return near
+    }
+
+    private func sharesLine(_ index: Int) -> Bool {
+        switch rows[index] {
+        case let waiting as AgentPaneWaitingRow: waiting.sharesLine
+        case let relay as AgentPaneRelayRow: relay.line == nil
+        case is ProjectNoteLineRow, is AgentPaneActivityRow: true
+        default: false
+        }
+    }
+
+    private func make(_ indexes: IndexSet) {
+        let width = rowWidth
+        var hasNotes = false, hasPickUps = false
+        for index in indexes {
+            let row = makeRow(rows[index].entry, before: index)
+            (row as? AgentPaneRelayRow)?.isStart = index == firstMessage
+            rows[index] = row
+            heights[index] = row.height(forWidth: width)
+            if row is ProjectNoteLineRow { hasNotes = true }
+            if row is AgentPickUpRow { hasPickUps = true }
+        }
+        if hasPickUps { namePickUps(in: rows.map(\.entry)) }
+        if hasNotes { _ = layOutNotes(rows.map(\.entry), width: width, from: rows.count) }
+        joinSteps()
+    }
+
+    /// Gives each "Codex picks up" line that is made its agents.
+    private func namePickUps(in entries: [AgentPaneEntry]) {
+        for (index, agents) in AgentPickUpRow.agents(in: entries, now: agentName) where index < rows.count {
+            (rows[index] as? AgentPickUpRow)?.agents = agents
+        }
+    }
+
+    /// The first made row in view (a jump far up: whatever is at the top), and how far above the top it begins.
+    private func rowInView() -> (index: Int, above: CGFloat, share: CGFloat?)? {
+        let visible = contentView.documentVisibleRect
+        var top: Int?
+        for index in order.count == rows.count ? order : Array(rows.indices) where heights[index] > 0 && rows[index].frame.maxY > visible.minY {
+            if rows[index].frame.minY >= visible.maxY { break }
+            if !(rows[index] is AgentPaneWaitingRow) { return (index, visible.minY - rows[index].frame.minY, nil) }
+            top = top ?? index
+        }
+        return top.map { index in
+            let above = visible.minY - rows[index].frame.minY
+            return (index, above, above > 0 ? above / heights[index] : nil)
+        }
+    }
+
+    private func keep(_ held: (index: Int, above: CGFloat, share: CGFloat?)) {
+        let was = contentView.bounds.minY, row = rows[held.index].frame
+        // (Pulled past the top: it goes back by itself.)
+        guard was >= 0 else { return }
+        let y = min(max(0, row.minY + (held.share.map { $0 * row.height } ?? held.above)), max(0, document.frame.height - contentSize.height))
+        guard abs(y - was) > 0.01 else { return }
+        contentView.scroll(to: NSPoint(x: contentView.bounds.minX, y: y))
+        reflectScrolledClipView(contentView)
+        if let place = heldPlace, let row = place.row, abs(place.y - was) < 0.5 {
+            heldPlace?.y = contentView.bounds.minY
+            heldPlace?.rowY = row.frame.minY
         }
     }
 
@@ -1696,10 +1863,11 @@ final class AgentPaneTranscriptView: NSScrollView {
             switch row {
             case is ProjectNoteLineRow, is AgentPaneActivityRow: run.append(index)
             case let relay as AgentPaneRelayRow where relay.line == nil: continue
+            case let waiting as AgentPaneWaitingRow where waiting.isNothing: continue
             default: close()
             }
             if let notice = row as? AgentPaneNoticeRow {
-                let isUnder = !notice.isProblem && !notice.isSavedSteps && (above as? AgentPaneUserRow).map { !$0.isFromAgent } ?? false
+                let isUnder = !notice.isProblem && !notice.isSavedSteps && above.map { Self.kind(of: $0) == .person } ?? false
                 if notice.isUnderMessage != isUnder {
                     notice.isUnderMessage = isUnder
                     heights[index] = notice.height(forWidth: width)
@@ -1712,6 +1880,7 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     private static func kind(of row: AgentPaneRowView) -> AgentPaneStyle.Part {
         switch row {
+        case let waiting as AgentPaneWaitingRow: waiting.part
         case let user as AgentPaneUserRow: user.isFromAgent ? .card : .person
         case is ProjectNoteLineRow, is AgentPaneActivityRow, is AgentPickUpRow: .line
         case is AgentPaneAgentRow: .answer
@@ -1725,7 +1894,7 @@ final class AgentPaneTranscriptView: NSScrollView {
     private func takesNoRoom(_ index: Int) -> Bool {
         guard heights[index] == 0 else { return false }
         let row = rows[index]
-        return row is ProjectNoteLineRow || row is AgentPaneRelayRow || row is AgentPaneActivityRow
+        return row is ProjectNoteLineRow || row is AgentPaneRelayRow || row is AgentPaneActivityRow || row is AgentPaneWaitingRow
     }
 
     private func sameRow(_ a: AgentPaneEntry, _ b: AgentPaneEntry) -> Bool {
@@ -1758,7 +1927,8 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     private static func isAnswers(_ card: AgentPaneCard) -> Bool { if case .answered = card.kind { true } else { false } }
 
-    private func makeRow(_ entry: AgentPaneEntry) -> AgentPaneRowView {
+    /// `index`: its place, when rows under it are there already.
+    private func makeRow(_ entry: AgentPaneEntry, before index: Int? = nil) -> AgentPaneRowView {
         let row: AgentPaneRowView
         switch entry.kind {
         case _ where AgentPickUpRow.isPickUp(entry): row = AgentPickUpRow(entry: entry)
@@ -1793,11 +1963,17 @@ final class AgentPaneTranscriptView: NSScrollView {
         row.style = style
         row.onHeightChange = { [weak self, weak row] in
             guard let self, let row, let index = self.rows.firstIndex(where: { $0 === row }) else { return }
-            let follow = self.isAtBottom && index == self.rows.count - 1
+            // (One above what is in view, whose links got their state, say: nobody opened anything there.)
+            let isAbove = row.frame.maxY <= self.contentView.bounds.minY
+            let follow = self.isAtBottom && (index == self.rows.count - 1 || isAbove)
+            let held = isAbove && !follow ? self.rowInView() : nil
             self.heights[index] = row.height(forWidth: self.rowWidth)
-            self.place()
-            // A streaming last row keeps the bottom in view; opening a step higher up leaves the scroll where it is.
-            if follow { self.scrollToBottom() }
+            self.arranging {
+                self.place()
+                // A streaming last row keeps the bottom in view; opening a step higher up leaves the scroll where it is.
+                if follow { self.scrollToBottom() } else if let held { self.keep(held) }
+            }
+            self.makeNear(atEnd: follow)
         }
         (row as? AgentPaneActivityRow)?.memory = expansion
         (row as? AgentPaneUserRow)?.memory = expansion
@@ -1806,7 +1982,9 @@ final class AgentPaneTranscriptView: NSScrollView {
         if let agent = row as? AgentPaneAgentRow {
             agent.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
         }
-        document.addSubview(row, positioned: .below, relativeTo: working)
+        // (In the order they are read: VoiceOver and Tab go by it.)
+        let below = index.flatMap { index in rows[(index + 1)...].first { $0.superview === document } }
+        document.addSubview(row, positioned: .below, relativeTo: below ?? working)
         return row
     }
 
@@ -1814,13 +1992,16 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// what the person reads.
     func remeasure(_ index: Int, from y: CGFloat) {
         let follow = isAtBottom, top = contentView.bounds.minY, before = heights[index]
-        heights[index] = rows[index].height(forWidth: rowWidth)
-        rows[index].needsLayout = true
-        place()
-        if follow { return scrollToBottom() }
-        guard y < top else { return }
-        contentView.scroll(to: NSPoint(x: 0, y: min(max(0, top + heights[index] - before), max(0, document.frame.height - contentSize.height))))
-        reflectScrolledClipView(contentView)
+        arranging {
+            heights[index] = rows[index].height(forWidth: rowWidth)
+            rows[index].needsLayout = true
+            place()
+            if follow { return scrollToBottom() }
+            guard y < top else { return }
+            contentView.scroll(to: NSPoint(x: 0, y: min(max(0, top + heights[index] - before), max(0, document.frame.height - contentSize.height))))
+            reflectScrolledClipView(contentView)
+        }
+        makeNear(atEnd: follow)
     }
 
     private var rowX: CGFloat { column.map { max(0, $0.x) } ?? Self.inset }
@@ -1857,9 +2038,12 @@ final class AgentPaneTranscriptView: NSScrollView {
     }
 
     func scrollToBottom() {
-        let y = max(0, document.frame.height - contentSize.height)
-        contentView.scroll(to: NSPoint(x: 0, y: y))
-        reflectScrolledClipView(contentView)
+        arranging {
+            let y = max(0, document.frame.height - contentSize.height)
+            contentView.scroll(to: NSPoint(x: 0, y: y))
+            reflectScrolledClipView(contentView)
+        }
+        makeNear(atEnd: true)
     }
 
     /// (2026-12-14) Whether the end was in view before the last change of size (a permission card or the plan coming
@@ -1900,12 +2084,18 @@ final class AgentPaneTranscriptView: NSScrollView {
             laidOutWidth = width
             let follow = pending ?? isAtBottom
             let reading = follow ? nil : readingPlace()
-            heights = rows.map { $0.height(forWidth: width) }
-            place()
-            if follow { scrollToBottom() } else if let reading { scroll(to: reading) }
+            arranging {
+                heights = rows.map { $0.height(forWidth: width) }
+                place()
+                if follow { scrollToBottom() } else if let reading { scroll(to: reading) }
+            }
+            makeNear(atEnd: follow)
         } else if moved {
-            place()
-            if pending ?? false { scrollToBottom() }
+            arranging {
+                place()
+                if pending ?? false { scrollToBottom() }
+            }
+            makeNear(atEnd: pending ?? false)
             if let before { settle(from: before) }
         }
     }

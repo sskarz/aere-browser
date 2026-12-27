@@ -7016,7 +7016,16 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testAStepKnowsHowItsPermissionStands`, `testAStepSaysHowItsPermissionStands` (Mac and iPhone), `testCodexApprovalsBecomePermissionRequests`, `testAThreadWhoseQuestionStillWaitsIsNotCalledFinished` (Mac and Linux), `testAThreadsQuestionIsAnsweredOnTheCoordinatorsCard`.
 - **Lesson:** An agent's word for a state isn't always the person's. What Aere knows better, it says itself.
 
-### 2471. The working threads' marks stood still after a look at a tab (2026-12-27)
+### 2471. Switching between Tabs and Agents took a second with a long chat (2026-12-27)
+- **Area:** Agent chats
+- **Symptom:** Sanskar: going from Tabs to Agents and back "gets really slow" with a busy or long chat. Measured with 130 questions: Aere stood still for 1.0 s on the way there and 0.65 s on the way back; with 3 questions 0.08 and 0.06 s.
+- **Root Cause:** The chat's view is thrown away on leaving and made again on coming back, and the transcript made a view for every message, also those far out of sight. Leaving set `isInTab` to false first, which drew the whole chat again in the style beside a page just before it went. AppKit then took as long again to lay out and free all those views.
+- **Files / Symbols:** `AgentPaneTranscriptView.makeNear`, `AgentPaneWaitingRow`, `AgentPaneController.dismissView`.
+- **Fix / Mitigation:** Only the rows near what is in view are made, the others when the reader comes near them. What goes isn't drawn again. `docs/features/long-chats.md`.
+- **Verification:** `AgentPaneLongChatUnitTests`.
+- **Lesson:** Measure with a chat as long as real ones get. Markdown and text layout looked like the cause and were a small part; the number of views was the cause.
+
+### 2472. The working threads' marks stood still after a look at a tab (2026-12-27)
 - **Area:** Project page, Core Animation
 - **Symptom:** Back on a project's page after a while with a video in a tab, the small wave beside each working thread was frozen.
 - **Root Cause:** Core Animation drops a layer's animations when its view leaves the window. A row of the threads list started its wave only when it was set up, and a list with nothing new isn't set up again on return. In the reported picture both waves stand exactly where the loop starts, so the animation was gone, not paused.
