@@ -221,12 +221,17 @@ final class AgentUsageDetailsView: FlippedDrawnView {
         }
         if let price = usage.atRates {
             rule(ctx, y: y + 5, dark: dark)
-            row("This chat at API rates", price, x: Self.margin, width: bounds.width - 2 * Self.margin, y: y + 11, dark: dark)
+            row("This chat at API rates", price, x: Self.margin, width: bounds.width - 2 * Self.margin, y: y + 11, isBold: true, dark: dark)
             y += priceHeight
         }
         if !days.isEmpty {
             rule(ctx, y: y + 5, dark: dark)
-            row("All chats, by day", dayWords, x: Self.margin, width: bounds.width - 2 * Self.margin, y: y + 11, dark: dark)
+            // (As the menu's own headings, `AgentPaneMenuRow`.)
+            ("ALL CHATS, BY DAY" as NSString).draw(at: NSPoint(x: Self.margin, y: y + 15.5), withAttributes: [
+                .font: AereTheme.nsBodyFont(size: 10, weight: .bold), .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark), .kern: 0.6,
+            ])
+            let said = dayWords
+            text(said, Self.nameFont, .inkSecondary, x: bounds.width - Self.margin - Self.width(said, Self.nameFont), y: y + 14, dark: dark)
             drawDays(ctx, dark: dark)
         }
     }

@@ -193,7 +193,7 @@ struct UsageOfChat: View {
         .padding(.top, 9)
         .padding(.bottom, 8)
         .task { await link.followUsage() }
-        if let usage { TokensOfChat(usage: usage) }
+        if let usage { TokensOfChat(usage: usage).id(TokensOfChat.place) }
         Button { app.showUsage(on: link.id) } label: {
             HStack {
                 Text("All agents").bold().frame(maxWidth: .infinity, alignment: .leading)
@@ -210,8 +210,10 @@ struct UsageOfChat: View {
 // MARK: What its tokens went to
 
 /// It unfolds, as "Tokens" does in the Mac's menu (`AgentUsageDetailsView`).
-private struct TokensOfChat: View {
+struct TokensOfChat: View {
     let usage: RemoteUsage
+    /// Where the card scrolls to as it unfolds.
+    static let place = "tokens"
     private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
@@ -233,14 +235,18 @@ private struct TokensOfChat: View {
             .animation(Feel.quiet.moving(isCalm) ?? .fade, value: usage)
             .animation(Feel.quiet.moving(isCalm) ?? .fade, value: span)
         } else if let price = usage.atRates {
-            MoneyLine(name: "This chat at API rates", value: price).padding(.horizontal, 9)
+            MoneyLine(name: "This chat at API rates", value: price, isBold: true).padding(.horizontal, 9)
         }
     }
 
     private func line(_ tokens: RemoteUsage.Tokens?, @ViewBuilder arrow: () -> some View) -> some View {
-        HStack(spacing: 8) {
-            Text("Tokens").bold().frame(maxWidth: .infinity, alignment: .leading)
-            if let tokens { Text(verbatim: RemoteUsageText.count(tokens.total)).font(.subheadline).soft().monospacedDigit().contentTransition(.numericText()) }
+        let name = Text("Tokens").bold().fixedSize()
+        let count = tokens.map { Text(verbatim: RemoteUsageText.count($0.total)).font(.subheadline).soft().monospacedDigit().contentTransition(.numericText()).fixedSize() }
+        return HStack(spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { name; Spacer(minLength: 0); count }
+                VStack(alignment: .leading, spacing: 1) { name; count }.frame(maxWidth: .infinity, alignment: .leading)
+            }
             arrow()
         }
         .padding(.horizontal, 9)
@@ -254,13 +260,17 @@ private struct TokensOfChat: View {
                 if usage.spans.count > 1 {
                     let option = RemoteOption(id: "span", name: "Whose tokens", kind: "span", value: span.rawValue,
                                               choices: [RemoteUsage.Span.reply, .whole].map { .init(value: $0.rawValue, name: Self.name($0)) })
-                    ModeLine(option: option) { if let new = RemoteUsage.Span(rawValue: $0) { app.tokenSpan = new } }
+                    let pick = { (value: String) in if let new = RemoteUsage.Span(rawValue: value) { app.tokenSpan = new } }
+                    ViewThatFits(in: .horizontal) {
+                        ModeLine(option: option, pick: pick)
+                        ModeLine(option: option, isStacked: true, pick: pick)
+                    }
                 } else { Text(Self.name(span)).font(.small).soft() }
                 if tokens.addsUp { TokenBar(tokens: tokens) }
                 let read = tokens.parts.filter { !$0.isWritten }, written = tokens.parts.filter(\.isWritten)
                 // Below each other where the letters are large.
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 18) { TokenParts(parts: read); TokenParts(parts: written) }
+                    SideBySide(gap: 14) { TokenParts(parts: read); TokenParts(parts: written) }
                     VStack(spacing: 8) { TokenParts(parts: read); TokenParts(parts: written) }
                 }
                 if let models = tokens.models, !models.isEmpty {
@@ -270,7 +280,7 @@ private struct TokensOfChat: View {
             }
             if let price = usage.atRates {
                 rule
-                MoneyLine(name: "This chat at API rates", value: price)
+                MoneyLine(name: "This chat at API rates", value: price, isBold: true)
             }
             if let days = usage.days, !days.isEmpty {
                 rule
@@ -318,17 +328,47 @@ private struct TokenBar: View {
     }
 }
 
+/// Columns that are as wide as what is in them, and share what is left. (An `HStack` gives each the same width, and a row too wide for
+/// that stood out over the others of its column.)
+private struct SideBySide: Layout {
+    let gap: CGFloat
+
+    private func widths(_ proposal: ProposedViewSize, _ columns: Subviews) -> [CGFloat] {
+        let own = columns.map { $0.sizeThatFits(.unspecified).width }, sum = own.reduce(0, +) + gap * CGFloat(max(0, columns.count - 1))
+        let spare = max(0, (proposal.width ?? sum) - sum) / CGFloat(max(1, columns.count))
+        return own.map { $0 + spare }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let wide = widths(proposal, subviews)
+        return CGSize(width: wide.reduce(0, +) + gap * CGFloat(max(0, wide.count - 1)),
+                      height: zip(subviews, wide).map { $0.sizeThatFits(.init(width: $1, height: nil)).height }.max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (column, width) in zip(subviews, widths(.init(width: bounds.width, height: nil), subviews)) {
+            column.place(at: CGPoint(x: x, y: bounds.minY), proposal: .init(width: width, height: nil))
+            x += width + gap
+        }
+    }
+}
+
 private struct TokenParts: View {
     let parts: [RemoteUsage.Tokens.Part]
 
     var body: some View {
         VStack(spacing: 8) {
             ForEach(parts) { part in
-                HStack(spacing: 7) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(part.kind.ink).frame(width: 12, height: 12)
-                    Text(part.name).font(.subheadline).fixedSize()
-                    Spacer(minLength: 4)
-                    Text(verbatim: RemoteUsageText.count(part.count)).font(.system(.subheadline, design: .rounded, weight: .heavy)).monospacedDigit().contentTransition(.numericText()).fixedSize()
+                let swatch = RoundedRectangle(cornerRadius: 4, style: .continuous).fill(part.kind.ink).frame(width: 12, height: 12)
+                let name = Text(part.name).font(.subheadline)
+                let count = Text(verbatim: RemoteUsageText.count(part.count)).font(.system(.subheadline, design: .rounded, weight: .heavy)).monospacedDigit().contentTransition(.numericText()).fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7) { swatch; name.fixedSize(); Spacer(minLength: 0); count }
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        swatch
+                        VStack(alignment: .leading, spacing: 1) { name; count }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .accessibilityElement(children: .combine)
                 .transition(.opacity)
@@ -341,11 +381,15 @@ private struct TokenParts: View {
 private struct MoneyLine: View {
     let name: String
     let value: String
+    var isBold = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(verbatim: name).frame(maxWidth: .infinity, alignment: .leading)
-            Text(verbatim: value).soft().monospacedDigit().contentTransition(.numericText()).fixedSize()
+        let name = Text(verbatim: name)
+        let value = Text(verbatim: value).fontWeight(isBold ? .heavy : nil).foregroundStyle(isBold ? Color.ink : .inkSoft).monospacedDigit().contentTransition(.numericText())
+        // Large letters: below each other.
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) { name.fixedSize(); Spacer(minLength: 0); value.fixedSize() }
+            VStack(alignment: .leading, spacing: 1) { name; value }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(.subheadline)
         .accessibilityElement(children: .combine)

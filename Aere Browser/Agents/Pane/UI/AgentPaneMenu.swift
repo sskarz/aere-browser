@@ -321,16 +321,20 @@ extension AgentPaneMenuRow {
         let secondary = AereTheme.Swatch.inkSecondary.resolved(dark: dark)
         let valueFont = AereTheme.nsBodyFont(size: 11.5)
         let value = (item.value ?? "") as NSString
-        let valueWidth = min(bounds.width * 0.62, ceil(value.size(withAttributes: [.font: valueFont]).width))
+        let titleFont = AereTheme.nsBodyFont(size: 12.5)
+        let titleWidth = ceil((item.title as NSString).size(withAttributes: [.font: titleFont]).width)
+        // The value may take what its name leaves free: a narrow pane has room for "24% used · resets Sat 5:36 PM".
+        let valueWidth = min(max(bounds.width * 0.62, bounds.width - 26 - titleWidth), ceil(value.size(withAttributes: [.font: valueFont]).width))
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
-        (item.title as NSString).draw(with: NSRect(x: 10, y: 4, width: max(0, bounds.width - 30 - valueWidth), height: 17),
+        (item.title as NSString).draw(with: NSRect(x: 10, y: 4, width: max(0, bounds.width - 26 - valueWidth), height: 17),
                                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
-            .font: AereTheme.nsBodyFont(size: 12.5), .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark), .paragraphStyle: style,
+            .font: titleFont, .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark), .paragraphStyle: style,
         ])
         let right = NSMutableParagraphStyle()
         right.alignment = .right
-        right.lineBreakMode = .byTruncatingHead
+        right.lineBreakMode = .byTruncatingTail   // How much is used comes first, and stays.
+        right.allowsDefaultTighteningForTruncation = true
         value.draw(with: NSRect(x: bounds.width - 10 - valueWidth, y: 5, width: valueWidth, height: 16),
                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
             .font: valueFont, .foregroundColor: secondary, .paragraphStyle: right,
@@ -486,7 +490,9 @@ final class AgentPaneMenuView: FlippedDrawnView {
         }
         // The rows in their order after anything else in the list, as removing the old ones and adding these did.
         let oldRows = Set(old.map { ObjectIdentifier($0) })
-        content.subviews = content.subviews.filter { !oldRows.contains(ObjectIdentifier($0)) } + rows
+        // (What unfolds comes right after its row, for VoiceOver too.)
+        let shown = rows.flatMap { row -> [NSView] in row.item.kind == .fold ? [row, details].compactMap { $0 } : [row] }
+        content.subviews = content.subviews.filter { !oldRows.contains(ObjectIdentifier($0)) && $0 !== details } + shown
         needsLayout = true
     }
 

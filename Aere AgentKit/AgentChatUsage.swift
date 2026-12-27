@@ -332,10 +332,10 @@ nonisolated public enum AgentChatUsageParsing {
             let total = acpTokens(update["cumulativeUsage"])
             usage.chatTotal = total.flatMap { $0.total > 0 ? $0 : nil }
             let rows = (update["cumulativeUsage"] as? [String: Any])?["models"] as? [[String: Any]] ?? []
-            usage.chatTotalModels = usage.chatTotal == nil ? [] : rows.prefix(maxModels).compactMap { row in
+            usage.chatTotalModels = usage.chatTotal == nil ? [] : largestFirst(rows.prefix(maxModels).compactMap { row in
                 guard let model = line(row["model"], limit: 60), let tokens = acpTokens(row["usage"]), tokens.total > 0 else { return nil }
                 return AgentChatUsage.ModelTokens(model: model, tokens: tokens)
-            }
+            })
         }
     }
 
@@ -346,10 +346,15 @@ nonisolated public enum AgentChatUsageParsing {
         guard let turn = acpTokens(answer["usage"]), turn.total > 0 else { return }
         usage.lastTurn = turn
         let rows = ((answer["_meta"] as? [String: Any])?["quota"] as? [String: Any])?["model_usage"] as? [[String: Any]] ?? []
-        usage.lastTurnModels = rows.prefix(maxModels).compactMap { row in
+        usage.lastTurnModels = largestFirst(rows.prefix(maxModels).compactMap { row in
             guard let model = line(row["model"], limit: 60), let tokens = codexTokens(row["token_count"]), tokens.total > 0 else { return nil }
             return AgentChatUsage.ModelTokens(model: model, tokens: tokens)
-        }
+        })
+    }
+
+    /// The model that did most of the work first: Claude Code names the small one that only wrote the chat's title first.
+    private static func largestFirst(_ models: [AgentChatUsage.ModelTokens]) -> [AgentChatUsage.ModelTokens] {
+        models.sorted { ($0.tokens.total, $1.model) > ($1.tokens.total, $0.model) }
     }
 
     /// ACP `QuotaStatusResponse` / `quota/status_update` {pools:[…]}: replaces the pools.
@@ -507,14 +512,21 @@ nonisolated public enum AgentChatUsageParsing {
         if let total = codexTokens(tokenUsage["total"]) { usage.chatTotal = total }
     }
 
-    /// `account/usage/read`'s answer: the last `maxDays` days it has.
-    public static func codexDays(_ answer: [String: Any]) -> [AgentChatUsage.Day] {
-        let days: [AgentChatUsage.Day] = (answer["dailyUsageBuckets"] as? [[String: Any]] ?? []).compactMap { bucket in
-            guard let date = line(bucket["startDate"], limit: 10), date.split(separator: "-").map(\.count) == [4, 2, 2], let tokens = int(bucket["tokens"]) else { return nil }
-            return AgentChatUsage.Day(date: date, tokens: tokens)
+    /// `account/usage/read`'s answer: the last `maxDays` days up to today. Codex leaves out the days without use (seen live: six weeks in 14
+    /// buckets), so those come as 0. None before the first day it has.
+    public static func codexDays(_ answer: [String: Any], now: Date = Date(), timeZone: TimeZone = .current) -> [AgentChatUsage.Day] {
+        // (The days are only counted through here, in a time zone where each has 24 hours.)
+        let style = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day(), day: TimeInterval = 86_400
+        var known: [String: Int] = [:]
+        for bucket in answer["dailyUsageBuckets"] as? [[String: Any]] ?? [] {
+            guard let date = line(bucket["startDate"], limit: 10), date.split(separator: "-").map(\.count) == [4, 2, 2], (try? style.parse(date)) != nil, let tokens = int(bucket["tokens"]) else { continue }
+            known[date] = tokens
         }
-        let last = days.sorted { $0.date < $1.date }.suffix(maxDays)
-        return last.contains { $0.tokens > 0 } ? Array(last) : []
+        let today = now.formatted(Date.ISO8601FormatStyle(timeZone: timeZone).year().month().day())
+        // (It may count in another time zone, where tomorrow has begun.)
+        guard let first = known.keys.min(), let last = known.keys.max().map({ max($0, today) }), let end = try? style.parse(last) else { return [] }
+        let days = (0..<maxDays).reversed().map { end.addingTimeInterval(-Double($0) * day).formatted(style) }.filter { $0 >= first }.map { AgentChatUsage.Day(date: $0, tokens: known[$0] ?? 0) }
+        return days.contains { $0.tokens > 0 } ? days : []
     }
 
     /// Codex's plan names (`planType`), in words.

@@ -181,6 +181,41 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(pane.popUpMenu?.row(AgentInkwell.detailsID)?.item.isOn, false)
     }
 
+    /// Codex says what every chat used in the last days: a bar for each of them, and the one under the pointer says how much it was.
+    func testTheDaysOfTheAccountStandUnderTheTokens() async throws {
+        let rig = paneRig(), (controller, window) = try paneWindow()
+        let client = try await paneOpenChat(rig, in: controller, window: window), pane = try paneView(controller)
+        var usage = AgentChatUsage()
+        (usage.contextUsed, usage.contextSize) = (98_000, 258_000)
+        usage.pools = [.init(id: "plan", label: "Plan usage", meters: [.init(id: "five", label: "5-hour limit", usedPercent: 12),
+                                                                       .init(id: "week", label: "Weekly limit", usedPercent: 64)])]
+        usage.lastTurn = .init(total: 96_000, input: 88_000, output: 8_000, thought: 5_000, cacheRead: 74_000)
+        usage.chatTotal = .init(total: 2_113_000, input: 2_048_000, output: 65_000, thought: 44_000, cacheRead: 1_900_000)
+        let used = [1.1, 1.8, 0, 0.3, 2.5, 3.2, 2.0, 2.6, 3.8, 0.5, 0.9, 3.4, 4.3, 2.2], now = Date()
+        let calendar = Calendar(identifier: .gregorian), style = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
+        usage.days = try used.enumerated().map { index, millions in
+            let day = try XCTUnwrap(calendar.date(byAdding: .day, value: index - used.count + 1, to: now))
+            return .init(date: day.formatted(style), tokens: Int(millions * 1_000_000))
+        }
+        client.emitForTests(.usage(usage))
+        _ = await waitUntil(timeout: 5) { !pane.usageButton.isHidden }
+        window.layoutIfNeeded()
+        paneClick(pane.usageButton, in: window)
+        paneClick(try paneFind(AgentInkwell.detailsID, in: window), in: window)
+        window.layoutIfNeeded()
+        let details = try XCTUnwrap(paneFind("aere.agentPane.usage.tokens", in: window) as? AgentUsageDetailsView)
+        XCTAssertTrue(details.words.contains("Thinking 5k") && details.words.contains("Today, 2.2M"), details.words)
+        await paneSnapshot(window, "agent-pane-usage-tokens-days-light")
+        await paneSnapshot(window, "agent-pane-usage-tokens-days-dark")
+        paneClick(try paneFind("aere.agentPane.usage.span.whole", in: window), in: window)
+        await paneSnapshot(window, "agent-pane-usage-tokens-days-whole-dark")
+
+        // Read by VoiceOver right after their row, not before the whole menu.
+        let content = try XCTUnwrap(details.superview), row = try paneFind(AgentInkwell.detailsID, in: window)
+        let index = try XCTUnwrap(content.subviews.firstIndex(of: row))
+        XCTAssertTrue(content.subviews.dropFirst(index + 1).first === details)
+    }
+
     // MARK: A start that fails
 
     /// The audit's OpenCode coordinator: the agent didn't answer in time and the message was gone. Now the words go back

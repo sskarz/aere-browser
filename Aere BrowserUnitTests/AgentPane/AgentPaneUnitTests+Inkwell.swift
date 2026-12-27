@@ -42,6 +42,10 @@ extension AgentPaneUnitTests {
             ["model": "large", "usage": ["totalTokens": 800]], ["model": "small", "usage": ["totalTokens": 0]], ["usage": ["totalTokens": 100]]]]], to: &usage)
         XCTAssertEqual(usage.chatTotal?.total, 900)
         XCTAssertEqual(usage.chatTotalModels, [.init(model: "large", tokens: .init(total: 800))])
+        // The one that did most comes first, whatever order the agent says them in (Claude Code: the title's small one first).
+        AgentChatUsageParsing.applyUsageUpdate(["cumulativeUsage": ["totalTokens": 900, "models": [
+            ["model": "small", "usage": ["totalTokens": 100]], ["model": "large", "usage": ["totalTokens": 800]]]]], to: &usage)
+        XCTAssertEqual(usage.chatTotalModels.map(\.model), ["large", "small"])
         AgentChatUsageParsing.applyUsageUpdate(["used": 91_000], to: &usage)
         XCTAssertEqual(usage.chatTotal?.total, 900, "an update without it keeps it")
         AgentChatUsageParsing.applyUsageUpdate(["cumulativeUsage": ["totalTokens": 0, "models": [[String: Any]]()]], to: &usage)
@@ -62,10 +66,20 @@ extension AgentPaneUnitTests {
     func testCodexDays() {
         func bucket(_ date: Any, _ tokens: Any) -> [String: Any] { ["startDate": date, "tokens": tokens] }
         let answer: [String: Any] = ["dailyUsageBuckets": [bucket("2026-12-02", 20), bucket("2026-12-01", 10), bucket("soon", 5), bucket("2026-12-03", "x"), bucket("2026-12-04", 0)]]
-        XCTAssertEqual(AgentChatUsageParsing.codexDays(answer), [.init(date: "2026-12-01", tokens: 10), .init(date: "2026-12-02", tokens: 20), .init(date: "2026-12-04", tokens: 0)])
+        func days(_ answer: [String: Any], on today: String) -> [AgentChatUsage.Day] {
+            AgentChatUsageParsing.codexDays(answer, now: try! Date(today + "T20:00:00Z", strategy: .iso8601), timeZone: .gmt)
+        }
+        XCTAssertEqual(days(answer, on: "2026-12-04"), [.init(date: "2026-12-01", tokens: 10), .init(date: "2026-12-02", tokens: 20), .init(date: "2026-12-03", tokens: 0), .init(date: "2026-12-04", tokens: 0)])
         let many: [String: Any] = ["dailyUsageBuckets": (10...30).map { bucket("2026-11-\($0)", $0) }]
-        XCTAssertEqual(AgentChatUsageParsing.codexDays(many).map(\.tokens), Array(17...30))
-        XCTAssertTrue(AgentChatUsageParsing.codexDays(["dailyUsageBuckets": [bucket("2026-12-01", 0)]]).isEmpty)
+        XCTAssertEqual(days(many, on: "2026-11-30").map(\.tokens), Array(17...30))
+        XCTAssertEqual(days(many, on: "2026-11-29").map(\.tokens), Array(17...30), "it is tomorrow already where Codex counts")
+        // Codex leaves out the days without use: they are days all the same.
+        let gaps: [String: Any] = ["dailyUsageBuckets": [bucket("2026-11-13", 7), bucket("2026-12-22", 4), bucket("2026-12-26", 21)]]
+        let shown = days(gaps, on: "2026-12-27")
+        XCTAssertEqual(shown.map(\.date), (14...27).map { "2026-12-\($0)" })
+        XCTAssertEqual(shown.map(\.tokens), [0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 21, 0])
+        XCTAssertTrue(days(gaps, on: "2027-03-01").isEmpty, "none in the last two weeks")
+        XCTAssertTrue(days(["dailyUsageBuckets": [bucket("2026-12-01", 0)]], on: "2026-12-01").isEmpty)
         XCTAssertTrue(AgentChatUsageParsing.codexDays(["dailyUsageBuckets": NSNull()]).isEmpty)
     }
 
@@ -201,6 +215,10 @@ extension AgentPaneUnitTests {
         ], to: &usage)
         XCTAssertEqual(usage.lastTurn?.total, 900)
         XCTAssertEqual(usage.lastTurnModels.map(\.model), ["m1"], "a model with nothing to report is left out")
+        var turn = AgentChatUsage()
+        AgentChatUsageParsing.applyPromptAnswer(["usage": ["totalTokens": 900], "_meta": ["quota": ["model_usage": [
+            ["model": "small", "token_count": ["totalTokens": 100]], ["model": "large", "token_count": ["totalTokens": 800]]]]]], to: &turn)
+        XCTAssertEqual(turn.lastTurnModels.map(\.model), ["large", "small"], "the one that did most first")
         // Claude Code's own `/context` (no model call) answers with zeros: the last real reply stays.
         AgentChatUsageParsing.applyPromptAnswer([
             "usage": ["totalTokens": 0, "inputTokens": 0, "outputTokens": 0, "cachedReadTokens": 0, "cachedWriteTokens": 0],
@@ -641,7 +659,9 @@ extension AgentPaneUnitTests {
         usage.contextSize = 200_000
         usage.isSubscription = true
         usage.cost = 3
-        usage.pools = [AgentChatUsage.Pool(id: "plan", label: "Plan usage", meters: [AgentChatUsage.Meter(id: "a", label: "Weekly limit", usedPercent: 3)])]
+        usage.pools = [AgentChatUsage.Pool(id: "plan", label: "Plan usage", meters: ["5-hour limit", "Weekly limit", "Fable, weekly"].map {
+            AgentChatUsage.Meter(id: $0, label: $0, usedPercent: 3)
+        })]
         usage.lastTurn = AgentChatUsage.Tokens(total: 90_000, input: 2_000, output: 6_000, thought: 1_500, cacheRead: 80_000, cacheWrite: 2_000)
         let items = AgentInkwell.items(usage, agent: "Claude Code", details: true, offersContextCommand: true)
         XCTAssertGreaterThan(AgentPaneMenuView(name: "usage", items: items).height(forWidth: 340), AgentPaneMenuView.maxHeight)
