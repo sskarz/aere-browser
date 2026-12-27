@@ -201,7 +201,7 @@ final class AgentPaneController {
         if let old, !isMoving, old.phase != .closed, Self.endsWhenLeft(old) { host?.closeChat(old, ask: false, reselect: false) }
         view?.closeMenu()
         if let view { replaceCard(with: nil, in: view) }
-        view?.transcript.setWorking(phrase: nil, seconds: nil)
+        view?.transcript.setWorking(nil)
         statusTimer?.invalidate()
         statusTimer = nil
         guard let thread else {
@@ -1597,7 +1597,7 @@ final class AgentPaneController {
             view?.closeMenu()
             if let view { replaceCard(with: nil, in: view) }
             view?.plan.show(chat?.plan ?? [])
-            view?.transcript.setWorking(phrase: nil, seconds: nil)
+            view?.transcript.setWorking(nil)
             view?.composerCard.setFiles(chat?.attachments.pending ?? [])
         }
         refreshAll()
@@ -1747,7 +1747,7 @@ final class AgentPaneController {
             view?.isTurnRunning = false
             view?.plan.show([])
             view?.closeMenu()
-            view?.transcript.setWorking(phrase: nil, seconds: nil)
+            view?.transcript.setWorking(nil)
             view?.composerCard.setFiles([])
             if reselect, view != nil, let project = browser?.openProject, browser?.showsProjectDesk == true,
                chat.projectSpaceID == project.id {
@@ -2584,26 +2584,27 @@ final class AgentPaneController {
         defer { refreshCue() }
         if let chat, chat.phase == .waiting {
             // (Project Spaces, step 1) The message waits for a slot.
-            pane.transcript.setWorking(phrase: AgentRunSlots.shared.isHeldByMemory ? "waiting for memory to free up"
-                                       : "waiting for a free slot", seconds: nil, waiting: true)
+            let phrase = AgentRunSlots.shared.isHeldByMemory ? "waiting for memory to free up" : "waiting for a free slot"
+            pane.transcript.setWorking(.init(waiting: AgentStepWords.capitalized(phrase)), phrase: phrase)
             return
         }
         if let chat, chat.phase == .idle || chat.phase == .starting, chat.hasMessageWaiting, !pane.showsEmpty {
             // A message was sent and its agent isn't there yet.
-            pane.transcript.setWorking(phrase: chat.startingNote ?? "starting…", seconds: nil)
+            let phrase = chat.startingNote ?? "starting…"
+            pane.transcript.setWorking(.init(instead: AgentStepWords.capitalized(phrase)), phrase: phrase)
             return
         }
         guard let chat, chat.isRunning else {
-            pane.transcript.setWorking(phrase: nil, seconds: nil)
+            pane.transcript.setWorking(nil)
             return
         }
-        if isWaitingForYou {
-            pane.transcript.setWorking(phrase: "waiting for you", seconds: nil, waiting: true)
+        let phrase = isWaitingForYou ? "waiting for you" : chat.workingLabel
+        if phrase == "waiting for you" {
+            pane.transcript.setWorking(.init(waiting: "Waiting for you"), phrase: phrase)
             return
         }
-        let seconds = chat.turnStartedAt.map { max(0, Int(Date().timeIntervalSince($0))) }
-        pane.transcript.working.reading = chat.isCoordinator ? ProjectNoteLine.reading(chat.entries) : nil
-        pane.transcript.setWorking(phrase: chat.workingLabel, seconds: seconds)
+        pane.transcript.setWorking(.init(steps: chat.stepsUnderWay, began: chat.turnStartedAt,
+                                         instead: chat.isCoordinator ? ProjectNoteLine.reading(chat.entries) : nil), phrase: phrase)
     }
 
     /// The empty chat's suggestions show until the first message.
@@ -2823,7 +2824,7 @@ final class AgentPaneController {
                 escapeArmedAt = nil
             } else {
                 escapeArmedAt = Date()
-                pane.transcript.setWorking(phrase: "esc again to stop", seconds: nil, waiting: true)
+                pane.transcript.setWorking(.init(waiting: "Esc again to stop"), phrase: "esc again to stop")
                 // (The next second's look at the turn says again what it does.)
                 return true
             }

@@ -101,10 +101,8 @@ public enum PhoneText {
         return RemoteNames.oneLine(text ?? "Used a tool")
     }
 
-    /// The same among the steps of a chat, with how the person's permission for it stands.
-    public static func line(_ tool: RemoteTool) -> String {
-        tool.waitsForPermission ? "Waiting for you: \(step(tool))" : tool.wasRefused && tool.plan == nil ? "Didn\u{2019}t run: \(step(tool))" : step(tool)
-    }
+    /// The same among the steps of a chat, as a sentence and as it stands: "Running the tests", "Waiting to run the tests".
+    public static func line(_ tool: RemoteTool) -> String { AgentStepWords.sentence(tool) }
 
     /// Nothing runs in these steps until the person allows one.
     public static func waitsForPermission(_ entry: RemoteEntry) -> Bool {

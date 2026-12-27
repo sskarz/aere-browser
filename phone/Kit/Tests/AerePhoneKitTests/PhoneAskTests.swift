@@ -226,7 +226,7 @@ final class PhoneAskTests: XCTestCase {
         tool.summary = "List files"
         var entry = RemoteEntry(id: 1, kind: "activity")
         entry.activity = RemoteActivity(tools: [tool], isRunning: true)
-        XCTAssertEqual(PhoneText.activity(entry), "List files")
+        XCTAssertEqual(PhoneText.activity(entry), "Listing files")
         entry.activity?.isRunning = false
         XCTAssertEqual(PhoneText.activity(entry), "1 step")
     }
@@ -237,23 +237,23 @@ final class PhoneAskTests: XCTestCase {
         tool.permission = "waiting"
         var entry = RemoteEntry(id: 1, kind: "activity")
         entry.activity = RemoteActivity(tools: [tool], isRunning: true)
-        XCTAssertEqual(PhoneText.activity(entry), "Waiting for you: ls -la")
+        XCTAssertEqual(PhoneText.activity(entry), "Waiting to list files")
         XCTAssertTrue(PhoneText.waitsForPermission(entry))
         XCTAssertEqual(PhoneText.shown([entry, RemoteEntry(id: 2, kind: "agent", text: "a")]).first?.activity?.isRunning, true)
         entry.activity?.tools.insert(RemoteTool(id: "2", title: "make", kind: "execute", status: "inProgress"), at: 0)
-        XCTAssertEqual(PhoneText.activity(entry), "make", "what runs comes first")
+        XCTAssertEqual(PhoneText.activity(entry), "Building the project", "what runs comes first")
         XCTAssertFalse(PhoneText.waitsForPermission(entry))
 
         tool.permission = "refused"
         entry.activity = RemoteActivity(tools: [tool], isRunning: true)
         XCTAssertEqual(PhoneText.activity(entry), "Thinking", "the agent hasn't said yet that it ended")
         tool.status = "failed"
-        XCTAssertEqual(PhoneText.line(tool), "Didn\u{2019}t run: ls -la")
+        XCTAssertEqual(PhoneText.line(tool), "Didn't list files")
         XCTAssertFalse(tool.isFailure)
         tool.permission = nil
         XCTAssertTrue(tool.isFailure)
         (tool.status, tool.permission) = ("completed", "refused")
-        XCTAssertEqual(PhoneText.line(tool), "ls -la", "it ran all the same")
+        XCTAssertEqual(PhoneText.line(tool), "Listed files", "it ran all the same")
     }
 
     /// Bug class: every row of steps with a card below it read "Thinking" and turned until the turn ended.

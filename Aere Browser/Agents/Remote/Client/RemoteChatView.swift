@@ -107,7 +107,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         cue.isHidden = isThread
         cue.pen = { [weak self] in
             guard let self, !self.transcript.working.isHidden else { return nil }
-            return self.cue.convert(AgentPaneWorkingView.penPoint, from: self.transcript.working)
+            return self.cue.convert(self.transcript.working.penPoint, from: self.transcript.working)
         }
         cue.caret = { [weak self] in self.flatMap { $0.composerCard.textView.caret(in: $0.cue) } }
         cue.standsOver(transcript)
@@ -249,17 +249,22 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         shown = place?.chat.flatMap { link?.chats[$0] }
         guard let shown else {
             // Between two connections what was there stays; a chat that is gone doesn't.
-            if let old, let chat = place?.chat, link?.gone.contains(chat) != true { self.shown = old } else { transcript.reload([]) }
+            if let old, let chat = place?.chat, link?.gone.contains(chat) != true { self.shown = old } else {
+                entries = []
+                transcript.reload([])
+            }
             return refreshState()
         }
         transcript.hidesRelays = !shown.state.isCoordinator
         transcript.agentName = shown.state.agentName
-        var entries = shown.entries.map { RemoteIn.entry($0) }
+        followClock(shown.state)
+        var entries = shown.entries.map { RemoteIn.entry($0, clock: clock) }
         if shown.isCut {
             // Its own number: no entry has a negative one.
             entries.insert(AgentPaneEntry(id: -1, kind: .notice(text: "\(Self.cutNotePrefix)\(link?.name ?? "that Mac").", isProblem: false)), at: 0)
         }
         let lead = shown.isCut ? 1 : 0
+        self.entries = entries
         let key = ObjectIdentifier(self)
         if let change, let old, change.dropped == nil, change.isCut == nil, old.revision == change.revision - 1 {
             if let from = change.from, from + lead < transcript.rows.count, entries.count < transcript.rows.count {
@@ -273,6 +278,18 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             reload(entries, key, staysPut: old?.id == shown.id)
         }
         refreshState()
+    }
+
+    /// What the transcript has.
+    private var entries: [AgentPaneEntry] = []
+    /// How far this Mac's clock is ahead of the other machine's, whose steps say when they began by theirs.
+    private var clock: TimeInterval = 0
+
+    private func followClock(_ state: RemoteChatState) {
+        guard let began = state.turnBegan, let seconds = state.turnSeconds, state.turn != turn?.number else { return }
+        let ahead = Date().timeIntervalSince(began.addingTimeInterval(seconds))
+        // (The way here takes a moment too: the steps on show don't change for that.)
+        if abs(ahead - clock) > 2 { clock = ahead }
     }
 
     /// `staysPut`: it is the same chat, so someone reading further up isn't taken to its end.
@@ -382,15 +399,15 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
                  chat: place.map { AnyHashable($0.chat ?? $0.project) }, began: turn?.began, isAway: !isOn && shown != nil)
         let status = shown?.state.status, holds = shown?.state.ask.map { $0.holdsTurn ?? true } ?? false
         if !isOn {
-            transcript.setWorking(phrase: nil, seconds: nil)
+            transcript.setWorking(nil)
         } else if holds {
-            transcript.setWorking(phrase: "waiting for you", seconds: nil, waiting: true)
+            transcript.setWorking(.init(waiting: "Waiting for you"), phrase: "waiting for you")
         } else if status == "waiting" {
-            transcript.setWorking(phrase: "waiting for a free slot", seconds: nil, waiting: true)
+            transcript.setWorking(.init(waiting: "Waiting for a free slot"), phrase: "waiting for a free slot")
         } else if let turn {
-            transcript.setWorking(phrase: "working", seconds: max(0, Int(Date().timeIntervalSince(turn.began))))
+            transcript.setWorking(.init(steps: AgentPaneChat.stepsUnderWay(entries), began: turn.began), phrase: "working")
         } else {
-            transcript.setWorking(phrase: nil, seconds: nil)
+            transcript.setWorking(nil)
         }
         let ticks = isOn && turn != nil && !holds && window != nil
         if ticks, ticking == nil {

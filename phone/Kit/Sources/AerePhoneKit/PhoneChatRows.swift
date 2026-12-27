@@ -221,6 +221,8 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
     public var kind: Kind
     /// To the row above.
     public var gap: Double = 0
+    /// The steps its agent is at: the line at the end of the chat says them (`PhoneWork`), and here is only the list, once it is open.
+    public var isLive = false
 
     /// The person's own message, which the coordinator sent on to a thread.
     public static let forwarded = "the coordinator, forwarding your message"
@@ -233,14 +235,18 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
         entry.kind == "user" && (entry.from == relay || entry.from == "the coordinator's plan" || PhoneText.thread(sending: entry) != nil)
     }
 
-    /// `entries`: what `PhoneText.shown` left. `isWhole`: it is all of the chat, from its start.
-    public static func rows(_ entries: [RemoteEntry], inCoordinator: Bool, isWhole: Bool, thread: (String) -> (id: UUID, title: String)?) -> [PhoneChatRow] {
+    /// `entries`: what `PhoneText.shown` left. `isWhole`: it is all of the chat, from its start. `live`: the steps under way
+    /// (`PhoneWork.live`). `open`: the steps that the person opened there; those stay in a row of their own, and open.
+    public static func rows(_ entries: [RemoteEntry], inCoordinator: Bool, isWhole: Bool, live: Int? = nil, open: Set<Int> = [], thread: (String) -> (id: UUID, title: String)?) -> [PhoneChatRow] {
         let notes = Dictionary(uniqueKeysWithValues: entries.enumerated().compactMap { index, entry in PhoneNoteLine.of(entry, inCoordinator: inCoordinator).map { (index, $0) } })
         let lines = PhoneNoteLine.lines(notes, in: entries, thread: thread)
         var rows: [PhoneChatRow] = [], run: [Int] = []
         /// Steps and lines that follow each other: the first line has the steps of all.
         func close() {
             defer { run = [] }
+            let apart = run.filter { entries[$0].kind == "activity" && (entries[$0].id == live || open.contains(entries[$0].id)) }
+            run.removeAll(where: apart.contains)
+            defer { rows += apart.map { PhoneChatRow(id: entries[$0].id, kind: .entry(entries[$0], isUnder: false), isLive: entries[$0].id == live) } }
             let own = run.filter { lines[$0] != nil }, steps = run.map { entries[$0] }.filter { $0.kind == "activity" }
             for index in own { if let line = lines[index] { rows.append(PhoneChatRow(id: entries[index].id, kind: .note(line, steps: index == own.first ? steps : []))) } }
             if own.isEmpty { rows += steps.map { PhoneChatRow(id: $0.id, kind: .entry($0, isUnder: false)) } }
@@ -261,7 +267,8 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
             }
         }
         close()
-        for index in rows.indices.dropFirst() { rows[index].gap = gap(from: rows[index - 1].part, to: rows[index].part) }
+        // (Folded, the steps under way take no room.)
+        for index in rows.indices.dropFirst() where !rows[index].isLive || open.contains(rows[index].id) { rows[index].gap = gap(from: rows[index - 1].part, to: rows[index].part) }
         return rows
     }
 
@@ -308,17 +315,24 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
 
 /// What stands at the end of a chat while its agent works.
 public enum PhoneWork: Equatable, Sendable {
-    /// `what`: "editing files".
-    case turn(what: String)
+    /// A turn runs: what `AgentStepLine` makes its line of. `what`: the same in short, where the line is only playful words.
+    case turn(AgentStepLine.Work, what: String)
     /// No turn runs: it starts, waits for its place, or works in the background.
     case waits(String)
 
-    /// Nil: nothing works.
-    public static func of(_ state: RemoteChatState, entries: [RemoteEntry]) -> PhoneWork? {
+    /// Nil: nothing works. `began`: when the turn did, by this phone's clock.
+    public static func of(_ state: RemoteChatState, entries: [RemoteEntry], began: Date? = nil) -> PhoneWork? {
         guard ["working", "starting", "waiting"].contains(state.status) else { return nil }
         guard state.status == "working", state.turnSeconds != nil else { return .waits(state.line.isEmpty ? "Working" : state.line) }
-        return .turn(what: reading(entries) ?? what(entries.last))
+        if let last = entries.last, PhoneText.waitsForPermission(last) { return .turn(.init(waiting: "Waiting for you"), what: "waiting for you") }
+        let ahead = began.flatMap { began in state.turnBegan.map { began.timeIntervalSince($0) } }
+        let steps = steps(entries, ahead: ahead), reading = reading(entries)
+        let what = reading?.lowercased() ?? (entries.last?.kind == "agent" ? "writing" : steps.contains(where: \.isOpen) ? "working" : "thinking")
+        return .turn(.init(steps: steps, began: began, instead: reading), what: what)
     }
+
+    /// The steps its agent is at, the last thing in the chat: the list behind the line at the end.
+    public static func live(_ entries: [RemoteEntry]) -> RemoteEntry? { entries.last.flatMap { $0.activity?.isRunning == true ? $0 : nil } }
 
     /// The coordinator's turn is about what its threads just said, and it hasn't written anything yet.
     private static func reading(_ entries: [RemoteEntry]) -> String? {
@@ -326,38 +340,28 @@ public enum PhoneWork: Equatable, Sendable {
             if entry.kind == "agent", !entry.text.isEmpty { return nil }
             guard entry.kind == "user" else { continue }
             guard entry.from == RemoteEntry.threadUpdates, let count = PhoneNoteLine.of(entry, inCoordinator: true)?.threads.count, count > 0 else { return nil }
-            return count == 1 ? "reading a report" : "reading \(count) reports"
+            return count == 1 ? "Reading a report" : "Reading \(count) reports"
         }
         return nil
     }
 
-    /// The Mac's words (`AgentPaneChat.workingLabel`).
-    private static func what(_ last: RemoteEntry?) -> String {
-        guard let last else { return "thinking" }
-        if last.kind == "agent" { return "writing" }
-        if case .artifact(let artifact)? = RemoteCard(last)?.kind, artifact.state == "making" { return "making an artifact" }
-        guard let tool = last.activity?.tools.last(where: \.runs) else { return PhoneText.waitsForPermission(last) ? "waiting for you" : "thinking" }
-        // (Its own name for it is "mcp__aere__read" or "aere.read": the page, the project, an artifact.)
-        if tool.title.hasPrefix("aere.") || tool.title.contains("mcp__aere") { return "using Aere" }
-        return switch tool.kind {
-        case "read": tool.title.lowercased().contains("page") ? "reading the page" : "reading files"
-        case "edit": "editing files"
-        case "delete": "deleting files"
-        case "move": "moving files"
-        case "search": "searching"
-        case "execute": "running a command"
-        case "fetch": "looking on the web"
-        case "think": "thinking"
-        case "mcp": "using a tool"
-        default: "working"
+    /// As the Mac has them (`AgentPaneChat.stepsUnderWay`). `ahead`: how far this phone's clock is ahead of that machine's.
+    private static func steps(_ entries: [RemoteEntry], ahead: TimeInterval?) -> [AgentLineStep] {
+        var steps: [[AgentLineStep]] = []
+        for entry in entries.reversed() {
+            if entry.kind == "user" { break }
+            if let activity = entry.activity {
+                guard activity.isRunning else { continue }
+                steps.append(AgentLineStep.of(activity.tools).map { step in
+                    var step = step
+                    (step.began, step.ended) = (step.began.flatMap { began in ahead.map(began.addingTimeInterval) }, step.ended.flatMap { ended in ahead.map(ended.addingTimeInterval) })
+                    return step
+                })
+            } else if case .artifact(let artifact)? = RemoteCard(entry)?.kind, artifact.state == "making" {
+                steps.append([AgentLineStep(id: "artifact \(entry.id)", verb: "Making", rest: "an artifact", group: .artifacts, isOpen: true)])
+            }
         }
-    }
-
-    /// "14 s", "1:14", "1:02:09".
-    public static func clock(_ seconds: TimeInterval) -> String {
-        let all = max(0, Int(seconds)), (hours, minutes, rest) = (all / 3600, all / 60 % 60, all % 60)
-        func two(_ number: Int) -> String { number < 10 ? "0\(number)" : "\(number)" }
-        return all < 60 ? "\(all) s" : hours == 0 ? "\(minutes):\(two(rest))" : "\(hours):\(two(minutes)):\(two(rest))"
+        return steps.reversed().flatMap(\.self)
     }
 }
 

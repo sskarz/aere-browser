@@ -267,6 +267,46 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(pane.stopButton.isHidden)
     }
 
+    /// (2026-12-27, docs/features/agent-step-line.md) What Sanskar asked for: "a one liner that updates showing what tools are happening
+    /// instead of listing".
+    func testPaneSaysTheStepsInOneLineAndOpensThemOnAPress() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller), working = pane.transcript.working
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        try await paneSend("[step]", controller: controller, window: window)
+        let named = await waitUntil(timeout: 5) { working.words.hasSuffix("“ink trails”") }
+        XCTAssertTrue(named, working.words)
+        window.layoutIfNeeded()
+        let entry = try XCTUnwrap(chat.entries.last { if case .activity = $0.kind { true } else { false } })
+        let row = try XCTUnwrap(pane.transcript.activityRow(entry.id))
+        XCTAssertIdentical(pane.transcript.liveRow, row)
+        XCTAssertEqual(row.frame.height, 0, "no list and no second line above it")
+        await paneSnapshot(window, "agent-pane-step-line-light")
+
+        paneClick(try paneFind("aere.agentPane.working.steps", in: window), in: window)
+        window.layoutIfNeeded()
+        XCTAssertTrue(row.isExpanded)
+        XCTAssertEqual(row.steps.count, 2)
+        XCTAssertGreaterThan(row.frame.height, 40)
+        XCTAssertGreaterThanOrEqual(working.frame.minY, row.frame.maxY, "the steps open above the line")
+        await paneSnapshot(window, "agent-pane-step-line-open-light")
+
+        paneClick(pane.stopButton, in: window)
+        _ = await paneWaitTurn(controller)
+        chat.flush()
+        window.layoutIfNeeded()
+        XCTAssertTrue(working.isHidden)
+        XCTAssertNil(pane.transcript.liveRow)
+        let over = try XCTUnwrap(pane.transcript.activityRow(entry.id))
+        XCTAssertTrue(over.isExpanded, "what the person opened stays open")
+        XCTAssertEqual(over.toggle.accessibilityValue() as? String, "expanded")
+        guard case .activity(let activity)? = chat.entries.first(where: { $0.id == entry.id })?.kind else { return XCTFail("no steps") }
+        XCTAssertEqual(activity.tools.last.map { AgentPaneToolText.line(for: $0) }, "Stopped searching the web for “ink trails”")
+        XCTAssertFalse(activity.summary.contains("failed"), activity.summary)
+    }
+
     func testPaneToolTrailStepsOpenToTheirDiffs() async throws {
         let rig = paneRig()
         let (controller, window) = try paneWindow()

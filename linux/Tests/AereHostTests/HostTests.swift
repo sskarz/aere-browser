@@ -122,7 +122,7 @@ final class HostTests: XCTestCase {
         XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).count == 2 })
         XCTAssertEqual(mac.texts(chat).last, URL(fileURLWithPath: machine.home.path + "/app").resolvingSymlinksInPath().path)
         let row = mac.chats[chat]?.entries.first { $0.kind == "activity" }
-        XCTAssertEqual(row?.text, "1 step")
+        XCTAssertEqual(row?.text, "Checked the current folder")
         XCTAssertEqual(row?.activity?.tools.first?.status, "completed")
         // One that is sent twice is done once.
         let id = UUID().uuidString

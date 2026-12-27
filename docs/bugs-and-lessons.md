@@ -7060,3 +7060,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The rules are in the phone's Kit, without any drawing, and have the Mac's cases as tests.
 - **Verification:** `PhoneChatRowsTests`.
 - **Lesson:** Parity is not the same entries, it is the same page. Put both apps' screens of one real chat beside each other.
+
+### 2475. OpenCode's steps read "Websearch" and "Execute" (2026-12-27)
+- **Area:** Agent chats, Mac, iPhone and Linux
+- **Symptom:** A long list of rows that all said "Websearch", "Ran a script" or "Execute", while other agents' steps read "Searched the web for …".
+- **Root Cause:** OpenCode sends the search words in the step's input, but with the kind "other", and only steps of the kinds "search" and "fetch" were read. Its "Execute" comes with an empty input first, so the bare name showed until the code arrived. The Linux host had no words at all, only a count.
+- **Files / Symbols:** `AgentStepWords.phrase(of:)`, `isWeb`, `script`, `HostChat`.
+- **Fix / Mitigation:** The words are in one place, shared by all, and go by what the step holds before its kind. A step without a name yet isn't said at once.
+- **Verification:** `AgentStepLineUnitTests`, `AgentPaneToolTextUnitTests`. Found in OpenCode's own program, not in a live chat.
+- **Lesson:** A harness's "kind" is a hint. Read what the step carries.

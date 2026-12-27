@@ -432,6 +432,14 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var input: String?
     /// (iPhone) Part of what it would do is in none of these: a longer input, more files, a longer change.
     public var isInputCut = false, areChangesCut = false
+    /// (One line for every step) When Aere heard of it, and that it ended. Nil: nobody knows, as for a step of an old chat.
+    public var began: Date?, ended: Date?
+    /// The turn ended before it did: no failure.
+    public var wasStopped = false
+    /// It is a helper: an agent that this agent sent (Claude Code's "Agent").
+    public var isHelper = false
+    /// The call of the helper whose step this is.
+    public var helper: String?
     /// It hasn't said that it ended.
     public var isOpen: Bool { status == .pending || status == .inProgress }
     public var waitsForPermission: Bool { permission == .waiting && isOpen }
@@ -473,6 +481,27 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
         self.output = output
         self.diffs = diffs
         self.paths = paths
+    }
+}
+
+nonisolated extension AgentChatToolCall: AgentStepSaid {
+    public var said: String? { nil }
+    public var stepPaths: [String] { paths.isEmpty ? diffs.map(\.path) : paths }
+    public var tense: AgentStepWords.Tense {
+        // (Whether a plan was approved is the answer's business.)
+        if plan == nil, waitsForPermission { return .waits }
+        if plan == nil, wasRefused { return .refused }
+        return switch status {
+        case .pending, .inProgress: .runs
+        case .completed: .done
+        case .failed: wasStopped ? .stopped : .failed
+        }
+    }
+
+    /// Takes the times of the same step as it was before: when it began, and now that it ended if it just did.
+    public mutating func keepTime(of before: AgentChatToolCall?, now: Date = Date()) {
+        began = before?.began ?? began
+        ended = isOpen ? nil : before?.ended ?? (began == nil ? nil : now)
     }
 }
 

@@ -58,9 +58,9 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         let ran = asked(nil, .completed, "ls", summary: "List files"), no = asked(.refused, .failed), broken = asked(nil, .failed)
         func said(_ steps: [AgentChatToolCall]) -> String { AgentPaneActivity(tools: steps, isRunning: false).summary }
         XCTAssertEqual(said([no]), "Didn't run the tests")
-        XCTAssertEqual(said([ran, no]), "Listed files · 1 didn't run")
-        XCTAssertEqual(said([no, no]), "2 steps didn't run")
-        XCTAssertEqual(said([ran, broken, no]), "Ran 2 commands · 1 failed · 1 didn't run")
+        XCTAssertEqual(said([ran, no]), "Listed files · 1 not allowed")
+        XCTAssertEqual(said([no, no]), "2 steps weren't allowed")
+        XCTAssertEqual(said([ran, broken, no]), "Ran 2 commands · 1 failed · 1 not allowed")
 
         let waits = asked(.waiting, .pending), runs = asked(nil, .inProgress)
         XCTAssertEqual(AgentPaneActivity(tools: [runs, waits]).currentStep, runs, "what runs comes first")
@@ -85,7 +85,7 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
     func testOpenCodesExecuteSaysWhoseToolsItUses() {
         for kind in ["other", "execute"] {
             XCTAssertEqual(line(call("Execute", kind, detail: #"{"code":"return await tools.aere_browser_act({command: \"read\"})"}"#)), "Used Aere’s tools", kind)
-            XCTAssertEqual(line(call("execute", kind, .inProgress, detail: #"{"code":"return await tools.linear.list()"}"#)), "Running a script", kind)
+            XCTAssertEqual(line(call("execute", kind, .inProgress, detail: #"{"code":"return await tools.linear.list()"}"#)), "Using Linear: list", kind)
             XCTAssertEqual(line(call("execute", kind, detail: #"{"code":"return await bash(\"ls ~/aere\")"}"#)), "Ran a script", kind)
         }
     }
@@ -130,7 +130,7 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         XCTAssertEqual(line(call("Write /tmp/new.txt", "edit", .inProgress)), "Writing new.txt")
         XCTAssertEqual(line(call("Change a.swift, b.swift", "edit", paths: ["/x/a.swift", "/x/b.swift"])), "Edited 2 files")
         XCTAssertEqual(line(call("grep -n \"TODO\" src", "search", detail: #"{"pattern":"TODO"}"#)), "Searched for “TODO”")
-        XCTAssertEqual(line(call("Fetch https://www.apple.com/mac", "fetch")), "Visited apple.com")
+        XCTAssertEqual(line(call("Fetch https://www.apple.com/mac", "fetch")), "Read apple.com/mac")
         XCTAssertEqual(line(call("Search \"swift concurrency\"", "fetch", .inProgress)), "Searching the web for “swift concurrency”")
         XCTAssertEqual(line(call("Search: best pens", "fetch")), "Searched the web for “best pens”", "codex's web search")
         XCTAssertEqual(line(call("mcp__github__list_issues", "other")), "Used list issues")
@@ -149,7 +149,7 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         let five = many + [call("Fetch https://a.com", "fetch"), call("grep x", "search")]
         XCTAssertEqual(AgentPaneToolText.summary(of: five, dropped: 0), "Ran 2 commands, read a file, changed a file and 2 more steps")
         XCTAssertEqual(AgentPaneToolText.summary(of: many, dropped: 900), "Used 904 tools", "dropped steps can't be told apart")
-        XCTAssertNil(AgentPaneToolText.summary(of: [], dropped: 0))
+        XCTAssertEqual(AgentPaneToolText.summary(of: [AgentChatToolCall](), dropped: 0), "")
         XCTAssertEqual(AgentPaneToolText.summary(of: [call("/bin/zsh -lc 'aere read'", "execute"), call("ls", "execute")], dropped: 0),
                        "Used the browser, ran a command", "codex's wrapped aere command is the browser")
         // (Project memory, play-test) Memory calls aren't the browser.
@@ -257,17 +257,52 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         }
     }
 
-    func testTheWorkingMarkWritesAPhraseAndSaysWhatItDoes() {
-        let working = AgentPaneWorkingView(frame: NSRect(x: 0, y: 0, width: 600, height: 28))
-        working.show(phrase: "reading files", seconds: 12)
-        XCTAssertEqual(working.phrase, "reading files")
-        let playful = try? XCTUnwrap(working.playfulPhrase)
-        XCTAssertEqual(working.label.stringValue, playful)
-        XCTAssertEqual(working.elapsed.stringValue, "reading files · 12 s")
-        working.isWaiting = true
-        working.show(phrase: "waiting for you", seconds: nil)
-        XCTAssertEqual(working.label.stringValue, "waiting for you", "waiting is said plainly")
+    /// What it says and for how long is `AgentStepLineUnitTests`'; here is what the view does with it.
+    func testTheWorkingLineWritesAPhraseThenNamesTheStep() {
+        let working = AgentPaneWorkingView(frame: NSRect(x: 0, y: 0, width: 600, height: 28)), now = Date()
+        working.show(.init(began: now.addingTimeInterval(-12)), phrase: "thinking")
+        XCTAssertEqual(working.playfulPhrase, working.words)
+        XCTAssertEqual(working.elapsed.stringValue, "12 s")
+        XCTAssertEqual(working.accessibilityValue() as? String, "thinking", "VoiceOver doesn't hear the playful words")
+
+        let step = AgentPaneToolText.lineStep(call("Search: best pens", "fetch", .inProgress))
+        working.show(.init(steps: [step], began: now.addingTimeInterval(-12)), phrase: "looking on the web")
+        XCTAssertEqual(working.words, "Searching the web for “best pens”")
         XCTAssertNil(working.playfulPhrase)
+        XCTAssertEqual(working.elapsed.stringValue, "", "no seconds of its own yet")
+        XCTAssertEqual(working.accessibilityValue() as? String, "Searching the web for “best pens”")
+
+        working.show(.init(waiting: "Waiting for you"), phrase: "waiting for you")
+        XCTAssertEqual(working.words, "Waiting for you", "waiting is said plainly, at once")
+        XCTAssertTrue(working.isWaiting)
         XCTAssertEqual(working.elapsed.stringValue, "")
+    }
+
+    func testTheWorkingLineOpensTheStepsOnlyWhereThereAreSome() {
+        let working = AgentPaneWorkingView(frame: NSRect(x: 0, y: 0, width: 600, height: 28))
+        var presses = 0
+        working.onPress = { presses += 1 }
+        working.show(.init(), phrase: "thinking")
+        XCTAssertTrue(working.button.isHidden)
+        working.stepsAreOpen = false
+        XCTAssertFalse(working.button.isHidden)
+        working.button.performClick(nil)
+        XCTAssertEqual(presses, 1)
+        XCTAssertEqual(working.button.accessibilityValue() as? String, "collapsed")
+        working.stepsAreOpen = true
+        XCTAssertEqual(working.button.accessibilityValue() as? String, "expanded")
+    }
+
+    func testBesideAPageALongNameIsCutAndTheSecondsStayWhole() {
+        let working = AgentPaneWorkingView(frame: NSRect(x: 0, y: 0, width: 300, height: 28))
+        var step = AgentPaneToolText.lineStep(call("Search: " + String(repeating: "very long words ", count: 8), "fetch", .inProgress))
+        step.began = Date(timeIntervalSinceNow: -70)
+        working.stepsAreOpen = false
+        working.show(.init(steps: [step]), phrase: "looking on the web")
+        working.layoutSubtreeIfNeeded()
+        XCTAssertTrue(working.words.hasPrefix("Searching “very long"), working.words)
+        XCTAssertEqual(working.elapsed.stringValue, "1:10")
+        XCTAssertGreaterThanOrEqual(working.elapsed.frame.width, working.elapsed.attributedStringValue.size().width)
+        XCTAssertLessThanOrEqual(working.button.frame.maxX, 300)
     }
 }

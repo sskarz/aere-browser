@@ -1,0 +1,315 @@
+@testable import AereAgentKit
+import Foundation
+import XCTest
+
+/// The one line for an agent's steps (docs/features/agent-step-line.md): what it says at each moment, by a clock of the test's own.
+/// Here and in phone/Kit, by a link.
+final class AgentStepLineUnitTests: XCTestCase {
+    private struct Step: AgentStepSaid {
+        var id = "1", title = "", kind = "other"
+        var detail: String?, summary: String?, words: String?, said: String?
+        var stepPaths: [String] = []
+        var tense = AgentStepWords.Tense.runs
+        var isHelper = false
+        var helper: String?
+        var began: Date?, ended: Date?
+    }
+
+    /// Plays a turn, a tenth of a second at a time.
+    private struct Play {
+        var line = AgentStepLine(), steps: [Step] = [], now = 0.0
+        var waiting: String?, instead: String?
+        /// Each sentence as it came, and when.
+        var said: [(at: Double, words: String)] = []
+        var clock: String?, shown: AgentStepLine.Shown?
+        private var phrases = 0
+
+        static func date(_ seconds: Double) -> Date { Date(timeIntervalSince1970: 1_000 + seconds) }
+
+        mutating func look() {
+            var count = phrases
+            let work = AgentStepLine.Work(steps: AgentLineStep.of(steps), waiting: waiting, began: Self.date(0), instead: instead)
+            let (shown, again) = line.look(at: Self.date(now), work, holding: 4) { count += 1; return "Doodling \(count)" }
+            phrases = count
+            XCTAssertGreaterThan(again, Self.date(now), "it never asks to be looked at again at once")
+            if said.last?.words != shown.sentence { said.append((now, shown.sentence)) }
+            clock = shown.clock(at: Self.date(now))
+            self.shown = shown
+        }
+
+        mutating func wait(_ seconds: Double) {
+            for _ in 0..<Int((seconds * 10).rounded()) {
+                now = (now * 10 + 1).rounded() / 10
+                look()
+            }
+        }
+
+        mutating func start(_ step: Step) {
+            var step = step
+            step.began = Self.date(now)
+            steps.append(step)
+            look()
+        }
+
+        mutating func end(_ id: String, _ tense: AgentStepWords.Tense = .done) {
+            let index = steps.firstIndex { $0.id == id }!
+            steps[index].tense = tense
+            steps[index].ended = Self.date(now)
+            look()
+        }
+
+        var sentence: String { said.last?.words ?? "" }
+    }
+
+    private func read(_ id: String, _ file: String) -> Step { Step(id: id, kind: "read", stepPaths: ["/a/\(file)"]) }
+    private func search(_ id: String, _ query: String) -> Step { Step(id: id, title: "websearch", detail: #"{"query":"\#(query)"}"#) }
+    private func run(_ id: String, _ command: String) -> Step { Step(id: id, title: command, kind: "execute") }
+
+    // MARK: When
+
+    func testAStepIsNamedAtOnceAndItsWordsStayAMomentAfterIt() {
+        var play = Play()
+        play.look()
+        XCTAssertEqual(play.sentence, "Doodling 1")
+        play.wait(0.2)
+        play.start(search("1", "ink"))
+        XCTAssertEqual(play.sentence, "Searching the web for “ink”", "playful words give way at once")
+        play.wait(1)
+        play.end("1")
+        play.wait(1.2)
+        XCTAssertEqual(play.sentence, "Searching the web for “ink”", "no jump to “Searched” between two steps")
+        play.wait(0.2)
+        XCTAssertEqual(play.sentence, "Doodling 2")
+        XCTAssertEqual(play.said.count, 3)
+    }
+
+    func testQuickStepsDontFlicker() {
+        var play = Play()
+        for index in 0..<20 {
+            play.start(read("\(index)", "\(index).swift"))
+            play.wait(0.2)
+            play.end("\(index)")
+            play.wait(0.1)
+        }
+        play.wait(3)
+        for (one, next) in zip(play.said, play.said.dropFirst()) { XCTAssertGreaterThanOrEqual(next.at - one.at, 0.79, "\(one.words) → \(next.words)") }
+        XCTAssertLessThan(play.said.count, 11)
+    }
+
+    func testPlayfulWordsChangeEveryFewSeconds() {
+        var play = Play()
+        play.look()
+        play.wait(9)
+        XCTAssertEqual(play.said.map(\.words), ["Doodling 1", "Doodling 2", "Doodling 3"])
+        XCTAssertEqual(play.clock, "9 s", "the whole turn's time")
+    }
+
+    func testAStepsOwnSecondsShowOnceItTakesAWhile() {
+        var play = Play()
+        play.wait(5)
+        play.start(run("1", "npm test"))
+        play.wait(2.9)
+        XCTAssertEqual(play.sentence, "Running the tests")
+        XCTAssertNil(play.clock)
+        play.wait(0.2)
+        XCTAssertEqual(play.clock, "3 s")
+        play.wait(71)
+        XCTAssertEqual(play.clock, "1:14")
+        play.end("1")
+        play.wait(1)
+        XCTAssertEqual(play.clock, "1:14", "it stands still with its step")
+    }
+
+    func testAChatOpenedAgainShowsTheStepsTrueTime() {
+        var play = Play()
+        play.steps = [run("1", "swift build")]
+        play.steps[0].began = Play.date(0)
+        play.now = 82
+        play.look()
+        XCTAssertEqual(play.sentence, "Building the project")
+        XCTAssertEqual(play.clock, "1:22")
+    }
+
+    // MARK: Several at once
+
+    func testSeveralOfAKindAreCountedAndTheCountDoesntFall() {
+        var play = Play()
+        for index in 1...4 { play.start(search("\(index)", "q\(index)")) }
+        play.wait(1)
+        XCTAssertEqual(play.sentence, "Searching the web for 4 things")
+        play.end("2")
+        play.wait(1)
+        XCTAssertEqual(play.sentence, "Searching the web for 4 things")
+        play.end("1")
+        play.end("4")
+        play.wait(1)
+        XCTAssertEqual(play.sentence, "Searching the web for “q3”", "the last one has its name again")
+    }
+
+    func testSeveralThatEndTogetherKeepTheirWords() {
+        var play = Play()
+        for index in 1...3 { play.start(read("\(index)", "\(index).swift")) }
+        play.wait(1)
+        for index in 1...3 { play.end("\(index)") }
+        play.wait(1)
+        XCTAssertEqual(play.sentence, "Reading 3 files")
+        play.wait(0.5)
+        XCTAssertTrue(play.shown?.isByHand == true)
+    }
+
+    func testOfDifferentOnesTheLongestRunningIsNamedUntilItEnds() {
+        var play = Play()
+        play.start(run("1", "npm test"))
+        play.wait(1)
+        play.start(read("2", "Footer.swift"))
+        play.wait(1)
+        play.start(search("3", "baseline"))
+        play.wait(1)
+        XCTAssertEqual(play.sentence, "Running the tests and 2 more steps")
+        play.end("2")
+        play.wait(1)
+        XCTAssertEqual(play.sentence, "Running the tests and 1 more step")
+        play.end("1")
+        play.wait(1)
+        XCTAssertEqual(play.sentence, "Searching the web for “baseline”")
+        XCTAssertEqual(play.said.map(\.words).filter { $0.contains("Footer") }, [])
+    }
+
+    func testAHelperIsNamedNotItsOwnSteps() {
+        var play = Play()
+        play.start(Step(id: "h", title: "Task", kind: "think", summary: "Read the notes", isHelper: true))
+        var inner = read("1", "beta-51.md")
+        inner.helper = "h"
+        play.start(inner)
+        play.wait(1)
+        XCTAssertEqual(play.sentence, "A helper is reading the notes")
+        play.end("1")
+        play.wait(1)
+        XCTAssertEqual(play.sentence, "A helper is reading the notes")
+        play.end("h")
+        play.wait(0.1)
+        XCTAssertTrue(play.shown?.isByHand == true, "after minutes of work it doesn't stay on")
+    }
+
+    // MARK: The person
+
+    func testItWaitsForThePersonAtOnceAndStill() {
+        var play = Play()
+        play.start(run("1", "git push"))
+        play.steps[0].tense = .waits
+        play.waiting = "Waiting for you"
+        play.wait(0.1)
+        XCTAssertEqual(play.sentence, "Waiting for you")
+        XCTAssertTrue(play.shown?.isStill == true)
+        play.wait(60)
+        XCTAssertNil(play.clock, "nobody is timed")
+        play.waiting = nil
+        play.steps[0].tense = .runs
+        play.steps[0].began = Play.date(play.now)
+        play.wait(0.1)
+        XCTAssertEqual(play.sentence, "Pushing changes")
+        XCTAssertNil(play.clock)
+    }
+
+    func testARefusedStepSaysSoForAMoment() {
+        var play = Play()
+        play.start(run("1", "rm -rf old-build"))
+        play.wait(1)
+        play.end("1", .refused)
+        play.wait(0.1)
+        XCTAssertEqual(play.sentence, "Didn't delete old-build")
+        play.wait(2)
+        XCTAssertTrue(play.shown?.isByHand == true)
+    }
+
+    // MARK: No name yet
+
+    func testAStepWithoutANameKeepsTheLastWordsForAMoment() {
+        var play = Play()
+        play.start(search("1", "Linear"))
+        play.wait(1)
+        play.end("1")
+        play.start(Step(id: "2", title: "execute"))
+        play.wait(0.5)
+        XCTAssertEqual(play.sentence, "Searching the web for “Linear”")
+        play.steps[1].detail = #"{"code":"await tools.linear.list_issues({})"}"#
+        play.wait(0.8)
+        XCTAssertEqual(play.sentence, "Using Linear: list issues")
+        play.end("2")
+        play.wait(3)
+        play.start(Step(id: "3"))
+        XCTAssertTrue(play.shown?.isByHand == true)
+        play.wait(1.4)
+        XCTAssertEqual(play.sentence, "Using a tool", "it runs and says no more: that is said")
+    }
+
+    func testAStepOfAnOlderAereHasNoClock() {
+        var play = Play()
+        play.steps = [run("1", "npm test")]
+        play.wait(20)
+        XCTAssertEqual(play.sentence, "Running the tests")
+        XCTAssertNil(play.clock)
+        play.steps[0].tense = .done
+        play.wait(1.2)
+        XCTAssertEqual(play.sentence, "Running the tests")
+        play.wait(0.5)
+        XCTAssertTrue(play.shown?.isByHand == true)
+    }
+
+    func testWhatACoordinatorReadsStandsInsteadOfPlayfulWords() {
+        var play = Play()
+        play.instead = "Reading what t2 found"
+        play.wait(5)
+        XCTAssertEqual(play.said.map(\.words), ["Reading what t2 found"])
+        XCTAssertEqual(play.clock, "5 s")
+    }
+
+    // MARK: Words
+
+    private func says(_ step: Step, _ tense: AgentStepWords.Tense = .runs) -> String {
+        var step = step
+        step.tense = tense
+        return AgentStepWords.sentence(step)
+    }
+
+    func testWhatOpenCodeDoesHasWords() {
+        XCTAssertEqual(says(search("1", "agent chat")), "Searching the web for “agent chat”")
+        XCTAssertEqual(says(Step(title: "webfetch", detail: #"{"url":"https://learn.chatgpt.com/docs/agents?key=1#x"}"#)), "Reading learn.chatgpt.com/docs/agents")
+        XCTAssertEqual(says(Step(title: "execute", detail: #"{"code":"return 1"}"#), .done), "Ran a script")
+        XCTAssertEqual(says(Step(title: "execute", detail: #"{"code":"await tools.linear.list_issues(); await tools.github.search()"}"#)), "Running a script")
+    }
+
+    func testAnAddressNeverShowsWhatMayBeAKey() {
+        XCTAssertEqual(AgentStepWords.page("https://me:secret@www.apple.com/mac/?token=1"), "apple.com/mac")
+        XCTAssertEqual(AgentStepWords.page("https://hooks.example.com/services/T0/a8Fh29sKq01LmZx77Pq0Z"), "hooks.example.com/services/T0/…")
+        XCTAssertNil(AgentStepWords.page("not an address"))
+    }
+
+    func testEveryTenseHasItsWords() {
+        let step = run("1", "npm test")
+        XCTAssertEqual(says(step), "Running the tests")
+        XCTAssertEqual(says(step, .done), "Ran the tests")
+        XCTAssertEqual(says(step, .failed), "Couldn't run the tests")
+        XCTAssertEqual(says(step, .waits), "Waiting to run the tests")
+        XCTAssertEqual(says(step, .refused), "Didn't run the tests")
+        XCTAssertEqual(says(step, .stopped), "Stopped running the tests")
+    }
+
+    func testTheFoldedLine() {
+        func line(_ groups: [AgentStepWords.Group], failed: Int = 0, refused: Int = 0, seconds: Int? = nil, thought: Int? = nil) -> String {
+            AgentStepWords.line(done: AgentStepWords.summary(of: groups), steps: groups.count + refused, failed: failed, refused: refused, seconds: seconds, thought: thought)
+        }
+        XCTAssertEqual(line(Array(repeating: .web, count: 24) + Array(repeating: .script, count: 6), seconds: 72), "Searched the web 24 times, ran 6 scripts · 1:12")
+        XCTAssertEqual(line([.read, .command, .change, .web, .web], failed: 1), "Read a file, ran a command, changed a file and 2 more steps · 1 failed")
+        XCTAssertEqual(line([.read, .read], refused: 1, seconds: 5, thought: 9), "Read 2 files · 1 not allowed · 5 s")
+        XCTAssertEqual(line([], refused: 2), "2 steps weren't allowed")
+        XCTAssertEqual(line([], thought: 6), "Thought 6 s")
+        XCTAssertEqual(AgentStepWords.clock(3_729), "1:02:09")
+    }
+
+    func testAHelpersStepsStandUnderIt() {
+        func step(_ id: String, _ helper: String? = nil) -> Step { Step(id: id, helper: helper) }
+        XCTAssertEqual(AgentStepWords.ordered([step("a"), step("b"), step("1", "a"), step("2", "b"), step("3", "a"), step("4", "gone")]), [0, 2, 4, 1, 3, 5])
+        XCTAssertEqual(AgentStepWords.ordered([step("a", "b"), step("b", "a"), step("c", "c")]), [2, 0, 1], "none goes missing")
+    }
+}
