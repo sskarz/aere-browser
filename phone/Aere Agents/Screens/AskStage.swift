@@ -31,9 +31,8 @@ struct AskStage: View {
             ZStack {
                 Color.black.opacity(isOpen ? 0.34 : 0).ignoresSafeArea().onTapGesture { close() }.accessibilityHidden(true)
                 Group {
-                    if let link = app.shown[asking.mac] { AskScreen(link: link, project: asking.project, chat: asking.chat, close: close) } else { Color.clear }
+                    if let link = app.shown[asking.mac] { AskScreen(link: link, project: asking.project, chat: asking.chat, fits: fits, close: close) } else { Color.clear }
                 }
-                .environment(fits)
                 // Laid out as large as it gets: nothing is counted as read that wasn't on screen.
                 .frame(width: whole.width, height: whole.height, alignment: .top)
                 .frame(width: max(1, now.width), height: max(1, now.height), alignment: .top)
