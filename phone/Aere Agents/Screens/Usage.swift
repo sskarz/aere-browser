@@ -212,7 +212,7 @@ struct UsageOfChat: View {
 /// It unfolds, as "Tokens" does in the Mac's menu (`AgentUsageDetailsView`).
 private struct TokensOfChat: View {
     let usage: RemoteUsage
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
