@@ -14,7 +14,7 @@ nonisolated enum TopTabs {
     /// The band inside the Space's frame, down to the page card's top edge.
     static let bandHeight: CGFloat = 73
     /// The first line's middle, the tabs' top and height (in the band).
-    static let toolsMidY: CGFloat = 16
+    static let toolsMidY: CGFloat = 19
     static let tabsY: CGFloat = 40
     static let tabHeight: CGFloat = 33
     /// How far a tab reaches over the page card's edge, so that the open one runs into the page.
@@ -23,7 +23,7 @@ nonisolated enum TopTabs {
     static let floatingFoot: CGFloat = 9
     static let inset: CGFloat = 12
 
-    static let pillHeight: CGFloat = 32
+    static let pillHeight: CGFloat = 30
     static let pillWidest: CGFloat = 560
     static let pillNarrowest: CGFloat = 150
     static let favoriteStep: CGFloat = 32

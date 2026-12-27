@@ -193,13 +193,18 @@ final class DividerPileView: ScribbleDrawnButton {
         for index in 0..<edges {
             // The one nearest the tabs lies on top.
             let inset = CGFloat(index) * 5
-            var rect = CGRect(x: inset, y: CGFloat(edges - 1 - index) * 1.5, width: bounds.width + 20, height: bounds.height)
-            if !isLeading { rect.origin.x = bounds.width - rect.width - inset }
+            let y = CGFloat(edges - 1 - index) * 1.5
+            // Only its outer edge shows: the rest would be under the tabs. All of them end at the page's edge.
+            let rect = CGRect(x: isLeading ? inset : -20 - inset, y: y, width: bounds.width + 20, height: bounds.height - y)
             let paper = AereTheme.Swatch.paper.cgColor(dark: dark)
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height - TopTabs.join + 1))
             ctx.addPath(CGPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerWidth: 9, cornerHeight: 9, transform: nil))
             ctx.setFillColor(paper)
             ctx.fillPath()
-            DividerFace.draw(ctx, in: rect, look: .init(), state: isHighlighted ? .hovered : .rest, seed: AereTheme.seed(for: "pile\(index)"), dark: dark)
+            ctx.translateBy(x: rect.minX, y: rect.minY)
+            DividerFace.draw(ctx, in: CGRect(origin: .zero, size: rect.size), look: .init(), state: isHighlighted ? .hovered : .rest, seed: AereTheme.seed(for: "pile\(index)"), dark: dark)
+            ctx.restoreGState()
         }
     }
 }

@@ -12,7 +12,14 @@ import Foundation
 extension BrowserWindowController {
     func setUpTopTabs() {
         let sidebar = rootView.sidebar
-        sidebar.onHang = { [weak self] card, view in self?.presentCard(card, besides: view) }
+        sidebar.onHang = { [weak self] card, view in
+            guard let self else { return }
+            // Everything of the tabs' line hangs at the same height.
+            var anchor = self.anchor(for: view)
+            let foot = self.rootView.convert(NSPoint(x: 0, y: TopTabs.bandHeight + TopTabs.join), from: self.rootView.sidebar).y
+            if anchor.midY > foot - TopTabs.tabHeight { anchor.size.height = foot - anchor.minY }
+            self.presentCard(card, .anchored(anchor))
+        }
         sidebar.folderRows = { [weak self] id in self?.rowsInside(id) ?? [] }
         sidebar.allRows = { [weak self] in
             guard let self else { return ([], []) }
