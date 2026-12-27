@@ -398,7 +398,7 @@ final class CuePlay {
 
         switch act {
         case .tapped(1):
-            script.length = 0.63
+            (script.length, script.still) = (0.63, .happy)
             looks(0, 0, 0)
             at(0) { [self] in body.kick(.squash, -7); blink() }
             at(0.13) { [self] in jump(11) }
