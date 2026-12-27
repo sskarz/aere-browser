@@ -47,6 +47,8 @@ struct EntryView: View {
         case "activity": ActivityView(entry: entry, media: media)
         case "card":
             if let card = RemoteCard(entry) { CardView(card: card, words: entry.text, link: link, project: project, chat: chat) } else { NoticeView(text: entry.text) }
+        // With the air a line of steps has: the space around it is the same.
+        case "notice" where PhoneText.savedSteps(entry) != nil: NoticeView(text: entry.text).padding(.vertical, NoteLine.air)
         // A notice, and anything a newer Aere adds: its words.
         default: NoticeView(text: entry.text, isProblem: entry.isProblem ?? false, isUnder: isUnder)
         }
@@ -140,6 +142,7 @@ private struct ActivityView: View {
                     Text(PhoneText.activity(entry)).multilineTextAlignment(.leading).lineLimit(isOpen ? nil : 2).contentTransition(.opacity)
                 }
                 .foregroundStyle(isFailure ? Color.signal : .inkSoft)
+                .padding(.vertical, NoteLine.air)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(.rect)
             }
@@ -170,6 +173,7 @@ struct StepsView: View {
     var body: some View {
         ForEach(steps) { entry in
             VStack(alignment: .leading, spacing: 9) {
+                if let saved = PhoneText.savedSteps(entry) { Text(verbatim: PhoneText.visible(saved)) }
                 if let dropped = entry.activity?.dropped, dropped > 0 { Text("\(dropped) earlier steps are on the Mac") }
                 ForEach(entry.activity?.tools ?? []) { StepView(tool: $0, media: media) }
             }
@@ -182,15 +186,17 @@ private struct StepView: View {
     let media: ChatMedia
 
     var body: some View {
+        let opened = PhoneText.opened(tool)
         VStack(alignment: .leading, spacing: 5) {
-            Text(PhoneText.line(tool)).foregroundStyle(tool.isFailure ? Color.signal : .inkSoft)
-            if tool.title != PhoneText.step(tool), !tool.title.isEmpty {
-                Text(verbatim: tool.title).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).lineLimit(4).textSelection(.enabled)
+            Text(verbatim: opened.line).foregroundStyle(tool.isFailure ? Color.signal : .inkSoft)
+            if let words = opened.handedOn { Text(verbatim: words).foregroundStyle(Color.ink).textSelection(.enabled) }
+            if let call = opened.call {
+                Text(verbatim: call).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).lineLimit(4).textSelection(.enabled)
             }
             ForEach(Array((tool.changes ?? []).enumerated()), id: \.offset) { _, change in
                 DiffView(path: change.path, lines: PhoneDiffLine.lines(change), most: 30)
             }
-            if let output = PhoneText.output(tool) {
+            if let output = opened.output {
                 Text(verbatim: output).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(11).background(Color.codeBack, in: .rect(cornerRadius: 11))
                     .accessibilityLabel("It printed: \(output)")
