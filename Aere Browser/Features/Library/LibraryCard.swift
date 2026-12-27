@@ -1129,20 +1129,4 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
         }
         return path
     }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let seed = AereTheme.seed(for: "aere.libraryCard")
-        let face = faceRect
-        ScribbleCardPainter.drawCard(ctx, rect: face, seed: seed, dark: dark, radius: 14, offset: AereTheme.shadowOffset,
-                                     face: .paper, lineWidth: 2.5, wobble: 0.5)
-        // The rail's darker paper, inside the face's rounded corners.
-        ctx.saveGState()
-        ctx.addPath(ScribblePen.roughRoundedRect(face.insetBy(dx: 1.5, dy: 1.5), radius: 13, seed: seed, wobble: 0.5, outline: false).cgPath)
-        ctx.clip()
-        ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: dark ? 0.24 : 0.2)!)
-        ctx.fill(NSRect(x: face.minX, y: face.minY, width: LibraryRailView.width + 1.5, height: face.height))
-        ctx.restoreGState()
-    }
 }
