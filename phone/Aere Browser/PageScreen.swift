@@ -90,10 +90,11 @@ struct StartPage: View {
             let low = top + 26 + (model.coach.move == nil ? 0 : 58), start = hasField ? max(0, min(low, space.size.height - 68)) : low, room = min(space.size.height, edge ?? .infinity) - start - 16 - (hasField ? 68 : 0)
             // What there is no room for stays away: a search with its keyboard leaves little of a small screen. The room for it comes and
             // goes bit by bit, as the card grows under a finger: nothing jumps, and nothing comes after the card.
-            let hasWords = room >= line + 72, said = (line + 12) * min(1, max(0, (room - line - 48) / 24)), high = min(130, room - said), hasDrawing = high >= 40, tall = max(0, min(high, high * 2 - 40))
+            let hasWords = room >= line + 72, said = (line + 12) * min(1, max(0, (room - line - 48) / 24)), high = min(130, room - said), hasDrawing = high >= 40, tall = max(0, min(high, high * 4 - 120))
             VStack(spacing: 0) {
-                drawing.frame(height: tall).animation(hasDrawing ? Animation.fade : nil) { $0.opacity(hasDrawing ? 1 : 0) }
-                Color.clear.frame(height: said).overlay(alignment: .bottom) { words.frame(height: line).animation(hasWords ? Animation.fade : nil) { $0.opacity(hasWords ? 1 : 0) }.accessibilityHidden(!hasWords) }
+                drawing.frame(height: tall).animation(.fade) { $0.opacity(hasDrawing ? 1 : 0) }
+                // (Cut to the room they have by then: let go, the card is still growing while they come.)
+                Color.clear.frame(height: said).overlay(alignment: .top) { words.frame(height: line).padding(.top, 12).animation(.fade) { $0.opacity(hasWords ? 1 : 0) }.accessibilityHidden(!hasWords) }.clipped()
                 if hasField { field.padding(.top, min(16, tall * 0.4)).transition(.opacity) }
             }
             .padding(.horizontal, 24)
@@ -125,7 +126,7 @@ struct StartPage: View {
     private var field: some View {
         HStack(spacing: 11) {
             PenMark(.search).foregroundStyle(Color.ink)
-            Text("Search or address").font(.title3.weight(.semibold)).soft().lineLimit(1).minimumScaleFactor(0.5)
+            Text("Search or address").font(.title3.weight(.semibold)).soft().lineLimit(1).minimumScaleFactor(0.3)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
