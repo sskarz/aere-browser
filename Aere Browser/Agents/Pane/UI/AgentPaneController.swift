@@ -3001,7 +3001,7 @@ final class AgentPaneController {
     /// (2026-12-27) `kind` was updated: a new chat that nobody wrote in yet has nothing to come back to, so its box starts again, as
     /// it was set. (The thread pane shows chats of the page's, which alone starts them: a thread's box moves on after its first turn.)
     func startNewChatAgain(with kind: AgentPaneAgentKind) {
-        guard !isThreadPane, let chat, chat.choice.kind == kind, chat.isNewBox, !chat.runsNewestVersion else { return }
+        guard !isThreadPane, let chat, chat.choice.kind == kind, chat.isNewBox else { return }
         let menu = openMenuName
         restartNewChatAsSet()
         if let menu, self.chat !== chat { reopenMenu(menu) }

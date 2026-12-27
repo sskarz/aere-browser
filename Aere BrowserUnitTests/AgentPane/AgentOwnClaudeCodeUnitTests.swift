@@ -112,6 +112,7 @@ final class AgentOwnClaudeCodeUnitTests: XCTestCase {
         }
         XCTAssertEqual(counter.chats, 0)
         XCTAssertNil(own.used(claude))
+        XCTAssertFalse(own.isBroken(claude))
     }
 
     @MainActor func testOneThatCantOpenAChatIsPassedOver() async throws {
@@ -125,6 +126,7 @@ final class AgentOwnClaudeCodeUnitTests: XCTestCase {
         XCTAssertEqual(counter.chats, 1, "not again for every chat")
         XCTAssertNil(own.used(claude))
         XCTAssertTrue(own.isKnown(claude), "nothing new for an open chat")
+        XCTAssertTrue(own.isBroken(claude), "open chats stay on the version they have")
         try writeClaude("echo fixed")
         _ = await look(own, says: "2.1.361", counter)
         XCTAssertEqual(own.used(claude), claude)

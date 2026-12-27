@@ -40,6 +40,8 @@ extension AgentPaneE2ETests {
         let (controller, window, chat, old) = try await openTalkedInChat(rig)
         chat.setOption("model", value: "opus")
         _ = await waitUntil(timeout: 3) { old.optionChanges.contains { $0.value == "opus" } && chat.changingOption == nil }
+        chat.setOption("mode", value: "plan")
+        _ = await waitUntil(timeout: 3) { old.optionChanges.contains { $0.value == "plan" } && chat.changingOption == nil }
         rig.launcher.replay[try XCTUnwrap(chat.agentSessionID)] = [(user: "remember me", agent: "You said: remember me.")]
         let pane = try paneView(controller)
         window.makeFirstResponder(pane.composer)
@@ -57,7 +59,7 @@ extension AgentPaneE2ETests {
         shown.insert(pane.status)
         XCTAssertEqual(shown, ["ready"])
         XCTAssertEqual(rig.launcher.liveClients.count, 1, "one program for the chat, and the try closed")
-        XCTAssertEqual(rig.launcher.liveClients.last?.optionChanges.map(\.value), ["opus"], "its model came along")
+        XCTAssertEqual(Set(rig.launcher.liveClients.last?.optionChanges.map(\.value) ?? []), ["opus", "plan"], "its model and mode came along")
         XCTAssertEqual(pane.composer.string, "half a thought")
         XCTAssertEqual(paneTranscriptText(controller).components(separatedBy: "U: remember me").count - 1, 1)
 
@@ -161,7 +163,12 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { chat.phase == .starting && rig.launcher.liveClients.last?.loaded.isEmpty == false }
         chat.setOption("model", value: "haiku")
         XCTAssertEqual(chat.shownOptions.first { $0.id == "model" }?.currentValue, "haiku")
-        try await paneSend("while it moves", controller: controller, window: window)
+        window.makeFirstResponder(try paneView(controller).composer)
+        driver.typeKeys("while it moves", in: window)
+        driver.pressReturn(in: window)
+        _ = await waitUntil(timeout: 3) { chat.hasMessageWaiting }
+        XCTAssertTrue(chat.hasMessageWaiting)
+        XCTAssertFalse(chat.isTakingNewVersion, "the message waits for it, so it shows")
         rig.launcher.holdsLoads = false
         let answered = await waitUntil(timeout: 5) { self.paneTranscriptText(controller).contains("You said: while it moves") && chat.phase == .ready }
         XCTAssertTrue(answered)
@@ -170,6 +177,43 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(new.prompts.count, 1)
         XCTAssertEqual(new.optionChanges.map(\.value), ["haiku"])
         XCTAssertEqual(paneTranscriptText(controller).components(separatedBy: "U: while it moves").count - 1, 1)
+    }
+
+    /// A freer mode than the person picked would be the worst of it.
+    func testAModeTheNewVersionDoesntHaveBecomesAskFirst() async throws {
+        let rig = paneRig()
+        let (controller, _, chat, old) = try await openTalkedInChat(rig)
+        chat.setOption("mode", value: "plan")
+        _ = await waitUntil(timeout: 3) { old.optionChanges.contains { $0.value == "plan" } && chat.changingOption == nil }
+        rig.launcher.optionsByKind[.claude] = FakePaneChatClient.sampleOptions.map { option in
+            guard option.id == "mode" else { return option }
+            var option = option
+            option.choices.removeAll { $0.value == "plan" }
+            option.currentValue = "acceptEdits"
+            return option
+        }
+        try await update(rig, to: "2")
+        let moved = await movedOn(chat, from: old, rig)
+        XCTAssertTrue(moved)
+        XCTAssertEqual(chat.permissionOption?.currentValue, "default")
+        XCTAssertTrue(paneTranscriptText(controller).contains("Claude Code no longer has Plan. This chat is in Ask first now."), paneTranscriptText(controller))
+    }
+
+    func testWhatRunsInTheBackgroundEndsFirst() async throws {
+        let rig = paneRig()
+        let (_, _, chat, old) = try await openTalkedInChat(rig)
+        AgentPaneChat.backgroundSettle = .milliseconds(600)
+        defer { AgentPaneChat.backgroundSettle = .seconds(8) }
+        old.emitForTests(.background(tasks: 1, inTurn: false))
+        _ = await waitUntil(timeout: 3) { chat.backgroundTasks == 1 }
+        try await update(rig, to: "2")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(old.isAlive)
+        old.emitForTests(.background(tasks: 0, inTurn: false))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(old.isAlive, "it may have a word to say about it")
+        let moved = await movedOn(chat, from: old, rig)
+        XCTAssertTrue(moved)
     }
 
     func testOtherChatsRestAndTheNewChatBoxStartsAgain() async throws {

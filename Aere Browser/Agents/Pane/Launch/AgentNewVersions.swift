@@ -14,6 +14,7 @@
 //
 
 import AereAgentKit
+import Darwin
 import Foundation
 
 /// The files an agent runs from, as they are at one moment. An update changes them, however it was installed (another folder behind a
@@ -37,18 +38,26 @@ nonisolated struct AgentProgramStamp: Equatable, Sendable {
 
 @MainActor
 enum AgentNewVersions {
-    /// The version tried last, and why it didn't start (nil: it did).
-    private static var tried: [AgentPaneAgentKind: (stamp: AgentProgramStamp, problem: Task<String?, Never>)] = [:]
+    /// The version tried last, and why it didn't start (nil: it did). `failedAt`: a busy Mac can be the reason, so it is tried again
+    /// after ten minutes, and at every Update.
+    private static var tried: [AgentPaneAgentKind: (stamp: AgentProgramStamp, problem: Task<String?, Never>, failedAt: Date?)] = [:]
 
     /// Why the version of `kind` that is on this Mac now can't be used. Nil: it starts, or it isn't known what would be started.
     static func problem(_ kind: AgentPaneAgentKind) async -> String? {
         // (The person's own Claude Code opens a chat nobody sees before any other runs it: until then it isn't what would be started.)
-        if kind == .claude { await AgentPaneLauncher.shared.ownClaudeCode() }
+        if kind == .claude {
+            await AgentPaneLauncher.shared.ownClaudeCode()
+            if AgentPaneLauncher.shared.ownClaudeCodeIsBroken { return "it couldn't open a chat" }
+        }
         guard let launcher = AgentPaneServices.launcher, let stamp = launcher.programStamp(for: kind) else { return nil }
-        if let last = tried[kind], last.stamp == stamp { return await last.problem.value }
+        if let last = tried[kind], last.stamp == stamp, last.failedAt.map({ Date().timeIntervalSince($0) < 600 }) ?? true {
+            return await last.problem.value
+        }
         let task = Task { await tryToStart(kind, with: launcher) }
-        tried[kind] = (stamp, task)
-        return await task.value
+        tried[kind] = (stamp, task, nil)
+        let problem = await task.value
+        if problem != nil, tried[kind]?.stamp == stamp { tried[kind]?.failedAt = Date() }
+        return problem
     }
 
     private static func tryToStart(_ kind: AgentPaneAgentKind, with launcher: any AgentPaneLaunching) async -> String? {
@@ -67,8 +76,9 @@ enum AgentNewVersions {
     /// `kind` was just updated: its open chats go on with the new version. Throws when that one doesn't start, and they stay as they are.
     static func arrived(_ kind: AgentPaneAgentKind, name: String) async throws {
         guard ProjectSpaces.allChats.contains(where: { chat in
-            chat.choice.kind == kind && (chat.runsOlderVersion || chat.isNewBox && !chat.runsNewestVersion)
+            chat.choice.kind == kind && (chat.runsOlderVersion || chat.isNewBox)
         }) else { return }
+        if tried[kind]?.failedAt != nil { tried[kind] = nil }
         if let problem = await problem(kind) { throw AgentUpdater.Failure.doesNotStart(name: name, why: problem) }
         for pane in AgentPaneController.all { pane.startNewChatAgain(with: kind) }
         for chat in ProjectSpaces.allChats where chat.choice.kind == kind { chat.takeNewVersionSoon(after: .zero) }
@@ -81,4 +91,32 @@ enum AgentNewVersions {
     }
 
     static func resetForTests() { tried = [:] }
+}
+
+/// What an agent left running, for those that don't say (Antigravity, OpenCode, Copilot): a dev server ends with the agent's program.
+nonisolated enum AgentLeftCommands {
+    /// Whether a program under `pid` was started after `date` (the chat's first message: the agent's own helpers are up by then).
+    static func areRunning(under pid: Int32, since date: Date) -> Bool {
+        var left = [pid], seen: Set<Int32> = [pid]
+        while let parent = left.popLast(), seen.count < 500 {
+            for child in children(of: parent) where seen.insert(child).inserted {
+                if let started = startDate(child), started > date { return true }
+                left.append(child)
+            }
+        }
+        return false
+    }
+
+    private static func children(of pid: Int32) -> [Int32] {
+        var list = [Int32](repeating: 0, count: 256)
+        let count = proc_listchildpids(pid, &list, Int32(list.count * MemoryLayout<Int32>.stride))
+        return count > 0 ? list.prefix(Int(count)).filter { $0 > 0 } : []
+    }
+
+    private static func startDate(_ pid: Int32) -> Date? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000)
+    }
 }

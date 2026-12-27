@@ -355,6 +355,11 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         return AgentProgramStamp(programs)
     }
 
+    /// The person's own Claude Code couldn't open a chat. New chats run Aere's copy then, but nobody updated to that: open ones stay.
+    var ownClaudeCodeIsBroken: Bool {
+        detection.flatMap { ownClaudeProgram($0, Self.agentEnvironment(login: loginEnvironment, loginPath: $0.loginPath)) }.map(ownClaude.isBroken) ?? false
+    }
+
     /// A chat with it didn't start, or it was updated.
     func forgetOwnClaudeCode() { if Self.movesClaudeCode { ownClaude.forget() } }
 

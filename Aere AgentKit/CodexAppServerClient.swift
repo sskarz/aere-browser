@@ -1443,6 +1443,11 @@ public actor CodexAppServerClient: AgentChatClient {
         case these(Set<String>), notNow, never
     }
 
+    public func hasCommandsRunning() async -> Bool? {
+        guard let threadID, case .these(let running) = await runningCommands(of: threadID) else { return nil }
+        return !running.isEmpty
+    }
+
     private func runningCommands(of thread: String) async -> RunningCommands {
         var running: Set<String> = [], cursor: String?
         for _ in 0..<20 {
