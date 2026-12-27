@@ -555,6 +555,8 @@ final class HostChat {
     func append(_ entry: RemoteEntry) {
         var entry = entry
         if entry.kind != "agent" { endReply() }
+        // Only the newest row runs: a note or a card below it would leave it running for good.
+        if record.entries.last?.activity?.isRunning == true { closeRunningRow() }
         entry.id = record.nextEntry
         record.nextEntry += 1
         record.entries.append(entry)

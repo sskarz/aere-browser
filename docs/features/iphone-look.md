@@ -8,6 +8,7 @@ Aere Browser and Aere Agents are drawn with the same pen (`phone/Shared/Ink.swif
 - **No text that explains.** A word stays only if the person has to read it: what a command does, what is lost, what can't be undone. The rest is shown by motion, or left out because it is plain to see.
 - **Everything comes from somewhere.** What opens grows out of what was pressed and goes back into it. Nothing pops in.
 - **Whatever waits, moves.** iOS's grey wheel is used nowhere.
+- **In a chat one thing moves: its own work**, the step it is at or the line at the end. A thread's card there stands still; the lists show which threads work.
 
 | Mark | For |
 |---|---|

@@ -270,7 +270,7 @@ struct ChatView: View {
             AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: chat, place: "ask \(chat)"))
         } else if let what = PhoneText.waitsAtTheMac(shown.state) {
             NeedNote(title: "Needs you on \(link.name)", line: what)
-        } else if ["working", "starting", "waiting"].contains(shown.state.status), shown.entries.last?.activity?.isRunning != true {
+        } else if ["working", "starting", "waiting"].contains(shown.state.status), entries.last?.activity?.isRunning != true {
             WorkingLine(text: shown.state.line.isEmpty ? "Working" : shown.state.line).font(.subheadline).soft()
         }
     }

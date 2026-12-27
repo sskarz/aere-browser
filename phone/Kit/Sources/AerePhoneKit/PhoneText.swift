@@ -111,7 +111,7 @@ public enum PhoneText {
     public static func shown(_ entries: [RemoteEntry]) -> [RemoteEntry] {
         /// The threads whose cards came since somebody last said something.
         var said = Set<String>()
-        return entries.compactMap { entry in
+        var shown: [RemoteEntry] = entries.compactMap { entry in
             guard entry.isOnCard != true, entry.from != RemoteEntry.cardAnswers else { return nil }
             if entry.kind == "user", entry.from == RemoteEntry.threadUpdates {
                 var names: [String] = []
@@ -129,7 +129,15 @@ public enum PhoneText {
             else if entry.kind != "activity", entry.kind != "card" { said = [] }
             return entry
         }
+        // Steps with something below them are over, unless one of them still runs. (An older Aere on the Mac says they run until the turn ends.)
+        for index in shown.indices.dropLast() where shown[index].activity?.isRunning == true && shown[index].activity.flatMap(runs) == nil {
+            shown[index].activity?.isRunning = false
+        }
+        return shown
     }
+
+    /// The step that runs.
+    private static func runs(_ activity: RemoteActivity) -> RemoteTool? { activity.tools.last { $0.status == "inProgress" || $0.status == "pending" } }
 
     /// What Aere told an agent that took over from another: the agent before, "Claude Code". Nil: it is something else.
     public static func agentBefore(_ entry: RemoteEntry) -> String? {
@@ -169,7 +177,7 @@ public enum PhoneText {
     /// "4 steps", "Thought for 12 s, 4 steps": an activity that is over, when the Mac sent no words for it.
     public static func activity(_ entry: RemoteEntry) -> String {
         guard let activity = entry.activity else { return entry.text }
-        if activity.isRunning { return activity.tools.last { $0.status == "inProgress" || $0.status == "pending" }.map(step) ?? "Thinking" }
+        if activity.isRunning { return runs(activity).map(step) ?? "Thinking" }
         if !entry.text.isEmpty { return entry.text }
         let count = activity.tools.count + max(0, activity.dropped)
         return count == 0 ? "Thought about it" : count == 1 ? "1 step" : "\(count) steps"

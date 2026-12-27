@@ -6979,3 +6979,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Such addresses are spelled out before the text is read, also while it streams. A file of an artifact opens the artifact in Aere; any other is shown in Finder, never opened. The iPhone opens artifacts only.
 - **Verification:** `AgentPaneInlineLinksUnitTests`, `AgentPaneStreamingMarkdownUnitTests`, `PhoneProjectSetupTests`.
 - **Lesson:** Each agent writes its own Markdown. Try a new agent's real answers, not only the forms the others use.
+
+### 2465. Every "Thinking" line went on turning (2026-12-27)
+- **Area:** Agent pane, Aere Agents
+- **Symptom:** A coordinator started three threads: three lines read "Thinking" with a turning ring, each thread's card had a wave, and "Working" moved below them.
+- **Root Cause:** A row of steps stopped only when answer text came or the turn ended. A card or a note below it left it running.
+- **Files / Symbols:** `AgentPaneChat.appendEntry`, `updateEarlierTool`, `HostChat.append`, `PhoneText.shown`, `CardView.state`.
+- **Fix / Mitigation:** A row with something below it stops once none of its steps runs, on the Mac and the Linux host, and in the iPhone app for Macs with an older Aere. A thread's card in a chat no longer moves; the lists show who works.
+- **Verification:** `testOnlyTheNewestStepListRuns`, `testOnlyTheNewestStepsTurn`.
+- **Lesson:** Count what moves at once on a screen in a long turn, not in a chat with one step.

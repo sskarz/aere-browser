@@ -108,6 +108,14 @@ struct AgentPaneActivity: Equatable {
     var thoughtEnded: Date?
     var isRunning = true
 
+    /// A step that hasn't said it ended.
+    var hasOpenStep: Bool { tools.contains { $0.status == .pending || $0.status == .inProgress } }
+
+    mutating func stop() {
+        isRunning = false
+        if thoughtStarted != nil, thoughtEnded == nil { thoughtEnded = Date() }
+    }
+
     var thoughtSeconds: Int? {
         guard let start = thoughtStarted else { return nil }
         let end = thoughtEnded ?? Date()
@@ -1994,8 +2002,7 @@ final class AgentPaneChat {
             after.tools = Array(before.tools[(step.tool + 1)...])
             after.isRunning = before.isRunning
             before.tools.removeSubrange(step.tool...)
-            before.isRunning = false
-            if before.thoughtStarted != nil, before.thoughtEnded == nil { before.thoughtEnded = Date() }
+            before.stop()
         } else {
             before.tools.remove(at: step.tool)
         }
@@ -4409,6 +4416,8 @@ final class AgentPaneChat {
                 // The open row (the last, still running) is `updateActivity`'s.
                 if index == entries.count - 1, activity.isRunning { return false }
                 Self.merge(call, into: &activity.tools[at])
+                // (Its last step ended, and something else stands below it.)
+                if activity.isRunning, !activity.hasOpenStep { activity.stop() }
                 entries[index].kind = .activity(activity)
                 markDirty(index)
                 return true
@@ -4430,12 +4439,8 @@ final class AgentPaneChat {
             case .activity(var activity):
                 // (Play-test 2026-12-16) The row itself stops too: one with a card under it ("Started t1") isn't the last
                 // row, so `finishActivity` never reached it and it read "Working · 2 steps" for good.
-                guard activity.isRunning
-                    || activity.tools.contains(where: { $0.status == .pending || $0.status == .inProgress }) else { continue }
-                if activity.isRunning {
-                    activity.isRunning = false
-                    if activity.thoughtStarted != nil, activity.thoughtEnded == nil { activity.thoughtEnded = Date() }
-                }
+                guard activity.isRunning || activity.hasOpenStep else { continue }
+                if activity.isRunning { activity.stop() }
                 for tool in activity.tools.indices where activity.tools[tool].status == .pending || activity.tools[tool].status == .inProgress {
                     activity.tools[tool].status = failed ? .failed : .completed
                 }
@@ -4446,11 +4451,11 @@ final class AgentPaneChat {
         }
     }
 
-    /// The open activity row stops ticking (answer text came, or the turn ended).
-    private func finishActivity() {
-        guard let last = entries.indices.last, case .activity(var activity) = entries[last].kind, activity.isRunning else { return }
-        activity.isRunning = false
-        if activity.thoughtStarted != nil, activity.thoughtEnded == nil { activity.thoughtEnded = Date() }
+    /// The open activity row stops ticking (answer text came, or the turn ended). `unlessBusy`: not while a step of it runs.
+    private func finishActivity(unlessBusy: Bool = false) {
+        guard let last = entries.indices.last, case .activity(var activity) = entries[last].kind, activity.isRunning,
+              !(unlessBusy && activity.hasOpenStep) else { return }
+        activity.stop()
         entries[last].kind = .activity(activity)
         markDirty(last)
     }
@@ -4475,6 +4480,8 @@ final class AgentPaneChat {
             revealAll()
             endStreamingReply()
         }
+        // What comes next gets a row of its own below this one (a card, a note), so the steps above are over.
+        finishActivity(unlessBusy: true)
         var entry = AgentPaneEntry(id: nextEntryID, kind: kind)
         if case .agent = kind, Self.settlesStreamingText, phase == .running, !isReplayingHistory {
             entry.isStreaming = true
