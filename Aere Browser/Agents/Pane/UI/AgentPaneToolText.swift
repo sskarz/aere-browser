@@ -50,7 +50,7 @@ extension AgentStepWords {
         let done = tools.filter { !$0.wasRefused }, steps = tools.count + dropped
         let said = steps == 1 ? tools.first.map { call in
             AgentPanePermissionText.stepLine(call).map { "Aere: " + oneLine($0, limit: 150) } ?? line(for: call)
-        } : summary(of: done.map(group), dropped: dropped)
+        } : summary(of: done.map(group(for:)), dropped: dropped)
         return line(done: said, steps: steps, failed: tools.count(where: \.isFailure), refused: tools.count - done.count,
                     seconds: dropped > 0 ? nil : seconds(of: tools), thought: thought)
     }
