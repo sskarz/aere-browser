@@ -58,7 +58,8 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(Set(log.toolUpdates.map(\.id)), ["a", "b"])
         XCTAssertEqual(log.toolUpdates.map(\.status), [.completed, .completed])
         XCTAssertTrue(log.toolUpdates.allSatisfy { $0.title.contains("run") }, "the step keeps its command")
-        try await Task.sleep(nanoseconds: 400_000_000)
+        let waited = await waitUntil { log.text.contains("waited") }
+        XCTAssertTrue(waited, log.text)
         XCTAssertEqual(log.toolUpdates.count, 2, "one still runs, one is a helper agent's and runs too, and one waits for the person: they go on")
         await client.respond(to: try XCTUnwrap(log.permissions.first).id, with: .selected(optionID: "decline"))
         _ = try await turn.value
@@ -77,7 +78,8 @@ extension AgentPaneUnitTests {
         _ = try await client.newSession(AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]), projectFolder: nil))
         let turn = Task { try await client.prompt([.text("noend oldcodex")]) }
         _ = await waitUntil { log.permissions.count == 1 }
-        try await Task.sleep(nanoseconds: 400_000_000)
+        let waited = await waitUntil { log.text.contains("waited") }
+        XCTAssertTrue(waited, log.text)
         XCTAssertEqual(log.toolUpdates, [])
         await client.respond(to: try XCTUnwrap(log.permissions.first).id, with: .selected(optionID: "decline"))
         _ = try await turn.value

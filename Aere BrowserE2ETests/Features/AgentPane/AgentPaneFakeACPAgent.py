@@ -997,6 +997,8 @@ def cx_prompt(msg):
             cx_notify("item/started", {"threadId": "helper", "turnId": "h1", "item": command("k", "9"), "startedAtMs": 1})
             cx_notify("turn/completed", {"threadId": "helper", "turn": {"id": "h1", "status": "completed", "items": []}})
         delta("on it")
+        # Says when Aere had time to ask several times.
+        threading.Timer(0.5, delta, [" waited"]).start()
         # The model goes on beside the question.
         threading.Timer(0.1, cx_notify, ["thread/tokenUsage/updated", {"threadId": thread, "turnId": turn_id, "tokenUsage": {}}]).start()
         ask("item/commandExecution/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": "d", "command": "run d", "startedAtMs": 1})
