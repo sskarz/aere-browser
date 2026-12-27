@@ -398,6 +398,11 @@ nonisolated public enum AgentChatToolStatus: String, Sendable, Equatable {
     case pending, inProgress, completed, failed
 }
 
+/// How the person's permission for a call stands, where it was asked for. Allowed: nothing is left to say.
+nonisolated public enum AgentChatToolPermission: String, Sendable, Equatable {
+    case waiting, refused
+}
+
 /// One tool call as the agent reported it (ACP `tool_call` / `tool_call_update`, codex `item/*`).
 nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var id: String
@@ -406,6 +411,8 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     /// ACP kind (`read`, `edit`, `execute`, `fetch`, `think`, `other`, …) or the codex item type.
     public var kind: String
     public var status: AgentChatToolStatus
+    /// (Permissions, 2026-12-27) Its permission waits for the person, or they didn't give it.
+    public var permission: AgentChatToolPermission?
     /// The call's input as compact text (capped by the client at 4 KB), shown only when the row is expanded.
     public var detail: String?
     /// The call's output as text (capped at 16 KB), shown only when expanded.
@@ -425,6 +432,13 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var input: String?
     /// (iPhone) Part of what it would do is in none of these: a longer input, more files, a longer change.
     public var isInputCut = false, areChangesCut = false
+    /// It hasn't said that it ended.
+    public var isOpen: Bool { status == .pending || status == .inProgress }
+    public var waitsForPermission: Bool { permission == .waiting && isOpen }
+    /// It never ran, because the person didn't allow it: no failure. (One that ran all the same is what it says it is.)
+    public var wasRefused: Bool { permission == .refused && status != .completed }
+    /// Not while it waits for the person, nor after their no.
+    public var runs: Bool { isOpen && permission == nil }
     public static let maxSummaryCharacters = 200, maxDetailCharacters = 4096, maxInputCharacters = 64 * 1024
     public static let maxDiffs = 8, maxDiffCharacters = 16 * 1024
 

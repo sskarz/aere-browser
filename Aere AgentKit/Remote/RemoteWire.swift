@@ -879,6 +879,8 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
     public var kind: String
     /// `AgentChatToolStatus`'s raw value.
     public var status: String
+    /// `AgentChatToolPermission`'s raw value.
+    public var permission: String?
     public var detail: String?
     public var output: String?
     public var summary: String?
@@ -899,6 +901,14 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
         self.kind = kind
         self.status = status
     }
+
+    /// It hasn't said that it ended.
+    public var isOpen: Bool { status == "pending" || status == "inProgress" }
+    /// Not while it waits for the person, nor after their no.
+    public var runs: Bool { isOpen && permission == nil }
+    public var waitsForPermission: Bool { permission == "waiting" && isOpen }
+    /// It never ran, because the person didn't allow it: no failure.
+    public var wasRefused: Bool { permission == "refused" && status != "completed" }
 }
 
 /// A question that waits on the person: a permission, or the agent's own question.

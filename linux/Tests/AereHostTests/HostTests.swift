@@ -323,15 +323,34 @@ final class HostTests: XCTestCase {
         func card() -> RemoteEntry? { mac.chats[chat]?.entries.last { $0.card?.contains("\"permission\"") == true } }
         XCTAssertTrue(mac.until { card() != nil })
         XCTAssertEqual(card()?.text, "t1 · Risky asks: push it")
+        let thread = try XCTUnwrap(mac.first?.threads.first).id
+        _ = mac.watch(thread)
+        func step() -> RemoteTool? { mac.chats[thread]?.entries.compactMap(\.activity).last?.tools.last }
+        XCTAssertTrue(mac.until { step()?.waitsForPermission == true })
         let json = try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(card()?.card).utf8)) as? [String: Any]
         let id = try XCTUnwrap((json?["id"] as? String).flatMap(UUID.init))
         XCTAssertNotNil(mac.press { .card(id: $0, chat: chat, card: id, action: "allowAlways", words: nil) })
         XCTAssertNil(mac.press { .card(id: $0, chat: chat, card: id, action: "deny", words: nil) })
         XCTAssertTrue(mac.until { card()?.text == "t1 · Risky asks: push it · Denied" })
         XCTAssertEqual(mac.press { .card(id: $0, chat: chat, card: id, action: "deny", words: nil) }, "That question was already answered, or the agent moved on.")
+        XCTAssertTrue(mac.until { mac.texts(thread).last == "refused" })
+        XCTAssertEqual([step()?.status, step()?.permission], ["failed", "refused"])
+    }
+
+    /// A thread that asked the person something isn't finished without a report: the turn after the answer tells how it ended.
+    func testAThreadWhoseQuestionStillWaitsIsNotCalledFinished() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, #"tool start_thread {"agent":"opencode","title":"Paint","pass_on":"none","task":"tool ask_person {\"question\":\"Which colour?\",\"options\":[\"Red\",\"Blue\"]}"}"#)
+        func cards(_ kind: String) -> Int { mac.chats[chat]?.entries.count { $0.card?.contains("\"\(kind)\"") == true } ?? 0 }
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).contains { $0.contains("it waits for the person to answer a question") } })
+        XCTAssertEqual([cards("question"), cards("ended")], [1, 0])
         let thread = try XCTUnwrap(mac.first?.threads.first).id
         _ = mac.watch(thread)
-        XCTAssertTrue(mac.until { mac.texts(thread).last == "refused" })
+        XCTAssertTrue(mac.until { mac.chats[thread]?.state.ask != nil })
+        let ask = try XCTUnwrap(mac.chats[thread]?.state.ask)
+        XCTAssertNil(mac.press { .answer(id: $0, chat: thread, request: ask.id, option: "choice.0", words: nil) })
+        XCTAssertTrue(mac.until { cards("ended") == 1 })
     }
 
     func testAsksThePersonAndGetsTheAnswerAsAMessage() throws {

@@ -1102,9 +1102,16 @@ def cx_prompt(msg):
                                                          "message": "Paste your token", "requestedSchema": {"type": "object", "properties": {
                                                              "token": {"type": "string", "title": "Token", "format": "password"}}}}, timeout=30)
         delta("serverform: " + json.dumps(answer.get("result", {}), sort_keys=True))
+    elif "notallowed" in text:
+        # A command that the person said no to.
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "completedAtMs": 4, "item": {
+            "type": "commandExecution", "id": "c3", "command": "rm y", "cwd": "/tmp", "status": "declined", "aggregatedOutput": None, "exitCode": None}})
     elif "elicit" in text:
-        answer = ask("mcpServer/elicitation/request", {"threadId": thread, "turnId": turn_id, "serverName": "aere", "mode": "form",
+        step = {"type": "mcpToolCall", "id": "m7", "server": "aere", "tool": "tabs", "arguments": {}, "status": "inProgress", "result": None, "error": None}
+        cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": step, "startedAtMs": 2})
+        answer = ask("mcpServer/elicitation/request", {"threadId": thread, "turnId": turn_id, "serverName": "aere", "mode": "form", "_meta": {"codex_approval_kind": "mcp_tool_call"},
                                                          "message": "Allow aere to run tabs?", "requestedSchema": {"type": "object", "properties": {}}}, timeout=30)
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": dict(step, status="completed"), "completedAtMs": 3})
         delta("elicitation: " + str(answer.get("result", {}).get("action", "none")))
     elif "cancel" in text:
         delta("waiting")

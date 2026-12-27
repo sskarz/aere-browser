@@ -7006,3 +7006,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A row with something below it stops once none of its steps runs, on the Mac and the Linux host, and in the iPhone app for Macs with an older Aere. A thread's card in a chat no longer moves; the lists show who works.
 - **Verification:** `testOnlyTheNewestStepListRuns`, `testOnlyTheNewestStepsTurn`, `testStepsAboveACardRunOnlyAsLongAsTheyDo`.
 - **Lesson:** Count what moves at once on a screen in a long turn, not in a chat with one step.
+
+### 2470. A step nobody had allowed looked as if it ran, or had failed (2026-12-27)
+- **Area:** Agent pane, projects, Aere Agents
+- **Symptom:** While its permission card waited, a command read "Running a command" with a turning ring. After "Don't allow" it read "Couldn't run a command" in red and counted as failed. A thread that had asked the person something read "finished without a report" in the coordinator's chat, right by its waiting question.
+- **Root Cause:** Agents know four states of a step (waiting to start, running, done, failed) and use them for these too. Only Aere knows that the person was asked and what they said. A question of `ask_person` holds no turn, so its thread's turn ends while it waits.
+- **Files / Symbols:** `AgentChatToolCall.permission`, `AgentPaneChat.notePermission`, `AgentPaneToolText`, `RemoteTool.permission`, `HostChat.notePermission`, `PhoneText.line`, `ProjectInbox.turnEnded`, `HostChat.endTurn`.
+- **Fix / Mitigation:** The step keeps how its permission stands: "Waiting to run the tests" with nothing turning, "Didn't run the tests" in the usual colour. One that an agent calls done after a no still reads as done. Codex doesn't say which step its approval of an MCP call is for: it is the only open one of that server, or none. No "finished" line while the thread's question waits; the coordinator hears "ended its turn. It is waiting for the person to answer a question.", and the turn after the answer is told as usual, or the end itself if the person skipped the questions.
+- **Verification:** `testAStepKnowsHowItsPermissionStands`, `testAStepSaysHowItsPermissionStands` (Mac and iPhone), `testCodexApprovalsBecomePermissionRequests`, `testAThreadWhoseQuestionStillWaitsIsNotCalledFinished` (Mac and Linux), `testAThreadsQuestionIsAnsweredOnTheCoordinatorsCard`.
+- **Lesson:** An agent's word for a state isn't always the person's. What Aere knows better, it says itself.

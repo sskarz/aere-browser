@@ -153,6 +153,50 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(said, ["Starting now.\n\nAll done.", "Bye."])
     }
 
+    /// Bug class: a step that waited for the person spun as if it ran, and read as failed after their no.
+    func testAStepKnowsHowItsPermissionStands() async throws {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .none, agent: agent)
+        func step(_ id: String) -> AgentChatToolCall? {
+            chat.entries.lazy.compactMap { if case .activity(let activity) = $0.kind { activity.tools.last { $0.id == id } } else { nil } }.first
+        }
+        func command(_ id: String, _ status: AgentChatToolStatus) -> AgentChatToolCall { .init(id: id, title: "npm test", kind: "execute", status: status) }
+        func ask(_ request: String, about id: String) -> AgentChatEvent {
+            .permissionRequest(.init(id: request, toolCall: command(id, .pending), options: [
+                .init(id: "yes", name: "Allow", kind: "allow_once"), .init(id: "no", name: "Reject", kind: "reject_once")]))
+        }
+        agent.say(.toolCall(command("a", .pending)))
+        agent.say(ask("p1", about: "a"))
+        // It asks before it tells of the step.
+        agent.say(ask("p2", about: "b"))
+        agent.say(.toolCall(command("b", .pending)))
+        agent.say(.toolCallUpdate(command("a", .inProgress)))
+        let told = await until { step("a")?.status == .inProgress }
+        XCTAssertTrue(told)
+        XCTAssertEqual([step("a")?.waitsForPermission, step("b")?.waitsForPermission], [true, true])
+        XCTAssertEqual(chat.runningTools, 0)
+
+        chat.answerPermission(requestID: "p1", optionID: "yes")
+        XCTAssertEqual([step("a")?.runs, step("b")?.waitsForPermission], [true, true])
+        chat.answerPermission(requestID: "p2", optionID: "no")
+        XCTAssertEqual(step("b")?.wasRefused, true)
+        agent.say(.toolCallUpdate(command("b", .failed)))
+        let failed = await until { step("b")?.status == .failed }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(step("b")?.isFailure, false)
+
+        // One that still waits when the turn ends never ran.
+        agent.say(.toolCall(command("c", .pending)))
+        agent.say(ask("p3", about: "c"))
+        let asked = await until { step("c")?.waitsForPermission == true }
+        XCTAssertTrue(asked)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        XCTAssertEqual([step("a")?.status, step("c")?.status], [.completed, .failed])
+        XCTAssertEqual(step("c")?.wasRefused, true)
+    }
+
     /// Bug class: a command left running ends in a later turn, and stood there a second time, or spun on.
     func testAStepThatEndsInALaterTurnEndsWhereItStands() async throws {
         let agent = FakeAgent()
