@@ -10,6 +10,7 @@
 //  Screenshot, 2026-12-12: smaller and quicker to read than a list).
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI
@@ -36,6 +37,15 @@ struct AgentPaneMenuItem {
     var value: String?
     var fraction: Double?
     var tone: AereTheme.Swatch = .ink
+    /// A heading over models: what pays for them. A model: that it costs nothing, where the others there do.
+    var pay: AgentPay?
+
+    /// Who models come from, and what pays for them.
+    static func models(of name: String, pay: AgentPay?) -> AgentPaneMenuItem {
+        var item = heading(name)
+        item.pay = pay
+        return item
+    }
 
     static func meter(_ id: String, _ title: String, value: String, fraction: Double?, tone: AereTheme.Swatch) -> AgentPaneMenuItem {
         var item = AgentPaneMenuItem(kind: .meter, id: id, title: title)
@@ -64,7 +74,8 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             // (Review) Only what `wordsWidth` reads clears the memo: a row reused while the person types keeps it.
             if oldValue.kind != item.kind || oldValue.title != item.title || oldValue.detail != item.detail
                 || oldValue.shortcut != item.shortcut || (oldValue.logo == nil) != (item.logo == nil)
-                || oldValue.value != item.value { measuredWidth = nil }
+                || oldValue.value != item.value || oldValue.pay != item.pay { measuredWidth = nil }
+            if item.kind == .heading { setAccessibilityLabel(headingWords) }
             isEnabled = item.isEnabled
             if item.kind == .choice || item.kind == .toggle { setAccessibilityValue(item.isOn ? "on" : "off") }
             if item.kind == .meter { setAccessibilityValue(item.value) }
@@ -100,6 +111,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             setAccessibilityValue(item.isOn ? "on" : "off")
         }
         if item.kind == .meter { setAccessibilityValue(item.value) }
+        if item.kind == .heading { setAccessibilityLabel(headingWords) }
         toolTip = item.help ?? item.detail
         if item.kind == .separator { setAccessibilityElement(false) }
     }
@@ -114,6 +126,10 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
     static let detailFont = AereTheme.nsBodyFont(size: 10.5)
     static let noteFont = AereTheme.nsBodyFont(size: 10.5)
 
+    static let payTitleFont = AereTheme.nsBodyFont(size: 12.5, weight: .semibold)
+
+    private var headingWords: String { [item.title, item.pay?.name, item.pay?.source].compactMap { $0 }.joined(separator: ", ") }
+
     /// The width the row's words need (`AgentPaneMenuView.preferredWidth`; not for tiles).
     var wordsWidth: CGFloat {
         if let measuredWidth { return measuredWidth }
@@ -121,12 +137,16 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         if item.kind == .meter {
             let value = ((item.value ?? "") as NSString).size(withAttributes: [.font: AereTheme.nsBodyFont(size: 11.5)]).width
             width = (item.title as NSString).size(withAttributes: [.font: Self.titleFont]).width + value + 40
+        } else if item.kind == .heading, let pay = item.pay {
+            let source = pay.source.map { ($0 as NSString).size(withAttributes: [.font: Self.detailFont]).width + 16 } ?? 0
+            width = (item.title as NSString).size(withAttributes: [.font: Self.payTitleFont]).width + 8 + AgentPayTag.width(pay) + source + 24
         } else {
             let title = (item.title as NSString).size(withAttributes: [.font: Self.titleFont]).width
             let detail = item.kind == .toggle ? 0
                 : item.detail.map { ($0 as NSString).size(withAttributes: [.font: Self.detailFont]).width } ?? 0
             let shortcut: CGFloat = item.shortcut == nil ? 0 : 44
             width = max(title + shortcut, detail) + 44 + (item.logo == nil ? 0 : 26) + (item.glyph == nil ? 0 : 20)
+                + (item.pay.map { AgentPayTag.width($0) + 10 } ?? 0)
         }
         measuredWidth = width
         return width
@@ -142,7 +162,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
 
     func height(forWidth width: CGFloat) -> CGFloat {
         switch item.kind {
-        case .heading: return 24
+        case .heading: return item.pay == nil ? 24 : 30
         case .separator: return 9
         case .note:
             // (Agents redesign PR 2) Notes wrap (the agent menu's footnote is two lines).
@@ -170,6 +190,10 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        if item.kind == .heading, let pay = item.pay {
+            drawPayHeading(pay, ctx, dark: dark)
+            return
+        }
         if item.kind == .heading {
             (item.title.uppercased() as NSString).draw(at: NSPoint(x: 10, y: 8), withAttributes: [
                 .font: AereTheme.nsBodyFont(size: 10, weight: .bold), .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
@@ -238,7 +262,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             x += 26
         }
         let shortcutWidth: CGFloat = item.shortcut.map { ($0 as NSString).size(withAttributes: [.font: Self.detailFont]).width + 14 }
-            ?? (item.glyph != nil && item.isOn ? 18 : 0)
+            ?? item.pay.map { AgentPayTag.width($0) + 10 } ?? (item.glyph != nil && item.isOn ? 18 : 0)
         let titleRect = NSRect(x: x, y: 6, width: max(0, bounds.width - x - 10 - shortcutWidth), height: 17)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
@@ -252,6 +276,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
                 .font: Self.detailFont, .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark), .paragraphStyle: style,
             ])
         }
+        if let pay = item.pay { AgentPayTag.draw(pay, at: CGPoint(x: bounds.width - 10 - AgentPayTag.width(pay), y: 14), ctx, dark: dark) }
         if let shortcut = item.shortcut {
             let size = (shortcut as NSString).size(withAttributes: [.font: Self.detailFont])
             (shortcut as NSString).draw(at: NSPoint(x: bounds.width - 10 - size.width, y: 8), withAttributes: [
@@ -262,6 +287,23 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
 }
 
 extension AgentPaneMenuRow {
+    /// "Anthropic [API key]      From your shell"
+    fileprivate func drawPayHeading(_ pay: AgentPay, _ ctx: CGContext, dark: Bool) {
+        let middle: CGFloat = 17, tag = AgentPayTag.width(pay), cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = .byTruncatingTail
+        let title = item.title as NSString, source = (pay.source ?? "") as NSString
+        let bold: [NSAttributedString.Key: Any] = [.font: Self.payTitleFont, .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark), .paragraphStyle: cut]
+        let small: [NSAttributedString.Key: Any] = [.font: Self.detailFont, .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark)]
+        let size = title.size(withAttributes: bold), sourceSize = source.size(withAttributes: small)
+        let width = min(ceil(size.width), max(0, bounds.width - 28 - tag))
+        title.draw(with: NSRect(x: 10, y: middle - size.height / 2, width: width, height: size.height),
+                   options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: bold)
+        AgentPayTag.draw(pay, at: CGPoint(x: 18 + width, y: middle), ctx, dark: dark)
+        // (Where the menu is too narrow for it, VoiceOver still says it.)
+        guard 18 + width + tag + 8 + sourceSize.width <= bounds.width - 10 else { return }
+        source.draw(at: NSPoint(x: bounds.width - 10 - sourceSize.width, y: middle - sourceSize.height / 2), withAttributes: small)
+    }
+
     /// (Inkwell) A meter: its words, the value on the right, and a thin bar under them.
     fileprivate func drawMeter(_ ctx: CGContext, dark: Bool) {
         let secondary = AereTheme.Swatch.inkSecondary.resolved(dark: dark)
@@ -367,6 +409,8 @@ final class AgentPaneMenuView: FlippedDrawnView {
     func setItems(_ items: [AgentPaneMenuItem]) {
         // The same rows (a toggle flipped, a choice changed): updated in place, so the menu doesn't flicker.
         if items.map(\.id) == rows.map(\.item.id), items.map(\.title) == rows.map(\.item.title) {
+            // (What pays came: its heading is higher.)
+            if zip(rows, items).contains(where: { ($0.item.pay == nil) != ($1.pay == nil) }) { needsLayout = true }
             for (row, item) in zip(rows, items) { row.item = item }
             return
         }

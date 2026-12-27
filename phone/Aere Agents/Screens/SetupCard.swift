@@ -47,6 +47,11 @@ extension RemoteOption {
     static func level(_ name: String) -> String { let name = short(name); return name.prefix(1).uppercased() + name.dropFirst() }
 }
 
+extension [RemoteOption] {
+    /// What pays for the model that is picked.
+    var pay: AgentPay? { first { $0.kind == "model" }?.choice?.pay }
+}
+
 // MARK: - In the box
 
 /// What goes with the message. It turns into a cross while its card is open.
@@ -99,6 +104,7 @@ struct SetupChips<Mark: View>: View {
         chip("Picks who does it", isWhole: room == 2) {
             mark
             Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).minimumScaleFactor(room == 0 ? 0.85 : 1).contentTransition(.opacity)
+            if let pay = model?.pay { PayTag(pay: pay) }
             if room > 0, let level = think?.level { Text(verbatim: level).soft().lineLimit(1).contentTransition(.opacity).accessibilityHidden(true) }
         }
         .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")
@@ -140,9 +146,11 @@ struct WhereLine: View {
     @Binding var setup: Setup?
     @State private var width: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var textSize
+    private let app = AppModel.shared
 
     var body: some View {
         if let link {
+            let pay = pay
             HStack(spacing: 0) {
                 part(isNew ? .mac : .again, hint: isNew ? "Picks the Mac it runs on" : "Offers a new chat here") {
                     MacMark(link: link)
@@ -171,10 +179,19 @@ struct WhereLine: View {
                     .layoutPriority(1)
                     .transition(.opacity)
                 }
+                if pay != nil || showsUsage { Spacer(minLength: 0) }
+                // (A new one has it on the model, in the box.)
+                if let pay {
+                    Button { setup = setup == .who ? nil : .who } label: { PayTag(pay: pay).padding(.horizontal, 4).frame(minHeight: 30).contentShape(Rectangle().inset(by: -7)) }
+                        .buttonStyle(.press)
+                        .accessibilityLabel("Model, \(pay.name)")
+                        .accessibilityHint("Picks the model")
+                        .layoutPriority(2)
+                        .transition(.opacity)
+                }
                 if let chat, showsUsage {
-                    Spacer(minLength: 0)
                     // Where the names need the room the ring says it alone.
-                    UsageButton(link: link, chat: chat, hasWords: textSize <= .xLarge && width > (folder != nil && isOwnCopy != nil ? 390 : 300), setup: $setup).fixedSize().transition(.opacity)
+                    UsageButton(link: link, chat: chat, hasWords: textSize <= .xLarge && width > (folder != nil && isOwnCopy != nil ? 390 : 300) + (folder != nil && pay != nil ? 60 : 0), setup: $setup).fixedSize().transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -185,11 +202,18 @@ struct WhereLine: View {
             .animation(.fade, value: folder)
             .animation(.fade, value: isOwnCopy)
             .animation(.fade, value: showsUsage)
+            .animation(.fade, value: pay)
         }
     }
 
-    /// Large letters on a narrow phone: the names of the Mac and the folder need the room, and the symbol says whose files.
-    private var isTight: Bool { textSize > .xLarge && width < 480 }
+    /// Of a chat that runs. Not while another agent is about to take it over: that one's is on its chip.
+    private var pay: AgentPay? {
+        guard let link, let chat, app.nextAgent(of: chat) == nil else { return nil }
+        return link.options(in: chat)?.pay
+    }
+
+    /// Large letters on a narrow phone, or what pays beside it: the names of the Mac and the folder need the room, and the symbol says whose files.
+    private var isTight: Bool { textSize > .xLarge && width < 480 || pay != nil && width < 430 }
 
     /// Something is known of it.
     private var showsUsage: Bool {
@@ -577,7 +601,10 @@ struct SetupCard: View {
                 pair {
                     Text(verbatim: option.name).bold().lineLimit(1).minimumScaleFactor(isLarge ? 0.7 : 1)
                     if !isLarge { Spacer(minLength: 4) }
-                    Text(verbatim: option.choice.map { RemoteOption.short($0.name) } ?? option.value).soft().lineLimit(1).contentTransition(.opacity)
+                    HStack(spacing: 8) {
+                        Text(verbatim: option.choice.map { RemoteOption.short($0.name) } ?? option.value).soft().lineLimit(1).contentTransition(.opacity)
+                        if let pay = option.choice?.pay { PayTag(pay: pay) }
+                    }
                 }
                 if isLarge { Spacer(minLength: 0) }
                 PenMark(.next, side: 13, weight: 2.8).soft()
@@ -591,13 +618,19 @@ struct SetupCard: View {
 
     private func choices(of option: RemoteOption) -> some View {
         let all = option.offered.filter { isWanted($0.name) || isWanted($0.group ?? "") && !wanted.isEmpty }
+        // (Of all that is there, not only of what was found.)
+        let isGrouped = option.offered.contains { $0.group?.isEmpty == false }, pays = Dictionary(grouping: option.offered) { isGrouped ? $0.group ?? "" : "" }.mapValues { AgentPay.shared($0.map(\.pay)) }
+        let one = isGrouped ? nil : pays[""] ?? nil
         return LazyVStack(alignment: .leading, spacing: 0) {
+            if let one, !all.isEmpty { PayHeading(name: option.name, pay: one).padding(.top, 6).padding(.bottom, 2).transition(.inTurn) }
             ForEach(Array(all.enumerated()), id: \.element.value) { index, choice in
+                let over = isGrouped ? choice.group.flatMap { $0.isEmpty ? nil : pays[$0] ?? nil } : one
                 if let group = choice.group, !group.isEmpty, index == 0 || all[index - 1].group != group {
-                    Text(verbatim: group).font(.system(.footnote, design: .rounded, weight: .heavy)).soft().padding(.horizontal, 9).padding(.top, index == 0 ? 4 : 12).padding(.bottom, 2)
+                    if index > 0 { Rectangle().fill(Color.line).frame(height: 1.5).padding(.horizontal, 9).padding(.top, 6) }
+                    PayHeading(name: group, pay: over).padding(.top, index == 0 ? 4 : 10).padding(.bottom, 2)
                 }
                 // What it is for: only where there is a page for it.
-                row(choice.name, below: deep.isEmpty ? nil : choice.line, isPicked: choice.value == option.value) { EmptyView() } action: { pick(choice.value, for: option) }
+                row(choice.name, below: deep.isEmpty ? nil : choice.line, pay: choice.pay == over ? nil : choice.pay, isPicked: choice.value == option.value) { EmptyView() } action: { pick(choice.value, for: option) }
             }
             if all.isEmpty { nothing("Nothing found") }
         }
@@ -695,7 +728,7 @@ struct SetupCard: View {
 
     // MARK: Rows
 
-    private func row(_ name: String, note: String? = nil, below: String? = nil, isPicked: Bool, @ViewBuilder mark: () -> some View, action: @escaping () -> Void) -> some View {
+    private func row(_ name: String, note: String? = nil, below: String? = nil, pay: AgentPay? = nil, isPicked: Bool, @ViewBuilder mark: () -> some View, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 mark().frame(minWidth: 28)
@@ -705,6 +738,7 @@ struct SetupCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let note { Text(note).font(.small).soft() }
+                if let pay { PayTag(pay: pay) }
                 DrawnTick(isOn: isPicked, side: 20)
             }
             .padding(.horizontal, 9)

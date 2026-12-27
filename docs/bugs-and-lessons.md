@@ -7069,3 +7069,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** OpenCode's own account is first and the only one that can be primary. The row lists the accounts, each with Sign Out…, and asks again whenever Settings comes to the front.
 - **Verification:** `testOpenCodesOwnAccountComesFirstAndIsTheOnlyOneThatCanLookPicked`, `testOpenCodeSignsOneAccountOut`, `testSignedInSomewhereElse`, `testOpenCodeAddsAnAccountFromItsReadyRow`.
 - **Lesson:** A primary button is a recommendation: it goes to the answer we'd give, never to whatever sorts first. A state that another program can change is asked for when its window comes to the front.
+
+### 2476. Nobody could tell whether a chat ran on a plan or on an API key (2026-12-27)
+- **Area:** the agents' message box and model menu, Aere Agents
+- **Symptom:** The same model on the OpenCode Go plan and on a key looked the same; Claude Code used a key from the shell instead of the subscription without a word.
+- **Root Cause:** The narrow box cut the provider off the model's name, and what the agents say about the account was read for the usage meter only.
+- **Files / Symbols:** `AgentPay`, `OpenCodePay`, `OpenCodePayLook`, `AgentPayTag`, `PayTag`, `AgentChatConfigOption.grouped`.
+- **Fix / Mitigation:** What pays belongs to each model choice and is shown on the model, on the Mac and the iPhone.
+- **Verification:** `AgentPayUnitTests`.
+- **Lesson:** What is cut off a name to make room may be the part that costs money. Give it a place of its own before shortening.

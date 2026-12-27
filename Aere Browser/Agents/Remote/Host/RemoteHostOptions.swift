@@ -18,13 +18,13 @@ enum RemoteHostOptions {
             guard !option.isBoolean, !option.choices.isEmpty else { return nil }
             let kind = option.isModel ? "model" : option.id == permission ? "mode" : option.category
             guard let kind, ["model", "mode", "thought_level"].contains(kind), kind != "mode" || option.id == permission else { return nil }
-            var choices = option.choices.prefix(RemoteOption.maxChoices).map { choice in
+            var choices = option.grouped.prefix(RemoteOption.maxChoices).map { choice in
                 RemoteOption.Choice(value: choice.value, name: choice.name, line: choice.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }, group: choice.group,
-                                    onlyThere: kind != "mode" || AgentPanePermissionDefault.mayBePickedFromAfar(choice, usual: usual) ? nil : true)
+                                    onlyThere: kind != "mode" || AgentPanePermissionDefault.mayBePickedFromAfar(choice, usual: usual) ? nil : true, pay: choice.pay)
             }
             // What it is on is never the one that was left out.
             if !choices.contains(where: { $0.value == option.currentValue }) {
-                choices.insert(RemoteOption.Choice(value: option.currentValue, name: option.currentName, onlyThere: kind == "mode" ? true : nil), at: 0)
+                choices.insert(RemoteOption.Choice(value: option.currentValue, name: option.currentName, onlyThere: kind == "mode" ? true : nil, pay: option.currentPay), at: 0)
             }
             return RemoteOption(id: option.id, name: option.name, kind: kind, value: option.currentValue, choices: choices)
         }
@@ -94,6 +94,8 @@ enum RemoteHostOptions {
         let end = Date().addingTimeInterval(5)
         func isWhole() -> Bool { chat.configOptions.contains(where: \.isModel) && AgentPanePermissionDefault.option(in: chat.configOptions) != nil }
         while chat.phase == .ready, !isWhole(), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        // What pays comes a moment later.
+        while chat.phase == .ready, AgentPaneOptionsMemory.saysPayLater(choice.kind), isWhole(), !chat.hasSaidWhoPays, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
         if AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind) { signedOut.insert(choice.kind) }
         chat.close()
     }

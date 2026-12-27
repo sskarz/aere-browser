@@ -36,6 +36,10 @@ enum AgentPaneOptionsMemory {
     /// first (they stay as they were), and a mode that never asks is never taken for the agent's default.
     static func remember(_ options: [AgentChatConfigOption], for kind: AgentPaneAgentKind, asDefaults: Bool = true) {
         guard !options.isEmpty else { return }
+        let paid = options.first(where: \.isModel)?.choices.compactMap { choice in choice.pay.map { (choice.value, $0) } } ?? []
+        // (Codex says it with its list, or it isn't known.)
+        if !paid.isEmpty || !saysPayLater(kind) { pays[kind] = Dictionary(paid, uniquingKeysWith: { first, _ in first }) }
+        _ = followsSignIns
         var options = options
         if !asDefaults {
             let before = last(for: kind), mode = AgentPanePermissionDefault.option(in: options)
@@ -62,8 +66,36 @@ enum AgentPaneOptionsMemory {
         if defaults.data(forKey: key(kind)) != data { defaults.set(data, forKey: key(kind)) }
     }
 
+    /// What paid for each model when a chat last heard it. Kept only while Aere runs: whose turn it is to pay may change meanwhile.
+    private static var pays: [AgentPaneAgentKind: [String: AgentPay]] = [:]
+
+    /// Who says it a moment after the list.
+    static func saysPayLater(_ kind: AgentPaneAgentKind) -> Bool { [.claude, .opencode].contains(kind) }
+
+    /// It doesn't hold any more, and nobody knows yet what does.
+    static func forgetPay(of kind: AgentPaneAgentKind) { pays[kind] = nil }
+
+    private static let followsSignIns: Void = {
+        NotificationCenter.default.addObserver(forName: OpenCodePayLook.signInsDidChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                forgetPay(of: .opencode)
+                RemoteHost.shared.projectsChanged()
+            }
+        }
+    }()
+
+    /// `options` with that, until the agent has said it this time: the tag went and came back.
+    static func paying(_ options: [AgentChatConfigOption], for kind: AgentPaneAgentKind) -> [AgentChatConfigOption] {
+        guard let known = pays[kind], let at = options.firstIndex(where: \.isModel), !options[at].choices.contains(where: { $0.pay != nil }),
+              !AgentPaneSignInMemory.signedOutInSettings.contains(kind) else { return options }
+        var options = options
+        for index in options[at].choices.indices { options[at].choices[index].pay = known[options[at].choices[index].value] }
+        return options
+    }
+
     /// Forgets every agent's list (tests).
     static func clear() {
+        pays = [:]
         for kind in AgentPaneAgentKind.allCases { AereSettings.shared.defaults.removeObject(forKey: key(kind)) }
     }
 
@@ -91,7 +123,7 @@ enum AgentPaneOptionsMemory {
         guard !list.isEmpty else { return [] }
         let wanted = startingPicks(for: kind, in: list).merging(picks) { _, pick in pick }
         list = applying(wanted, to: list)
-        return list
+        return paying(list, for: kind)
     }
 
     /// The picks a new chat applies to the agent's first list: remembered model/thinking picks the agent still offers,
