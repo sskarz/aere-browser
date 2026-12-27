@@ -319,6 +319,16 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         addTeardownBlock { AgentPaneQueueSettings.antigravityOverride = nil }
     }
 
+    /// Cue's two helpers come by this. Claude Code's tools are pending until they are answered.
+    func testToolsThatRunSideBySideAreCounted() async {
+        let chat = await runningChat(.claude, steering: .none, agent: FakeAgent())
+        XCTAssertEqual(chat.runningTools, 0)
+        for (id, status) in [("a", AgentChatToolStatus.pending), ("b", .inProgress), ("c", .completed), ("d", .failed)] {
+            chat.handle(.toolCall(AgentChatToolCall(id: id, title: id, kind: "other", status: status, detail: nil)))
+        }
+        XCTAssertEqual(chat.runningTools, 2)
+    }
+
     private func makeChat(_ kind: AgentPaneAgentKind, steering: AgentChatSteering, agent: FakeAgent) -> AgentPaneChat {
         let choice = AgentPaneAgentChoice(kind: kind, displayName: "\(kind)", isAvailable: true, unavailableReason: nil, models: [])
         let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory))

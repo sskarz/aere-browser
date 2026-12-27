@@ -617,6 +617,7 @@ final class AgentPaneView: ScribbleDrawnView {
         (anchor as? AgentPanePillButton)?.isOpen = true
         (anchor as? AgentPaneLinkButton)?.isOpen = true
         placeMenu()
+        cue.covered(by: cue.convert(newMenu.frame, from: self))
         if !AereTheme.reduceMotion {
             // Rises from its button.
             newMenu.alphaValue = 0
@@ -640,6 +641,7 @@ final class AgentPaneView: ScribbleDrawnView {
         menuShield.removeFromSuperview()
         popUpMenu = nil
         menuAnchor = nil
+        cue.covered(by: nil)
         onMenuClosed?()
     }
 

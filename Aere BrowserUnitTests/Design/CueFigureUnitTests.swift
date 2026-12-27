@@ -142,6 +142,20 @@ final class CueFigureUnitTests: AereUnitTestCase {
         XCTAssertEqual(cue.figure.up, 52)
     }
 
+    func testHeGoesDownUnderAMenuAndComesUpAgain() {
+        let cue = perch()
+        XCTAssertEqual(cue.figure.up, 36)
+        cue.covered(by: NSRect(x: 300, y: 200, width: 200, height: 190))
+        XCTAssertEqual(cue.figure.up, 36, "it is beside him")
+        cue.covered(by: NSRect(x: 50, y: 200, width: 200, height: 190))
+        XCTAssertLessThan(cue.figure.up, 0)
+        XCTAssertFalse(cue.takes(NSPoint(x: 100, y: 380)))
+        cue.show(.needsYou, finish: nil, chat: chat)
+        XCTAssertLessThan(cue.figure.up, 0, "nor does a state bring him up")
+        cue.covered(by: nil)
+        XCTAssertGreaterThan(cue.figure.up, 0)
+    }
+
     /// A thread's panel, an archived project and agents turned off never give him a place.
     func testNothingOfHimShowsBeforeHeHasAPlace() throws {
         let cue = CuePerchView()

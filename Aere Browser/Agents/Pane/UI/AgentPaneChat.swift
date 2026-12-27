@@ -4002,10 +4002,10 @@ final class AgentPaneChat {
         }
     }
 
-    /// How many tools run now.
+    /// How many tools run now. (Claude Code calls a tool pending until its answer is there.)
     var runningTools: Int {
         guard phase == .running, case .activity(let activity)? = entries.last?.kind else { return 0 }
-        return activity.tools.count { $0.status == .inProgress }
+        return activity.tools.count { $0.status == .inProgress || $0.status == .pending }
     }
 
     /// (2026-12-14) A shell step that runs Aere's own command line (`aere read`, `~/bin/aere click 3`): the agent is

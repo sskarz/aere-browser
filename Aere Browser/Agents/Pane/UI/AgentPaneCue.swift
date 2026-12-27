@@ -97,6 +97,9 @@ final class CuePerchView: CueStageView {
     private var isDucked = false
     /// The pointer wants the words behind him.
     private(set) var isAside = false
+    /// A menu opened over him: he would look out between it and the box.
+    private var isCovered = false
+    private var isGone: Bool { isDucked || isAside || isCovered }
     private var waitsForBox = false
     private var chat: AnyHashable?
     private var stoodFor: AnyHashable?
@@ -279,7 +282,7 @@ final class CuePerchView: CueStageView {
 
     /// He does it where he can be seen.
     private func act(_ act: CuePlay.Act) {
-        guard ledge != nil, !isDucked, !isAside else { return }
+        guard ledge != nil, !isGone else { return }
         figure.play.perform(act)
     }
 
@@ -384,14 +387,15 @@ final class CuePerchView: CueStageView {
         figure.fadeIfReduced()
         let mood = mood
         figure.play.mood = switch mood {
-        case .rest, .done: isAsleep ? .sleeps : .rests
+        // (In a new chat his eyes stay open: a tap doesn't startle him.)
+        case .rest, .done: isAsleep && ledge?.isNew != true ? .sleeps : .rests
         case .work: .works
         case .ask: .asks
         case .stuck, .spent: .isStuck
         case .away: .isAway
         }
         defer { poseMates(matesFeel) }
-        guard let ledge, !isDucked, !isAside else {
+        guard let ledge, !isGone else {
             figure.loop = nil
             cancel(.page)
             figure.rise(to: Self.under, feel: .quiet)
@@ -447,7 +451,7 @@ final class CuePerchView: CueStageView {
         guard !figure.play.isOut else { return }
         let k = ledge?.scale ?? 0, x = (ledge?.point.x ?? 0) + figure.play.rest
         let hasRoom = ledge?.sides.map { x + (Self.mateX[1] + 45) * k < $0.upperBound } ?? false
-        let shows = isMany && mood == .work && doing != .think && !isDucked && !isAside && ledge?.isNew == false && hasRoom
+        let shows = isMany && mood == .work && doing != .think && !isGone && ledge?.isNew == false && hasRoom
         guard shows || !mates.isEmpty else { return }
         if mates.isEmpty {
             mates = Self.mateX.map { _ in
@@ -471,7 +475,7 @@ final class CuePerchView: CueStageView {
 
     /// Where he looks.
     private func watch() {
-        guard let ledge, !isDucked, !isAside else { return }
+        guard let ledge, !isGone else { return }
         var lean: CGFloat = 0
         defer { figure.play.lean = lean }
         // (What he does then has its own look.)
@@ -518,6 +522,14 @@ final class CuePerchView: CueStageView {
         let k = ledge.scale, half = CueArt.size.width / 2 * k + 6, x = ledge.point.x + figure.play.offset.x
         let right = mates.last.map { $0.up > 0 } == true ? Self.mateX[1] * k : 0
         return NSRect(x: x - half, y: ledge.point.y - up - 4, width: 2 * half + right, height: up + 4)
+    }
+
+    /// A menu opened at `rect` (in this view), or none is open any more.
+    func covered(by rect: NSRect?) {
+        let covers = rect.map { rect in figure.play.state == .sits && spot.map { $0.intersects(rect) } ?? false } ?? false
+        guard covers != isCovered else { return }
+        isCovered = covers
+        pose()
     }
 
     /// Down while the pointer is on him and words are behind him, so that they can be read and selected. At the end of a chat
@@ -592,11 +604,15 @@ final class CuePerchView: CueStageView {
         }
     }
 
+    private var blinks = 0
+
     private func planBlink() {
         guard ledge != nil, mood == .work, figure.mayLoop else { return cancel(.blink) }
         guard later[.blink] == nil else { return }
         plan(.blink, in: Self.blinkEvery) { cue in
-            cue.figure.blink()
+            // (A long command: only his eyes would be too still.)
+            cue.blinks += 1
+            if cue.doing == .other, cue.blinks % 3 == 0, cue.figure.play.isStill { cue.act(.fidgets(cue.blinks / 3)) } else { cue.figure.blink() }
             cue.planBlink()
         }
     }
@@ -676,7 +692,7 @@ final class CuePerchView: CueStageView {
         guard figure.canMove else { return }
         if isNear(point) { stir() }
         if takes(point) { NSCursor.arrow.set() }
-        figure.play.pointer(at: isAside || isDucked ? nil : point, time: event.timestamp)
+        figure.play.pointer(at: isGone ? nil : point, time: event.timestamp)
         watch()
     }
 
@@ -693,7 +709,7 @@ final class CuePerchView: CueStageView {
 
     /// A press here is his: on him, and not on words of the chat behind him.
     func takes(_ point: CGPoint) -> Bool {
-        guard !isHidden, ledge != nil, !isDucked, !isAside, figure.play.isOn(point) else { return false }
+        guard !isHidden, ledge != nil, !isGone, figure.play.isOn(point) else { return false }
         return figure.play.isOut || spot.map { !hasWords($0) } ?? false
     }
 

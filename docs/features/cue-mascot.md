@@ -28,11 +28,11 @@ him with it.
 
 | Agent | Cue |
 | --- | --- |
-| at rest | looks at the caret while the box has words and the keyboard, else at a pointer within 190 pt (anywhere, in a new chat); fidgets once after 4 s, asleep after 9.5 s, awake again with either |
+| at rest | looks at the caret while the box has words and the keyboard, else at a pointer within 190 pt (anywhere, in a new chat); fidgets once after 4 s, asleep after 9.5 s (his eyes stay open in a new chat), awake again with either |
 | thinks | a cloud beside him, his eyes wander |
 | reads, searches, uses the browser | his eyes go line by line |
 | writes, edits | he writes his card full, turns it over and goes on |
-| does anything else | looks at the pen of the working line; blinks |
+| does anything else, as a long command | looks at the pen of the working line; blinks, and fidgets every 13 s |
 | runs several tools at once, for over a second | two smaller ones look over the edge beside him, where there is room |
 | needs you | comes up, red "!", looks at the question; knocks after 5 and 12 s; leans to the answer under the pointer, to a no as much as to a yes |
 | was answered | nods, or shakes his head |
@@ -43,6 +43,7 @@ him with it.
 | is on a Mac that isn't there | asleep and pale; waves when it is back |
 | another chat is picked | goes down and comes up again |
 | the pointer is on him, words are behind him | goes down until it has left for 0.35 s |
+| a menu opens over him | goes down until it closes |
 
 Of another Mac's chat Aere knows only that it works, asks, is done or can't go on: there he looks at the pen, whatever the agent does.
 
