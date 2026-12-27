@@ -138,7 +138,6 @@ final class AppModel {
             // Of artifacts that are open no more.
             let open = Set(pathsNow.values.joined())
             for page in Set(shares.keys).union(versions.keys).union(pickedVersions.keys) where !open.contains(page) { (shares[page], versions[page], pickedVersions[page]) = (nil, nil, nil) }
-            if let wentOn, !open.contains(where: { if case .chat(_, _, wentOn) = $0 { true } else { false } }) { self.wentOn = nil }
             // The earlier chat is still there and was opened by itself: both have a page of their own.
             for (page, first) in shownAs where open.contains(first) { shownAs[page] = nil }
         }
@@ -509,9 +508,10 @@ final class AppModel {
         for message in link.outgoing.reversed() where message.chat == chat && message.waits == true { link.edit(message.id) }
     }
 
-    /// The chat that went on with another agent on the page it had already: the line that says so draws itself there. Nil once that page
-    /// is left.
-    private(set) var wentOn: UUID?
+    /// The chats that went on with another agent here, with the ones before: the line that says so stays the same on the page.
+    private(set) var wentOn: [UUID: UUID] = [:]
+    /// The one whose line draws itself right now.
+    private(set) var picksUp: UUID?
     /// Such a page stays, with all that is on it: iOS knows it as the earlier chat's. By the page it is now. (What was left stays in it
     /// while the page slides away.)
     private var shownAs: [Page: Page] = [:]
@@ -534,7 +534,12 @@ final class AppModel {
         let new = link.startChat(agent: kind, text: text, files: files, picks: picked(of: next), goesOnFrom: chat)
         link.setDraftFiles([], project: RemoteWire.noProject, chat: chat)
         nextAgents[chat] = nil
-        wentOn = new
+        (wentOn[new], picksUp) = (chat, new)
+        Task {
+            // Once, however often its page comes.
+            try? await Task.sleep(for: .seconds(1.5))
+            if picksUp == new { picksUp = nil }
+        }
         replace(old, with: .chat(mac: mac, project: RemoteWire.noProject, new))
     }
 
