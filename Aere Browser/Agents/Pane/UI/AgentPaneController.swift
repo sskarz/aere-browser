@@ -803,6 +803,10 @@ final class AgentPaneController {
 
     /// Takes the pane away (the chats stay as they are).
     private func dismissView(animated: Bool) {
+        SwitchProbe.time("pane.dismissView") { probed_dismissView(animated: animated) }
+    }
+
+    private func probed_dismissView(animated: Bool) {
         guard let browser, view != nil else { return }
         // (Review) The new chat box doesn't stay running off screen (leaving the Agents side, say).
         if let box = chat, box.isNewChat { closeChat(box, ask: false, reselect: false) }
@@ -817,8 +821,8 @@ final class AgentPaneController {
             isDesk = false
             deskWasBeside = false
             deskWasTab = false
-            view?.isInTab = false
-            view?.removeFromSuperview()
+            if !SwitchProbe.trials.contains("norestyle") { view?.isInTab = false }
+            SwitchProbe.time("pane.removeFromSuperview") { view?.removeFromSuperview() ?? () }
             browser.removeAgentChatTab()
         } else {
             browser.rootView.setAgentPane(nil, animated: animated)
@@ -1035,6 +1039,10 @@ final class AgentPaneController {
     }
 
     func refreshAll() {
+        SwitchProbe.time("pane.refreshAll") { probed_refreshAll() }
+    }
+
+    private func probed_refreshAll() {
         guard let pane = view else { return }
         if isThreadPane {
             guard let chat else { return }
@@ -1074,7 +1082,9 @@ final class AgentPaneController {
             pane.transcript.mediaDesk = chat.media
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
             pane.transcript.hidesRelays = !chat.isCoordinator
-            pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
+            if SwitchProbe.trials.contains("widthfirst"), pane.transcript.rows.isEmpty { browser?.window?.contentView?.layoutSubtreeIfNeeded() }
+            let shown = SwitchProbe.trials.contains("onlyend") ? Array(chat.entries.suffix(14)) : chat.entries
+            pane.transcript.reload(shown, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
             refreshEmpty()
             // (Play-test) A pane made again (put away, then reopened by a thread's row or the answer card) shows the

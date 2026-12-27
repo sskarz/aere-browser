@@ -1089,7 +1089,9 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         apply()
     }
 
-    private func apply() {
+    private func apply() { SwitchProbe.time("steps.apply") { probedApply() } }
+
+    private func probedApply() {
         guard let activity else { return }
         let running = activity.isRunning
         let count = activity.tools.count + activity.droppedTools
@@ -1521,13 +1523,15 @@ final class AgentPaneTranscriptView: NSScrollView {
     var style = AgentPaneStyle.side {
         didSet {
             guard style != oldValue else { return }
-            let follow = isAtBottom || rows.isEmpty
-            rows.forEach { $0.style = style }
-            joinSteps()
-            let width = rowWidth
-            heights = rows.map { $0.height(forWidth: width) }
-            place()
-            if follow { scrollToBottom() }
+            SwitchProbe.time(rows.isEmpty ? "transcript.restyle(empty)" : "transcript.restyleAll") {
+                let follow = isAtBottom || rows.isEmpty
+                rows.forEach { $0.style = style }
+                joinSteps()
+                let width = rowWidth
+                heights = rows.map { $0.height(forWidth: width) }
+                place()
+                if follow { scrollToBottom() }
+            }
         }
     }
     /// The rows from top to bottom, by their place in `rows`: a note's line stands above the steps it opens, also those
@@ -1557,6 +1561,10 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// Replaces every row (a different chat, or the same one trimmed / shown again: then opened trails stay open).
     func reload(_ entries: [AgentPaneEntry], chat: ObjectIdentifier? = nil) {
+        SwitchProbe.time("transcript.reload") { probed_reload(entries, chat: chat) }
+    }
+
+    private func probed_reload(_ entries: [AgentPaneEntry], chat: ObjectIdentifier?) {
         let leaving = chat == shownChat ? nil : chatLeaving()
         defer { if let leaving { fade(leaving) } }
         if chat != shownChat { expansion.clear() }
@@ -1732,6 +1740,10 @@ final class AgentPaneTranscriptView: NSScrollView {
     private static func isAnswers(_ card: AgentPaneCard) -> Bool { if case .answered = card.kind { true } else { false } }
 
     private func makeRow(_ entry: AgentPaneEntry) -> AgentPaneRowView {
+        SwitchProbe.time("transcript.makeRow") { probed_makeRow(entry) }
+    }
+
+    private func probed_makeRow(_ entry: AgentPaneEntry) -> AgentPaneRowView {
         let row: AgentPaneRowView
         switch entry.kind {
         case _ where ProjectNoteLine.isNote(entry):
@@ -1871,7 +1883,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             laidOutWidth = width
             let follow = pending ?? isAtBottom
             let reading = follow ? nil : readingPlace()
-            heights = rows.map { $0.height(forWidth: width) }
+            heights = SwitchProbe.time("transcript.measureAllAgain(width)") { rows.map { $0.height(forWidth: width) } }
             place()
             if follow { scrollToBottom() } else if let reading { scroll(to: reading) }
         } else if moved {
