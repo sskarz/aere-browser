@@ -228,9 +228,10 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(codex.allSentText.hasSuffix(AgentPickUp.carryOn), codex.allSentText)
         XCTAssertEqual(try paneView(controller).transcript.pickUpRows.map(\.line), ["Codex picks up"])
         XCTAssertFalse(next.isTakingOver)
-        XCTAssertEqual(old.phase, .closed)
+        XCTAssertFalse(old.isBusy, "two agents never work at once")
         next.cancel()
         _ = await paneWaitTurn(controller)
+        XCTAssertEqual(old.phase, .closed, "it goes with the first turn")
 
         // One that had answered everything isn't.
         try await paneSend("and make it blue", controller: controller, window: window)

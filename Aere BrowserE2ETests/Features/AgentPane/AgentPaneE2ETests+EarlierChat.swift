@@ -131,6 +131,7 @@ extension AgentPaneE2ETests {
         let gone = try XCTUnwrap(panes.startChat(claude, resume: trip))
         _ = await waitUntil(timeout: 5) { gone.hasFailed }
         XCTAssertTrue(gone.isUnread)
+        panes.open(animated: false)
         panes.switchAgent(of: gone, to: codex)
         _ = await waitUntil(timeout: 8) { panes.chat !== gone && !self.note(panes.chat ?? gone).isEmpty }
         let next = try XCTUnwrap(panes.chat)

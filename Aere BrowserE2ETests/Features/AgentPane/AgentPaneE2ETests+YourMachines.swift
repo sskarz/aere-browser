@@ -1735,6 +1735,8 @@ extension AgentPaneE2ETests {
         }
         let (rig, controller, _, _, _, _) = try await machinesRig(hasCodex: true)
         rig.launcher.historyByKind[.claude] = [AgentChatSessionSummary(id: "old-trip", title: "", cwd: nil, updatedAt: nil)]
+        // (Codex reopens its chats, as the real one does: only then the list has a row of it.)
+        rig.launcher.historyByKind[.codex] = []
         rig.launcher.replay["old-trip"] = [("Two days in Porto", "Start in Ribeira.")]
         var trip = AgentPaneLastChat(kind: .claude, sessionID: "old-trip", cwd: nil, title: "A weekend in Porto")
         trip.profileID = controller.currentSpace.profileID
@@ -1747,7 +1749,9 @@ extension AgentPaneE2ETests {
         let chat = try XCTUnwrap(ProjectSpaces.allChats.first { $0.projectKey == new })
         _ = await waitUntil(timeout: 8) { !chat.isTakingOver && !chat.isBusy }
         let note = try XCTUnwrap(chat.entries.first { EarlierChats.isNote(from: $0.from) }.flatMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } })
-        XCTAssertFalse(AgentPaneRecentChats.load().contains { $0.wireKey == trip.wireKey }, "one row in the list")
+        let rows = AgentPaneRecentChats.load().filter { [trip.wireKey, new].contains($0.wireKey) }
+        XCTAssertEqual(rows.map(\.kind), [.codex], "one row in the list")
+        XCTAssertEqual(rows.first?.wireKey, new)
         XCTAssertTrue(note.contains("Two days in Porto"), note)
         XCTAssertTrue(EarlierChats.has(new))
     }
