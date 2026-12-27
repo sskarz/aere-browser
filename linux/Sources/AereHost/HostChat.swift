@@ -121,7 +121,10 @@ final class HostChat {
         guard always || alike < (isThePersons ? Self.maxWaiting : Self.maxAgentsWaiting) else {
             return "Too many messages wait for this agent already."
         }
-        if isThePersons { turnsAlone = 0 }
+        if isThePersons {
+            turnsAlone = 0
+            dropHeld(asks.filter(\.isHeld))
+        }
         if record.isResolved {
             record.isResolved = false
             record.resolvedNote = nil
@@ -193,6 +196,9 @@ final class HostChat {
             guard !stopAsked else { return endTurn("Stopped") }
             guard let client else { throw AgentChatError.closed }
             let text = ([summary].compactMap { $0 } + messages.map(Self.forAgent)).joined(separator: "\n\n")
+            while !allowedHeld.isEmpty {
+                do { try await client.allowHeld(allowedHeld.removeFirst()) } catch { say(problem: "\(kind.name) didn't take what you allowed. It may hold it back again.") }
+            }
             let before = turnEnds
             let stop = try await client.prompt([.text(text)])
             // Its last words may still be on their way.
@@ -397,6 +403,7 @@ final class HostChat {
             }
         case .toolCall(let call), .toolCallUpdate(let call): hearTool(call)
         case .permissionRequest(let request): ask(request)
+        case .held(let held): hold(held)
         case .asked(let asked):
             closeRunningRow()
             guard asks.count < Self.maxAsks, !asked.questions.isEmpty else { hearText(HostText.shown(asked.text)); replyIsWhole = true; break }
@@ -631,7 +638,7 @@ final class HostChat {
     // MARK: Questions
 
     /// The agent doesn't wait for this one.
-    func isOwnQuestion(_ request: AgentChatPermissionRequest) -> Bool { forms[request.form ?? ""] != nil }
+    func isOwnQuestion(_ request: AgentChatPermissionRequest) -> Bool { request.isHeld || forms[request.form ?? ""] != nil }
 
     /// Questions Aere puts to the person itself, one after another: the agent doesn't wait for them in its turn.
     private struct Form {
@@ -651,7 +658,7 @@ final class HostChat {
             return
         }
         // The agent waits for this one: before those it doesn't wait for.
-        asks.insert(request, at: asks.firstIndex { forms[$0.form ?? ""] != nil } ?? asks.endIndex)
+        asks.insert(request, at: asks.firstIndex(where: isOwnQuestion) ?? asks.endIndex)
         notePermission(request, .waiting)
         center.asksChanged(self)
     }
@@ -667,7 +674,38 @@ final class HostChat {
         }
     }
 
-    private func asksAbout(_ step: String) -> Bool { asks.contains { $0.question == nil && $0.toolCall.id == step } }
+    private func asksAbout(_ step: String) -> Bool { asks.contains { $0.question == nil && !$0.isHeld && $0.toolCall.id == step } }
+
+    /// What the agent's own reviewer held back, by request id: the agent works on without it (as `AgentPaneChat.hold` on a Mac).
+    private var held: [String: AgentChatHeld] = [:]
+    static let maxHeld = 5
+    /// Allowed by the person, for the agent to hear before the next message.
+    private var allowedHeld: [Data] = []
+
+    private func hold(_ new: AgentChatHeld) {
+        if new.isWholeStep { notePermission(new.request, .refused) }
+        func what(_ held: AgentChatHeld) -> [String?] { [held.request.toolCall.title, held.request.toolCall.input] }
+        if let same = held.first(where: { what($0.value) == what(new) }) {
+            held[same.key]?.approval = new.approval
+            return
+        }
+        if held.count >= Self.maxHeld { dropHeld(asks.first(where: \.isHeld).map { [$0] } ?? []) }
+        guard asks.count < Self.maxAsks else { return }
+        held[new.request.id] = new
+        asks.append(new.request)
+        center.asksChanged(self)
+    }
+
+    /// The person went on without them, or there are too many.
+    private func dropHeld(_ gone: [AgentChatPermissionRequest]) {
+        guard !gone.isEmpty else { return }
+        asks.removeAll { ask in gone.contains { $0.id == ask.id } }
+        for request in gone {
+            held[request.id] = nil
+            center.answered(self, request, "No longer asked")
+        }
+        center.asksChanged(self)
+    }
 
     /// Aere's own question tool, for agents whose own doesn't reach the person. False: too many wait already.
     func askPerson(_ question: AgentChatQuestion) -> Bool {
@@ -722,9 +760,17 @@ final class HostChat {
         } else {
             guard let choice else { return false }
             asks.removeFirst()
-            notePermission(request, choice.kind.hasPrefix("reject") ? .refused : nil)
+            if !request.isHeld { notePermission(request, choice.kind.hasPrefix("reject") ? .refused : nil) }
             center.answered(self, request, choice.kind.hasPrefix("reject") ? "Denied" : choice.kind == "allow_once" ? "Allowed once" : "Allowed")
-            if let client { Task { await client.respond(to: requestID, with: .selected(optionID: choice.id)) } }
+            if let held = held.removeValue(forKey: requestID) {
+                if choice.kind == "allow_once" {
+                    allowedHeld.append(held.approval)
+                    append(notice("Allowed once: \(HostText.line(request.toolCall.title, limit: 300))"))
+                    write(HostMessage(text: "Go ahead, I allow this once: \(request.toolCall.title)", isHidden: true), always: true)
+                    turnsAlone = 0
+                    go()
+                }
+            } else if let client { Task { await client.respond(to: requestID, with: .selected(optionID: choice.id)) } }
         }
         center.asksChanged(self)
         changed()
@@ -763,7 +809,7 @@ final class HostChat {
 
     /// The turn is over: what the agent asked in it isn't asked any more. Aere's own questions stay.
     private func dropAsks() {
-        let gone = asks.filter { forms[$0.form ?? ""] == nil }
+        let gone = asks.filter { !isOwnQuestion($0) }
         guard !gone.isEmpty else { return }
         asks.removeAll { ask in gone.contains { $0.id == ask.id } }
         for request in gone { notePermission(request, .refused) }
@@ -785,6 +831,7 @@ final class HostChat {
         coordinatorHearsLater = false
         let open = asks
         forms = [:]
+        held = [:]
         asks = []
         for request in open { center.answered(self, request, "No longer asked (the thread was resolved)") }
         letGo()

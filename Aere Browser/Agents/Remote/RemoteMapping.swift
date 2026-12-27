@@ -102,6 +102,7 @@ enum RemoteOut {
         var ask = RemoteAsk(id: request.id, tool: tool(request.toolCall), options: request.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
                             question: request.question, form: request.form)
         if !holdsTurn { ask.holdsTurn = false }
+        if request.isHeld { ask.isHeld = true }
         ask.tool.input = request.toolCall.input
         if request.toolCall.isInputCut || request.toolCall.areChangesCut { ask.tool.isCut = true }
         ask.tool.putPlanInDetail()
@@ -198,9 +199,11 @@ enum RemoteIn {
             remote.tool.detail = "This plan is too long to show here. Read and answer it on that Mac."
             remote.options = []
         }
-        return AgentChatPermissionRequest(id: remote.id, toolCall: tool(remote.tool),
-                                   options: remote.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
-                                   question: remote.question, form: remote.form)
+        var request = AgentChatPermissionRequest(id: remote.id, toolCall: tool(remote.tool),
+                                                 options: remote.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
+                                                 question: remote.question, form: remote.form)
+        request.isHeld = remote.isHeld == true
+        return request
     }
 
     static func icon(_ text: String?) -> ProjectIcon {

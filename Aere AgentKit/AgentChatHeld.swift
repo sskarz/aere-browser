@@ -1,0 +1,144 @@
+//
+//  AgentChatHeld.swift
+//  Aere AgentKit
+//
+//  (2026-12-27) What the agent's own reviewer held back: in Auto, Codex checks by itself what it wants to do outside its
+//  sandbox, and does without what its reviewer refuses (`item/autoApprovalReview/completed`, status "denied"; checked against
+//  codex-cli 0.180.0). Its turn goes on, so this waits like a question that holds no turn. Allowed by the person, the same
+//  review goes back to Codex (`thread/approveGuardianDeniedAction`, what its terminal's /approve sends), which then may try that
+//  very thing again. That starts no turn, so a message has to follow.
+//
+
+import Foundation
+
+nonisolated public struct AgentChatHeld: Sendable, Equatable {
+    /// As the person is asked. Its `toolCall` has the step's id when the review was about a step.
+    public var request: AgentChatPermissionRequest
+    /// For `AgentChatClient.allowHeld`, as the agent takes it. It names its chat, so it holds after the program ended too.
+    public var approval: Data
+    /// It was about the whole step, which then didn't run (not about something a running command tried).
+    public var isWholeStep: Bool
+
+    public static let options: [AgentChatPermissionRequest.Option] = [
+        .init(id: "decline", name: "Don't allow", kind: "reject_once"),
+        .init(id: "accept", name: "Allow once", kind: "allow_once"),
+    ]
+
+    /// `steps`: the chat's steps by id. Nil: nothing was refused, or it can't be read (nothing half read is offered).
+    init?(codexReview params: [String: Any], steps: [String: AgentChatToolCall]) {
+        guard let review = params["review"] as? [String: Any], review["status"] as? String == "denied",
+              let thread = params["threadId"] as? String, let id = params["reviewId"] as? String, !id.isEmpty,
+              let action = params["action"] as? [String: Any], let type = action["type"] as? String else { return nil }
+        let step = params["targetItemId"] as? String
+        var call = AgentChatToolCall(id: step ?? id, title: "", kind: "execute", status: .failed)
+        isWholeStep = step != nil && ["command", "applyPatch", "mcpToolCall"].contains(type)
+        func text(_ key: String) -> String? { (action[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        switch type {
+        case "command":
+            guard let command = text("command").map(Self.unwrapped) else { return nil }
+            call.title = AgentChatText.line(command)
+            call.take(input: ["command": command, "cwd": text("cwd") ?? ""])
+        case "execve":
+            guard let program = text("program") else { return nil }
+            let words = action["argv"] as? [String] ?? []
+            // (The first word is the name it was called by, which can be another one.)
+            let command = ([program] + words.dropFirst()).map(Self.quoted).joined(separator: " ")
+            call.title = AgentChatText.line(command)
+            call.take(input: ["command": command, "cwd": text("cwd") ?? ""])
+        case "writeStdin":
+            guard let typed = text("stdin") else { return nil }
+            call.kind = "other"
+            call.title = AgentChatText.line("Type into a running command: " + typed)
+            call.take(input: ["text": typed])
+        case "applyPatch":
+            let files = action["files"] as? [String] ?? []
+            guard !files.isEmpty else { return nil }
+            if let step, let known = steps[step] { call = known }
+            call.kind = "edit"
+            call.title = AgentChatText.line("Change " + files.joined(separator: ", "))
+            call.paths = Array(files.prefix(20))
+            if call.diffs.isEmpty || files.count > 20 { call.areChangesCut = true }
+        case "networkAccess":
+            guard let host = text("host") else { return nil }
+            call.kind = "fetch"
+            let port = (action["port"] as? Int).map { ":\($0)" } ?? ""
+            call.title = AgentChatText.line("Connect to \(host)\(port)")
+        case "mcpToolCall":
+            guard let server = text("server"), let tool = text("toolName") else { return nil }
+            call.kind = "mcp"
+            call.title = AgentChatText.line("\(text("connectorName") ?? server).\(tool)")
+            // What it would send is in its step.
+            if let step, let known = steps[step] { (call.detail, call.input) = (known.detail, known.input) }
+        case "requestPermissions":
+            guard let wanted = AgentChatText.compactJSON(action["permissions"], limit: AgentChatToolCall.maxInputCharacters) else { return nil }
+            call.kind = "other"
+            call.title = "More access"
+            call.take(input: wanted)
+        default: return nil
+        }
+        guard !call.isInputCut else { return nil }
+        call.giveReason((review["rationale"] as? String).map(AgentChatText.uncut))
+        call.status = .failed
+        call.permission = .refused
+        call.output = nil
+        guard let event = Self.event(id: id, params: params, review: review, action: action),
+              let approval = try? JSONSerialization.data(withJSONObject: ["threadId": thread, "event": event]) else { return nil }
+        self.approval = approval
+        request = AgentChatPermissionRequest(id: "held-" + id, toolCall: call, options: Self.options)
+        request.isHeld = true
+    }
+
+    /// The review as `thread/approveGuardianDeniedAction` wants it: the same in Codex's older spelling (`turn_id`, `apply_patch`).
+    private static func event(id: String, params: [String: Any], review: [String: Any], action: [String: Any]) -> [String: Any]? {
+        var event: [String: Any] = ["id": id, "status": "denied"]
+        for key in ["turnId", "startedAtMs", "completedAtMs", "targetItemId", "decisionSource"] {
+            if let value = params[key], !(value is NSNull) { event[snake(key)] = value }
+        }
+        for key in ["riskLevel", "userAuthorization", "rationale"] {
+            if let value = review[key], !(value is NSNull) { event[snake(key)] = value }
+        }
+        guard var spelled = snakeKeys(action) as? [String: Any] else { return nil }
+        for key in ["type", "source", "protocol"] { if let value = spelled[key] as? String { spelled[key] = snake(value) } }
+        event["action"] = spelled
+        return event
+    }
+
+    private static func snakeKeys(_ value: Any) -> Any {
+        if let object = value as? [String: Any] {
+            return Dictionary(object.map { (snake($0.key), snakeKeys($0.value)) }, uniquingKeysWith: { first, _ in first })
+        }
+        if let list = value as? [Any] { return list.map(snakeKeys) }
+        return value
+    }
+
+    static func snake(_ word: String) -> String {
+        word.reduce(into: "") { $0 += $1.isUppercase ? "_" + $1.lowercased() : String($1) }
+    }
+
+    /// What a plain shell is given to run, without the shell: `/bin/zsh -lc 'git push'` is `git push`. Only where all of it is
+    /// that one word; anything else stays as it is.
+    public static func unwrapped(_ command: String) -> String {
+        let words = command.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+        guard words.count == 3, ["bash", "zsh", "sh"].flatMap({ ["/bin/" + $0, "/usr/bin/" + $0] }).contains(String(words[0])), ["-lc", "-c"].contains(words[1]) else { return command }
+        var word = "", quote: Character?, rest = words[2]
+        while let next = rest.popFirst() {
+            switch (next, quote) {
+            case ("'", "'"), ("\"", "\""): quote = nil
+            case ("'", nil), ("\"", nil): quote = next
+            case ("\\", nil), ("\\", "\""):
+                guard let escaped = rest.popFirst(), "\"\\$`'!".contains(escaped), quote == nil || escaped != "'" && escaped != "!" else { return command }
+                word.append(escaped)
+            case (_, nil) where !(next.isASCII && (next.isLetter || next.isNumber || "-_./:=@%+,".contains(next))): return command
+            case ("$", "\""), ("`", "\""), ("!", "\""): return command
+            default: word.append(next)
+            }
+        }
+        return quote == nil && !word.isEmpty ? word : command
+    }
+
+    /// A word of a command as a shell would take it.
+    private static func quoted(_ word: String) -> String {
+        let plain = word.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_./:=@%+,".unicodeScalars.contains($0)) }
+        return plain && !word.isEmpty ? word : "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+}

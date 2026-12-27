@@ -276,7 +276,7 @@ public final class HostCenter {
         } else {
             RemoteHostCard(.permission(thread: chat.key, threadTitle: chat.spokenName, requestID: ask.id,
                                        tool: ask.toolCall.plan == nil ? HostText.line(ask.toolCall.title, limit: 300) : "Wants to show you its plan",
-                                       toolKind: ask.toolCall.plan == nil ? ask.toolCall.kind : RemoteHostCard.planKind, offersAlways: false, answer: nil))
+                                       toolKind: ask.isHeld ? RemoteHostCard.heldKind : ask.toolCall.plan == nil ? ask.toolCall.kind : RemoteHostCard.planKind, offersAlways: false, answer: nil))
         }
         cards[key] = card
         coordinator.append(card)
@@ -492,6 +492,7 @@ enum HostOut {
         var ask = RemoteAsk(id: request.id, tool: HostChat.tool(request.toolCall), options: request.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
                             question: request.question, form: request.form)
         if chat.isOwnQuestion(request) { ask.holdsTurn = false }
+        if request.isHeld { ask.isHeld = true }
         // What is asked goes whole, or says that it isn't (as `RemoteOut.ask` on a Mac).
         let call = request.toolCall
         ask.tool.detail = call.detail

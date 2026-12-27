@@ -36,6 +36,13 @@ struct AgentPaneMenuItem {
     var value: String?
     var fraction: Double?
     var tone: AereTheme.Swatch = .ink
+    /// (Permission modes) A few quiet words at the right, or a button there (`onUse`).
+    var tag: String?
+    var use: String?
+    /// The current choice is known by the row's face, not by a tick: something else stands at the right.
+    var isLitWhenOn = false
+    /// The symbol and the words in red.
+    var isRed = false
 
     static func meter(_ id: String, _ title: String, value: String, fraction: Double?, tone: AereTheme.Swatch) -> AgentPaneMenuItem {
         var item = AgentPaneMenuItem(kind: .meter, id: id, title: title)
@@ -59,8 +66,13 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
     /// A row that stands for something with a menu of its own (a chat in the History).
     var itemMenu: (() -> NSMenu?)?
     override func menu(for event: NSEvent) -> NSMenu? { itemMenu?() }
+    /// The button at the right was pressed.
+    var onUse: (() -> Void)?
+    private var useButton: ScribbleNSButton?
     var item: AgentPaneMenuItem {
         didSet {
+            if oldValue.use != item.use { showUse() }
+            if oldValue.tag != item.tag || oldValue.use != item.use { measuredWidth = nil }
             // (Review) Only what `wordsWidth` reads clears the memo: a row reused while the person types keeps it.
             if oldValue.kind != item.kind || oldValue.title != item.title || oldValue.detail != item.detail
                 || oldValue.shortcut != item.shortcut || (oldValue.logo == nil) != (item.logo == nil)
@@ -102,6 +114,45 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         if item.kind == .meter { setAccessibilityValue(item.value) }
         toolTip = item.help ?? item.detail
         if item.kind == .separator { setAccessibilityElement(false) }
+        showUse()
+    }
+
+    private func showUse() {
+        useButton?.removeFromSuperview()
+        useButton = nil
+        guard let words = item.use else { return }
+        let button = ScribbleNSButton(frame: .zero)
+        button.look = .flat
+        button.titleSize = 11
+        button.title = words
+        button.refusesFirstResponder = true
+        ScribbleLabels.identify(button, item.id + ".use", label: "\(words): \(item.title)")
+        button.target = self
+        button.action = #selector(usePressed)
+        addSubview(button)
+        useButton = button
+        needsLayout = true
+        guard window != nil, !AereTheme.reduceMotion else { return }
+        button.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.18
+            button.animator().alphaValue = 1
+        }
+    }
+
+    @objc private func usePressed() { onUse?() }
+
+    override func layout() {
+        super.layout()
+        guard let useButton else { return }
+        let size = useButton.intrinsicContentSize, height = min(24, size.height)
+        useButton.frame = NSRect(x: bounds.width - 8 - size.width, y: (bounds.height - height) / 2, width: size.width, height: height)
+    }
+
+    /// What the tag or the button takes at the right.
+    private var trailing: CGFloat {
+        if let useButton { return useButton.intrinsicContentSize.width + 12 }
+        return item.tag.map { ceil(($0 as NSString).size(withAttributes: [.font: Self.detailFont]).width) + 14 } ?? 0
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -126,7 +177,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             let detail = item.kind == .toggle ? 0
                 : item.detail.map { ($0 as NSString).size(withAttributes: [.font: Self.detailFont]).width } ?? 0
             let shortcut: CGFloat = item.shortcut == nil ? 0 : 44
-            width = max(title + shortcut, detail) + 44 + (item.logo == nil ? 0 : 26) + (item.glyph == nil ? 0 : 20)
+            width = max(title + shortcut, detail) + 44 + (item.logo == nil ? 0 : 26) + (item.glyph == nil ? 0 : 20) + trailing
         }
         measuredWidth = width
         return width
@@ -197,13 +248,14 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             drawMeter(ctx, dark: dark)
             return
         }
-        if (isHovering || isHighlighted || isKeyed) && isEnabled {
+        let isLit = item.isLitWhenOn && item.isOn
+        if ((isHovering || isHighlighted || isKeyed) && isEnabled) || isLit {
             let box = bounds.insetBy(dx: 3, dy: 1)
             ctx.addPath(CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil))
-            ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+            ctx.setFillColor((isLit ? AereTheme.Swatch.field : .paper).cgColor(dark: dark))
             ctx.fillPath()
         }
-        let ink = (isEnabled ? AereTheme.Swatch.ink : AereTheme.Swatch.inkFaint).resolved(dark: dark)
+        let ink = (!isEnabled ? AereTheme.Swatch.inkFaint : item.isRed ? .accent : .ink).resolved(dark: dark)
         var x: CGFloat = 10
         if item.kind == .choice || item.kind == .toggle {
             // A box for toggles, room for a tick for choices.
@@ -214,7 +266,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
                 ctx.setLineWidth(1.2)
                 ctx.strokePath()
             }
-            if item.isOn {
+            if item.isOn, !item.isLitWhenOn {
                 ctx.addPath(ScribblePen.checkmark(in: mark.insetBy(dx: -1, dy: -1), seed: AereTheme.seed(for: item.id)).cgPath)
                 ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
                 ctx.setLineWidth(2)
@@ -225,8 +277,10 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             x = 30
         }
         if let glyph = item.glyph {
-            ctx.addPath(glyph.path(in: CGRect(x: 9, y: 6, width: 15, height: 15), seed: AereTheme.seed(for: item.id)))
-            ctx.setStrokeColor((isEnabled ? AereTheme.Swatch.inkSecondary : .inkFaint).cgColor(dark: dark))
+            // (With words at the right the symbol stands in the middle of its row, as they do.)
+            let box = item.isLitWhenOn ? CGRect(x: 8, y: (bounds.height - 18) / 2, width: 18, height: 18) : CGRect(x: 9, y: 6, width: 15, height: 15)
+            ctx.addPath(glyph.path(in: box, seed: AereTheme.seed(for: item.id)))
+            ctx.setStrokeColor((!isEnabled ? AereTheme.Swatch.inkFaint : item.isRed ? .accent : item.isLitWhenOn ? .ink : .inkSecondary).cgColor(dark: dark))
             ctx.setLineWidth(1.3)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
@@ -238,7 +292,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             x += 26
         }
         let shortcutWidth: CGFloat = item.shortcut.map { ($0 as NSString).size(withAttributes: [.font: Self.detailFont]).width + 14 }
-            ?? (item.glyph != nil && item.isOn ? 18 : 0)
+            ?? (item.isLitWhenOn ? trailing : item.glyph != nil && item.isOn ? 18 : 0)
         let titleRect = NSRect(x: x, y: 6, width: max(0, bounds.width - x - 10 - shortcutWidth), height: 17)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
@@ -247,9 +301,15 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             .foregroundColor: ink, .paragraphStyle: style,
         ])
         if let detail = item.detail, item.kind != .toggle {
-            let rect = NSRect(x: x, y: 22, width: max(0, bounds.width - x - 10), height: 14)
+            let rect = NSRect(x: x, y: 22, width: max(0, bounds.width - x - 10 - trailing), height: 14)
             (detail as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
                 .font: Self.detailFont, .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark), .paragraphStyle: style,
+            ])
+        }
+        if let tag = item.tag, item.use == nil {
+            let size = (tag as NSString).size(withAttributes: [.font: Self.detailFont])
+            (tag as NSString).draw(at: NSPoint(x: bounds.width - 12 - size.width, y: (bounds.height - size.height) / 2), withAttributes: [
+                .font: Self.detailFont, .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
             ])
         }
         if let shortcut = item.shortcut {
@@ -339,6 +399,8 @@ final class AgentPaneMenuView: FlippedDrawnView {
     private var onSearch: ((String) -> Void)?
     private static let searchRoom: CGFloat = 40
     var onPick: ((AgentPaneMenuItem) -> Void)?
+    /// The button of a row (`AgentPaneMenuItem.use`).
+    var onUse: ((AgentPaneMenuItem) -> Void)?
     /// The right-click menu of a row.
     var rowMenu: ((AgentPaneMenuRow) -> NSMenu?)?
     static let maxHeight: CGFloat = 380
@@ -388,6 +450,7 @@ final class AgentPaneMenuView: FlippedDrawnView {
             if ![.heading, .note, .meter, .separator].contains(item.kind) {
                 row.target = self
                 row.action = #selector(rowPressed(_:))
+                row.onUse = { [weak self, weak row] in if let row { self?.onUse?(row.item) } }
                 row.itemMenu = { [weak self, weak row] in row.flatMap { self?.rowMenu?($0) } }
             }
             return row
@@ -435,7 +498,7 @@ final class AgentPaneMenuView: FlippedDrawnView {
         let widest = rows.filter { $0.item.kind != .tile }.map(\.wordsWidth).max() ?? 160
         // (Inkwell) The usage menu is a little wider: its rows carry words on both sides.
         let least: CGFloat = name == "usage" ? 280 : searchBox != nil ? 264 : 200
-        return min(name == "usage" ? 340 : 320, max(tiles > 0 ? 70 * tiles + 14 : 0, max(least, ceil(widest))))
+        return min(name == "usage" ? 340 : name == "permissions" ? 400 : 320, max(tiles > 0 ? 70 * tiles + 14 : 0, max(least, ceil(widest))))
     }
 
     private var contentHeight: CGFloat { placed(width: 200, apply: false) + 5 }

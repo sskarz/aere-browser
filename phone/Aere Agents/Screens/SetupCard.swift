@@ -17,6 +17,8 @@ enum Setup: Hashable {
     case add
     /// Which agent, and how it works.
     case who
+    /// What it may do by itself.
+    case mode
     case mac, folder
     /// The agent works in a copy of its own, or in the person's files.
     case own
@@ -103,20 +105,26 @@ struct SetupChips<Mark: View>: View {
         }
         .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")
         if let mode {
-            chip("Picks what it may do", isWhole: room == 2) { Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity) }.layoutPriority(1)
+            let look = AgentModeLook(value: mode.value, name: mode.name)
+            chip("Picks what it may do", opens: .mode, isWhole: room == 2) {
+                if room > 0, let look { ModeMark(look: look, side: 17) }
+                Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity)
+            }
+            .foregroundStyle(look == .free ? Color.signal : .ink)
+            .layoutPriority(1)
         }
     }
 
-    private func chip(_ hint: String, isWhole: Bool, @ViewBuilder label: () -> some View) -> some View {
-        Button { setup = setup == .who ? nil : .who } label: {
+    private func chip(_ hint: String, opens asks: Setup = .who, isWhole: Bool, @ViewBuilder label: () -> some View) -> some View {
+        Button { setup = setup == asks ? nil : asks } label: {
             HStack(spacing: 8) {
                 label()
-                if isWhole { PenMark(.down, side: 11, weight: 3).rotationEffect(.degrees(setup == .who ? 180 : 0)).opacity(0.7) }
+                if isWhole { PenMark(.down, side: 11, weight: 3).rotationEffect(.degrees(setup == asks ? 180 : 0)).opacity(0.7) }
             }
             .font(.system(.subheadline, design: .rounded, weight: .heavy))
             .padding(.horizontal, 10)
             .frame(minHeight: 36)
-            .background { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.ink.opacity(setup == .who ? 0.1 : 0)) }
+            .background { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.ink.opacity(setup == asks ? 0.1 : 0)) }
             .frame(minHeight: 48)
             .contentShape(.rect)
         }
@@ -392,12 +400,18 @@ struct SetupCard: View {
 
     @ViewBuilder private var page: some View {
         switch deep.last {
-        case .option(let id)?: if let option = options.first(where: { $0.id == id }) { choices(of: option) }
+        case .option(let id)?: if let option = options.first(where: { $0.id == id }) { if option.kind == "mode" { modes(of: option) } else { choices(of: option) } }
         case .folder(let path, _)?: folders(in: path)
         case nil:
             switch asks {
             case .add: add
             case .who: who
+            case .mode:
+                if let option = options.first(where: { $0.kind == "mode" }) {
+                    Text(verbatim: "What \(agentName) may do").font(.system(.footnote, design: .rounded, weight: .heavy)).soft().padding(.horizontal, 9).padding(.top, 7).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
+                    modes(of: option)
+                }
+                if let chat, to == nil, let problem = link?.pickProblem(in: chat) { Text(verbatim: problem).font(.footnote).foregroundStyle(Color.signal).padding(9).transition(.opacity) }
             case .mac: macs
             case .folder: places
             case .own: own
@@ -482,12 +496,7 @@ struct SetupCard: View {
             Group {
                 if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
                 else if option.kind == "model", option.offered.count <= 5 { choices(of: option) }
-                else if option.kind == "mode" {
-                    ViewThatFits(in: .horizontal) {
-                        ModeLine(option: option) { pick($0, for: option) }
-                        further(option)
-                    }
-                } else { further(option) }
+                else { further(option) }
             }
             .transition(.inTurn)
         }
@@ -600,6 +609,21 @@ struct SetupCard: View {
                 row(choice.name, below: deep.isEmpty ? nil : choice.line, isPicked: choice.value == option.value) { EmptyView() } action: { pick(choice.value, for: option) }
             }
             if all.isEmpty { nothing("Nothing found") }
+        }
+    }
+
+    private var agentName: String { chat.flatMap { to == nil ? link?.chats[$0]?.state.agentName : nil } ?? app.name(of: to) }
+
+    /// Each with its symbol and the agent's words for it. Those only the Mac may pick stand there too, so that nobody looks for them.
+    private func modes(of option: RemoteOption) -> some View {
+        ForEach(option.choices) { choice in
+            let look = AgentModeLook(value: choice.value, name: choice.name), isPicked = choice.value == option.value, isThere = choice.onlyThere == true && !isPicked
+            row(RemoteOption.short(choice.name), note: isThere ? "On the Mac" : nil, below: choice.line, isPicked: isPicked) { if let look { ModeMark(look: look, side: 22) } } action: {
+                pick(choice.value, for: option)
+                if asks == .mode { close() }
+            }
+            .foregroundStyle(look == .free ? Color.signal : .ink)
+            .disabled(isThere)
         }
     }
 
@@ -805,6 +829,22 @@ private struct ThinkLine: View {
     }
 }
 
+/// The symbol of a mode, the same as on the Mac.
+struct ModeMark: View {
+    let look: AgentModeLook
+    @ScaledMetric private var side: CGFloat
+
+    init(look: AgentModeLook, side: CGFloat) {
+        self.look = look
+        _side = ScaledMetric(wrappedValue: side, relativeTo: .body)
+    }
+
+    var body: some View {
+        PenDrawing(data: look.drawing, box: CGSize(width: 24, height: 24)).stroke(style: .init(lineWidth: 2.2 * side / 24, lineCap: .round, lineJoin: .round))
+            .frame(width: side, height: side).accessibilityHidden(true)
+    }
+}
+
 /// What it may do by itself, where all of it fits beside each other. A blot of ink runs to the one that is picked.
 struct ModeLine: View {
     let option: RemoteOption
@@ -901,6 +941,7 @@ private struct WithSetupCard: ViewModifier {
         switch asks {
         case .add, .commands, .steps: 0.06
         case .who, .mac, .again: 0.12
+        case .mode: 0.4
         case .folder: 0.45
         case .own: 0.75
         case .usage: 0.94

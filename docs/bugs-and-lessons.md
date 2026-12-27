@@ -7051,3 +7051,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The change of look holds the same place as the change of width. An answer drawn in another look has new views, so the place also knows which part of the answer it is in. A place that is held comes before following the end.
 - **Verification:** `testTripsBetweenAPageAndTheAgentsSideKeepWhatIsRead`, `testATripKeepsTheWordsInALongAnswerWithCode`, `testATripFromJustAboveTheEndComesBackThere`; found by hand with 130 questions.
 - **Lesson:** Whatever gives rows another height keeps the reader's place, not only a new width.
+
+### 2474. Codex's Auto asked for everything in one folder and nothing in another (2026-12-27)
+- **Area:** Agent chats, Codex
+- **Symptom:** Sanskar: Codex is stopped by its sandbox all the time, unlike the other agents. A commit failed, or a card came for each step, or a step just failed with no way to allow it.
+- **Root Cause:** Aere's Auto said when Codex should ask and what its sandbox allows, but not who answers (`approvalsReviewer`). Codex then took the person in a folder it doesn't trust and its own reviewer in one it does. What the reviewer refused came as `item/autoApprovalReview/completed`, which Aere didn't read. Auto also sent a sandbox without the person's own network and folder settings.
+- **Files / Symbols:** `CodexAppServerClient.presets`, `workspacePolicy`, `AgentChatHeld`, `AgentPaneChat.hold`, `HostChat.hold`.
+- **Fix / Mitigation:** Auto is always Codex's own "Approve for me", "Ask for approval" is a mode of its own, and a refusal is a card with Allow Once.
+- **Verification:** `testCodexsAutoHasItsOwnReviewerAndKeepsThePersonsNetwork`, `testWhatCodexHeldBackCanBeAllowed`, `testWhatTheAgentsReviewerHeldBackIsAllowedOnce` (Linux); with codex-cli 0.180.0 and a stand-in model through the Linux host: a commit and a file outside the folder, each refused, allowed, and then done.
+- **Lesson:** A setting left out isn't neutral: the agent fills it in from something the person doesn't see.

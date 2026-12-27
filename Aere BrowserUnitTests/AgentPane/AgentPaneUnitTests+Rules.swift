@@ -24,7 +24,21 @@ extension AgentPaneUnitTests {
         let codex = option([("read-only", "Read only"), ("auto", "Auto"), ("full-access", "Full access")])
         XCTAssertEqual(AgentPanePermissionDefault.auto.match(codex), "auto")
         XCTAssertEqual(AgentPanePermissionDefault.ask.match(codex), "read-only")
+        let newer = option([("read-only", "Read only"), ("ask", "Ask for approval"), ("auto", "Auto"), ("full-access", "Full access")])
+        XCTAssertEqual(AgentPanePermissionDefault.auto.match(newer), "auto", "the one Codex checks itself")
+        XCTAssertEqual(AgentPanePermissionDefault.ask.match(newer), "read-only", "nobody's old choice becomes a freer one")
         XCTAssertNil(AgentPanePermissionDefault.plan.match(codex), "nothing fits: the agent's default stays")
+    }
+
+    /// The symbol says how freely an agent works. A mode Aere can't read has none.
+    func testAModesSymbol() {
+        let modes: [(String, String, AgentModeLook?)] = [
+            ("read-only", "Read only", .reads), ("ask", "Ask for approval", .asks), ("auto", "Auto", .checks), ("full-access", "Full access", .free),
+            ("default", "Default", .asks), ("acceptEdits", "Accept Edits", .edits), ("plan", "Plan Mode", .reads), ("bypassPermissions", "Bypass Permissions", .free),
+            ("dontAsk", "Don\u{2019}t Ask", nil), ("accept-edits", "Accept edits", .edits), ("autopilot", "Autopilot", .free), ("build", "build", nil), ("config", "Your Codex config", nil),
+        ]
+        for (value, name, look) in modes { XCTAssertEqual(AgentModeLook(value: value, name: name), look, name) }
+        for look in AgentModeLook.allCases { XCTAssertFalse(ScribbleGlyph(mode: look)?.path(in: CGRect(x: 0, y: 0, width: 18, height: 18), seed: 1).isEmpty ?? true, look.rawValue) }
     }
 
     /// A chat that only planned comes back planning; one that never asked comes back as a new chat does.
@@ -37,6 +51,8 @@ extension AgentPaneUnitTests {
                        ["auto", "default", "acceptEdits", "plan"], "Claude Code")
         XCTAssertEqual(allowed([("config", "Your Codex config"), ("read-only", "Read only"), ("auto", "Auto"), ("full-access", "Full access")], usual: "config"),
                        ["read-only", "auto"], "Codex: its own settings may say never")
+        XCTAssertEqual(allowed([("read-only", "Read only"), ("ask", "Ask for approval"), ("auto", "Auto"), ("full-access", "Full access")], usual: "full-access"),
+                       ["read-only", "ask", "auto"], "a Codex with a reviewer")
         XCTAssertEqual(allowed([("build", "build"), ("plan", "plan"), ("mine", "mine")], usual: "build"), ["build", "plan"], "OpenCode's agents: back to the usual one")
         XCTAssertEqual(allowed([("agent", "Agent"), ("autopilot", "Autopilot"), ("plan", "Plan")], usual: "agent"), ["agent", "plan"])
         XCTAssertEqual(allowed([("yolo", "YOLO"), ("bypass", "Bypass")], usual: "bypass"), [], "not even as the usual one")
@@ -81,6 +97,7 @@ extension AgentPaneUnitTests {
         let codex = option(["read-only", "auto", "full-access"], now: "auto")
         XCTAssertEqual(AgentPanePermissionDefault.reopened("read-only", in: codex), "read-only")
         XCTAssertNil(AgentPanePermissionDefault.reopened("full-access", in: codex))
+        XCTAssertEqual(AgentPanePermissionDefault.reopened("ask", in: option(["read-only", "ask", "auto", "full-access"], now: "auto")), "ask")
         XCTAssertEqual(AgentPanePermissionDefault.reopened("docs", in: option(["build", "plan", "docs"], now: "build")), "docs", "OpenCode's agents")
 
         XCTAssertEqual(AgentPanePermissionDefault.reopened("config", in: option(["config", "read-only", "auto"], now: "config")), "config", "the agent's own")

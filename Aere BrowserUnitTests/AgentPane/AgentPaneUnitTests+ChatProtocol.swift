@@ -279,6 +279,61 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    /// (2026-12-27) Bug class: Auto left out who answers Codex's requests, so it was the person or Codex by whether Codex trusted the folder.
+    func testCodexsAutoHasItsOwnReviewerAndKeepsThePersonsNetwork() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, ["--reviews", "--network"], scratch: scratch)
+        let options = await waitOptions(log)
+        let permissions = try XCTUnwrap(options.first { $0.id == CodexAppServerClient.permissionOptionID })
+        XCTAssertEqual(permissions.choices.map(\.value), ["read-only", "ask", "auto", "full-access"])
+        XCTAssertEqual(permissions.currentValue, "read-only")
+        for (mode, reviewer, sandbox) in [("auto", "auto_review", "workspaceWrite"), ("ask", "user", "workspaceWrite"), ("read-only", "user", "readOnly")] {
+            _ = try await client.setConfigOption(CodexAppServerClient.permissionOptionID, value: mode)
+            let before = log.text.count
+            try await ask(client, "settings")
+            let isThere = await waitUntil { log.text.dropFirst(before).contains("settings: {") }
+            XCTAssertTrue(isThere)
+            let said = String(log.text.dropFirst(before))
+            for part in [#""approvalPolicy": "on-request""#, "\"approvalsReviewer\": \"\(reviewer)\"", "\"type\": \"\(sandbox)\""] { XCTAssertTrue(said.contains(part), "\(mode): \(said)") }
+            XCTAssertEqual(said.contains(#""networkAccess": true"#), sandbox == "workspaceWrite", said)
+        }
+        await client.close()
+    }
+
+    /// An organization that rules the reviewer out: Auto is again the mode that asks the person, and there is no second one.
+    func testCodexWithoutItsReviewerAsksThePerson() async throws {
+        let (client, log, _) = try await startFake(codex: true, ["--reviews", "--no-own-reviewer"], scratch: try makeScratch())
+        let options = await waitOptions(log)
+        let permissions = try XCTUnwrap(options.first { $0.id == CodexAppServerClient.permissionOptionID })
+        XCTAssertEqual(permissions.choices.map(\.value), ["read-only", "auto", "full-access"])
+        XCTAssertEqual(permissions.choices[1].description, "Works in its folder, asks you for the rest")
+        _ = try await client.setConfigOption(CodexAppServerClient.permissionOptionID, value: "auto")
+        try await ask(client, "settings")
+        _ = await waitUntil { log.text.contains("settings: {") }
+        XCTAssertTrue(log.text.contains(#""approvalsReviewer": "user""#), log.text)
+        await client.close()
+    }
+
+    /// What its reviewer refuses comes as something the person can still allow, and that goes back to Codex as it said it.
+    func testWhatCodexHeldBackCanBeAllowed() async throws {
+        let (client, log, _) = try await startFake(codex: true, ["--reviews"], scratch: try makeScratch())
+        try await ask(client, "held")
+        let held = try XCTUnwrap(log.events.compactMap { if case .held(let held) = $0 { held } else { nil } }.first)
+        XCTAssertTrue(held.isWholeStep)
+        XCTAssertTrue(held.request.isHeld)
+        XCTAssertEqual(held.request.toolCall.id, "h0", "the step it was about")
+        XCTAssertEqual(held.request.toolCall.title, "git push", "without the shell around it")
+        XCTAssertEqual(held.request.toolCall.detail, "Nobody asked for it.")
+        XCTAssertEqual(held.request.options.map(\.kind), ["reject_once", "allow_once"])
+        XCTAssertEqual(AgentPanePermissionText.held(held.request.toolCall), "git push")
+        try await client.allowHeld(held.approval)
+        try await ask(client, "Go ahead")
+        let isTold = await waitUntil { log.text.contains("approved: {") }
+        XCTAssertTrue(isTold)
+        for part in [#""command": "/bin/zsh -lc 'git push'""#, #""source": "unified_exec""#, #""risk_level": "high""#, #""status": "denied""#] { XCTAssertTrue(log.text.contains(part), log.text) }
+        await client.close()
+    }
+
     func testCodexImagesGoAsLocalFilesAndDiffsArrive() async throws {
         let scratch = try makeScratch()
         let files = try attachmentFiles(scratch)

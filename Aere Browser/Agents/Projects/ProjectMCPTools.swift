@@ -518,6 +518,7 @@ enum ProjectMCPTools {
         // (Review) A thread's own scratch folder is made only now that it starts.
         guard AereProjects.makeThreadScratch(place) else { return .failure(Refusal(text: "Aere couldn't make the thread's scratch folder.")) }
         let started = owner.startChat(choice, workplace: place, project: start, shows: false)
+        started?.isBegunElsewhere = coordinator != nil || fromPlan || afar != nil
         if let started, let afar {
             guard started.takeFromAfar(afar) else {
                 owner.closeChat(started, ask: false, reselect: false)

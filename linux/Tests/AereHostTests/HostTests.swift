@@ -237,6 +237,52 @@ final class HostTests: XCTestCase {
     }
 
     /// Bug class: only the newest row of steps was stopped, so one with a card below it ran for ever.
+    func testACommandIsShownWithoutTheShellAroundIt() {
+        for (command, shown) in [("/bin/bash -lc 'git commit -m hello'", "git commit -m hello"), ("/bin/zsh -lc ls", "ls"), (#"/bin/zsh -lc "echo it's""#, "echo it's"),
+                                 (#"/bin/zsh -lc 'echo it'"'"'s'"#, "echo it's"), (#"/bin/sh -c "echo \"\$HOME\"""#, #"echo "$HOME""#), ("/bin/bash -lc 'a\nb'", "a\nb"),
+                                 ("/bin/bash -lc 'ls' extra", nil), ("/bin/bash -lc 'ls'; rm x", nil), (#"/bin/bash -lc "$(rm x)""#, nil), ("/tmp/bash -lc 'ls'", nil),
+                                 ("bash -lc 'ls'", nil), ("/bin/bash -lc 'ls", nil), ("git push", nil)] as [(String, String?)] {
+            XCTAssertEqual(AgentChatHeld.unwrapped(command), shown ?? command)
+        }
+    }
+
+    /// What Codex's own reviewer refuses waits as a card while the agent goes on; allowed, Codex hears which review it was.
+    func testWhatTheAgentsReviewerHeldBackIsAllowedOnce() throws {
+        machine = try Machine()
+        try machine.addCodex("--reviews")
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, "held both", agent: "codex")
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "went on without it" && mac.chats[chat]?.state.ask != nil })
+        let ask = try XCTUnwrap(mac.chats[chat]?.state.ask)
+        XCTAssertEqual(ask.isHeld, true)
+        XCTAssertEqual(ask.holdsTurn, false)
+        XCTAssertEqual(ask.tool.title, "git push")
+        XCTAssertEqual(ask.tool.detail, "Nobody asked for it.")
+        XCTAssertEqual(ask.options.map(\.kind), ["reject_once", "allow_once"])
+        XCTAssertTrue(mac.until { mac.first?.needsYou == 1 })
+
+        XCTAssertNil(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: "accept", words: nil) })
+        XCTAssertTrue(mac.until { mac.texts(chat).last?.hasPrefix("approved: {") == true })
+        let approved = try XCTUnwrap(mac.texts(chat).last)
+        for part in [#""command": "/bin/zsh -lc 'git push'""#, #""source": "unified_exec""#, #""status": "denied""#, #""turn_id": "turn-1""#] { XCTAssertTrue(approved.contains(part), approved) }
+        XCTAssertFalse(mac.texts(chat, "you").contains { $0.contains("Go ahead") }, "the person pressed a button and wrote nothing")
+
+        // The next one is on the card. A message of the person's own goes on without it.
+        XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask?.tool.title == "curl example.com" })
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "something else") })
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "ok: something else" && mac.chats[chat]?.state.ask == nil })
+        XCTAssertTrue(mac.until { mac.first?.needsYou == 0 })
+
+        // Not allowed: nothing more happens.
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "held") })
+        XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask != nil && mac.texts(chat).last == "went on without it" })
+        let count = mac.texts(chat).count
+        XCTAssertNil(mac.press { .answer(id: $0, chat: chat, request: mac.chats[chat]?.state.ask?.id ?? "", option: "decline", words: nil) })
+        XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask == nil })
+        mac.until(1) { false }
+        XCTAssertEqual(mac.texts(chat).count, count)
+    }
+
     func testStepsAboveACardRunOnlyAsLongAsTheyDo() throws {
         machine = try Machine()
         let mac = try allowedMac()

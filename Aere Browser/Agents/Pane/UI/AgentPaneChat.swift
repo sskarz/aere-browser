@@ -3078,6 +3078,7 @@ final class AgentPaneChat {
         guard !holdsMessages else { return false }
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
+        if from == nil, forward == nil { dropHeld(Array(heldBack.keys)) }
         hasUnseenFinish = false
         turnProblem = nil
         // The message it went with never reached the agent.
@@ -3278,6 +3279,7 @@ final class AgentPaneChat {
                 // model picked while it started): the message waits for them, so it never runs on the agent's defaults.
                 await self?.waitForPicks()
                 let isInItsMode = await self?.goBackToMode(client) ?? true
+                await self?.passOnAllowed(client)
                 // (Review) Closed or failed meanwhile: nothing goes (the slot went back with it).
                 guard let chat = self, chat.phase == .running else { return }
                 // Stopped while it waited: the message never went (and is said so: never "arrived").
@@ -3567,7 +3569,8 @@ final class AgentPaneChat {
         var kind: String? = nil
         var said: String? = nil
         if case .selected(let optionID) = answer { kind = request.options.first { $0.id == optionID }?.kind }
-        notePermission(request, answer == .cancelled || kind?.hasPrefix("reject") == true ? .refused : nil)
+        // (What the agent's reviewer held back didn't run, whatever the person says to it now.)
+        if !request.isHeld { notePermission(request, answer == .cancelled || kind?.hasPrefix("reject") == true ? .refused : nil) }
         if request.toolCall.plan != nil {
             var steps = 0
             if case .activity(let activity)? = entries.last?.kind { steps = activity.tools.count + activity.droppedTools }
@@ -3590,6 +3593,10 @@ final class AgentPaneChat {
         ProjectCoordinator.permissionsChanged(self)
         if local {
             localQuestions.remove(request.id)
+            if let held = heldBack.removeValue(forKey: request.id) {
+                if kind == "allow_once" { allow(held) }
+                return
+            }
             guard let question = request.question else { return }
             guard let form = request.form, let isOver else { return deliverLocalAnswer(question, answer) }
             noteFormAnswer(answer, to: question, of: request)
@@ -3609,7 +3616,7 @@ final class AgentPaneChat {
 
     /// Puts `question` in front of the person for the agent (`ask_person`). False: too many wait already.
     func askPerson(_ question: AgentChatQuestion) -> Bool {
-        guard localQuestions.count < Self.maxLocalQuestions, permissionQueue.count < Self.maxQueuedPermissions,
+        guard localQuestions.count - heldBack.count < Self.maxLocalQuestions, permissionQueue.count < Self.maxQueuedPermissions,
               phase != .closed, !hasFailed else { return false }
         let id = "ask-\(UUID().uuidString.prefix(8).lowercased())"
         localQuestions.insert(id)
@@ -3637,6 +3644,69 @@ final class AgentPaneChat {
             text = "They skipped the question without answering."
         }
         if !deliver(text, from: Self.aereAnswerSource) { appendEntry(.notice(text: "Your answer couldn't be sent: this chat stopped.", isProblem: true)) }
+    }
+
+    // MARK: What the agent's own reviewer held back (Codex in Auto, 2026-12-27)
+
+    /// By request id. They wait like `ask_person`'s questions (`localQuestions` has them too): the agent works on without what was refused.
+    private var heldBack: [String: AgentChatHeld] = [:]
+    static let maxHeld = 5
+    /// Allowed by the person, for the agent to hear before the next message.
+    private var allowedHeld: [Data] = []
+
+    private func hold(_ new: AgentChatHeld) {
+        if new.isWholeStep { notePermission(new.request, .refused) }
+        guard !hasFailed else { return }
+        // It tried the same once more: one card for it, which the person may be reading.
+        func what(_ held: AgentChatHeld) -> [String?] { [held.request.toolCall.title, held.request.toolCall.input] }
+        if let same = heldBack.first(where: { what($0.value) == what(new) }) {
+            heldBack[same.key]?.approval = new.approval
+            return
+        }
+        guard permissionQueue.count < Self.maxQueuedPermissions else { return }
+        if heldBack.count >= Self.maxHeld { dropHeld(permissionQueue.first { $0.isHeld }.map { [$0.id] } ?? []) }
+        heldBack[new.request.id] = new
+        localQuestions.insert(new.request.id)
+        permissionQueue.append(new.request)
+        if permissionQueue.count == 1 { onChange?(.permission) }
+        ProjectCoordinator.permissionsChanged(self)
+        ProjectSpaces.changed()
+    }
+
+    /// The person went on without them, or there are too many.
+    private func dropHeld(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        let shown = permissionQueue.first?.id
+        permissionQueue.removeAll { ids.contains($0.id) }
+        for id in ids {
+            heldBack[id] = nil
+            localQuestions.remove(id)
+            ProjectCoordinator.noteAnswer(self, requestID: id, optionKind: "held")
+        }
+        if permissionQueue.first?.id != shown { onChange?(.permission) }
+        ProjectCoordinator.permissionsChanged(self)
+    }
+
+    /// Codex takes the yes for that one thing and starts no turn for it: a message lets it try again.
+    private func allow(_ held: AgentChatHeld) {
+        let what = held.request.toolCall.title
+        placeAnswer(.notice(text: "Allowed once: \(what)", isProblem: false))
+        allowedHeld.append(held.approval)
+        let text = "Go ahead, I allow this once: \(what)"
+        guard phase == .running, let client else { return deliverOpenAnswers(text, raw: text) }
+        Task { [weak self] in
+            await self?.passOnAllowed(client)
+            self?.sendCardAnswer(text, raw: text)
+        }
+    }
+
+    private func passOnAllowed(_ client: any AgentChatClient) async {
+        while !allowedHeld.isEmpty {
+            let approval = allowedHeld.removeFirst()
+            do { try await client.allowHeld(approval) } catch {
+                appendEntry(.notice(text: "\(choice.displayName) didn’t take that: \(Self.describe(error, agent: choice.displayName))", isProblem: true))
+            }
+        }
     }
 
     // MARK: Questions the agent doesn't wait for (Codex outside its Plan mode, 2026-12-22)
@@ -3670,7 +3740,7 @@ final class AgentPaneChat {
     private func ask(_ asked: AgentChatAsked) -> Bool {
         let form = "asked-\(asked.id)"
         guard openForms[form] == nil else { return true }
-        guard localQuestions.count < Self.maxLocalQuestions, permissionQueue.count < Self.maxQueuedPermissions else { return false }
+        guard localQuestions.count - heldBack.count < Self.maxLocalQuestions, permissionQueue.count < Self.maxQueuedPermissions else { return false }
         // The message is kept in its own row: the chat's words after a relaunch, and what the coordinator's tools read.
         revealAll()
         endStreamingReply()
@@ -3713,6 +3783,11 @@ final class AgentPaneChat {
             if endWaitsForAnswer, phase == .ready, permissionQueue.isEmpty { ProjectInbox.turnEnded(self, outcome: .finished) }
             return
         }
+        sendCardAnswer(text, raw: raw)
+    }
+
+    /// Into the running turn, else as the next message.
+    private func sendCardAnswer(_ text: String, raw: String) {
         guard phase == .running, canSteer, !stopAskedThisTurn, let client else { return deliverOpenAnswers(text, raw: raw) }
         // Here, where the person gave them: the agent may write on before it says it took them.
         let entry = placeAnswer(.user(text: text, context: nil), from: Self.codexAnswerSource, joinsTurn: true)
@@ -4082,7 +4157,7 @@ final class AgentPaneChat {
             let list = AgentPaneOptionsMemory.last(for: choice.kind)
             if let ours = projectModel(in: list), picks[ours.id] == nil { picks[ours.id] = ours.value }
             if let mode = reopenedMode(in: list), picks[mode.id] == nil { picks[mode.id] = mode.value }
-            return AgentPaneOptionsMemory.predicted(for: choice.kind, picks: picks)
+            return AgentPaneOptionsMemory.predicted(for: choice.kind, picks: picks, mustAsk: mustAsk(in: list))
         }
         var list = configOptions
         // While it reopens a session, an agent can list a part of its settings first (Claude Code: without its modes): the
@@ -4094,6 +4169,18 @@ final class AgentPaneChat {
             list.append(mode)
         }
         return AgentPaneOptionsMemory.applying(pendingPicks, to: list)
+    }
+
+    /// An agent began this chat, or somebody on a phone: that new chats here start in a mode that asks nothing isn't meant for it.
+    var isBegunElsewhere = false
+
+    /// Whether this chat may not start in a mode that asks nothing, though the person's new chats with this agent do. One that is
+    /// opened again may when it was in that very mode.
+    private func mustAsk(in options: [AgentChatConfigOption]) -> Bool {
+        if isBegunElsewhere { return true }
+        guard let resume, !reopenFailed else { return false }
+        guard let option = AgentPanePermissionDefault.option(in: options), let last = AgentChatModes.mode(of: resume.id, kind: choice.kind) else { return true }
+        return last != AgentPanePermissionDefault.usual(for: choice.kind, in: option)
     }
 
     /// The settings shown are last time's, until the agent lists its own (tests).
@@ -4242,10 +4329,14 @@ final class AgentPaneChat {
         let options = isFirst ? configOptions : [modeOption].compactMap { $0 }
         // Remembered model/thinking picks and Settings' permission mode (`AgentPaneOptionsMemory.startingPicks`), then
         // (Instant agent switch) whatever was picked in the box before the agent answered.
-        var picks = AgentPaneOptionsMemory.startingPicks(for: choice.kind, in: options)
+        let mustAsk = mustAsk(in: configOptions)
+        var picks = AgentPaneOptionsMemory.startingPicks(for: choice.kind, in: options, mustAsk: mustAsk)
         if let ours = projectModel(in: options) { picks[ours.id] = ours.value }
         // The agent went back to a mode that never asks, and nothing here says another one: as a new chat of its.
-        let neverAsks = modeOption.map { resume != nil && !reopenFailed && AgentPanePermissionDefault.reopened($0.currentValue, in: $0) == nil } ?? false
+        let neverAsks = modeOption.map { mode in
+            guard resume != nil, !reopenFailed, AgentPanePermissionDefault.reopened(mode.currentValue, in: mode) == nil else { return false }
+            return mustAsk || mode.currentValue != AgentPanePermissionDefault.usual(for: choice.kind, in: mode)
+        } ?? false
         if neverAsks, let modeOption, picks[modeOption.id] == nil {
             let last = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind))?.currentValue
             picks[modeOption.id] = last.flatMap { AgentPanePermissionDefault.reopened($0, in: modeOption) }
@@ -4449,7 +4540,7 @@ final class AgentPaneChat {
             // (Project Spaces, step 1) The agent replays the transcript the chat already shows: only its settings,
             // commands, the end of the replay and a failure count.
             switch event {
-            case .messageChunk, .media, .messageEnded, .userMessageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .asked, .turnEnded: return
+            case .messageChunk, .media, .messageEnded, .userMessageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .asked, .held, .turnEnded: return
             case .permissionRequest(let request):
                 if let client { Task { await client.respond(to: request.id, with: .cancelled) } }
                 return
@@ -4551,6 +4642,7 @@ final class AgentPaneChat {
                 }
                 // else: an update of a call no longer kept (counted already).
             }
+        case .held(let held): hold(held)
         case .plan(let entries):
             plan = Array(entries.prefix(Self.maxPlanEntries))
             onChange?(.plan)
@@ -4661,7 +4753,7 @@ final class AgentPaneChat {
             if !permissionQueue.isEmpty {
                 let waiting = permissionQueue
                 permissionQueue = []
-                localQuestions = []
+                (localQuestions, heldBack) = ([], [:])
                 onChange?(.permission)
                 for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
                 ProjectCoordinator.permissionsChanged(self)
@@ -4797,7 +4889,7 @@ final class AgentPaneChat {
         }
     }
 
-    private func asksAbout(_ step: String) -> Bool { permissionQueue.contains { $0.question == nil && $0.toolCall.id == step } }
+    private func asksAbout(_ step: String) -> Bool { permissionQueue.contains { $0.question == nil && !$0.isHeld && $0.toolCall.id == step } }
 
     /// An agent may ask before it tells of the step.
     private func askedAbout(_ call: AgentChatToolCall) -> AgentChatToolCall {
@@ -5600,7 +5692,7 @@ final class AgentPaneChat {
         // The client's close answers every question it still holds `cancelled`.
         let waiting = permissionQueue
         permissionQueue = []
-        localQuestions = []
+        (localQuestions, heldBack) = ([], [:])
         dropOpenForms()
         forgetForms()
         if !waiting.isEmpty {

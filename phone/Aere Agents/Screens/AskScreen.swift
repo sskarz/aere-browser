@@ -99,7 +99,7 @@ struct AskScreen: View {
                                  answer: { option, words in answer(option, words, as: option == AgentChatQuestion.skipID ? AgentChatQuestion.skipID : "send") },
                                  move: { back in send(as: back ? "back" : "keep", isGiven: !back) { .move(id: $0, chat: chat, request: shown.id, back: back) } })
                 } else {
-                    PermissionView(ask: PhoneAsk(shown), place: PhoneText.place(of: link.chats[chat]?.state, line: link.project(project)?.folderLine, on: link.name), isOff: isOff, phase: phase,
+                    PermissionView(ask: PhoneAsk(shown), agent: link.chats[chat]?.state.agentName ?? "The agent", place: PhoneText.place(of: link.chats[chat]?.state, line: link.project(project)?.folderLine, on: link.name), isOff: isOff, phase: phase,
                                    allow: { option in allow(option) }, deny: { option in answer(option.id, nil, as: option.id) })
                 }
             }
@@ -205,6 +205,7 @@ private struct AskButton: View {
 
 private struct PermissionView: View {
     let ask: PhoneAsk
+    let agent: String
     let place: String
     let isOff: Bool
     let phase: AskScreen.Phase
@@ -245,7 +246,7 @@ private struct PermissionView: View {
     private var scroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 17) {
-                Text("Let it \(ask.verb)?").font(.display).fontDesign(.serif).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                Text(verbatim: ask.isHeld ? "\(agent) held this back" : "Let it \(ask.verb)?").font(.display).fontDesign(.serif).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 VStack(alignment: .leading, spacing: 9) {
                     ForEach(Array(ask.parts.enumerated()), id: \.offset) { _, part in
                         switch part {
