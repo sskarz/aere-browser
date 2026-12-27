@@ -204,7 +204,7 @@ extension AgentPaneE2ETests {
         paneClick(try paneFind(AgentInkwell.detailsID, in: window), in: window)
         window.layoutIfNeeded()
         let details = try XCTUnwrap(paneFind("aere.agentPane.usage.tokens", in: window) as? AgentUsageDetailsView)
-        XCTAssertTrue(details.words.contains("Thinking 5k") && details.words.contains("Today, 2.2M"), details.words)
+        XCTAssertTrue(details.words.contains("Thinking 5k") && details.words.contains("day, 2.2M"), details.words)
         await paneSnapshot(window, "agent-pane-usage-tokens-days-light")
         await paneSnapshot(window, "agent-pane-usage-tokens-days-dark")
         paneClick(try paneFind("aere.agentPane.usage.span.whole", in: window), in: window)

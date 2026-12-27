@@ -332,7 +332,7 @@ nonisolated public enum AgentChatUsageParsing {
             let total = acpTokens(update["cumulativeUsage"])
             usage.chatTotal = total.flatMap { $0.total > 0 ? $0 : nil }
             let rows = (update["cumulativeUsage"] as? [String: Any])?["models"] as? [[String: Any]] ?? []
-            usage.chatTotalModels = usage.chatTotal == nil ? [] : largestFirst(rows.prefix(maxModels).compactMap { row in
+            usage.chatTotalModels = usage.chatTotal == nil ? [] : largestFirst(rows.compactMap { row in
                 guard let model = line(row["model"], limit: 60), let tokens = acpTokens(row["usage"]), tokens.total > 0 else { return nil }
                 return AgentChatUsage.ModelTokens(model: model, tokens: tokens)
             })
@@ -346,7 +346,7 @@ nonisolated public enum AgentChatUsageParsing {
         guard let turn = acpTokens(answer["usage"]), turn.total > 0 else { return }
         usage.lastTurn = turn
         let rows = ((answer["_meta"] as? [String: Any])?["quota"] as? [String: Any])?["model_usage"] as? [[String: Any]] ?? []
-        usage.lastTurnModels = largestFirst(rows.prefix(maxModels).compactMap { row in
+        usage.lastTurnModels = largestFirst(rows.compactMap { row in
             guard let model = line(row["model"], limit: 60), let tokens = codexTokens(row["token_count"]), tokens.total > 0 else { return nil }
             return AgentChatUsage.ModelTokens(model: model, tokens: tokens)
         })
@@ -354,7 +354,7 @@ nonisolated public enum AgentChatUsageParsing {
 
     /// The model that did most of the work first: Claude Code names the small one that only wrote the chat's title first.
     private static func largestFirst(_ models: [AgentChatUsage.ModelTokens]) -> [AgentChatUsage.ModelTokens] {
-        models.sorted { ($0.tokens.total, $1.model) > ($1.tokens.total, $0.model) }
+        Array(models.sorted { ($0.tokens.total, $1.model) > ($1.tokens.total, $0.model) }.prefix(maxModels))
     }
 
     /// ACP `QuotaStatusResponse` / `quota/status_update` {pools:[…]}: replaces the pools.
@@ -512,7 +512,7 @@ nonisolated public enum AgentChatUsageParsing {
         if let total = codexTokens(tokenUsage["total"]) { usage.chatTotal = total }
     }
 
-    /// `account/usage/read`'s answer: the last `maxDays` days up to today. Codex leaves out the days without use (seen live: six weeks in 14
+    /// `account/usage/read`'s answer: the last `maxDays` days up to today, or to yesterday while it has said nothing of today. Codex leaves out the days without use (seen live: six weeks in 14
     /// buckets), so those come as 0. None before the first day it has.
     public static func codexDays(_ answer: [String: Any], now: Date = Date(), timeZone: TimeZone = .current) -> [AgentChatUsage.Day] {
         // (The days are only counted through here, in a time zone where each has 24 hours.)
@@ -523,8 +523,11 @@ nonisolated public enum AgentChatUsageParsing {
             known[date] = tokens
         }
         let today = now.formatted(Date.ISO8601FormatStyle(timeZone: timeZone).year().month().day())
-        // (It may count in another time zone, where tomorrow has begun.)
-        guard let first = known.keys.min(), let last = known.keys.max().map({ max($0, today) }), let end = try? style.parse(last) else { return [] }
+        guard let start = try? style.parse(today) else { return [] }
+        // (It may count in another time zone, where tomorrow has begun, or today hasn't. Later than that is no day of use.)
+        let tomorrow = start.addingTimeInterval(day).formatted(style), yesterday = start.addingTimeInterval(-day).formatted(style)
+        known = known.filter { $0.key <= tomorrow }
+        guard let first = known.keys.min(), let last = known.keys.max().map({ max($0, yesterday) }), let end = try? style.parse(last) else { return [] }
         let days = (0..<maxDays).reversed().map { end.addingTimeInterval(-Double($0) * day).formatted(style) }.filter { $0 >= first }.map { AgentChatUsage.Day(date: $0, tokens: known[$0] ?? 0) }
         return days.contains { $0.tokens > 0 } ? days : []
     }

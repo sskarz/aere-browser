@@ -46,6 +46,8 @@ extension AgentPaneUnitTests {
         AgentChatUsageParsing.applyUsageUpdate(["cumulativeUsage": ["totalTokens": 900, "models": [
             ["model": "small", "usage": ["totalTokens": 100]], ["model": "large", "usage": ["totalTokens": 800]]]]], to: &usage)
         XCTAssertEqual(usage.chatTotalModels.map(\.model), ["large", "small"])
+        AgentChatUsageParsing.applyUsageUpdate(["cumulativeUsage": ["totalTokens": 900, "models": (1...12).map { ["model": "m\($0)", "usage": ["totalTokens": $0]] }]], to: &usage)
+        XCTAssertEqual(usage.chatTotalModels.map(\.model), (5...12).reversed().map { "m\($0)" }, "of many, the largest")
         AgentChatUsageParsing.applyUsageUpdate(["used": 91_000], to: &usage)
         XCTAssertEqual(usage.chatTotal?.total, 900, "an update without it keeps it")
         AgentChatUsageParsing.applyUsageUpdate(["cumulativeUsage": ["totalTokens": 0, "models": [[String: Any]]()]], to: &usage)
@@ -76,8 +78,10 @@ extension AgentPaneUnitTests {
         // Codex leaves out the days without use: they are days all the same.
         let gaps: [String: Any] = ["dailyUsageBuckets": [bucket("2026-11-13", 7), bucket("2026-12-22", 4), bucket("2026-12-26", 21)]]
         let shown = days(gaps, on: "2026-12-27")
-        XCTAssertEqual(shown.map(\.date), (14...27).map { "2026-12-\($0)" })
-        XCTAssertEqual(shown.map(\.tokens), [0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 21, 0])
+        XCTAssertEqual(shown.map(\.date), (13...26).map { "2026-12-\($0)" }, "nothing said of the 27th yet: not a made-up 0")
+        XCTAssertEqual(shown.map(\.tokens), [0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 21])
+        let odd: [String: Any] = ["dailyUsageBuckets": [bucket("2026-12-26", 21), bucket("2026-12-27", 3), bucket("2099-01-01", 9)]]
+        XCTAssertEqual(days(odd, on: "2026-12-27").map(\.tokens), [21, 3], "a day far ahead hides none")
         XCTAssertTrue(days(gaps, on: "2027-03-01").isEmpty, "none in the last two weeks")
         XCTAssertTrue(days(["dailyUsageBuckets": [bucket("2026-12-01", 0)]], on: "2026-12-01").isEmpty)
         XCTAssertTrue(AgentChatUsageParsing.codexDays(["dailyUsageBuckets": NSNull()]).isEmpty)
