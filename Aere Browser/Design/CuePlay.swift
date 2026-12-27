@@ -121,6 +121,9 @@ final class CuePlay {
         return CGPoint(x: seat.foot.x + slide.value, y: seat.foot.y + dip.value + hop.height)
     }
 
+    /// Where along the edge he comes to rest, from his place.
+    var rest: CGFloat { slide.target }
+
     /// While he sits: how far that is from where he stands.
     var offset: CGPoint { CGPoint(x: slide.value, y: dip.value + hop.height) }
 
@@ -762,6 +765,7 @@ final class CuePlay {
             let part = CGFloat(min(1, (time - 0.2) / 1.1))
             body.go(.squash, to: 0.9 - 0.4 * part)
             if body.eyes != .squeezed { body.show(.squeezed) }
+            guard !body.snaps else { return }
             return body.go(.tilt, to: CGFloat(sin(now * 35.7)) * 1.6 * part)
         }
         let dx = pointer.x - press.at.x, pull = press.at.y - pointer.y, v = fingerSpeed().x, slack = 46 * k

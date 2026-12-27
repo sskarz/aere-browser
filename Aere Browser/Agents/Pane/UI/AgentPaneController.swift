@@ -2562,7 +2562,7 @@ final class AgentPaneController {
         let status = chat.map { status(of: $0).kind }
         view?.cue.show(status, finish: chat.flatMap { $0.lastTurnWentWell ? $0.lastTurnEndedAt : nil }, chat: chat.map { AnyHashable(ObjectIdentifier($0)) },
                        began: chat?.turnStartedAt, doing: .init(chat?.workingLabel ?? ""), tools: status == .working ? chat?.runningTools ?? 0 : 0,
-                       spentUntil: status == .failed ? chat?.usage.spentUntil : nil)
+                       spentUntil: status == .failed || chat?.lastTurnFailed == true ? chat?.usage.spentUntil : nil)
     }
 
     /// The working mark under the last row: what the agent does now and the seconds so far.
@@ -2795,7 +2795,7 @@ final class AgentPaneController {
             }
         }
         escCancels += 1
-        chat.cancel()
+        cancelTurn()
         return true
     }
 

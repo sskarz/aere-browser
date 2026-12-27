@@ -106,8 +106,11 @@ final class CuePerchView: CueStageView {
     private var doingSince = Date.distantPast
     /// Several tools run at once.
     private var isMany = false
+    private var manySince: Date?
     /// The plan was used up and is there again.
     private var isFilled = false
+    /// When it is, as far as he was told.
+    private var fillsAt: Date?
     /// Words were in the box: how many characters at most.
     private var typedMost = 0
     private var hasFidgeted = false
@@ -152,7 +155,10 @@ final class CuePerchView: CueStageView {
         super.init(castsShadow: true)
         frontView.cue = self
         figure.onFront = { [weak self] isUsed in self?.setFront(isUsed) }
-        figure.play.onTouch = { [weak self] in self?.stir() }
+        figure.play.onTouch = { [weak self] in
+            self?.stir()
+            self?.poseMates()
+        }
         figure.play.onBump = { [weak self] in self?.onBump?($0) }
         // (Nothing of him shows until he has a place: a thread's panel never gives him one.)
         figure.cut(at: 3)
@@ -163,8 +169,8 @@ final class CuePerchView: CueStageView {
 
     // MARK: What the agent does
 
-    /// `finish`: when the chat's last turn ended well. `began`: when the one that runs began. `spentUntil`: the plan is used up, and
-    /// when it is there again (`distantFuture`: nobody knows).
+    /// `finish`: when the chat's last turn ended well. `began`: when the one that runs began. `spentUntil`: the agent can't go on because
+    /// its plan is used up, and when it is there again (`distantFuture`: nobody knows).
     func show(_ status: AgentPaneChatStatus.Kind?, finish: Date?, chat: AnyHashable?, began: Date? = nil, doing: Doing = .other, tools: Int = 0,
               spentUntil: Date? = nil, isAway: Bool = false) {
         let isSame = chat == self.chat, old = agentMood
@@ -174,17 +180,25 @@ final class CuePerchView: CueStageView {
             cancel(.does)
         }
         if let began { self.began = began }
-        if status != .failed || !isSame { isFilled = false }
-        let isSpent = status == .failed && spentUntil.map { $0 > Date() } ?? false && !isFilled
-        if isSame, old == .spent, status == .failed, !isSpent { isFilled = true }
+        // (Most agents are ready again after a turn that ran into a limit.)
+        let mayBeSpent = [.failed, .ready, .resting].contains(status), isSpent = mayBeSpent && spentUntil.map { $0 > Date() } ?? false
+        if !mayBeSpent || !isSame { isFilled = false }
+        if mayBeSpent, !isSpent, spentUntil != nil || (isSame && old == .spent) { isFilled = true }
         let new: Mood = switch status {
         case _ where isAway: .away
         case .working, .waiting: .work
         case .needsYou: .ask
         case .failed: isSpent ? .spent : isFilled ? .rest : .stuck
-        case .starting, .ready, .resting, .ended, nil: .rest
+        case .ready, .resting: isSpent ? .spent : .rest
+        case .starting, .ended, nil: .rest
         }
-        if new == .work { does(doing, isMany: tools > 1, atOnce: !isSame || old != .work) }
+        if new == .work {
+            does(doing, isMany: tools > 1, atOnce: !isSame || old != .work)
+        } else {
+            manySince = nil
+            cancel(.does)
+        }
+        planFill(at: new == .spent ? spentUntil : nil)
         // (While he works or asks, a finish waits: the chat may say so a moment before it is ready.)
         let finished = new == .rest && finish.map { $0 > lastFinish ?? .distantPast } ?? false
         if !isSame || finished { lastFinish = finish }
@@ -197,16 +211,15 @@ final class CuePerchView: CueStageView {
         stir()
         pose()
         new == .ask ? planKnock(0) : cancel(.knock)
-        if new == .spent, let spentUntil, spentUntil != .distantFuture { planFill(at: spentUntil) } else { cancel(.fill) }
         guard isSame else { return }
         if celebrates {
             act(.finishes(isBig: isBig))
         } else if isFilled, old == .spent {
             act(.isFilled)
-        } else if new == .stuck {
-            act(.fails)
         } else if old == .away {
             act(.isBack)
+        } else if new == .stuck {
+            act(.fails)
         }
     }
 
@@ -223,16 +236,17 @@ final class CuePerchView: CueStageView {
 
     /// Whatever it is, he keeps at it for a moment: tools come and go many times a second.
     private func does(_ new: Doing, isMany many: Bool, atOnce: Bool) {
+        manySince = many ? manySince ?? Date() : nil
         guard new != doing || many != isMany else { return cancel(.does) }
         func change(_ cue: CuePerchView) {
             (cue.doing, cue.isMany, cue.doingSince) = (new, many, Date())
             if !atOnce { cue.pose() }
         }
         cancel(.does)
-        let left = Self.doesFor - Date().timeIntervalSince(doingSince)
-        // (More of him come only when it isn't over at once.)
-        guard !atOnce, left > 0 || many && !isMany else { return change(self) }
-        plan(.does, in: many && !isMany ? Self.doesFor : left, change)
+        // (More of him come only when it isn't over at once. This is asked every second or oftener: the time counts from when it began.)
+        let since = many && !isMany ? max(doingSince, manySince ?? doingSince) : doingSince, left = Self.doesFor - Date().timeIntervalSince(since)
+        guard !atOnce, left > 0 else { return change(self) }
+        plan(.does, in: left, change)
     }
 
     private func planKnock(_ count: Int) {
@@ -245,8 +259,12 @@ final class CuePerchView: CueStageView {
         }
     }
 
-    private func planFill(at date: Date) {
-        plan(.fill, in: max(0, date.timeIntervalSinceNow) + 1) { cue in
+    private func planFill(at date: Date?) {
+        guard date != fillsAt else { return }
+        fillsAt = date
+        guard let date, date != .distantFuture else { return cancel(.fill) }
+        // (By the clock on the wall: the Mac may sleep until then.)
+        plan(.fill, in: max(0, date.timeIntervalSinceNow) + 1, isByWall: true) { cue in
             guard cue.agentMood == .spent else { return }
             cue.isFilled = true
             cue.agentMood = .rest
@@ -276,7 +294,8 @@ final class CuePerchView: CueStageView {
 
     /// The person answered what he asked.
     func answered(yes: Bool) {
-        cancel(.knock)
+        // (There may be another question at once: then he waits for that one.)
+        planKnock(0)
         act(yes ? .agrees : .refuses)
     }
 
@@ -294,8 +313,7 @@ final class CuePerchView: CueStageView {
         stoodFor = chat
         ledge = new
         // (Pulled along the edge he stays there, in this chat.)
-        if isOther || new == nil { figure.play.recall() } else if old?.isNew != new?.isNew { figure.play.goHome() }
-        figure.sides = new?.sides
+        if isOther || new == nil { figure.recall() } else if old?.isNew != new?.isNew { figure.play.goHome() }
         guard let new else {
             isAside = false
             cancel(.comeBack)
@@ -317,13 +335,17 @@ final class CuePerchView: CueStageView {
         // about to slide in, and where he fades instead of moving.)
         let waits = isLifted && new.isWhole && isOnStage
         let boxCame = waitsForBox && !new.isWhole
+        var glides: CueFigure.Feel? = .quiet
         if isMoved || old?.isWhole != new.isWhole {
             if swaps || isLifted { figure.rise(to: Self.under, feel: nil) }
             // (Whole, he still comes from behind his foot line and sinks behind it.)
             figure.cut(at: new.isWhole ? 16 : 3)
             // (The box came later than he waits for it: he steps onto it.)
             let steps = old?.isWhole == true && !new.isWhole && !boxCame && !isResized
-            figure.stand(at: new.point, scale: new.scale, feel: isLifted ? nil : feel ?? (steps ? .hop : nil))
+            glides = isLifted ? nil : feel ?? (steps ? .hop : nil)
+            figure.stand(at: new.point, scale: new.scale, sides: new.sides, feel: glides)
+        } else {
+            figure.stand(at: new.point, scale: new.scale, sides: new.sides, feel: nil)
         }
         if swaps || waits || boxCame {
             isDucked = waits || boxCame || !isMoved
@@ -339,7 +361,7 @@ final class CuePerchView: CueStageView {
             }
         }
         guard old != new || swaps || isBack else { return watch() }
-        pose()
+        pose(matesFeel: glides)
         if swaps, isMoved { figure.blink() }
     }
 
@@ -356,7 +378,8 @@ final class CuePerchView: CueStageView {
 
     // MARK: Poses
 
-    private func pose() {
+    /// `matesFeel`: how those beside him go along.
+    private func pose(matesFeel: CueFigure.Feel? = .quiet) {
         figure.fadeIfReduced()
         let mood = mood
         figure.play.mood = switch mood {
@@ -366,7 +389,7 @@ final class CuePerchView: CueStageView {
         case .stuck, .spent: .isStuck
         case .away: .isAway
         }
-        defer { poseMates() }
+        defer { poseMates(matesFeel) }
         guard let ledge, !isDucked, !isAside else {
             figure.loop = nil
             cancel(.page)
@@ -418,8 +441,10 @@ final class CuePerchView: CueStageView {
     }
 
     /// Two more, smaller, to the right of him.
-    private func poseMates() {
-        let k = ledge?.scale ?? 0, x = (ledge?.point.x ?? 0) + figure.play.offset.x
+    private func poseMates(_ feel: CueFigure.Feel? = .quiet) {
+        // (They wait until he is back on the edge.)
+        guard !figure.play.isOut else { return }
+        let k = ledge?.scale ?? 0, x = (ledge?.point.x ?? 0) + figure.play.rest
         let hasRoom = ledge?.sides.map { x + (Self.mateX[1] + 45) * k < $0.upperBound } ?? false
         let shows = isMany && mood == .work && !isDucked && !isAside && ledge?.isNew == false && hasRoom
         guard shows || !mates.isEmpty else { return }
@@ -435,7 +460,7 @@ final class CuePerchView: CueStageView {
         }
         for (index, mate) in mates.enumerated() {
             if shows, let ledge {
-                mate.stand(at: CGPoint(x: x + Self.mateX[index] * k, y: ledge.point.y), scale: Self.mateSize * k, feel: mate.up > 0 ? .quiet : nil)
+                mate.stand(at: CGPoint(x: x + Self.mateX[index] * k, y: ledge.point.y), scale: Self.mateSize * k, feel: mate.up > 0 ? feel : nil)
             }
             mate.show(.init(tilt: index == 0 ? 3 : -4))
             mate.loop = shows ? (index == 0 ? .read : .followPen) : nil
@@ -582,7 +607,7 @@ final class CuePerchView: CueStageView {
 
     private func cancel(_ what: Later) { later.removeValue(forKey: what)?.cancel() }
 
-    private func plan(_ what: Later, in wait: TimeInterval, _ action: @escaping (CuePerchView) -> Void) {
+    private func plan(_ what: Later, in wait: TimeInterval, isByWall: Bool = false, _ action: @escaping (CuePerchView) -> Void) {
         cancel(what)
         let item = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
@@ -592,7 +617,11 @@ final class CuePerchView: CueStageView {
             }
         }
         later[what] = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: item)
+        if isByWall {
+            DispatchQueue.main.asyncAfter(wallDeadline: .now() + wait, execute: item)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: item)
+        }
     }
 
     override func viewDidMoveToWindow() {
@@ -659,6 +688,8 @@ final class CuePerchView: CueStageView {
 
     // MARK: A finger on him
 
+    private var hasClosedHand = false
+
     /// A press here is his: on him, and not on words of the chat behind him.
     func takes(_ point: CGPoint) -> Bool {
         guard !isHidden, ledge != nil, !isDucked, !isAside, figure.play.isOn(point) else { return false }
@@ -667,7 +698,9 @@ final class CuePerchView: CueStageView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         // (The chat scrolls, and has its menu, also where he is.)
-        switch NSApp.currentEvent?.type {
+        let event = NSApp.currentEvent
+        return switch event?.type {
+        case .leftMouseDown where event?.modifierFlags.contains(.control) == true: nil
         case .scrollWheel, .rightMouseDown, .otherMouseDown, .magnify, .smartMagnify, .swipe, .rotate: nil
         default: takes(convert(point, from: superview)) ? self : nil
         }
@@ -685,11 +718,14 @@ final class CuePerchView: CueStageView {
         let point = convert(event.locationInWindow, from: nil)
         pointer = point
         figure.play.moved(to: point)
-        if figure.play.state == .held { NSCursor.closedHand.set() }
+        guard figure.play.state == .held else { return }
+        NSCursor.closedHand.set()
+        hasClosedHand = true
     }
 
     override func mouseUp(with event: NSEvent) {
-        if figure.play.state == .held { NSCursor.arrow.set() }
+        if hasClosedHand { NSCursor.arrow.set() }
+        hasClosedHand = false
         figure.play.up()
         poseMates()
     }

@@ -15,7 +15,8 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
     /// How things stand.
     struct News: Equatable {
         var needs = 0
-        var isWorking = false
+        /// The chats at work, and those that ended well, of the Macs that say so now.
+        var working: Set<UUID> = [], done: Set<UUID> = []
         var isAway = false
     }
 
@@ -199,7 +200,7 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func refreshLoop() {
-        guard news?.isWorking == true, play.mood == .works, play.motion() == .full, play.act == nil, play.state == .sits else { return layers.stop() }
+        guard play.mood == .works, play.motion() == .full, play.act == nil, play.state == .sits else { return layers.stop() }
         layers.start(.read)
     }
 
@@ -237,7 +238,7 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
             return
         } else if old.isAway, !new.isAway {
             play.perform(.isBack)
-        } else if old.isWorking, !new.isWorking, !new.isAway {
+        } else if !old.working.isDisjoint(with: new.done), new.working.isEmpty {
             play.perform(.finishes(isBig: false))
         } else if old.needs > 0 {
             play.perform(.agrees)
@@ -246,7 +247,7 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
 
     private func pose() {
         guard let news else { return }
-        let mood: CuePlay.Mood = news.needs > 0 ? .asks : news.isAway ? .isAway : news.isWorking ? .works : isAsleep ? .sleeps : .rests
+        let mood: CuePlay.Mood = news.needs > 0 ? .asks : news.isAway ? .isAway : !news.working.isEmpty ? .works : isAsleep ? .sleeps : .rests
         if play.motion() == .fades { fade() }
         play.mood = mood
         play.face = switch mood {
@@ -312,6 +313,41 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
 /// One of his two views, as big as the drawing.
 struct HomeCueView: UIViewRepresentable {
     let view: HomeCue.Stage
-    func makeUIView(context: Context) -> HomeCue.Stage { view }
-    func updateUIView(_ view: HomeCue.Stage, context: Context) {}
+    func makeUIView(context: Context) -> Holder { Holder(view) }
+    func updateUIView(_ holder: Holder, context: Context) {}
+
+    /// (While one page fades into the next there are two: he is in the one that came last, and goes back if that one leaves.)
+    final class Holder: UIView {
+        private let view: HomeCue.Stage
+        private static var all: [ObjectIdentifier: [Weak]] = [:]
+        private struct Weak { weak var holder: Holder? }
+
+        init(_ view: HomeCue.Stage) {
+            self.view = view
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var others = (Self.all[ObjectIdentifier(view)] ?? []).filter { $0.holder.map { $0 !== self && $0.window != nil } ?? false }
+            if window != nil { others.append(Weak(holder: self)) }
+            Self.all[ObjectIdentifier(view)] = others
+            if let last = others.last?.holder { last.take() } else if view.superview === self { view.removeFromSuperview() }
+        }
+
+        private func take() {
+            guard view.superview !== self else { return }
+            addSubview(view)
+            view.frame = bounds
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if view.superview === self { view.frame = bounds }
+        }
+
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { view.superview === self && view.point(inside: convert(point, to: view), with: event) }
+    }
 }

@@ -86,6 +86,16 @@ final class CuePlayUnitTests: AereUnitTestCase {
         }
     }
 
+    func testReduceMotionHeldDownHeStandsStill() {
+        let play = cue(motion: .fades)
+        play.down(at: CGPoint(x: 100, y: 170))
+        run(play, 1)
+        let stand = play.body[.tilt]
+        run(play, 0.1) { _ in XCTAssertEqual(play.body[.tilt], stand) }
+        play.up()
+        rests(play)
+    }
+
     func testNobodySeesHim() {
         let play = cue(motion: .none)
         XCTAssertFalse(play.perform(.hello))

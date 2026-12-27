@@ -60,7 +60,7 @@ final class CueFigure {
     private let ground = ToastMotion.plainLayer()
     private let opening = ToastMotion.plainLayer()
     private let lift = ToastMotion.plainLayer()
-    private let carry = ToastMotion.plainLayer()
+    let carry = ToastMotion.plainLayer()
     private let sized = ToastMotion.plainLayer()
     private let layers = CueLayers()
 
@@ -75,7 +75,9 @@ final class CueFigure {
     /// What he does.
     let play = CuePlay()
     /// The edge he looks over, from one end to the other (nil: only his place).
-    var sides: ClosedRange<CGFloat>? { didSet { if sides != oldValue { play.fit() } } }
+    private(set) var sides: ClosedRange<CGFloat>?
+    /// Whether the finger that is on him still presses. (A menu or an alert can keep the end of a press to itself.)
+    var isPressed: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
 
     var face: Face { play.face }
     /// Where he looks when nothing else catches his eye: -1 to 1 each way.
@@ -134,12 +136,17 @@ final class CueFigure {
 
     /// He may or may not be seen now.
     func updateLoop() {
-        if moves == nil, !play.isStill {
-            stopClock()
-            play.recall()
-            draw()
+        if moves == nil {
+            if !play.isStill { recall() } else if clock != nil { stopClock(); draw() }
         }
         refreshLoop()
+    }
+
+    /// He is at his place, at once, whatever he did.
+    func recall() {
+        stopClock()
+        play.recall()
+        draw()
     }
 
     // MARK: Drawing
@@ -228,6 +235,7 @@ final class CueFigure {
         // (After a hitch he goes on from where he was.)
         let time = lastTick.map { min(0.05, max(0.001, link.targetTimestamp - $0)) } ?? 1 / 60
         lastTick = link.targetTimestamp
+        if [.pressed, .held].contains(play.state), !isPressed() { play.up() }
         play.step(time)
         draw()
         let rate: Float = play.isSlow ? 30 : 60
@@ -252,17 +260,25 @@ final class CueFigure {
     private var seat: CuePlay.Seat? {
         guard place.scale > 0 else { return nil }
         let x = shown(ground, "position.x").value, edge = shown(ground, "position.y").value
-        return .init(foot: CGPoint(x: x, y: edge - up + CueArt.size.height * place.scale), edge: edge, sides: sides ?? x...x, scale: place.scale, up: up)
+        // (On his way there, the ends of the edge come along: how far he may go is counted from his place.)
+        let away = x - place.point.x, ends = sides.map { $0.lowerBound + away...$0.upperBound + away }
+        return .init(foot: CGPoint(x: x, y: edge - up + CueArt.size.height * place.scale), edge: edge, sides: ends ?? x...x, scale: place.scale, up: up)
     }
 
     /// He stands behind an edge at `point` (the middle of his card), `scale` of the icon's size. `feel` nil: at once.
-    func stand(at point: CGPoint, scale: CGFloat, feel: Feel?) {
-        guard point != place.point || scale != place.scale else { return }
+    func stand(at point: CGPoint, scale: CGFloat, sides: ClosedRange<CGFloat>? = nil, feel: Feel?) {
+        let old = self.sides
+        self.sides = sides
+        guard point != place.point || scale != place.scale else {
+            if sides != old { play.fit() }
+            return
+        }
         let isResized = scale != place.scale
         place = (point, scale)
         set(ground, "position.x", to: point.x, feel)
         set(ground, "position.y", to: point.y, feel)
         set(sized, "transform.scale", to: scale, feel)
+        play.fit()
         if isResized { draw() }
     }
 
