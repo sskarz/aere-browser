@@ -202,6 +202,7 @@ nonisolated final class InkFeedLayer: CALayer {
 /// thanks to the shared clock it goes on where it would have been.
 class InkFeedView: FlippedView {
     private let feed = InkFeedLayer()
+    private var look: (geometry: InkFeedLayer.Geometry, ink: AereTheme.Swatch, pen: AereTheme.Swatch?)?
     /// (Tests.)
     var isAnimating: Bool { feed.isAnimating }
 
@@ -211,16 +212,26 @@ class InkFeedView: FlippedView {
         feed.showsPen = showsPen
         layer?.addSublayer(feed)
         setAccessibilityElement(false)
+        // (Reduce Motion, in Aere's settings and the Mac's.)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateAnimation), name: AereSettings.didChangeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(updateAnimation),
+                                                          name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// Lays the trail out over the whole view.
     func show(_ geometry: InkFeedLayer.Geometry, ink: AereTheme.Swatch, pen: AereTheme.Swatch? = nil) {
+        look = (geometry, ink, pen)
+        applyLook()
+        updateAnimation()
+    }
+
+    private func applyLook() {
+        guard let look else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         feed.frame = bounds
-        feed.configure(geometry: geometry, ink: ink.cgColor(dark: dark), penColor: pen?.cgColor(dark: dark))
-        updateAnimation()
+        feed.configure(geometry: look.geometry, ink: look.ink.cgColor(dark: dark), penColor: look.pen?.cgColor(dark: dark))
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -229,20 +240,19 @@ class InkFeedView: FlippedView {
         super.viewDidMoveToWindow()
         let center = NotificationCenter.default, covered = NSWindow.didChangeOcclusionStateNotification
         center.removeObserver(self, name: covered, object: nil)
-        if let window { center.addObserver(self, selector: #selector(windowWasCoveredOrShown), name: covered, object: window) }
+        if let window { center.addObserver(self, selector: #selector(updateAnimation), name: covered, object: window) }
         updateAnimation()
     }
 
     override func viewDidHide() { super.viewDidHide(); updateAnimation() }
     override func viewDidUnhide() { super.viewDidUnhide(); updateAnimation() }
-    @objc private func windowWasCoveredOrShown(_ note: Notification) { updateAnimation() }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        needsLayout = true
+        applyLook()
     }
 
-    private func updateAnimation() {
+    @objc private func updateAnimation() {
         // (Test windows never come on screen.)
         let isSeen = window.map { $0.occlusionState.contains(.visible) || AereLaunchOptions.current.isXCTestHost } ?? false
         if isSeen, !isHiddenOrHasHiddenAncestor, !AereTheme.reduceMotion { feed.start() } else { feed.stop() }

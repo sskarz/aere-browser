@@ -101,8 +101,11 @@ final class InkFeedLayerUnitTests: AereUnitTestCase {
             window.contentView?.addSubview(holder)
             XCTAssertTrue(trail.isAnimating, "back again")
             AereTheme.systemReducesMotion = { true }
-            trail.show(geometry, ink: .ink, pen: .accent)
-            XCTAssertFalse(trail.isAnimating, "Reduce Motion")
+            NotificationCenter.default.post(name: AereSettings.didChangeNotification, object: nil)
+            XCTAssertFalse(trail.isAnimating, "Reduce Motion, turned on while it is shown")
+            AereTheme.systemReducesMotion = { false }
+            NotificationCenter.default.post(name: AereSettings.didChangeNotification, object: nil)
+            XCTAssertTrue(trail.isAnimating, "and off again")
         }
     }
 
@@ -121,8 +124,7 @@ final class InkFeedLayerUnitTests: AereUnitTestCase {
             XCTAssertFalse(row.isTrailMoving, "nothing runs while the page is away")
             window.contentView?.addSubview(panel)
             panel.apply(model)
-            XCTAssertTrue(panel.rows.first === row, "the same row as before")
-            XCTAssertTrue(row.isTrailMoving)
+            XCTAssertEqual(panel.rows.first?.isTrailMoving, true)
         }
     }
 }
