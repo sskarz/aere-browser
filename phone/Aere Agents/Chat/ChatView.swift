@@ -17,7 +17,7 @@ struct ChatView: View {
     /// Nil: nobody has written to this project's coordinator yet.
     let chat: UUID?
     let placeholder: String
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     @Environment(\.verticalSizeClass) private var height
@@ -423,7 +423,7 @@ private struct Waits: View {
 private struct OutgoingView: View {
     let link: PhoneLink
     let message: PhoneLink.Outgoing
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     /// Most are there before anybody could press.
     @State private var isSlow = false
 
@@ -507,7 +507,7 @@ private struct WriteBox: View {
     @State private var own = UUID()
     /// The keyboard came for this box, not for one beside it. Until it is gone, which is later than the focus.
     private var isMine: Bool { app.writer == own }
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.isOverKeyboard) private var isOverKeyboard

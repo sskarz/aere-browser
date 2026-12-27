@@ -19,7 +19,7 @@ struct AskStage: View {
     @State private var pulled: CGFloat = 0
     /// How high all of it would be.
     @State private var fits = AskFits()
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.clockStrip) private var strip
     @Environment(\.homeRoom) private var homeRoom

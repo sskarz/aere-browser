@@ -244,7 +244,7 @@ struct SetupCard: View {
     /// Whether there was a folder to go without when one was taken: the list stays as it is until the card is gone.
     @State private var hadFolder: Bool?
     @FocusState private var hasKeyboard: Bool
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var isCalm
 

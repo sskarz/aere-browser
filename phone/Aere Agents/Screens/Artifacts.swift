@@ -48,7 +48,7 @@ struct ArtifactCard: View {
     let project: UUID
     let item: RemoteArtifactItem
     @State private var picture: UIImage?
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
@@ -108,7 +108,7 @@ struct ArtifactCard: View {
 struct ArtifactsScreen: View {
     @State private var words = ""
     @State private var folded: Set<String> = []
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
 
