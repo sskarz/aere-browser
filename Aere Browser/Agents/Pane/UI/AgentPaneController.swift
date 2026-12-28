@@ -1223,7 +1223,7 @@ final class AgentPaneController {
         refreshFolderLine()
         refreshTitle()
         let name = chat?.choice.displayName ?? "the agent"
-        switch chat?.phase {
+        switch chat?.isTakingNewVersion == true ? .ready : chat?.phase {
         case nil where chatOnItsWay != nil:
             pane.status = "starting…"
         case nil:
@@ -1300,7 +1300,7 @@ final class AgentPaneController {
     /// The status as one word (tests): off, choose, starting, ready, running, failed, ended.
     var statusValue: String {
         guard AereSettings.shared.agentsEnabled else { return "off" }
-        switch chat?.phase {
+        switch chat?.isTakingNewVersion == true ? .ready : chat?.phase {
         case nil: return "choose"
         case .idle, .starting: return "starting"
         case .ready: return "ready"
@@ -3033,14 +3033,33 @@ final class AgentPaneController {
     }
 
     /// What the usage menu says in place of "Update Antigravity": "Updating Antigravity…" while an update of it runs
-    /// (from any pane or Settings, `AgentUpdates.running`), else how this chat's own update went (the running chat keeps
-    /// its older agent, so it would offer the update again). Other chats, and new ones, still offer it.
+    /// (from any pane or Settings, `AgentUpdates.running`), else how the one started in this chat went, for a while.
     static func updateNote(_ chat: AgentPaneChat) -> String? {
-        AgentUpdates.running.contains(chat.choice.kind) ? "Updating \(chat.choice.displayName)…" : chat.agentUpdateNote
+        if AgentUpdates.running.contains(chat.choice.kind) { return "Updating \(chat.choice.displayName)…" }
+        guard let note = chat.agentUpdateNote, Date().timeIntervalSince(chat.agentUpdateNotedAt) < 600 else { return nil }
+        // (2026-12-27) An open chat takes the new version by itself (`AgentNewVersions`): said only when that isn't at once.
+        guard chat.runsOlderVersion else { return note }
+        return !chat.canBeReopened ? "\(note) New chats use it." : chat.isAtWork ? "\(note) This chat moves to it when it's done." : note
+    }
+
+    /// (2026-12-27) `kind` was updated: a new chat that nobody wrote in yet has nothing to come back to, so its box starts again, as
+    /// it was set. (The thread pane shows chats of the page's, which alone starts them: a thread's box moves on after its first turn.)
+    func startNewChatAgain(with kind: AgentPaneAgentKind) {
+        guard !isThreadPane, let chat, chat.choice.kind == kind, chat.isNewBox else { return }
+        let menu = openMenuName
+        restartNewChatAsSet()
+        if let menu, self.chat !== chat { reopenMenu(menu) }
+    }
+
+    /// The chat an update was started in, or the box that took its place (`startNewChatAgain`), says how it went.
+    private func noteUpdate(_ line: String, in chat: AgentPaneChat?, wasNew: Bool) -> AgentPaneChat? {
+        let chat = wasNew && chat.map { $0.phase == .closed } ?? true ? self.chat : chat
+        chat?.agentUpdateNote = line
+        return chat
     }
 
     /// "Update Antigravity": the agent's own updater (or a fresh copy of Aere's own), then a line in the chat saying how
-    /// it went. The running chat keeps its agent; the next one starts the new version.
+    /// it went.
     private func updateAgentForLimits() {
         guard let chat else { return }
         let kind = chat.choice.kind
@@ -3048,18 +3067,18 @@ final class AgentPaneController {
         // Counts as running from here, before the update's Task starts, so a menu reopened meanwhile says "Updating…"
         // instead of offering it again; the Task clears it however the update ends.
         guard kind == .antigravity, let update = AgentUpdates.start(kind, name: name) else { return }
+        let wasNew = chat.isNewBox
         chat.agentUpdateNote = nil
         chat.appendAereNotice("Updating \(name)…")
         Task { @MainActor [weak self, weak chat] in
             defer { if self?.openMenuName == "usage" { self?.reopenMenu("usage") } }
-            let line: String
             do {
-                line = "\(try await update.value) Start a new \(name) chat to see your plan limits here."
-                chat?.agentUpdateNote = line
+                let line = try await update.value
+                let chat = self?.noteUpdate(line, in: chat, wasNew: wasNew) ?? chat
+                chat?.appendAereNotice(chat.flatMap(Self.updateNote) ?? line)
             } catch {
-                line = "Aere couldn't update \(name). \(error.localizedDescription)"
+                chat?.appendAereNotice("Aere couldn't update \(name). \(error.localizedDescription)")
             }
-            chat?.appendAereNotice(line)
         }
     }
 
@@ -3200,21 +3219,14 @@ final class AgentPaneController {
         return items
     }
 
-    /// The agent's own updater, from the model menu. A new chat starts again with what it lists now; one that has begun keeps its agent.
+    /// The agent's own updater, from the model menu.
     private func updateAgentForModels() {
         guard let chat, let update = AgentUpdates.start(chat.choice.kind, name: chat.choice.displayName) else { return }
+        let wasNew = chat.isNewBox
         reopenMenu("model")
         Task { @MainActor [weak self, weak chat] in
             do {
-                let line = try await update.value
-                chat?.agentUpdateNote = "\(line)\(line.last?.isPunctuation == true ? "" : ".") New chats use it."
-                // The thread pane shows chats of the page's, which alone starts them.
-                if let self, let chat, chat === self.chat, !self.isThreadPane, chat.isNewChat || chat.isNewCoordinatorBox {
-                    let showsMenu = self.openMenuName == "model"
-                    self.restartNewChatAsSet()
-                    if self.chat !== chat { self.chat?.agentUpdateNote = line }
-                    if showsMenu { self.reopenMenu("model") }
-                }
+                _ = self?.noteUpdate(try await update.value, in: chat, wasNew: wasNew)
             } catch {
                 chat?.appendAereNotice("Aere couldn't update \(chat?.choice.displayName ?? "the agent"). \(error.localizedDescription)")
             }
