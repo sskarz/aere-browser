@@ -25,6 +25,8 @@ import Foundation
 final class AgentAccountsSectionView: NSView {
     /// The page calls this after its own layout changes; the section calls `onNeedsRelayout` when its height changes.
     var onNeedsRelayout: (() -> Void)?
+    /// Whether Codex says it isn't signed in, for the words of its row.
+    var onSignedOut: ((Bool) -> Void)?
     /// (2026-12-12) The OpenAI mark before "ChatGPT plan".
     private let chatGPTLogo = AgentBrandLogoView(logo: .openai, size: 18)
 
@@ -50,7 +52,13 @@ final class AgentAccountsSectionView: NSView {
 
     private var rows: [Row] = []
     /// (Part `.chatGPT`) What Codex said about its account; nil until the first answer.
-    private var codexLookup: AgentCredentials.CodexAccountLookup?
+    private var codexLookup: AgentCredentials.CodexAccountLookup? {
+        didSet {
+            guard case .state(let state)? = codexLookup else { return }
+            AgentPaneSignInMemory.heard(.codex, isSignedIn: state != .signedOut)
+            onSignedOut?(state == .signedOut)
+        }
+    }
     private var codexGeneration = 0
     private var codexReadAt: Date?
     /// A window becoming key re-asks Codex at most this often (each ask starts `codex app-server` briefly).
@@ -127,7 +135,7 @@ final class AgentAccountsSectionView: NSView {
 
     func refresh() { refresh(forceCodex: false) }
 
-    private func refresh(forceCodex: Bool) {
+    func refresh(forceCodex: Bool) {
         refreshCount += 1
         // The ChatGPT line is Codex's own account: nothing of it is in Aere's Keychain.
         refreshCodex(force: forceCodex)

@@ -34,9 +34,12 @@
 #       completes on its 2nd status poll, as if the browser finished),
 #       "code-plan" (OAuth in code mode: complete {code: "good-code"} finishes it), "needs-account" (an OAuth method
 #       whose form has a required field with no default: left out), "keys-only" (key method only: left out), and
-#       "already" (signed in). Like the real one, the list is empty the first time and one short the second, and a
-#       required field counts only when its "when" holds. Requests go to $OPENCODE_FAKE_LOG when set. /api/credential answers 500 and is logged:
-#       the tests check it is never called. "code-plan"'s page is $OPENCODE_FAKE_PAGE when set.
+#       "already" (signed in as "me"), and with $OPENCODE_FAKE_OWN "opencode", OpenCode's own. Like the real one, the list is
+#       empty the first time and one short the second, and a required field counts only when its "when" holds. A finished
+#       sign-in is an account, `DELETE /api/credential/ID` forgets one (204, also for one it doesn't know), and both last:
+#       HOME/accounts.json, {integration: [connection]}. Requests go to $OPENCODE_FAKE_LOG when set. Reading
+#       /api/credential answers 500 and is logged: the tests check it is never done. "code-plan"'s page is
+#       $OPENCODE_FAKE_PAGE when set.
 import base64
 import json
 import os
@@ -235,11 +238,40 @@ INTEGRATIONS = [
         {"type": "oauth", "id": "sso", "label": "SSO", "form": [{"key": "account", "required": True}]}], "connections": []},
     {"id": "keys-only", "name": "Keys Only", "methods": [{"type": "key", "id": "key", "label": "API key"}], "connections": []},
     {"id": "already", "name": "Already", "methods": [{"type": "oauth", "id": "browser", "label": "Already · Sign in"}],
-     "connections": [{"type": "credential", "method": "oauth", "label": "me", "status": "ok"}]},
+     "connections": [{"type": "credential", "id": "cred_already", "method": "oauth", "label": "me", "status": {"status": "ok"}}]},
 ]
+if os.environ.get("OPENCODE_FAKE_OWN"):
+    INTEGRATIONS.insert(2, {"id": "opencode", "name": "OpenCode", "connections": [],
+                            "methods": [{"type": "oauth", "id": "device", "label": "OpenCode account"}]})
 ATTEMPTS = {}
 LISTED = [0]   # times the list was asked for
 LOCK = threading.Lock()
+
+
+def accounts_file():
+    return os.path.join(os.environ.get("HOME", "/tmp"), "accounts.json")
+
+
+def oc_list():
+    """INTEGRATIONS with the accounts as they are now: another program can have changed them."""
+    if not os.path.exists(accounts_file()):
+        return INTEGRATIONS
+    with open(accounts_file()) as f:
+        now = json.load(f)
+    return [dict(i, connections=now.get(i["id"], i["connections"])) for i in INTEGRATIONS]
+
+
+def oc_change(change):
+    with LOCK:
+        now = {i["id"]: change(i["id"], i["connections"]) for i in oc_list()}
+        with open(accounts_file() + ".new", "w") as f:
+            json.dump(now, f)
+        os.replace(accounts_file() + ".new", accounts_file())
+
+
+def oc_signed_in(integration):
+    new = {"type": "credential", "id": "cred_" + integration, "method": "oauth", "label": "default"}
+    oc_change(lambda i, had: [new] + [c for c in had if c.get("id") != new["id"]] if i == integration else had)
 
 
 def oc_log(line):
@@ -280,14 +312,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         parts = [p for p in self.path.split("?")[0].split("/") if p]
         if parts[:2] == ["api", "credential"]:
-            return self.reply(500, {"message": "never call this"})
+            if verb != "DELETE" or len(parts) != 3:
+                return self.reply(500, {"message": "never call this"})
+            oc_change(lambda i, had: [c for c in had if c.get("id") != parts[2]])
+            return self.reply(204)
         if parts[:2] != ["api", "integration"]:
             return self.reply(404, {"message": "Not found"})
         if verb == "GET" and len(parts) == 2:
             with LOCK:
                 LISTED[0] += 1
                 asked = LISTED[0]
-            return self.reply(200, [] if asked == 1 else INTEGRATIONS[:-1] if asked == 2 else INTEGRATIONS)
+            now = oc_list()
+            return self.reply(200, [] if asked == 1 else now[:-1] if asked == 2 else now)
         if len(parts) >= 5 and parts[3:5] == ["connect", "oauth"]:
             integration = parts[2]
             if verb == "POST" and len(parts) == 5:
@@ -316,9 +352,12 @@ class Handler(BaseHTTPRequestHandler):
             if verb == "GET" and len(parts) == 6:
                 with LOCK:
                     found["polls"] += 1
-                    if found["integration"] == "fake-plan" and found["polls"] >= 2 and found["status"] == "pending":
+                    done = found["integration"] in ("fake-plan", "opencode") and found["polls"] >= 2 and found["status"] == "pending"
+                    if done:
                         found["status"] = "complete"
                     status = found["status"]
+                if done:
+                    oc_signed_in(found["integration"])
                 out = {"status": status, "time": {"created": 0, "expires": 0}}
                 if status == "failed":
                     out["message"] = "Fake said no"
@@ -327,6 +366,8 @@ class Handler(BaseHTTPRequestHandler):
                 code = self.body().get("code")
                 with LOCK:
                     found["status"] = "complete" if code == "good-code" else "failed"
+                if code == "good-code":
+                    oc_signed_in(found["integration"])
                 return self.reply(204)
             if verb == "DELETE" and len(parts) == 6:
                 with LOCK:

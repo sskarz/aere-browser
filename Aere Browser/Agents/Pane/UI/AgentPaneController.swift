@@ -2999,8 +2999,9 @@ final class AgentPaneController {
 
     // MARK: Inkwell (the usage meter)
 
-    /// Details open in the Inkwell menu (kept while the window lives).
+    /// "Tokens" is unfolded in the Inkwell menu, and whose are shown there (kept while the window lives).
     private var usageDetails = false
+    private var usageSpan = RemoteUsage.Span.reply
     /// The ring the open Inkwell menu came from (the pane's, or the project page header's).
     private weak var usageAnchor: NSView?
 
@@ -3014,7 +3015,7 @@ final class AgentPaneController {
 
     private func usageMenuItems() -> [AgentPaneMenuItem] {
         guard let chat else { return [] }
-        return AgentInkwell.items(chat.usage, agent: chat.choice.displayName, details: usageDetails,
+        return AgentInkwell.items(chat.usage, agent: chat.choice.displayName, details: usageDetails, span: usageSpan,
                                   offersContextCommand: Self.canRunContextCommand(chat), tooOldForLimits: Self.tooOldForLimits(chat),
                                   updateNote: Self.updateNote(chat))
     }
@@ -3136,6 +3137,10 @@ final class AgentPaneController {
         let menu = AgentPaneMenuView(name: name, items: items)
         menu.onPick = { [weak self] item in self?.menuPicked(item) }
         menu.rowMenu = { [weak self] row in self?.historyRowMenu(row) }
+        menu.onSpan = { [weak self] span in
+            self?.usageSpan = span
+            self?.reopenMenu("usage")
+        }
         nameAsThreadPane(menu)
         if name == "workIn" {
             menu.addSearch("aere.agentPane.workIn.search", placeholder: "Search folders") { [weak self] in self?.searchFolders($0) }

@@ -138,6 +138,10 @@ final class PhoneDemoTests: XCTestCase {
         guard let chat = link.plainChats?.first?.id else { return XCTFail("no chat") }
         link.watch(chat)
         await wait("the chat") { link.fullness(of: chat) != nil }
+        let usage = link.usage(ofChat: chat)
+        XCTAssertEqual(usage?.spans, [.reply, .whole])
+        XCTAssertEqual(usage?.reply?.addsUp, true)
+        XCTAssertEqual(usage?.whole?.addsUp, true)
     }
 
     @MainActor func testItsNotesAndAnotherAgentInAChat() async throws {
