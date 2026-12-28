@@ -42,6 +42,23 @@ final class ProjectModelsUnitTests: AereUnitTestCase {
         XCTAssertNil(ProjectModels.picked(.thread, .claude, in: one), "a deleted project's picks go with it")
     }
 
+    func testAThreadsPickIsAnAgentAndItsModel() {
+        let (one, two) = (UUID(), UUID())
+        XCTAssertNil(ProjectModels.pickedThreadAgent(in: one))
+        ProjectModels.use("deepseek", for: .thread, .opencode, in: one)
+        XCTAssertEqual(ProjectModels.pickedThreadAgent(in: one), .opencode)
+        XCTAssertEqual(ProjectModels.picked(.thread, .opencode, in: one), "deepseek")
+        XCTAssertNil(ProjectModels.pickedThreadAgent(in: two), "another project keeps its own")
+        ProjectModels.use("sonnet", for: .thread, .claude, in: one)
+        ProjectModels.use("deepseek", for: .thread, .opencode, in: one)
+        XCTAssertEqual(ProjectModels.pickedThreadAgent(in: one), .opencode, "the model it had there before")
+        XCTAssertEqual(ProjectModels.picked(.thread, .claude, in: one), "sonnet", "for a thread that is asked for with Claude Code")
+        ProjectModels.use("opus", for: .coordinator, .claude, in: one)
+        XCTAssertEqual(ProjectModels.pickedThreadAgent(in: one), .opencode)
+        ProjectDeletion.forgetKeys(of: one)
+        XCTAssertNil(ProjectModels.pickedThreadAgent(in: one))
+    }
+
     func testAPickTheAgentNoLongerOffersFallsBackToAutomaticAndSaysSo() {
         let project = UUID()
         AgentPaneOptionsMemory.remember([option], for: .claude)
