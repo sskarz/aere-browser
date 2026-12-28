@@ -46,6 +46,12 @@ nonisolated public struct AgentChatQuestion: Sendable, Equatable, Codable {
     public var multiSelect: Bool
     /// The person may write their own answer (always so when there are no choices).
     public var allowsOther: Bool
+    /// (2026-12-27) A message the person writes while the question is up can be the answer to it: it isn't a command for the agent.
+    /// ("/usr/local is fine" is none.)
+    public static func canBeAnswer(_ message: String) -> Bool {
+        guard message.hasPrefix("/") else { return true }
+        return message.dropFirst().prefix { !$0.isWhitespace }.contains("/")
+    }
     /// The answer is a secret (typed into a field that hides it, and never shown in a card).
     public var isSecret: Bool
     /// (Review R3-4 / SEC-B2) Who really asks, when it isn't the agent itself: the MCP server of a Codex

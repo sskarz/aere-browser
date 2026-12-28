@@ -7069,3 +7069,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** OpenCode's own account is first and the only one that can be primary. The row lists the accounts, each with Sign Out…, and asks again whenever Settings comes to the front.
 - **Verification:** `testOpenCodesOwnAccountComesFirstAndIsTheOnlyOneThatCanLookPicked`, `testOpenCodeSignsOneAccountOut`, `testSignedInSomewhereElse`, `testOpenCodeAddsAnAccountFromItsReadyRow`.
 - **Lesson:** A primary button is a recommendation: it goes to the answer we'd give, never to whatever sorts first. A state that another program can change is asked for when its window comes to the front.
+
+### 2476. A message written under a question left the question waiting (2026-12-27)
+- **Area:** Agent pane, question cards
+- **Symptom:** Sanskar answered OpenCode's question by writing a normal message in the box. The card stayed until it was skipped, and the skip then sent the agent another message ("They skipped the question without answering.").
+- **Root Cause:** The message box and the card knew nothing of each other. The box stays under an `ask_person` question, and under any question when something was being written, but what was sent from it was only a message.
+- **Files / Symbols:** `AgentPaneChat.questionForMessage`, `closeQuestion`, `answerNote`; `AgentPaneController.sendFromComposer`; `RemoteHostActions.write`; `HostChat.hear`.
+- **Fix / Mitigation:** What is written under a question is its answer, once. Rules and exceptions: `docs/features/coordinator-inbox.md`, Cards.
+- **Verification:** `testAMessageUnderAnAskPersonQuestionIsTheOnlyAnswer`, `testAMessageUnderCodexsQuestionGoesBackInItsForm`, `testAMessageUnderAQuestionThatHoldsTheTurnAnswersIt`, `testWhatAMessageDoesNotAnswer`, `testAMessageUnderAskPersonsCardAnswersIt` (Mac), `testAMessageUnderAQuestionIsItsAnswer` (Linux).
+- **Lesson:** Two places to write on one screen are one conversation to the person. Whatever is asked there can be answered in either.
