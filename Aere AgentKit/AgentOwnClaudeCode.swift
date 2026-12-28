@@ -23,7 +23,7 @@ public final class AgentOwnClaudeCode {
 
     private let copies: () -> AgentAdapterCopies
     /// Older than the copy, or it couldn't open a chat: not looked at again for an hour.
-    private var passedOver: (file: String, at: Date)?
+    private var passedOver: (file: String, at: Date, isBroken: Bool)?
     private var trying: Task<[AgentChatConfigOption]?, Never>?
 
     public init(copies: @escaping () -> AgentAdapterCopies) { self.copies = copies }
@@ -63,6 +63,15 @@ public final class AgentOwnClaudeCode {
         return program
     }
 
+    /// Whether `program`, as it is now, was tried already (`look`), however that went.
+    public func isKnown(_ program: String) -> Bool {
+        guard let file = file(program)?.id else { return true }
+        return tried?.file == file || passedOver?.file == file
+    }
+
+    /// `program`, as it is now, is newer than the copy but couldn't open a chat.
+    public func isBroken(_ program: String) -> Bool { passedOver.map { $0.isBroken && $0.file == file(program)?.id } ?? false }
+
     /// Tries `program` (the person's `claude`) when it isn't known yet. What it lists when chats use it from now on, else nil.
     /// `version`: what its `--version` prints. `launch`: the adapter, set to run it, in the folder it is given.
     public func look(at program: String?, version: @escaping @MainActor (String) async -> String?,
@@ -73,13 +82,15 @@ public final class AgentOwnClaudeCode {
         }
         guard let program, let (file, isWhole) = file(program), !isWhole || tried?.file != file,
               passedOver.map({ $0.file != file || Date().timeIntervalSince($0.at) > 3600 }) ?? true else { return nil }
+        var isBroken = false
         let task = Task { () -> [AgentChatConfigOption]? in
             guard let number = await version(program).flatMap(Self.number) else { return nil }
             if let tried, tried.file == file, tried.version == number { return [] }
             // Always the same folder: Claude Code keeps a note of every folder it was in.
             let folder = copies().root.appendingPathComponent("Claude Code/\(AgentAdapterCopies.firstLook)", isDirectory: true)
-            guard isNewer(number),
-                  (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
+            guard isNewer(number) else { return nil }
+            isBroken = true
+            guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
                   let launch = launch(program, folder), let options = await Self.opensAChat(launch), self.file(program)?.id == file,
                   let kept = try? JSONEncoder().encode(Tried(file: file, version: number)),
                   (try? kept.write(to: note, options: .atomic)) != nil else { return nil }
@@ -90,7 +101,7 @@ public final class AgentOwnClaudeCode {
         trying = nil
         if options == nil {
             forget()
-            passedOver = (file, Date())
+            passedOver = (file, Date(), isBroken)
         }
         return options?.isEmpty == true ? nil : options
     }

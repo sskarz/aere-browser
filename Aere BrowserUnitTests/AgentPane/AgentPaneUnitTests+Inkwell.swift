@@ -795,12 +795,70 @@ extension AgentPaneUnitTests {
         let env = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()]
         let said = try await AgentUpdater.update(.antigravity, name: "Antigravity",
                                                  program: AgentToolsProgram(executable: good, environment: env), loginPath: nil)
-        XCTAssertEqual(said, "Update successful!")
+        XCTAssertEqual(said, "Antigravity is up to date.")
         do {
             _ = try await AgentUpdater.update(.opencode, name: "OpenCode", program: AgentToolsProgram(executable: bad, environment: env), loginPath: nil)
             XCTFail("a failing updater must throw")
         } catch {
             XCTAssertEqual(error.localizedDescription, "OpenCode's updater stopped: Install anyways?")
         }
+    }
+
+    /// Bug class (2026-12-27): "Please restart agy", which nobody can do in Aere, and an updater's advice that nobody reads.
+    func testAnUpdatersWordsShowOnlyWhenItLeftSomethingToDo() {
+        for line in ["✓ Update successful! Please restart agy.", "Updated to 2.1.358", ""] {
+            XCTAssertEqual(AgentUpdater.outcome(line, name: "Antigravity", hasChanged: true), "Antigravity is up to date.", line)
+        }
+        for line in ["Claude Code is up to date (2.1.345)", "Update successful!", "opencode upgrade skipped: 2.6.7 is already installed", "└  Done", ""] {
+            XCTAssertEqual(AgentUpdater.outcome(line, name: "Codex", hasChanged: false), "Codex is up to date.", line)
+        }
+        let advice = "Installed with Homebrew. To update, run: brew upgrade claude-code"
+        XCTAssertEqual(AgentUpdater.outcome("Checking\n\(advice)\n", name: "Claude Code", hasChanged: false), advice)
+    }
+
+    /// Bug class (2026-12-27): an update a chat doesn't notice, or one it sees where there was none.
+    func testAProgramsStampChangesWithEveryKindOfUpdate() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent("aere-stamp-\(UUID().uuidString)", isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        func write(_ name: String, _ text: String) throws -> URL {
+            let file = folder.appendingPathComponent(name)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            // npm gives every version's files this one date.
+            try files.setAttributes([.modificationDate: Date(timeIntervalSince1970: 499_162_500)], ofItemAtPath: file.path)
+            return file
+        }
+        let one = try write("1.0", "one"), two = try write("2.0", "two"), link = folder.appendingPathComponent("agent")
+        try files.createSymbolicLink(at: link, withDestinationURL: one)
+        let first = try XCTUnwrap(AgentProgramStamp([link.path]))
+        XCTAssertEqual(AgentProgramStamp([link.path]), first)
+        // Behind a link (Claude Code, Homebrew).
+        try files.removeItem(at: link)
+        XCTAssertNil(AgentProgramStamp([link.path]), "it is being replaced")
+        try files.createSymbolicLink(at: link, withDestinationURL: two)
+        let second = try XCTUnwrap(AgentProgramStamp([link.path]))
+        XCTAssertNotEqual(second, first)
+        // In the same place, as long and with the same date (npm).
+        _ = try write("2.0", "2.1")
+        XCTAssertNotEqual(AgentProgramStamp([link.path]), second)
+        XCTAssertNotEqual(AgentProgramStamp([one.path, two.path]), AgentProgramStamp([one.path]))
+    }
+
+    /// A dev server that an agent left running keeps its chat on the old version; a helper of the agent's own doesn't (OpenCode's stays for good).
+    func testALeftCommandIsToldFromTheAgentsHelper() throws {
+        XCTAssertTrue(AgentLeftCommands.isHelper("opencode-pty", of: "opencode"))
+        XCTAssertTrue(AgentLeftCommands.isHelper("codex-code-mode-host", of: "codex"))
+        XCTAssertFalse(AgentLeftCommands.isHelper("python3.15", of: "opencode-pty"))
+        XCTAssertFalse(AgentLeftCommands.isHelper("opencode", of: "opencode"))
+        XCTAssertFalse(AgentLeftCommands.isHelper("node", of: nil))
+
+        let start = Date(timeIntervalSinceNow: -1), command = Process()
+        command.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        command.arguments = ["30"]
+        try command.run()
+        defer { command.terminate() }
+        XCTAssertTrue(AgentLeftCommands.areRunning(under: getpid(), since: start))
+        XCTAssertFalse(AgentLeftCommands.areRunning(under: getpid(), since: Date(timeIntervalSinceNow: 60)))
     }
 }

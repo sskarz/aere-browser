@@ -119,6 +119,8 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
         return await client.steer(content)
     }
 
+    func hasCommandsRunning() async -> Bool? { await current?.hasCommandsRunning() }
+
     func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
         await current?.respond(to: requestID, with: answer)
     }

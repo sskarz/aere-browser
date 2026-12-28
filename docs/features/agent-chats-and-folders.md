@@ -145,6 +145,27 @@ names in code; plain-language settings; anything missing is set up for the perso
   and reopens the session with ACP `session/load` / codex `thread/resume`; the replayed transcript is dropped (the chat
   shows it already) and the chat's own picks (model, mode…) are set again. Events of a closed client are never
   handled (a client generation number).
+- **A new version of its agent** (2026-12-27, `AgentNewVersions`, `AgentPaneChat.takeNewVersionSoon`): the agents say "please restart",
+  and nobody can do that in Aere. Each open chat goes on with the new version by itself, by resting and waking.
+  - Who updated it doesn't matter: Update here or on an iPhone, the agent itself, or Terminal. A chat keeps which files its agent was
+    started from (`AgentProgramStamp`: the real path, inode, size and date) and compares them right after an update from Aere, and
+    whenever it becomes idle.
+  - **When nothing goes on in it.** A turn, a question, a permission, a command in the background (with eight seconds for what the agent
+    says about it) and queued messages end first. Claude Code and Codex say what they left running. For the others Aere looks for programs
+    they started since the chat's first message (`AgentLeftCommands`), but not a helper named after its parent (`opencode-pty`, which
+    stays after OpenCode's first command).
+    Any other helper that an agent starts late looks like a command, and that chat moves when it next rests. A server started with
+    `nohup` is no longer the agent's: it goes on when the chat moves. The chat on
+    screen then starts at once, and shows as ready meanwhile. Any other rests, and its next message starts it. A new chat that
+    nobody wrote in starts again as it was set.
+  - **A version that doesn't start** is found out before any chat closes: it is started once by itself (again after ten minutes, and at every
+    Update). The chats keep the program they run, and Update says why. The person's own Claude Code has to open a chat too. For the others
+    only the start is tried: a version that starts but can't reopen a chat leaves it resting, and that is said when it is written to.
+  - Model, mode and what is typed stay. A pick or a message made meanwhile goes to the new program. A mode the new version doesn't have
+    becomes "ask first", never a freer one, and the chat says so. It says so of a model too.
+  - Known limit: an agent behind a launcher that stays the same file (Volta, asdf) isn't seen as updated. Its chats move when they next rest.
+  - An OpenCode chat whose start makes macOS ask about a saved key never starts by itself: it rests until it is written to.
+  - A chat that can't be reopened stays on the version it has ("New chats use it.").
 - *(2026-12-16: gone with the chat strip.)* Memory per chat was shown in the chip's tooltip ("Uses about 180 MB").
 
 ## Known limits of removing copies

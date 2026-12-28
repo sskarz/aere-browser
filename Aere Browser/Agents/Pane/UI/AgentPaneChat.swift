@@ -578,9 +578,11 @@ final class AgentPaneChat {
     var onForked: ((String) -> Void)?
     /// (Inkwell) What the agent last reported about its usage (context, cost, tokens, plan limits); empty until it does.
     private(set) var usage = AgentChatUsage()
-    /// (2026-12-19) How an update of its agent started from this chat's usage menu went ("…Start a new Antigravity chat"):
-    /// said in that menu instead of offering the update again, since this chat keeps the agent it started with.
-    var agentUpdateNote: String?
+    /// (2026-12-19) How an update of its agent started from this chat went ("Antigravity is up to date."): said in the menu it was
+    /// started from instead of offering it again.
+    var agentUpdateNote: String? { didSet { agentUpdateNotedAt = Date() } }
+    /// It says how it went for a while; then the menu offers an update again.
+    private(set) var agentUpdateNotedAt = Date.distantPast
     /// (Inkwell review) What the chat knew before its agent woke from rest, shown until the new process reports each part
     /// afresh (its first reports are partial: an account, a plan).
     private var usageBeforeWake = AgentChatUsage()
@@ -1986,6 +1988,8 @@ final class AgentPaneChat {
 
     /// (PR 4) A project's coordinator before its first message (the box on the project's page).
     var isNewCoordinatorBox: Bool { isCoordinator && !hasBeenTalkedIn && !isBusy }
+    /// Either box that nobody wrote in yet.
+    var isNewBox: Bool { isNewChat || isNewCoordinatorBox }
 
     /// (PR 4) The session's folder as last sent to the agent.
     var sessionWorkingFolder: String? { sessionCwd }
@@ -2657,9 +2661,11 @@ final class AgentPaneChat {
                 onChange?(.usage)
             }
             attach(client)
+            let before = launcher.programStamp(for: choice.kind)
             let info = try await sayingWhenAsked { try await client.start() }
             guard phase == .starting else { return }
             agentInfo = info
+            noteWhatItStartedFrom(before)
             AgentChatRemoval.noteAgent(choice.kind, deletesSessions: info.canDeleteSessions)
             let server = try launcher.mcpServer(for: handle.id, of: client)
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
@@ -3261,6 +3267,7 @@ final class AgentPaneChat {
         turnEndedEarly = false
         answeredWhileWriting = false
         turnStartedAt = Date()
+        if commandsSince == nil { commandsSince = turnStartedAt }
         ProjectInbox.turnStarted(self)
         lastChunkAt = nil
         revealGap = 0.1
@@ -3973,6 +3980,7 @@ final class AgentPaneChat {
         // while our own turn runs: Claude Code says it's in a turn for every prompt too, and its reply stays one row.
         // (Review) Also once this turn's end marker came, though its answer isn't handled yet: the goal's turn follows.
         if inTurn, !agentInTurn, phase != .running || turnEndedEarly { startsNewReply = true }
+        if backgroundTasks > 0, tasks == 0 { backgroundEndedAt = .now }
         backgroundTasks = tasks
         agentInTurn = inTurn
         if phase == .ready { scheduleRest() }
@@ -4194,9 +4202,14 @@ final class AgentPaneChat {
             return
         }
         // (Project models) Resting: shown now, and set when it wakes. (A pick here used to do nothing.)
-        if phase == .resting, let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value,
+        // So is one made while its agent comes back (the first thing one does after an update: pick the new model).
+        if phase == .resting || isWakingUp, let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value,
            AgentPaneOptionsMemory.isValid(value, for: option) {
             pendingPicks[id] = value
+            if isWakingUp {
+                pickedWhileWaking[id] = value
+                repicked.insert(id)
+            }
             keep(option)
             keepPick(option)
             onChange?(.options)
@@ -5262,6 +5275,7 @@ final class AgentPaneChat {
         cancelRest()
         // Closing the program would end what it runs in the background, so that gets much longer (not forever).
         if agentInTurn { return watchAgentTurn() }
+        takeNewVersionSoon()
         guard canRest, onlyLocalQuestionsWait, Self.restAfter > 0 else { return }
         let wait = backgroundTasks == 0 && !isWorkingInBackground ? Self.restAfter : max(Self.restAfter, Self.restWithBackgroundAfter)
         restTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
@@ -5272,6 +5286,8 @@ final class AgentPaneChat {
     private func cancelRest() {
         restTimer?.invalidate()
         restTimer = nil
+        newVersionTask?.cancel()
+        newVersionTask = nil
         agentTurnWatch?.cancel()
         agentTurnWatch = nil
     }
@@ -5288,6 +5304,11 @@ final class AgentPaneChat {
             endBackgroundHold()
             tellAboutBackground(backgroundTasks > 0 ? .stopped : .none)
         }
+        closeForRest(client)
+        return true
+    }
+
+    private func closeForRest(_ client: any AgentChatClient) {
         backgroundTasks = 0
         agentInTurn = false
         restCount += 1
@@ -5309,7 +5330,135 @@ final class AgentPaneChat {
             AgentSessionManager.shared.sessions[id]?.setIdle(true)
         }
         setPhase(.resting)
+    }
+
+    /// `wake` runs, and what was picked meanwhile: the agent gets it with the chat's other settings.
+    private var isWakingUp = false
+    private var pickedWhileWaking: [String: String] = [:]
+    private var repicked: Set<String> = []
+
+    // MARK: A new version of its agent (2026-12-27, `AgentNewVersions`)
+
+    /// What its agent's program was started from.
+    private var startedFrom: AgentProgramStamp?
+    private var newVersionTask: Task<Void, Never>?
+    /// The chat's first message to the program it runs: what the agent started since may be a command that it left running.
+    private var commandsSince: Date?
+    /// Its last command in the background ended: it may have a word to say about that (`backgroundSettle`).
+    private var backgroundEndedAt: ContinuousClock.Instant?
+    /// How long it is idle first: a message, a comment or the coordinator may come right after a turn.
+    static var newVersionWait: Duration = .seconds(2)
+    /// Between two looks at a command that still runs.
+    private static let commandsWait: Duration = .seconds(30)
+    /// It moves to the new version just now, which nobody has to notice: it shows as ready, and takes messages as it does while it works.
+    var isTakingNewVersion: Bool {
+        movesToNewVersion && !hasMessageWaiting && !isAskingAboutProjectServers && (phase == .resting || phase == .starting)
+    }
+    private var movesToNewVersion = false
+    /// Not when starting it asks the person something.
+    private var comesBackByItself = true
+    /// (Tests) How often it did.
+    private(set) var newVersionCount = 0
+
+    /// Its agent was updated since the program it runs was started.
+    var runsOlderVersion: Bool {
+        guard client != nil, let startedFrom, let now = AgentPaneServices.launcher?.programStamp(for: choice.kind) else { return false }
+        return now != startedFrom
+    }
+
+    /// `before`: as it was when the program was started, for an update that came while it did. (The person's own Claude Code is only
+    /// tried then, which decides what runs.)
+    private func noteWhatItStartedFrom(_ before: AgentProgramStamp?) {
+        let now = AgentPaneServices.launcher?.programStamp(for: choice.kind)
+        startedFrom = choice.kind == .claude ? now : before ?? now
+        commandsSince = nil
+    }
+
+    /// Closing the program would end a command that it left running, which its chat doesn't know of (`backgroundTasks`).
+    private func hasCommandsRunning() async -> Bool {
+        guard let commandsSince, choice.kind != .claude, let client else { return false }
+        if let said = await client.hasCommandsRunning() { return said }
+        guard let pid = client.processIdentifier else { return false }
+        return await Task.detached { AgentLeftCommands.areRunning(under: pid, since: commandsSince) }.value
+    }
+
+    /// Goes on with the new version of its agent once nothing goes on in the chat. Asked again whenever it becomes idle, so what
+    /// is at work now (a turn, a question, a command in the background) ends first.
+    func takeNewVersionSoon(after wait: Duration? = nil) {
+        newVersionTask?.cancel()
+        newVersionTask = nil
+        guard phase == .ready, canRest, onlyLocalQuestionsWait, !worksInBackground, !hasMessageWaiting, runsOlderVersion else { return }
+        let kind = choice.kind, profile = profileID
+        let settles = backgroundEndedAt.map { Self.backgroundSettle - ($0.duration(to: .now)) } ?? .zero
+        newVersionTask = Task { [weak self] in
+            var wait = max(wait ?? Self.newVersionWait, settles)
+            while true {
+                try? await Task.sleep(for: wait)
+                guard !Task.isCancelled else { return }
+                wait = Self.newVersionWait
+                // (Half of it may be there. `arrived` asks again.)
+                if AgentUpdates.running.contains(kind) { continue }
+                guard await AgentNewVersions.problem(kind) == nil else { return }
+                let asks = await AgentNewVersions.asksThePerson(kind, profileID: profile)
+                guard !Task.isCancelled, let self else { return }
+                if await self.hasCommandsRunning() {
+                    wait = Self.commandsWait
+                    continue
+                }
+                guard !Task.isCancelled else { return }
+                self.comesBackByItself = !asks
+                if self.takeNewVersion() { return }
+            }
+        }
+    }
+
+    /// The old program closes, as when the chat rests. On screen the new one starts at once; elsewhere the next message starts it.
+    /// False when something short is in the way.
+    private func takeNewVersion() -> Bool {
+        guard phase == .ready, runsOlderVersion else { return true }
+        guard changingOption == nil, !isNaming, forkedTo == nil, !isSetAside, !holdsMessages else { return false }
+        let comesBack = comesBackByItself && isOnScreen()
+        movesToNewVersion = comesBack
+        guard rest() else {
+            movesToNewVersion = false
+            return true
+        }
+        newVersionCount += 1
+        if comesBack { wake() }
         return true
+    }
+
+    /// Nobody asked for this start, and it failed: the chat rests, and the next message tries again (and says why, if it still can't).
+    private func restAfterFailedMove() {
+        if choice.kind == .claude { AgentPaneLauncher.shared.forgetOwnClaudeCode() }
+        setStartingNote(nil)
+        if let client { closeForRest(client) } else { setPhase(.resting) }
+        movesToNewVersion = false
+        onChange?(.phase)
+    }
+
+    /// A new version of its agent may not have the mode or the model the chat was in (`before`). It asks first then: never a freer mode
+    /// than the person picked. Both are said, for nobody picked what it has now.
+    private func sayWhatIsGone(_ before: [AgentChatConfigOption], _ client: any AgentChatClient) async {
+        func gone(_ old: AgentChatConfigOption?, _ now: AgentChatConfigOption?) -> (was: String, now: AgentChatConfigOption)? {
+            guard let old, let now, !repicked.contains(old.id), AgentPaneOptionsMemory.isValid(old.currentValue, for: old),
+                  !AgentPaneOptionsMemory.isValid(old.currentValue, for: now) else { return nil }
+            return (old.choices.first { $0.value == old.currentValue }?.name ?? old.currentValue, now)
+        }
+        func name(_ option: AgentChatConfigOption?) -> String {
+            option.flatMap { now in now.choices.first { $0.value == now.currentValue }?.name ?? now.currentValue } ?? ""
+        }
+        if let (was, now) = gone(AgentPanePermissionDefault.option(in: before), AgentPanePermissionDefault.option(in: configOptions)) {
+            if let ask = AgentPanePermissionDefault.ask.match(now), ask != now.currentValue {
+                owedMode = ask
+                if let updated = try? await client.setConfigOption(now.id, value: ask), !updated.isEmpty { configOptions = updated }
+            }
+            appendEntry(.notice(text: "\(choice.displayName) no longer has \(was). This chat is in \(name(permissionOption)) now.", isProblem: false))
+        }
+        // (A project's chats follow the project's model.)
+        if projectModel(in: configOptions) == nil, let (was, _) = gone(before.first(where: \.isModel), configOptions.first(where: \.isModel)) {
+            appendEntry(.notice(text: "\(choice.displayName) no longer has \(was). This chat uses \(name(configOptions.first(where: \.isModel))) now.", isProblem: false))
+        }
     }
 
     /// Brings a resting chat back: starts the agent again and reopens its session from the agent's own history (the
@@ -5331,13 +5480,26 @@ final class AgentPaneChat {
         }
         wakeCount += 1
         let settings = shownOptions.map { (id: $0.id, value: $0.currentValue) }  // with what was picked while it rested
-        let modeID = permissionOption?.id
+        let modeID = permissionOption?.id, shown = shownOptions
+        isWakingUp = true
+        (pickedWhileWaking, repicked) = ([:], [])
+        // The agent lists its own defaults first: nobody sees them, and they aren't the chat's when it can't start.
+        if movesToNewVersion { for (id, value) in settings { pendingPicks[id] = value } }
         setStartingNote("picking up where it left off…")
         setPhase(.starting)
         Task { [weak self] in
             // (Nightly review) Closed before this ran (the window or the Agents switch, same run-loop turn): never start
             // an agent for a chat that's gone; nothing would ever stop it.
-            guard let self, self.phase == .starting else { return }
+            guard let self else { return }
+            defer {
+                let moved = self.movesToNewVersion
+                (self.isWakingUp, self.movesToNewVersion) = (false, false)
+                if moved, self.isCoordinator, let project = self.projectSpaceID { ProjectInbox.coordinatorIsBack(in: project) }
+            }
+            guard self.phase == .starting else { return }
+            // One program at a time has a session: Codex refuses a second while the first still closes.
+            await self.restClosing?.value
+            guard self.phase == .starting else { return }
             do {
                 guard AereSettings.shared.agentsEnabled else {
                     throw AgentChatError.launchFailed("Agents are switched off. Turn them on in Settings ▸ Agents.")
@@ -5355,9 +5517,11 @@ final class AgentPaneChat {
                                                      profileID: self.profileID, kit: kit)
                 (self.usageBeforeWake, self.totalBeforeWake) = (self.usage, self.usage.chatTotal)
                 self.attach(client)
+                let before = launcher.programStamp(for: self.choice.kind)
                 let info = try await self.sayingWhenAsked { try await client.start() }
                 guard self.phase == .starting else { return }
                 self.agentInfo = info
+                self.noteWhatItStartedFrom(before)
                 let server = try launcher.mcpServer(for: sessionID, of: client)
                 var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
                 options.additionalDirectories = self.workplace.realFolders
@@ -5378,11 +5542,13 @@ final class AgentPaneChat {
                 // Its modes can come in a later list than the rest: the chat's own is set then, before any message goes.
                 if AgentPanePermissionDefault.option(in: self.configOptions) == nil, let mode = settings.first(where: { $0.id == modeID }) {
                     self.appliedMode = false
-                    self.owedMode = mode.value
-                    self.pendingPicks[mode.id] = mode.value
+                    let value = self.pickedWhileWaking.removeValue(forKey: mode.id) ?? mode.value
+                    self.owedMode = value
+                    self.pendingPicks[mode.id] = value
                 }
-                for (id, saved) in settings {
-                    let value = ours.flatMap { $0.id == id ? $0.value : nil } ?? saved
+                var left = settings[...]
+                while let (id, saved) = left.popFirst() ?? self.pickedWhileWaking.first.map({ (id: $0.key, value: $0.value) }) {
+                    let value = self.pickedWhileWaking.removeValue(forKey: id) ?? ours.flatMap { $0.id == id ? $0.value : nil } ?? saved
                     guard let now = self.configOptions.first(where: { $0.id == id }), now.currentValue != value,
                           now.isBoolean || now.choices.contains(where: { $0.value == value }) else { continue }
                     if now.id == AgentPanePermissionDefault.option(in: self.configOptions)?.id { self.owedMode = value }
@@ -5392,6 +5558,8 @@ final class AgentPaneChat {
                     }
                     guard self.phase == .starting else { return }
                 }
+                await self.sayWhatIsGone(shown, client)
+                guard self.phase == .starting else { return }
                 if let why = self.exitedWhileStarting { throw AgentChatError.launchFailed(why) }
                 self.pendingPicks = self.pendingPicks.filter { !self.appliedMode && $0.key == modeID }
                 self.setStartingNote(nil)
@@ -5400,6 +5568,7 @@ final class AgentPaneChat {
             } catch {
                 guard self.phase == .starting else { return }
                 self.isWaking = false
+                if self.movesToNewVersion, !self.hasMessageWaiting { return self.restAfterFailedMove() }
                 var why = Self.reopenReason(error, agent: self.choice.displayName)
                 if let exit = self.exitedWhileStarting,
                    error as? AgentChatError == .closed || error as? AgentChatError == .launchFailed(exit) {
