@@ -1261,8 +1261,6 @@ final class AgentPaneController {
             pane.composer.placeholder = newChatPlaceholder
         }
         refreshProjectPage()
-        // (2026-12-27) A question is up, and what is written here answers it.
-        if chat?.questionForMessage != nil, !pane.composerCard.isArchivedOff { pane.composer.placeholder = "Answer \(name)…" }
         pane.offersHistory = chat?.canListSessions ?? false
         pane.sendButton.isEnabled = (chat?.phase == .ready || chat?.phase == .resting || chat?.acceptsQueuedMessage == true)
             && !pane.composerCard.isArchivedOff
