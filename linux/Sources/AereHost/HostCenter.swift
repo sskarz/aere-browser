@@ -177,18 +177,18 @@ public final class HostCenter {
         if let key {
             guard let chat = chats[key], chat.record.project == projectID else { return .goneChat }
             if chat.record.isResolved, let full = threadsAreFull(projectID) { return full }
-            return chat.write(HostMessage(text: text)).map { .init($0) }
+            return chat.hear(text).map { .init($0) }
         }
-        if let chat = coordinator(of: projectID) { return chat.write(HostMessage(text: text)).map { .init($0) } }
+        if let chat = coordinator(of: projectID) { return chat.hear(text).map { .init($0) } }
         await agents.look()
         // Someone wrote first meanwhile.
-        if let chat = coordinator(of: projectID) { return chat.write(HostMessage(text: text)).map { .init($0) } }
+        if let chat = coordinator(of: projectID) { return chat.hear(text).map { .init($0) } }
         guard let kind = pick(project.agent) else {
             return .init("No agent is installed on this machine. Install Claude Code, Codex, Antigravity, OpenCode or GitHub Copilot there first.")
         }
         let chat = HostChat(HostRecord(key: UUID(), project: projectID, isCoordinator: true, kind: kind, title: project.name), center: self)
         chats[chat.key] = chat
-        return chat.write(HostMessage(text: text)).map { .init($0) }
+        return chat.hear(text).map { .init($0) }
     }
 
     func pick(_ wanted: HostAgentKind?) -> HostAgentKind? {

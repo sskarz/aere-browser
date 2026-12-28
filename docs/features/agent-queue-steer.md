@@ -51,6 +51,7 @@ credentials, and changes nothing in any harness.
 
 ## Edge cases
 
+A question of the agent's is on screen: the message is the answer to it, not one more in the queue (`coordinator-inbox.md`, Cards).
 Starting / waking / waiting for a slot: queued, first message once ready. Slash commands: always after the turn.
 Files and a page selection travel with the queued message (back into the box on Edit, deleted on ×). Steer refused:
 becomes "Queued" for after the turn. Turn ended before the steer was read: next message. Failed turn: the queue waits

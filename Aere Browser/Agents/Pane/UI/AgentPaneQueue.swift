@@ -185,6 +185,8 @@ struct AgentPaneQueuedMessage: Equatable, Identifiable {
     var typed: String?
     /// Written on another device: it never goes into this Mac's box by itself.
     var isFromAfar = false
+    /// The `ask_person` question it is the answer to.
+    var answers: AgentChatQuestion?
 }
 
 /// The person's queue in one chat: pure state, kept by `AgentPaneChat` (unit tested on its own).
@@ -226,12 +228,13 @@ struct AgentPaneMessageQueue: Equatable {
     /// Adds a message; nil when the queue is full.
     @discardableResult
     mutating func add(_ text: String, files: [AgentPaneAttachment], context: [AgentChatContent] = [], contextNames: String? = nil,
-                      delivery: AgentPaneQueueDelivery, typed: String? = nil, isFromAfar: Bool = false) -> AgentPaneQueuedMessage? {
+                      delivery: AgentPaneQueueDelivery, typed: String? = nil, isFromAfar: Bool = false, answers: AgentChatQuestion? = nil) -> AgentPaneQueuedMessage? {
         guard items.count < Self.maxItems else { return nil }
         var item = AgentPaneQueuedMessage(id: nextID, text: text, files: files, context: context, contextNames: contextNames,
                                           delivery: delivery)
         item.typed = typed
         item.isFromAfar = isFromAfar
+        item.answers = answers
         nextID += 1
         items.append(item)
         return item
