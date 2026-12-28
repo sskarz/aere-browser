@@ -3036,11 +3036,17 @@ extension AgentPaneE2ETests {
         XCTAssertNotEqual(rig.launcher.folders.last??.path, AgentChatFolders.unseen.path, "a chat somebody talks in has a folder of its own")
         var now = usage(82, account: "sam@example.com")
         (now.contextUsed, now.contextSize) = (84_200, 200_000)
+        (now.cost, now.costCurrency) = (4.82, "USD")
+        now.lastTurn = .init(total: 90_000, input: 2_000, output: 6_000, thought: 1_500, cacheRead: 80_000, cacheWrite: 2_000)
         client.emitForTests(.usage(now))
         _ = await waitUntil(timeout: 5) { said("claude", in: key)?.full != nil && said("claude")?.limits.first?.meters.first?.used == 0.82 }
         XCTAssertEqual(said("claude", in: key)?.full, 0.42)
         XCTAssertEqual(said("claude")?.limits.first?.meters.first?.used, 0.82)
         XCTAssertNil(said("claude")?.plan)
+        XCTAssertEqual(said("claude", in: key)?.reply, .init(total: 90_000, cacheRead: 80_000, cacheWrite: 2_000, newInput: 2_000, answer: 4_500, thinking: 1_500))
+        XCTAssertNil(said("claude", in: key)?.whole)
+        XCTAssertEqual(said("claude", in: key)?.atRates, "$4.82")
+        XCTAssertNil(said("claude")?.reply, "what a chat used isn't the plan's")
         // The same limits again with a fuller chat: what another chat heard meanwhile isn't undone.
         RemoteHostUsage.heard(usage(90), before: AgentChatUsage(), from: .claude)
         now.contextUsed = 100_000

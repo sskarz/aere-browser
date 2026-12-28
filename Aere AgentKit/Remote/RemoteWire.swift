@@ -879,6 +879,9 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
     public var title: String
     /// What the host calls it, where it knows better than the title: "Discord: send message".
     public var words: String?
+    /// The step as that Mac's own chat says it: "Waiting to run the tests", "Aere: start a thread \u{00B7} claude: Fix the export". Only an Aere
+    /// from after beta 54 says it.
+    public var line: String?
     public var kind: String
     /// `AgentChatToolStatus`'s raw value.
     public var status: String

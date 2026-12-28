@@ -113,6 +113,11 @@ final class RemoteHostSignIns {
         RemoteHost.shared.projectsChanged()
     }
 
+    /// The person signed it out here, and it is signed in again: in a terminal, say.
+    func isBackHere(_ kind: AgentPaneAgentKind) {
+        if known[kind.rawValue]?.isSignedOutHere == true { signedInHere(kind) }
+    }
+
     /// The first device came since Aere started: what was signed out before still is, until it answers or somebody signs it in.
     func recall() {
         for kind in AgentPaneAgentKind.allCases where known[kind.rawValue].map({ $0.isOut == true && !$0.isSignedOutHere }) == true { AgentPaneSignInMemory.stillSignedOut(kind) }
@@ -147,6 +152,8 @@ final class RemoteHostSignIns {
     private(set) var looking: Task<Void, Never>?
     /// A phone signs an agent in, or whose account it is is being looked at.
     var isBusy: Bool { !checking.isEmpty || runs.values.contains { !$0.step.isOver } }
+    /// A phone began to sign it in, and whose account it is now isn't known yet.
+    func isUnsettled(_ kind: AgentPaneAgentKind) -> Bool { isBeingSignedIn(kind) || known[kind.rawValue]?.isUnchecked == true }
     func isBeingSignedIn(_ kind: AgentPaneAgentKind) -> Bool { checking.contains(kind) || runs[kind].map { !$0.step.isOver } ?? false }
 
     /// A phone came: whose the agents' accounts are, and how long they are signed in. Asks nothing of a model.
@@ -179,7 +186,7 @@ final class RemoteHostSignIns {
     }
 
     /// Of Claude Code or Codex. Nil: it doesn't say.
-    private static func account(_ route: AgentSignInRoute) async -> ClaudeCodeAccount? {
+    static func account(_ route: AgentSignInRoute) async -> ClaudeCodeAccount? {
         switch route {
         case .acp(let launch): return await ClaudeCodeAccount.read(launch: launch)
         case .codex(let launch):

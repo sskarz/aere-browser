@@ -11,7 +11,7 @@ import Foundation
 import SwiftUI
 
 struct ChatsHome: View {
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     /// Under these heights there is no room for the drawing: on a screen on its side, below a card about a Mac, in large letters. Mostly with the keyboard.
     nonisolated private static let rooms: [CGFloat] = [190, 330, 400]
     /// How many of them the page is under.
@@ -56,7 +56,7 @@ struct TopRoom: View {
 /// How things stand, as a drawing and in words.
 private struct Greeting: View {
     let isLow: Bool
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.isOverKeyboard) private var isOverKeyboard
 
     private static let numbers = ["One thing needs", "Two things need", "Three things need", "Four things need", "Five things need", "Six things need", "Seven things need", "Eight things need", "Nine things need"]

@@ -59,7 +59,7 @@ private struct Holds: ViewModifier {
     let acts: () -> [HoldAct]
     @State private var held: UUID?
     @State private var last = Last()
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
     /// Not observed: it changes with every frame of a scroll. An open card asks it what can be done by now: an answer gets longer meanwhile.
     private final class Last {
@@ -132,7 +132,7 @@ struct HoldCard: View {
     /// Below or above, as it opened: with other words in it, it doesn't change sides.
     @State private var opensBelow: Bool?
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 212
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.verticalSizeClass) private var height
 
@@ -271,7 +271,7 @@ struct NameField: View {
     @State private var id = UUID()
     @State private var last = Last()
     @FocusState private var isOn: Bool
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     /// Not observed: it changes with every frame of a scroll.
     private final class Last { var frame = CGRect.zero }
 
@@ -324,7 +324,7 @@ extension View {
 }
 
 private struct EndsNaming: ViewModifier {
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     func body(content: Content) -> some View {
         content.simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
