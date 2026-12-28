@@ -22,6 +22,21 @@
 import AereAgentKit
 import Foundation
 
+/// What the tasks asking for OpenAI's plugin manifests have found so far. They leave their answer here and return nothing,
+/// rather than carrying a path and its manifest out of the task group: Swift 6.4.4 in Release dropped that `String` store into
+/// the child's indirect result buffer, and `TaskGroup::offer` dereferenced the uninitialised value (a crash at 0x20).
+/// A class with a lock, because the tasks finish side by side.
+private nonisolated final class CodexManifestReads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [String: Data] = [:]
+    private var stopped = false
+
+    var manifests: [String: Data] { lock.withLock { kept } }
+    var isStopped: Bool { lock.withLock { stopped } }
+    func keep(_ path: String, _ data: Data) { lock.withLock { kept[path] = data } }
+    func stop() { lock.withLock { stopped = true } }
+}
+
 @MainActor
 final class ProjectMarketplace {
     static let shared = ProjectMarketplace()
@@ -232,28 +247,32 @@ final class ProjectMarketplace {
         let file = try await get(ProjectPluginCatalog.codexFile), end = Date().addingTimeInterval(limit)
         let paths = ProjectPluginCatalog.codexManifests(file)
         guard !paths.isEmpty else { throw ProjectPluginArchive.broken }
-        let manifests = await withTaskGroup(of: (String, Result<Data, Error>).self) { group in
-            var rest = paths[...], found: [String: Data] = [:]
+        let reads = CodexManifestReads()
+        await withTaskGroup(of: Void.self) { group in
+            var rest = paths[...]
             func next() {
-                guard Date() < end, let path = rest.popFirst() else { return }
+                guard !Task.isCancelled, !reads.isStopped, Date() < end, let path = rest.popFirst() else { return }
                 group.addTask {
-                    do { return (path, .success(try await get(path))) } catch { return (path, .failure(error)) }
+                    do {
+                        let data = try await get(path)
+                        reads.keep(path, data)
+                    } catch ProjectPluginDownload.Failure.notThere {
+                        // (It has none: that is all there is to know.)
+                        reads.keep(path, Data("{}".utf8))
+                    } catch ProjectPluginDownload.Failure.tooOften {
+                        // (Asked too often: no more are asked for; those already on their way still count.)
+                        reads.stop()
+                    } catch {
+                        // (Not read: as it was in `older`, or has only its name.)
+                    }
                 }
             }
             // (Eight at a time.)
             for _ in 0..<8 { next() }
-            for await (path, answer) in group {
-                switch answer {
-                case .success(let data): found[path] = data
-                // (It has none: that is all there is to know.)
-                case .failure(ProjectPluginDownload.Failure.notThere): found[path] = Data("{}".utf8)
-                case .failure(ProjectPluginDownload.Failure.tooOften): rest = []
-                case .failure: break
-                }
-                next()
-            }
-            return found
+            for await _ in group { next() }
         }
+        try Task.checkCancellation()
+        let manifests = reads.manifests
         guard !manifests.isEmpty else { throw ProjectPluginArchive.broken }
         return .init(list: ProjectPluginCatalog.codexPublic(file, manifests: manifests, older: older), isWhole: manifests.count == Set(paths).count)
     }

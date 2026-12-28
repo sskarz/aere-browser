@@ -190,6 +190,20 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         var all: [String] { lock.withLock { names } }
     }
 
+    private nonisolated final class Load: @unchecked Sendable {
+        private let lock = NSLock()
+        private var began = 0, running = 0, most = 0
+        func begin() { lock.withLock { began += 1; running += 1; most = max(most, running) } }
+        func end() { lock.withLock { running -= 1 } }
+        var count: Int { lock.withLock { began } }
+        var peak: Int { lock.withLock { most } }
+    }
+
+    private func manyPlugins(_ count: Int) -> Data {
+        let many = (0..<count).map { #"{"name": "p\#($0)", "source": {"source": "local", "path": "./plugins/p\#($0)"}}"# }.joined(separator: ",")
+        return Data("{\"plugins\": [\(many)]}".utf8)
+    }
+
     func testOpenAIsMarketplaceIsWholeOrIsAskedAgainSoon() async throws {
         let many = (0..<40).map { #"{"name": "p\#($0)", "source": {"source": "local", "path": "./plugins/p\#($0)"}}"# }.joined(separator: ",")
         let file = Data("{\"plugins\": [\(many)]}".utf8), manifest = Data(#"{"version": "1"}"#.utf8)
@@ -215,6 +229,45 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertFalse(reading.isWhole)
         XCTAssertLessThanOrEqual(asked, 9)
         XCTAssertEqual(reading.list.count, 40, "the others have their names")
+    }
+
+    func testOpenAIsManifestsAreAskedForEightAtATime() async throws {
+        let file = manyPlugins(24), manifest = Data(#"{"version": "1"}"#.utf8), load = Load()
+        let reading = try await ProjectMarketplace.codexPublicList { path in
+            if path == ProjectPluginCatalog.codexFile { return file }
+            load.begin()
+            defer { load.end() }
+            try await Task.sleep(for: .milliseconds(20))
+            return manifest
+        }
+        XCTAssertTrue(reading.isWhole)
+        XCTAssertEqual(load.count, 24)
+        XCTAssertGreaterThan(load.peak, 1, "manifests are read side by side")
+        XCTAssertLessThanOrEqual(load.peak, 8, "eight at a time")
+    }
+
+    func testCancellingOpenAIsMarketplaceStopsAskingForManifests() async throws {
+        let file = manyPlugins(40), manifest = Data(#"{"version": "1"}"#.utf8), load = Load()
+        let task = Task {
+            try await ProjectMarketplace.codexPublicList { path in
+                if path == ProjectPluginCatalog.codexFile { return file }
+                load.begin()
+                defer { load.end() }
+                try await Task.sleep(for: .seconds(10))
+                return manifest
+            }
+        }
+        // (Wait until the eight on their way have started.)
+        var waits = 0
+        while load.count < 8 && waits < 500 {
+            try await Task.sleep(for: .milliseconds(10))
+            waits += 1
+        }
+        XCTAssertEqual(load.count, 8)
+        task.cancel()
+        let outcome = await task.result
+        XCTAssertThrowsError(try outcome.get()) { XCTAssertTrue($0 is CancellationError, "cancelled, not failed: \($0)") }
+        XCTAssertEqual(load.count, 8, "no more are asked for after cancelling")
     }
 
     /// A list that fails is asked for again by itself, not before two minutes, and the good ones stay for their hour.
