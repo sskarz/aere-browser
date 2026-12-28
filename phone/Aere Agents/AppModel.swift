@@ -108,7 +108,8 @@ struct NewMessage: Codable, Equatable {
 
 @Observable
 final class AppModel {
-    /// One for the app: iOS starts it for an alert before there is a screen.
+    /// One for the app: iOS starts it for an alert before there is a screen. The screens take it from here, not from SwiftUI's environment: SwiftUI ends
+    /// the app when a page is laid out where that is missing, as on 2026-12-26 (docs/features/iphone-app.md).
     static let shared = AppModel()
 
     let macs: PhoneMacs
@@ -174,6 +175,9 @@ final class AppModel {
         set { if newValue != setupNow, !isWriting || (newValue != nil && newValue != .commands) { Keyboard.putAway() }; setupNow = newValue }
     }
     private var setupNow: Setup?
+    /// "Tokens" is unfolded in a chat's usage, and whose are shown there.
+    var showsTokens = false
+    var tokenSpan = RemoteUsage.Span.reply
     /// The threads or artifacts on screen are searched.
     var searchesPage: Bool {
         get { searchesPageNow }

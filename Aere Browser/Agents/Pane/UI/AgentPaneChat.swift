@@ -586,6 +586,7 @@ final class AgentPaneChat {
     /// (Inkwell review) What the chat knew before its agent woke from rest, shown until the new process reports each part
     /// afresh (its first reports are partial: an account, a plan).
     private var usageBeforeWake = AgentChatUsage()
+    private var totalBeforeWake: AgentChatUsage.Tokens?
     /// (Chat redesign) Files waiting to go with the next message, and the copies of sent ones (removed on close).
     let attachments = AgentPaneAttachmentStore()
     /// (Media in chats) The pictures, videos and sounds of its answers and steps.
@@ -2838,6 +2839,7 @@ final class AgentPaneChat {
             let why: String
             if case .notSignedIn = error as? AgentChatError {
                 if isOnlyRead, resume == nil, !hasMessageWaiting { AgentPaneSignInMemory.foundSignedOut(choice.kind) } else { AgentPaneSignInMemory.set(choice.kind, needsSignIn: true) }
+                if AgentCredentials.isRealApp { AgentPaneSignInMemory.ask(choice.kind) }
                 why = Self.signedOutLine(choice.displayName, goesOn: hasCopy)
             } else {
                 why = Self.describe(error, agent: choice.displayName)
@@ -3905,6 +3907,7 @@ final class AgentPaneChat {
             // and Settings link as a start that failed for it. Only Claude Code (seen doing it), and only when its words
             // are about signing in: a bare -32000 or another service's 401 keeps the agent's own words.
             AgentPaneSignInMemory.messageNeedsSignIn(choice.kind)
+            if AgentCredentials.isRealApp { AgentPaneSignInMemory.ask(choice.kind) }
             refusedSignedOut = entries.last { if case .user = $0.kind { $0.from == nil } else { false } }.flatMap { if case .user(let text, _) = $0.kind { text } else { nil } }
             text = Self.signedOutLine(choice.displayName, goesOn: entries.contains(where: Self.showsOutput))
         } else {
@@ -4632,6 +4635,12 @@ final class AgentPaneChat {
             clientSendsTurnEnded = true
             turnEndsSeen += 1
             if phase == .running { turnEndedEarly = true }
+            let kept = usageBeforeWake.afterTurn(total: usage.chatTotal, was: totalBeforeWake)
+            if kept != usageBeforeWake {
+                usageBeforeWake = kept
+                (usage.lastTurn, usage.lastTurnModels) = (nil, [])
+                onChange?(.usage)
+            }
         case .background(let tasks, let inTurn):
             backgroundChanged(tasks: tasks, inTurn: inTurn)
         case .usage(let reported):
@@ -5506,7 +5515,7 @@ final class AgentPaneChat {
                 let client = try launcher.makeClient(for: self.choice.kind, model: self.model,
                                                      projectFolder: self.workplace.workingFolder ?? self.keptFolder,
                                                      profileID: self.profileID, kit: kit)
-                self.usageBeforeWake = self.usage
+                (self.usageBeforeWake, self.totalBeforeWake) = (self.usage, self.usage.chatTotal)
                 self.attach(client)
                 let before = launcher.programStamp(for: self.choice.kind)
                 let info = try await self.sayingWhenAsked { try await client.start() }

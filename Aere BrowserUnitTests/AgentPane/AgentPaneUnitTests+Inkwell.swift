@@ -36,6 +36,55 @@ extension AgentPaneUnitTests {
         // cumulativeUsage (ACP's running total) replaces the chat's total.
         AgentChatUsageParsing.applyUsageUpdate(["cumulativeUsage": ["totalTokens": 500, "outputTokens": 100]], to: &usage)
         XCTAssertEqual(usage.chatTotal?.total, 500)
+        XCTAssertTrue(usage.chatTotalModels.isEmpty)
+        // claude-agent-acp from 0.120 says it by model too.
+        AgentChatUsageParsing.applyUsageUpdate(["cumulativeUsage": ["totalTokens": 900, "outputTokens": 100, "models": [
+            ["model": "large", "usage": ["totalTokens": 800]], ["model": "small", "usage": ["totalTokens": 0]], ["usage": ["totalTokens": 100]]]]], to: &usage)
+        XCTAssertEqual(usage.chatTotal?.total, 900)
+        XCTAssertEqual(usage.chatTotalModels, [.init(model: "large", tokens: .init(total: 800))])
+        // The one that did most comes first, whatever order the agent says them in (Claude Code: the title's small one first).
+        AgentChatUsageParsing.applyUsageUpdate(["cumulativeUsage": ["totalTokens": 900, "models": [
+            ["model": "small", "usage": ["totalTokens": 100]], ["model": "large", "usage": ["totalTokens": 800]]]]], to: &usage)
+        XCTAssertEqual(usage.chatTotalModels.map(\.model), ["large", "small"])
+        AgentChatUsageParsing.applyUsageUpdate(["cumulativeUsage": ["totalTokens": 900, "models": (1...12).map { ["model": "m\($0)", "usage": ["totalTokens": $0]] }]], to: &usage)
+        XCTAssertEqual(usage.chatTotalModels.map(\.model), (5...12).reversed().map { "m\($0)" }, "of many, the largest")
+        AgentChatUsageParsing.applyUsageUpdate(["used": 91_000], to: &usage)
+        XCTAssertEqual(usage.chatTotal?.total, 900, "an update without it keeps it")
+        AgentChatUsageParsing.applyUsageUpdate(["cumulativeUsage": ["totalTokens": 0, "models": [[String: Any]]()]], to: &usage)
+        XCTAssertNil(usage.chatTotal, "nothing used yet is nothing to show")
+        XCTAssertTrue(usage.chatTotalModels.isEmpty)
+    }
+
+    func testWhatARunningTotalGained() {
+        let before = AgentChatUsage.Tokens(total: 1_000, input: 900, output: 100, cacheRead: 500)
+        let after = AgentChatUsage.Tokens(total: 3_000, input: 2_700, output: 300, thought: 50, cacheRead: 2_000)
+        XCTAssertEqual(after.gained(since: before), .init(total: 2_000, input: 1_800, output: 200, thought: 50, cacheRead: 1_500))
+        XCTAssertEqual(before.gained(since: .init(total: 0)), before)
+        XCTAssertNil(before.gained(since: before), "a turn that used none")
+        XCTAssertNil(before.gained(since: after))
+        XCTAssertNil(AgentChatUsage.Tokens(total: 5_000, input: 800).gained(since: before), "a part went back: another count")
+    }
+
+    func testCodexDays() {
+        func bucket(_ date: Any, _ tokens: Any) -> [String: Any] { ["startDate": date, "tokens": tokens] }
+        let answer: [String: Any] = ["dailyUsageBuckets": [bucket("2026-12-02", 20), bucket("2026-12-01", 10), bucket("soon", 5), bucket("2026-12-03", "x"), bucket("2026-12-04", 0)]]
+        func days(_ answer: [String: Any], on today: String) -> [AgentChatUsage.Day] {
+            AgentChatUsageParsing.codexDays(answer, now: try! Date(today + "T20:00:00Z", strategy: .iso8601), timeZone: .gmt)
+        }
+        XCTAssertEqual(days(answer, on: "2026-12-04"), [.init(date: "2026-12-01", tokens: 10), .init(date: "2026-12-02", tokens: 20), .init(date: "2026-12-03", tokens: 0), .init(date: "2026-12-04", tokens: 0)])
+        let many: [String: Any] = ["dailyUsageBuckets": (10...30).map { bucket("2026-11-\($0)", $0) }]
+        XCTAssertEqual(days(many, on: "2026-11-30").map(\.tokens), Array(17...30))
+        XCTAssertEqual(days(many, on: "2026-11-29").map(\.tokens), Array(17...30), "it is tomorrow already where Codex counts")
+        // Codex leaves out the days without use: they are days all the same.
+        let gaps: [String: Any] = ["dailyUsageBuckets": [bucket("2026-11-13", 7), bucket("2026-12-22", 4), bucket("2026-12-26", 21)]]
+        let shown = days(gaps, on: "2026-12-27")
+        XCTAssertEqual(shown.map(\.date), (13...26).map { "2026-12-\($0)" }, "nothing said of the 27th yet: not a made-up 0")
+        XCTAssertEqual(shown.map(\.tokens), [0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 21])
+        let odd: [String: Any] = ["dailyUsageBuckets": [bucket("2026-12-26", 21), bucket("2026-12-27", 3), bucket("2099-01-01", 9)]]
+        XCTAssertEqual(days(odd, on: "2026-12-27").map(\.tokens), [21, 3], "a day far ahead hides none")
+        XCTAssertTrue(days(gaps, on: "2027-03-01").isEmpty, "none in the last two weeks")
+        XCTAssertTrue(days(["dailyUsageBuckets": [bucket("2026-12-01", 0)]], on: "2026-12-01").isEmpty)
+        XCTAssertTrue(AgentChatUsageParsing.codexDays(["dailyUsageBuckets": NSNull()]).isEmpty)
     }
 
     func testInkwellNewInputReadsTheSameWhetherCacheIsInsideInputOrBeside() {
@@ -88,14 +137,23 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(open.shape, .thoughtBesideOutput)
         XCTAssertEqual(open.newInput, 1_000)
         XCTAssertEqual(open.thoughtInsideOutput, false)
-        let items = AgentInkwell.tokenItems(open, prefix: "t", agent: "OpenCode")
-        XCTAssertEqual(items.map(\.title), ["Read from cache", "Written to cache", "New input", "Written by OpenCode", "Thinking"])
+        let shown = AgentInkwell.tokens(open, models: [])
+        XCTAssertEqual(shown, .init(total: 10_000, cacheRead: 3_500, cacheWrite: 500, newInput: 1_000, answer: 2_000, thinking: 3_000))
+        XCTAssertEqual(shown?.addsUp, true)
+        // Claude Code and Codex count it in the answer.
+        let inside = AgentInkwell.tokens(.init(total: 90_000, input: 2_000, output: 6_000, thought: 1_500, cacheRead: 80_000, cacheWrite: 2_000), models: [])
+        XCTAssertEqual(inside?.answer, 4_500)
+        XCTAssertEqual(inside?.thinking, 1_500)
+        XCTAssertEqual(inside?.addsUp, true)
         // Counts that add up in no known way: nothing derived, the agent's own input count under its own name.
         let odd = AgentChatUsage.Tokens(total: 999, input: 100, output: 50, cacheRead: 10)
         XCTAssertNil(odd.shape)
         XCTAssertNil(odd.newInput)
         XCTAssertNil(odd.cacheShare)
-        XCTAssertEqual(AgentInkwell.tokenItems(odd, prefix: "t", agent: "X").map(\.title), ["Read from cache", "Input", "Written by X"])
+        let asSaid = AgentInkwell.tokens(odd, models: [])
+        XCTAssertEqual(asSaid?.parts.map(\.name), ["Read from cache", "Input", "Answer"])
+        XCTAssertEqual(asSaid?.addsUp, false, "no bar is drawn of parts that aren't the whole")
+        XCTAssertNil(AgentInkwell.tokens(nil, models: []))
     }
 
     func testInkwellAWokenChatKeepsWhatItKnewUntilTheAgentReportsItAfresh() {
@@ -123,6 +181,11 @@ extension AgentPaneUnitTests {
         carry = carry.dropping(whatIsIn: later)
         XCTAssertNil(later.filled(from: carry).cost, "a part the new agent reported isn't brought back")
         XCTAssertEqual(later.filled(from: carry).lastTurn?.total, 900, "a part it hasn't reported yet still shows")
+        // A turn of the new one: the reply from before is the last one only while the chat's total stands.
+        let was = AgentChatUsage.Tokens(total: 5_000)
+        XCTAssertEqual(carry.afterTurn(total: was, was: was).lastTurn?.total, 900)
+        XCTAssertEqual(carry.afterTurn(total: nil, was: nil).lastTurn?.total, 900)
+        XCTAssertNil(carry.afterTurn(total: .init(total: 6_000), was: was).lastTurn)
     }
 
     func testInkwellQuotaAccountAndPromptAnswer() throws {
@@ -156,6 +219,10 @@ extension AgentPaneUnitTests {
         ], to: &usage)
         XCTAssertEqual(usage.lastTurn?.total, 900)
         XCTAssertEqual(usage.lastTurnModels.map(\.model), ["m1"], "a model with nothing to report is left out")
+        var turn = AgentChatUsage()
+        AgentChatUsageParsing.applyPromptAnswer(["usage": ["totalTokens": 900], "_meta": ["quota": ["model_usage": [
+            ["model": "small", "token_count": ["totalTokens": 100]], ["model": "large", "token_count": ["totalTokens": 800]]]]]], to: &turn)
+        XCTAssertEqual(turn.lastTurnModels.map(\.model), ["large", "small"], "the one that did most first")
         // Claude Code's own `/context` (no model call) answers with zeros: the last real reply stays.
         AgentChatUsageParsing.applyPromptAnswer([
             "usage": ["totalTokens": 0, "inputTokens": 0, "outputTokens": 0, "cachedReadTokens": 0, "cachedWriteTokens": 0],
@@ -257,6 +324,8 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(usage.lastTurn?.cacheRead, 80_000)
         XCTAssertEqual(usage.lastTurn?.thought, 1_500)
         XCTAssertEqual(usage.lastTurnModels.map(\.model), ["fake-large", "fake-small"])
+        XCTAssertEqual(usage.chatTotal?.total, 1_210_000)
+        XCTAssertEqual(usage.chatTotalModels.map(\.model), ["fake-large", "fake-small"])
         XCTAssertEqual(usage.pools.first?.meters.first?.usedPercent, 40, "the pushed update replaced the limits")
         // The usage arrives before the turn's end (the same ordered stream).
         let usageIndex = try XCTUnwrap(log.events.lastIndex { if case .usage = $0 { true } else { false } })
@@ -284,13 +353,25 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(read, "\(log.events)")
         XCTAssertEqual(lastUsage(log)?.pools.first?.meters.map(\.usedPercent), [48, 9])
         try await ask(client, "inkwell")
-        let counted = await waitUntil { self.lastUsage(log)?.contextUsed == 61_000 && self.lastUsage(log)?.pools.first?.meters.first?.usedPercent == 55 }
+        let counted = await waitUntil { self.lastUsage(log)?.contextUsed == 61_000 && self.lastUsage(log)?.pools.first?.meters.first?.usedPercent == 55 && self.lastUsage(log)?.days.isEmpty == false }
         XCTAssertTrue(counted, "\(log.events)")
         let usage = try XCTUnwrap(lastUsage(log))
         XCTAssertEqual(usage.contextSize, 258_000, "another thread's numbers are not this chat's")
         XCTAssertEqual(usage.chatTotal?.total, 150_000)
         XCTAssertEqual(usage.pools.first?.meters.map(\.usedPercent), [55, 9])
         XCTAssertEqual(usage.isSubscription, true)
+        XCTAssertEqual(usage.days.map(\.tokens), [2_000_000, 8_300_000, 4_200_000])
+        // The thread is new: all of its tokens are the first reply's. The second one's are what it added.
+        _ = await waitUntil { self.lastUsage(log)?.lastTurn != nil }
+        XCTAssertEqual(lastUsage(log)?.lastTurn, usage.chatTotal)
+        try await ask(client, "inkwell again")
+        _ = await waitUntil { self.lastUsage(log)?.lastTurn?.total == 61_000 }
+        XCTAssertEqual(lastUsage(log)?.chatTotal?.total, 211_000)
+        XCTAssertEqual(lastUsage(log)?.lastTurn, .init(total: 61_000, input: 60_000, output: 1_000, thought: 300, cacheRead: 50_000, cacheWrite: 0))
+        // One that used none leaves it.
+        try await ask(client, "hello")
+        _ = await waitUntil { log.turnEnds.count == 3 }
+        XCTAssertEqual(lastUsage(log)?.lastTurn?.total, 61_000)
         await client.close()
     }
 
@@ -306,7 +387,7 @@ extension AgentPaneUnitTests {
         var items = AgentInkwell.items(usage, agent: "OpenCode", details: false, offersContextCommand: false, now: now)
         XCTAssertEqual(items.map(\.title), ["Context", "84k of 200k tokens", "OpenCode doesn't report plan limits."])
         XCTAssertEqual(items[1].value, "42% full")
-        XCTAssertFalse(items.contains { $0.id == AgentInkwell.detailsID }, "nothing under Details: no Details row")
+        XCTAssertFalse(items.contains { $0.id == AgentInkwell.detailsID }, "no tokens reported: no such row")
 
         // Paying per token: the cost shows up front.
         usage.cost = 0.18
@@ -314,7 +395,7 @@ extension AgentPaneUnitTests {
         items = AgentInkwell.items(usage, agent: "OpenCode", details: false, offersContextCommand: false, now: now)
         XCTAssertTrue(items.contains { $0.id == "aere.agentPane.usage.cost" && $0.value == "$0.18" })
 
-        // A plan: limits up front, the API-rate price only under Details with its note.
+        // A plan: limits up front, the API-rate price only under Tokens.
         usage.isSubscription = true
         usage.cost = 3.12
         usage.pools = [AgentChatUsage.Pool(id: "plan", label: "Plan usage", meters: [
@@ -328,19 +409,76 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(five?.fraction, 0.31)
         XCTAssertTrue(five?.value?.hasPrefix("31% used · resets ") == true, five?.value ?? "")
         XCTAssertEqual(items.first { $0.id == "aere.agentPane.usage.plan.opus" }?.tone, .accent)
-        XCTAssertEqual(items.last?.id, AgentInkwell.detailsID)
+        // Folded: the row says how many, and what is in it is there for the unfolding.
+        XCTAssertEqual(items.last?.id, AgentInkwell.contextCommandID)
+        let fold = items.first { $0.id == AgentInkwell.detailsID }
+        XCTAssertEqual(fold?.title, "Tokens")
+        XCTAssertEqual(fold?.value, "90k")
+        XCTAssertEqual(fold?.isOn, false)
+        XCTAssertFalse(items.contains { $0.title.contains("API rates") })
 
         items = AgentInkwell.items(usage, agent: "Claude Code", details: true, offersContextCommand: true, now: now)
-        let titles = items.map(\.title)
-        XCTAssertTrue(titles.contains("Last reply"))
-        XCTAssertTrue(titles.contains("Read from cache"))
-        XCTAssertTrue(titles.contains("Price at API rates"))
-        XCTAssertEqual(items.first { $0.id == "aere.agentPane.usage.turn.cacheRead" }?.value, "80k · 89%")
-        XCTAssertEqual(items.first { $0.id == "aere.agentPane.usage.turn.newInput" }?.value, "2k · 2%")
-        XCTAssertEqual(items.last?.id, AgentInkwell.contextCommandID)
-        XCTAssertFalse(titles.contains("Whole chat"), "no running total reported: none shown")
+        XCTAssertEqual(items.first { $0.id == AgentInkwell.detailsID }?.isOn, true)
+        let said = items.compactMap(\.usage).first
+        XCTAssertEqual(said?.spans, [.reply], "no running total reported: none shown")
+        XCTAssertEqual(said?.reply?.parts.map(\.count), [80_000, 2_000, 2_000, 4_500, 1_500])
+        XCTAssertEqual(said?.atRates, "$3.12")
+        XCTAssertNil(said?.spent)
         XCTAssertFalse(AgentInkwell.items(usage, agent: "Claude Code", details: true, offersContextCommand: false, now: now)
             .contains { $0.id == AgentInkwell.contextCommandID })
+
+        // The whole chat's, once that is asked for.
+        usage.chatTotal = AgentChatUsage.Tokens(total: 1_210_000)
+        items = AgentInkwell.items(usage, agent: "Claude Code", details: true, span: .whole, offersContextCommand: false, now: now)
+        XCTAssertEqual(items.first { $0.id == AgentInkwell.detailsID }?.value, "1.21M")
+        // An agent that says one number alone has nothing to unfold.
+        (usage.lastTurn, usage.cost) = (nil, nil)
+        items = AgentInkwell.items(usage, agent: "X", details: true, offersContextCommand: false, now: now)
+        XCTAssertFalse(items.contains { $0.id == AgentInkwell.detailsID })
+        XCTAssertEqual(items.first { $0.id == "aere.agentPane.usage.total" }?.value, "1.21M")
+    }
+
+    /// What is unfolded says it all to VoiceOver, switches whose tokens it shows, and fits from the narrowest menu on.
+    func testTheTokensUnfolded() throws {
+        var usage = AgentChatUsage()
+        usage.isSubscription = true
+        usage.cost = 4.82
+        usage.costCurrency = "USD"
+        usage.lastTurn = .init(total: 90_000, input: 2_000, output: 6_000, thought: 1_500, cacheRead: 80_000, cacheWrite: 2_000)
+        usage.chatTotal = .init(total: 1_210_000, input: 1_180_000, output: 30_000, cacheRead: 1_100_000, cacheWrite: 60_000)
+        usage.chatTotalModels = [.init(model: "fake-large", tokens: .init(total: 1_200_000)), .init(model: "fake-small", tokens: .init(total: 10_000))]
+        usage.days = (1...14).map { .init(date: String(format: "2026-12-%02d", $0), tokens: $0 * 1_000) }
+        let said = AgentInkwell.report(usage, of: "claude"), view = AgentUsageDetailsView()
+        view.show(said, span: .reply)
+        let reply = view.words
+        for word in ["80k", "2k", "4.5k", "1.5k", "$4.82"] { XCTAssertTrue(reply.contains(word), "\(word) in \(reply)") }
+        view.show(said, span: .whole)
+        let whole = view.words
+        for word in ["1.1M", "60k", "20k", "30k", "fake-large", "fake-small"] { XCTAssertTrue(whole.contains(word), "\(word) in \(whole)") }
+        XCTAssertNotEqual(reply, whole)
+        for width in [CGFloat(240), 300, 340, 420] {
+            let height = view.height(forWidth: width)
+            XCTAssertGreaterThan(height, 100)
+            view.frame = NSRect(x: 0, y: 0, width: width, height: height)
+            view.layoutSubtreeIfNeeded()
+            for button in view.subviews.compactMap({ $0 as? AgentUsageSpanButton }) {
+                XCTAssertTrue(view.bounds.contains(button.frame), "\(button.frame) in \(view.bounds)")
+            }
+        }
+    }
+
+    /// As tall folded as without it, and a press on the row makes the room.
+    func testTheTokensRowUnfoldsInItsMenu() {
+        var usage = AgentChatUsage()
+        (usage.contextUsed, usage.contextSize) = (84_000, 200_000)
+        usage.lastTurn = .init(total: 90_000, input: 2_000, output: 6_000, thought: 1_500, cacheRead: 80_000, cacheWrite: 2_000)
+        func menu(_ isOpen: Bool) -> AgentPaneMenuView { AgentPaneMenuView(name: "usage", items: AgentInkwell.items(usage, agent: "OpenCode", details: isOpen, offersContextCommand: false)) }
+        let folded = menu(false), open = menu(true)
+        XCTAssertGreaterThan(open.height(forWidth: 340), folded.height(forWidth: 340) + 60)
+        for menu in [folded, open] {
+            menu.frame = NSRect(x: 0, y: 0, width: 340, height: menu.height(forWidth: 340))
+            menu.layoutSubtreeIfNeeded()
+        }
     }
 
     private func headerPane(width: CGFloat, inTab: Bool, name: String, status: String) -> AgentPaneView {
@@ -525,7 +663,9 @@ extension AgentPaneUnitTests {
         usage.contextSize = 200_000
         usage.isSubscription = true
         usage.cost = 3
-        usage.pools = [AgentChatUsage.Pool(id: "plan", label: "Plan usage", meters: [AgentChatUsage.Meter(id: "a", label: "Weekly limit", usedPercent: 3)])]
+        usage.pools = [AgentChatUsage.Pool(id: "plan", label: "Plan usage", meters: ["5-hour limit", "Weekly limit", "Fable, weekly"].map {
+            AgentChatUsage.Meter(id: $0, label: $0, usedPercent: 3)
+        })]
         usage.lastTurn = AgentChatUsage.Tokens(total: 90_000, input: 2_000, output: 6_000, thought: 1_500, cacheRead: 80_000, cacheWrite: 2_000)
         let items = AgentInkwell.items(usage, agent: "Claude Code", details: true, offersContextCommand: true)
         XCTAssertGreaterThan(AgentPaneMenuView(name: "usage", items: items).height(forWidth: 340), AgentPaneMenuView.maxHeight)
