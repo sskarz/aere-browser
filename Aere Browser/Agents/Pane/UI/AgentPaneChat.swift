@@ -974,8 +974,8 @@ final class AgentPaneChat {
             }
         case .idle, .starting, .waiting, .running: break
         }
-        // (Codex's questions) The person's answer isn't turned away for others' messages (few can be open at once).
-        guard from == Self.codexAnswerSource || queuedMessages.count(where: { $0.from == from }) < Self.maxQueuedMessages else { return false }
+        // (Codex's questions, `ask_person`) The person's answer isn't turned away for others' messages (few can be open at once).
+        guard from == Self.codexAnswerSource || from == Self.aereAnswerSource || queuedMessages.count(where: { $0.from == from }) < Self.maxQueuedMessages else { return false }
         queuedMessages.append((text, from, copied(forward), raw))
         return true
     }

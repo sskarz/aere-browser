@@ -6,6 +6,7 @@ What it does depends on the last line of the message:
   ask <title>          asks for permission, then says what came of it
   plan <count>         asks to approve a plan with so many steps, then says what came of it
   tool <name> <json>   calls one of the tools it was given over MCP, and says the answer
+  tools <json>         calls several in one turn ([[name, arguments], ...]), and says the last answer
   mode <id>            goes into that mode by itself; without an id: says which one it is in
   run <command>        runs it in its folder, and says what it printed
   wait                 works until it is stopped
@@ -90,6 +91,10 @@ def prompt(id, params):
             say(session, tools.about["instructions"])
         else:
             say(session, tools.ask("tools/call", {"name": name, "arguments": json.loads(arguments or "{}")})["content"][0]["text"])
+    elif word == "tools":
+        for name, arguments in json.loads(rest):
+            answer = sessions[session]["tools"].ask("tools/call", {"name": name, "arguments": arguments})
+        say(session, answer["content"][0]["text"])
     elif word == "run":
         call = {"toolCallId": f"call-{id}", "title": rest, "kind": "execute", "status": "in_progress"}
         update(session, {"sessionUpdate": "tool_call", **call})

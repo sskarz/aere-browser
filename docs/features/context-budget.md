@@ -25,8 +25,9 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | Messages between agents | appended user turns ("From thread t2 (an agent, not the person):") | the sender's words | appended |
 | Tool results (list_threads, read_thread …) | after the call, in the conversation | read_thread ≤ 12,000 characters | appended |
 
-Nothing is added to a person's message: what an agent gets for a message is exactly what its bubble shows (`AgentPaneChat.sentText`),
-and Aere never edits system prompts, settings or launch flags. The one exception (Sanskar's pick, 2026-12-17): a Codex
+Nothing is added to a message the person writes in a chat: the agent gets what its bubble shows (`AgentPaneChat.sentText`). Two
+kinds carry a line of Aere's that says where they come from: an answer to an `ask_person` card and a message the coordinator forwards.
+Aere never edits system prompts, settings or launch flags. The one exception (Sanskar's pick, 2026-12-17): a Codex
 project chat gets a fixed two-sentence role note as `developerInstructions`, because Codex shows Aere's MCP notes but
 never acted on them (0 of 21 probe runs); see agents-redesign.md. A Codex coordinator's has one more sentence while the person
 has "Answer your other projects" on (2026-12-24, [project-to-project.md](project-to-project.md)): the one setting that is part of
@@ -55,12 +56,14 @@ an agent's instructions. Switching it costs a Codex coordinator one uncached req
 8. **Facts, not orders** (2026-12-29, Sanskar: nothing we add may force how an agent works, so that Aere keeps fitting as agents change).
    What Aere says to an agent (a tool's description and answers, a role, a note, a skill) says what there is and what happens: "their pick
    comes as your next message", not "End your turn now". How it works, when it is done and how good it has to be is the agent's.
-   Limits that keep the person safe stay orders ("never ask for the key in the chat"). When an agent can't manage without an order, that
-   is Sanskar's choice: say which agent and what it did. So far that is the roles of a project's coordinator and threads, and Codex's note.
-9. **Aere never reads its own words back.** What the app does with a message (fold it, mark it) hangs on a value Aere keeps beside it, not on
+   Limits that keep the person safe stay orders. When an agent can't manage without an order, that
+   is Sanskar's choice: say which agent and what it did. Still orders today: the roles of a
+   project's coordinator and threads, the `aere-projects` skill, Codex's note, and the last line of a note to the coordinator.
+9. **Nothing new reads Aere's own words back.** What the app does with a message (fold it, mark it) hangs on a value Aere keeps beside it, not on
    a phrase in the text, so the text can change with the agents.
-10. **A tool with a big input says little up front.** Name the kinds in the list and tell the fields when it is called without them
-    (as `project_setup` does, PR 465), or put the detail in a file of the skill that only that work opens.
+   Four older places still do: `AgentChatHeld.goAhead`, `AgentPickUp`, `ProjectOutsider.told` and `ProjectNoteLine.note(of:)`.
+10. **A tool with a big input says little up front.** Name the kinds in the list and tell the fields when it is called without them,
+    or put the detail in a file of the skill that only that work opens.
 
 ## How it is checked
 
