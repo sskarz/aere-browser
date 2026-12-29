@@ -103,8 +103,7 @@ final class ProjectMarketplace {
 
     /// The card of a plugin a project has: by where its files are from, for another may have its name by now.
     func listing(of plugin: ProjectPlugin) -> ProjectPluginListing? {
-        func isIts(_ listing: ProjectPluginListing) -> Bool { listing.offers.contains { $0.source.isSamePlace(as: plugin.source) } }
-        return listing(plugin.listing).flatMap { isIts($0) ? $0 : nil } ?? listings.first(where: isIts)
+        listing(plugin.listing).flatMap { plugin.isOne(of: $0) ? $0 : nil } ?? listings.first(where: plugin.isOne)
     }
 
     /// Every marketplace something came from, in their order.

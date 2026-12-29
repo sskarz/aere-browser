@@ -932,6 +932,23 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertFalse(ProjectPlugins.putBack(again, in: project), "its files are gone")
     }
 
+    /// anthropics/skills has all of its plugins in one folder.
+    func testTwoPluginsOfOneFolderAreTwoInAProject() async throws {
+        let project = project(), pdf = listing("pdf", [offer("acme/acme")]), art = listing("art", [offer("acme/acme")])
+        for card in [pdf, art] {
+            XCTAssertNil(ProjectPlugins.plugin(of: card, in: project), card.id)
+            let failure = await ProjectPlugins.add(try await fetched(plugin(), commit: commit), from: card.offers[0], of: card, keys: ["ACME_TOKEN": "s"], to: project)
+            XCTAssertNil(failure)
+        }
+        XCTAssertEqual(ProjectPlugins.plugins(in: project).map(\.id), ["pdf", "art"])
+        XCTAssertEqual(ProjectPlugins.plugin(of: art, in: project)?.id, "art")
+        // (Its card's id when another marketplace has one of that name.)
+        XCTAssertEqual(ProjectPlugins.plugin(of: listing("art@acme/acme", art.offers), in: project)?.id, "art")
+        let removed = try XCTUnwrap(ProjectPlugins.remove("pdf", in: project))
+        XCTAssertNil(ProjectPlugins.plugin(of: pdf, in: project))
+        XCTAssertTrue(ProjectPlugins.putBack(removed, in: project), "the other one is not it")
+    }
+
     func testAPluginThatCantBeSavedChangesNothing() async throws {
         let project = project(), card = listing("acme", [offer("acme/acme")])
         let download = try await fetched(plugin(), commit: commit)

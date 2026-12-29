@@ -502,7 +502,10 @@ final class AgentPluginsPage: SettingsFormView {
             guard let self else { return }
             guard runs.contains(where: { !said.contains($0) }) else { return self.bringThemOver() }
             // (Another agent's page is open by now: a question about this one would come out of nowhere.)
-            guard self.kind == .antigravity else { return }
+            guard self.kind == .antigravity else {
+                if !said.isEmpty { self.say("Claude Code’s plugins changed. Bring them over again.") }
+                return
+            }
             ItemDeleteConfirm.ask(AgentPluginsBoard.bringOverQuestion(runs), identifier: "aere.plugins.bringAsk", deleteTitle: "Bring Over", destructive: false, at: self.plusButton) { [weak self] in
                 self?.bringOver(knowing: runs)
             }
