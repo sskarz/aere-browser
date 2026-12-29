@@ -188,7 +188,7 @@ extension AgentPaneUnitTests {
         first.hasNoPools = true
         XCTAssertEqual(first.filled(from: before).pools, [])
         XCTAssertEqual(before.dropping(whatIsIn: first).pools, [])
-        XCTAssertFalse(AgentInkwell.items(first, agent: "OpenCode", details: false, offersContextCommand: false).contains { $0.title.contains("doesn't report plan limits") })
+        XCTAssertFalse(AgentInkwell.items(first, agent: "OpenCode", details: false, offersContextCommand: false, notesMissingLimits: false).contains { $0.title.contains("doesn't report plan limits") })
         // A turn of the new one: the reply from before is the last one only while the chat's total stands.
         let was = AgentChatUsage.Tokens(total: 5_000)
         XCTAssertEqual(carry.afterTurn(total: was, was: was).lastTurn?.total, 900)

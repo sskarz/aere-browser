@@ -181,7 +181,7 @@ final class AgentPayUnitTests: AereUnitTestCase {
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(sent.limits), as: UTF8.self).contains("Sam"), "whose it is stays here")
         // Signed out, no Go plan, and an answer in another shape.
         XCTAssertNil(AgentChatUsageParsing.openCodeGo(NSNull()))
-        XCTAssertNil(AgentChatUsageParsing.openCodeGo(["workspace": ["id": "org_1"], "budgets": [Any]()]))
+        XCTAssertNil(AgentChatUsageParsing.openCodeGo(["workspace": ["id": "org_1"], "budgets": [Any]()] as [String: Any]))
         XCTAssertNil(AgentChatUsageParsing.openCodeGo(["go": ["rolling": "a lot"]]))
     }
 
@@ -243,7 +243,7 @@ final class AgentPayUnitTests: AereUnitTestCase {
         XCTAssertEqual(ended, OpenCodeGoPlan(needsAccount: true))
         XCTAssertEqual(try asked(), 2)
         // An account without a Go plan.
-        try write(["workspace": ["id": "org_1"], "budgets": [Any]()], to: "limits.json", in: scratch)
+        try write(["workspace": ["id": "org_1"], "budgets": [Any]()] as [String: Any], to: "limits.json", in: scratch)
         await look.forget()
         let without = await look.plan(program: program, environment: environment, workingDirectory: folder)
         XCTAssertEqual(without, OpenCodeGoPlan(hasAccount: true))

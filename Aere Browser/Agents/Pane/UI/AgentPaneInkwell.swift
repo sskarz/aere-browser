@@ -201,8 +201,9 @@ enum AgentInkwell {
     /// The Inkwell menu's rows. `details`: what is under "Tokens" is unfolded; `span`: whose tokens. `offersContextCommand`: the agent lists `/context`.
     /// `tooOldForLimits`: the agent's version (or "" when unknown) is too old to report plan limits a newer one does
     /// (Antigravity before 1.5.31): the menu says so and offers to update it instead of saying it reports none.
+    /// `notesMissingLimits`: false for OpenCode, whose limits depend on the chat's model and on its website answering.
     /// `updateNote`: an update started from here runs or ran ("Updating Antigravity…"): said instead of the offer.
-    static func items(_ usage: AgentChatUsage, agent: String, details: Bool, span: RemoteUsage.Span = .reply, offersContextCommand: Bool, tooOldForLimits: String? = nil,
+    static func items(_ usage: AgentChatUsage, agent: String, details: Bool, span: RemoteUsage.Span = .reply, offersContextCommand: Bool, tooOldForLimits: String? = nil, notesMissingLimits: Bool = true,
                       updateNote: String? = nil, now: Date = Date()) -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = []
         if let used = usage.contextUsed, let size = usage.contextSize, let fraction = usage.contextFraction {
@@ -232,7 +233,7 @@ enum AgentInkwell {
             } else {
                 items.append(AgentPaneMenuItem(kind: .action, id: updateAgentID, title: "Update \(agent)", detail: "Gets its newest version"))
             }
-        } else if !usage.hasLimits, !usage.hasNoPools {
+        } else if !usage.hasLimits, notesMissingLimits {
             items.append(.note("\(agent) doesn't report plan limits."))
         }
         let said = report(usage, of: "")

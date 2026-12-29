@@ -45,6 +45,7 @@ public actor OpenCodeGoLook {
         while true {
             if let known = known[asked], Date().timeIntervalSince(known.began) < (known.plan == nil ? Self.failureKeptFor : Self.keptFor), known.plan == nil || known.began >= since { return known.plan }
             let turn = turn
+            let isNew = looking[asked] == nil
             let now = looking[asked] ?? (Task.detached {
                 let server = OpenCodeSignInServer(program: program, environment: environment, workingDirectory: workingDirectory)
                 let plan = try? await { try await server.start(); return try await server.goPlan() }()
@@ -58,7 +59,8 @@ public actor OpenCodeGoLook {
                 looking[asked] = nil
                 known[asked] = (found, now.began)
             }
-            if found == nil || now.began >= since { return found }
+            // (One that was already running may have asked before `since`.)
+            if found == nil || isNew || now.began >= since { return found }
         }
     }
 

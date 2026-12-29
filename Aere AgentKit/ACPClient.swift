@@ -547,11 +547,11 @@ public actor ACPClient: AgentChatClient {
             }
         } catch let error as AgentRPCError {
             showChangedPlan()
-            if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
             #if canImport(Security)
             if isOnGo { goFailedAt = Date() }
             askGoPlan()
             #endif
+            if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
             throw error.chatError
         }
         let reason = (answer?.object?["stopReason"] as? String).flatMap(AgentChatStopReason.init(rawValue:)) ?? .endTurn
@@ -610,6 +610,9 @@ public actor ACPClient: AgentChatClient {
                     if outcome != "succeeded" {
                         let said = step.error.map { AgentChatText.line($0) } ?? "OpenCode couldn't finish the command (\(AgentChatText.line(outcome)))."
                         continuation.yield(.failed(said))
+                        #if canImport(Security)
+                        if isOnGo { goFailedAt = Date() }  // (asked at the turn's end)
+                        #endif
                     }
                     return .endTurn
                 }
