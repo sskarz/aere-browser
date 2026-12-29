@@ -38,6 +38,8 @@
 #   writeplan    (ACP) a plan as agy 1.6.1 writes it: a file of its own, which the answer links to
 #   finalplan    (codex) the plan item of Codex's Plan mode
 #   nametitle    (ACP) names the session as claude-agent-acp does
+#   byhelper  helpers work while it writes: what they say, think and do comes in between, as OpenCode 2.6.7 and Claude's adapter
+#           0.120.1 mark it ("byhelper opencode" | "byhelper claude"), or as codex-cli 0.180 sends it (a thread of their own)
 #   plan    a plan                        permission  request_permission, reports the outcome in a message
 #   cancel  waits for cancel, then ends   fsread:<path> / fswrite:<path>  ask the client for a file, report the answer
 #   mcp:<tool> {json}              the same with arguments, told as a tool call first and after (like Claude Code)
@@ -673,6 +675,18 @@ def acp_answer(msg, text, blocks):
         if USAGE:
             send({"jsonrpc": "2.0", "method": "quota/status_update", "params": fake_quota(40)})
         acp_message("counted")
+    elif "byhelper" in text:
+        if "opencode" in text:
+            meta = {"opencode/child-session": {"id": "ses_child", "parentID": state["session"], "depth": 1, "title": "Prices"}}
+        else:
+            meta = {"claudeCode": {"parentToolUseId": "toolu_helper"}}
+        acp_message("No valid ")
+        for kind, words in (("agent_message_chunk", "A helper's report."), ("agent_thought_chunk", "A helper's thought.")):
+            acp_update({"sessionUpdate": kind, "content": {"type": "text", "text": words}, "_meta": meta})
+        acp_update({"sessionUpdate": "plan", "entries": [{"content": "A helper's plan", "priority": "high", "status": "pending"}], "_meta": meta})
+        acp_update({"sessionUpdate": "tool_call", "toolCallId": "h1", "title": "Prices: Search", "kind": "search", "status": "in_progress", "_meta": meta})
+        acp_update({"sessionUpdate": "tool_call_update", "toolCallId": "h1", "status": "completed", "_meta": meta})
+        acp_message("coupon code.")
     elif "stream" in text:
         for chunk in ["Hello", ", ", "world"]:
             acp_message(chunk)
@@ -1094,6 +1108,20 @@ def cx_prompt(msg):
         delta("edited")
     elif "markdown" in text:
         delta(MARKDOWN)
+    elif "byhelper" in text:
+        def helper(method, **fields):
+            cx_notify(method, dict({"threadId": "helper", "turnId": "h1", "rootTurnId": turn_id}, **fields))
+        delta("No valid ")
+        helper("item/started", item={"type": "agentMessage", "id": "hm", "text": ""}, startedAtMs=1)
+        helper("item/agentMessage/delta", itemId="hm", delta="A helper's ")
+        helper("item/reasoning/summaryTextDelta", itemId="hr", summaryIndex=0, delta="A helper's thought.")
+        helper("item/completed", item={"type": "agentMessage", "id": "hm", "text": "A helper's report."}, completedAtMs=2)
+        # (One that sent no deltas.)
+        helper("item/completed", item={"type": "agentMessage", "id": "hn", "text": "Another report."}, completedAtMs=2)
+        command = {"type": "commandExecution", "id": "h1", "command": "ls", "cwd": "/tmp", "status": "inProgress", "aggregatedOutput": None}
+        helper("item/started", item=command, startedAtMs=1)
+        helper("item/completed", item=dict(command, status="completed", aggregatedOutput="total 0", exitCode=0), completedAtMs=2)
+        delta("coupon code.")
     elif "stream" in text:
         for chunk in ["Hello", ", ", "world"]:
             delta(chunk)

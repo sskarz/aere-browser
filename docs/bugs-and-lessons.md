@@ -7168,3 +7168,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The chat remembers that it goes along with its end, until somebody moves it up, by the place the scroll view really has. Whatever leads to the end asks that first, and if iOS has let go, the chat goes back there softly, never under a finger.
 - **Verification:** In a simulated iPhone 17 Pro with a log of every frame. Many tiny pulls in one answer: the end lost for good in 2 of 2 runs before, in none of 3 after. A line that breaks and a question while reading further up: pulled to the end before, not after. Not seen on a real iPhone, so it isn't certain that this is all of what Sanskar saw.
 - **Lesson:** "Is it at the end" can't be asked of one moment in a page that grows. Keep what the reader wants, and change it only by what the reader does.
+
+### 2487. What an agent's helpers wrote stood in the chat as its answer, in pieces (2026-12-29)
+- **Area:** Agent pane, projects, Aere Agents, Linux host
+- **Symptom:** Sanskar, with OpenCode and four background agents: a long answer cut every few words, also in the middle of a word, by "Thought 1 s". One saved chat had 231 pieces.
+- **Root Cause:** OpenCode 2.6.7 sends all that a helper writes, thinks and does in the session of the agent that sent it, marked only by `_meta["opencode/child-session"]`. Claude Code's adapter does the same with `_meta.claudeCode.parentToolUseId`, and Codex sends it on the same line with another `threadId`. Aere looked at none of these for words and thoughts. So a helper's report was the agent's answer, and each thought of another one cut it.
+- **Files / Symbols:** `ACPClient.isByHelper`, `CodexAppServerClient.isHelpersWords`, `AgentChatToolCall.isByHelper`, `AgentPaneChat.addAboveAnswer`, `HostChat.addAboveAnswer`, `ProjectChatStore.mended`.
+- **Fix / Mitigation:** A helper's words, thoughts and plan stay out of the chat; its steps are shown. One that comes while the agent writes goes with the steps above the answer. Chats saved in pieces are put together when they are read. Where two helpers' sentences were mixed, they stay mixed: nothing in the file says whose they were.
+- **Verification:** `testOnlyTheStepsOfAnAgentsHelpersAreTold`, `testOnlyTheStepsOfCodexsHelpersAreTold`, `AgentHelpersWordsUnitTests`, `testAnAgentsHelpersDontCutItsAnswer`.
+- **Lesson:** A session or a line isn't one speaker. Ask of every message who says it before it goes into the answer.

@@ -366,9 +366,44 @@ enum ProjectChatStore {
     /// What the line of a saved tool trail starts with.
     nonisolated static let savedStepsPrefix = "Earlier: "
 
+    /// (2026-12-29) Up to beta 56 what an agent's helpers wrote stood in the chat as its answer, cut wherever another of them had a
+    /// thought. In a chat saved then, the pieces are put together again.
+    nonisolated static func mended(_ stored: [ProjectChatRecord.Entry]) -> [ProjectChatRecord.Entry] {
+        var out: [ProjectChatRecord.Entry] = []
+        out.reserveCapacity(stored.count)
+        for entry in stored {
+            let last = out.count - 1
+            if entry.type == "agent", last > 0, isOnlyAThought(out[last]), out[last - 1].type == "agent", goesOn(out[last - 1].text, with: entry.text) {
+                out.removeLast()
+                out[last - 1].text += entry.text
+            } else {
+                out.append(entry)
+            }
+        }
+        return out
+    }
+
+    /// "Thought 1 s", as it was saved, or saved again since.
+    private nonisolated static func isOnlyAThought(_ entry: ProjectChatRecord.Entry) -> Bool {
+        guard entry.type == "activity" || entry.type == "notice" else { return false }
+        let line = entry.text.hasPrefix(savedStepsPrefix) ? entry.text.dropFirst(savedStepsPrefix.count) : entry.text[...]
+        guard line.hasPrefix("Thought "), line.hasSuffix(" s") else { return false }
+        return Int(line.dropFirst(8).dropLast(2)) != nil
+    }
+
+    /// `next` is the rest of a sentence, or of a word, that `text` breaks off in. (A message of its own begins with neither a space nor
+    /// a small letter, as a rule.)
+    private nonisolated static func goesOn(_ text: String, with next: String) -> Bool {
+        guard let end = text.last, let start = next.first else { return false }
+        if start == " " { return true }
+        if start.isNewline || ".!?:…)]\"”*`".contains(end) { return false }
+        guard end.isLetter || end.isNumber else { return true }
+        return start.isLowercase || start.isNumber || ",.;:!?)%’'".contains(start)
+    }
+
     /// Saved entries as transcript rows (a tool trail comes back as its one-line summary).
     static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool)] {
-        stored.compactMap { entry in
+        mended(stored).compactMap { entry in
             switch entry.type {
             case "user": return (.user(text: entry.text, context: nil), entry.from, entry.note, entry.typed, entry.folds == true)
             case "agent": return (.agent(text: entry.text), nil, nil, nil, false)

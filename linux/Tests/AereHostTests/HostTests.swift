@@ -151,6 +151,19 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(mac.texts(chat, "user").last, "say back")
     }
 
+    /// Bug class (2026-12-29): what a helper wrote and did cut the agent's answer into pieces.
+    func testAnAgentsHelpersDontCutItsAnswer() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, "helper No valid coupon code.")
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat) == ["No valid coupon code."] }, "\(mac.texts(chat))")
+        let rows = mac.chats[chat]?.entries ?? []
+        XCTAssertEqual(rows.map(\.kind), ["user", "activity", "agent"])
+        XCTAssertEqual(rows.dropFirst().first?.activity?.tools.map(\.status), ["completed"])
+        XCTAssertEqual(rows.dropFirst().first?.activity?.isRunning, false)
+        XCTAssertEqual(rows.dropFirst().first?.activity?.thought, "")
+    }
+
     func testAnAgentWithoutItsOldSessionIsToldWhatWasSaid() throws {
         machine = try Machine()
         let identity = RemoteIdentity()

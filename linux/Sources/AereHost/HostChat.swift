@@ -552,8 +552,12 @@ final class HostChat {
         center.save(self)
     }
 
+    /// When the agent's last words came.
+    private var lastWordsAt: Date?
+
     private func hearText(_ text: String) {
         guard !text.isEmpty else { return }
+        lastWordsAt = Date()
         if !replyIsWhole, let last = record.entries.indices.last, record.entries[last].kind == "agent", record.entries[last].isStreaming == true {
             guard record.entries[last].text.utf8.count < Self.maxText else { return }
             record.entries[last].text += text
@@ -592,17 +596,47 @@ final class HostChat {
             if index < record.entries.count - 1, let row = record.entries[index].activity, row.isRunning, !Self.hasOpenStep(row) { close(index) }
             return
         }
+        if addAboveAnswer(call) { return }
         activity { row in
             self.endThought(&row)
-            var tool = Self.tool(call)
-            tool.take(began: Date(), ended: call.isOpen ? nil : Date())
-            row.tools.append(tool)
-            if row.tools.count > Self.maxTools {
-                // (Not one that still runs: a helper is the oldest of its own steps.)
-                row.tools.remove(at: row.tools.firstIndex { !$0.isOpen } ?? 0)
-                row.dropped += 1
-            }
+            Self.add(call, to: &row)
         }
+    }
+
+    private static func add(_ call: AgentChatToolCall, to row: inout RemoteActivity) {
+        var tool = tool(call)
+        tool.take(began: Date(), ended: call.isOpen ? nil : Date())
+        row.tools.append(tool)
+        if row.tools.count > maxTools {
+            // (Not one that still runs: a helper is the oldest of its own steps.)
+            row.tools.remove(at: row.tools.firstIndex { !$0.isOpen } ?? 0)
+            row.dropped += 1
+        }
+    }
+
+    /// A helper works on while the agent writes: its new step goes with the steps above the answer, as on the Mac
+    /// (`AgentPaneChat.addAboveAnswer`). A row of its own would cut the answer in two there.
+    private func addAboveAnswer(_ call: AgentChatToolCall) -> Bool {
+        guard call.isByHelper, !replyIsWhole, let lastWordsAt, Date().timeIntervalSince(lastWordsAt) < 5,
+              let answer = record.entries.indices.last, record.entries[answer].kind == "agent", record.entries[answer].isStreaming == true else { return false }
+        for index in record.entries.indices.reversed() {
+            if record.entries[index].kind == "user" { break }
+            guard var row = record.entries[index].activity else { continue }
+            Self.add(call, to: &row)
+            record.entries[index].activity = row
+            if !row.isRunning { record.entries[index].text = Self.summary(row) }
+            return true
+        }
+        // The first steps of this turn: they take the answer's row, and the answer the next one.
+        var words = record.entries[answer]
+        var steps = RemoteEntry(id: words.id, kind: "activity"), row = RemoteActivity(isRunning: true)
+        Self.add(call, to: &row)
+        steps.activity = row
+        record.entries[answer] = steps
+        words.id = record.nextEntry
+        record.nextEntry += 1
+        record.entries.append(words)
+        return true
     }
 
     /// A step that just ended says when. (One that goes on again has no end.)

@@ -457,6 +457,8 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var isHelper = false
     /// The call of the helper whose step this is.
     public var helper: String?
+    /// A helper took this step, not the agent itself (`helper` says which one, where the harness does). It can come while the agent writes.
+    public var isByHelper = false
     /// It hasn't said that it ended.
     public var isOpen: Bool { status == .pending || status == .inProgress }
     public var waitsForPermission: Bool { permission == .waiting && isOpen }
