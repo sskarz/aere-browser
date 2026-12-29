@@ -378,7 +378,7 @@ final class RemoteHostUpdates {
         let held = held
         self.held = []
         for one in held {
-            guard let device = one.connection.device, isLetIn(device) else { continue }
+            guard let device = one.connection.device, isLetIn(device), RemoteHost.shared.isPhone(device) == one.connection.isPhone else { continue }
             one.connection.take(one.request)
         }
         changed()

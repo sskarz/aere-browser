@@ -152,6 +152,9 @@ class AgentAttentionOverlayView: NSView {
     /// page: it says the same in its own caption line (`AgentMonitorCardView.message(for:)`).
     var showsNote = true
 
+    /// Whether Stop is at the right end of the header (or of the pill): the small mark lies left of it.
+    var hasStop = false
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 

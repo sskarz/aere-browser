@@ -22,11 +22,15 @@ import Foundation
 
 nonisolated enum PageLookScript {
     /// `makesDark`: this WebKit has no Adaptive Dark Mode, so the script makes the dark look too. Off is only the few lines
-    /// that stop it, and that let a frame report itself.
-    static func source(on: Bool, makesDark: Bool) -> String {
-        guard on else { return parts[0].replacingOccurrences(of: "__ON__", with: "false") + "})();" }
-        return parts.joined().replacingOccurrences(of: "__ON__", with: "true")
-            .replacingOccurrences(of: "__MAKES__", with: makesDark ? "dark light" : "light")
+    /// that stop it, and that let a frame report itself. `isChosen`: the person chose the look for this site, so it wins
+    /// over a page that asks to stay as it is ("only light").
+    static func source(on: Bool, isChosen: Bool, makesDark: Bool) -> String {
+        guard on else { return start(parts[0], on: false, isChosen: false) + "})();" }
+        return start(parts[0], on: true, isChosen: isChosen) + parts[1].replacingOccurrences(of: "__MAKES__", with: makesDark ? "dark light" : "light")
+    }
+
+    static func start(_ text: String, on: Bool, isChosen: Bool) -> String {
+        text.replacingOccurrences(of: "__ON__", with: "\(on)").replacingOccurrences(of: "__CHOSEN__", with: "\(isChosen)")
     }
 
     private static let parts = AerePageScript.compact(template).components(separatedBy: "/* on */\n")
@@ -43,17 +47,20 @@ nonisolated enum PageLookScript {
 
     private static let template = #"""
     (() => {
-      const ON = __ON__;
+      const ON = __ON__, CHOSEN = __CHOSEN__;
       if (window !== top && !window.__aereLookFrame) {
         window.__aereLookFrame = true;
-        const tell = (on) => { try { window.webkit.messageHandlers.aere.postMessage({ kind: 'look', on }); } catch (e) {} };
-        tell(ON);
-        addEventListener('pageshow', (event) => { if (event.persisted) { tell(!!(window.__aereLook && window.__aereLook.on)); } });
+        const tell = (on, chosen) => { try { window.webkit.messageHandlers.aere.postMessage({ kind: 'look', on, chosen }); } catch (e) {} };
+        tell(ON, CHOSEN);
+        addEventListener('pageshow', (event) => { if (event.persisted) { const look = window.__aereLook; tell(!!(look && look.on), !!(look && look.chosen)); } });
       }
-      if (window.__aereLook) { window.__aereLook.set(ON); return; }
+      if (window.__aereLook) { window.__aereLook.set(ON, CHOSEN); return; }
       /* on */
       const type = document.contentType;
-      if (type && type !== 'text/html' && type !== 'application/xhtml+xml') { return; }
+      if (type && type !== 'text/html' && type !== 'application/xhtml+xml') {
+        if (window === top) { try { window.webkit.messageHandlers.aere.postMessage({ kind: 'look', keeps: '' }); } catch (e) {} }
+        return;
+      }
       /// The looks this script makes: "dark", "light". Where WebKit makes the dark one, only its links are helped (`lift`).
       const MAKES = '__MAKES__'.split(' ');
       const MARK = 'data-aere-look';
@@ -119,13 +126,30 @@ nonisolated enum PageLookScript {
       const groundState = (value) => cached(grounds, value, () => { const c = parse(value); return c && c.a > 0.5 ? groundFits(c) : null; });
       const inkState = (value) => cached(inks, value, () => { const c = parse(value); return !!c && c.a > 0.5 && inkFits(c); });
       // ---- What the page is
-      /// The page says itself that it comes in `target`, or that it wants to be left alone ("only"). Read before a sheet
-      /// of ours is worn.
+      /// `chosen`: the person chose this look for the site. `onlyLook`: the only look the page wants to have ("only light").
+      /// null: not read yet.
+      let chosen = false, onlyLook = null;
+      /// The app's switch for this site shows what the page really looks like, and WebKit's own dark look isn't for it.
+      const tellOnlyLook = () => {
+        if (window !== top) { return; }
+        try { window.webkit.messageHandlers.aere.postMessage({ kind: 'look', keeps: onlyLook }); } catch (e) {}
+      };
+      /// The page says itself that it comes in `target`, or that it wants to be left alone ("only"), which counts for as
+      /// long as the person didn't choose. Read before a sheet of ours is worn.
       const declares = () => {
         const own = getComputedStyle(document.documentElement).colorScheme;
         const meta = document.querySelector('meta[name="color-scheme" i]');
         const words = own && own !== 'normal' ? own : (meta && meta.content) || '';
-        return new RegExp('\\b(only|' + target + ')\\b', 'i').test(words);
+        const [only, light, dark] = ['only', 'light', 'dark'].map((word) => new RegExp('\\b' + word + '\\b', 'i').test(words));
+        // (With a sheet of ours on that says it too, these are its words.)
+        if (!sheet || (mode === 'lifted' && !onlyLook)) {
+          let its = only && light !== dark ? (light ? 'light' : 'dark') : '';
+          const c = its && pageGround();
+          // It says one thing and is painted another.
+          if (c && (lightness(c) > 0.5 ? 'light' : 'dark') !== its) { its = ''; }
+          if (its !== onlyLook) { onlyLook = its; tellOnlyLook(); }
+        }
+        return (target === 'dark' ? dark : light) || (only && !chosen);
       };
       /// The blocks in `el` that hold content, through wrappers without a box of their own (`display: contents`).
       const blocks = (el) => [...el.children].slice(0, 60).filter((x) => !SKIP.test(x.tagName))
@@ -280,18 +304,45 @@ nonisolated enum PageLookScript {
       //</walk>
       /// An icon cut out of its block by a mask: the block's ground is its ink, and turns like one.
       const isMask = (el, style) => (style.maskImage || style.webkitMaskImage || 'none') !== 'none' && style.backgroundImage === 'none' && el.childElementCount === 0 && !el.textContent.trim();
+      /// The ground that `::before` or `::after` lays over an element's own, behind its words: white paper in a black frame
+      /// (Sentry's menu). null: there is none.
+      const paperState = (el, style) => {
+        if (style.isolation !== 'isolate' && style.transform === 'none' && (style.position === 'static' || style.zIndex === 'auto')) { return null; }
+        for (const part of ['::before', '::after']) {
+          const own = getComputedStyle(el, part);
+          if (own.position !== 'absolute' || !(parseInt(own.zIndex) < 0) || /^(none|normal)$/.test(own.content)) { continue; }
+          // (One that comes in under the pointer.)
+          if (own.opacity < 0.5 || own.visibility !== 'visible' || own.transform !== 'none' || own.scale !== 'none' || own.clipPath !== 'none') { continue; }
+          if (parseFloat(own.width) >= el.offsetWidth * 0.9 && parseFloat(own.height) >= el.offsetHeight * 0.9) { return groundState(own.backgroundColor); }
+        }
+        return null;
+      };
+      /// Words can lie on a box beside them (a switch's black half): whether that one stays as it was made. null: there is
+      /// none, or it has a picture.
+      const besideState = (el, kept) => {
+        const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+        for (let one = el.previousElementSibling, n = 0; one && n < 6; one = one.previousElementSibling, n += 1) {
+          const css = getComputedStyle(one), isImage = css.backgroundImage !== 'none' || !!pictureIn(one);
+          if (!isImage && groundState(css.backgroundColor) === null) { continue; }
+          const b = one.getBoundingClientRect(), how = markOf(one);
+          if (b.left <= x && b.right >= x && b.top <= y && b.bottom >= y) { return isImage ? null : how === 'keep' || (kept && how !== 'turn'); }
+        }
+        return null;
+      };
       /// Whether `el` stays as its makers coloured it: by its own ground, else as what it stands on (`kept`).
       const keeps = (el, style, color, kept, ink) => {
         // Body's ground is the page's, unless the root has one of its own.
         if (el === document.body && (veiled || !ground(getComputedStyle(document.documentElement)))) { return kept; }
         // What stands on a picture of its own stays as it was made, whatever colour is under the picture.
         if (isCovered(style)) { return true; }
-        const fits = groundState(style.backgroundColor);
+        const own = groundState(style.backgroundColor), fits = own === null ? null : paperState(el, style) ?? own;
         // A see-through box on a picture (a field on Netflix's first screen) is part of how that was made.
         if (fits !== null) { return fits || (kept && parse(style.backgroundColor).a < 0.95 && el.offsetWidth < innerWidth / 2 && el.offsetHeight < innerHeight / 2); }
         // Light words on a ground that turns dark stand on something we can't see: a picture behind them. (Not a button's
         // black that nobody chose: on a dark page there is only an icon in it.)
         const odd = color !== ink && inkState(color) && !(target === 'light' && el.localName === 'button');
+        const beside = odd && !hasPhoto(style) ? besideState(el, kept) : null;
+        if (beside !== null) { return beside; }
         return kept || hasPhoto(style) || odd || overPicture(el, style) || standsOnKept(el, style);
       };
       /// The first picture in an element; looked up once until the page adds something.
@@ -601,9 +652,15 @@ nonisolated enum PageLookScript {
       const LIFT = '@media screen{a[' + MARK + '=ink]:link:not(:hover){color:#00a!important}a[' + MARK + ']{transition:none!important}' +
         '[' + MARK + '=shade]{background-color:rgba(0,0,0,.5)!important}' +
         ':is([' + MARK + '=invert],[' + MARK + '=dim],' + OVER + '){filter:invert(1) hue-rotate(180deg)!important}}';
+      /// (WebKit leaves the colours of a page alone that says "only light". Chosen all the same: it is a plain light one.)
+      const PLAIN = '@media screen{:root{color-scheme:light!important}}';
       const help = (why) => {
+        const before = onlyLook;
         if (declares() || pageFits()) { clear(); mode = 'native'; return; }
-        if (mode !== 'lifted') { mode = 'lifted'; sheet = make(LIFT); } else if (why < 2 || !isTime(why)) { return; }
+        if (mode !== 'lifted') { mode = 'lifted'; sheet = make(onlyLook ? PLAIN + LIFT : LIFT); }
+        // (It said so only now.)
+        else if (onlyLook !== before) { sheet.replaceSync(PLAIN + LIFT); }
+        else if (why < 2 || !isTime(why)) { return; }
         queue.add(document.body);
         plan();
       };
@@ -864,22 +921,30 @@ nonisolated enum PageLookScript {
       };
       let on = false;
       /// The web view's appearance is the look the page should have, so `prefers-color-scheme` tells it, in every frame.
-      const follow = () => {
+      const follow = (isNew) => {
         const look = prefersDark.matches ? 'dark' : 'light';
         const next = on ? look : 'off';
-        if (next === target) { return; }
+        if (next === target && !isNew) { return; }
         if (target !== 'off') { stop(); }
         target = next;
         if (next !== 'off') { start(); }
       };
-      prefersDark.addEventListener('change', follow);
+      prefersDark.addEventListener('change', () => follow());
       window.__aereLook = {
-        set(value) { on = value; follow(); },
+        set(value, isChosen) {
+          // Whether it was chosen changes only a page that asks to stay as it is.
+          const isNew = onlyLook && onlyLook !== target && chosen !== isChosen;
+          [on, chosen] = [value, isChosen];
+          follow(isNew);
+          // (A page from the history.)
+          if (onlyLook !== null) { tellOnlyLook(); }
+        },
         get on() { return on; },
+        get chosen() { return chosen; },
         get mode() { return mode; },
         get target() { return target; },
       };
-      window.__aereLook.set(ON);
+      window.__aereLook.set(ON, CHOSEN);
     })();
     """#
 }

@@ -127,7 +127,7 @@ final class ScribbleMenuButton: NSView {
         set {
             button.title = newValue
             switch button.look {
-            case .card: button.setAccessibilityLabel(newValue)
+            case .solid, .bare, .row, .stop, .card: button.setAccessibilityLabel(newValue)
             case .popUp: sayChoice()
             case .flat: break
             }

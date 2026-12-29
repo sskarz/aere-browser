@@ -98,8 +98,9 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
   them. Aere reads that line back (`ProjectOutsider.told`), or the person would seem to have said it.
 - **When another agent takes over a chat**, the note says what the person asked, not what other projects' agents wrote. If one of those
   writes first, the note doesn't call that message the person's.
-- **If a woken agent can't start**, its message is lost. The sender is told that it was asleep, and what to do if nothing
-  comes back.
+- **If the agent can't start**, its message is lost. The person reads that in the chat that wrote it (`whenItCantStart`), and the same words
+  may be sent again. The sender is only told that the other one is starting: with "if nothing comes back, ask the person to open that
+  project" (until 2026-12-29), a thread that only waited reported itself as stuck.
 
 A message from another project also lets the receiving project's thread updates reach its coordinator again
 (`ProjectInbox.otherProjectWrote`): they stop after 6 with nothing from the person, and the person may never write there.

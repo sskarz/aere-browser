@@ -129,12 +129,13 @@ final class RemoteHostConnection {
         }
         guard !isWaiting, let greeting = RemoteWire.read(RemoteGreeting.self, from: line) else { return }
         // Before this Mac says its name: nobody it doesn't know gets that far while its page isn't open.
-        if isDirect, case .hello(_, _, let id, _, _, _) = greeting, let host {
-            guard host.mayAsk(id, on: self) else { return refuse(.notLooking) }
+        if isDirect, case .hello(_, _, let id, _, _, let kind) = greeting, let host {
+            guard host.mayAsk(id, as: RemoteDeviceKind(said: kind), on: self) else { return refuse(.notLooking) }
         }
         guard let step = handshake?.receive(greeting) else { return }
         // Before the answer goes out. One that is refused anyway doesn't count.
-        if case .hello(_, _, let id, _, _, _) = greeting, case .send = step, let host, !host.mayTry(id, on: self) { return refuse(.tryLater) }
+        if case .hello(_, _, let id, _, _, let kind) = greeting, case .send = step, let host,
+           !host.mayTry(id, as: RemoteDeviceKind(said: kind), on: self) { return refuse(.tryLater) }
         switch step {
         case .send(let greeting): sendLine(RemoteWire.line(greeting))
         case .refuse(let why): refuse(why)
@@ -316,7 +317,8 @@ final class RemoteHostConnection {
         host.lastPressAt = ProcessInfo.processInfo.systemUptime
         keep(Task { @MainActor [weak self] in
             for one in earlier { await one?.value }
-            guard host.isStillAllowed(device) else {
+            // As what it was when it asked.
+            guard host.isStillAllowed(device), host.isPhone(device) == isPhone else {
                 self?.send(.done(id: id, problem: RemoteHost.isNotLetIn))
                 return
             }
