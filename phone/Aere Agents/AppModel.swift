@@ -203,6 +203,8 @@ final class AppModel {
     /// What a finger rests on offers this (`HoldCard`).
     var held: Held?
     var naming: Naming?
+    /// The pages' own questions that iOS shows (`coversPages`).
+    var alerts: Set<UUID> = []
     /// The instructions that are being written, and what stood there: a phone that is unfolded makes their page anew.
     var instructing: [UUID: Instructing] = [:]
     /// Of these projects they are on their way.

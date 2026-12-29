@@ -7137,7 +7137,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** With a real keyboard on an iPhone, Return didn't send, and nothing else could be done by key.
 - **Root Cause:** A SwiftUI field of several lines takes a real Return as its end, also when `onKeyPress` has handled it: it submits and gives the focus up, ⇧Return too. No shortcut was there at all.
 - **Files / Symbols:** `realKeys`, `ShortcutKey` (`phone/Shared/RealKeyboard.swift`), `Shortcuts`, `AppModel.press(_:in:setup:open:send:)`, `isOnTop`, `isCovered`.
-- **Fix / Mitigation:** Return sends, with ⇧ or ⌥ it makes a line, `onSubmit` gives the field its focus back, and the "/" list has the Mac's keys. iOS looks for a shortcut in all that is on the screen, also behind a sheet or a card, so each asks first whether its page is the one that is seen.
+- **Fix / Mitigation:** Return sends, with ⇧ or ⌥ it makes a line, `onSubmit` gives the field its focus back, and the "/" list has the Mac's keys. iOS looks for a shortcut in all that is on the screen, also behind a sheet, a card or an alert, so each asks first whether its page is the one that is seen (`coversPages` for alerts). ⌘, is iOS's own for its Settings app wherever the app has none, so it is replaced in the menu (`SettingsKey`).
 - **Lesson:** A shortcut has no place on the screen. It has to know by itself what lies over it.
 
 ### 2484. A chat on the iPhone went to its end by itself, or stopped following an answer (2026-12-29)
