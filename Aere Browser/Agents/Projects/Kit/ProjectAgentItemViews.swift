@@ -343,7 +343,7 @@ final class ProjectAgentItemCardView: FlippedView {
 extension BrowserWindowController {
     func wireProjectAgentItems(_ context: ProjectContextActions) {
         // (Asked for while the page is being filled in.)
-        context.onLookAtAgents = { DispatchQueue.main.async { [weak self] in self?.lookAtAgentItems() } }
+        context.onLookAtAgents = { [weak self] in DispatchQueue.main.async { self?.lookAtAgentItems() } }
         context.onSwitchAgentItem = { [weak self] item, kind, isOn in
             guard let self, let project = self.openProjectID else { return false }
             guard ProjectSharedTools.turn(isOn, item.parts(for: kind), in: project) else {

@@ -87,8 +87,8 @@ enum ProjectAgentItems {
     private static var last: (board: ObjectIdentifier, revision: [Int], look: Look)?
 
     /// (Made again only when an agent or the marketplace said something new: a project's page asks at every change in a chat.)
-    static func look(_ board: AgentPluginsBoard = .shared) -> Look {
-        let id = ObjectIdentifier(board), revision = [board.revision, ProjectMarketplace.shared.revision]
+    static func look(_ board: AgentPluginsBoard? = nil) -> Look {
+        let board = board ?? .shared, id = ObjectIdentifier(board), revision = [board.revision, ProjectMarketplace.shared.revision]
         if let last, last.board == id, last.revision == revision { return last.look }
         let look = make(board)
         last = (id, revision, look)
@@ -133,7 +133,8 @@ enum ProjectAgentItems {
     /// Forgets the servers and skills that are off in `project` and that their agent doesn't have any more, so that another one
     /// given that name later isn't off without the person knowing. (A plugin's and an app's name is its alone.) An agent that
     /// wasn't read keeps its names, and so does a connector of the person's account, which not every reading lists.
-    static func tidy(_ project: UUID, _ board: AgentPluginsBoard = .shared) {
+    static func tidy(_ project: UUID, _ board: AgentPluginsBoard? = nil) {
+        let board = board ?? .shared
         var gone: [AgentPaneAgentKind: AgentChatLeftOut] = [:]
         for (raw, off) in ProjectSharedTools.leftOut(in: project) {
             guard let kind = AgentPaneAgentKind(rawValue: raw) else { continue }
