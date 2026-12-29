@@ -2890,6 +2890,8 @@ final class AgentPaneChat {
                                             isProblem: true))
                     }
                 }
+                // Folders added to it come with its first message (`joinFolders`): one taken out before that was never open to the agent.
+                options.addedFolders = []
                 id = try await withoutSlowTools(&options) { try await client.newSession($0) }
             }
             guard phase == .starting else { return }
@@ -6059,7 +6061,7 @@ final class AgentPaneChat {
         foldersChanged()
         closeTakenOutFolders()
         // (The answer it writes goes on with what it began with.)
-        if phase == .running || phase == .waiting && sessionOnDisk && agentInfo?.takesFoldersBack != true {
+        if phase == .running || phase == .waiting && agentInfo?.takesFoldersBack != true {
             let there = Set(foldersThere.map(\.standardizedFileURL.path))
             sayStillOpen(givenFolders.filter { !there.contains($0.standardizedFileURL.path) }, "until this answer is done")
         }
@@ -6140,7 +6142,7 @@ final class AgentPaneChat {
 
     /// Taken out by the person, but its agent's program has them until it ends (`AgentChatAgentInfo.takesFoldersBack`).
     private var foldersStillOpen: [URL] {
-        guard sessionOnDisk, agentInfo?.takesFoldersBack != true, !givenFolders.isEmpty else { return [] }
+        guard agentInfo?.takesFoldersBack != true, !givenFolders.isEmpty else { return [] }
         let wanted = Set(foldersThere.map(\.standardizedFileURL.path))
         return givenFolders.filter { !wanted.contains($0.standardizedFileURL.path) }
     }

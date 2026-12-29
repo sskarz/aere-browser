@@ -75,6 +75,8 @@ names in code; plain-language settings; anything missing is set up for the perso
     asking. In a new process it asks, and still knows the conversation (tried 2026-12-29). `AgentChatAgentInfo.takesFoldersBack` is
     for those that surely forget it. An answer that is being written goes on, as does what the agent runs in the background; the chat then
     says that the folder is still open to it, and how long.
+  - Antigravity opens a folder to its whole process, also to another session in it that never got the folder. So every chat has a program of
+    its own, and a new chat's folders go to it with the first message: one taken out before that was never open.
   - An agent that can't gets the folder's path once, with the next message, as a dropped folder is.
   - **Never while a turn runs, nor while something it started still runs**: Claude Code and Antigravity end the turn as "cancelled".
   - "Always allow" in a project doesn't reach an added folder. Taken out, a folder's copy stays until the chat ends, since it may hold
