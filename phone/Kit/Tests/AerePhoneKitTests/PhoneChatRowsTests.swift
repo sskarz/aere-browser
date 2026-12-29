@@ -269,6 +269,15 @@ final class PhoneChatRowsTests: XCTestCase {
         XCTAssertEqual(PhoneText.opened(command).call, "swift test")
     }
 
+    /// Its title is what it is for, and the line says just that.
+    func testAHelperIsntSaidTwice() {
+        var helper = RemoteTool(id: "1", title: "Look for other covers", kind: "think", status: "completed")
+        (helper.isAgent, helper.summary) = (true, "Look for other covers")
+        XCTAssertNil(PhoneText.opened(helper).call)
+        helper.summary = "Look for covers"
+        XCTAssertEqual(PhoneText.opened(helper).call, "Look for other covers")
+    }
+
     /// Bug class: a long task is cut on its way, and then it was no JSON any more and nothing stood there.
     func testALongTaskShowsAsFarAsItCame() {
         var tool = RemoteTool(id: "1", title: "mcp__aere__start_thread", kind: "other", status: "completed")

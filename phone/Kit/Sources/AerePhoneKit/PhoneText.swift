@@ -136,7 +136,8 @@ public enum PhoneText {
         }
         let call = visible(tool.title.trimmingCharacters(in: .whitespacesAndNewlines)), short = RemoteNames.oneLine(call)
         // All of a command, or it stands there: the line can be the agent's own words for it.
-        let isSaid = call.isEmpty || line == short || line.hasSuffix(" " + short) || tool.kind != "execute" && tool.line?.hasPrefix(aere) == true && ownName(call) != nil
+        // (A helper's title is what it is for, and the line says that: "Looking for covers".)
+        let isSaid = call.isEmpty || line == short || line.hasSuffix(" " + short) || tool.isHelper && tool.summary.map({ RemoteNames.oneLine(visible($0)) }) == short || tool.kind != "execute" && tool.line?.hasPrefix(aere) == true && ownName(call) != nil
         return Opened(line: line, call: isSaid ? nil : call, output: output(tool))
     }
 

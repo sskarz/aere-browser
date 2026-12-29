@@ -49,8 +49,12 @@ private struct TurnLine: View {
                     .overlay(alignment: .trailing) { Circle().fill(Color.signal).frame(width: 6, height: 6).offset(x: 3) }
                 HStack(spacing: 4) {
                     words
-                    if let clock { Text(clock).monospacedDigit().font(.small).fixedSize().padding(.leading, 2).transition(.opacity) }
-                    if opens { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen == true ? 90 : 0)).padding(.leading, 2).transition(.opacity) }
+                    Group {
+                        if let clock { Text(clock).monospacedDigit().font(.small).fixedSize().padding(.leading, 2).transition(.opacity) }
+                        if opens { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen == true ? 90 : 0)).padding(.leading, 2).transition(.opacity) }
+                    }
+                    // (They stand behind the new words at once: sliding there they went through the old ones.)
+                    .animation(nil, value: [shown?.sentence ?? "", clock == nil ? "" : "clock"])
                 }
                 .foregroundStyle(isByHand || isStill ? Color.ink : .inkSoft)
             }
@@ -81,7 +85,19 @@ private struct TurnLine: View {
             if isByHand {
                 Slot(text: shown.verb).font(.custom("Noteworthy-Bold", size: 17, relativeTo: .body)).fontDesign(nil).fixedSize(horizontal: true, vertical: false)
             } else if textSize.isAccessibilitySize {
-                Text(said).lineLimit(2).multilineTextAlignment(.leading).contentTransition(.opacity)
+                // (Always as high as two lines: the page above it would go up and down with every sentence.)
+                ZStack(alignment: .leading) {
+                    Text(verbatim: "A\nA").hidden().accessibilityHidden(true)
+                    if shown.more > 0 {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(verbatim: [shown.verb, shown.rest].filter { !$0.isEmpty }.joined(separator: " ")).lineLimit(1)
+                            Text(shown.others(isShort: true)).lineLimit(1)
+                        }
+                    } else {
+                        Text(said).lineLimit(2).multilineTextAlignment(.leading).contentTransition(.opacity)
+                    }
+                }
+                .padding(.bottom, 6)
             } else {
                 // The start stays while only the name after it changes. Where there is little room "the web for" goes, and a long name is cut.
                 let start = [shown.verb, width == .regular ? shown.link : ""].filter { !$0.isEmpty }.joined(separator: " ")
@@ -128,7 +144,7 @@ private struct Slot: View {
     var body: some View {
         ZStack(alignment: .leading) {
             Text(verbatim: text).lineLimit(1).truncationMode(.tail).id(text)
-                .transition(isCalm ? .opacity : .asymmetric(insertion: .offset(y: 9).combined(with: .opacity), removal: .offset(y: -9).combined(with: .opacity)))
+                .transition(isCalm ? .opacity : .asymmetric(insertion: .offset(y: 9).combined(with: .opacity), removal: .offset(y: -9).combined(with: .opacity).animation(.easeIn(duration: 0.14))))
         }
     }
 }
