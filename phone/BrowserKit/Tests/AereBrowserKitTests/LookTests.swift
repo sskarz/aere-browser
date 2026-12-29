@@ -156,13 +156,27 @@ struct LookTests {
         #expect(try await ask(both, "return window.__aereLook.mode + getComputedStyle(document.documentElement).filter") == "nativenone")
     }
 
-    /// sentry.io's menu: black by its color, white by the gradient that lies over it.
-    @Test func aWhiteGradientOverBlackTurnsWithItsWords() async throws {
-        let web = try await page(Self.light + "<style nonce=a>nav{color:#181225;background:#000 linear-gradient(to right,#fff,#fff)}</style><nav>Pricing</nav>", isDark: true)
+    /// sentry.io's menu: a black frame, and the white paper in it is a `::before` behind the words.
+    @Test func whitePaperInABlackFrameTurnsWithItsWords() async throws {
+        let web = try await page(Self.light + "<style nonce=a>nav{position:relative;isolation:isolate;height:300px;color:#181225;background:#000}nav::before{content:'';position:absolute;inset:0 3px 3px;z-index:-1;background:#fff}</style><nav>Pricing</nav>", isDark: true)
         #expect(try await ask(web, "return String(document.querySelector('nav').getAttribute('data-aere-look'))") == "null")
-        // Its words come out light.
         let ink = try #require(try await ask(web, "return getComputedStyle(document.querySelector('nav')).color.match(/\\d+/g).slice(0, 3).join(' ')")).split(separator: " ").compactMap { Double($0) }
         #expect(PhoneLookScript.seen(red: ink[0] / 255, green: ink[1] / 255, blue: ink[2] / 255, soft: PhoneLookScript.soft).green > 0.6)
+    }
+
+    /// Its switch: the black half is a box beside the white word that lies on it. Both turn.
+    @Test func aWordOnABoxBesideItTurnsWithTheBox() async throws {
+        let web = try await page(Self.light + "<style nonce=a>#s{display:grid;grid-template-columns:60px 60px;background:#fff}#s *{grid-row:1;height:26px}#b{grid-column:2;background:#000}#on{grid-column:2;color:#fff}</style><a href=/x><span id=s><span id=b></span><span>Off</span><span id=on>On</span></span></a>", isDark: true)
+        #expect(try await ask(web, "return String(document.getElementById('b').getAttribute('data-aere-look') === document.getElementById('on').getAttribute('data-aere-look'))") == "true")
+    }
+
+    /// bankofamerica.com's offer: WebKit keeps the color it read from a clear bar until the bar is gone for a moment.
+    @Test func aClearBarOnTheScreenIsGoneForAMomentAfterTheChange() async throws {
+        let web = try await page(Self.light + "<style nonce=a>#t{position:fixed;left:0;right:0;bottom:0}#t div{height:50px;background:#f4f4f4}</style><div id=t><div>Offer</div></div>", isDark: false)
+        _ = try await ask(web, "window.seen = []; new MutationObserver(() => seen.push(getComputedStyle(t).visibility)).observe(t, { attributes: true, attributeFilter: ['data-aere-look-away'] }); return ''")
+        web.appearance = NSAppearance(named: .darkAqua)
+        _ = try await web.callAsyncJavaScript(PhoneLookScript.source(for: SiteLook(answer: true, isTurned: true)), in: nil, contentWorld: corner)
+        #expect(try await ask(web, "for (let n = 0; n < 60 && seen.length < 2; n += 1) { await new Promise((next) => setTimeout(next, 50)); } return seen.join()") == "hidden,visible")
     }
 
     /// apple.com says "only light". What a person chooses for one site counts more.

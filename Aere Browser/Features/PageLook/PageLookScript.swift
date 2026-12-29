@@ -304,14 +304,26 @@ nonisolated enum PageLookScript {
       //</walk>
       /// An icon cut out of its block by a mask: the block's ground is its ink, and turns like one.
       const isMask = (el, style) => (style.maskImage || style.webkitMaskImage || 'none') !== 'none' && style.backgroundImage === 'none' && el.childElementCount === 0 && !el.textContent.trim();
-      /// The same of a gradient that hides the ground under it, if all of its colours say the same: a menu written white over
-      /// black (Sentry). null: it doesn't say.
-      const shadeState = (style) => {
-        const image = style.backgroundImage;
-        if (!image.includes('gradient(') || !/^(auto|cover|100% 100%)$/.test(style.backgroundSize) || /text/.test(style.webkitBackgroundClip)) { return null; }
-        const parts = image.split('gradient(').length === 2 && !image.includes('url(') ? image.match(/(?:rgba?|hsla?|color|lab|lch|oklab|oklch)\([^()]*\)/g) || [] : [];
-        const all = parts.map(parse);
-        return all.length && all.every((c) => c && c.a > 0.95 && groundFits(c) === groundFits(all[0])) ? groundFits(all[0]) : null;
+      /// The ground that `::before` or `::after` lays over an element's own, behind its words: white paper in a black frame
+      /// (Sentry's menu). null: there is none.
+      const paperState = (el, style) => {
+        if (style.isolation !== 'isolate' && style.transform === 'none' && (style.position === 'static' || style.zIndex === 'auto')) { return null; }
+        for (const part of ['::before', '::after']) {
+          const own = getComputedStyle(el, part);
+          if (own.position !== 'absolute' || !(parseInt(own.zIndex) < 0) || /^(none|normal)$/.test(own.content)) { continue; }
+          if (parseFloat(own.width) >= el.offsetWidth * 0.9 && parseFloat(own.height) >= el.offsetHeight * 0.9) { return groundState(own.backgroundColor); }
+        }
+        return null;
+      };
+      /// Words can lie on a box beside them (a switch's black half): whether that one stays as it was made. null: there is none.
+      const besideState = (el, kept) => {
+        const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+        for (let one = el.previousElementSibling, n = 0; one && n < 6; one = one.previousElementSibling, n += 1) {
+          if (groundState(getComputedStyle(one).backgroundColor) === null) { continue; }
+          const b = one.getBoundingClientRect(), how = markOf(one);
+          if (b.left <= x && b.right >= x && b.top <= y && b.bottom >= y) { return how === 'keep' || (kept && how !== 'turn'); }
+        }
+        return null;
       };
       /// Whether `el` stays as its makers coloured it: by its own ground, else as what it stands on (`kept`).
       const keeps = (el, style, color, kept, ink) => {
@@ -319,12 +331,14 @@ nonisolated enum PageLookScript {
         if (el === document.body && (veiled || !ground(getComputedStyle(document.documentElement)))) { return kept; }
         // What stands on a picture of its own stays as it was made, whatever colour is under the picture.
         if (isCovered(style)) { return true; }
-        const own = groundState(style.backgroundColor), fits = own === null ? null : shadeState(style) ?? own;
+        const own = groundState(style.backgroundColor), fits = own === null ? null : paperState(el, style) ?? own;
         // A see-through box on a picture (a field on Netflix's first screen) is part of how that was made.
         if (fits !== null) { return fits || (kept && parse(style.backgroundColor).a < 0.95 && el.offsetWidth < innerWidth / 2 && el.offsetHeight < innerHeight / 2); }
         // Light words on a ground that turns dark stand on something we can't see: a picture behind them. (Not a button's
         // black that nobody chose: on a dark page there is only an icon in it.)
         const odd = color !== ink && inkState(color) && !(target === 'light' && el.localName === 'button');
+        const beside = odd && !hasPhoto(style) ? besideState(el, kept) : null;
+        if (beside !== null) { return beside; }
         return kept || hasPhoto(style) || odd || overPicture(el, style) || standsOnKept(el, style);
       };
       /// The first picture in an element; looked up once until the page adds something.

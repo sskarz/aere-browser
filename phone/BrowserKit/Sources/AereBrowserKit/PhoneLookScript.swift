@@ -56,7 +56,7 @@ public nonisolated enum PhoneLookScript {
               /// A logo in dark ink with a color in it: the ink turns, the color stays. (The Mac's filter can't do one without the other.)
               const MIXED = 'hue';
               /// The filter is there at once, and until its colors are too they are wrong: while a page comes, few long steps are better than many short ones.
-              let turnedAt = 0;
+              let turnedAt = 0, wasSeen = false;
               const slice = () => (performance.now() - turnedAt < 4000 ? 45 : 10);
         """#,
         "parse": #"""
@@ -98,7 +98,7 @@ public nonisolated enum PhoneLookScript {
                   // (A color of ours is there at once, and one of the page's can be read at once.)
                   // What it moves, it still moves: `motion`.
                   '[' + DYE + ']:not(#_){transition-property:' + MOVES + '!important}' +
-                  '[' + AWAY + ']:not(#_){clip-path:inset(50%)!important}';
+                  '[' + AWAY + ']:not(#_){clip-path:inset(50%)!important}[' + AWAY + '=blink]:not(#_#_){visibility:hidden!important;transition:none!important}';
               };
         """#,
         "marks": #"""
@@ -314,6 +314,8 @@ public nonisolated enum PhoneLookScript {
                     clearBars.add(el);
                     flat.add(el);
                     floating.add(el);
+                    // (On the screen already: WebKit has read a color from it, and keeps that one for as long as it stays there.)
+                    if (wasSeen && performance.now() - turnedAt < 1500 && !blinked.has(el)) { blink(el); }
                     all.push(wordFor('b', on, 'background-image:linear-gradient(' + (g || ground) + ',' + (g || ground) + '),none!important;' + edgeColor({ r: page[0], g: page[1], b: page[2] })));
                   } else if (!on && !isInk && isBar(el, style)) {
                     barred.add(el);
@@ -585,6 +587,8 @@ public nonisolated enum PhoneLookScript {
         "turn": #"""
                 mode = 'turned';
                 turnedAt = performance.now();
+                wasSeen = performance.getEntriesByType('paint').length > 0;
+                blinked = new WeakSet();
                 clearDyes();
                 made = madeIn();
                 sheet.replaceSync(css());
@@ -632,6 +636,16 @@ public nonisolated enum PhoneLookScript {
                   [...el.getElementsByTagName('*')].slice(0, 300).every((each) => { const r = each.getBoundingClientRect(); return !r.width || !r.height || isOut(r); });
                 if (isAway) { away.add(el); } else { away.delete(el); }
                 if (isAway !== el.hasAttribute(AWAY)) { el.toggleAttribute(AWAY, isAway); }
+              };
+              /// Gone for two frames once the page has its new look. (As it changes, WebKit doesn't look again.)
+              let blinked = new WeakSet();
+              const blink = (el) => {
+                blinked.add(el);
+                setTimeout(() => {
+                  if (mode !== 'turned' || !el.isConnected) { return; }
+                  el.setAttribute(AWAY, 'blink');
+                  requestAnimationFrame(() => requestAnimationFrame(() => { el.removeAttribute(AWAY); settle(el); }));
+                }, 600);
               };
               const chase = (el) => {
                 if (!chased.size) { requestAnimationFrame(chasing); }
