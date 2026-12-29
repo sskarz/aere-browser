@@ -353,8 +353,8 @@ enum ProjectInbox {
             let works = thread.isBusy || thread.isWorkingInBackground
             if let first = senders[thread.projectKey] {
                 if works { most = max(most, left(of: maxSettle, since: first)) }
-            } else if works || thread.phase == .starting && thread.hasMessageWaiting, thread.pendingPermission == nil {
-                // (Not one stopped on the person's answer.)
+            } else if works || thread.phase == .starting && thread.hasMessageWaiting, thread.pendingPermission?.isHeld != false {
+                // (Not one stopped on the person's answer. What Codex held back stops nobody.)
                 most = max(most, left(of: maxHold, since: since))
             }
         }
