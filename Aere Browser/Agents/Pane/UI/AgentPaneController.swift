@@ -1203,7 +1203,7 @@ final class AgentPaneController {
         guard openingRecord != pane.opening else { return }
         openingRecord = pane.opening
         var rows = ProjectChatStore.kinds(record?.entries ?? []).enumerated().map { index, item in
-            AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from, note: item.note)
+            AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from, note: item.note, foldsAnswer: item.folds)
         }
         if let why { rows.append(AgentPaneEntry(id: rows.count, kind: .notice(text: why, isProblem: true))) }
         pane.transcript.mediaDesk = record.map { AgentPaneMediaDesk.ofSaved($0.key) }

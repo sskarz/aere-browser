@@ -85,6 +85,115 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual(texts([reported("t1"), told("t1", "t2")]), [0: "t1 · Title t1 reported back", 1: "Caught up on t1 and t2"])
     }
 
+    /// (2026-12-29) Written while other threads still work: part of the note's line, for the person to open.
+    private func toldWhileOthersWork(_ label: String) -> AgentPaneEntry {
+        let now = ProjectInbox.tellNow(atWork: ["t5"], owes: false, isUrgent: false, hasProblem: false, isDue: false)
+        let line = ProjectInbox.noteLine(thread: "\(label) · Title \(label)", agent: "Codex", what: "reported", waits: false, outcome: "Done.")
+        var note = entry(.user(text: ProjectInbox.noteMessage([line], now: now.words), context: nil), from: AgentPaneChat.aereNoteSource)
+        note.foldsAnswer = now.folds
+        return note
+    }
+
+    func testWhatIsWrittenWhileOthersWorkIsFoldedIntoTheLine() throws {
+        let entries = [person("Go"), reported("t1"), toldWhileOthersWork("t1"), steps(), said("t1 is done."), reported("t2"), toldWhileOthersWork("t2"), said("t2 too."),
+                       reported("t3"), told("t3"), said("All done.")]
+        XCTAssertEqual(ProjectNoteLine.foldedAnswers(entries), [entries[4].id, entries[7].id])
+        XCTAssertEqual(texts(entries), [1: "t1 · Title t1 reported back", 5: "t2 · Title t2 reported back", 8: "t3 · Title t3 reported back"])
+        let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
+        transcript.hidesRelays = false
+        transcript.reload(entries)
+        transcript.layoutSubtreeIfNeeded()
+        let rows = transcript.noteRows
+        XCTAssertEqual(rows.map { $0.stepsButton.isHidden ? "" : $0.stepsButton.title }, ["· Worked, reply", "· reply", ""].map { $0.replacingOccurrences(of: "Worked", with: AgentPaneActivity().summary) })
+        XCTAssertEqual([4, 7].map { transcript.rows[$0].frame.height }, [0, 0])
+        XCTAssertGreaterThan(transcript.rows[10].frame.height, 0)
+        rows[1].stepsButton.performClick(nil)
+        XCTAssertEqual(transcript.rows[4].frame.height, 0, "only its own")
+        XCTAssertGreaterThan(transcript.rows[7].frame.height, 0)
+        XCTAssertGreaterThanOrEqual(transcript.rows[7].frame.minY, rows[1].frame.maxY)
+        XCTAssertGreaterThanOrEqual(rows[2].frame.minY, transcript.rows[7].frame.maxY)
+        // Shown again it stays open.
+        transcript.reload(entries, chat: transcript.shownChat)
+        XCTAssertGreaterThan(transcript.rows[7].frame.height, 0)
+
+        // The person wrote meanwhile: what answers them stands there. After a card it goes with the line before the card.
+        let asked = [reported("t1"), toldWhileOthersWork("t1"), person("How is it going?"), said("Well.")]
+        XCTAssertEqual(ProjectNoteLine.foldedAnswers(asked), [])
+        let split = [reported("t1"), toldWhileOthersWork("t1"), entry(.notice(text: "Something", isProblem: false)), said("t1 is done.")]
+        transcript.reload(split)
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertEqual(transcript.rows[3].frame.height, 0)
+        XCTAssertEqual(transcript.noteRows.first?.answers.count, 1)
+        // It asked the person in that turn: what it says to the answer is theirs to read.
+        let question = [reported("t1"), toldWhileOthersWork("t1"), said("One question."),
+                        card(.answered(agent: "Codex", answers: [.init(topic: "Colour", words: ["Red"], isSkipped: false)])), said("Red it is.")]
+        XCTAssertEqual(ProjectNoteLine.foldedAnswers(question), [question[2].id])
+        // The next thread's card came before the coordinator wrote about the first: the answer is still the first one's.
+        let early = [reported("t1"), toldWhileOthersWork("t1"), reported("t2"), said("t1 is done."), toldWhileOthersWork("t2"), said("t2 too.")]
+        transcript.reload(early)
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertEqual(transcript.noteRows.filter { $0.line != nil }.map { $0.answers.map(\.entry.id) }, [[early[3].id], [early[5].id]])
+        // Unfolded again (the last thread ended without a note): the answer stands by itself, the steps stay with the line.
+        var late = [reported("t1"), toldWhileOthersWork("t1"), steps(), said("t1 is done.")]
+        transcript.reload(late)
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertEqual(transcript.rows[3].frame.height, 0)
+        late[1].foldsAnswer = false
+        transcript.apply(late, changed: IndexSet(1..<4))
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(transcript.rows[3].frame.height, 0)
+        XCTAssertFalse(transcript.rows[3].isHidden)
+        XCTAssertEqual(transcript.noteRows.first?.answers.count, 0)
+        XCTAssertEqual(transcript.noteRows.first?.steps.count, 1)
+        // Who reads further down stays where they are.
+        late[1].foldsAnswer = true
+        late += [person("Go on")] + (0..<80).map { said("Line \($0)") }
+        transcript.reload(late)
+        transcript.layoutSubtreeIfNeeded()
+        transcript.contentView.scroll(to: NSPoint(x: 0, y: transcript.rows[40].frame.minY))
+        transcript.reflectScrolledClipView(transcript.contentView)
+        transcript.layoutSubtreeIfNeeded()
+        let place = transcript.rows[40].convert(NSPoint.zero, to: transcript).y
+        late[1].foldsAnswer = false
+        transcript.apply(late, changed: IndexSet(1..<late.count))
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(transcript.rows[3].frame.height, 0)
+        XCTAssertEqual(transcript.rows[40].convert(NSPoint.zero, to: transcript).y, place, accuracy: 1)
+        // It is Aere's mark that folds, never words in a note.
+        let words = reported("t1"), note = told("t1")
+        XCTAssertEqual(ProjectNoteLine.foldedAnswers([words, note, said("What you write now is folded away")]), [])
+    }
+
+    func testWhatTheNoteSaysAboutHowThingsStand() {
+        func now(_ atWork: [String] = [], owes: Bool = false, urgent: Bool = false, problem: Bool = false, due: Bool = false) -> String {
+            ProjectInbox.tellNow(atWork: atWork, owes: owes, isUrgent: urgent, hasProblem: problem, isDue: due).words
+        }
+        let information = ProjectInbox.noteIsInformation
+        XCTAssertEqual(now(), information)
+        XCTAssertEqual(now(owes: true), "No other thread is working. The person sees what you write now; your earlier answers to these updates are folded away.")
+        XCTAssertTrue(now(["t1", "t4"]).hasPrefix("t1 and t4 still work. What you write now is folded away; "))
+        XCTAssertTrue(now(["t1"]).hasSuffix(information))
+        XCTAssertEqual(now(["t4"], owes: true, due: true), "t4 still works. The person sees what you write now; your earlier answers to these updates are folded away.")
+        XCTAssertTrue(now((1...9).map { "t\($0)" }).hasPrefix("t1, t2, t3, t4, t5, t6 and 3 more still work. "))
+        XCTAssertEqual(now(["t2"], urgent: true, problem: true), "t2 still works. The person sees what you write now.")
+        XCTAssertEqual(now(owes: true, urgent: true, problem: true), now(owes: true), "the last one failed: the same")
+        XCTAssertEqual(now(["t2"], urgent: true), "t2 still works. " + information, "a question: its card is there already")
+        XCTAssertEqual(now(owes: true, urgent: true), now(owes: true) + " " + information)
+        // One that waits for the person has more to come.
+        let waits = ProjectInbox.tellNow(atWork: ["t1"], waiting: ["t2"], owes: true, isUrgent: false, hasProblem: false, isDue: false)
+        XCTAssertTrue(waits.words.hasPrefix("t1 still works. t2 waits for the person's answer. What you write now is folded away"), waits.words)
+        XCTAssertFalse(waits.isAll)
+        XCTAssertTrue(waits.folds)
+        // Facts only: how the coordinator works is its own.
+        for order in ["tell the person", "start what", "Ask the person", "Help with"] { XCTAssertFalse(waits.words.localizedCaseInsensitiveContains(order), order) }
+        XCTAssertFalse(ProjectInbox.tellNow(atWork: [], waiting: ["t2"], owes: true, isUrgent: false, hasProblem: false, isDue: false).isAll)
+    }
+
+    func testAStuckThreadsLineSaysWhy() {
+        XCTAssertEqual(texts([ended("t2", how: ProjectNoteLine.stuck, "No\nkey")]), [0: "t2 · Title t2 is stuck: No key"])
+        XCTAssertEqual(texts([ended("t2", how: ProjectNoteLine.stuck), ended("t3", how: ProjectNoteLine.stuck)]), [0: "t2 and t3 are stuck"])
+    }
+
     /// Bug class: a thread's question stood in the coordinator's chat as a bubble with the raw text.
     func testWhatAThreadWroteIsALineOfItsOwn() throws {
         func wrote(_ text: String) -> AgentPaneEntry { entry(.user(text: text, context: nil), from: "thread t2") }

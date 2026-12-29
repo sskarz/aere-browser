@@ -323,6 +323,7 @@ extension BrowserWindowController {
         }
         dismissCaptureCard()
         if peek == nil { dismissOverlay() }
+        rootView.landLibrary()  // (the page is where it belongs before anything is measured)
         capture.isRunning = true
         return true
     }
@@ -346,6 +347,7 @@ extension BrowserWindowController {
         // A result card of the last capture goes first; another card closes (the picker is not a card).
         dismissCaptureCard()
         if peek == nil { dismissOverlay() }
+        rootView.landLibrary()  // (the page is where it belongs before anything is measured)
         guard let tab = captureTab else {
             finishCapture(.refused(.noPage))
             return nil

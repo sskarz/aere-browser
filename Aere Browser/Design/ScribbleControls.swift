@@ -55,8 +55,12 @@ class ScribbleNSButton: ScribbleDrawnButton {
     static let flatHeight: CGFloat = 28
 
     override var intrinsicContentSize: NSSize {
-        guard look == .card else { return flatSize }
-        let text = (title as NSString).size(withAttributes: [.font: titleFont])
+        look == .card ? size(titled: title) : flatSize
+    }
+
+    /// The size of the card with `text` for its title.
+    func size(titled text: String) -> NSSize {
+        let text = (text as NSString).size(withAttributes: [.font: titleFont])
         return NSSize(width: ceil(text.width) + 30 + AereTheme.shadowOffset, height: 30 + AereTheme.shadowOffset)
     }
 
