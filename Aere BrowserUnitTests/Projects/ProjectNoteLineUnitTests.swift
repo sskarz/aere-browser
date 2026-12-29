@@ -264,6 +264,30 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual(alone.frame.height, AgentPaneActivityRow.headerHeight)
     }
 
+    /// Bug class: a long turn of Antigravity's (its thoughts first, then a dozen steps, thinking in between) stood as a list over the line.
+    func testALongTurnWithItsThoughtsIsOnlyTheLine() throws {
+        var steps = (0..<12).map { AgentChatToolCall(id: "call\($0)", title: "Read /work/notes\($0).md", kind: "read", status: .completed) }
+        steps[4] = AgentChatToolCall(id: "call4", title: "MCP Tool read_memory", kind: "execute", status: .completed)
+        var turn = AgentPaneActivity(tools: steps)
+        turn.thought = String(repeating: "First the notes, then what they leave out. ", count: 30)
+        turn.thoughtStarted = Date(timeIntervalSinceNow: -58)
+        turn.thoughtEnded = Date()
+        for steps in [turn.tools, turn.tools + [AgentChatToolCall(id: "now", title: "Read /work/plan.md", kind: "read", status: .inProgress)]] {
+            turn.tools = steps
+            let chat = page([person("Go"), entry(.activity(turn))])
+            chat.setWorking(.init(), phrase: "annotating")
+            chat.layoutSubtreeIfNeeded()
+            let row = try XCTUnwrap(chat.rows.last as? AgentPaneActivityRow)
+            XCTAssertIdentical(chat.liveRow, row)
+            XCTAssertEqual(row.frame.height, 0, "neither the steps nor the thought take room")
+            XCTAssertEqual(chat.working.stepsAreOpen, false, "a press opens them")
+        }
+        // Over: still one line.
+        turn.stop()
+        let over = page([person("Go"), entry(.activity(turn)), said("Good.")])
+        XCTAssertEqual(over.rows[1].frame.height, AgentPaneActivityRow.headerHeight)
+    }
+
     func testAnswersAreNoWiderThanReadsWell() {
         let long = String(repeating: "word ", count: 400)
         let rows = page([person("Go"), said(long)], width: 1_400).rows

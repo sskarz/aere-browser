@@ -197,6 +197,18 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         return own.isEmpty ? ticked : ticked + [own]
     }
 
+    /// What is ticked or typed here and not sent, for an answer written in the message box: it goes with that one. (Not an answer from
+    /// before in the field: the new one is instead of it.)
+    var wordsBesideMessage: [String] {
+        let own = ownAnswer?.words ?? ""
+        return (question.multiSelect ? picked.sorted().map { question.options[$0].label } : []) + (own.isEmpty || own == startingWords ? [] : [own])
+    }
+
+    /// It has been up long enough to be read: a message sent the moment it came was written for something else. (Unlike `isGuardOver`, not
+    /// again each time the card moves: it does with every line written in the box.)
+    var isOldEnough: Bool { ProcessInfo.processInfo.systemUptime - cameUpAt >= Self.answerGuardDelay }
+    private let cameUpAt = ProcessInfo.processInfo.systemUptime
+
     /// One press on a choice answers it, so Next only shows when there is something else to send.
     private var showsSend: Bool { question.multiSelect || question.options.isEmpty || !(ownAnswer?.words.isEmpty ?? true) }
 

@@ -192,9 +192,7 @@ nonisolated public enum AgentStepWords {
         // body for a tracker's "create issue") is its content.
         if step.kind == "execute" || step.kind == "think" || step.isHelper,
            let summary = step.summary.map({ oneLine($0, limit: 160) }), !summary.isEmpty {
-            guard step.kind == "execute", !["delet", "remov", "clean", "trash"].contains(where: summary.lowercased().contains) else { return described(summary) }
-            let command = step.detail.flatMap { jsonObject(in: $0) }.flatMap { string($0, ["command", "CommandLine"]) } ?? step.title
-            guard let deleted = deleted(programs(in: shellCommand(command))) else { return described(summary) }
+            guard step.kind == "execute", !saysItDeletes(summary), let deleted = deletion(in: commandLine(of: step)) else { return described(summary) }
             // (Cut before it, so that it always stands there.)
             var phrase = described(oneLine(summary, limit: 100))
             phrase.deletes = deleted
@@ -240,7 +238,7 @@ nonisolated public enum AgentStepWords {
         case "execute":
             // (Antigravity) Its MCP calls come as "execute" titled "MCP Tool <name>".
             if title.lowercased().hasPrefix("mcp tool ") { return mcp(title) }
-            return command(title)
+            return command(commandLine(of: step))
         case "think":
             return title.isEmpty ? Phrase(verb: nil, rest: "Thought it over") : words(title)
         case "mcp":
@@ -259,6 +257,24 @@ nonisolated public enum AgentStepWords {
         let called = Set<String>(code.matches(of: #/\btools\.([A-Za-z]\w{0,40})\.([A-Za-z]\w{0,60})\s*\(/#).map { "\(capitalized(String($0.1))): \($0.2.replacing("_", with: " "))" })
         guard called.count == 1, let one = called.first else { return Phrase(verb: verb("run"), rest: "a script") }
         return Phrase(verb: verb("use"), rest: one)
+    }
+
+    /// A command as it was sent, with its line breaks: a title can be its first line only.
+    private static func commandLine(of step: some AgentStepSaid) -> String {
+        if let whole = step.detail.flatMap({ jsonObject(in: $0) }).flatMap({ string($0, ["command", "cmd", "CommandLine", "command_line"]) }) { return String(whole.prefix(4_096)) }
+        return placeholderTitles.contains(oneLine(step.title, limit: 300).lowercased()) ? "" : String(step.title.prefix(4_096))
+    }
+
+    /// "Remove the old build", but not "Check that the working tree is clean".
+    private static func saysItDeletes(_ sentence: String) -> Bool {
+        let words = sentence.lowercased().split { !$0.isLetter }
+        return words.indices.contains { at in
+            switch words[at] {
+            case "delete", "deletes", "deleting", "remove", "removes", "removing", "trash", "erase": true
+            case "clean", "cleans", "cleaning": at == 0 || !["is", "are", "be", "was", "stays", "tree", "a", "the", "if"].contains(words[at - 1])
+            default: false
+            }
+        }
     }
 
     private static func isWebSearch(_ title: String) -> Bool {
@@ -330,6 +346,9 @@ nonisolated public enum AgentStepWords {
     /// The last part of a path ("/a/b/File.swift" → "File.swift"; a name stays).
     public static func lastPart(_ path: String) -> String {
         if path.contains("://") { return page(path) ?? "a page" }
+        var path = path
+        // (An address without its beginning.)
+        if let query = path.firstIndex(of: "?"), path[query...].contains("=") { path = String(path[..<query]) }
         let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: " /"))
         let last = (trimmed as NSString).lastPathComponent
         return oneLine(last.isEmpty ? path : last, limit: 80)
@@ -370,25 +389,49 @@ nonisolated public enum AgentStepWords {
     /// An address as a person reads it: "learn.chatgpt.com/docs/agents". Never what may be a key: a name and password before the
     /// site, what follows "?" or "#", and a long part of letters and digits.
     public static func page(_ link: String) -> String? {
-        // (What was cut inside may be a password whose "@" is gone, or a key without its end. No site's name is that long.)
-        let isCut = link.hasSuffix("…")
-        guard let parts = URLComponents(string: isCut ? String(link.dropLast()) : link), var host = parts.host, !host.isEmpty, host.count <= 253,
-              !isCut || !parts.path.isEmpty else { return nil }
+        guard let start = link.range(of: "://"), start.lowerBound > link.startIndex, link[..<start.lowerBound].allSatisfy(isInScheme) else { return nil }
+        let rest = link[start.upperBound...].prefix { !"?#;".contains($0) }
+        let parts = rest.split(separator: "/", omittingEmptySubsequences: false)
+        let site = (parts.first ?? "").split(separator: "@", omittingEmptySubsequences: false).last ?? ""
+        let named = site.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        var host = String(named.first ?? "")
         if host.hasPrefix("www.") { host.removeFirst(4) }
-        let path = parts.path.prefix { $0 != ";" }
-        var folders = path.split(separator: "/").map(String.init)
-        if isCut, path.count == parts.path.count, !path.hasSuffix("/") { folders[folders.count - 1] = "" }
-        let shown = folders.prefix { !$0.isEmpty && !mayBeKey($0) }
-        return oneLine(([host] + shown + (shown.count < folders.count ? ["…"] : [])).joined(separator: "/"), limit: 100)
+        // (Else it is no site: a password whose "@" was cut off, or comes after a "/". No site's name is that long.)
+        let isPort = named.count < 2 || named[1].allSatisfy { $0.isASCII && $0.isNumber }
+        guard !host.isEmpty, host.utf8.count <= 253, isPort, !site.contains("…") else { return nil }
+        let folders = parts.dropFirst().filter { !$0.isEmpty }
+        let shown = folders.prefix { part in
+            // Another address in it, a query in disguise ("%3F"), or a part without its end.
+            !part.contains { ":%…".contains($0) } && (part.lastIndex(of: "@") ?? part.startIndex) == part.startIndex && !mayBeKey(part)
+        }
+        return oneLine(([host] + shown.map(String.init) + (shown.count < folders.count ? ["…"] : [])).joined(separator: "/"), limit: 100)
     }
+
+    private static func isInScheme(_ letter: Character) -> Bool { letter.isASCII && (letter.isLetter || letter.isNumber) || "+-.".contains(letter) }
 
     /// `text` with each address as `page` says it.
     public static func withoutAddresses(_ text: String) -> String {
-        text.contains("://") ? text.replacing(#/[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\s"'<>“”‘’]+/#) { page(String($0.output)) ?? "a page" } : text
+        guard text.contains("://") else { return text }
+        var said = "", rest = text[...]
+        while !rest.isEmpty {
+            let word = rest.prefix { !$0.isWhitespace && !"\"<>“”".contains($0) }
+            rest = rest[word.endIndex...]
+            if let mark = word.range(of: "://") {
+                let start = word[..<mark.lowerBound].lastIndex { !isInScheme($0) }.map(word.index(after:)) ?? word.startIndex
+                // What ends the sentence around it, not the address.
+                let last = word.lastIndex { !",.;:!)]}'‘’`".contains($0) }.map(word.index(after:)) ?? word.endIndex
+                let end = max(last, mark.lowerBound)
+                said += word[..<start] + (page(String(word[start..<end])) ?? "a page") + word[end...]
+            } else {
+                said += word
+            }
+            if let gap = rest.popFirst() { said.append(gap) }
+        }
+        return said
     }
 
-    private static func mayBeKey(_ part: String) -> Bool {
-        part.split(whereSeparator: { "-_.~ ".contains($0) }).contains { $0.count >= 20 && $0.contains(where: \.isNumber) && $0.contains(where: \.isLetter) }
+    private static func mayBeKey(_ part: Substring) -> Bool {
+        part.split(whereSeparator: { "-_.~%".contains($0) }).contains { $0.count >= 20 && $0.contains(where: \.isNumber) && $0.contains(where: \.isLetter) }
     }
 
     private static func afterColon(_ title: String) -> String? {
@@ -416,66 +459,28 @@ nonisolated public enum AgentStepWords {
         if text.hasPrefix("`"), text.hasSuffix("`"), text.count > 1 { text = String(text.dropFirst().dropLast()) }
         let words = text.split(separator: " ", maxSplits: 2).map(String.init)
         if words.count == 3, ["sh", "bash", "zsh"].contains(lastPart(words[0])), words[1].hasPrefix("-"), words[1].contains("c") {
-            let inner = commands(in: words[2])
-            return inner.count == 1 && inner[0].words.count == 1 && !inner[0].isPart ? inner[0].words[0] : words[2]
+            return oneWord(words[2]) ?? words[2]
         }
         return text
     }
 
-    /// One command of a shell line, its words without the quotes.
-    private struct Command {
-        var words: [String] = []
-        /// The file that what it prints goes to.
-        var writes: String?
-        /// There is more to it than its words: an arrow to a file, or brackets around it.
-        var isPart = false
-    }
-
-    /// The commands of a shell line and their words, without the quotes, which may change inside a word
-    /// (`-g '"'!b'"'` in a shell's `-c`). A line that was cut may end inside a quote. What follows a line with `<<` is text.
-    private static func commands(in line: String) -> [Command] {
-        var out = [Command()], word: String?, quote: Character?, hasText = false
-        /// The next word is a file: where the output goes, or another one.
-        var file: Bool?
-        func endWord() {
-            guard let done = word else { return }
-            word = nil
-            guard let isOutput = file else { return out[out.count - 1].words.append(done) }
-            file = nil
-            if isOutput, !done.hasPrefix("/dev/") { out[out.count - 1].writes = done }
-        }
-        var rest = line[...]
+    /// The one word that `text` is, without its quotes, which may change inside it (`-g '"'!b'"'` in a shell's `-c`). A cut one may
+    /// end inside a quote. Nil: there is more to it (another word or command, an arrow, a comment, a line that goes on).
+    private static func oneWord(_ text: String) -> String? {
+        var word = "", quote: Character?, rest = text[...]
         while let next = rest.popFirst() {
             switch (next, quote) {
             case ("'", "'"), ("\"", "\""): quote = nil
-            case ("'", nil), ("\"", nil):
-                quote = next
-                word = word ?? ""
-            case ("\\", nil): word = (word ?? "") + String(rest.popFirst() ?? next)
-            case ("\\", "\""):
-                let escaped = rest.first.map { "\"\\$`".contains($0) } == true ? rest.removeFirst() : next
-                word = (word ?? "") + String(escaped)
-            case ("<", nil), (">", nil), ("&", nil) where next != "&" || rest.first == ">":
-                // (The 2 of "2>" belongs to the arrow: that is no output.)
-                let number = word.flatMap { !$0.isEmpty && $0.allSatisfy(\.isNumber) ? $0 : nil }
-                if number != nil { word = nil }
-                endWord()
-                var arrow = String(next)
-                while let more = rest.first, "<>&|-".contains(more) { arrow.append(rest.removeFirst()) }
-                if arrow.hasPrefix("<<"), !arrow.hasPrefix("<<<") { hasText = true }
-                file = arrow.contains(">") && !arrow.hasSuffix("&") && (number ?? "1") == "1"
-                out[out.count - 1].isPart = true
-            case (";", nil), ("&", nil), ("|", nil), ("\n", nil), ("(", nil), (")", nil):
-                endWord()
-                file = nil
-                if next == "\n", hasText { rest = "" }
-                out.append(Command(isPart: "()".contains(next)))
-            case (_, nil) where next.isWhitespace: endWord()
-            default: word = (word ?? "") + String(next)
+            case ("'", nil), ("\"", nil): quote = next
+            case ("\\", nil):
+                guard let escaped = rest.popFirst(), !escaped.isNewline else { return nil }
+                word.append(escaped)
+            case ("\\", "\""): word.append(rest.first.map { "\"\\$`".contains($0) } == true ? rest.removeFirst() : next)
+            case (_, nil) where next.isWhitespace || "<>&;|()".contains(next) || next == "#" && word.isEmpty: return nil
+            default: word.append(next)
             }
         }
-        endWord()
-        return out.filter { !$0.words.isEmpty || $0.isPart }
+        return word
     }
 
     /// (Security review N5, SEC-E3) Whether a shell step's input holds the same command as the one shown (`literal`): its
@@ -500,147 +505,6 @@ nonisolated public enum AgentStepWords {
     public static func shownInput(_ detail: String, limit: Int) -> String {
         let rest = detail.count - limit
         return rest > 0 ? detail.prefix(limit) + "\n… \(rest) more characters" : detail
-    }
-
-    /// Aere's reading of a shell line: its main command (after `cd …`, `env`, assignments) in plain words.
-    public static func command(_ title: String) -> Phrase {
-        let line = shellCommand(title)
-        guard !line.isEmpty else { return Phrase(verb: verb("run"), rest: "a command", isVague: true) }
-        if isAereCommand(line) { return Phrase(verb: verb("use"), rest: "the browser") }
-        let programs = programs(in: line)
-        guard let first = programs.first else { return Phrase(verb: verb("run"), rest: "a command") }
-        var phrase = commandPhrase(first.name, first.args, writes: first.writes)
-        guard let deleted = deleted(programs) else { return phrase }
-        if deletes(first) { return Phrase(verb: verb("delete"), rest: deleted) }
-        phrase.deletes = deleted
-        return phrase
-    }
-
-    private typealias Program = (name: String, args: [String], writes: String?)
-
-    /// The programs a line runs, without what only prepares them (`cd …`, `env`, assignments).
-    private static func programs(in line: String) -> [Program] {
-        commands(in: String(line.prefix(4_096))).compactMap { command in
-            let words = command.words.drop {
-                ["env", "sudo", "time", "nohup", "do", "then", "else", "{", "!"].contains($0) || ($0.contains("=") && !$0.hasPrefix("-"))
-            }
-            guard let name = words.first.map(lastPart), !["cd", "export", "source", "set"].contains(name) else { return nil }
-            return (name, Array(words.dropFirst()), command.writes)
-        }
-    }
-
-    private static let deleters: Set<String> = ["rm", "rmdir", "trash", "unlink", "shred"]
-
-    private static func deletes(_ program: Program) -> Bool {
-        let args = program.args
-        /// (Not a name it looks for, or a commit's words.)
-        func has(_ isIt: (String, String) -> Bool) -> Bool { zip(args, args.dropFirst()).contains(where: isIt) }
-        return switch program.name {
-        case "xargs": args.contains(where: deleters.contains)
-        case "find", "fd": args.contains("-delete") || has { ["-exec", "-execdir", "-ok", "-x", "-X"].contains($0) && deleters.contains($1) }
-        case "git": has { $0 == "clean" && $1.hasPrefix("-") }
-        default: deleters.contains(program.name)
-        }
-    }
-
-    /// What they delete, wherever in the line that stands. Nil: nothing.
-    private static func deleted(_ programs: [Program]) -> String? {
-        let all = programs.filter(deletes)
-        guard let one = all.first else { return nil }
-        let names = one.args.filter { !$0.hasPrefix("-") }
-        // (A name that the shell fills in says nothing.)
-        guard all.count == 1, names.count == 1, deleters.contains(one.name), !names[0].contains(where: { "$*".contains($0) }) else { return "files" }
-        return oneLine(lastPart(names[0]), limit: 40)
-    }
-
-    private static func commandPhrase(_ program: String, _ args: [String], writes: String?) -> Phrase {
-        // Plain words (no flags, nor the value of a flag that takes one: `git -C dir`, `rg -t swift`, `head -n 20`).
-        let valued: Set<String>
-        switch program {
-        case "git": valued = ["-C", "-c"]
-        case "rg", "grep", "egrep", "fgrep", "ag", "ack": valued = ["-t", "-T", "-g", "--type", "--glob", "-m", "-A", "-B", "-C"]
-        case "head", "tail": valued = ["-n", "-c"]
-        default: valued = []
-        }
-        var plain: [String] = []
-        var skipNext = false
-        for arg in args {
-            if skipNext { skipNext = false; continue }
-            if arg.hasPrefix("-") { skipNext = valued.contains(arg); continue }
-            plain.append(arg)
-        }
-        let sub = plain.first ?? ""
-        // A redirect writes a file (`cat > notes.md << 'EOF'`, `echo hi >> log.txt`).
-        if let writes, ["cat", "echo", "printf"].contains(program) { return Phrase(verb: verb("write"), rest: lastPart(writes)) }
-        if program == "tee", let path = plain.first { return Phrase(verb: verb("write"), rest: lastPart(path)) }
-        func target(_ fallback: String) -> String { plain.last.map(lastPart) ?? fallback }
-        switch program {
-        case "ls", "tree", "eza", "exa": return Phrase(verb: verb("list"), rest: "files")
-        case "cat", "head", "tail", "less", "more", "bat", "nl": return Phrase(verb: verb("read"), rest: target("a file"))
-        case "rg" where args.contains("--files"): return Phrase(verb: verb("list"), rest: "files")
-        case "grep", "rg", "ag", "ack", "egrep", "fgrep":
-            return plain.first.map { Phrase(verb: verb("search"), link: "for", rest: "“\(oneLine($0, limit: 60))”") }
-                ?? Phrase(verb: verb("search"), rest: "files")
-        case "find", "fd", "mdfind", "locate": return Phrase(verb: verb("find"), rest: "files")
-        case "mkdir": return Phrase(verb: verb("make"), rest: "a folder")
-        case "cp", "rsync", "ditto": return Phrase(verb: verb("copy"), rest: "files")
-        case "mv": return Phrase(verb: verb("move"), rest: "files")
-        case "touch": return Phrase(verb: verb("create"), rest: target("a file"))
-        case "curl", "wget", "http", "xh":
-            let host = plain.compactMap { URL(string: $0)?.host() }.first
-            return Phrase(verb: verb("download"), rest: host.map { "from \($0)" } ?? "from the web")
-        case "git":
-            switch sub {
-            case "status": return Phrase(verb: verb("check"), rest: "the changes")
-            case "diff": return Phrase(verb: verb("look"), rest: "at the changes")
-            case "log", "show", "blame": return Phrase(verb: verb("read"), rest: "the history")
-            case "commit": return Phrase(verb: verb("save"), rest: "a commit")
-            case "push": return Phrase(verb: verb("push"), rest: "changes")
-            case "pull", "fetch": return Phrase(verb: verb("get"), rest: "the latest changes")
-            case "clone": return Phrase(verb: verb("download"), rest: "a project")
-            case "checkout", "switch": return Phrase(verb: verb("switch"), rest: "branches")
-            case "add": return Phrase(verb: verb("stage"), rest: "changes")
-            default: return Phrase(verb: verb("run"), rest: sub.isEmpty ? "git" : "git \(sub)")
-            }
-        case "gh": return Phrase(verb: verb("use"), rest: "GitHub")
-        case "npm", "pnpm", "yarn", "bun", "pip", "pip3", "brew", "cargo", "swift", "go", "gem", "uv", "poetry":
-            if ["install", "i", "add", "ci", "sync"].contains(sub) { return Phrase(verb: verb("install"), rest: "packages") }
-            if sub == "test" || args.contains(where: { $0 == "test" || $0.hasPrefix("test:") }) { return Phrase(verb: verb("run"), rest: "the tests") }
-            if sub == "build" || args.contains("build") { return Phrase(verb: verb("build"), rest: "the project") }
-            if sub == "run" || sub == "start" || sub == "dev" { return Phrase(verb: verb("run"), rest: "the project") }
-            return Phrase(verb: verb("run"), rest: program)
-        case "xcodebuild", "make", "cmake", "gradle", "ninja", "tsc", "swiftc", "clang", "gcc":
-            return args.contains("test") ? Phrase(verb: verb("run"), rest: "the tests") : Phrase(verb: verb("build"), rest: "the project")
-        case "pytest", "jest", "vitest", "rspec": return Phrase(verb: verb("run"), rest: "the tests")
-        case "python", "python3", "node", "ruby", "perl", "bash", "sh", "zsh", "deno", "osascript":
-            // (With `-c` the word is the code itself.)
-            if !args.contains(where: { ["-c", "-e", "-lc"].contains($0) }), let script = plain.first, script.contains(".") || script.contains("/") { return Phrase(verb: verb("run"), rest: lastPart(script)) }
-            return Phrase(verb: verb("run"), rest: "a script")
-        case "echo", "printf": return Phrase(verb: verb("print"), rest: "a message")
-        case "pwd": return Phrase(verb: verb("check"), rest: "the current folder")
-        case "whoami", "id": return Phrase(verb: verb("check"), rest: "the user name")
-        case "hostname", "scutil", "uname", "sw_vers", "system_profiler": return Phrase(verb: verb("check"), rest: "this computer")
-        case "df": return Phrase(verb: verb("check"), rest: "free disk space")
-        case "du": return Phrase(verb: verb("check"), rest: "folder sizes")
-        case "ps", "top", "pgrep", "lsof": return Phrase(verb: verb("check"), rest: "running programs")
-        case "kill", "pkill", "killall": return Phrase(verb: verb("stop"), rest: "a program")
-        case "which", "type", "whereis", "command": return Phrase(verb: verb("look"), rest: "up a program")
-        case "date", "cal": return Phrase(verb: verb("check"), rest: "the date")
-        case "open": return Phrase(verb: verb("open"), rest: target("a file"))
-        case "sleep": return Phrase(verb: verb("wait"), rest: "a moment")
-        case "diff", "cmp": return Phrase(verb: verb("compare"), rest: "files")
-        case "wc": return Phrase(verb: verb("count"), rest: "lines")
-        case "chmod", "chown": return Phrase(verb: verb("change"), rest: "file permissions")
-        case "zip", "gzip": return Phrase(verb: verb("pack"), rest: "files")
-        case "unzip", "gunzip": return Phrase(verb: verb("unpack"), rest: "files")
-        case "tar": return Phrase(verb: verb(args.contains { ($0.hasPrefix("-") && $0.contains("x")) || $0.hasPrefix("x") } ? "unpack" : "pack"), rest: "files")
-        case "jq": return Phrase(verb: verb("read"), rest: "JSON")
-        case "sed", "awk":
-            if args.contains("-i") { return Phrase(verb: verb("edit"), rest: target("a file")) }
-            // (Its first word says what it does.)
-            return Phrase(verb: verb("read"), rest: plain.count > 1 ? target("a file") : "text")
-        default: return Phrase(verb: verb("run"), rest: "a command")
-        }
     }
 
     /// (2026-12-14) A shell step that runs Aere's own command line (`aere read`, `~/bin/aere click 3`): the agent is
@@ -678,7 +542,7 @@ nonisolated public enum AgentStepWords {
         }
         if isWeb(step, title) { return isWebSearch(title) || webQuery(title, input: step.detail.flatMap { jsonObject(in: $0) } ?? [:]) != nil ? .web : .page }
         switch step.kind {
-        case "execute": return title.hasPrefix("mcp tool ") ? .tool : isAereCommand(shellCommand(title)) ? .aere : .command
+        case "execute": return title.hasPrefix("mcp tool ") ? .tool : isAereCommand(shellCommand(commandLine(of: step))) ? .aere : .command
         case "read": return .read
         case "edit", "delete", "move": return .change
         case "search": return .search

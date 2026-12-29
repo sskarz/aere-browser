@@ -33,7 +33,7 @@ enum RemoteOut {
             return out
         case .activity(let activity):
             var out = RemoteEntry(id: entry.id, kind: "activity", text: activity.summary)
-            out.activity = RemoteActivity(tools: activity.tools.map(tool), dropped: activity.droppedTools, thought: activity.thought,
+            out.activity = RemoteActivity(tools: activity.tools.map(step), dropped: activity.droppedTools, thought: activity.thought,
                                           // A thought that goes on is counted there; sent every second it would never be quiet.
                                           thoughtSeconds: activity.thoughtEnded == nil ? nil : activity.thoughtSeconds,
                                           isRunning: activity.isRunning)
@@ -83,6 +83,32 @@ enum RemoteOut {
         case .answered(_, let answers): answers.map { "\($0.topic): \($0.line)" }.joined(separator: "\n")
         }
     }
+
+    /// One of a chat's steps, with the words this Mac's own chat has for it.
+    static func step(_ call: AgentChatToolCall) -> RemoteTool {
+        var tool = Self.tool(call)
+        // (A plan has words of its own there.)
+        guard call.plan == nil else { return tool }
+        // While somebody looks at a chat, all of its steps go through here many times a second.
+        var hasher = Hasher()
+        for part in [call.title, call.kind, call.status.rawValue, call.permission?.rawValue, call.summary, call.detail, tool.words] { hasher.combine(part) }
+        hasher.combine(call.paths)
+        hasher.combine(call.wasStopped)
+        hasher.combine(call.isHelper)
+        for change in call.diffs { hasher.combine(change.path) }
+        let key = hasher.finalize()
+        if let known = lines[key] {
+            tool.line = known
+        } else {
+            let line = AgentPanePermissionText.stepLine(call).map { "Aere: " + AgentAttentionCaption.singleLine($0, limit: 160) } ?? AgentPaneToolText.line(for: call)
+            if lines.count >= 20_000 { lines = [:] }
+            lines[key] = line
+            tool.line = line
+        }
+        return tool
+    }
+    /// By what they are made of.
+    private static var lines: [Int: String] = [:]
 
     static func tool(_ call: AgentChatToolCall) -> RemoteTool {
         var tool = RemoteTool(id: call.id, title: call.title, kind: call.kind, status: call.status.rawValue)

@@ -372,7 +372,21 @@ public final class PhoneDemo: @unchecked Sendable {
     /// The more is said in it the fuller it is.
     private func sayUsage(of chat: UUID) {
         guard let chat = streams[chat]?.chat else { return }
-        line?.send(.usage(RemoteUsage(agent: chat.state.agent, chat: chat.id, full: min(0.96, 0.18 + 0.08 * Double(chat.entries.count)))))
+        var usage = RemoteUsage(agent: chat.state.agent, chat: chat.id, full: min(0.96, 0.18 + 0.08 * Double(chat.entries.count)))
+        let count = max(1, chat.entries.count)
+        func tokens(_ times: Int, models: [RemoteUsage.Tokens.Model]? = nil) -> RemoteUsage.Tokens {
+            let parts = [412_000, 18_400, 2_100, 4_300, 1_600].map { $0 * times }
+            return .init(total: parts.reduce(0, +), cacheRead: parts[0], cacheWrite: parts[1], newInput: parts[2], answer: parts[3], thinking: parts[4], models: models)
+        }
+        usage.reply = tokens(1)
+        usage.whole = tokens(count + 1)
+        if chat.state.agent == "codex" {
+            let day = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
+            usage.days = [3.1, 0.8, 5.2, 6.4, 2.2, 1.1, 4.6, 7.3, 3.9, 5.8, 0.6, 2.7, 8.3, 4.2].enumerated().map { index, millions in
+                .init(date: Date(timeIntervalSinceNow: Double(index - 13) * 86_400).formatted(day), tokens: Int(millions * 1_000_000))
+            }
+        } else { usage.atRates = String(format: "$%.2f", 0.41 * Double(count + 1)) }
+        line?.send(.usage(usage))
     }
 
     /// The list goes out when something in it changed.

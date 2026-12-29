@@ -7,6 +7,7 @@ While an agent works, the end of its chat is one line: the pen, a sentence ("Sea
 ## Where it is
 
 - **The words**: `AgentStepWords` (`Aere AgentKit`), shared by the Mac app, Aere Agents and the Linux host through links in `phone/Kit` and `linux`. It reads anything that is an `AgentStepSaid`: `AgentChatToolCall` on a host, `RemoteTool` on another device. The Mac knows more names (a project's tools, Aere's own): `AgentPaneToolText`, an extension of it, and `RemoteTool.said` carries those words to other devices.
+- **A shell line**: `AgentStepShell`, read as a shell does (quotes, comments, texts after `<<`, `bash -c`, `$(…)`, `find -exec`), so that what deletes is found and nothing else is said to. Aere Agents' Rust app has the same reading and the same rows of tests (`crates/aere-steps`): change both. What a permission card shows isn't read by it, but by `shellCommand`, which takes off only a plain shell around one quoted command.
 - **The rules**: `AgentStepLine`, no drawing. `look(at:_:holding:playful:)` says which sentence stands there at a moment and when to look again, so nothing has to tick in between.
 - **The drawing**: `AgentPaneWorkingView` on the Mac, `WorkLine` in Aere Agents.
 - **The list behind it**: the chat's last row of steps (`AgentPaneTranscriptView.liveRow`, `PhoneChatRow.isLive`). It has no line of its own while the line at the end speaks for it.

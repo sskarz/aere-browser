@@ -693,10 +693,14 @@ public protocol AgentChatClient: AnyObject, Sendable {
     /// (Project Spaces, step 1) The agent program's pid (it leads its own process group), nil before it started or
     /// for clients without a process. Read for the memory a chat uses.
     var processIdentifier: Int32? { get }
+    /// Whether commands the agent left running still do (a dev server): closing it would end them. Nil: it can't say.
+    func hasCommandsRunning() async -> Bool?
 }
 
 extension AgentChatClient {
     public var processIdentifier: Int32? { nil }
+
+    public func hasCommandsRunning() async -> Bool? { nil }
 
     public func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome { .refused(nil) }
 

@@ -356,7 +356,7 @@ final class AgentStepLineUnitTests: XCTestCase {
             ("bash -lc 'ls | xargs rm'", "Listing files and deleting files"), ("find . -name '*.o' -delete", "Deleting files"),
             ("git status; git clean -fd", "Checking the changes and deleting files"), ("for f in *; do rm $f; done", "Running a command and deleting files"),
             ("ls; (rm a)", "Listing files and deleting a"), ("echo $(rm a)", "Printing a message and deleting a"), ("cat rm; grep rm a", "Reading rm"),
-            ("find . -name rm", "Finding files"), ("find . -exec rm {} +", "Deleting files"), ("git commit -m clean", "Saving a commit"),
+            ("find . -name rm", "Finding files"), ("find . -exec rm {} +", "Finding files and deleting files"), ("git commit -m clean", "Saving a commit"),
         ] {
             XCTAssertEqual(says(run("1", command)), words, command)
             let line = AgentLineStep(run("1", command))
@@ -375,6 +375,101 @@ final class AgentStepLineUnitTests: XCTestCase {
         }
         own.summary = String(repeating: "Look at files ", count: 30)
         XCTAssertTrue(says(own).hasSuffix("… and deleting build"), says(own))
+    }
+
+    /// Bug class (review, 2026-12-27): a command whose first line, quotes, comment or wrapper hid that it deletes, and others that
+    /// only looked as if they did. The Rust app has the same rows (crates/aere-steps).
+    func testACommandIsReadAsAShellReadsIt() {
+        let long = String(repeating: "a", count: 300)
+        for (command, words) in [
+            ("ls\nrm -rf build", "Listing files and deleting build"),
+            ("echo \(long); rm -rf build", "Printing a message and deleting build"),
+            ("ls && \\\n  rm -rf build", "Listing files and deleting build"),
+            ("cd x && \\\n  npm test", "Running the tests"),
+            ("ls\r\nrm a", "Listing files and deleting a"),
+            ("cat > a.sh <<'EOF'\nrm x\nEOF\nrm c", "Writing a.sh and deleting c"),
+            ("cat > a.sh <<'EOF'\nrm x\nEOF", "Writing a.sh"),
+            ("x=$((1<<3))\nrm a", "Deleting a"),
+            ("((a << 2)); rm a", "Deleting a"),
+            ("git log clean -5", "Reading the history"),
+            ("git checkout -b clean --track o/x", "Switching branches"),
+            ("git commit -m clean -a", "Saving a commit"),
+            ("git clean -n", "Running git clean"),
+            ("git clean -fd", "Deleting files"),
+            ("git rm --cached old.txt", "Running git rm"),
+            ("git -C repo rm old.txt", "Deleting old.txt"),
+            ("ls | xargs grep rm", "Listing files"),
+            ("ls | xargs -n 1 rm", "Listing files and deleting files"),
+            ("find . -name '-delete'", "Finding files"),
+            ("find . -name '*.o' -delete", "Deleting files"),
+            ("# don't keep it\nrm -rf build", "Deleting build"),
+            ("ls # and then; rm b", "Listing files"),
+            ("rm a.txt # the old one", "Deleting a.txt"),
+            ("sudo -u me rm a", "Deleting a"),
+            ("env -i rm a", "Deleting a"),
+            ("timeout 10 rm a", "Deleting a"),
+            ("if rm a; then ls; fi", "Deleting a"),
+            ("command -v rm", "Looking up a program"),
+            ("cd a && bash -c 'rm -rf b'", "Deleting b"),
+            ("bash -e -c 'rm b'", "Deleting b"),
+            ("sh -c \"rm a\" && ls", "Deleting a"),
+            ("echo \"$(rm a)\"", "Printing a message and deleting a"),
+            ("echo `rm a`", "Printing a message and deleting a"),
+            ("echo '$(rm a)'", "Printing a message"),
+            ("find . -exec sh -c 'rm \"$1\"' _ {} \\;", "Finding files and deleting files"),
+            ("tar -C x -xf a", "Unpacking files"),
+            ("tar czf x.tgz a", "Packing files"),
+            ("python tool.py -c conf.yaml", "Running tool.py"),
+            ("rm {a,b}.txt", "Deleting files"),
+            ("rm a?.txt", "Deleting files"),
+            ("open 'example.com/cb?token=abc123'", "Opening cb"),
+        ] {
+            XCTAssertEqual(says(run("1", command)), words, command)
+        }
+    }
+
+    func testACommandIsTakenFromTheInputNotItsTitle() {
+        func step(_ title: String, _ command: String, _ key: String = "command") throws -> Step {
+            let detail = try String(decoding: JSONSerialization.data(withJSONObject: [key: command]), as: UTF8.self)
+            return Step(title: title, kind: "execute", detail: detail)
+        }
+        XCTAssertEqual(try says(step("ls", "ls\nrm -rf build")), "Listing files and deleting build")
+        XCTAssertEqual(try says(step("Terminal", "npm test", "CommandLine")), "Running the tests")
+        XCTAssertEqual(try says(step("Terminal", "aere read; rm -rf build")), "Using the browser and deleting build")
+        XCTAssertEqual(try AgentStepWords.group(of: step("Terminal", "aere read")), .aere)
+        XCTAssertEqual(says(run("1", "")), "Running a command")
+        // The agent's own words say it only with a verb.
+        for (own, words) in [("Check that the working tree is clean", "Checking that the working tree is clean and deleting build"), ("Clean the build folder", "Cleaning the build folder")] {
+            var step = try! step("x", "git status; rm -rf build")
+            step.summary = own
+            XCTAssertEqual(says(step), words)
+        }
+    }
+
+    func testAnAddressEndsWhereItEnds() {
+        for (text, said) in [
+            ("https://a.com/x?fields=a,b&key=SECRET", "a.com/x"),
+            ("https://a.com/x?r='a'&key=SECRET", "a.com/x"),
+            ("https://web.archive.org/web/https://user:pw@site.com/a", "web.archive.org/web/…"),
+            ("https://a.com/go%3Fkey%3Dabc1", "a.com/…"),
+            ("https://user:pa/ss@host/x", "a page"),
+            ("postgres://u:p,w@h/db", "h/db"),
+            ("https://www.npmjs.com/package/@types/node", "npmjs.com/package/@types/node"),
+            ("(https://a.com/x),", "(a.com/x),"),
+        ] {
+            XCTAssertEqual(AgentStepWords.withoutAddresses("Fetch " + text + " now"), "Fetch " + said + " now")
+        }
+    }
+
+    /// What is shown to be allowed stays as it was sent, but for a plain shell around one quoted command.
+    func testOnlyAPlainShellIsTakenOffACommand() {
+        for (command, shown) in [
+            ("bash -lc 'ls -la'", "ls -la"), ("bash -c \"ls \\\"a b\\\"\"", "ls \"a b\""), ("bash -c \"echo $(rm a)\"", "echo $(rm a)"),
+            ("bash -c 'ls' # rm a", "'ls' # rm a"), ("bash -c 'ls'; rm a", "'ls'; rm a"), ("bash -c 'ls' $(rm a)", "'ls' $(rm a)"),
+            ("bash -c 'ls'\nrm a", "'ls'\nrm a"), ("bash -c ls\\\nrm", "ls\\\nrm"), ("bash -c 'ls' <<A", "'ls' <<A"), ("bash -c 'ls' &", "'ls' &"),
+        ] {
+            XCTAssertEqual(AgentStepWords.shellCommand(command), shown, command)
+        }
     }
 
     func testAClockThatWasPutBackAndAnyTimeAreFine() {

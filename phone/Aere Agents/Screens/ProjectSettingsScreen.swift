@@ -56,7 +56,7 @@ struct ProjectSettingsScreen: View {
                 .animation(Feel.quiet.moving(isCalm) ?? .fade, value: opened)
             }
             // Again when that Mac is back, when an agent there has said its models, when one was picked there, and when the instructions were saved.
-            .task(id: "\(isThere) \(isSaving) \(link.agents?.count { link.options(for: $0.kind) != nil } ?? 0) \(found.threadModels?.sorted { $0.key < $1.key }.description ?? "")") { if isThere { await look() } }
+            .task(id: "\(isThere) \(isSaving) \(link.agents?.count { link.options(for: $0.kind) != nil } ?? 0) \(found.threadModels?.sorted { $0.key < $1.key }.description ?? "") \(found.threadAgent ?? "")") { if isThere { await look() } }
             // Changed on that Mac, or from another phone, while this is open.
             .onChange(of: link.setups[project]) { if going == 0, let new = link.setups[project] { take(new) } }
             .onDisappear { link.endSettings(of: project) }
@@ -347,7 +347,9 @@ struct ProjectSettingsScreen: View {
             guard let index = settings?.models.firstIndex(where: { $0.id == option.id }) else { return }
             settings?.models[index].value = value
         }
-        guard value != option.value else { return }
+        // (Picked for another agent than the threads have, it makes that one theirs.)
+        let used = link.project(project)?.threadAgent
+        guard value != option.value || used != nil && option.id.hasPrefix("thread.") && option.id != "thread.\(used ?? "")" else { return }
         show(value)
         Task {
             if let problem = await link.pick(model: value, for: option.id, in: project) {

@@ -48,10 +48,13 @@ extension AgentStepWords {
     /// The folded steps: "Ran 2 commands, read 3 files · 1 failed · 1:12" (one step: its sentence, "Showed free disk space · 4 s").
     static func summary(of tools: [AgentChatToolCall], dropped: Int, thought: Int? = nil) -> String {
         let done = tools.filter { !$0.wasRefused }, steps = tools.count + dropped
-        let said = steps == 1 ? tools.first.map { call in
+        // (One besides what wasn't allowed, or nothing else.)
+        let only = dropped > 0 ? nil : done.count == 1 ? done.first : steps == 1 ? tools.first : nil
+        let said = only.map { call in
             AgentPanePermissionText.stepLine(call).map { "Aere: " + oneLine($0, limit: 150) } ?? line(for: call)
-        } : summary(of: done.map(group(for:)), dropped: dropped)
-        return line(done: said, steps: steps, failed: tools.count(where: \.isFailure), refused: tools.count - done.count,
+        } ?? summary(of: done.map(group(for:)), dropped: dropped)
+        // (Its sentence says already that it failed: "Couldn't run the tests".)
+        return line(done: said, steps: steps, failed: only == nil ? tools.count(where: \.isFailure) : 0, refused: tools.count - done.count,
                     seconds: dropped > 0 ? nil : seconds(of: tools), thought: thought)
     }
 

@@ -366,6 +366,29 @@ final class HostTests: XCTestCase {
         XCTAssertTrue(mac.chats[chat]?.entries.contains { $0.text == "Colour: Green" } == true)
     }
 
+    /// What is written in the box under a question answers it: the question goes, and the agent hears it once.
+    func testAMessageUnderAQuestionIsItsAnswer() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, #"tool ask_person {"question":"Which colour?","options":["Red","Blue"],"header":"Colour"}"#, agent: "opencode")
+        XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask != nil && !mac.texts(chat).isEmpty && mac.chats[chat]?.state.turn == nil }, "\(String(describing: mac.chats[chat]))")
+        let ask = try XCTUnwrap(mac.chats[chat]?.state.ask)
+        // One sent before the question could be read isn't about it.
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "say more") })
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "more" })
+        XCTAssertNotNil(mac.chats[chat]?.state.ask)
+        sleep(2)
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "Green") })
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "The person's answer to your question \"Which colour?\": Green" })
+        XCTAssertNil(mac.chats[chat]?.state.ask, "nothing is left to skip")
+        XCTAssertTrue(mac.chats[chat]?.entries.contains { $0.text == "Colour: Green" } == true)
+        XCTAssertEqual(mac.chats[chat]?.entries.filter { $0.kind == "user" && $0.text == "Green" }.count, 0, "not a message as well")
+        XCTAssertNotNil(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: "skip", words: nil) }, "the old card says nothing more")
+        // The next one is a message again.
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "say after") })
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "after" })
+    }
+
     func testASiteThatRunsThereOpens() throws {
         machine = try Machine()
         let site = try machine.folder("site")

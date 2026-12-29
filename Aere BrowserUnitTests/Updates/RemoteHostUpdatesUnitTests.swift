@@ -13,6 +13,7 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         /// What its updater leads to.
         var after: String? = "0.181.2"
         var error: Error?
+        var arrivesBroken = false
         var runs: [AgentPaneAgentKind] = []
         var asked = 0
         var changes = 0
@@ -29,6 +30,7 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
             world.runs.append(kind)
             if let error = world.error { throw error }
             if let after = world.after { world.installed[kind] = after }
+            if world.arrivesBroken { throw AgentUpdater.Failure.doesNotStart(name: "Codex", why: "it stopped") }
         }
         return updates
     }
@@ -65,6 +67,18 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         _ = await waitUntil(timeout: 5) { updates.all.first?.isUpdating == nil }
         XCTAssertNil(updates.all.first?.newer)
         XCTAssertNotNil(updates.all.first?.problem)
+    }
+
+    func testAVersionThatArrivedButDoesntStartIsSaid() async {
+        let world = World(), updates = updates(world)
+        world.arrivesBroken = true
+        updates.look()
+        _ = await waitUntil(timeout: 5) { !updates.all.isEmpty }
+        XCTAssertNil(updates.update("codex"))
+        _ = await waitUntil(timeout: 5) { updates.all.first?.isUpdating == nil }
+        XCTAssertEqual(updates.all.first?.version, "0.181.2")
+        XCTAssertNil(updates.all.first?.newer)
+        XCTAssertEqual(updates.all.first?.problem, "The new version doesn't start: it stopped. Open chats stay on the one before.")
     }
 
     func testVersionsAreReadFromWhatProgramsAndServersSay() {
