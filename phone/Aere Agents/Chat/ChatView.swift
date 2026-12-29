@@ -112,6 +112,8 @@ struct ChatView: View {
         weak var scroll: UIScrollView?
         /// The end of the page was in sight, before the page got another height too.
         var isAtEnd = true
+        /// Or next to it: what comes in below is looked at.
+        var isClose = true
         /// Where the newest line ends.
         var newest: CGFloat = 0
         var isFar = false
@@ -186,12 +188,13 @@ struct ChatView: View {
                 .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { was, now in
                     let before = abs(was.contentSize.height - now.contentSize.height) < 1 ? now : was
                     // (Here `containerSize` is without the insets: measured, 0 at the very end, with the keyboard too.)
-                    seen.isAtEnd = before.contentSize.height - before.contentOffset.y - before.contentInsets.top - before.containerSize.height < 1
+                    let beforeGap = before.contentSize.height - before.contentOffset.y - before.contentInsets.top - before.containerSize.height
+                    (seen.isAtEnd, seen.isClose) = (beforeGap < 1, beforeGap < 60)
                     seen.gap = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height
                     // When words come, iOS may say where the page goes and leave it where it is, most of all under a finger. From then on it doesn't
                     // hold the end any more. (So by the place it really has.)
                     let y = (seen.scroll?.contentOffset.y ?? now.contentOffset.y) + min(seen.gap, 0), hasSameRoom = was.containerSize == now.containerSize && was.contentInsets == now.contentInsets
-                    if seen.gap < 4 { (seen.lowest, seen.keepsEnd) = (y, seen.keepsEnd || !seen.isUnderFinger) }
+                    if seen.gap < 4, seen.keepsEnd || !seen.isUnderFinger || !hasSameRoom || y >= seen.lowest - 4 { (seen.lowest, seen.keepsEnd) = (y, true) }
                     else if unfolds != nil || hasSameRoom && y < seen.lowest - 4 { seen.keepsEnd = false }
                     else { seen.lowest = hasSameRoom ? max(seen.lowest, y) : y }
                     if seen.keepsEnd, seen.gap >= 4, !seen.returns {
@@ -238,7 +241,7 @@ struct ChatView: View {
                 // (What came without making the page higher.)
                 .onChange(of: entries.last) { (seen.last, seen.came) = (entries.last, .now) }
                 // Earlier ones came: what was at the top stays there.
-                .onChange(of: jumps) { seen.keepsEnd = true; withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
+                .onChange(of: jumps) { (seen.keepsEnd, seen.lowest) = (true, -.infinity); withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 .onChange(of: rises) { withAnimation(Feel.panel.moving(isCalm) ?? .fade) { page.scrollTo(Self.all, anchor: .bottom) } }
                 // Files make the box higher, and iOS's own page to pick them on was over this one: what is known of the end may be from before it.
                 .onChange(of: app.picksFrom) { if app.picksFrom != nil { seen.wasNear = app.picksFor == box && seen.gap < 60 } }
@@ -268,14 +271,14 @@ struct ChatView: View {
                     }
                 }
                 // A question comes in below: to it, unless the person reads further up.
-                .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.keepsEnd { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
+                .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.keepsEnd || seen.isClose { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // The line broke: said at the end, which the box and the keyboard may cover.
-                .onChange(of: link.troubleText) { if link.troubleText != nil, seen.keepsEnd { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
+                .onChange(of: link.troubleText) { if link.troubleText != nil, seen.keepsEnd || seen.isClose { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // It didn't get there: what can be done about it stands below it.
-                .onChange(of: outgoing.last?.problem != nil) { if outgoing.last?.problem != nil, seen.keepsEnd { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
+                .onChange(of: outgoing.last?.problem != nil) { if outgoing.last?.problem != nil, seen.keepsEnd || seen.isClose { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // Sent from further up: to the new message.
                 .onChange(of: outgoing.map(\.id)) { old, new in
-                    if let last = new.last, !old.contains(last) { seen.keepsEnd = true; withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
+                    if let last = new.last, !old.contains(last) { (seen.keepsEnd, seen.lowest) = (true, -.infinity); withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 }
                 // Another agent picked it up here: iOS may keep the place from before the new line and message.
                 .onChange(of: chat) {
