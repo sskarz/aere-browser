@@ -171,7 +171,7 @@ enum RemoteHostPlugins {
     static func more(in new: ProjectPluginContents, than old: ProjectPluginContents?) -> String? {
         guard let more = new.more(than: old) else { return nil }
         let places = ProjectPluginWords.places(more, on: "the Mac")
-        return [places.isEmpty ? nil : places, ProjectPluginWords.others(more), ProjectPluginWords.times(more).map { "Runs a script by itself \($0)" }].compactMap { $0 }.joined(separator: "\n")
+        return [places.isEmpty ? nil : places, ProjectPluginWords.others(more), ProjectPluginWords.apps(more), ProjectPluginWords.times(more).map { "Runs a script by itself \($0)" }].compactMap { $0 }.joined(separator: "\n")
     }
 
     // MARK: In a project

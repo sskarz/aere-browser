@@ -205,6 +205,7 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
         XCTAssertEqual(last()["path"] as? String, check.folder.path + "/SKILL.md")
         try await harness.install(.init(id: "notion@own"))
         XCTAssertEqual(last()["marketplacePath"] as? String, "/m/own")
+        XCTAssertEqual(line.asked.filter { $0.method == "marketplace/upgrade" }.map { $0.params.object?["marketplaceName"] as? String }, ["own"], "its newest, as the person was shown")
         try await harness.remove(setup.plugins[0])
         XCTAssertEqual(last()["pluginId"] as? String, "figma@own")
         let missing = await said { try await harness.install(.init(id: "slack@openai-curated")) }
@@ -229,6 +230,9 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
         for version in ["1.2.0", "1.3.0"] { try FileManager.default.createDirectory(at: copy.deletingLastPathComponent().appendingPathComponent(version), withIntermediateDirectories: true) }
         placed = CodexPluginsHarness.placed(plugin, home: home)
         XCTAssertEqual(placed.folder?.lastPathComponent, "1.2.0", "of several, the one it says it has")
+        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent().appendingPathComponent("local"), withIntermediateDirectories: true)
+        plugin.version = "9.9.9"
+        XCTAssertEqual(CodexPluginsHarness.placed(plugin, home: home).folder?.lastPathComponent, "local")
         XCTAssertEqual(CodexPluginsHarness.placed(AgentPlugin(id: "../../x@.."), home: home).folder, nil)
     }
 
@@ -505,14 +509,25 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
             }
         }
 
-        func setup(skills: [AgentToolsSkill]) async throws -> AgentPluginSetup { lock.withLock { setupNow } }
-        func install(_ pick: AgentPluginPick) async throws { try await act("install \(pick.id)") { $0.plugins.append(.init(id: pick.id, folder: place)) } }
+        /// It answers nothing any more once a plugin is in.
+        var isMuteAfterInstall = false
+
+        func setup(skills: [AgentToolsSkill]) async throws -> AgentPluginSetup {
+            try lock.withLock {
+                if let refusal, isMuteAfterInstall { throw AgentToolsFailure(refusal) }
+                return setupNow
+            }
+        }
+        func install(_ pick: AgentPluginPick) async throws {
+            try await act("install \(pick.id)") { $0.plugins.append(.init(id: pick.id, folder: place)) }
+            if isMuteAfterInstall { refuse("Not now.") }
+        }
         func turn(_ isOn: Bool, plugin: AgentPlugin) async throws {
             try await act("\(isOn ? "on" : "off") \(plugin.id)") { setup in
                 for index in setup.plugins.indices where setup.plugins[index].id == plugin.id { setup.plugins[index].isOn = isOn }
             }
         }
-        func update(_ plugin: AgentPlugin, to pick: AgentPluginPick) async throws {}
+        func update(_ plugin: AgentPlugin, to pick: AgentPluginPick) async throws { try await act("update \(plugin.id), \(plugin.isOn ? "on" : "off")") { _ in } }
         func remove(_ plugin: AgentPlugin) async throws { try await act("remove \(plugin.id)") { $0.plugins.removeAll { $0.id == plugin.id } } }
         func turn(_ isOn: Bool, server: AgentToolsServer) async throws {
             try await act("\(isOn ? "on" : "off") \(server.name)") { if isOn { $0.serversOff.remove(server.name) } else { $0.serversOff.insert(server.name) } }
@@ -617,10 +632,36 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         board.signIn(items[1], to: needs, in: .claude) { XCTFail($0) }
         await board.turn(false, items[0], in: .claude) { XCTFail($0) }.value
         XCTAssertEqual(agent.calls, ["off a@m"])
-        XCTAssertEqual(board.look(.claude).busy, [items[1].id: 1], "still signing in")
+        XCTAssertEqual(board.look(.claude).signingIn, [items[1].id], "still signing in")
+        // Its own switch goes back too when the agent says no.
+        agent.refuse("No.")
+        await board.turn(false, items[1], in: .claude) { XCTAssertEqual($0, "No.") }.value
+        XCTAssertEqual(board.isOn(items[1], in: .claude), true)
+        XCTAssertEqual(board.look(.claude).signingIn, [items[1].id])
         end.finish()
         await board.settled(.claude)
-        XCTAssertEqual(board.look(.claude).busy, [:])
+        XCTAssertEqual(board.look(.claude).signingIn, [])
+    }
+
+    /// Its switch was moved a moment before Update: the update leaves it there.
+    func testAnUpdateIsOfThePluginAsItIsByThen() async throws {
+        let agent = Agent(.claude, AgentPluginSetup(plugins: [.init(id: "a@m")])), board = board(agent)
+        board.load(.claude)
+        await board.settled(.claude)
+        let item = board.pluginItems(.claude)[0], plugin = AgentPlugin(id: "a@m")
+        let shown = ProjectPluginDownload(folder: FileManager.default.temporaryDirectory.appendingPathComponent("aere-shown-\(UUID().uuidString)/plugin", isDirectory: true),
+                                          source: ProjectPluginSource(repo: "a/b"), contents: ProjectPluginContents())
+        AgentPluginInside.testFetch = { asked in ProjectPluginDownload(folder: shown.folder, source: asked.source, contents: ProjectPluginContents()) }
+        addTeardownBlock { MainActor.assumeIsolated { AgentPluginInside.testFetch = nil } }
+        var problems: [String] = []
+        board.turn(false, item, in: .claude) { problems.append($0) }
+        await board.update(plugin, in: .claude, to: shown) { problems.append($0) }?.value
+        XCTAssertEqual(Array(agent.calls.prefix(2)), ["off a@m", "update a@m, off"])
+        problems = []
+        board.remove(item, from: .claude) { problems.append($0) }
+        await board.update(plugin, in: .claude, to: shown) { problems.append($0) }?.value
+        XCTAssertEqual(agent.calls.last, "remove a@m", "and one that is gone doesn't come back")
+        XCTAssertEqual(problems.count, 1)
     }
 
     func testNothingIsChangedWhileAgentsAreOff() async throws {
@@ -656,9 +697,10 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         addTeardownBlock { MainActor.assumeIsolated { AgentPluginInside.testFetch = nil } }
         func add(_ agent: Agent) async -> [String] {
             let board = board(agent), read = expectation(description: "read"), inside = AgentPluginInside(.init(listing: listing), has: [:], updates: [])
+            // (Before anything is waited for: it reads its files meanwhile.)
+            inside.onChange = { read.fulfill() }
             board.load(.claude)
             await board.settled(.claude)
-            inside.onChange = { read.fulfill() }
             await fulfillment(of: [read], timeout: 5)
             var problems: [String] = []
             board.add(inside, to: .claude) { problems.append($0) }
@@ -671,10 +713,17 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         agent.place = place
         var problems = await add(agent)
         XCTAssertEqual(agent.calls, ["install \(id)", "off \(id)"])
-        XCTAssertEqual(problems, ["Docs is off: it does more by itself than its page said."])
+        XCTAssertEqual(problems, ["Docs is off: it does more by itself than its page said. Look at its page before you turn it on."])
         let hidden = Agent(.claude, AgentPluginSetup())
         problems = await add(hidden)
         XCTAssertEqual(hidden.calls.last, "off \(id)", "and one that can't be looked at")
+        // The agent can't even list it, nor turn it off: the person hears that it is on.
+        let mute = Agent(.claude, AgentPluginSetup())
+        mute.place = place
+        mute.isMuteAfterInstall = true
+        problems = await add(mute)
+        XCTAssertEqual(mute.calls, ["install \(id)", "off \(id)"])
+        XCTAssertEqual(problems, ["Docs couldn’t be turned off, and Aere can’t see what is in it."])
         came.hooks = []
         let same = Agent(.claude, AgentPluginSetup())
         same.place = place

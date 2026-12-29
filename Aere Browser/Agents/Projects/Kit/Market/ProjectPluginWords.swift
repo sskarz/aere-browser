@@ -69,6 +69,11 @@ nonisolated enum ProjectPluginWords {
         contents.unusable.isEmpty ? nil : "Also starts \(list(contents.unusable.keys.sorted()))"
     }
 
+    /// "Uses github and slack from ChatGPT"
+    static func apps(_ contents: ProjectPluginContents) -> String? {
+        contents.apps.map { "Uses \(list($0)) from ChatGPT" }
+    }
+
     /// When its scripts run by themselves: "Each time a chat starts and before a tool is used."
     static func scripts(_ contents: ProjectPluginContents) -> String? {
         times(contents).map { "In Claude Code chats of this project, \($0)." }
@@ -84,7 +89,9 @@ nonisolated enum ProjectPluginWords {
                      ProjectPluginContents.Hook.languageServer: "when the agent works on code",
                      ProjectPluginContents.Hook.inUse: "while one of its skills or helper agents is used",
                      ProjectPluginContents.Hook.programs: "when the agent runs a command by one of its names",
-                     ProjectPluginContents.Hook.fetched: "when Antigravity fetches programs for it"]
+                     ProjectPluginContents.Hook.fetched: "when Antigravity fetches programs for it",
+                     ProjectPluginContents.Hook.connecting: "when its tools are connected to",
+                     ProjectPluginContents.Hook.statusLine: "while a helper agent works"]
         var times: [String] = []
         for hook in contents.hooks {
             let time = known[hook.event] ?? "at other times"
@@ -103,6 +110,8 @@ nonisolated enum ProjectPluginWords {
             case ProjectPluginContents.Hook.inUse: "Scripts of its own, in"
             case ProjectPluginContents.Hook.programs: "A command called"
             case ProjectPluginContents.Hook.fetched: "Programs Antigravity fetches"
+            case ProjectPluginContents.Hook.connecting: "To connect"
+            case ProjectPluginContents.Hook.statusLine: "Beside a helper agent"
             default: hook.event
             }
             return "\(when): \(hook.command)"

@@ -320,9 +320,9 @@ final class ProjectAntigravityMarketUnitTests: AereUnitTestCase {
         XCTAssertEqual(contents.servers.map(\.name), ["fs"])
         XCTAssertEqual(ProjectPluginWords.others(contents), "Also starts old and viewer")
         XCTAssertEqual(contents.unusable["old"], #"{"type":"sse","url":"https://a.com/sse"}"#, "as it is written, so that another address is something new")
-        // Hooks in a shape Aere doesn't know are shown as they are.
-        try Data(#"{"later": ["sh x.sh"]}"#.utf8).write(to: folder.appendingPathComponent("hooks.json"))
-        XCTAssertEqual(try ProjectPluginContents.read(folder, isAntigravity: true, isWhole: true).hooks.first?.command, #"{"later":["sh x.sh"]}"#)
+        // Hooks in a shape Aere doesn't know are shown as they are, also beside ones it knows.
+        try Data(#"{"a": {"Stop": [{"command": "echo hi"}, {"run": "sh y.sh"}, {"command": ["sh", "z.sh"]}]}, "later": ["sh x.sh"], "none": {}}"#.utf8).write(to: folder.appendingPathComponent("hooks.json"))
+        XCTAssertEqual(try ProjectPluginContents.read(folder, isAntigravity: true, isWhole: true).hooks.dropLast().map(\.command), ["echo hi", #"{"run":"sh y.sh"}"#, #"{"command":["sh","z.sh"]}"#, "sh x.sh"])
     }
 
     func testWhatWorksOnlyInAntigravityIsLeftOut() async throws {

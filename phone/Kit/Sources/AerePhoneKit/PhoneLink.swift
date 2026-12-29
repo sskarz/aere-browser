@@ -969,7 +969,11 @@ public final class PhoneLink: Identifiable {
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
         case .projectSetup(let project, let settings): setups[project] = settings
         case .projectSettings(let id, let settings):
-            guard let ask = settingsAsks.removeValue(forKey: id) else { return }
+            guard let ask = settingsAsks.removeValue(forKey: id) else {
+                // (It was only pointed back at the open one, which may have changed meanwhile.)
+                if let settings, let project = followedSetup, id == Self.follow(project) { setups[project] = settings }
+                return
+            }
             // It says only what is another than this.
             if let settings, followedSetup == ask.project, setsUpProjects { setups[ask.project] = settings }
             ask.answer.resume(returning: settings)
@@ -1376,9 +1380,10 @@ public final class PhoneLink: Identifiable {
             }
         }
         // (Whoever is asked goes on saying what changes: only the project whose page is open is to be heard of.)
-        if settingsPages[project] == nil, isOn, setsUpProjects { ask(.projectSettings(id: "", project: followedSetup ?? RemoteWire.noProject)) }
+        if settingsPages[project] == nil, isOn, setsUpProjects { ask(.projectSettings(id: followedSetup.map(Self.follow) ?? "", project: followedSetup ?? RemoteWire.noProject)) }
         return answer
     }
+    private static func follow(_ project: UUID) -> String { "follow/" + project.uuidString }
     /// Its page is gone: that Mac needn't say its changes any more.
     public func endSettings(of project: UUID) {
         settingsPages[project] = settingsPages[project].flatMap { $0 > 1 ? $0 - 1 : nil }

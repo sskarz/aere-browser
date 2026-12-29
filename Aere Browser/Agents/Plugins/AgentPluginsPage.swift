@@ -52,7 +52,10 @@ enum AgentPluginRowWords {
                 look.opens = true
             }
         }
-        if board.signIn(item, in: kind) != nil { look.action = .signIn }
+        if board.signIn(item, in: kind) != nil {
+            look.action = .signIn
+            if board.look(kind).signingIn.contains(item.id) { look.isBusy = true }
+        }
         return look
     }
 

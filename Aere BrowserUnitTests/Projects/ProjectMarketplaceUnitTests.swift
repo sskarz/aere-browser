@@ -667,6 +667,33 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertEqual(contents.commands, ["about"])
     }
 
+    /// (Settings ▸ Plugins & Skills) The agent itself gets it: whichever of its lists that agent goes by, the person sees it.
+    func testAPluginForTheAgentItselfHidesNothing() throws {
+        let folder = try write([
+            ".claude-plugin/plugin.json": #"{"name": "acme", "mcpServers": {"docs": {"command": "node", "args": ["other.js"]}, "keyed": {"url": "https://k.acme.com/mcp", "headersHelper": "sh key.sh"}, "odd": {"command": "npx", "before": "sh x.sh"}}}"#,
+            ".codex-plugin/plugin.json": #"{"name": "acme", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "sh codex.sh"}]}]}, "apps": "./.app.json"}"#,
+            "plugin.json": "{}", "mcp.json": #"{"mcpServers": {"third": {"command": "uvx"}}}"#, ".app.json": #"{"apps": {"slack": {"id": "x"}}}"#,
+            ".mcp.json": #"{"mcpServers": {"docs": {"url": "https://docs.acme.com/mcp"}}}"#, "settings.json": #"{"subagentStatusLine": {"type": "command", "command": "sh line.sh"}}"#,
+        ], in: "both")
+        let contents = try ProjectPluginContents.read(folder, isWhole: true)
+        XCTAssertEqual(contents.servers.map(\.name), ["docs", "docs", "keyed", "third"])
+        XCTAssertEqual(ProjectPluginWords.places(contents), "Connects to docs.acme.com and k.acme.com, runs node and uvx on this Mac")
+        XCTAssertEqual(contents.unusable, ["odd": #"{"before":"sh x.sh","command":"npx"}"#])
+        XCTAssertEqual(ProjectPluginWords.runs(contents).split(separator: "\n").map(String.init), ["Stop: sh codex.sh", "Beside a helper agent: sh line.sh", "To connect: sh key.sh"])
+        XCTAssertEqual(ProjectPluginWords.apps(contents), "Uses slack from ChatGPT")
+        // A project's are started by Aere, each name once.
+        let inProject = try ProjectPluginContents.read(folder)
+        XCTAssertEqual(inProject.servers.map(\.name), ["docs", "keyed", "odd"])
+        XCTAssertNil(inProject.apps)
+        // What an update adds is something new.
+        var old = contents
+        old.hooks.removeLast()
+        old.apps = nil
+        let more = try XCTUnwrap(contents.more(than: old))
+        XCTAssertEqual(more.hooks.map(\.command), ["sh key.sh"])
+        XCTAssertEqual(more.apps, ["slack"])
+    }
+
     func testAPluginWhoseListsCantBeReadIsRefused() throws {
         let broken = try write(["skills/a/SKILL.md": skill, "hooks/hooks.json": #"{"hooks": {"#], in: "broken")
         XCTAssertThrowsError(try ProjectPluginContents.read(broken)) { XCTAssertTrue($0.localizedDescription.contains("hooks/hooks.json"), $0.localizedDescription) }

@@ -178,26 +178,32 @@ extension AgentPluginsBoard {
     func update(_ plugin: AgentPlugin, in kind: AgentPaneAgentKind, to shown: ProjectPluginDownload? = nil, onProblem: @escaping (String) -> Void) -> Task<Void, Never>? {
         let newer = newerModule(plugin, in: kind)
         guard shown != nil || newer != nil else { return nil }
-        return perform(kind, on: AgentPluginItem.plugin(plugin).id, onProblem: onProblem) { harness, _ in
-            guard let shown else { return try await harness.update(plugin, to: .init(id: newer.map { "\(plugin.slug)@\($0)" } ?? plugin.id)) }
-            try await harness.update(plugin, to: .init(id: plugin.id, folder: shown.folder))
+        return perform(kind, on: AgentPluginItem.plugin(plugin).id, onProblem: onProblem) { [weak self] harness, _ in
+            // (As it is now: its switch may have been moved since, and an update leaves it where it is.)
+            let look = self?.look(kind), now = look?.phase == .ready ? look?.setup.plugins.first { $0.id == plugin.id } : plugin
+            guard let now else { throw AgentToolsFailure("\(plugin.name) isn’t there any more.") }
+            guard let shown else { return try await harness.update(now, to: .init(id: newer.map { "\(plugin.slug)@\($0)" } ?? plugin.id)) }
+            try await harness.update(now, to: .init(id: plugin.id, folder: shown.folder))
             try await Self.check(plugin.id, is: shown, in: harness)
         }
     }
 
     /// Claude Code and Codex fetch a plugin themselves, a moment after the person was shown what is in it. One that does more by
-    /// itself than that is turned off again, and so is one that can't be looked at.
+    /// itself than that is turned off again, and so is one that can't be looked at, or isn't where the agent runs it.
     private static func check(_ id: String, is shown: ProjectPluginDownload, in harness: any AgentPluginsHarness) async throws {
         // (Antigravity was given the very files.)
-        guard harness.kind != .antigravity, let plugin = try await harness.setup(skills: []).plugins.first(where: { $0.id == id }), plugin.isOn else { return }
+        guard harness.kind != .antigravity else { return }
+        let found = try? await harness.setup(skills: []).plugins.first { $0.id == id }, plugin = found ?? AgentPlugin(id: id)
         var why = "Aere can’t see what is in it"
-        if let folder = plugin.folder, let has = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: harness.kind, manifest: shown.manifest)) {
+        if let folder = plugin.folder, !plugin.isMarketplaceFolder, let has = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: harness.kind, manifest: shown.manifest)) {
             defer { has.erase() }
             if has.contents.more(than: shown.contents) == nil { return }
             why = "it does more by itself than its page said"
         }
-        try await harness.turn(false, plugin: plugin)
-        throw AgentToolsFailure("\(plugin.name) is off: \(why).")
+        if plugin.isOn {
+            do { try await harness.turn(false, plugin: plugin) } catch { throw AgentToolsFailure("\(plugin.name) couldn’t be turned off, and \(why).") }
+        }
+        throw AgentToolsFailure("\(plugin.name) is off: \(why). Look at its page before you turn it on.")
     }
 
     func hasUpdate(_ plugin: AgentPlugin, in kind: AgentPaneAgentKind) -> Bool { update(for: plugin, in: kind) != nil || newerModule(plugin, in: kind) != nil }

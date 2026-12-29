@@ -68,6 +68,8 @@ final class AgentPluginsBoard {
         var skills: [AgentToolsSkill] = []
         /// How many changes of an item are still to come, by its ID.
         var busy: [String: Int] = [:]
+        /// The items the person is signing in to.
+        var signingIn: Set<String> = []
         /// Where a switch was put, until the agent has done it.
         var wanted: [String: Bool] = [:]
     }
@@ -216,6 +218,8 @@ final class AgentPluginsBoard {
     }
 
     private func askServers(_ kind: AgentPaneAgentKind) {
+        // (They may have been turned off while the agent was read.)
+        guard AereSettings.shared.agentsEnabled else { return }
         guard asks[kind] == nil else {
             asksAgain.insert(kind)
             return
@@ -349,9 +353,9 @@ final class AgentPluginsBoard {
     /// Lets the person sign in to `server` in their browser. Other changes don't wait for it.
     func signIn(_ item: AgentPluginItem, to server: AgentToolsServer, in kind: AgentPaneAgentKind, onProblem: @escaping (String) -> Void) {
         guard AereSettings.shared.agentsEnabled else { return onProblem(Self.areOff) }
-        guard look(kind).busy[item.id] == nil else { return }
+        guard !look(kind).signingIn.contains(item.id) else { return }
         let before = changes[kind], other = signIns[kind]
-        change(kind) { $0.busy[item.id, default: 0] += 1 }
+        change(kind) { $0.signingIn.insert(item.id) }
         signIns[kind] = Task { @MainActor [weak self] in
             await before?.value
             guard let self else { return }
@@ -362,11 +366,11 @@ final class AgentPluginsBoard {
                     try await tools.signIn(server, project: nil)
                 } catch { problem = error.localizedDescription }
             }
-            // (Busy until the server has said so itself.)
+            // (Not over until the server has said so itself.)
             self.load(kind)
             await self.loads[kind]?.value
             await self.asks[kind]?.value
-            self.isDone(item.id, kind)
+            self.change(kind) { $0.signingIn.remove(item.id) }
             if let problem { onProblem(problem) }
             await other?.value
         }

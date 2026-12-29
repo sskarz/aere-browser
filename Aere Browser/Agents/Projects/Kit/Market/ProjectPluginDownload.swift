@@ -70,7 +70,7 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
                 if let manifest { try complete(folder, with: manifest) }
                 return try ProjectPluginContents.read(folder, isAntigravity: isAntigravity, isWhole: isWhole)
             }
-            guard !contents.isEmpty || isWhole && !contents.unusable.isEmpty else { throw AgentToolsFailure("There is nothing in it that agents can use.") }
+            guard !contents.isEmpty || isWhole && !(contents.unusable.isEmpty && contents.apps == nil) else { throw AgentToolsFailure("There is nothing in it that agents can use.") }
             return ProjectPluginDownload(folder: folder, source: source, contents: contents, manifest: manifest)
         } catch {
             try? FileManager.default.removeItem(at: home)

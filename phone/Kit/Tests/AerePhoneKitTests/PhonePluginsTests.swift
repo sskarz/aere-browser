@@ -132,4 +132,22 @@ final class PhonePluginsTests: XCTestCase {
         XCTAssertNil(link.setups[project])
         macs.sleep()
     }
+
+    /// Another project is asked about while one is open (the answer to a press on a page that is gone): that Mac is pointed back at
+    /// the open one, and what it says of it then counts.
+    @MainActor func testTheOpenProjectIsHeardOfAgain() async {
+        let mac = FakeMac(), open = UUID(), closed = UUID()
+        let link = await connected(mac)
+        mac.send(.projects(RemoteProjects([open, closed].map { RemoteProject(id: $0, name: "Site", threads: []) }, changesProjects: true, setsUpProjects: true)))
+        await wait("its projects") { link.setsUpProjects }
+        let new = RemoteProjectSettings(instructions: "New.", most: 4_000, models: [])
+        mac[\.settings] = new
+        link.beginSettings(of: open)
+        XCTAssertNil(link.setups[open])
+        _ = await link.settings(of: closed)
+        await wait("the open one") { link.setups[open] == new }
+        XCTAssertNil(link.setups[closed])
+        link.endSettings(of: open)
+        link.sleep()
+    }
 }

@@ -410,6 +410,7 @@ final class AgentPluginPage: SettingsFormView {
             let brings = ProjectPluginWords.brings(found)
             var rows = [SettingsRowView(rowID: id + ".brings", label: brings.isEmpty ? "Tools" : brings, notes: notes([ProjectPluginWords.places(found)]))]
             if let others = ProjectPluginWords.others(found) { rows.append(SettingsRowView(rowID: id + ".others", label: others, notes: notes([]))) }
+            if let apps = ProjectPluginWords.apps(found) { rows.append(SettingsRowView(rowID: id + ".apps", label: apps, notes: notes([]))) }
             let keys = found.keyNames.map { ProjectPluginWords.ask($0, in: found) }
             if !keys.isEmpty { rows.append(SettingsRowView(rowID: id + ".keys", label: "Needs \(keys.formatted(.list(type: .and)))", notes: notes([]))) }
             if let times = ProjectPluginWords.times(found) {

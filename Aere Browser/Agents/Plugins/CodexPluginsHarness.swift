@@ -117,8 +117,8 @@ nonisolated struct CodexPluginsHarness: AgentPluginsHarness {
         guard let market = plugin.marketplace, ![market, plugin.slug].contains(where: { $0.contains("/") || $0.hasPrefix(".") }) else { return plugin }
         let place = home.appendingPathComponent("plugins/cache/\(market)/\(plugin.slug)", isDirectory: true)
         let versions = ((try? FileManager.default.contentsOfDirectory(atPath: place.path)) ?? []).filter { !$0.hasPrefix(".") }
-        // (Of several, only the one it says it has.)
-        guard let version = versions.count == 1 ? versions.first : versions.first(where: { $0 == plugin.version }) else { return plugin }
+        // (Of several, only the one it says it has. "local": from a marketplace that is a folder here.)
+        guard let version = versions.count == 1 ? versions.first : versions.first(where: { $0 == plugin.version }) ?? versions.first(where: { $0 == "local" }) else { return plugin }
         var plugin = plugin
         plugin.folder = place.appendingPathComponent(version, isDirectory: true)
         plugin.isMarketplaceFolder = false
@@ -158,7 +158,17 @@ nonisolated struct CodexPluginsHarness: AgentPluginsHarness {
 
     func install(_ pick: AgentPluginPick) async throws {
         let plugin = AgentPlugin(id: try AgentPluginRules.checked(pick.id))
-        _ = try await with("add \(plugin.name)") { line in try await Self.install(plugin, line) }
+        _ = try await with("add \(plugin.name)") { line in
+            await Self.refresh(plugin, line)
+            try await Self.install(plugin, line)
+        }
+    }
+
+    /// Codex installs from its own copy of a marketplace, which may be older than what the person was shown. (OpenAI's own Codex
+    /// keeps up by itself, and one that isn't a repository has nothing to fetch.)
+    private static func refresh(_ plugin: AgentPlugin, _ line: CodexSettingsLine) async {
+        guard let market = plugin.marketplace, market != AgentPluginRules.codexMarket else { return }
+        _ = try? await line.ask("marketplace/upgrade", AgentJSON(["marketplaceName": market]), AgentToolsCLI.installTimeout)
     }
 
     private static func install(_ plugin: AgentPlugin, _ line: CodexSettingsLine) async throws {
@@ -177,8 +187,7 @@ nonisolated struct CodexPluginsHarness: AgentPluginsHarness {
 
     func update(_ plugin: AgentPlugin, to pick: AgentPluginPick) async throws {
         try await with("update \(plugin.name)") { line in
-            // (Its marketplace first; one that isn't a repository has nothing to fetch.)
-            if let market = plugin.marketplace { _ = try? await line.ask("marketplace/upgrade", AgentJSON(["marketplaceName": market]), AgentToolsCLI.installTimeout) }
+            await Self.refresh(plugin, line)
             try await Self.install(plugin, line)
         }
         if !plugin.isOn { try await turn(false, plugin: plugin) }
