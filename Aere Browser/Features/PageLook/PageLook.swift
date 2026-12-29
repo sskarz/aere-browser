@@ -74,6 +74,9 @@ enum PageLook {
         /// The page on screen asks to be in this look only ("only light"), and is until the person chooses the other. With its
         /// site: the tab's address may be the next page's already.
         var keeps: (look: Look, site: String)?
+        /// It is to stay light, so Adaptive Dark Mode is off for the whole tab, and nothing is there for the script to help with
+        /// in its frames.
+        var framesRest = false
         /// Counts navigation decisions (a cancelled one only restores the look if no newer decision came).
         var generation = 0
         /// A back / forward navigation: the page may come from the history cache with the script state it had when it
@@ -162,6 +165,7 @@ enum PageLook {
         state.frames = []
         // Another page of the same site most likely asks for the same, and soon says so itself.
         if keeps(tab, url: tab.webView?.url) == nil { state.keeps = nil }
+        applyAdaptive(to: tab, url: tab.webView?.url)
         guard state.reconcileOnCommit else { return }
         state.reconcileOnCommit = false
         tab.callInAereWorld(source(for: state))
@@ -172,8 +176,8 @@ enum PageLook {
         set(adaptiveDarkMode, on, in: preferences)
     }
 
-    private static func source(for state: State) -> String {
-        PageLookScript.source(on: state.bake, isChosen: state.isChosen, makesDark: !hasAdaptiveDarkMode)
+    private static func source(for state: State, inFrame: Bool = false) -> String {
+        PageLookScript.source(on: state.bake && !(inFrame && state.framesRest), isChosen: state.isChosen, makesDark: !hasAdaptiveDarkMode)
     }
 
     /// From the page's script: its page `keeps` a look, or a frame has loaded (or came back with its page from the
@@ -181,13 +185,13 @@ enum PageLook {
     static func heard(_ news: [String: Any], in frame: WKFrameInfo, of tab: WebKitTab) {
         if let keeps = news["keeps"] as? String {
             guard frame.isMainFrame else { return }
-            var page = URLComponents()
-            (page.scheme, page.host) = (frame.securityOrigin.protocol, frame.securityOrigin.host)
-            if frame.securityOrigin.port != 0 { page.port = frame.securityOrigin.port }
-            let site = PrivacySiteSettings.siteKey(for: page.url)
-            state(of: tab).keeps = Look(rawValue: keeps).flatMap { look in site.map { (look: look, site: $0) } }
-            applyAdaptive(to: tab, url: address(of: tab))
-            if !isDark(tab, url: address(of: tab)) { uncover(tab) }
+            // (Not its origin: a page its server puts in a sandbox has none.)
+            let url = frame.request.url, site = PrivacySiteSettings.siteKey(for: url), state = state(of: tab), rested = state.framesRest
+            state.keeps = Look(rawValue: keeps).flatMap { look in site.map { (look: look, site: $0) } }
+            applyAdaptive(to: tab, url: url)
+            if state.framesRest != rested { for each in state.frames { run(in: each, of: tab) } }
+            // (The next page may be on its way already.)
+            if site == PrivacySiteSettings.siteKey(for: address(of: tab)), !isDark(tab, url: url) { uncover(tab) }
         } else if let on = news["on"] as? Bool {
             frameSaidHello(tab, frame: frame, on: on, isChosen: news["chosen"] as? Bool ?? false)
         }
@@ -198,11 +202,12 @@ enum PageLook {
         // A frame that loads again and again (an ad) is here each time: the oldest go first.
         if state.frames.count >= 300 { state.frames.removeFirst() }
         state.frames.append(frame)
-        if on != state.bake || isChosen != state.isChosen { run(in: frame, of: tab) }
+        let isOn = state.bake && !state.framesRest
+        if on != isOn || isChosen != (isOn && state.isChosen) { run(in: frame, of: tab) }
     }
 
     private static func run(in frame: WKFrameInfo, of tab: WebKitTab) {
-        tab.webView?.callAsyncJavaScript(source(for: state(of: tab)), in: frame, in: AerePageScript.world) { [weak tab] result in
+        tab.webView?.callAsyncJavaScript(source(for: state(of: tab), inFrame: true), in: frame, in: AerePageScript.world) { [weak tab] result in
             // The frame is gone.
             guard case .failure = result else { return }
             MainActor.assumeIsolated { if let tab { state(of: tab).frames.removeAll { $0 === frame } } }
@@ -254,6 +259,9 @@ enum PageLook {
     private static func applyAdaptive(to tab: WebKitTab, url: URL?) {
         guard let web = tab.webView else { return }
         let state = state(of: tab), adaptive = wantsAdaptive(tab, url: url)
+        // The page on the screen stays light until the next one, of another site, is there.
+        if adaptive, state.keeps?.look == .light, keeps(tab, url: url) == nil { return }
+        state.framesRest = hasAdaptiveDarkMode && !adaptive && wanted(tab, url: url) == .dark
         if web.url != nil, WebKitTabEngine.isFeatureOn(adaptiveDarkMode, in: web.configuration.preferences) == !adaptive { state.switchedAdaptive = true }
         set(adaptiveDarkMode, adaptive, in: web.configuration.preferences)
     }

@@ -42,6 +42,9 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         fixtureServer.registerRoute("/sm/only-light") { _ in .html(only) }
         let painted = only.replacingOccurrences(of: "<body style=\"margin:0\">", with: "<body style=\"margin:0;background:#fff\">")
         fixtureServer.registerRoute("/sm/only-light-painted") { _ in .html(painted) }
+        fixtureServer.registerRoute("/sm/only-light-sandbox") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(headers: ["Content-Security-Policy": "sandbox allow-scripts"], body: Data(only.utf8))
+        }
     }
 
     private func bitmap(of tab: BrowserTabHandle) async throws -> NSBitmapImageRep {
@@ -234,6 +237,37 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
     /// WebKit would darken this one's ground by itself: it leaves alone only what such a page paints.
     func testAPageThatAsksToStayLightAndPaintsNothingTurnsOnlyWhenChosen() async throws {
         try await askedToStayLight("/sm/only-light")
+    }
+
+    /// User story: from such a page the user opens a link to another site that takes its time. The page stays as it is until
+    /// the next one is there, which is dark; back, it is light again. One in its server's sandbox, without an origin, too.
+    func testAPageThatAsksToStayLightStaysSoUntilTheNextOneIsThere() async throws {
+        PageLook.includesLocalSites = true
+        defer { PageLook.includesLocalSites = false }
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Dark"])
+        registerPages()
+        let opened = try await openTabAndWait(fixtureURL("/sm/only-light-sandbox")), tab = try XCTUnwrap(opened as? WebKitTab)
+        _ = await waitUntil { tab.webView?.window != nil }
+        let known = await waitUntil { PageLook.state(of: tab).keeps?.look == .light }
+        XCTAssertTrue(known, "Told without an origin")
+        tab.load(fixtureURL("/sm/only-light"))
+        let there = await waitUntil(timeout: 10) { tab.webView?.isLoading == false && tab.webView?.url?.path() == "/sm/only-light" }
+        XCTAssertTrue(there)
+        let slow = fixtureURL("/sm/late", secondary: true)
+        fixtureServer.registerRoute("/sm/late") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(body: Data("<!doctype html><title>Late</title><body style='margin:0;background:#fff'><h1 id='h'>Late</h1>".utf8), delay: 1.5)
+        }
+        tab.load(slow)
+        try await Task.sleep(for: .milliseconds(600))
+        let waiting = try await tones(of: "#h", in: tab)
+        XCTAssertTrue(waiting.darkest < 0.3 && waiting.mean > 0.6, "Dark words on white while the next page loads (\(waiting))")
+        let next = await waitUntilAsync(timeout: 10) { if tab.webView?.url?.path() == "/sm/late" { await self.isDark(tab) } else { false } }
+        XCTAssertTrue(next, "The next one is dark")
+        tab.goBack()
+        let back = await waitUntilAsync(timeout: 10) { if tab.webView?.url?.path() == "/sm/only-light" { await !self.isDark(tab) } else { false } }
+        XCTAssertTrue(back, "And back it is light")
+        let words = try await tones(of: "#h", in: tab)
+        XCTAssertTrue(words.darkest < 0.3 && words.mean > 0.6, "\(words)")
     }
 
     /// The same where Aere's script makes the dark look (before macOS 27.3).

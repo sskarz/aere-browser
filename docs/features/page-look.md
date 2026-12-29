@@ -68,7 +68,7 @@ are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides wh
 
 - Without an answer for the site they are left alone, whatever Aere's look is (`declares`). The page's script tells the app (`keeps`), unless it is painted in the other look all the same, so the switch in Site Settings says what is on the screen, and a press on it asks for the other look, not for the one the page has already (`PageLook.isDark`, `choose`).
 - With an answer they turn like any other page: the script gets `CHOSEN` beside `ON`. Under Adaptive Dark Mode, which leaves such pages alone too, the root says `color-scheme: light` for as long, without the "only" (`PLAIN`).
-- Adaptive Dark Mode is off for such a page while it stays light (`wantsAdaptive`). Measured on macOS 27.3: "only light" keeps WebKit from changing the page's own colours, but not from using dark ones where the page has none. A page that paints itself white and gives its words no colour had white words on white, and one that paints nothing (bankofamerica.com) was dark further down. The next page of the same site is expected to ask for the same until its script has told.
+- Adaptive Dark Mode is off for such a page while it stays light (`wantsAdaptive`). Measured on macOS 27.3: "only light" keeps WebKit from changing the page's own colours, but not from using dark ones where the page has none. A page that paints itself white and gives its words no colour had white words on white, and one that paints nothing (bankofamerica.com) was dark further down. The page stays as it is until the next one is there, and the next page of the same site is expected to ask for the same until its script has told.
 - On the iPhone the same: Look ▸ Dark in "…" turns them, System leaves them.
 
 ## Three traps
@@ -79,7 +79,7 @@ are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides wh
 
 ## Known limits
 
-- A page that says `color-scheme: only light` (apple.com) stays light while Aere is dark: its makers asked for that. Its controls and frames can turn all the same. An answer for the site wins over it.
+- A page that says `color-scheme: only light` (apple.com) stays light while Aere is dark: its makers asked for that. Frames of other sites in it stay light too where Adaptive Dark Mode makes the dark look, and turn where Aere's script does. An answer for the site wins over it.
 - The answer is for a whole site. Where only some of its pages say "only light", switching Dark on and off on one of those forgets an earlier Light for the others too.
 - Aere's script leaves some things alone on purpose: pages whose background is only a picture, players in a frame, and what is inside a text editor (its marks would be saved with the text), so a dark code block there turns light.
 - A block that holds a whole page and has a picture of its own (Discord's home page) stays as made, with everything in it.

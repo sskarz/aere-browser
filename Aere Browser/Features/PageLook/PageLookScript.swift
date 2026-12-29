@@ -57,7 +57,10 @@ nonisolated enum PageLookScript {
       if (window.__aereLook) { window.__aereLook.set(ON, CHOSEN); return; }
       /* on */
       const type = document.contentType;
-      if (type && type !== 'text/html' && type !== 'application/xhtml+xml') { return; }
+      if (type && type !== 'text/html' && type !== 'application/xhtml+xml') {
+        if (window === top) { try { window.webkit.messageHandlers.aere.postMessage({ kind: 'look', keeps: '' }); } catch (e) {} }
+        return;
+      }
       /// The looks this script makes: "dark", "light". Where WebKit makes the dark one, only its links are helped (`lift`).
       const MAKES = '__MAKES__'.split(' ');
       const MARK = 'data-aere-look';
