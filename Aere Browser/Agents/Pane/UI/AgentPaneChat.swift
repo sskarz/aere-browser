@@ -709,7 +709,8 @@ final class AgentPaneChat {
     /// (Tests) The last turn that ended was a quiet command turn.
     private(set) var lastEndedTurnWasQuietCommand = false
     /// (Review) The person pressed Stop this turn (a cancel the agent reports on its own isn't theirs).
-    private var stopAskedThisTurn = false
+    private var stopAskedThisTurn = false { didSet { stopAskedAt = stopAskedThisTurn ? stopAskedAt ?? Date() : nil } }
+    private var stopAskedAt: Date?
     // (2026-12-15) Background work: a thread that leaves a command running ends its turn at once, and Claude Code starts
     // a turn of its own when the command ends. Such a thread isn't finished: its project hears about it only then.
 
@@ -4928,7 +4929,10 @@ final class AgentPaneChat {
             case .activity(var activity):
                 // (Play-test 2026-12-16) The row itself stops too: one with a card under it ("Started t1") isn't the last
                 // row, so `finishActivity` never reached it and it read "Working · 2 steps" for good.
-                guard activity.isRunning || activity.hasOpenStep else { continue }
+                // (Real agents, 2026-12-29) After Stop, Claude Code, OpenCode and Antigravity say that the step failed, and then end the turn.
+                let cutOff = activity.tools.indices.filter { activity.tools[$0].wasCutOff(by: stopAskedAt) }
+                guard activity.isRunning || activity.hasOpenStep || !cutOff.isEmpty else { continue }
+                for tool in cutOff { activity.tools[tool].wasStopped = true }
                 if activity.isRunning { activity.stop() }
                 for tool in activity.tools.indices where activity.tools[tool].status == .pending || activity.tools[tool].status == .inProgress {
                     // What the person hadn't allowed didn't run.

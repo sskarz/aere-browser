@@ -140,7 +140,8 @@ nonisolated public struct AgentStepLine {
         lookedAt = now
         var again = now.addingTimeInterval(seconds)
         func look(at date: Date) { if date > now { again = min(again, date) } }
-        var want: Shown, isAtOnce = shown.map { $0.isByHand || $0.isStill } ?? true
+        // (Playful words stay as long as any: gone within a blink, they'd be a flicker.)
+        var want: Shown, isAtOnce = shown?.isStill ?? true
         if let waiting = work.waiting {
             want = Shown(key: "waits " + waiting, verb: waiting, isStill: true)
             isAtOnce = true

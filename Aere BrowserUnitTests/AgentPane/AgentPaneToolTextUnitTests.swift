@@ -306,4 +306,21 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(working.elapsed.frame.width, working.elapsed.attributedStringValue.size().width)
         XCTAssertLessThanOrEqual(working.button.frame.maxX, 300)
     }
+
+    /// (Real agents, 2026-12-29) After Stop three of four agents report the step as failed, and only then end the turn.
+    func testAStepThatFailsAfterStopWasStopped() {
+        var call = AgentChatToolCall(id: "1", title: "sleep 30", kind: "execute", status: .failed, summary: "Sleep for 30 seconds")
+        (call.began, call.ended) = (Date(timeIntervalSince1970: 0), Date(timeIntervalSince1970: 5))
+        XCTAssertTrue(call.wasCutOff(by: Date(timeIntervalSince1970: 4.9)))
+        XCTAssertFalse(call.wasCutOff(by: Date(timeIntervalSince1970: 5.1)), "it failed by itself, before")
+        XCTAssertFalse(call.wasCutOff(by: nil))
+        XCTAssertEqual(AgentStepWords.sentence(call), "Couldn't sleep for 30 seconds")
+        call.wasStopped = true
+        XCTAssertEqual(AgentStepWords.sentence(call), "Stopped sleeping for 30 seconds")
+        call.wasStopped = false
+        call.permission = .refused
+        XCTAssertFalse(call.wasCutOff(by: Date(timeIntervalSince1970: 4)), "the person said no")
+        (call.permission, call.status) = (nil, .completed)
+        XCTAssertFalse(call.wasCutOff(by: Date(timeIntervalSince1970: 4)))
+    }
 }

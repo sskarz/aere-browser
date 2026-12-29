@@ -14,13 +14,13 @@ While an agent works, the end of its chat is one line: the pen, a sentence ("Sea
 
 ## The rules
 
-- A sentence stays for at least 0.8 s. A step that comes and goes meanwhile is never named; it is in the list.
+- A sentence stays for at least 0.8 s, the playful words too. A step that comes and goes meanwhile is never named; it is in the list.
 - The last step's sentence stays 1.3 s after its end, in the same words. Then come the playful ones, with the turn's time. No flicker between two steps.
 - Several of a kind at once are counted ("Reading 4 files"), and the count doesn't fall while they end one by one. Different ones: the one that has run longest, "and 2 more steps". The one that is named stays named until it ends.
 - A step without a name yet (OpenCode's code comes a moment after "Execute") isn't said for 1.3 s.
 - Waiting for the person, for a free slot, or for a second Esc is said at once, and the pen rests. There is nothing to open then: the question has its own card.
 - Text between two steps folds the steps above it. One that still runs goes on in the line, until something newer runs.
-- A step that the end of the turn cut off reads "Stopped …" and is no failure. One the person didn't allow reads "Didn't …".
+- A step that the end of the turn cut off reads "Stopped …" and is no failure. So does one that says it failed after Stop was pressed: Claude Code, OpenCode and Antigravity report it so (`wasCutOff`), Codex doesn't. One the person didn't allow reads "Didn't …".
 - A helper is "A helper is …", its own steps stand under it in the list (Claude Code says whose they are: `_meta.claudeCode.parentToolUseId`).
 - A raw command and the query of an address are never on the line, they are in the list. A command is named by the agent's own words for it, else by its first part. One that deletes says so wherever that stands ("Listing files and deleting build"), also when the agent's words don't.
 - Little room (beside a page, a phone): the pen is shorter, "the web for" goes, a long name is cut at its end, the seconds never.

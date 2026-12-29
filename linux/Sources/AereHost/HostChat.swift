@@ -84,7 +84,8 @@ final class HostChat {
     private var listening: Task<Void, Never>?
     private var running: Task<Void, Never>?
     private var isReplaying = false
-    private var stopAsked = false
+    private var stopAsked = false { didSet { stopAskedAt = stopAsked ? stopAskedAt ?? Date() : nil } }
+    private var stopAskedAt: Date?
     private var turnEnds = 0
     private var idleSince = Date()
     private var turnsAlone = 0
@@ -584,7 +585,14 @@ final class HostChat {
     /// The turn is over: no row of steps runs any more, and a step that never said it ended did, as the turn did.
     private func settleRows(failed: Bool) {
         for index in record.entries.indices {
-            guard var row = record.entries[index].activity, row.isRunning || Self.hasOpenStep(row) else { continue }
+            guard var row = record.entries[index].activity else { continue }
+            // After Stop some agents say that the step failed, and then end the turn. (Its times are to a tenth.)
+            let cutOff = row.tools.indices.filter { at in
+                guard let stopAskedAt, let ended = row.tools[at].endedAt else { return false }
+                return row.tools[at].tense == .failed && row.tools[at].permission == nil && ended + 0.1 >= stopAskedAt.timeIntervalSince1970
+            }
+            guard row.isRunning || Self.hasOpenStep(row) || !cutOff.isEmpty else { continue }
+            for tool in cutOff { row.tools[tool].stopped = true }
             for tool in row.tools.indices where row.tools[tool].isOpen {
                 // What the person hadn't allowed didn't run.
                 let asked = row.tools[tool].permission != nil

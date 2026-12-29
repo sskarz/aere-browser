@@ -71,9 +71,9 @@ final class AgentStepLineUnitTests: XCTestCase {
         var play = Play()
         play.look()
         XCTAssertEqual(play.sentence, "Doodling 1")
-        play.wait(0.2)
+        play.wait(1)
         play.start(search("1", "ink"))
-        XCTAssertEqual(play.sentence, "Searching the web for “ink”", "playful words give way at once")
+        XCTAssertEqual(play.sentence, "Searching the web for “ink”")
         play.wait(1)
         play.end("1")
         play.wait(1.2)
@@ -81,6 +81,22 @@ final class AgentStepLineUnitTests: XCTestCase {
         play.wait(0.2)
         XCTAssertEqual(play.sentence, "Doodling 2")
         XCTAssertEqual(play.said.count, 3)
+    }
+
+    /// (Real agents, 2026-12-29) Claude Code's and Antigravity's next step often comes a blink after the last one's sentence went.
+    func testPlayfulWordsDontFlickerEither() {
+        var play = Play()
+        play.look()
+        play.wait(0.2)
+        for index in 0..<6 {
+            play.start(read("\(index)", "\(index).swift"))
+            play.wait(0.3)
+            play.end("\(index)")
+            play.wait(1.4)
+        }
+        play.wait(3)
+        XCTAssertGreaterThan(play.said.count, 11)
+        for (one, next) in zip(play.said, play.said.dropFirst()) { XCTAssertGreaterThanOrEqual(next.at - one.at, 0.79, "\(one.words) → \(next.words)") }
     }
 
     func testQuickStepsDontFlicker() {
@@ -333,6 +349,8 @@ final class AgentStepLineUnitTests: XCTestCase {
 
     func testWhereACommandsOutputGoesIsNoPartOfIt() {
         for (command, words) in [
+            ("cat heron.txt swift.txt wren.txt", "Reading 3 files"), ("tail +5 log.txt", "Reading log.txt"), ("bat -l rust a.rs", "Reading a.rs"),
+            ("touch a.txt b.txt", "Creating 2 files"),
             ("cat src/a.rs 2>/dev/null", "Reading a.rs"), ("tail -n 50 log.txt 2>&1", "Reading log.txt"), ("cat a.rs > /dev/null", "Reading a.rs"),
             ("cat a.rs 2>errors.txt", "Reading a.rs"), ("cat a.rs 1> b.rs", "Writing b.rs"), ("rm -f a.txt &>/dev/null", "Deleting a.txt"),
             ("touch a.txt >&2", "Creating a.txt"), ("cat < a.txt", "Reading a file"), ("echo a 2>/dev/null >>c\\ d.txt", "Writing c d.txt"),

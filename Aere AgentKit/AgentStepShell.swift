@@ -188,6 +188,7 @@ nonisolated extension AgentStepWords {
         case "git": valued = ["-C", "-c"]
         case "rg", "grep", "egrep", "fgrep", "ag", "ack": valued = ["-t", "-T", "-g", "--type", "--glob", "-m", "-A", "-B", "-C"]
         case "head", "tail": valued = ["-n", "-c"]
+        case "bat": valued = ["-l", "-r"]
         case "awk": valued = ["-f", "-v", "-F", "-i"]
         default: valued = []
         }
@@ -202,7 +203,9 @@ nonisolated extension AgentStepWords {
         // A redirect writes a file (`cat > notes.md << 'EOF'`, `echo hi >> log.txt`).
         if let writes, ["cat", "echo", "printf"].contains(program) { return Phrase(verb: verb("write"), rest: lastPart(writes)) }
         if program == "tee", let path = plain.first { return Phrase(verb: verb("write"), rest: lastPart(path)) }
-        func target(_ fallback: String) -> String { plain.last.map(lastPart) ?? fallback }
+        // (`tail +5 log.txt`: the first is no file.)
+        let files = plain.filter { !$0.hasPrefix("+") }
+        func target(_ fallback: String) -> String { files.count > 1 ? "\(files.count) files" : files.first.map(lastPart) ?? fallback }
         switch program {
         case "ls", "tree", "eza", "exa": return Phrase(verb: verb("list"), rest: "files")
         case "cat", "head", "tail", "less", "more", "bat", "nl": return Phrase(verb: verb("read"), rest: target("a file"))

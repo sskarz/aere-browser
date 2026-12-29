@@ -169,7 +169,7 @@ nonisolated public enum AgentStepWords {
             ("push", "pushing", "pushed"), ("read", "reading", "read"), ("remove", "removing", "removed"),
             ("rename", "renaming", "renamed"), ("restart", "restarting", "restarted"), ("review", "reviewing", "reviewed"),
             ("run", "running", "ran"), ("save", "saving", "saved"), ("search", "searching", "searched"),
-            ("see", "seeing", "saw"), ("set", "setting", "set"), ("show", "showing", "showed"),
+            ("see", "seeing", "saw"), ("set", "setting", "set"), ("show", "showing", "showed"), ("sleep", "sleeping", "slept"),
             ("sort", "sorting", "sorted"), ("stage", "staging", "staged"), ("start", "starting", "started"), ("stop", "stopping", "stopped"),
             ("switch", "switching", "switched"), ("test", "testing", "tested"), ("try", "trying", "tried"),
             ("update", "updating", "updated"), ("upgrade", "upgrading", "upgraded"), ("use", "using", "used"),

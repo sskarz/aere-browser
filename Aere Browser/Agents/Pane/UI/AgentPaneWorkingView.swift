@@ -261,7 +261,7 @@ final class AgentPaneWorkingView: FlippedView {
         let isByHand = shown?.isByHand ?? true
         let y: CGFloat = isByHand ? 2 : 6, height = Self.height - y
         verb.frame = NSRect(x: left, y: y, width: verbWidth, height: height)
-        let restX = verbWidth > 0 ? verb.frame.maxX - 2 : left
+        let restX = verbWidth > 0 ? verb.frame.maxX - 3 : left
         rest.frame = NSRect(x: restX, y: y, width: min(rest.fullWidth, max(0, left + room - restX)), height: height)
         var x = rest.frame.width > 0 ? rest.frame.maxX : verb.frame.maxX
         if timeWidth > 0 {

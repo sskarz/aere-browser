@@ -498,6 +498,12 @@ nonisolated extension AgentChatToolCall: AgentStepSaid {
         }
     }
 
+    /// It says that it failed, but only since the person pressed Stop.
+    public func wasCutOff(by stop: Date?) -> Bool {
+        guard let stop, let ended, status == .failed, !wasStopped, permission == nil else { return false }
+        return ended >= stop
+    }
+
     /// Takes the times of the same step as it was before: when it began, and now that it ended if it just did.
     public mutating func keepTime(of before: AgentChatToolCall?, now: Date = Date()) {
         began = before?.began ?? began

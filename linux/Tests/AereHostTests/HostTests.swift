@@ -247,6 +247,7 @@ final class HostTests: XCTestCase {
         XCTAssertNil(mac.press { .stop(id: $0, chat: chat) })
         XCTAssertTrue(mac.until { rows().map(\.isRunning) == [false, false, false] }, "\(rows())")
         XCTAssertEqual(rows().map { $0.tools.map(\.status) }, [["completed"], ["failed"], ["failed"]])
+        XCTAssertEqual(rows().map { $0.tools.map(\.tense) }, [[.done], [.stopped], [.stopped]], "Stop ended them, also the one that says it failed")
     }
 
     func testAPlanIsApprovedWhereAllOfItIs() throws {
