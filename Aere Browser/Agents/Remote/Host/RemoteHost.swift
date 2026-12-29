@@ -653,9 +653,9 @@ final class RemoteHost {
                 guard let desk = (note.object as? AgentPaneMediaDesk).map(ObjectIdentifier.init) else { return }
                 MainActor.assumeIsolated { RemoteHost.shared.mediaChanged(on: desk) }
             },
-            // Whether chats remember.
+            // Whether chats remember, and how agents work.
             center.addObserver(forName: AereSettings.didChangeNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.sayNotes() } }
+                MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.sayNotes(); $0.saySettings(); $0.sayOptionsOfNewChats() } }
             },
             center.addObserver(forName: AereArtifacts.changed, object: nil, queue: .main) { note in
                 let id = note.object as? UUID

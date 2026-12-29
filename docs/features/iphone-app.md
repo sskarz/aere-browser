@@ -31,7 +31,8 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 | Projects, Needs you (`ProjectsScreen`, `NeedsScreen`) | The other two tabs. What needs them is answered right there where it is short |
 | A project (`ProjectScreen`, `ThreadsScreen`) | Its coordinator's chat, and its threads in the Mac's groups. + starts a new one (`NewThreadScreen`), beside the project's chat where there is room |
 | A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box that takes photos and files. Stop asks first |
-| A question (`AskStage`, `AskScreen`) | Over the page it was opened from: the exact command or change, where and why. Allow Once needs Face ID or the passcode |
+| A question (`AskStage`, `AskScreen`) | Over the page it was opened from: the exact command or change, where and why. Allow Once needs Face ID or the passcode, unless that is turned off in Settings. "Always allow" comes with a warning (`FreeMode`) |
+| Settings (`SettingsScreen`, `MacScreen`, `AgentSettingsScreen`) | Face ID and alerts on this iPhone, and each Mac: projects that answer each other, and for each agent what its new chats begin with, its account and the person's keys |
 | An alert (`Alerts`, `AlertService`) | On the locked phone: which thread, and what it wants or asks. Don't Allow is there too; a tap opens the question |
 | The first run, and another Mac (`AgentsFirstRunView`, `SetUpScreen`) | The Mac shows up by itself; the same six digits on both; Allow on the Mac. Or its code ([more](iphone-first-run.md)) |
 
@@ -44,6 +45,7 @@ cramped there (Sanskar, 2026-12-26), so it comes out from behind the page. Open 
 
 - **Layout follows the room there is** (`horizontalSizeClass`, and for a sidebar beside the page `Panes.leastWidth`, 700 pt: upright an open iPhone Duo has 669), never
   the device or its orientation. A large iPhone on its side gets the same two panes.
+- **A chat goes along with its end until somebody moves it up** (`Seen.keepsEnd` in `ChatView`): new words, a question, a broken line or a message that failed never move a page further up. Sending, or the arrow, leads to the end again.
 - **Opening, closing, folding and turning keep the page, what is written in it and how far it is scrolled** (a list starts at its top again, and a thread beside its project's chat at its newest line). `Shell` keeps the page the same view with and without the others, and the pages' path is one
   list for all. A view that exists only in one of the two forgets what was written in it.
 - **Aere Agents' screens never read an object of ours by `@Environment(SomeModel.self)`.** They take the app's model from `AppModel.shared`, and get others handed
@@ -76,6 +78,24 @@ What is new in iOS 27.1 is behind `#available`, and needs Xcode 27.1 to build. A
 [code](https://developer.apple.com/documentation/technologyoverviews/preparing-your-app-for-iphone-duo),
 [bars](https://developer.apple.com/documentation/technologyoverviews/adjusting-bar-behavior-on-iphone-duo).
 
+## A real keyboard
+
+By Bluetooth or a cable (`Shared/RealKeyboard.swift`, `Shortcuts`). None of it is meant for the keyboard on the screen: its Return makes a line.
+
+| Keys | |
+|---|---|
+| Return | sends. With nothing being written: into the page's message box |
+| ⇧Return, ⌥Return | a new line |
+| ↑ ↓, Tab, Return, Esc in the "/" list | as on the Mac: Return takes the one the arrows are on and sends without one, Tab takes that one or the first |
+| ⌘N, ⇧⌘N | a new chat; a new thread, in a project |
+| ⌘F, ⌘K | search the page; search everything |
+| ⌘1, ⌘2, ⌘3, ⌘[ | Chats, Projects, Needs you; back |
+| ⌘. | Stop, which asks first |
+| ⌘, | Settings |
+| Esc | closes what lies over the page, then ends the writing |
+| In a question: 1 to 9, Return | picks an answer, sends it |
+| In what wants to be allowed: ⌘Return | Allow. Return alone does nothing there |
+
 ## What a phone may do
 
 The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHostActions`):
@@ -83,10 +103,12 @@ The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHo
 - It reads and writes in every chat, also outside projects, starts new ones there in any folder or none, and new threads of a project where that project's threads work (`RemoteRequest.newChat`), picks their model, thinking and mode, stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
 - It sends files with a message, which only that message's chat gets ([limits](chat-media.md#from-the-iphone)). It can't say where on the Mac they go.
 - It renames, resolves, reopens and deletes a project's threads, and renames, closes and deletes chats outside projects (`RemoteHostEdits`). A project's own chat goes with its project, or starts over.
-- It renames, mutes, archives, brings back and deletes projects, and sets them up (`RemoteHostProjectSettings`): icon, instructions, models, folders, which of its tools, skills and plugins are on or gone, and it takes back what its threads may do without asking. It can add only a folder that the Mac's own list shows it.
+- It renames, mutes, archives, brings back and deletes projects, and sets them up (`RemoteHostProjectSettings`): icon, instructions, models, folders, which of its tools, skills and plugins are on or gone, and it takes back what its threads may do without asking. It can add only a folder that the Mac's own list shows it, and make a new one only beside those (`RemoteFolderLook.mayMake`).
 - It reads, writes, deletes and puts back the notes chats outside projects share, and turns them on and off ([more](earlier-chat-and-memory.md#aere-agents-on-iphone)), and those of each open project.
 - It says when a newer Aere that the Mac found itself goes in, and updates that Mac's Codex and OpenCode with their own updaters. It may start an update, not choose one ([more](update-from-iphone.md)).
-- "Always allow", a rule for a whole project, tools an agent didn't have, a mode that isn't known to ask (`RemoteOption.Choice.onlyThere`), any other option of an agent's, a new tool, skill or plugin, making folders and letting devices in: only at the Mac.
+- It allows something for good ("Always allow"), and picks a mode in which an agent doesn't ask (`RemoteOption.Choice.onlyThere`); such a mode only when it says that the person was warned (`isSure`). Sanskar's choice, 2026-12-29: "with a warning and Face ID".
+- It changes what that Mac's Settings say of its agents (`RemoteAgentSettings`, `RemoteHostSettings`): the model, thinking and mode new chats begin with, whether projects may answer each other. And it gives an agent a key of the person's, another one or none ([more](own-api-keys.md)). It never gets one back.
+- Any other option of an agent's, a new tool, skill or plugin, a folder anywhere else and letting devices in: only at the Mac.
 - Sign-ins too, with one exception: it may **start, not choose**. An agent that was signed in on that Mac before can be signed in again, on the agent's own page and with the same account ([how, and what holds it to that](agent-sign-in-from-iphone.md)).
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
 - It gets no sites of the Mac (`RemoteProjects.opensPorts` is nil for it).
@@ -99,8 +121,10 @@ And in the app:
   says so and has no Allow (`PhoneAsk.isCut`).
 - **What is on screen is what is answered.** When the agent asks something else meanwhile, the card says so and doesn't change under
   the finger. A press counts half a second after the page came, and is looked at again after Face ID.
-- **All of it was on screen.** Until the end of a long command was, the button says Show More and goes on by one screenful. With very large letters the buttons
-  come after the text.
+- **Allow and Don't Allow are there at once** (Sanskar, 2026-12-28; until then a long command had to be paged to its end first). All of the command is above
+  them and scrolls. With very large letters the buttons come after the text.
+- **The phone's owner allows.** Face ID, Touch ID or the passcode is asked for before anything is allowed. "Ask for Face ID to allow" at the top of Settings
+  turns that off (`OwnerSwitch`, `Owner.isAsked`), and asks for it once more to do so: without a passcode it stays on. It is on until then. Signing in to an agent always asks.
 - **What one line or page can't show isn't left out silently.** A plan is drawn like an answer, but with everything in it: a
   link's address, a table's extra cells, a comment (`PhoneBlock.read(showsAll:)`). A plan that didn't come whole can't be approved there. A change of line ends is said in words. Codex sends a finished `diff -u` instead of two texts, and its client marks
   it (`isPatch`). That is never guessed from the text: a new file can look like a patch and hide lines that way.
@@ -143,7 +167,7 @@ And in the app:
   chat (`RemoteEvent.options`) and only when it changed, since some agents list hundreds of models. A pick shows at once and goes back if the Mac
   refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, and a message to that chat waits for it (`RemoteHost.picks`). As on the
   Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Mac and
-  folder stay once a chat has started. So does the agent of a project's chat; outside projects [another one can go on](earlier-chat-and-memory.md#aere-agents-on-iphone).
+  folder stay once a chat has started. [Another agent can go on](earlier-chat-and-memory.md#aere-agents-on-iphone), in a project's threads and with its coordinator too.
   The mode's chip opens a list of its own, "What Codex may do", with the symbols and words the Mac has; those only the Mac may pick stand there too, dimmed.
   In the message box the thinking level stands beside the model by its own name, never as bars: those were read as the phone's signal. The agent's own
   default isn't named. Where it's narrow the arrows go first, then the level, and the model's name last.
@@ -159,6 +183,8 @@ And in the app:
 - **A new project** (`RemoteProjectChange.add`, + in Projects): a name, the agent that leads it and, if there is one, a folder. The Mac
   decides about the folder: one its own list shows a phone (`RemoteFolderLook.isOffered`: in the home folder wherever links lead, nothing hidden, no app's own), or one used there
   already. The phone picks the project's id, so that one asked for twice is made once.
+- **New Folder** stands in the lists of folders, for a new project, a project's Settings and a new chat: a name, and the Mac makes it (`RemoteProjectChange.makeFolder`, `RemoteProjects.makesFolders`),
+  in the home folder itself or in a folder it shows a phone, one level at a time and never over something that is there.
 - **Bringing a thread's work in** (`RemoteThread.merge`, `RemoteChatEdit.bringIn`): once git says that a thread's branch fits, its menu has Bring In, as on the Mac. The phone says how
   many commits go into which branch, and the Mac merges only that: the folder is still on the branch, and the thread did nothing since (`ProjectThreadMerge`). Where it doesn't fit, Fix Conflicts puts the words
   that ask for it into the thread's box; the person sends them.
@@ -205,11 +231,10 @@ And in the app:
 
 Compared feature by feature on 2026-12-26.
 
-- **Lasting permission**: "Always allow", and modes that never ask. A phone allows one thing at a time, and can take back what was always allowed.
-- **New tools, skills and plugins**, with the marketplace, their keys and sign-ins: they put programs and secrets on the Mac. Switching and removing a project's works from the phone. Servers from an agent's own settings aren't listed there.
+- **New tools, skills and plugins**, with the marketplace, those tools' keys and sign-ins: they put programs and secrets on the Mac. Switching and removing a project's works from the phone. Servers from an agent's own settings aren't listed there.
 - **Tabs**: lending one to an agent, watching one work in the browser and taking over. The phone app shows no pages of the Mac.
 - **Comments pinned to an artifact**: they need the page's own elements under a pointer. On the phone the chat that made it takes the words ("Open Its Chat").
-- **Folders**: making one, one outside the home folder, "Locate…" for one that moved, Show in Finder.
+- **Folders**: one outside the home folder or in a hidden one, "Locate…" for one that moved, Show in Finder.
 - **An agent's first sign-in**, or one with another account: a phone only signs in again who was signed in.
 - **A picture as a project's icon** (the stamps can be picked), windows, tabs and Quick Look.
 - **An agent's own full history**, with its Terminal chats: the phone lists the chats open in Aere and the last ones.
@@ -232,10 +257,10 @@ Compared feature by feature on 2026-12-26.
 - **Over**: the Mac deletes the record when the question is answered. The phone hears that quietly, when iOS lets it, and takes the alert
   away; opening the app does the same. At its next start Aere deletes what a quit left behind.
 - **Don't Allow** works from the lock screen: the app gets about 20 seconds in the background to reach the Mac, and says so when it
-  couldn't. Allow never does: it opens the app, which shows all of it and asks for Face ID.
+  couldn't. Allow never does: it opens the app, which shows all of it and asks for Face ID, unless that is turned off.
 - **Both must use the same Apple Account.** They compare a word made from it before alerts are turned on, since otherwise none would
   ever arrive.
-- **On**: per Mac in Your Macs on the phone, with "Try It". The Mac lists it under Settings, Your Machines.
+- **On**: per Mac in Settings on the phone, with "Try It". The Mac lists it under Settings, Your Machines.
 - The keys for alerts are in a keychain group of their own. The extension can read those, not the keys to the Macs.
 
 It uses Sync's iCloud container (`iCloud.com.sanskarthapa.Aere-Browser`, a zone `Alerts`), because that one is set up and its entitlement is
@@ -309,4 +334,4 @@ digits, a wrong machine at the Mac's address, large chats, new session keys in t
 setup keys. The Mac's side: `RemoteHostUnitTests`, `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteCardUnitTests`.
 
 Pictures of one page without touching the screen (Debug builds): `xcrun simctl launch <device> com.sanskarthapa.Aere-Agents -demo YES -page
-ask`; also `projects`, `needs`, `side`, `search`, `add`, `who`, `mac`, `folder`, `project`, `threads`, `newThread`, `thread`, `chat`, `media` (a chat with every picture, video and sound there can be, `PhoneDemoKinds`), `question`, `write`, `usage`, `setUp`, `macs` (with `-update YES` a newer Aere waits there).
+ask`; also `projects`, `needs`, `side`, `search`, `add`, `who`, `mac`, `folder`, `project`, `threads`, `newThread`, `thread`, `chat`, `media` (a chat with every picture, video and sound there can be, `PhoneDemoKinds`), `question`, `write`, `usage`, `setUp`, `macs` (with `-update YES` a newer Aere waits there). With `-talks YES` an answer in a chat that is there takes half a minute to come, with steps between its words, for whatever happens meanwhile.

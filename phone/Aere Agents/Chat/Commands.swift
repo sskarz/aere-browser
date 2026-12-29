@@ -33,7 +33,7 @@ extension AppModel {
     }
 
     /// Whoever was picked to take over the chat of this box: from then on it is about that one.
-    private func nextAgent(in box: MessageBox) -> Addressee? { if case .chat(_, _, let chat) = box { nextAgent(of: chat) } else { nil } }
+    private func nextAgent(in box: MessageBox) -> Addressee? { if case .chat = box { nextAgent(of: place(of: box)?.chat) } else { nil } }
 
     private func commands(in box: MessageBox) -> [RemoteAgentCommand] {
         guard let place = place(of: box) else { return [] }
@@ -70,11 +70,36 @@ extension AppModel {
     private func option(for act: RemoteAgentCommand.Act, in box: MessageBox) -> RemoteOption? {
         guard let place = place(of: box) else { return nil }
         let next = nextAgent(in: box)
-        let all = if next != nil { options(of: next) } else if case .chat = box { place.link.isOn ? place.chat.flatMap { place.link.options(in: $0) } ?? [] : [] } else { options(in: box) }
+        let all = if next != nil { options(in: box, of: next) } else if case .chat = box { place.link.isOn ? place.chat.flatMap { place.link.options(in: $0) } ?? [] : [] } else { options(in: box) }
         return all.first { $0.kind == (act == .model ? "model" : act == .permissions ? "mode" : "thought_level") }
     }
 
     private func lastAnswer(of chat: UUID, on link: PhoneLink) -> String? { link.chats[chat]?.entries.last { $0.kind == "agent" && !$0.text.isEmpty }?.text }
+
+    /// What the list over the box shows.
+    func foundCommands(in box: MessageBox) -> [RemoteAgentCommand] { PhoneCommands.found(PhoneCommands.query(words(in: box)) ?? "", in: offeredCommands(in: box)) }
+
+    /// A real keyboard's keys in a message box. While the list is over it they go through that, as on the Mac: Return takes the one the arrows
+    /// are on, and sends without one. Tab takes the first then.
+    func press(_ key: BoxKey, in box: MessageBox, setup: Setup?, open: (Setup?) -> Void, send: () -> Void) -> Bool {
+        if key == .send {
+            send()
+            return true
+        }
+        guard setup == .commands else { return false }
+        let found = foundCommands(in: box), at = found.first { $0.name == keyedCommand }
+        switch key {
+        case .down: keyedCommand = PhoneCommands.next(after: at?.name, by: 1, in: found)
+        case .up: keyedCommand = PhoneCommands.next(after: at?.name, by: -1, in: found)
+        case .take, .fill:
+            guard let command = at ?? (key == .fill ? found.first : nil) else { return false }
+            keyedCommand = nil
+            take(command, in: box, open: open)
+        case .close: open(nil)
+        case .send: break
+        }
+        return true
+    }
 
     /// From the list. `open`: a card over the box.
     func take(_ command: RemoteAgentCommand, in box: MessageBox, open: (Setup?) -> Void) {
@@ -181,6 +206,8 @@ private struct OffersCommands: ViewModifier {
             .onChange(of: query) { follow(query, hasAny) }
             .onChange(of: hasAny) { follow(query, hasAny) }
             .onChange(of: isWriting) { if isWriting { follow(query, hasAny) } else if setup != .commands { tidy(query) } }
+            // (Only what is there can be meant.)
+            .onChange(of: setup == .commands) { app.keyedCommand = nil }
             .onChange(of: setup) { old, new in if old == .commands, new == nil, !isWriting { tidy(query) } }
     }
 

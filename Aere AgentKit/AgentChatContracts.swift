@@ -42,11 +42,14 @@ nonisolated public struct AgentChatLaunch: Sendable, Equatable, CustomStringConv
     /// API-key method: a key the person keeps in their own environment is theirs and the agent uses it (or not) as it
     /// would in Terminal.
     public var deliveredKeyVariable: String?
+    /// (Own keys, 2026-12-29) The key the person gave this agent, for one that takes it in its own ACP sign-in (Antigravity). It is handed
+    /// over after `initialize`, so the commands the agent runs never see it.
+    public var signInKey: String?
     /// The variables that hold a key saved in Aere: the others are the person's own (`AgentPay`).
     public var savedKeyVariables: Set<String>
 
     public init(protocolKind: AgentChatProtocolKind, executable: URL, arguments: [String], environment: [String: String],
-                workingDirectory: URL?, deliveredKeyVariable: String? = nil, savedKeyVariables: Set<String> = []) {
+                workingDirectory: URL?, deliveredKeyVariable: String? = nil, savedKeyVariables: Set<String> = [], signInKey: String? = nil) {
         self.protocolKind = protocolKind
         self.executable = executable
         self.arguments = arguments
@@ -54,6 +57,7 @@ nonisolated public struct AgentChatLaunch: Sendable, Equatable, CustomStringConv
         self.workingDirectory = workingDirectory
         self.deliveredKeyVariable = deliveredKeyVariable
         self.savedKeyVariables = savedKeyVariables
+        self.signInKey = signInKey
     }
 
     /// Those that say something. Never what.
@@ -441,6 +445,10 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var input: String?
     /// (iPhone) Part of what it would do is in none of these: a longer input, more files, a longer change.
     public var isInputCut = false, areChangesCut = false
+    /// (Codex) `detail` is what the agent says about it, not its input.
+    public var detailIsReason = false
+    /// It asks for more than stands here: a whole folder, wider access, files that aren't named.
+    public var goesFurther = false
     /// (One line for every step) When Aere heard of it, and that it ended. Nil: nobody knows, as for a step of an old chat.
     public var began: Date?, ended: Date?
     /// The turn ended before it did: no failure.
@@ -463,6 +471,7 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     mutating func take(input value: Any?) {
         guard let whole = AgentChatText.compactJSON(value, limit: Self.maxInputCharacters + 1) else { return }
         detail = String(whole.prefix(Self.maxDetailCharacters))
+        detailIsReason = false
         isInputCut = whole.count > Self.maxInputCharacters
         input = isInputCut || whole.count <= Self.maxDetailCharacters ? nil : whole
     }
@@ -472,6 +481,7 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
         guard let reason else { return }
         if input == nil, !isInputCut { input = detail }
         detail = String(reason.prefix(Self.maxDetailCharacters))
+        detailIsReason = true
     }
 
     /// (Plan card) The plan this call asks the person to approve, as Markdown, whole. `detail` is then the rest of the input.

@@ -106,8 +106,8 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(Set(launcher.signIns), [.claude])
             XCTAssertEqual(sheetText("aere.agentSignIn.title", panel), "Sign in to Claude Code")
             XCTAssertEqual(controller.view.methodButtons.map(\.title),
-                           ["Continue with Fake", "Fake Account · Pro plan", "Sign in with a code instead"],
-                           "the agent's own ways, keys left out, paste-a-code last")
+                           ["Continue with Fake", "Fake Account · Pro plan", "Sign in with a code instead", "Use an API key"],
+                           "the agent's own ways, its own keys left out, paste-a-code last of them, then a key of the person's own")
             XCTAssertTrue(sheetShows("aere.agentSignIn.trust", panel))
             XCTAssertFalse((sheetText("aere.agentSignIn.message", panel) ?? "").lowercased().contains("terminal"))
             saveSnapshot(window: panel, "agent-sign-in-choose")
@@ -340,7 +340,7 @@ extension AgentSettingsE2ETests {
         let (window, _) = openAgentsSettings(dark: true)
         AgentSignInSheetController.present(.antigravity, in: window) { _ in }
         let (controller, panel) = try await signInSheet("choose")
-        XCTAssertEqual(controller.view.methodButtons.map(\.title), ["Continue with Fake", "Sign in with a code instead"])
+        XCTAssertEqual(controller.view.methodButtons.map(\.title), ["Continue with Fake", "Sign in with a code instead", "Use an API key"])
         XCTAssertTrue(controller.view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
         saveSnapshot(window: panel, "agent-sign-in-choose-dark")
         press("aere.agentSignIn.method.1", in: panel)

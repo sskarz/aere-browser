@@ -28,7 +28,7 @@ struct PlayScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
             HStack(spacing: 14) {
-                button(.stop, "Stop") { dismiss() }
+                button(.stop, "Stop") { dismiss() }.keyboardShortcut(.cancelAction)
                 button(.reload, "Start Over") { page.startOver() }
             }
             .padding(.bottom, 10)

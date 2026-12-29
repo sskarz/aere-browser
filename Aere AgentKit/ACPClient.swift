@@ -28,7 +28,8 @@
 //
 //  Sign-in: the agent's own login (or the key delivered in the environment). An `auth_required` answer (code -32000) or
 //  a stderr that says so is `AgentChatError.notSignedIn`; when the agent lists `authMethods` and the launch carries a
-//  key the client tries `authenticate` once with an API-key method before giving up.
+//  key the client tries `authenticate` once with an API-key method before giving up. A key of the person's own for this agent
+//  (`AgentChatLaunch.signInKey`) is handed over right after `initialize`.
 //
 
 import Foundation
@@ -210,7 +211,38 @@ public actor ACPClient: AgentChatClient {
         // exists (Claude Code reads the limits through a live session), then the agent pushes changes.
         offersQuota = agentCapabilities?["quota"] is [String: Any]
         offersAuthStatus = (agentCapabilities?["auth"] as? [String: Any])?["status"] is [String: Any]
+        if let key = launch.signInKey {
+            do {
+                try await signIn(key)
+                changePay { pay = .apiKey(AgentPay.savedInAere) }
+            } catch {
+                await close()
+                throw error
+            }
+        }
         return agentInfo
+    }
+
+    /// (Own keys, 2026-12-29) Hands the agent the person's own key, in the way the agent names itself (Antigravity 1.5.32: "pass an API key
+    /// in _meta.apiKey"). It counts for this process only: the account the agent is signed in with stays as it is. Before the first chat
+    /// is opened, or the agent would open it with that account.
+    private func signIn(_ key: String) async throws {
+        guard let methodID = keyMethodID else {
+            throw AgentChatError.launchFailed("This version of the agent can't use an API key. Update it in Settings ▸ AI Agents, or remove the key there.")
+        }
+        do {
+            _ = try await call("authenticate", ["methodId": methodID, "_meta": ["apiKey": key]], timeout: Self.requestTimeout)
+        } catch let error as AgentRPCError {
+            let words = AgentChatText.line(error.message)
+            throw AgentChatError.launchFailed(words.isEmpty || AgentChatText.mayHold(key, in: words) ? "The agent didn't take the API key." : "The agent didn't take the API key: \(words)")
+        }
+    }
+
+    private var keyMethodID: String? {
+        authMethods.lazy.compactMap { $0["id"] as? String }.first {
+            let id = $0.lowercased()
+            return id.contains("api") && id.contains("key")
+        }
     }
 
     // MARK: Background work
@@ -704,10 +736,7 @@ public actor ACPClient: AgentChatClient {
     private func authenticateWithKey() async throws -> Bool {
         // Only a key Aere delivered: the person's own variables are left to the agent, as in Terminal.
         let hasKey = launch.deliveredKeyVariable.map { launch.environment[$0]?.isEmpty == false } ?? false
-        guard hasKey, let method = authMethods.first(where: {
-            let id = (($0["id"] as? String) ?? "").lowercased()
-            return id.contains("api") && id.contains("key")
-        }), let methodID = method["id"] as? String else { return false }
+        guard hasKey, let methodID = keyMethodID else { return false }
         do {
             _ = try await call("authenticate", ["methodId": methodID], timeout: Self.requestTimeout)
             return true
@@ -903,7 +932,7 @@ public actor ACPClient: AgentChatClient {
     private func adoptAccount(_ json: AgentJSON, ifNoPushSince pushes: Int? = nil) {
         if let pushes, pushes != accountPushes { return }
         let account = AgentChatUsageParsing.account(json.object)
-        let pay = AgentPay.claude(json.object, variables: launch.setVariables)
+        let pay = AgentPay.claude(json.object, variables: launch.setVariables, saved: launch.savedKeyVariables)
         changeUsage {
             $0.accountLabel = account.label
             // (It calls a token from the environment a subscription.)
@@ -977,7 +1006,8 @@ public actor ACPClient: AgentChatClient {
 
     /// The plan Antigravity says the chat runs on ("Google AI Pro"), from its session answer.
     private func adoptAntigravityTier(_ answer: [String: Any]) {
-        guard let tier = AgentChatUsageParsing.antigravityTier(answer) else { return }
+        // (With a key of the person's own the plan it is signed in with doesn't pay.)
+        guard launch.signInKey == nil, let tier = AgentChatUsageParsing.antigravityTier(answer) else { return }
         changeUsage { $0.accountLabel = tier }
         changePay { pay = .antigravity(tier: tier) }
     }
@@ -1210,8 +1240,10 @@ public actor ACPClient: AgentChatClient {
         if !diffs.kept.isEmpty || diffs.isCut {
             call.diffs = diffs.kept
             call.areChangesCut = diffs.isCut
+            if diffs.isMissing { call.goesFurther = true }
         }
         if let locations = update["locations"] as? [[String: Any]] {
+            if locations.count > 20 || locations.contains(where: { !($0["path"] is String) }) { call.goesFurther = true }
             call.paths = locations.prefix(20).compactMap { $0["path"] as? String }.map { String($0.prefix(1024)) }
         }
         if toolCalls[id] == nil {
@@ -1234,7 +1266,8 @@ public actor ACPClient: AgentChatClient {
         return (String(text.prefix(AgentChatToolCall.maxPlanCharacters)), true)
     }
 
-    private nonisolated static func diffs(_ update: [String: Any]) -> (kept: [AgentChatDiff], isCut: Bool) {
+    /// `isMissing`: a file it changes isn't in `kept`.
+    private nonisolated static func diffs(_ update: [String: Any]) -> (kept: [AgentChatDiff], isCut: Bool, isMissing: Bool) {
         let all = (update["content"] as? [[String: Any]] ?? []).filter { ($0["type"] as? String) == "diff" }
         var kept: [AgentChatDiff] = [], isCut = all.count > AgentChatToolCall.maxDiffs
         for diff in all.prefix(AgentChatToolCall.maxDiffs) {
@@ -1246,7 +1279,7 @@ public actor ACPClient: AgentChatClient {
             kept.append(fitted.diff)
             isCut = isCut || fitted.isCut
         }
-        return (kept, isCut)
+        return (kept, isCut, kept.count < all.count)
     }
 
     private nonisolated static func outputText(_ update: [String: Any]) -> String? {

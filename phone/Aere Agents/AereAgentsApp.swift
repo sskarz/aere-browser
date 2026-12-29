@@ -29,6 +29,7 @@ struct AereAgentsApp: App {
                 .fontDesign(.rounded)
                 .tint(.signal)
         }
+        .commands { SettingsKey() }
         .onChange(of: phase, initial: true) { _, phase in
             switch phase {
             case .active: app.wake()
@@ -63,11 +64,12 @@ struct RootView: View {
             .onChange(of: app.demo == nil) { firstRun.look(app) }
             .background { Color.clear.alert("It didn\u{2019}t work", isPresented: Binding { app.editProblem != nil && app.picksFrom == nil } set: { if !$0 { app.editProblem = nil } }) { Button("OK") {} } message: { Text(app.editProblem ?? "") }.inkQuestion() }
             .background { FilePickers() }
+            .background { if firstRun.run == nil { Shortcuts() } }
             .sheet(item: $app.sheet) { sheet in
                 Group {
                     switch sheet {
                     case .setUp: SetUpScreen()
-                    case .macs: MacsScreen()
+                    case .settings: SettingsScreen()
                     case .memory(let mac, let project): if let link = app.shown[mac] { MemorySheet(link: link, project: project) }
                     case .folder(let mac, let project): if let link = app.shown[mac] { FolderSheet(link: link, project: project) }
                     case .build(let mac, let project, let artifact): if let link = app.shown[mac] { BuildSheet(link: link, project: project, artifact: artifact) }
