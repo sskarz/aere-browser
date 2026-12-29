@@ -783,6 +783,20 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         XCTAssertEqual(problems, [])
     }
 
+    func testTheMarketplacesCardsAreReadInTheirOrder() {
+        let grid = AgentPluginGridView(), listings = ["b", "a", "c"].map { ProjectPluginListing(id: $0, name: $0, summary: "", offers: []) }
+        func read() -> [String] {
+            (grid.accessibilityChildren() ?? []).compactMap { child in
+                child as AnyObject === grid.moreButton ? "more" : grid.cards.first { $0 === child as AnyObject }?.listing.id
+            }
+        }
+        grid.show([listings[2]], added: [], hasMore: true)
+        grid.show(listings, added: [], hasMore: true)
+        XCTAssertEqual(read(), ["b", "a", "c", "more"], "as they are seen, not as they were made")
+        grid.show(listings, added: [], hasMore: false)
+        XCTAssertEqual(read(), ["b", "a", "c"])
+    }
+
     func testNothingIsReadWhileAgentsAreOff() async throws {
         let agent = Agent(.claude, AgentPluginSetup(plugins: [.init(id: "a@m")])), board = board(agent)
         AereSettings.shared.setAgentsEnabled(false)

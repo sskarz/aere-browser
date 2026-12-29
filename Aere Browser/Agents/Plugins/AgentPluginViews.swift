@@ -389,6 +389,11 @@ final class AgentPluginGridView: FlippedDrawnView, SettingsMeasured {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// As they are seen, "Show more" last: cards are kept and made anew, so they were added in another order.
+    override func accessibilityChildren() -> [Any]? {
+        NSAccessibility.unignoredChildren(from: cards + (moreButton.isHidden ? [] : [moreButton]))
+    }
+
     func show(_ listings: [ProjectPluginListing], added: Set<String>, hasMore: Bool) {
         let old = cards.map { ($0, InkSettle.place(of: $0)) }
         let known = Dictionary(cards.map { ($0.listing.id, $0) }, uniquingKeysWith: { first, _ in first })
