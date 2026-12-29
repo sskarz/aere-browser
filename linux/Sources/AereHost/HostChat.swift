@@ -603,7 +603,7 @@ final class HostChat {
         let steps = row.tools.count + row.dropped, done = row.tools.filter { $0.tense != .refused }
         let only = row.dropped > 0 ? nil : done.count == 1 ? done.first : steps == 1 ? row.tools.first : nil
         let said = only.map(AgentStepWords.sentence) ?? AgentStepWords.summary(of: done.map(AgentStepWords.group), dropped: row.dropped)
-        return AgentStepWords.line(done: said, steps: steps, failed: only != nil ? 0 : row.tools.count { $0.tense == .failed && $0.plan == nil }, refused: steps - row.dropped - done.count,
+        return AgentStepWords.line(done: said, steps: steps, failed: row.tools.count { $0.tense == .failed && $0.plan == nil }, refused: steps - row.dropped - done.count,
                                    seconds: row.dropped > 0 ? nil : AgentStepWords.seconds(of: row.tools), thought: row.thoughtSeconds)
     }
 

@@ -323,7 +323,7 @@ final class AgentStepLineUnitTests: XCTestCase {
     }
 
     func testTheLineNeverHasAnAddressWithItsQuery() {
-        for step in [run("1", #"open "https://me:pw@site.com/cb?token=SECRET""#), run("2", "python3 https://site.com/cb?token=SECRET"),
+        for step in [run("1", #"open "https://me:pw@site.com/cb?token=SECRET""#), run("2", "cat https://site.com/cb?token=SECRET"),
                      Step(id: "3", title: "Read https://site.com/cb?token=SECRET", kind: "read"), Step(id: "4", title: "Open https://site.com/cb?token=SECRET now", kind: "other")] {
             let line = AgentLineStep(step)
             XCTAssertTrue(line.rest.contains("site.com/cb"), line.rest)
@@ -423,6 +423,36 @@ final class AgentStepLineUnitTests: XCTestCase {
             ("rm {a,b}.txt", "Deleting files"),
             ("rm a?.txt", "Deleting files"),
             ("open 'example.com/cb?token=abc123'", "Opening cb"),
+            ("git commit -m \"$(cat <<'EOF'\nFix: don't crash (really\n1) drop `rm -rf x`\nEOF\n)\" && rm -rf build", "Saving a commit and deleting build"),
+            ("git commit -m \"$(cat <<'EOF'\n1) drop `rm -rf build`\nEOF\n)\"", "Saving a commit"),
+            ("find . -type f -exec grep -q x {} \\; -exec rm {} +", "Finding files and deleting files"),
+            ("bash -euo pipefail -c 'rm -rf build'", "Deleting build"),
+            ("bash -o pipefail -c 'ls'", "Listing files"),
+            ("bash <<'EOF'\ncd a\nrm -rf build\nEOF", "Deleting build"),
+            ("bash tools/a.sh <<'EOF'\nrm b\nEOF", "Running a.sh"),
+            ("echo $'it\\'s'; rm -rf build", "Printing a message and deleting build"),
+            ("eval \"rm a\"", "Deleting a"),
+            ("doas rm a", "Deleting a"),
+            ("npx -y rimraf dist", "Deleting dist"),
+            ("[[ $a =~ ^(rm|x)$ ]] && ls", "Listing files"),
+            ("[[ -f a && -f b ]]; rm a", "Deleting a"),
+            ("names=(rm x); ls", "Listing files"),
+            ("perl -0777 -i -pe 's/KEY=.*/KEY=a.secret/' .env", "Running a script"),
+            ("python3 -uc 'k=\"a/secret\"'", "Running a script"),
+            ("node -p \"require('./package.json').version\"", "Running a script"),
+            ("node --eval 'a.b'", "Running a script"),
+            ("bash -e build.sh", "Running build.sh"),
+            ("python3 'print(a.secret)'", "Running a script"),
+            ("sed -e 's/A/x/' -e 's/B/secret/' < a.txt > b.txt", "Reading text"),
+            ("ls | xargs sed -i '' 's/OLD/secret/'", "Listing files"),
+            ("xargs sed -i '' 's/OLD/secret/'", "Editing a file"),
+            ("sed -i '' -e 's/a/b/' a.txt", "Editing a.txt"),
+            ("sed -i.bak 's/a/b/' a.txt", "Editing a.txt"),
+            ("sed -n 1,20p a.txt", "Reading a.txt"),
+            ("sed -ne 1,20p a.txt", "Reading a.txt"),
+            ("awk -F: '{print $1}' a.txt", "Reading a.txt"),
+            ("open -a Foo --args --password secret", "Opening Foo"),
+            ("git 'https://a.com/x?key=SECRET'", "Running git"),
         ] {
             XCTAssertEqual(says(run("1", command)), words, command)
         }
@@ -446,6 +476,12 @@ final class AgentStepLineUnitTests: XCTestCase {
         }
     }
 
+    func testAnInputThatSaysTwoThingsIsNoRepeat() {
+        XCTAssertTrue(AgentStepWords.inputRepeats("ls", detail: #"{"command":"ls","CommandLine":"ls"}"#))
+        XCTAssertFalse(AgentStepWords.inputRepeats("ls", detail: #"{"command":"ls","CommandLine":"rm -rf ~"}"#))
+        XCTAssertFalse(AgentStepWords.inputRepeats("ls", detail: #"{"command":"ls","CommandLine":["rm"]}"#))
+    }
+
     func testAnAddressEndsWhereItEnds() {
         for (text, said) in [
             ("https://a.com/x?fields=a,b&key=SECRET", "a.com/x"),
@@ -466,7 +502,7 @@ final class AgentStepLineUnitTests: XCTestCase {
         for (command, shown) in [
             ("bash -lc 'ls -la'", "ls -la"), ("bash -c \"ls \\\"a b\\\"\"", "ls \"a b\""), ("bash -c \"echo $(rm a)\"", "echo $(rm a)"),
             ("bash -c 'ls' # rm a", "'ls' # rm a"), ("bash -c 'ls'; rm a", "'ls'; rm a"), ("bash -c 'ls' $(rm a)", "'ls' $(rm a)"),
-            ("bash -c 'ls'\nrm a", "'ls'\nrm a"), ("bash -c ls\\\nrm", "ls\\\nrm"), ("bash -c 'ls' <<A", "'ls' <<A"), ("bash -c 'ls' &", "'ls' &"),
+            ("bash -c $'ls\\n'", "$'ls\\n'"), ("bash -c 'ls'\nrm a", "'ls'\nrm a"), ("bash -c ls\\\nrm", "ls\\\nrm"), ("bash -c 'ls' <<A", "'ls' <<A"), ("bash -c 'ls' &", "'ls' &"),
         ] {
             XCTAssertEqual(AgentStepWords.shellCommand(command), shown, command)
         }
@@ -509,6 +545,12 @@ final class AgentStepLineUnitTests: XCTestCase {
         XCTAssertEqual(line([], refused: 2), "2 steps weren't allowed")
         XCTAssertEqual(line([], thought: 6), "Thought 6 s")
         XCTAssertEqual(AgentStepWords.clock(3_729), "1:02:09")
+    }
+
+    func testAFailureIsSaidOnce() {
+        func line(_ done: String) -> String { AgentStepWords.line(done: done, steps: 2, failed: 1, refused: 1, seconds: nil, thought: nil) }
+        XCTAssertEqual(line("Couldn't run the tests"), "Couldn't run the tests · 1 not allowed")
+        XCTAssertEqual(line("Type check the app"), "Type check the app · 1 failed · 1 not allowed", "words without a verb don't say it")
     }
 
     func testAHelpersStepsStandUnderIt() {

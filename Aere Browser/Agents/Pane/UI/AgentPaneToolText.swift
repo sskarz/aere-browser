@@ -13,7 +13,7 @@ typealias AgentPaneToolText = AgentStepWords
 
 extension AgentStepWords {
     /// The step as a sentence in its tense.
-    static func line(for call: AgentChatToolCall) -> String { oneLine(phrase(for: call).text(in: call.tense), limit: 160) }
+    static func line(for call: AgentChatToolCall) -> String { oneLine(withoutAddresses(phrase(for: call).text(in: call.tense)), limit: 160) }
 
     /// The call as the agent sent it, when the sentence hides it (a command, an unusual title); nil when the sentence
     /// already says it.
@@ -51,10 +51,9 @@ extension AgentStepWords {
         // (One besides what wasn't allowed, or nothing else.)
         let only = dropped > 0 ? nil : done.count == 1 ? done.first : steps == 1 ? tools.first : nil
         let said = only.map { call in
-            AgentPanePermissionText.stepLine(call).map { "Aere: " + oneLine($0, limit: 150) } ?? line(for: call)
+            AgentPanePermissionText.stepLine(call).map { "Aere: " + oneLine(withoutAddresses($0), limit: 150) } ?? line(for: call)
         } ?? summary(of: done.map(group(for:)), dropped: dropped)
-        // (Its sentence says already that it failed: "Couldn't run the tests".)
-        return line(done: said, steps: steps, failed: only == nil ? tools.count(where: \.isFailure) : 0, refused: tools.count - done.count,
+        return line(done: said, steps: steps, failed: tools.count(where: \.isFailure), refused: tools.count - done.count,
                     seconds: dropped > 0 ? nil : seconds(of: tools), thought: thought)
     }
 

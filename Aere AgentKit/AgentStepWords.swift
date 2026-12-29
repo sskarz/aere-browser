@@ -184,7 +184,7 @@ nonisolated public enum AgentStepWords {
     // MARK: The sentence
 
     /// The step as a sentence in its tense.
-    public static func sentence(_ step: some AgentStepSaid) -> String { oneLine(phrase(of: step).text(in: step.tense), limit: 160) }
+    public static func sentence(_ step: some AgentStepSaid) -> String { oneLine(withoutAddresses(phrase(of: step).text(in: step.tense)), limit: 160) }
 
     public static func phrase(of step: some AgentStepSaid) -> Phrase {
         if let words = step.said.map({ oneLine($0, limit: 160) }), !words.isEmpty { return said(words) }
@@ -261,8 +261,8 @@ nonisolated public enum AgentStepWords {
 
     /// A command as it was sent, with its line breaks: a title can be its first line only.
     private static func commandLine(of step: some AgentStepSaid) -> String {
-        if let whole = step.detail.flatMap({ jsonObject(in: $0) }).flatMap({ string($0, ["command", "cmd", "CommandLine", "command_line"]) }) { return String(whole.prefix(4_096)) }
-        return placeholderTitles.contains(oneLine(step.title, limit: 300).lowercased()) ? "" : String(step.title.prefix(4_096))
+        if let whole = step.detail.flatMap({ jsonObject(in: $0) }).flatMap({ string($0, ["command", "cmd", "CommandLine", "command_line"]) }) { return beginning(of: whole) }
+        return placeholderTitles.contains(oneLine(step.title, limit: 300).lowercased()) ? "" : beginning(of: step.title)
     }
 
     /// "Remove the old build", but not "Check that the working tree is clean".
@@ -476,7 +476,7 @@ nonisolated public enum AgentStepWords {
                 guard let escaped = rest.popFirst(), !escaped.isNewline else { return nil }
                 word.append(escaped)
             case ("\\", "\""): word.append(rest.first.map { "\"\\$`".contains($0) } == true ? rest.removeFirst() : next)
-            case (_, nil) where next.isWhitespace || "<>&;|()".contains(next) || next == "#" && word.isEmpty: return nil
+            case (_, nil) where next.isWhitespace || "<>&;|()".contains(next) || next == "#" && word.isEmpty || next == "$" && rest.first == "'": return nil
             default: word.append(next)
             }
         }
@@ -490,7 +490,9 @@ nonisolated public enum AgentStepWords {
     /// input stays on show. Other fields of the input (`cwd`, a timeout) aren't compared.
     public static func inputRepeats(_ literal: String, detail: String?) -> Bool {
         guard let detail, let input = jsonObject(in: detail),
-              let command = (input["command"] as? String) ?? (input["CommandLine"] as? String) else { return false }
+              let command = (input["command"] as? String) ?? (input["CommandLine"] as? String),
+              // (Two that say different things: one of them isn't on show.)
+              ["command", "CommandLine"].allSatisfy({ input[$0] == nil || input[$0] as? String == command }) else { return false }
         let lineBreaks = CharacterSet.newlines.union(.controlCharacters)
         guard command.trimmingCharacters(in: .whitespacesAndNewlines).rangeOfCharacter(from: lineBreaks) == nil else { return false }
         let line = oneLine(command)
@@ -609,7 +611,7 @@ nonisolated public enum AgentStepWords {
     public static func line(done: String?, steps: Int, failed: Int, refused: Int, seconds: Int?, thought: Int?) -> String {
         // One step that failed already says so ("Couldn't run the tests").
         let parts = [done,
-                     failed > 0 && steps > 1 ? "\(failed) failed" : nil,
+                     failed > 0 && steps > 1 && done?.hasPrefix("Couldn't") != true ? "\(failed) failed" : nil,
                      refused > 0 && steps > 1 ? refused == steps ? "\(refused) steps weren't allowed" : "\(refused) not allowed" : nil,
                      steps > 0 && (seconds ?? 0) > 0 ? seconds.map(clock) : thought.map { "thought \($0) s" }]
         return capitalized(parts.compactMap { $0 }.joined(separator: " · "))
