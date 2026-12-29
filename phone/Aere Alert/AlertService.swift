@@ -45,19 +45,15 @@ final class AlertService: UNNotificationServiceExtension {
         guard let note = CKNotification(fromRemoteNotificationDictionary: request.content.userInfo) as? CKQueryNotification, let record = note.recordID else { return delivery.finish() }
         CKContainer(identifier: RemoteAlertAccount.container).privateCloudDatabase.fetch(withRecordID: record) { found, error in
             let id = record.recordName
-            if let sealed = found?[RemoteAlertAccount.field] as? Data, let key = found?[RemoteAlertAccount.address] as? String,
-               let alert = PhoneAlert(sealed, to: key, id: id, keys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup)) {
-                delivery.finish { PhoneAlertNote.fill($0, with: alert) }
-            } else if (error as? CKError)?.code == .unknownItem {
-                // The Mac takes an alert back as soon as its question is answered. iOS shows this one all the same.
-                delivery.finish {
-                    $0.title = "An agent asked something"
-                    $0.body = "It was answered meanwhile."
-                    $0.sound = nil
-                    $0.interruptionLevel = .passive
-                }
-            } else {
-                delivery.finish()
+            guard let record = found?[RemoteAlertAccount.field] as? Data else {
+                // The Mac takes an alert back as soon as its question is answered.
+                let isOver = (error as? CKError)?.code == .unknownItem
+                return delivery.finish { if isOver { PhoneAlertNote.hush($0, title: "An agent asked something", body: "It was answered meanwhile.") } }
+            }
+            switch PhoneAlert.find(in: record, id: id, keys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup)) {
+            case .opened(let alert): delivery.finish { PhoneAlertNote.fill($0, with: alert) }
+            case .forAnother: delivery.finish { PhoneAlertNote.hush($0, title: "An alert came", body: "It isn\u{2019}t for this iPhone.") }
+            case .unreadable: delivery.finish()
             }
         }
     }
