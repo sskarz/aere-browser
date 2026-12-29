@@ -69,6 +69,9 @@ nonisolated public enum AgentStepWords {
         public var isVague = false
         /// What the step deletes besides: never left unsaid ("Listing files and deleting build").
         public var deletes: String?
+        /// What it does with git besides ("Running the tests and pushing changes").
+        public var saves: Saves?
+        public enum Saves: Equatable, Sendable { case commits, pushes }
 
         public init(verb: Verb?, link: String = "", rest: String, isVague: Bool = false) {
             self.verb = verb
@@ -85,8 +88,15 @@ nonisolated public enum AgentStepWords {
         }
 
         private func also(_ tense: Tense) -> String {
-            guard let deletes else { return "" }
-            return " and \(tense == .runs || tense == .stopped ? "deleting" : tense == .done ? "deleted" : "delete") \(deletes)"
+            func said(_ ing: String, _ past: String, _ base: String) -> String { tense == .runs || tense == .stopped ? ing : tense == .done ? past : base }
+            var all = deletes.map { [said("deleting", "deleted", "delete") + " " + $0] } ?? []
+            switch saves {
+            case .commits: all.append(said("saving", "saved", "save") + " a commit")
+            case .pushes: all.append(said("pushing", "pushed", "push") + " changes")
+            case nil: break
+            }
+            guard let last = all.popLast() else { return "" }
+            return all.map { ", " + $0 }.joined() + " and " + last
         }
 
         /// The sentence in the parts that change by themselves on the one line, while it runs or right after it.

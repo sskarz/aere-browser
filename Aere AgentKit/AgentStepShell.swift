@@ -2,28 +2,36 @@
 //  AgentStepShell.swift
 //  AereAgentKit
 //
-//  A shell line in plain words: what its first command does ("Listing files", from `cd src && ls -la`), and what it deletes. Never
-//  the line itself. (Aere Agents' Rust app reads them the same way: crates/aere-steps/src/shell.rs. Change both.)
+//  A shell line in plain words: what its first command does ("Listing files", from `cd src && ls -la`), and what it deletes,
+//  commits or pushes. Never the line itself. (Aere Agents' Rust app reads them the same way: crates/aere-steps/src/shell.rs. Change both.)
 //
 
 import Foundation
 
 nonisolated extension AgentStepWords {
     /// Aere's reading of a shell line: what its first command does (after `cd …`, `env`, assignments). One that deletes is said
-    /// wherever it stands: "Listing files and deleting build".
+    /// wherever it stands: "Listing files and deleting build". So is a commit or a push: `git add -A && git commit` is a commit.
     public static func command(_ line: String) -> Phrase {
         guard !line.isEmpty else { return Phrase(verb: verb("run"), rest: "a command", isVague: true) }
         let programs = programs(of: line), deleted = deleted(programs)
         if isAereCommand(shellCommand(line)) {
             var phrase = Phrase(verb: verb("use"), rest: "the browser")
-            phrase.deletes = deleted
+            (phrase.deletes, phrase.saves) = (deleted, saves(programs, besides: nil))
             return phrase
         }
-        guard let first = programs.first else { return Phrase(verb: verb("run"), rest: "a command") }
-        if first.deletes != nil { return Phrase(verb: verb("delete"), rest: deleted ?? "files") }
-        var phrase = commandPhrase(first.name, first.args, writes: first.writes)
-        phrase.deletes = deleted
+        guard var first = programs.first else { return Phrase(verb: verb("run"), rest: "a command") }
+        // (What is only staged for it goes without saying.)
+        if first.git?.sub == "add", let commit = programs.first(where: { $0.saves == .commits }) { first = commit }
+        let isDeletion = first.deletes != nil
+        var phrase = isDeletion ? Phrase(verb: verb("delete"), rest: deleted ?? "files") : commandPhrase(first.name, first.args, writes: first.writes)
+        (phrase.deletes, phrase.saves) = (isDeletion ? nil : deleted, saves(programs, besides: first.saves))
         return phrase
+    }
+
+    /// A push says that there is a commit.
+    private static func saves(_ programs: [Program], besides first: Phrase.Saves?) -> Phrase.Saves? {
+        let all = programs.compactMap(\.saves), most = all.contains(.pushes) ? Phrase.Saves.pushes : all.first
+        return first == .pushes || most == first ? nil : most
     }
 
     /// So much of a command is read. (By scalars: a letter can carry any number of accents.)
@@ -57,15 +65,26 @@ nonisolated extension AgentStepWords {
             return shells.contains(name) && (rest.isEmpty || flags.contains("s"))
         }
 
+        /// What git is to do, and the words after that.
+        var git: (sub: String, args: ArraySlice<String>)? {
+            guard name == "git" else { return nil }
+            let rest = withoutFlags(args[...], valued: ["-C", "-c", "--git-dir", "--work-tree"])
+            return rest.first.map { ($0, rest.dropFirst()) }
+        }
+
+        var saves: Phrase.Saves? {
+            // (Those that only say what they would do.)
+            guard let git, !git.args.contains("--dry-run") else { return nil }
+            return git.sub == "commit" ? .commits : git.sub == "push" ? .pushes : nil
+        }
+
         /// The names it deletes: none when only the program knows them. Nil: it deletes nothing.
         var deletes: [String]? {
             switch name {
             case "find", "fd":
                 return args.indices.contains { args[$0] == "-delete" && !($0 > 0 && ["-name", "-iname"].contains(args[$0 - 1])) } ? [] : nil
             case "git":
-                let rest = withoutFlags(args[...], valued: ["-C", "-c", "--git-dir", "--work-tree"])
-                guard let sub = rest.first else { return nil }
-                let args = rest.dropFirst()
+                guard let (sub, args) = git else { return nil }
                 // (Those that only say what they would delete.)
                 let isTrial = args.contains { ["--dry-run", "--cached"].contains($0) || $0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("n") }
                 return isTrial ? nil : sub == "clean" ? [] : sub == "rm" ? args.filter { !$0.hasPrefix("-") } : nil

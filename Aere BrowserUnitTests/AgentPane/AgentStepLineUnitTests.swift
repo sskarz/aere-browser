@@ -375,7 +375,11 @@ final class AgentStepLineUnitTests: XCTestCase {
             ("ls; rm -rf /a/build", "Listing files and deleting build"), ("rg x && sudo rm a b", "Searching for “x” and deleting files"),
             ("rm a; ls; rm b", "Deleting files"), ("rm a && ls", "Deleting a"), ("rm a b", "Deleting files"),
             ("bash -lc 'ls | xargs rm'", "Listing files and deleting files"), ("find . -name '*.o' -delete", "Deleting files"),
-            ("git status; git clean -fd", "Checking the changes and deleting files"), ("for f in *; do rm $f; done", "Running a command and deleting files"),
+            ("git add -A && git commit -m 'Fix: rm the old one'", "Saving a commit"), ("cd a && git add b.txt && git -C . commit -qm x && git push -u origin c", "Saving a commit and pushing changes"),
+            ("npm test && git add . && git commit -am x", "Running the tests and saving a commit"), ("npm test && git commit -am x; git push", "Running the tests and pushing changes"),
+            ("git push && git commit -m x", "Pushing changes"), ("git add -A", "Staging changes"), ("git add a; git commit --dry-run", "Staging changes"), ("ls && git push --dry-run", "Listing files"),
+            ("rm a && git commit -am x", "Deleting a and saving a commit"), ("ls; rm a; git push", "Listing files, deleting a and pushing changes"), ("git log commit push", "Reading the history"),
+            ("bash -lc 'git add a && git commit -m \"a; b\"'", "Saving a commit"), ("git status; git clean -fd", "Checking the changes and deleting files"), ("for f in *; do rm $f; done", "Running a command and deleting files"),
             ("ls; (rm a)", "Listing files and deleting a"), ("echo $(rm a)", "Printing a message and deleting a"), ("cat rm; grep rm a", "Reading rm"),
             ("find . -name rm", "Finding files"), ("find . -exec rm {} +", "Finding files and deleting files"), ("git commit -m clean", "Saving a commit"),
         ] {
@@ -388,6 +392,9 @@ final class AgentStepLineUnitTests: XCTestCase {
         XCTAssertEqual(says(step, .failed), "Couldn't list files and delete a")
         XCTAssertEqual(says(step, .waits), "Waiting to list files and delete a")
         XCTAssertEqual(says(step, .stopped), "Stopped listing files and deleting a")
+        let pushes = run("1", "git add -A && git commit -m x && git push")
+        XCTAssertEqual(says(pushes, .done), "Saved a commit and pushed changes")
+        XCTAssertEqual(says(pushes, .failed), "Couldn't save a commit and push changes")
         // What its own words leave out.
         var own = Step(title: "Terminal", kind: "execute", detail: #"{"command":"ls; rm -rf build"}"#)
         for (summary, words) in [("List files", "Listing files and deleting build"), ("Tidy", "Tidy and deleting build"), ("Remove the old build", "Removing the old build")] {
