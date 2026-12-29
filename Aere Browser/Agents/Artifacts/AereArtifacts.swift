@@ -417,9 +417,9 @@ enum AereArtifacts {
         // The person may have deleted it meanwhile.
         guard let found = all[id] else {
             // Its other files only when it really is deleted (not because another store was opened).
-            let isDeleted = deleted.contains(id)
+            let isDeleted = deleted.contains(id), isNew = joined == nil
             Task.detached(priority: .utility) {
-                if isDeleted { ArtifactFiles.remove(id, storage: storage) } else if joined == nil { ArtifactFiles.removeVersion(id, version: number, storage: storage) }
+                if isDeleted { ArtifactFiles.remove(id, storage: storage) } else if isNew { ArtifactFiles.removeVersion(id, version: number, storage: storage) }
             }
             throw ArtifactRefusal("\(artifact.handle) was deleted by the person.")
         }
