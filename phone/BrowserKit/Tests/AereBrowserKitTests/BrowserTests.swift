@@ -276,6 +276,23 @@ struct PageRulesTests {
         #expect(PhonePageRules.answer(for: nil, isTouched: true) == .refuse)
     }
 
+    @Test func otherAppsHandOverWebPagesOnly() {
+        for link in ["https://a.example/b?c=d#e", "HTTP://192.168.1.1:8080/"] { #expect(PhonePageRules.isFromOutside(url(link))) }
+        for link in ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "about:blank", "https:///nowhere", "someapp://x"] { #expect(!PhonePageRules.isFromOutside(url(link))) }
+    }
+
+    /// Apple's rules for an iPhone's default browser (docs/features/iphone-browser.md, "Default browser"): with one of the keys below it refuses the app.
+    @Test func theAppCanBeTheDefaultBrowser() throws {
+        let phone = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../..").standardizedFileURL
+        let data = try Data(contentsOf: phone.appending(path: "Aere Browser/Info.plist"))
+        let info = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        let schemes = (info["CFBundleURLTypes"] as? [[String: Any]] ?? []).flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+        #expect(Set(schemes).isSuperset(of: ["http", "https"]))
+        let project = try String(contentsOf: phone.appending(path: "Aere Browser.xcodeproj/project.xcproj"), encoding: .utf8), all = project + String(decoding: data, as: UTF8.self)
+        for key in ["NSPhotoLibraryUsageDescription", "NSLocationAlwaysUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription", "NSHomeKitUsageDescription",
+                    "NSBluetoothAlwaysUsageDescription", "NSHealthShareUsageDescription", "NSHealthUpdateUsageDescription"] { #expect(!all.contains(key), "\(key)") }
+    }
+
     @Test func onlyTheSiteThatIsOpenAsksForAPassword() {
         func ask(_ scheme: String?, _ host: String, _ port: Int, _ page: String, hasFailed: Bool = false) -> PhonePageRules.Login? {
             PhonePageRules.login(scheme: scheme, host: host, port: port, page: URL(string: page), hasFailed: hasFailed)

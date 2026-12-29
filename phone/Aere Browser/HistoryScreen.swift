@@ -47,6 +47,7 @@ struct HistoryList: View {
             Button("Clear All") { isClearing = true }.buttonStyle(.ink).disabled(visits?.isEmpty != false && model.sidebar.closed.isEmpty)
         }
         .overlay { if visits?.isEmpty == true { Text(text.isEmpty ? "Nothing yet" : "Nothing found").soft() } }
+        .asksInSheet(isClearing)
         .background {
             Color.clear.alert("Clear all of History?", isPresented: $isClearing) {
                 Button("Clear All") {
