@@ -710,6 +710,87 @@ extension AgentPaneE2ETests {
         // (Agent experience PR A) There is no switch to stop the coordinator hearing about its threads any more.
     }
 
+    /// (2026-12-29) The coordinator hears of a report as soon as its thread is done, not after a fixed wait.
+    func testAReportGoesWhenItsThreadIsDone() async throws {
+        let rig = paneRig()
+        let (controller, _, space) = try inboxProject("prompt-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        func told() -> [String] {
+            coordinator.entries.compactMap { entry in
+                if entry.from == AgentPaneChat.aereNoteSource, case .user(let text, _) = entry.kind { text } else { nil }
+            }
+        }
+        func waiting() -> Int { ProjectInbox.waitingNotes(in: space.id).count }
+        // (Its name goes into the notes: with "[slow]" in it, the coordinator's fake agent would never end its turn.)
+        let thread = try await startPersonThread(controller, space.id, task: "First piece")
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && waiting() == 1 }
+        XCTAssertTrue(ProjectInbox.deliverNotes(space.id), "the end of its first turn")
+        _ = await waitUntil(timeout: 8) { coordinator.phase == .ready }
+        XCTAssertEqual(told().count, 1)
+        // As the app has them.
+        ProjectInbox.batchDelay = .seconds(1)
+        ProjectInbox.holdRecheck = .seconds(1)
+        XCTAssertTrue(thread.send("[slow] go on", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 8) { thread.phase == .running }
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+
+        // Mid-turn it waits: the thread may have more to say. It goes once the turn is over.
+        ProjectSpaces.addReport(from: thread, text: "The first piece is done.")
+        _ = await waitUntil(timeout: 2.5) { waiting() == 0 }
+        XCTAssertNotNil(ProjectInbox.holdTime(space.id), "its turn still runs")
+        XCTAssertEqual(waiting(), 1)
+        XCTAssertEqual(told().count, 1)
+        client.endSlowTurn()
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready }
+        XCTAssertNil(ProjectInbox.holdTime(space.id), "nothing more can come")
+        _ = await waitUntil(timeout: 5) { told().count == 2 && coordinator.phase == .ready }
+        XCTAssertEqual(told().count, 2, "\(told())")
+        XCTAssertEqual(waiting(), 0)
+
+        // What is being looked at about it is waited for too.
+        ProjectInbox.batchDelay = .milliseconds(100)
+        ProjectInbox.holdRecheck = .milliseconds(100)
+        let check = ProjectInbox.checkStarted(in: space.id)
+        ProjectSpaces.addReport(from: thread, text: "And its tests.")
+        _ = await waitUntil(timeout: 0.6) { waiting() == 0 }
+        XCTAssertEqual(told().count, 2, "the check goes on")
+        ProjectInbox.tellCoordinator(about: thread, what: "has its branch checked", text: "Merges cleanly into main.")
+        ProjectInbox.checkEnded(check, in: space.id)
+        _ = await waitUntil(timeout: 5) { told().count == 3 && coordinator.phase == .ready }
+        XCTAssertEqual(told().count, 3)
+        XCTAssertTrue(told().last?.hasPrefix("2 thread updates.") == true, "\(told())")
+
+        // One that reports and works on doesn't keep its note for long.
+        ProjectInbox.maxSettle = 0.5
+        XCTAssertTrue(thread.send("[slow] and the next", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { thread.phase == .running }
+        ProjectSpaces.addReport(from: thread, text: "Half of the next piece is done.")
+        _ = await waitUntil(timeout: 5) { told().count == 4 && coordinator.phase == .ready }
+        XCTAssertEqual(told().count, 4)
+        XCTAssertTrue(thread.isBusy, "it still works")
+
+        // While another thread works, a routine note waits for it.
+        let second = try await startPersonThread(controller, space.id, task: "Second piece")
+        _ = await waitUntil(timeout: 8) { second.phase == .ready && waiting() == 1 }
+        _ = await waitUntil(timeout: 0.8) { waiting() == 0 }
+        XCTAssertEqual(waiting(), 1, "held for the first thread")
+        XCTAssertEqual(told().count, 4)
+
+        // Ones about a failure don't, but several that come together go as one message.
+        ProjectInbox.maxSettle = 20
+        ProjectInbox.urgentQuiet = 1
+        for _ in 1...3 {
+            ProjectInbox.tellCoordinator(about: second, what: "failed", text: "Its plan is used up.")
+            _ = await waitUntil(timeout: 0.3) { waiting() == 0 }
+        }
+        _ = await waitUntil(timeout: 5) { told().count == 5 && coordinator.phase == .ready }
+        XCTAssertEqual(told().count, 5, "\(told())")
+        XCTAssertTrue(told().last?.hasPrefix("4 thread updates.") == true, "what waited goes with them: \(told())")
+        XCTAssertEqual(waiting(), 0)
+        thread.cancel()
+        _ = await waitUntil(timeout: 5) { !thread.isBusy }
+    }
+
     func testAwayModeCatchesUpOnceAndQuestionsStillNotify() async throws {
         _ = paneRig()
         let (controller, _, space) = try inboxProject("away-site")
