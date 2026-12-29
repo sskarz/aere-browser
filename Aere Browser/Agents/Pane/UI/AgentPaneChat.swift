@@ -685,6 +685,8 @@ final class AgentPaneChat {
     /// (Review) A stable id for the project's records (reports, the saved transcript) that outlive the chat object. A
     /// thread reopened after a quit takes its saved key back.
     var projectKey = UUID()
+    /// Its record is written in a moment (`ProjectCoordinator.persist`). Kept here: a list by chat could take a new chat for one that is gone.
+    var waitsToBeSaved = false
     /// (2026-12-22) What was typed for this chat and not sent, while its words aren't in the pane's box (`AgentPaneDrafts`).
     var unsentDraft: String?
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
