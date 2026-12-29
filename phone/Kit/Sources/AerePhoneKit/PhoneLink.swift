@@ -212,6 +212,8 @@ public final class PhoneLink: Identifiable {
     private var changesProjects = false
     /// That Mac lets a phone do the rest of what is done with a project there: its folders, tools, icon and memory, and delete it.
     public private(set) var setsUpProjects = false
+    /// That Mac lets designs be changed and commented on from here.
+    public private(set) var changesDesigns = false
     /// How those whose settings were asked for are set up, as that Mac said last.
     public private(set) var setups: [UUID: RemoteProjectSettings] = [:]
     /// Done here to a project, and not in that Mac's list yet, by project.
@@ -866,6 +868,7 @@ public final class PhoneLink: Identifiable {
             forgetEditsThatAreThere()
             changesProjects = new.changesProjects ?? false
             setsUpProjects = new.setsUpProjects ?? false
+            if changesDesigns != (new.changesDesigns == true) { changesDesigns = new.changesDesigns == true }
             // (Said when it changed.)
             mac.archived = setsUpProjects ? new.archived ?? mac.archived : nil
             if setups.keys.contains(where: { id in !mac.projects.contains { $0.id == id } }) { setups = setups.filter { id, _ in mac.projects.contains { $0.id == id } } }
@@ -1132,7 +1135,7 @@ public final class PhoneLink: Identifiable {
                 switch edit.what {
                 case .rename(let title): item.title = title
                 case .delete: return nil
-                case .makeLatest, .duplicate: break
+                case .makeLatest, .duplicate, .design: break
                 }
             }
             return item

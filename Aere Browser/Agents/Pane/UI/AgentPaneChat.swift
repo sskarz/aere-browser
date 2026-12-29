@@ -5285,7 +5285,10 @@ final class AgentPaneChat {
         }
         let wasBusy = isBusy
         self.phase = phase
-        if wasBusy && !isBusy || hasFailed || phase == .closed { ArtifactDesignComments.turnEnded(self) }
+        if wasBusy && !isBusy || hasFailed || phase == .closed {
+            ArtifactDesignComments.turnEnded(self)
+            ArtifactDesignEdits.turnEnded(self)
+        }
         if phase != .starting, let place = startPlace {
             startPlace = nil
             AgentRunSlots.shared.startEnded(place)

@@ -82,7 +82,8 @@ A project's artifacts stand above its threads in Aere Agents ([the app](iphone-a
 - **Two differences**, because iOS has no public switches for single features: the phone's view runs in Lockdown Mode, which turns WebRTC off (and with it 3D graphics and fast scripts), and it has a proxy that goes nowhere for every site but the allowed CDNs. No file picker either: iOS would offer the camera.
 - A link asks first and names its site, without a name or password before it (`PhoneText.site`), and only after a touch: a page can press its own links.
 - **Share:** PDF, and the agent's own file (with the rules in it) when it is the only one.
-- Not on the phone: comments, and showing the files in Finder.
+- A design has its canvas there too, with comments and Play ([designs.md](designs.md), "On the iPhone").
+- Not on the phone: comments on other artifacts, and showing the files in Finder.
 
 ## Comments
 

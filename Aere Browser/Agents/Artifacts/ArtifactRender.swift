@@ -22,7 +22,7 @@ nonisolated enum ArtifactRender {
     static let viewFile = ".aere-view.html"
     static let scriptFile = ".aere-view.js"
     static let mermaidFile = ArtifactRules.mermaidFile
-    static let canvasFile = ".aere-canvas.js", canvasStyleFile = ".aere-canvas.css"
+    static let canvasFile = ArtifactRules.canvasFile, canvasStyleFile = ArtifactRules.canvasStyleFile
 
     /// The address that shows a version: the page itself, or Aere's view of a doc, diagram or image.
     static func viewURL(_ artifactID: UUID, version: Int, kind: ArtifactKind, entry: String) -> URL {
@@ -58,7 +58,7 @@ nonisolated enum ArtifactRender {
         // ("<" can't stand in it: nothing a page says ends the element.)
         let state = (try? JSONEncoder().encode(CanvasState(files))).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return """
-        <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+        <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
         <link rel="stylesheet" href="aere-artifact://kit/notebook.css"><link rel="stylesheet" href="/\(canvasStyleFile)"></head>
         <body><script type="application/json" id="aere-state">\(state.replacingOccurrences(of: "<", with: "\\u003c"))</script>\
         <script src="/\(canvasFile)"></script></body></html>

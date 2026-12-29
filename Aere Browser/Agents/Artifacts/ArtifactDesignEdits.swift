@@ -78,6 +78,18 @@ enum ArtifactDesignEdits {
         return turn.version
     }
 
+    /// Its agent is at it in this very turn.
+    static func isBeingDrawn(_ artifact: AereArtifact) -> Bool {
+        guard artifact.kind == .design, let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == artifact.chatKey }), chat.isBusy else { return false }
+        return version(of: artifact, in: artifact.chatKey, turn: chat.turnStartedAt) == artifact.latestVersion
+    }
+
+    /// A turn of `chat` ended: a design it drew in it is done, which a phone that shows it is told.
+    static func turnEnded(_ chat: AgentPaneChat) {
+        guard let began = chat.turnStartedAt else { return }
+        for (id, turn) in turns where turn.chat == chat.projectKey && turn.began == began { RemoteHost.shared.artifactChanged(id) }
+    }
+
     static func saved(_ artifact: AereArtifact, version: Int, by chat: UUID, turn began: Date?) {
         guard artifact.kind == .design else { return }
         if let began { turns[artifact.id] = (chat, began, version) }

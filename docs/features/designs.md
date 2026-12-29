@@ -26,6 +26,7 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 | `ArtifactBuildSheet.swift` | Build This… |
 | `ArtifactDrawing.swift` | A design drawn out of sight: pictures for agents and files, and what is wrong with a frame |
 | `ArtifactDesignExport.swift` | PNG, a folder of PNGs, PDF (a page for each frame), HTML, ZIP |
+| `../Remote/Host/RemoteHostArtifacts.swift` | What a phone gets of a design, and does to it |
 | `HouseStyle.swift` | The project's house style |
 
 ## The canvas
@@ -65,8 +66,19 @@ One frame as the real page, in the artifacts' own strict view, with its scripts.
 
 Share ▾ › Build This… starts a thread with the frames that are picked, in a project and with an agent the person chooses. The thread's first message names the design and its frames. A project's agents read only that project's artifacts, so a design goes into another project as a copy. Outside projects the design's own chat can build it.
 
+## On the iPhone
+
+The canvas is the Mac's own page, served by that Mac like any artifact's view ([artifacts.md](artifacts.md), "On the iPhone"); what the person does on it is saved there as if it was done there.
+
+- **`PhoneDesign`** (AerePhoneKit) hears the canvas and sends one change after the other (`RemoteDesignEdit`), each with the design it was made on, so that the Mac can join it with what an agent changed meanwhile. `RemoteArtifact.stamp` names what a version holds by now, `change` whose change made it: its own is on the canvas already, anything else is loaded into it in place. A change that couldn't be saved goes with the next one, or when the Mac is back.
+- **On screen:** a message field, Play and Comment stand at the bottom; what is picked, its look and a comment open in a sheet there. While the Mac is away the design is only looked at.
+- **Play** (`PlayScreen`) is one frame as the real page, under an artifact page's rules, on the whole screen. Its links lead to the design's other frames and nowhere else. A frame drawn wider than the screen is fitted to it.
+- **Share** gives PDF, PNG and ZIP, made by the Mac (`ArtifactRules.exportFile`). **Build This…** is in the menu that holding the title or its card opens.
+- A Mac says that it takes changes (`RemoteProjects.changesDesigns`). With an older one a design can't be changed from the phone.
+
 ## Tests
 
 - `node tools/canvas/test.mjs`: the canvas in a real browser.
 - `ArtifactDesignTests` in `phone/Kit`: reading, joining, the shared cases.
+- `PhoneDesignTests` in `phone/Kit`: changes, joining, comments and words from a phone.
 - `ArtifactDesignEditsUnitTests`: files, versions, the tools, the viewer, Play, comments, exports.

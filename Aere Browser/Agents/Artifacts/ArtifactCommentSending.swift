@@ -144,15 +144,16 @@ enum ArtifactCommentSending {
     }
 
     /// The person's words about a design (`part`: what they are on), to the chat beside it, else to the one its comments would go to. They
-    /// wait there where its agent works. Why they couldn't go (nil: they did). `chosen`: the chat, just before.
-    static func say(_ text: String, about part: AgentPanePickedPart?, of artifact: AereArtifact, pane: AgentPaneController,
+    /// wait there where its agent works. Why they couldn't go (nil: they did). `chosen`: the chat, just before. `fromAfar`:
+    /// the person is at their phone, and the chat on screen here says nothing about where they are.
+    static func say(_ text: String, about part: AgentPanePickedPart?, of artifact: AereArtifact, pane: AgentPaneController, fromAfar: Bool = false,
                     chosen: (AgentPaneChat) -> Void = { _ in }) async -> String? {
         if let project = AereProjects.project(artifact.projectID), project.isArchived { return "\(project.name) is archived." }
         // (Two at once wake one chat.)
         let end = Date().addingTimeInterval(findTimeout)
         while waking[artifact.id] != nil, Date() < end { try? await Task.sleep(for: .milliseconds(100)) }
         let goesTo: AgentPaneChat
-        if let beside = pane.chat(for: artifact) {
+        if !fromAfar, let beside = pane.chat(for: artifact) {
             goesTo = beside
         } else {
             guard let target = targets(for: artifact).first else { return "There is no chat to send it to." }

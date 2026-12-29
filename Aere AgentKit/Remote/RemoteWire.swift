@@ -545,6 +545,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var showsArtifacts: Bool?
     /// And is told what there is (`RemoteEvent.artifacts`), with its versions, and changes it (`RemoteRequest.artifactEdit`).
     public var listsArtifacts: Bool?
+    /// Designs are changed and commented on from a phone (`RemoteArtifactEdit.design`).
+    public var changesDesigns: Bool?
     /// It says to a phone what its agents say about their usage (`RemoteUsage`).
     public var saysUsage: Bool?
     /// A phone can read and change what its agents remember across chats (`RemoteNotes`).
@@ -557,7 +559,9 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
                 keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
-                showsArtifacts: Bool? = nil, listsArtifacts: Bool? = nil, setsUpProjects: Bool? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil) {
+                showsArtifacts: Bool? = nil, listsArtifacts: Bool? = nil, setsUpProjects: Bool? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil,
+                changesDesigns: Bool? = nil) {
+        self.changesDesigns = changesDesigns
         self.signIns = signIns
         self.setsUpProjects = setsUpProjects
         self.archived = archived

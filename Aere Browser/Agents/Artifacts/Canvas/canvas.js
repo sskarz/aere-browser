@@ -88,7 +88,7 @@ const canvas = (() => {
     if (!only) all.push(...it.design.notes.map((note) => [note.x, note.y, note.x + note.width, note.y + note.height]));
     if (!all.length || !b.width) { it.setView(b.width / 2, b.height / 2, 0.5, false); it.isFitted = true; return; }
     const [l, t, r, d] = [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...all.map((item) => item[k])));
-    const side = it.isPhone ? 20 : 40, top = it.isPhone ? 40 : 56, bottom = it.isStill ? 40 : it.isPhone ? 24 : 92, width = b.width - it.inset;
+    const side = it.isPhone ? 20 : 40, top = it.isPhone ? 40 : 56, bottom = it.isStill ? 40 : it.isPhone ? 100 : 92, width = b.width - it.inset;
     const zoom = Math.min((width - side * 2) / (r - l), (b.height - top - bottom) / (d - t), 1);
     const wide = (r - l) * zoom, tall = (d - t) * zoom;
     it.setView((width - wide) / 2 - l * zoom, (it.isPhone ? top : top + Math.max(0, (b.height - top - bottom - tall) / 2)) - t * zoom, zoom, false);
@@ -233,6 +233,7 @@ const canvas = (() => {
   it.setPick = (pick) => {
     if (it.typing && pick?.el !== it.typing.el) it.typing.end();
     it.pick = pick;
+    if (it.isPhone) it.openComment = null;
     it.hover = null;
     const now = JSON.stringify(it.described());
     if (now !== told) { told = now; send({ picked: JSON.parse(now) }); }

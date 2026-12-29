@@ -232,11 +232,22 @@ extension BrowserWindowController {
     }
 
     private func build(_ artifact: AereArtifact, version: Int, _ choice: ArtifactBuildChoice, isAll: Bool) async {
-        let pane = agentPaneController
-        guard let project = choice.project, let agent = choice.agent else {
-            let task = ArtifactBuildChoice.task(artifact, version: version, frames: choice.frames, isAll: isAll)
-            if let why = await ArtifactCommentSending.say(task, about: nil, of: artifact, pane: pane) { rootView.pageNotice.show(why, kind: .problem) }
-            return
+        switch await choice.start(artifact, version: version, isAll: isAll, pane: agentPaneController) {
+        case .success(let started): if let started { rootView.pageNotice.show("Started \(started.id) with \(started.agent).", kind: .saved) }
+        case .failure(let refusal): rootView.pageNotice.show(refusal.text, kind: .problem)
+        }
+        refreshProjectDesk()
+    }
+}
+
+extension ArtifactBuildChoice {
+    /// The thread that builds it now. Nil: the design's own chat was asked to. `fromAfar`: from the person's phone.
+    @MainActor
+    func start(_ artifact: AereArtifact, version: Int, isAll: Bool, pane: AgentPaneController, fromAfar: Bool = false) async -> Result<ProjectMCPTools.Started?, ArtifactRefusal> {
+        guard let project, let agent else {
+            let task = Self.task(artifact, version: version, frames: frames, isAll: isAll)
+            if let why = await ArtifactCommentSending.say(task, about: nil, of: artifact, pane: pane, fromAfar: fromAfar) { return .failure(ArtifactRefusal(why)) }
+            return .success(nil)
         }
         var design = artifact, number = version
         if project != artifact.projectID {
@@ -247,16 +258,13 @@ extension BrowserWindowController {
                 maker.projectID = project
                 design = try await AereArtifacts.create(title: artifact.title, kind: .design, summary: artifact.summary, payload: payload, by: maker)
                 number = 1
-            } catch {
-                return rootView.pageNotice.show((error as? ArtifactRefusal)?.text ?? error.localizedDescription, kind: .problem)
-            }
+            } catch { return .failure(error as? ArtifactRefusal ?? ArtifactRefusal(error.localizedDescription)) }
         }
-        let task = ArtifactBuildChoice.task(design, version: number, frames: choice.frames, isAll: isAll)
+        let task = Self.task(design, version: number, frames: frames, isAll: isAll)
         switch await ProjectMCPTools.startThread(agent, title: AgentAttentionCaption.singleLine("Build \(artifact.title)", limit: 80), task: task, in: project,
                                                  byCoordinator: nil, owner: pane) {
-        case .success(let started): rootView.pageNotice.show("Started \(started.id) with \(started.agent).", kind: .saved)
-        case .failure(let refusal): rootView.pageNotice.show(refusal.text, kind: .problem)
+        case .success(let started): return .success(started)
+        case .failure(let refusal): return .failure(ArtifactRefusal(refusal.text))
         }
-        refreshProjectDesk()
     }
 }

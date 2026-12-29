@@ -1,0 +1,246 @@
+import AereAgentKit
+import AereAlertKit
+@testable import AerePhoneKit
+import Foundation
+import XCTest
+
+/// A design's canvas on the phone (docs/features/designs.md): what it says goes to the Mac, and what is stored there comes back into it.
+@MainActor
+final class PhoneDesignTests: XCTestCase {
+    private let project = UUID(), sketch = UUID(), mac = FakeMac()
+    private var kept: PhoneLink?
+    private var said: [(name: String, state: [String: Any])] = []
+    /// What the canvas does while it is given another state.
+    private var onLoad: (() -> Void)?
+
+    private func wait(_ what: String, _ isSo: () -> Bool, line: UInt = #line) async {
+        let end = Date().addingTimeInterval(5)
+        while !isSo() {
+            guard Date() < end else { return XCTFail("never: \(what)", line: line) }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    /// What is stored there now.
+    private func stored(_ version: Int, _ stamp: String, change: UUID? = nil, design: String = "{}", comments: [RemoteDesignComment] = [], isWorking: Bool = false) {
+        var one = RemoteArtifact(.here)
+        (one.title, one.kind, one.version, one.view, one.file) = ("Shop", "design", version, ArtifactRules.canvasFile, "design.json")
+        (one.stamp, one.change, one.comments, one.isWorking, one.colours) = (stamp, change, comments, isWorking, ["#ff0000"])
+        mac[\.artifacts] = [sketch: one]
+        let state = try! JSONEncoder().encode(RemoteDesignState(["design.json": Data(design.utf8), "home.html": Data("<h1>\(stamp)</h1>".utf8)]))
+        mac[\.artifactFiles] = ["\(version)/\(ArtifactRules.designFile)": ("application/json", state)]
+        mac[\.artifactStamp] = stamp
+    }
+
+    private func open(changesDesigns: Bool? = true) async -> (PhoneArtifact, PhoneDesign) {
+        let me = RemoteIdentity(), key = RemoteSSHKey(), kept = PhoneMac(mac.link), keys = InMemoryPhoneKeys()
+        _ = keys.save(me.secret, as: "identity")
+        _ = keys.save(key.secret, as: kept.keyName)
+        mac[\.keys] = [key.publicLine]
+        mac[\.allowed] = [me.id]
+        mac[\.projects] = [RemoteProject(id: project, name: "Shop", folderLine: "", needsYou: 0, coordinator: nil, threads: [])]
+        (mac[\.showsArtifacts], mac[\.listsArtifacts], mac[\.changesDesigns]) = (true, true, changesDesigns)
+        let link = PhoneLink(kept, world: mac.world(keys))
+        self.kept = link
+        link.wake()
+        await wait("on") { link.isFresh && link.project(project) != nil }
+        mac.send(.artifacts(project: project, [RemoteArtifactItem(id: sketch, number: 4, title: "Shop", kind: "design", version: 1, by: "t1", chat: UUID(), changed: Date(), picture: 0)]))
+        await wait("the list") { link.artifacts(of: project).count == 1 }
+        let one = link.artifacts.item(sketch, in: project)
+        await one.look()
+        let design = PhoneDesign(link, one, of: project, version: 1)
+        design.call = { [unowned self] name, json, then in
+            said.append((name, (try? JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed)) as? [String: Any] ?? ["": json]))
+            if json.contains("\"files\"") { onLoad?() }
+            then()
+        }
+        design.begins(from: PhoneArtifactFile(data: Data(), type: "text/html", stamp: one.about?.stamp))
+        design.hear(Data(#"{"ready":true,"design":"{}"}"#.utf8))
+        return (one, design)
+    }
+
+    private var edits: [RemoteDesignEdit] { mac.requests.compactMap { if case .artifactEdit(_, _, _, .design(let edit)) = $0 { edit } else { nil } } }
+    private var changes: [RemoteDesignEdit.Change] { edits.compactMap { if case .change(let change) = $0 { change } else { nil } } }
+    private var loaded: [String] { said.compactMap { ($0.state["files"] as? [String: String])?["home.html"] } }
+
+    func testTheCanvasIsToldWhatThePhoneKnows() async {
+        stored(1, "a", comments: [RemoteDesignComment(id: UUID(), number: 1, state: "sent", text: "Bigger", frame: "home")])
+        let (one, design) = await open()
+        let all = said.reduce(into: [String: Any]()) { $0.merge($1.state) { $1 } }
+        XCTAssertEqual(all["isPhone"] as? Bool, true)
+        XCTAssertEqual(all["isStill"] as? Bool, false)
+        XCTAssertEqual(all["canEdit"] as? Bool, true)
+        XCTAssertEqual(all["colours"] as? [String], ["#ff0000"])
+        XCTAssertEqual((all["comments"] as? [[String: Any]])?.first?["text"] as? String, "Bigger")
+        XCTAssertEqual(loaded, [], "its page has it")
+        // Nothing new: nothing is said.
+        let count = said.count
+        await one.look()
+        design.follow()
+        XCTAssertEqual(said.count, count)
+    }
+
+    func testOwnChangesAreSavedOneAfterTheOtherAndTheCanvasStays() async {
+        stored(1, "a")
+        let (one, design) = await open()
+        mac[\.onDesign] = { edit, one in
+            guard case .change(let change) = edit else { return one }
+            var one = one
+            (one.version, one.stamp, one.change) = (2, "own \(change.steps)", change.id)
+            return one
+        }
+        design.hear(Data(#"{"changed":{"design":"{\"a\":1}","files":{"home.html":"<p>1</p>","../x":"no"},"steps":1}}"#.utf8))
+        XCTAssertTrue(design.isSaving)
+        design.hear(Data(#"{"changed":{"design":"{\"a\":2}","files":{"home.html":"<p>2</p>","old.html":null},"steps":1}}"#.utf8))
+        design.hear(Data(#"{"changed":{"design":"{\"a\":3}","files":{},"steps":1}}"#.utf8))
+        await design.settled()
+        XCTAssertEqual(changes.map(\.design), [#"{"a":1}"#, #"{"a":3}"#], "what came meanwhile goes together")
+        XCTAssertEqual(changes.map(\.files), [["home.html": "<p>1</p>"], ["home.html": "<p>2</p>"]])
+        XCTAssertEqual(changes.map(\.gone), [[], ["old.html"]])
+        XCTAssertEqual(changes.map(\.steps), [1, 2])
+        XCTAssertEqual(changes.map(\.on), ["a", "own 1"])
+        XCTAssertEqual(changes.map(\.base), ["{}", #"{"a":1}"#])
+        XCTAssertEqual(one.about?.stamp, "own 2")
+        XCTAssertEqual(design.version, 2)
+        XCTAssertEqual(loaded, [])
+    }
+
+    func testWhatAnAgentChangedComesOntoTheCanvas() async {
+        stored(1, "a")
+        let (one, design) = await open()
+        // The person is in the middle of something: the canvas says it before it takes the new state.
+        onLoad = { design.hear(Data(#"{"changed":{"design":"{\"mine\":1}","files":{},"steps":1}}"#.utf8)) }
+        stored(2, "b", design: #"{"theirs":1}"#)
+        await one.look()
+        design.follow()
+        await wait("shown") { loaded == ["<h1>b</h1>"] && design.version == 2 }
+        await design.settled()
+        XCTAssertEqual(changes.map(\.on), ["a"], "what it was made on: that Mac joins the two")
+        XCTAssertEqual(changes.map(\.base), ["{}"])
+        onLoad = nil
+        // The next one is on the new state.
+        design.hear(Data(#"{"changed":{"design":"{\"both\":1}","files":{},"steps":1}}"#.utf8))
+        await design.settled()
+        XCTAssertEqual(changes.last?.on, "b")
+        XCTAssertEqual(changes.last?.base, #"{"theirs":1}"#)
+    }
+
+    /// Both changed it: the Mac joined them, and the canvas shows what came of it.
+    func testAJoinedChangeIsShown() async {
+        stored(1, "a")
+        let (_, design) = await open()
+        mac[\.onDesign] = {
+            var one = $1
+            (one.version, one.stamp, one.change) = (3, "joined", nil)
+            return one
+        }
+        let state = try! JSONEncoder().encode(RemoteDesignState(["home.html": Data("joined".utf8)]))
+        mac[\.artifactFiles] = ["3/\(ArtifactRules.designFile)": ("application/json", state)]
+        mac[\.artifactStamp] = "joined"
+        design.hear(Data(#"{"changed":{"design":"{\"a\":1}","files":{},"steps":1}}"#.utf8))
+        await wait("shown") { loaded == ["joined"] && design.version == 3 }
+    }
+
+    func testAChangeThatCouldntBeSavedGoesWithTheNext() async {
+        stored(1, "a")
+        let (_, design) = await open()
+        var problems: [String] = []
+        design.onProblem = { problems.append($0) }
+        mac[\.refusal] = "The disk is full."
+        design.hear(Data(#"{"changed":{"design":"{\"a\":1}","files":{"home.html":"1"},"steps":1}}"#.utf8))
+        await design.settled()
+        XCTAssertEqual(problems, ["The disk is full."])
+        design.hear(Data(#"{"changed":{"design":"{\"a\":2}","files":{},"steps":1}}"#.utf8))
+        await design.settled()
+        XCTAssertEqual(changes.count, 2)
+        XCTAssertEqual(changes.last?.files, ["home.html": "1"])
+        XCTAssertEqual(changes.last?.base, "{}")
+        XCTAssertEqual(changes.last?.steps, 2)
+        XCTAssertNotEqual(changes.first?.id, changes.last?.id)
+    }
+
+    func testATooLargeChangeIsTakenBack() async {
+        stored(1, "a")
+        let (_, design) = await open()
+        var problems = 0
+        design.onProblem = { _ in problems += 1 }
+        let huge = String(repeating: "a", count: RemoteDesignEdit.Change.maxBytes)
+        design.hear(Data(#"{"changed":{"design":"{}","files":{"home.html":"\#(huge)"},"steps":1}}"#.utf8))
+        await wait("what is stored") { loaded == ["<h1>a</h1>"] }
+        XCTAssertEqual(problems, 1)
+        XCTAssertEqual(edits, [])
+    }
+
+    func testWordsCommentsAndPlay() async {
+        stored(1, "a")
+        let (one, design) = await open()
+        var played: [String] = []
+        design.onPlay = { played.append($0) }
+        design.hear(Data(#"{"ask":{"text":"Make it red","name":"Button on Home","frame":"home","file":"home.html","selector":"a.cta"}}"#.utf8))
+        design.hear(Data(#"{"ask":{"text":"Another page"}}"#.utf8))
+        design.hear(Data(#"{"fix":{"frame":"home","name":"Home","file":"home.html","problem":"nothing\nshows"}}"#.utf8))
+        design.hear(Data(#"{"askDials":true}"#.utf8))
+        design.hear(Data(#"{"play":{"frame":"home"}}"#.utf8))
+        design.hear(Data(#"{"comment":{"name":"Home","frame":"home","file":"home.html","at":[0.5,0.5],"on":[0.1,0.2],"text":"Bigger"}}"#.utf8))
+        design.hear(Data("{\"comment\":{\"resolve\":\"\(sketch)\"}}".utf8))
+        design.hear(Data("nonsense".utf8))
+        await wait("all of it") { edits.count == 6 }
+        let button = RemoteDesignPart(name: "Button on Home", frame: "home", file: "home.html", selector: "a.cta")
+        for edit in [RemoteDesignEdit.say("Make it red", about: button), .say("Another page", about: nil),
+                     .say("Fix this frame: nothing shows.", about: RemoteDesignPart(name: "Home", frame: "home", frameName: "Home", file: "home.html")),
+                     .say("Add dials to a4, for what I would want to try in it.", about: nil),
+                     .comment("Bigger", RemoteDesignPart(name: "Home", frame: "home", file: "home.html", at: [0.5, 0.5], on: [0.1, 0.2])), .resolveComment(sketch)] {
+            XCTAssertTrue(edits.contains(edit), "\(edit)")
+        }
+        XCTAssertEqual(played, ["home"])
+        // It opens once that Mac has it.
+        let id = UUID()
+        stored(1, "a", comments: [RemoteDesignComment(id: id, number: 1, state: "sent", text: "Bigger", frame: "home")])
+        await one.look()
+        design.follow()
+        XCTAssertEqual(said.last?.name, "openComment")
+        XCTAssertEqual(said.last?.state[""] as? String, "\"\(id)\"")
+    }
+
+    func testAnOlderAereOnlyShowsIt() async {
+        stored(1, "a")
+        let (_, design) = await open(changesDesigns: nil)
+        XCTAssertEqual(said.compactMap { $0.state["canEdit"] as? Bool }, [false])
+        var problems: [String] = []
+        design.onProblem = { problems.append($0) }
+        design.hear(Data(#"{"changed":{"design":"{}","files":{},"steps":1}}"#.utf8))
+        XCTAssertEqual(problems.count, 1)
+        XCTAssertEqual(edits, [])
+    }
+
+    func testAnOlderVersionIsOnlyLookedAt() async {
+        stored(2, "b", comments: [RemoteDesignComment(id: UUID(), number: 1, state: "sent", text: "Bigger", frame: "home")], isWorking: true)
+        let (one, _) = await open()
+        said = []
+        let old = PhoneDesign(kept!, one, of: project, version: 1, isLatest: false)
+        old.call = { [unowned self] name, json, then in
+            said.append((name, (try? JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed)) as? [String: Any] ?? [:]))
+            then()
+        }
+        old.begins(from: PhoneArtifactFile(data: Data(), type: "text/html", stamp: "a"))
+        old.hear(Data(#"{"ready":true,"design":"{}"}"#.utf8))
+        XCTAssertEqual(said.compactMap { $0.state["canEdit"] as? Bool }, [false])
+        XCTAssertEqual(said.compactMap { ($0.state["comments"] as? [Any])?.count }, [0])
+        XCTAssertEqual(old.version, 1)
+        XCTAssertEqual(loaded, [])
+    }
+
+    func testAFileOfADesignThatIsWrittenAgainMeanwhile() async {
+        stored(1, "a")
+        let (one, _) = await open()
+        mac[\.artifactFiles] = ["1/home.html": ("text/html", Data("first".utf8))]
+        let first = await one.file("home.html", version: 1)
+        XCTAssertEqual(first?.data, Data("first".utf8))
+        stored(1, "b")
+        mac[\.artifactFiles] = ["1/home.html": ("text/html", Data("second".utf8))]
+        await one.look()
+        let second = await one.file("home.html", version: 1)
+        XCTAssertEqual(second?.data, Data("second".utf8))
+        XCTAssertEqual(second?.stamp, "b")
+    }
+}

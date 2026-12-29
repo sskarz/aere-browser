@@ -165,7 +165,14 @@ button { cursor: default; -webkit-tap-highlight-color: transparent; }
 .phone body { font-size: 16px; line-height: 22px; }
 .phone .toast { top: 14px; bottom: auto; }
 .phone .mark i::after { inset: -14px; }
-.sheet { position: absolute; left: 12px; right: 12px; bottom: 14px; z-index: 6; padding: 14px 16px 16px; max-width: 460px; animation: rise .2s ease-out; }
+.sheet, .dock { bottom: max(14px, env(safe-area-inset-bottom)); }
+.dock { position: absolute; left: 12px; right: 15px; z-index: 5; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; animation: rise .2s ease-out; }
+.rnd { position: relative; width: 46px; height: 46px; display: grid; place-items: center; flex: none; margin-bottom: 4px; }
+.rnd.on { color: var(--card); }
+.rnd.on .pen path[stroke] { fill: var(--ink); }
+.fld { position: relative; flex: 1; max-width: 460px; min-height: 54px; display: flex; align-items: flex-end; padding: 7px 7px 7px 16px; }
+.fld textarea { flex: 1; min-width: 0; padding: 8px 0; font-size: 17px; line-height: 24px; field-sizing: content; max-height: 112px; background: none; user-select: text; -webkit-user-select: text; }
+.sheet { position: absolute; left: 12px; right: 12px; z-index: 6; padding: 14px 16px 16px; max-width: 460px; animation: rise .2s ease-out; }
 .shin { display: flex; flex-direction: column; gap: 12px; }
 .sht { display: flex; align-items: center; justify-content: space-between; font-size: 17px; }
 .sht b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -182,6 +189,9 @@ button { cursor: default; -webkit-tap-highlight-color: transparent; }
 .askr { display: flex; align-items: flex-end; gap: 8px; background: var(--field); border-radius: 13px; padding: 5px 5px 5px 13px; }
 .askr textarea { flex: 1; padding: 8px 0; user-select: text; -webkit-user-select: text; }
 .go { width: 39px; height: 39px; border-radius: 11px; background: var(--ink); color: var(--card); font-size: 20px; font-weight: 600; text-align: center; flex: none; }
+.sheet .th { position: static; width: auto; padding: 0; box-shadow: none; animation: none; background: none; }
+.sheet .th p { font-size: 16px; line-height: 23px; }
+.sheet .press { height: 40px; font-size: 16px; padding: 0 16px; }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 

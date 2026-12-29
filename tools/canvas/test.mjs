@@ -439,6 +439,47 @@ test('on a phone: a tap picks, the sheet changes it, two fingers zoom', async (l
   near(await lab.js(() => canvas.x), x + 60, 12);
 }, { phone: true });
 
+test('on a phone: what stands at the bottom, and comments in the sheet', async (lab) => {
+  await lab.settle();
+  await lab.press('dock.play');
+  assert.equal((await lab.told('play')).length, 1);
+  assert.equal(await lab.page.locator('[data-id="dock.send"]').isVisible(), false);
+  await lab.page.locator('[data-id="dock.ask"]').fill('Make it calmer');
+  await lab.press('dock.send');
+  assert.deepEqual(await lab.told('ask'), [{ text: 'Make it calmer' }]);
+  await lab.press('dock.comment');
+  assert.deepEqual(await lab.told('tool'), ['comment']);
+  await lab.page.touchscreen.tap(...await lab.at('page', 'h1'));
+  await lab.settle();
+  assert.equal(await lab.page.locator('.dock').count(), 0);
+  await lab.page.locator('.sheet [data-id="comment.words"]').fill('Bigger');
+  await lab.shot('phone-comment-new');
+  // Another place for the same words.
+  await lab.page.touchscreen.tap(...await lab.at('page', '.cta'));
+  await lab.settle();
+  await lab.press('comment.go');
+  const [comment] = await lab.told('comment');
+  assert.equal(comment.text, 'Bigger');
+  assert.equal(comment.selector, await lab.js(() => Page.selector(canvas.pageOf(canvas.frame('page')).doc.querySelector('.cta'))));
+  assert.equal(await lab.js(() => canvas.tool), 'select');
+  await lab.js((comment) => { aereCanvas.comments([{ ...comment, id: 'c1', number: 1, state: 'sent' }]); aereCanvas.openComment('c1'); }, comment);
+  await lab.settle();
+  assert.equal(await lab.page.locator('.sheet .wv').count(), 1);
+  await lab.js((comment) => aereCanvas.comments([{ ...comment, id: 'c1', number: 1, state: 'answered', answer: 'Bigger now.', by: 'Codex' }]), comment);
+  await lab.settle();
+  await lab.shot('phone-comment');
+  assert.match(await lab.page.locator('.sheet').innerText(), /Codex\s*Bigger now\./);
+  await lab.press('sheet.done');
+  assert.equal(await lab.page.locator('.dock').count(), 1);
+  await lab.press('pin.1');
+  await lab.press('comment.resolve');
+  assert.deepEqual((await lab.told('comment')).at(-1), { resolve: 'c1' });
+  // An older version is only played.
+  await lab.js(() => aereCanvas.load({ canEdit: false }));
+  await lab.settle();
+  assert.equal(await lab.page.locator('.dock button').count(), 1);
+}, { phone: true });
+
 // MARK: Running them
 
 const browser = await chromium.launch();

@@ -104,6 +104,9 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         case ArtifactRender.mermaidFile: return ArtifactRender.mermaidSource.map { ($0, mime) }
         case ArtifactRender.canvasFile: return ArtifactRender.canvasSource.map { ($0, mime) }
         case ArtifactRender.canvasStyleFile: return ArtifactRender.canvasStyle.map { ($0, mime) }
+        case ArtifactRules.designFile where kind == .design:
+            let files = ArtifactFiles.design(of: artifactID, version: version, storage: storage)
+            return files[entry] == nil ? nil : (try? JSONEncoder().encode(RemoteDesignState(files))).map { ($0, "application/json") }
         case ArtifactRender.viewFile where kind == .design:
             let files = ArtifactFiles.design(of: artifactID, version: version, storage: storage)
             guard files[entry] != nil else { return nil }

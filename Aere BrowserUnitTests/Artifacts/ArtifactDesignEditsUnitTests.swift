@@ -205,7 +205,7 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ArtifactDesignComments.message(second, on: artifact), "Comment 2 on a1: Red")
         ArtifactComments.change(second.id, of: artifact.id) { $0.state = .sent }
         ArtifactDesignComments.expect(second.id, of: artifact.id, as: "Comment 2 on a1: Red", in: chat)
-        XCTAssertEqual(ArtifactDesignComments.shown(artifact.id).map { $0["state"] as? String }, ["open", "sent"])
+        XCTAssertEqual(ArtifactDesignComments.shown(artifact.id).map(\.state), ["open", "sent"])
         // An agent's new version isn't an answer to it; the chat that closes gives none.
         ArtifactComments.agentUpdated(artifact.id, .init(chat: chat.projectKey, began: Date(timeIntervalSinceNow: 5), turnBegan: Date(timeIntervalSinceNow: 4)))
         XCTAssertEqual(ArtifactComments.open(artifact.id).count, 2)
@@ -230,6 +230,40 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ArtifactBuildChoice.task(artifact, version: 1, frames: [frames[1]], isAll: false),
                        "Build the design a1 · “Shop” (v1) for real in this project: the frame “Pay” (pay.html). Read each with read_artifact, and look at it with picture. "
                            + "Follow it closely, with what the project already uses.")
+    }
+
+    // MARK: From a phone
+
+    func testAPhoneChangesADesignAndSeesWhoseItIs() async throws {
+        let project = UUID()
+        var artifactMaker = maker
+        artifactMaker.projectID = project
+        let artifact = try await AereArtifacts.create(title: "Shop", kind: .design, summary: "", payload: ArtifactFiles.settled(design: ["cart.html": Data(Self.page.utf8), "pay.html": Data(Self.page.utf8)]), by: artifactMaker)
+        let base = file(artifact, ArtifactDesign.file, version: 1)
+        func about() async -> RemoteArtifact { await RemoteHostArtifacts.look(artifact.id) }
+        let first = await about()
+        XCTAssertEqual(first.stamp, sha(artifact, 1))
+        XCTAssertNil(first.change)
+
+        let change = RemoteDesignEdit.Change(design: base, files: ["cart.html": "<h1>Basket</h1>", "../../x.html": "no"], base: base, on: first.stamp ?? "")
+        for _ in 0..<2 {
+            let problem = await RemoteHostArtifacts.save(change, to: artifact.id)
+            XCTAssertNil(problem)
+        }
+        let second = await about()
+        XCTAssertEqual(second.version, 2, "once, also when it was asked twice")
+        XCTAssertEqual(second.change, change.id)
+        XCTAssertEqual(file(artifact, "cart.html", version: 2), "<h1>Basket</h1>")
+
+        // Made on what was there before: both stay, and it isn't the phone's alone.
+        let late = RemoteDesignEdit.Change(design: base, files: ["pay.html": "<h1>Pay</h1>"], base: base, on: first.stamp ?? "")
+        let problem = await RemoteHostArtifacts.save(late, to: artifact.id)
+        XCTAssertNil(problem)
+        let third = await about(), number = try XCTUnwrap(third.version)
+        XCTAssertNil(third.change)
+        XCTAssertNotEqual(third.stamp, second.stamp)
+        XCTAssertEqual(file(artifact, "cart.html", version: number), "<h1>Basket</h1>")
+        XCTAssertEqual(file(artifact, "pay.html", version: number), "<h1>Pay</h1>")
     }
 
     // MARK: On screen

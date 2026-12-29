@@ -1,0 +1,233 @@
+//
+//  PhoneDesign.swift
+//  AerePhoneKit
+//
+//  A design's canvas on this phone (docs/features/designs.md). The canvas is the Mac's own page. This hears what the person does on it, has
+//  that Mac save it, one change after the other, and shows in it what is stored there now: what was changed here is on it already, and
+//  what an agent changed meanwhile is joined to it by that Mac.
+//
+
+import AereAgentKit
+import Foundation
+import Observation
+
+@MainActor @Observable
+public final class PhoneDesign {
+    /// The version on the canvas. (A change of the person's can make a new one, and the canvas stays.)
+    public private(set) var version: Int
+    /// It is the newest one's, and stays it. An older one is only looked at.
+    public let isLatest: Bool
+    /// Runs `aereCanvas.<name>` with what the JSON says, and then `then`.
+    @ObservationIgnored public var call: (_ name: String, _ json: String, _ then: @escaping @MainActor () -> Void) -> Void = { $2() }
+    /// Why something couldn't be done there.
+    @ObservationIgnored public var onProblem: (String) -> Void = { _ in }
+    /// The frame's id: the person wants to try it.
+    @ObservationIgnored public var onPlay: (String) -> Void = { _ in }
+    /// It is drawn, and what this phone knows is on it.
+    @ObservationIgnored public var onReady: () -> Void = {}
+
+    @ObservationIgnored private weak var link: PhoneLink?
+    private let artifact: PhoneArtifact
+    private let project: UUID
+    /// The stamp of the version on the canvas, and its design.json.
+    @ObservationIgnored private var known: String
+    @ObservationIgnored private var base: String?
+    @ObservationIgnored private var isReady = false
+    /// How often it was given another state.
+    @ObservationIgnored private var loads = 0
+    @ObservationIgnored private var loading: String?
+    @ObservationIgnored private var waiting: (change: RemoteDesignEdit.Change, load: Int)?
+    @ObservationIgnored public private(set) var isSaving = false
+    @ObservationIgnored private var mine = Set<UUID>()
+    @ObservationIgnored private var told: Around?
+    /// The comment just written: it opens once that Mac has it.
+    @ObservationIgnored private var written: String?
+    /// "a4": what agents call it.
+    private var handle: String? { link?.artifacts(of: project).first { $0.id == artifact.id }.map { "a\($0.number)" } }
+
+    public init(_ link: PhoneLink, _ artifact: PhoneArtifact, of project: UUID, version: Int, isLatest: Bool = true) {
+        (self.link, self.artifact, self.project, self.version, self.isLatest, known) = (link, artifact, project, version, isLatest, "")
+    }
+
+    /// Its page, from which the canvas begins (again).
+    public func begins(from page: PhoneArtifactFile) {
+        (known, isReady, loading) = (page.stamp ?? "", false, nil)
+        // (What waits was made on what was shown before.)
+        loads += 1
+    }
+
+    // MARK: From the canvas
+
+    private struct Told: Decodable {
+        struct Changed: Decodable {
+            var design: String
+            var files: [String: String?]
+            var steps: Int?
+        }
+        struct Ask: Decodable { var text: String? }
+        struct Fix: Decodable { var frame, name, file, problem: String? }
+        struct Comment: Decodable { var text: String?, send: UUID?, resolve: UUID? }
+        struct Play: Decodable { var frame: String }
+        var ready: Bool?
+        var design: String?
+        var changed: Changed?
+        var ask: Ask?
+        var askDials: Bool?
+        var fix: Fix?
+        var comment: Comment?
+        var play: Play?
+    }
+    private struct Part: Decodable {
+        var ask: RemoteDesignPart?
+        var comment: RemoteDesignPart?
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: Keys.self)
+            // (Without a name nothing is picked.)
+            (ask, comment) = (try? values.decode(RemoteDesignPart.self, forKey: .ask), try? values.decode(RemoteDesignPart.self, forKey: .comment))
+        }
+        enum Keys: CodingKey { case ask, comment }
+    }
+
+    /// One message of the canvas, as JSON. No script of a design's runs in it, and what it says is read as if one did.
+    public func hear(_ message: Data) {
+        guard let told = try? JSONDecoder().decode(Told.self, from: message) else { return }
+        if told.ready != nil {
+            (isReady, base) = (true, told.design)
+            say(isNew: true)
+            onReady()
+            return follow()
+        }
+        if let changed = told.changed { return take(changed) }
+        if let play = told.play { return onPlay(play.frame) }
+        let part = try? JSONDecoder().decode(Part.self, from: message)
+        if let text = told.ask?.text { return send(.say(text, about: part?.ask)) }
+        if let fix = told.fix, let problem = fix.problem {
+            let name = fix.name ?? "Frame"
+            return send(.say("Fix this frame: \(RemoteNames.oneLine(problem, limit: 300)).", about: RemoteDesignPart(name: name, frame: fix.frame, frameName: name, file: fix.file)))
+        }
+        if told.askDials != nil { return send(.say("Add dials to \(handle ?? "this design"), for what I would want to try in it.", about: nil)) }
+        guard let comment = told.comment else { return }
+        if let id = comment.resolve { send(.resolveComment(id)) } else if let id = comment.send { send(.sendComment(id)) } else if let text = comment.text, let place = part?.comment {
+            written = text
+            send(.comment(text, place))
+        }
+    }
+
+    private func send(_ edit: RemoteDesignEdit) {
+        Task {
+            guard let link else { return }
+            if let problem = await link.edit(artifact: artifact.id, of: project, .design(edit)) { onProblem(problem) }
+        }
+    }
+
+    // MARK: What was changed
+
+    private func take(_ changed: Told.Changed) {
+        let files = changed.files.filter { ArtifactDesign.isFile($0.key) }
+        let next = RemoteDesignEdit.Change(design: changed.design, files: files.compactMapValues { $0 }, gone: files.filter { $0.value == nil }.map(\.key).sorted(), steps: changed.steps ?? 1, base: base)
+        base = changed.design
+        // (Made on what was shown before: it isn't what the canvas shows now.)
+        waiting = waiting.map { ($0.change.then(next), min($0.load, loads)) } ?? (next, loads)
+        save()
+    }
+
+    /// One at a time: each says what it was made on.
+    private func save() {
+        guard !isSaving, let link, let waiting else { return }
+        var change = waiting.change
+        let load = waiting.load
+        self.waiting = nil
+        guard link.changesDesigns else { return onProblem("Update Aere on \(link.name) to change designs from here.") }
+        guard change.bytes <= RemoteDesignEdit.Change.maxBytes else {
+            // What is stored there comes back onto the canvas.
+            known = ""
+            follow()
+            return onProblem("That is too large to change from here.")
+        }
+        isSaving = true
+        change.on = load == loads ? known : ""
+        mine.insert(change.id)
+        Task {
+            var goesOn = true
+            if let problem = await link.edit(artifact: artifact.id, of: project, .design(.change(change))) {
+                goesOn = self.waiting != nil
+                // It goes with the next one, and is another change then.
+                self.waiting = self.waiting.map { (change.then($0.change), min(load, $0.load)) } ?? (Self.again(change), load)
+                onProblem(problem)
+            } else {
+                await artifact.look()
+                follow()
+            }
+            isSaving = false
+            if goesOn { save() }
+        }
+    }
+
+    private static func again(_ change: RemoteDesignEdit.Change) -> RemoteDesignEdit.Change {
+        var change = change
+        change.id = UUID()
+        return change
+    }
+
+    /// All that the canvas told is stored there, or can't be. (After `aereCanvas.flush`.)
+    public func settled() async {
+        let end = Date().addingTimeInterval(8)
+        while isSaving, Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    // MARK: To the canvas
+
+    /// What isn't in the design itself.
+    private struct Around: Encodable, Equatable {
+        var canEdit: Bool
+        var isWorking: Bool
+        var colours: [String]
+        var comments: [RemoteDesignComment]
+    }
+    private struct First: Encodable {
+        let isPhone = true, isStill = false
+    }
+
+    private func say(isNew: Bool = false) {
+        guard isReady, let about = artifact.about else { return }
+        if isNew {
+            told = nil
+            load(First())
+        }
+        let canEdit = isLatest && link?.changesDesigns == true && link?.mayEditArtifacts(of: project) == true
+        let now = Around(canEdit: canEdit, isWorking: isLatest && about.isWorking == true, colours: about.colours ?? [], comments: isLatest ? about.comments ?? [] : [])
+        guard now != told else { return }
+        let had = Set(told?.comments.map(\.id) ?? [])
+        told = now
+        load(now)
+        if let new = now.comments.last(where: { $0.text == written && !had.contains($0.id) }) {
+            written = nil
+            call("openComment", "\"\(new.id.uuidString)\"") {}
+        }
+    }
+    private func load(_ state: some Encodable, then: @escaping @MainActor () -> Void = {}) {
+        guard let json = try? JSONEncoder().encode(state) else { return then() }
+        call("load", String(decoding: json, as: UTF8.self), then)
+    }
+
+    /// That Mac said something of the design, or can be reached again: the canvas shows it.
+    public func follow() {
+        guard isReady, !artifact.isGone, let about = artifact.about else { return }
+        say()
+        if !isSaving, waiting != nil, link?.isOn == true { save() }
+        guard isLatest, let stamp = about.stamp, let newest = about.version, stamp != known, stamp != loading else { return }
+        // Its own change, and it shows that already.
+        if let change = about.change, mine.contains(change) { return (known, version) = (stamp, newest) }
+        loading = stamp
+        Task {
+            let file = await artifact.file(ArtifactRules.designFile, version: newest)
+            guard let file, isReady, let state = try? JSONDecoder().decode(RemoteDesignState.self, from: file.data) else { return loading = nil }
+            // (A change the person is in the middle of is told first, and saved on top of this.)
+            load(state) { [self] in
+                loads += 1
+                (base, known, version, loading) = (state.design, file.stamp ?? stamp, newest, nil)
+                follow()
+            }
+        }
+    }
+}

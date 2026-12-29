@@ -57,7 +57,7 @@ extension ArtifactViewerView {
         if isNew {
             state["canEdit"] = canChange
             state["isStill"] = false
-            state["comments"] = artifactID.map(ArtifactDesignComments.shown) ?? []
+            state["comments"] = artifactID.map(ArtifactDesignComments.told) ?? []
             if let view = surface.carried as? [String: Any] { state.merge(["view": view, "pick": view["pick"] ?? NSNull(), "isTheirs": true]) { $1 } }
         }
         canvas.call("aereCanvas.load(state)", ["state": state])
@@ -71,8 +71,7 @@ extension ArtifactViewerView {
 
     /// Its agent is at it in this very turn: a frame without its page is being drawn, not broken.
     private var isBeingDrawn: Bool {
-        guard followsLatest, let artifact, let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == artifact.chatKey }), chat.isBusy else { return false }
-        return ArtifactDesignEdits.version(of: artifact, in: artifact.chatKey, turn: chat.turnStartedAt) == artifact.latestVersion
+        followsLatest && artifact.map(ArtifactDesignEdits.isBeingDrawn) == true
     }
 
     func refreshCanvas() {
@@ -122,7 +121,7 @@ extension ArtifactViewerView {
     /// The canvas shows them as pins.
     func tellComments() {
         guard let canvas = surface.canvas, canvas.isReady, let artifactID else { return }
-        canvas.call("aereCanvas.comments(list)", ["list": ArtifactDesignComments.shown(artifactID)])
+        canvas.call("aereCanvas.comments(list)", ["list": ArtifactDesignComments.told(artifactID)])
     }
 
     // MARK: Play

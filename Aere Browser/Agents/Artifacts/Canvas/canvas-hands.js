@@ -43,7 +43,8 @@
 
     const [wx, wy] = it.toWorld(x, y);
     switch (it.tool) {
-      case 'comment': return startComment(x, y, event.target);
+      // (On a phone a finger still moves the canvas, and two zoom.)
+      case 'comment': return it.isPhone ? start(event, { kind: 'pan', from: [it.x, it.y], pressed: event.target }) : startComment(x, y, event.target);
       case 'note': it.setTool('select'); return it.addNote(wx - 20, wy - 20);
       case 'pen': return start(event, { kind: 'pen', points: [wx, wy].map(Math.round), isMoving: true });
       case 'frame': return start(event, { kind: 'newFrame', at: [wx, wy], far: 6 });
@@ -129,6 +130,7 @@
     }
     if (done.isMoving) { if (done.kind === 'move' || done.kind === 'size') it.commit(); return it.draw(); }
     if (done.kind === 'words' || done.kind === 'size') return;
+    if (done.pressed) return startComment(event.clientX, event.clientY, done.pressed);
     // A tap.
     const { clientX: x, clientY: y } = event, now = performance.now();
     const isTwice = lastTap && now - lastTap.at < 400 && Math.hypot(x - lastTap.x, y - lastTap.y) < 12;

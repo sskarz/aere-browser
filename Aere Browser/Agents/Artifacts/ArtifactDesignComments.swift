@@ -29,6 +29,13 @@ nonisolated struct ArtifactDesignPlace: Codable, Equatable, Sendable {
     /// Why it has to be sent again.
     var problem: String?
 
+    /// From a phone.
+    init?(_ part: RemoteDesignPart) {
+        var told = part.told
+        (told["at"], told["on"]) = (part.at, part.on)
+        self.init(told)
+    }
+
     /// `it.draft` in canvas-hands.js.
     init?(_ told: [String: Any]) {
         func text(_ key: String, _ most: Int = 200) -> String? {
@@ -43,6 +50,13 @@ nonisolated struct ArtifactDesignPlace: Codable, Equatable, Sendable {
     }
 
     /// As the canvas tells what is picked.
+    var told: [String: Any] {
+        ["name": name, "frame": frame, "frameName": frameName, "file": file, "kind": kind, "words": words, "selector": selector].compactMapValues { $0 }
+    }
+}
+
+nonisolated extension RemoteDesignPart {
+    /// As the canvas here tells it.
     var told: [String: Any] {
         ["name": name, "frame": frame, "frameName": frameName, "file": file, "kind": kind, "words": words, "selector": selector].compactMapValues { $0 }
     }
@@ -66,18 +80,19 @@ enum ArtifactDesignComments {
         return ArtifactComments.add(anchor, body: text, to: artifact.id, version: version)
     }
 
-    /// As `comments` in canvas.js takes them.
-    static func shown(_ artifact: UUID) -> [[String: Any]] {
+    /// As `it.comments` in canvas.js takes them.
+    static func shown(_ artifact: UUID) -> [RemoteDesignComment] {
         ArtifactComments.open(artifact).compactMap { comment in
             guard let place = comment.anchor.design else { return nil }
-            var out: [String: Any] = ["id": comment.id.uuidString, "number": comment.anchor.number ?? 1, "text": comment.body, "frame": place.frame,
-                                      "at": place.at, "on": place.on, "state": comment.state == .draft ? "open" : place.answer == nil ? "sent" : "answered"]
-            out["selector"] = place.selector
-            out["answer"] = place.answer
-            out["by"] = place.by
-            out["problem"] = place.problem
-            return out
+            return RemoteDesignComment(id: comment.id, number: comment.anchor.number ?? 1, state: comment.state == .draft ? "open" : place.answer == nil ? "sent" : "answered",
+                                       text: comment.body, frame: place.frame, selector: place.selector, at: place.at, on: place.on, answer: place.answer, by: place.by,
+                                       problem: place.problem)
         }
+    }
+
+    /// The same for JavaScript.
+    static func told(_ artifact: UUID) -> [Any] {
+        (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(shown(artifact)))) as? [Any] ?? []
     }
 
     /// "Comment 3 on a7: make it red"
@@ -85,7 +100,7 @@ enum ArtifactDesignComments {
         "Comment \(comment.anchor.number ?? 1) on \(artifact.handle): \(comment.body)"
     }
 
-    static func send(_ id: UUID, of artifact: AereArtifact, pane: AgentPaneController) {
+    static func send(_ id: UUID, of artifact: AereArtifact, pane: AgentPaneController, fromAfar: Bool = false) {
         guard let comment = ArtifactComments.comment(id, of: artifact.id), comment.state == .draft, let place = comment.anchor.design else { return }
         let text = message(comment, on: artifact)
         ArtifactComments.change(id, of: artifact.id) {
@@ -94,7 +109,7 @@ enum ArtifactDesignComments {
             $0.anchor.design?.problem = nil
         }
         Task { @MainActor in
-            let why = await ArtifactCommentSending.say(text, about: AgentPanePickedPart(place.told, of: artifact), of: artifact, pane: pane) { chat in
+            let why = await ArtifactCommentSending.say(text, about: AgentPanePickedPart(place.told, of: artifact), of: artifact, pane: pane, fromAfar: fromAfar) { chat in
                 expect(id, of: artifact.id, as: text, in: chat)
             }
             if let why { comeBack(id, of: artifact.id, why) }

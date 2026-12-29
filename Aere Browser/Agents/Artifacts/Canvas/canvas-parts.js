@@ -25,6 +25,8 @@
     layers: 'M9 3l6.5 3.200L9 9.4 2.5 6.200zM3 9.400l6 3 6-3',
     share: 'M9 11V2.800M6 5.500l3-3 3 3M4.5 8.500H3.500v6.500h11V8.500h-1',
     more: 'M4 9h.1M9 9h.1M14 9h.1',
+    play: 'M6 3.600l8 5.400-8 5.400z',
+    comment: 'M3.5 4h11v8h-5.500L6 14.800V12H3.500z',
   };
   const icon = (name, size = 18, weight = 1.6) => {
     const span = make('span', 'ic', { style: `width:${size}px;height:${size}px` });
@@ -77,7 +79,7 @@
 
   const button = (id, label, inside, act, className = 'ib') => make('button', className, { type: 'button', 'data-id': id, 'aria-label': label, title: className === 'ib' ? label : undefined, onclick: act }, inside);
   /// Changes only what is different, so a part under the pointer isn't made anew while it is used.
-  const once = (key, body) => { let last; return (...values) => { const now = JSON.stringify(key(...values)); if (now === last) return; last = now; body(...values); }; };
+  const once = (key, body) => { let last; return Object.assign((...values) => { const now = JSON.stringify(key(...values)); if (now === last) return; last = now; body(...values); }, { forget: () => { last = undefined; } }); };
 
   const swatches = (id, colours, chosen, pick) => make('div', 'sws', { 'data-id': id }, colours.map((colour) =>
     make('button', 'sw' + (same(colour, chosen) ? ' on' : ''), { type: 'button', 'aria-label': colour, 'data-colour': colour, 'aria-pressed': String(same(colour, chosen)), style: `background:${colour}`, onclick: () => pick(colour) })));
@@ -325,19 +327,27 @@
   };
   const put = (el, place) => { const b = root.getBoundingClientRect(); el.hidden = !place; if (!place) return; el.style.left = `${place[0]}px`; el.style.top = `${place[1]}px`; el.classList.toggle('l', place[0] + 310 > b.width - it.inset); el.classList.toggle('u', place[1] + 190 > b.height); };
   const said = (who, text) => make('p', '', {}, make('b', '', {}, who), make('span', '', {}, text));
-  const thread = (comment) => make('div', 'th', {}, said('You', comment.text),
+  const threadIn = (comment) => [said('You', comment.text),
     comment.answer ? said(comment.by || 'Agent', comment.answer) : comment.state === 'sent' ? Object.assign(make('p', 'wv', { 'aria-label': 'Working' }), { innerHTML: it.wave }) : comment.problem ? make('p', 'pr', {}, comment.problem) : null,
     make('div', 'ta', {}, comment.state === 'open' ? button('comment.send', 'Send', 'Send', () => send({ comment: { send: comment.id } }), 'press') : null,
-      button('comment.resolve', 'Resolve', [icon('check', 15, 1.9), 'Resolve'], () => { it.openComment = null; send({ comment: { resolve: comment.id } }); it.draw(); }, 'press soft')));
+      button('comment.resolve', 'Resolve', [icon('check', 15, 1.9), 'Resolve'], () => { it.openComment = null; send({ comment: { resolve: comment.id } }); it.draw(); }, 'press soft'))];
+  const nextNumber = () => Math.max(0, ...it.comments.map((comment) => comment.number)) + 1;
+  /// What is written in a new comment: the words, and the two buttons. On a phone Return begins a line.
+  const writing = () => {
+    const field = make('textarea', it.isPhone ? 'wt' : '', { rows: '2', 'aria-label': 'Comment', 'data-id': 'comment.words', placeholder: 'What should change?', maxlength: '2000' });
+    const cancel = () => { it.draft = null; it.draw(); }, go = () => { const text = field.value.trim(); if (!text) return field.focus(); send({ comment: { ...it.draft, text } }); it.draft = null; if (it.isPhone) it.setTool('select'); it.draw(); };
+    field.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Escape') cancel(); if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !it.isPhone) { event.preventDefault(); go(); } });
+    return { field, parts: [field, make('div', 'ta', {}, button('comment.cancel', 'Cancel', 'Cancel', cancel, 'press soft'), button('comment.go', 'Send', 'Send', go, 'press'))] };
+  };
   const drawComments = () => {
     for (const [id, pin] of pins) if (!it.comments.some((comment) => comment.id === id)) { pin.el.remove(); pins.delete(id); }
     for (const comment of it.comments) {
       let pin = pins.get(comment.id);
       if (!pin) { pin = { el: make('div', 'pin ui') }; pins.set(comment.id, pin); over.append(pin.el); }
-      const isOpen = it.openComment === comment.id, now = JSON.stringify([comment, isOpen]);
+      const isOpen = it.openComment === comment.id && !it.isPhone, now = JSON.stringify([comment, isOpen]);
       if (pin.now !== now) {
         pin.now = now;
-        pin.el.replaceChildren(...[button(`pin.${comment.number}`, `Comment ${comment.number}`, String(comment.number), () => { it.draft = null; it.openComment = isOpen ? null : comment.id; it.draw(); }, 'pn' + (comment.answer ? ' dn' : '')), isOpen ? thread(comment) : null].filter(Boolean));
+        pin.el.replaceChildren(...[button(`pin.${comment.number}`, `Comment ${comment.number}`, String(comment.number), () => { it.draft = null; if (it.isPhone) it.setPick(null); it.openComment = isOpen ? null : comment.id; it.draw(); }, 'pn' + (comment.answer ? ' dn' : '')), isOpen ? make('div', 'th', {}, ...threadIn(comment)) : null].filter(Boolean));
         pin.el.classList.toggle('top', isOpen);
       }
       put(pin.el, placeOf(comment));
@@ -345,14 +355,12 @@
     if (!it.draft) { draftEl?.remove(); draftEl = null; return; }
     if (!draftEl || draftEl.draft !== it.draft) {
       draftEl?.remove();
-      const draft = it.draft, field = make('textarea', '', { rows: '2', 'aria-label': 'Comment', placeholder: 'What should change?', maxlength: '2000' });
-      const cancel = () => { it.draft = null; it.draw(); }, go = () => { const text = field.value.trim(); if (!text) return field.focus(); send({ comment: { ...draft, text } }); it.draft = null; it.draw(); };
-      field.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Escape') cancel(); if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); go(); } });
-      draftEl = make('div', 'pin ui top', {}, make('span', 'pn', {}, String(Math.max(0, ...it.comments.map((comment) => comment.number)) + 1)), make('div', 'th', {}, field, make('div', 'ta', {}, button('comment.cancel', 'Cancel', 'Cancel', cancel, 'press soft'), button('comment.go', 'Send', 'Send', go, 'press'))));
+      const draft = it.draft, { field, parts } = it.isPhone ? {} : writing();
+      draftEl = make('div', 'pin ui top', {}, make('span', 'pn', {}, String(nextNumber())), parts && make('div', 'th', {}, ...parts));
       draftEl.draft = draft;
       over.append(draftEl);
       put(draftEl, placeOf(draft));
-      field.focus({ preventScroll: true });
+      field?.focus({ preventScroll: true });
     }
     put(draftEl, placeOf(it.draft));
   };
@@ -384,6 +392,38 @@
     parts.push(make('div', 'askr', {}, field, button('sheet.send', 'Send', '↑', () => { const text = field.value.trim(); if (text) { send({ ask: { ...it.described(), text } }); field.value = ''; field.blur(); } }, 'go')));
     sheetIn.replaceChildren(...parts);
   });
+
+  // (Its words stay when the pin is put somewhere else.)
+  const drawDraft = once(() => 1, () => {
+    sheet.setAttribute('aria-label', 'Comment');
+    const { field, parts } = writing();
+    sheetIn.replaceChildren(...parts);
+    field.focus({ preventScroll: true });
+  });
+  const drawThread = once((comment) => [JSON.stringify(comment)], (comment) => {
+    sheet.setAttribute('aria-label', `Comment ${comment.number}`);
+    sheetIn.replaceChildren(make('div', 'sht', {}, make('b', '', {}, `Comment ${comment.number}`), button('sheet.done', 'Done', icon('check', 22, 1.9), () => { it.openComment = null; it.draw(); })), make('div', 'th', {}, ...threadIn(comment)));
+  });
+
+  // MARK: What a phone has at the bottom while nothing is picked
+
+  const dock = make('div', 'dock ui', { role: 'toolbar', 'aria-label': 'Design' });
+  const drawDock = once((canEdit, tool) => [canEdit, tool], (canEdit, tool) => {
+    const round = (id, label, name, act, isOn) => ink(button(id, label, icon(name, 22, 1.7), act, 'rnd' + (isOn ? ' on' : '')), { radius: 23, seed: 40 + label.length });
+    const field = make('textarea', '', { rows: '1', 'aria-label': 'Ask for a change', 'data-id': 'dock.ask', placeholder: 'Ask for a change' });
+    const go = button('dock.send', 'Send', '\u2191', () => { const text = field.value.trim(); if (!text) return; send({ ask: { text } }); field.value = ''; go.hidden = true; field.blur(); }, 'go');
+    go.hidden = true;
+    field.addEventListener('input', () => { go.hidden = !field.value.trim(); });
+    dock.replaceChildren(...[round('dock.play', 'Play', 'play', () => { const frame = it.nearestFrame(); if (frame) send({ play: { frame: frame.id } }); }, true),
+      canEdit ? ink(make('div', 'fld', {}, field, go), { radius: 18, seed: 61 }) : null,
+      canEdit ? round('dock.comment', 'Comment', 'comment', () => it.setTool(tool === 'comment' ? 'select' : 'comment'), tool === 'comment') : null].filter(Boolean));
+  });
+  /// The frame in the middle of the screen, or the one closest to it.
+  it.nearestFrame = () => {
+    const middle = [(root.clientWidth - it.inset) / 2, root.clientHeight / 2];
+    const far = (frame) => { const r = it.rectOfPick({ kind: 'frame', frame }); return Math.hypot(Math.max(r.left - middle[0], 0, middle[0] - r.left - r.width), Math.max(r.top - middle[1], 0, middle[1] - r.top - r.height)); };
+    return it.design.frames.reduce((best, frame) => !best || far(frame) < far(best) ? frame : best, null);
+  };
 
   // MARK: Notices
 
@@ -442,12 +482,22 @@
     const isPanel = !!shown && !it.isPhone;
     if (isPanel) { if (!panel.parentElement) root.append(panel); drawTabs(shown); drawPanel(shown, versionOf()); } else panel.remove();
 
-    const isSheet = it.isPhone && it.canEdit && pick && pick.frame && !isTool;
-    if (isSheet) { if (!sheet.parentElement) root.append(sheet.classList.contains('ink') ? sheet : ink(sheet, { radius: 22, seed: 52 })); if (!it.step) drawSheet(pick, versionOf());
+    const open = it.isPhone && it.comments.find((comment) => comment.id === it.openComment && it.frame(comment.frame)), isPicked = it.isPhone && it.canEdit && pick && pick.frame && !isTool;
+    const holds = it.isPhone && it.draft ? 'draft' : open ? 'thread' : isPicked ? 'pick' : null;
+    if (holds !== sheet.holds) { sheet.holds = holds; for (const draw of [drawDraft, drawThread, drawSheet]) draw.forget(); }
+    const isSheet = !!holds;
+    if (isSheet && !sheet.parentElement) root.append(sheet.classList.contains('ink') ? sheet : ink(sheet, { radius: 22, seed: 52 }));
+    if (holds === 'draft') drawDraft();
+    else if (holds === 'thread') drawThread(open);
+    else if (isSheet) { if (!it.step) drawSheet(pick, versionOf());
       // What was picked stays in sight above it.
       const now = pick.el ?? pick.frame;
       if (inSight !== now && sheet.offsetHeight) { inSight = now; const low = box.height - sheet.offsetHeight - 40 - (r.top + Math.min(r.height, box.height * 0.3)); if (low < 0) it.setView(it.x, it.y + low, it.zoom); }
-    } else { sheet.remove(); inSight = null; }
+    } else sheet.remove();
+    if (holds !== 'pick') inSight = null;
+
+    const isDock = it.isPhone && !it.isStill && !isSheet && it.design.frames.length > 0;
+    if (isDock) { if (!dock.parentElement) root.append(dock); drawDock(it.canEdit, it.tool); } else dock.remove();
 
     drawComments();
   });
