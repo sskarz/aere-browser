@@ -19,6 +19,9 @@
 //    {usedPercent, windowDurationMins, resetsAt}, credits, planType}}. The last reply is how much `total` grew in its
 //    turn. `account/usage/read` {dailyUsageBuckets:[{startDate, tokens}]}: the account's tokens, day by day.
 //
+//  - OpenCode's own local service, `/api/experimental/usage/limits` {go: {rolling, weekly, monthly: {percent, limited,
+//    resetsAt}}}: the Go plan (`OpenCodeGoLook`).
+//
 //  Token fields differ between agents: some count cached input inside `inputTokens` (ACP, OpenAI), others beside it
 //  (Anthropic), and OpenCode counts thinking beside the output. `Tokens.shape` works out which from the total, and
 //  nothing is derived when the counts don't add up in a known way.
@@ -183,6 +186,8 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
     public var days: [Day] = []
     /// The account's limits (in the agent's order).
     public var pools: [Pool] = []
+    /// `pools` is empty because none count for this chat (OpenCode on a model that isn't its Go plan's), not because nothing was said yet.
+    public var hasNoPools = false
     /// The account the agent uses ("Claude Max", "Anthropic API key").
     public var accountLabel: String?
     /// The agent said the account is a subscription (true) or pays per token (false); nil: it didn't say.
@@ -220,7 +225,7 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
         if merged.lastTurn == nil { merged.lastTurn = earlier.lastTurn; merged.lastTurnModels = earlier.lastTurnModels }
         if merged.chatTotal == nil { merged.chatTotal = earlier.chatTotal; merged.chatTotalModels = earlier.chatTotalModels }
         if merged.days.isEmpty { merged.days = earlier.days }
-        if merged.pools.isEmpty { merged.pools = earlier.pools }
+        if merged.pools.isEmpty, !merged.hasNoPools { merged.pools = earlier.pools }
         if merged.accountLabel == nil { merged.accountLabel = earlier.accountLabel }
         if merged.isSubscription == nil { merged.isSubscription = earlier.isSubscription }
         return merged
@@ -245,7 +250,7 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
         if reported.lastTurn != nil { left.lastTurn = nil; left.lastTurnModels = [] }
         if reported.chatTotal != nil { left.chatTotal = nil; left.chatTotalModels = [] }
         if !reported.days.isEmpty { left.days = [] }
-        if !reported.pools.isEmpty { left.pools = [] }
+        if !reported.pools.isEmpty || reported.hasNoPools { left.pools = [] }
         if reported.accountLabel != nil { left.accountLabel = nil }
         if reported.isSubscription != nil { left.isSubscription = nil }
         return left
@@ -504,6 +509,23 @@ nonisolated public enum AgentChatUsageParsing {
     public static func antigravityTier(_ answer: [String: Any]) -> String? {
         let tier = ((answer["_meta"] as? [String: Any])?["antigravity"] as? [String: Any])?["tier"] as? [String: Any]
         return line(tier?["name"], limit: 40)
+    }
+
+    // MARK: OpenCode
+
+    static let openCodeGoID = "opencode-go", openCodeGoName = "Go plan"
+
+    /// `/api/experimental/usage/limits`' `data`. Nil without a Go plan. (Its `budgets` are what a company allows a member to spend: not shown.)
+    static func openCodeGo(_ data: Any?) -> AgentChatUsage.Pool? {
+        guard let go = (data as? [String: Any])?["go"] as? [String: Any] else { return nil }
+        // `rolling` is five hours, says OpenCode's own usage page.
+        let meters = [("rolling", "5-hour limit"), ("weekly", "Weekly limit"), ("monthly", "Monthly limit")].compactMap { id, name -> AgentChatUsage.Meter? in
+            guard let window = go[id] as? [String: Any], let percent = double(window["percent"]) else { return nil }
+            let resets = double(window["resetsAt"]).flatMap { $0 > 0 && $0 < 1e14 ? Date(timeIntervalSince1970: $0 / 1000) : nil }
+            return AgentChatUsage.Meter(id: id, label: name, usedPercent: min(100, max(0, percent)), resetsAt: resets, status: window["limited"] as? Bool == true ? "exceeded" : nil)
+        }
+        guard !meters.isEmpty else { return nil }
+        return AgentChatUsage.Pool(id: openCodeGoID, label: openCodeGoName, state: meters.contains { $0.status == "exceeded" } ? "exhausted" : nil, meters: meters)
     }
 
     // MARK: Codex

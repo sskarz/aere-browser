@@ -657,6 +657,7 @@ final class RemoteHost {
             center.addObserver(forName: AereSettings.didChangeNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.sayNotes(); $0.saySettings(); $0.sayOptionsOfNewChats() } }
             },
+            center.addObserver(forName: OpenCodePayLook.signInsDidChange, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostUsage.openCodeAccountsChanged() } },
             center.addObserver(forName: AereArtifacts.changed, object: nil, queue: .main) { note in
                 let id = note.object as? UUID
                 MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.artifactChanged(id) } }

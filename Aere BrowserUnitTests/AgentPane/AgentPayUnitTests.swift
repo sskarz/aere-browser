@@ -156,6 +156,117 @@ final class AgentPayUnitTests: AereUnitTestCase {
         XCTAssertFalse(asked.contains("GET /api/credential"), "its secrets stay its own")
     }
 
+    // MARK: The Go plan's limits
+
+    /// As OpenCode 2.7.0 answers.
+    private func limits(rolling: Double, isLimited: Bool = false) -> [String: Any] {
+        func window(_ percent: Double, _ isLimited: Bool = false) -> [String: Any] { ["percent": percent, "limited": isLimited, "resetsAt": 1_999_999_999_000] }
+        return ["workspace": ["id": "org_1", "name": "Sam's", "usageURL": "https://example.test/org_1"], "go": ["rolling": window(rolling), "weekly": window(40), "monthly": window(100, isLimited)], "budgets": [Any]()]
+    }
+
+    func testOpenCodesGoPlanIsReadAsItSaysIt() throws {
+        let said = try JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: limits(rolling: 12.5, isLimited: true)))
+        let pool = try XCTUnwrap(AgentChatUsageParsing.openCodeGo(said))
+        XCTAssertEqual(pool.label, "Go plan")
+        XCTAssertEqual(pool.state, "exhausted")
+        XCTAssertEqual(pool.meters.map(\.label), ["5-hour limit", "Weekly limit", "Monthly limit"])
+        XCTAssertEqual(pool.meters.map(\.usedPercent), [12.5, 40, 100])
+        XCTAssertEqual(pool.meters.map(\.status), [nil, nil, "exceeded"])
+        XCTAssertEqual(pool.meters[0].resetsAt, Date(timeIntervalSince1970: 1_999_999_999))
+        var usage = AgentChatUsage()
+        usage.pools = [pool]
+        let sent = RemoteHostUsage.wire(usage, of: .opencode)
+        XCTAssertEqual(sent.limits.map(\.name), ["Go plan"])
+        XCTAssertEqual(sent.limits.flatMap(\.meters).map(\.used), [0.125, 0.4, 1])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(sent.limits), as: UTF8.self).contains("Sam"), "whose it is stays here")
+        // Signed out, no Go plan, and an answer in another shape.
+        XCTAssertNil(AgentChatUsageParsing.openCodeGo(NSNull()))
+        XCTAssertNil(AgentChatUsageParsing.openCodeGo(["workspace": ["id": "org_1"], "budgets": [Any]()]))
+        XCTAssertNil(AgentChatUsageParsing.openCodeGo(["go": ["rolling": "a lot"]]))
+    }
+
+    private func write(_ object: Any, to name: String, in scratch: AgentPaneScratch) throws {
+        try JSONSerialization.data(withJSONObject: object).write(to: scratch.folder.appendingPathComponent(name), options: .atomic)
+    }
+
+    func testAChatOnGoSaysItsLimitsAndOneOnAnotherModelDoesnt() async throws {
+        await OpenCodePayLook.shared.signInsChanged()
+        let scratch = try AgentPaneScratch()
+        defer { scratch.cleanUp() }
+        try write(limits(rolling: 31), to: "limits.json", in: scratch)
+        let key = ["type": "credential", "id": "cred_key", "method": "key", "label": "sk-made-up"]
+        try write(["opencode-go": [key]], to: "accounts.json", in: scratch)
+        let program = try openCode(in: scratch), environment = ["PATH": "/usr/bin:/bin", "HOME": scratch.folder.path, "OPENCODE_FAKE_OWN": "1"]
+        let client = ACPClient(launch: AgentChatLaunch(protocolKind: .acp, executable: program, arguments: ["acp"], environment: environment, workingDirectory: scratch.folder), projectFolder: nil)
+        let heard = AgentChatLog(client)
+        func pools() -> [AgentChatUsage.Pool]? { heard.events.compactMap { if case .usage(let usage) = $0 { usage.pools } else { nil } }.last }
+        _ = try await client.start()
+        _ = try await client.newSession(AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]), projectFolder: nil))
+        // With a key alone OpenCode doesn't say them.
+        _ = await waitUntil(timeout: 15) { pools()?.isEmpty == false }
+        XCTAssertEqual(pools()?.map(\.label), ["Go plan"])
+        XCTAssertEqual(pools()?.first?.meters, [])
+        XCTAssertEqual(pools()?.first?.description, "Sign in to OpenCode to see its limits.")
+
+        // Its person signs in, in Settings.
+        try write(["opencode-go": [key], "opencode": [["type": "credential", "id": "cred_own", "method": "oauth", "label": "me"]]], to: "accounts.json", in: scratch)
+        await OpenCodePayLook.shared.signInsChanged()
+        _ = await waitUntil(timeout: 15) { pools()?.first?.meters.isEmpty == false }
+        XCTAssertEqual(pools()?.first?.meters.map(\.usedPercent), [31, 40, 100])
+
+        _ = try await client.setConfigOption("model", value: "opencode/big")
+        _ = await waitUntil(timeout: 5) { pools()?.isEmpty == true }
+        XCTAssertEqual(pools(), [], "Go doesn't pay for this one")
+        _ = try await client.setConfigOption("model", value: "opencode-go/glm")
+        _ = await waitUntil(timeout: 15) { pools()?.isEmpty == false }
+        XCTAssertEqual(pools()?.first?.meters.map(\.usedPercent), [31, 40, 100])
+        await client.close()
+    }
+
+    func testOpenCodeIsAskedOnceForManyAndAgainAfterASignIn() async throws {
+        let scratch = try AgentPaneScratch()
+        defer { scratch.cleanUp() }
+        let log = scratch.folder.appendingPathComponent("asked.log"), program = try openCode(in: scratch), folder = scratch.folder
+        let environment = ["PATH": "/usr/bin:/bin", "HOME": folder.path, "OPENCODE_FAKE_OWN": "1", "OPENCODE_FAKE_LOG": log.path]
+        func asked() throws -> Int { try String(contentsOf: log, encoding: .utf8).components(separatedBy: "GET /api/experimental/usage/limits").count - 1 }
+        let look = OpenCodeGoLook()
+        async let one = look.plan(program: program, environment: environment, workingDirectory: folder)
+        async let other = look.plan(program: program, environment: environment, workingDirectory: folder)
+        let both = await [one, other]
+        XCTAssertEqual(both, [OpenCodeGoPlan(), OpenCodeGoPlan()], "no account and no key: nothing to say, and nothing to do")
+        XCTAssertEqual(try asked(), 1)
+        // An account whose sign-in has ended: OpenCode has no limits to give. Its list may say so later than that.
+        let own = ["type": "credential", "id": "cred_own", "method": "oauth", "label": "me"]
+        try write(["opencode": [own]], to: "accounts.json", in: scratch)
+        await look.forget()
+        let ended = await look.plan(program: program, environment: environment, workingDirectory: folder)
+        XCTAssertEqual(ended, OpenCodeGoPlan(needsAccount: true))
+        XCTAssertEqual(try asked(), 2)
+        // An account without a Go plan.
+        try write(["workspace": ["id": "org_1"], "budgets": [Any]()], to: "limits.json", in: scratch)
+        await look.forget()
+        let without = await look.plan(program: program, environment: environment, workingDirectory: folder)
+        XCTAssertEqual(without, OpenCodeGoPlan(hasAccount: true))
+        XCTAssertEqual(without?.pools, [], "nothing to say, and nothing to do")
+        // Kept for a while, but not when a reply has failed since: the limit may be used up now.
+        try write(limits(rolling: 100), to: "limits.json", in: scratch)
+        let kept = await look.plan(program: program, environment: environment, workingDirectory: folder)
+        XCTAssertEqual(kept, without)
+        XCTAssertEqual(try asked(), 3)
+        let afresh = await look.plan(program: program, environment: environment, workingDirectory: folder, since: Date())
+        XCTAssertEqual(afresh?.pool?.meters.first?.usedPercent, 100)
+        XCTAssertEqual(try asked(), 4)
+        XCTAssertFalse(try String(contentsOf: log, encoding: .utf8).contains("/api/credential"), "its secrets stay its own")
+        // One that doesn't start says nothing, and isn't started again after every reply.
+        let late = folder.appendingPathComponent("late")
+        let none = await look.plan(program: late, environment: environment, workingDirectory: folder)
+        XCTAssertNil(none)
+        try FileManager.default.copyItem(at: program, to: late)
+        let still = await look.plan(program: late, environment: environment, workingDirectory: folder, since: Date())
+        XCTAssertNil(still)
+        XCTAssertEqual(try asked(), 4)
+    }
+
     // MARK: What is shown
 
     func testTheTagIsWholeAndTheNameGivesWay() {

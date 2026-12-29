@@ -60,6 +60,7 @@ public actor OpenCodePayLook {
     /// Every chat that is open hears of it.
     func signInsChanged() async {
         forget()
+        await OpenCodeGoLook.shared.forget()
         await MainActor.run { NotificationCenter.default.post(name: Self.signInsDidChange, object: nil) }
         for tell in followers.values { await tell() }
     }

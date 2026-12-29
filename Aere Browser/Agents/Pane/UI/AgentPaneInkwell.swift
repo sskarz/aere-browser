@@ -232,7 +232,7 @@ enum AgentInkwell {
             } else {
                 items.append(AgentPaneMenuItem(kind: .action, id: updateAgentID, title: "Update \(agent)", detail: "Gets its newest version"))
             }
-        } else if !usage.hasLimits {
+        } else if !usage.hasLimits, !usage.hasNoPools {
             items.append(.note("\(agent) doesn't report plan limits."))
         }
         let said = report(usage, of: "")

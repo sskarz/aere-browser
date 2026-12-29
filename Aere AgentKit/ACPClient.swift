@@ -106,6 +106,9 @@ public actor ACPClient: AgentChatClient {
     private var pay: AgentPay?
     private var openCodePay: OpenCodePay?
     private var isAskingWhoPays = false
+    private var isAskingGoPlan = false
+    /// When a reply on Go failed: its limits may be used up since.
+    private var goFailedAt = Date.distantPast
     /// Whose models OpenCode listed when it was asked.
     private var knownProviders: Set<String> = []
     private var toolOrder: [String] = []
@@ -485,6 +488,9 @@ public actor ACPClient: AgentChatClient {
             throw error.chatError
         }
         continuation.yield(.configOptions(paidOptions))
+        #if canImport(Security)
+        askGoPlan()
+        #endif
         return paidOptions
     }
 
@@ -542,6 +548,10 @@ public actor ACPClient: AgentChatClient {
         } catch let error as AgentRPCError {
             showChangedPlan()
             if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
+            #if canImport(Security)
+            if isOnGo { goFailedAt = Date() }
+            askGoPlan()
+            #endif
             throw error.chatError
         }
         let reason = (answer?.object?["stopReason"] as? String).flatMap(AgentChatStopReason.init(rawValue:)) ?? .endTurn
@@ -555,6 +565,9 @@ public actor ACPClient: AgentChatClient {
         showChangedPlan()
         continuation.yield(.turnEnded(ended))
         askAntigravityUsage()
+        #if canImport(Security)
+        askGoPlan()
+        #endif
         return ended
     }
 
@@ -903,6 +916,7 @@ public actor ACPClient: AgentChatClient {
         #if canImport(Security)
         followSignIns()
         askWhoPays()
+        askGoPlan()
         #endif
         if offersQuota {
             let pushes = quotaPushes
@@ -982,7 +996,30 @@ public actor ACPClient: AgentChatClient {
     private func signInsChanged() {
         guard !closed, sessionID != nil else { return }
         askWhoPays()
+        askGoPlan()
     }
+
+    /// How much of OpenCode's Go plan is used (`OpenCodeGoLook`), in a chat on one of its models: with another one its limits don't count.
+    private func askGoPlan() {
+        guard info?.name == "OpenCode", launch.arguments.first == "acp", !closed else { return }
+        guard isOnGo else { return changeUsage { ($0.pools, $0.hasNoPools) = ([], true) } }
+        guard !isAskingGoPlan else { return }
+        isAskingGoPlan = true
+        let launch = launch, since = goFailedAt
+        Task { [weak self] in
+            let found = await OpenCodeGoLook.shared.plan(program: launch.executable, environment: launch.environment, workingDirectory: launch.workingDirectory, since: since)
+            await self?.adopt(found, since: since)
+        }
+    }
+
+    private func adopt(_ found: OpenCodeGoPlan?, since: Date) {
+        isAskingGoPlan = false
+        guard !closed, isOnGo else { return }
+        if let found { changeUsage { ($0.pools, $0.hasNoPools) = (found.pools, found.pools.isEmpty) } }
+        if goFailedAt > since { askGoPlan() }
+    }
+
+    private var isOnGo: Bool { configOptions.first(where: \.isModel).flatMap { OpenCodePay.provider(of: $0.currentValue) } == OpenCodePay.goID }
 
     private func followSignIns() {
         guard info?.name == "OpenCode" else { return }
@@ -1100,6 +1137,9 @@ public actor ACPClient: AgentChatClient {
             configOptions = keepingLegacy(updated)
             continuation.yield(.configOptions(paidOptions))
             noticeNewProviders()
+            #if canImport(Security)
+            askGoPlan()
+            #endif
         case "current_mode_update":
             guard let mode = (update["currentModeId"] as? String) ?? (update["modeId"] as? String),
                   let index = configOptions.firstIndex(where: { $0.id == AgentChatConfigParsing.legacyModeID }) else { return }

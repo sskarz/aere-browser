@@ -3275,6 +3275,18 @@ extension AgentPaneE2ETests {
         rig.launcher.usageOnStartByKind = [.claude: usage(31, account: "Claude Max")]
         rig.launcher.signedOut = [.codex]
         rig.launcher.claudeKeepsSessions()
+        // OpenCode is asked through its own local service.
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-opencode-\(UUID().uuidString)"), program = home.appendingPathComponent("opencode")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        let script = try XCTUnwrap(Bundle(for: AgentPaneE2ETests.self).url(forResource: "AgentSignInFakeAgent", withExtension: "py"))
+        try "#!/bin/sh\nexec /usr/bin/python3 '\(script.path)' --opencode \"$@\"\n".write(to: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        try #"{"opencode-go": [{"type": "credential", "id": "cred_1", "method": "key", "label": "Sam"}]}"#.write(to: home.appendingPathComponent("accounts.json"), atomically: true, encoding: .utf8)
+        try #"{"workspace": {"id": "org_1", "name": "Sam"}, "go": {"rolling": {"percent": 12, "limited": false}, "weekly": {"percent": 85, "limited": false}, "monthly": {"percent": 100, "limited": true}}, "budgets": []}"#
+            .write(to: home.appendingPathComponent("limits.json"), atomically: true, encoding: .utf8)
+        let environment = ["PATH": "/usr/bin:/bin", "HOME": home.path, "OPENCODE_FAKE_OWN": "1"]
+        rig.launcher.signInRoutes[.opencode] = .openCode(program: program, environment: environment, workingDirectory: home)
         RemoteHostUsage.asksInTests = true
         AgentPaneLastAgent.save(.codex)
         addTeardownBlock { @MainActor in AgentPaneSignInMemory.set(.codex, needsSignIn: false) }
@@ -3286,16 +3298,26 @@ extension AgentPaneE2ETests {
         XCTAssertNil(said("claude"), "nobody looks at it, so nobody is asked")
         phone.ask(.usage)
         _ = await waitUntil(timeout: 5) { said("claude")?.isComing == true }
-        _ = await waitUntil(timeout: 8) { ["claude", "codex", "opencode"].allSatisfy { said($0) != nil && said($0)?.isComing == nil } }
+        _ = await waitUntil(timeout: 15) { ["claude", "codex", "opencode"].allSatisfy { said($0) != nil && said($0)?.isComing == nil } }
         XCTAssertEqual(said("claude"), RemoteUsage(agent: "claude", plan: "Claude Max", limits: [.init(id: "plan", name: "Plan usage", meters: [.init(id: "week", name: "Weekly limit", used: 0.31)])]))
         XCTAssertEqual(said("codex"), RemoteUsage(agent: "codex", needsSignIn: true))
-        XCTAssertEqual(said("opencode"), RemoteUsage(agent: "opencode"))
-        XCTAssertEqual(rig.launcher.clients.dropFirst(before).map(\.kind.rawValue).sorted(), ["claude", "codex"], "OpenCode has none to say, and its key would ask for Touch ID here")
+        XCTAssertEqual(said("opencode"), RemoteUsage(agent: "opencode", needsSignIn: true), "of Go with a key alone it can't say them")
+        XCTAssertEqual(rig.launcher.clients.dropFirst(before).map(\.kind.rawValue).sorted(), ["claude", "codex"], "OpenCode is asked without a chat: its saved keys would ask for Touch ID here")
         XCTAssertTrue(rig.launcher.clients.dropFirst(before).allSatisfy { $0.closed && $0.prompts.isEmpty })
         XCTAssertEqual(panes.chats.count, chats)
         XCTAssertEqual(AgentPaneLastAgent.load(), .codex, "nobody used Claude Code")
         XCTAssertEqual(rig.launcher.folders.suffix(2).map { $0?.path }, [AgentChatFolders.unseen.path, AgentChatFolders.unseen.path])
         XCTAssertTrue(FileManager.default.fileExists(atPath: AgentChatFolders.unseen.path), "both have closed, and it stays")
+        // Its person signs in on this Mac: it is asked again by itself.
+        let service = OpenCodeSignInServer(program: program, environment: environment, workingDirectory: home)
+        try await service.start()
+        let account = try await service.integrations().first { $0.id == OpenCodeIntegration.ownID }?.choices.first
+        let attempt = try await service.begin(try XCTUnwrap(account))
+        while try await service.status(attempt) == .pending { try await Task.sleep(for: .milliseconds(50)) }
+        await service.close()
+        _ = await waitUntil(timeout: 15) { said("opencode")?.limits.isEmpty == false && said("opencode")?.isComing == nil }
+        XCTAssertEqual(said("opencode"), RemoteUsage(agent: "opencode", limits: [.init(id: "opencode-go", name: "Go plan", meters: [
+            .init(id: "rolling", name: "5-hour limit", used: 0.12), .init(id: "weekly", name: "Weekly limit", used: 0.85), .init(id: "monthly", name: "Monthly limit", used: 1, isReached: true)])]))
         // Looked at again at once: what is known is enough.
         phone.ask(.usage)
         phone.ask(.folders(id: "after", path: nil))

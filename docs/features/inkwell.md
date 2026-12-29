@@ -27,7 +27,7 @@ plan limits). The ring hides until the agent reports something.
 |---|---|---|---|---|
 | Claude Code (`claude-agent-acp`) | ACP `usage_update` `used`/`size` | `quota/status` + `quota/status_update` (agent advertises `quota`) | `usage_update.cost` (Claude Code's `total_cost_usd`). On a plan (`auth/status` kind `account`) it shows only under Tokens as "This chat at API rates" | last reply: `session/prompt` answer `usage` + `_meta.quota.model_usage`; whole chat with its subagents, by model: `usage_update.cumulativeUsage` (adapters after 0.119.2; Aere's copy is 0.120.1) |
 | Codex (`codex app-server`) | `thread/tokenUsage/updated` `last.totalTokens` of `modelContextWindow` (Codex's own status-line count) | `account/rateLimits/read` once (ChatGPT sign-in) + `account/rateLimits/updated` (merged, sparse) | not reported | whole chat: `tokenUsage.total`; last reply: what that total gained from the turn's start to its end; days: `account/usage/read` `dailyUsageBuckets` (ChatGPT sign-in, at most every 5 minutes). Codex leaves out the days without use, so `codexDays` puts them back as 0: the bars are the last 14 days of the calendar, up to yesterday while it has said nothing of today. Its price per chat is an estimate of its own, so it is left out |
-| OpenCode (`opencode acp`) | `usage_update` at the end of each turn | not reported | `usage_update.cost` | prompt answer `usage` |
+| OpenCode (`opencode acp`) | `usage_update` at the end of each turn | the Go plan's, from its own local service (see below) | `usage_update.cost` | prompt answer `usage` |
 | Antigravity (`agy acp`) | `usage_update` | its own `/usage` (see below) | not reported | prompt answer `usage`, with its cache reads |
 | Any other ACP agent | `usage_update` if sent | `quota/status` if advertised | `usage_update.cost` if sent | prompt answer `usage`, `cumulativeUsage` |
 
@@ -55,6 +55,16 @@ chat keeps showing what it knew (`AgentChatUsage.filled(from:)`) until the new p
   pinned at 1.5.29 until 2026-12-19), the menu says the version is too old and offers "Update Antigravity". That runs
   agy's own `agy update`, or re-downloads Aere's pinned copy (now 1.5.32). The open chats go on with it by themselves
   (`agent-chats-and-folders.md`, "A new version of its agent"); the updater's "please restart agy" isn't shown.
+- **OpenCode's Go plan** (2026-12-29; asked 2.5.1, 2.6.7 and 2.7.0 on Linux with a made-up account and a stand-in for OpenCode's website, not yet a real Go plan).
+  ACP doesn't carry it, but `GET /api/experimental/usage/limits` of OpenCode's own local service gives the 5-hour, weekly and monthly window:
+  `percent`, `limited`, `resetsAt`. `OpenCodeGoLook` starts `opencode serve`, asks and ends it, at most every three minutes for all chats together:
+  when a chat begins, after each reply, and at once after a sign-in or sign-out in Aere or a reply that failed (the limit may be used up). One that
+  didn't answer is left alone for a minute.
+  - **Only of the OpenCode account it is signed in to.** Go used with a key gets `null`, also from OpenCode itself: the menu says "Sign in to OpenCode to see
+    its limits." and the phone "Sign in on your Mac". A key that is only in the environment may be for other models: then only a chat on Go says it.
+  - A chat shows them only while it is on a Go model: they don't count for the others (`hasNoPools`, so that a woken chat drops them too). The phone shows
+    them for OpenCode as a whole.
+  - `budgets` (what a company lets a member spend) aren't shown.
 - A turn without the model (Claude Code's `/context`) answers with all zeros: the last real reply stays under Tokens.
 - A chat reopened from an earlier one may have no context count until its next message; the ring says "Usage" until then. Its
   tokens: Codex says the whole chat's at once, Claude Code's come back with its next answer.
@@ -95,7 +105,7 @@ How it gets there:
 - While the page or the card is open the phone asks (`RemoteRequest.usage`, again every five minutes). An agent nobody heard from for five minutes
   (Antigravity 15, since it keeps a file of every session) is started once out of sight, says its limits, and is closed. No message goes to a model.
   They all start in one shared folder (`AgentChatFolders.unseen`), since Claude Code keeps a folder for every folder it was started in.
-  One that is signed out isn't started (the phone says to sign in on the Mac, and its old numbers go), nor is OpenCode: it has no limits to say, and reading its saved key asks for Touch ID on the Mac.
+  One that is signed out isn't started (the phone says to sign in on the Mac, and its old numbers go). OpenCode gets no chat, whose saved keys would ask for Touch ID on the Mac: only its local service is asked, without them.
 
 ## In a narrow header
 
