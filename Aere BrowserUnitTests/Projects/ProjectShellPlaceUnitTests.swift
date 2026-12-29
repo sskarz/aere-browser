@@ -44,6 +44,20 @@ final class ProjectShellPlaceUnitTests: XCTestCase {
         XCTAssertTrue(ProjectShellPlace.leaves("cd /p/my-app && ls", folder: nil), "no folder known")
     }
 
+    func testNumbersInACommand() {
+        for command in ["echo $((1 + 2 * 3))", "[[ $? -eq 0 ]]", "[[ $# -gt 1 ]] || exit 1", "[[ -n $X ]]", "[[ $X == a* ]]", "[[ 1 -lt 2 ]]", #"[ "$X" -gt 0 ] && echo b"#,
+                        #"[ -n "$X" ]"#, #"[ ! -f "$X" ] && ls"#, #"[ "$X" = y ]"#, #"test "$X""#, "[ $? -eq 0 ]", "[ -f a -a -f b ]", "[ -t 1 ]", "[ -v HOME ]", "make; exit $?",
+                        "COLUMNS=200 ls", #"printf '%s\n' "a""#, "printf '%d%%' 5", "for i in 1 2; do continue 1; done"] {
+            XCTAssertFalse(ProjectShellPlace.leaves(command, folder: folder), command)
+        }
+        for command in ["echo $((X))", "echo $((1 + X))", "[[ X -eq 0 ]]", "[[ $X -eq 0 ]]", #"[[ 0 -lt "$X" ]]"#, "[[ -t X ]]", "[[ -v $X ]]", #"[[ -v "a[0]" ]]"#, #"test -v "$X""#,
+                        "test -v 'a[0]'", #"[ "$X" "$Y" ]"#, #"[ "$X" "$Y" "$Z" ]"#, #"[ "$@" ]"#, "[ $X = y ]", "[ $X ]", #"[ -f a -a "$X" "$Y" ]"#, "[ -t X ]", "exit X", "shift $X",
+                        "RANDOM=X", "OPTIND=$X ls", "export SECONDS=X", "read SECONDS", "for RANDOM in X; do ls; done", "printf '%d' X", #"printf '%s %5.2f' a "$X""#,
+                        "FPATH=/x ls", "fpath=/x", "export FPATH=/x", "cat <<$?\nls\n0\ncd x"] {
+            XCTAssertTrue(ProjectShellPlace.leaves(command, folder: folder), command)
+        }
+    }
+
     /// The bash that comes with macOS reads quotes in such a message another way.
     func testAMessageOnlyWhereItIsReadAlike() {
         let message = "git commit -m \"$(cat <<'EOF'\nDon't move\nEOF\n)\""

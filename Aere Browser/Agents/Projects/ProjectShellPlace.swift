@@ -108,7 +108,7 @@ private nonisolated struct ProjectShellReader {
     private struct Unclear: Error {}
 
     private struct Word {
-        /// With U+0001 for what is filled in, and U+0002 after it if that can be many words.
+        /// With U+0001 for what is filled in, and U+0002 after it if that can be many words. U+0003: a number is.
         var text = ""
         /// Letters as they stand, nothing quoted or filled in.
         var isPlain = true
@@ -159,7 +159,26 @@ private nonisolated struct ProjectShellReader {
     private static func isSpecial(_ name: String) -> Bool {
         let name = name.lowercased()
         return ["alias", "function", "prompt", "nullcmd", "histchars", "command", "options", "opts", "posix", "dis_", "hack"].contains(where: name.contains)
-            || name.hasPrefix("ps") || name.hasPrefix("bash")
+            || name == "fpath" || name == "module_path" || name.hasPrefix("ps") || name.hasPrefix("bash")
+    }
+
+    /// Settings that are numbers: what one is given is worked out, and that can run something.
+    private static let numbers: Set<String> = ["columns", "lines", "seconds", "epochseconds", "random", "srandom", "lineno", "shlvl", "histsize", "savehist", "histcmd",
+                                               "optind", "tmout", "keytimeout", "mailcheck", "listmax", "ttyidle", "errno", "uid", "euid", "gid", "egid"]
+
+    private static func isNumberSetting(_ name: String) -> Bool { numbers.contains(name.lowercased()) }
+
+    /// A number as it stands: nothing to work out.
+    private static func isNumber(_ text: Substring) -> Bool {
+        let digits = (text.hasPrefix("-") ? text.dropFirst() : text).unicodeScalars
+        return !digits.isEmpty && digits.allSatisfy { isDigit($0) || $0 == "\u{3}" }
+    }
+
+    /// Whether `word`, a `NAME=…`, sets something that doesn't matter here.
+    private static func isHarmless(_ word: Word, _ name: String) -> Bool {
+        if isSpecial(name) { return false }
+        let value = word.text.drop { $0 != "=" }.dropFirst()
+        return !isNumberSetting(name) || value.isEmpty || isNumber(value)
     }
 
     private static func isName(_ text: String) -> Bool {
@@ -274,7 +293,7 @@ private nonisolated struct ProjectShellReader {
                 continue
             }
             if let set = word.sets {
-                if Self.isSpecial(set) { throw Unclear() }
+                if !Self.isHarmless(word, set) { throw Unclear() }
                 continue
             }
             if word.isPlain, Self.prefixes.contains(word.text) { continue }
@@ -310,19 +329,24 @@ private nonisolated struct ProjectShellReader {
         let isFine: Bool
         switch name {
         case "for":
-            isFine = words.count > 1 && words[0].isPlain && Self.isName(words[0].text) && !Self.isSpecial(words[0].text) && words[1].isPlain && words[1].text == "in"
+            isFine = words.count > 1 && words[0].isPlain && Self.isName(words[0].text) && !Self.isSpecial(words[0].text) && !Self.isNumberSetting(words[0].text)
+                && words[1].isPlain && words[1].text == "in"
+        case "[", "[[", "test":
+            isFine = Self.isFineTest(words, of: name)
+        case "exit", "return", "shift", "break", "continue":
+            isFine = words.allSatisfy { Self.isNumber($0.text[...]) }
         case "printf", "print", "echo", "wait":
             // (`{-v,x}` and `?v` are more than they look.)
-            isFine = name == "echo" || words.first.map { word in
+            isFine = name == "echo" || (name != "printf" || Self.isFinePrintf(words)) && words.first.map { word in
                 !word.text.hasPrefix("-") && !word.text.hasPrefix("\u{1}") && (word.isSolid || !word.text.contains { "*?[{^".contains($0) })
             } ?? true
         case "export":
             isFine = !isAfterCommand && words.allSatisfy { word in
-                word.sets.map { !Self.isSpecial($0) } ?? (word.isPlain && Self.isName(word.text) && !Self.isSpecial(word.text))
+                word.sets.map { Self.isHarmless(word, $0) } ?? (word.isPlain && Self.isName(word.text) && !Self.isSpecial(word.text))
             }
         case "read", "unset":
             isFine = words.allSatisfy { word in
-                word.isPlain && !Self.isSpecial(word.text) && word.text.unicodeScalars.allSatisfy { Self.isLetter($0) || Self.isDigit($0) || $0 == "-" || $0 == "." }
+                word.isPlain && !Self.isSpecial(word.text) && !Self.isNumberSetting(word.text) && word.text.unicodeScalars.allSatisfy { Self.isLetter($0) || Self.isDigit($0) || $0 == "-" || $0 == "." }
             }
         case "set":
             isFine = !words.isEmpty && words.allSatisfy { $0.isPlain && Self.settings.contains($0.text) }
@@ -332,6 +356,48 @@ private nonisolated struct ProjectShellReader {
             isFine = true
         }
         if !isFine { throw Unclear() }
+    }
+
+    /// The words of `[ … ]`, `[[ … ]]` and `test …`: numbers and names have to stand there as they are.
+    private static func isFineTest(_ all: [Word], of name: String) -> Bool {
+        let isNew = name == "[["
+        var words = all[...]
+        if let last = words.last, last.isPlain, last.text == (isNew ? "]]" : name == "[" ? "]" : "") { words.removeLast() }
+        func isNumber(_ index: Int) -> Bool { words.indices.contains(index) && Self.isNumber(words[index].text[...]) }
+        for (index, word) in zip(words.indices, words) {
+            let next = words.indices.contains(index + 1) ? words[index + 1] : nil
+            switch word.text {
+            // (`[` wants the number itself.)
+            case "-eq", "-ne", "-lt", "-le", "-gt", "-ge":
+                if isNew, !isNumber(index - 1) || !isNumber(index + 1) { return false }
+            case "-t":
+                if next != nil, !isNumber(index + 1) { return false }
+            case "-v", "-R":
+                if let next, !next.isPlain || !isName(next.text) { return false }
+            default: break
+            }
+        }
+        if isNew { return true }
+        // Here a word that is filled in can be a sign itself, or many words.
+        guard words.allSatisfy({ $0.isSolid && !$0.text.contains("\u{2}") || Self.isNumber($0.text[...]) }) else { return false }
+        if !words.contains(where: { $0.text.unicodeScalars.contains("\u{1}") }) { return true }
+        if let first = words.first, first.isPlain, first.text == "!" { words.removeFirst() }
+        func isSign(_ word: Word?, _ signs: Set<String>) -> Bool { word.map { $0.isPlain && signs.contains($0.text) } ?? false }
+        switch words.count {
+        case 1: return true
+        case 2: return isSign(words.first, ["-n", "-z", "-e", "-f", "-d", "-s", "-r", "-w", "-x", "-L", "-h", "-S", "-p"])
+        case 3: return isSign(words.dropFirst().first, ["=", "==", "!=", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef"])
+        default: return false
+        }
+    }
+
+    /// What `printf` is given for a number is worked out in zsh.
+    private static func isFinePrintf(_ words: [Word]) -> Bool {
+        guard let format = words.first else { return true }
+        let wantsNumber = format.text.unicodeScalars.split(separator: "%", omittingEmptySubsequences: false).dropFirst().contains { part in
+            part.first { !isDigit($0) && !"-+ #.'$lhjztLq".unicodeScalars.contains($0) }.map { "diouxXeEfFgGaAc*".unicodeScalars.contains($0) } ?? false
+        }
+        return !wantsNumber || words.dropFirst().allSatisfy { isNumber($0.text[...]) }
     }
 
     /// Where a command's words come from or go: `> file`, `2>&1`, `<<EOF`.
@@ -497,7 +563,7 @@ private nonisolated struct ProjectShellReader {
             guard texts.isEmpty else { throw Unclear() }
             if next == "(" {
                 at += 1
-                while let sign = next, Self.isLetter(sign) || Self.isDigit(sign) || " +-*/%".unicodeScalars.contains(sign) { at += 1 }
+                while let sign = next, Self.isDigit(sign) || " +-*/%".unicodeScalars.contains(sign) { at += 1 }
                 guard next == ")", after() == ")" else { throw Unclear() }
                 at += 2
             } else {
@@ -517,6 +583,10 @@ private nonisolated struct ProjectShellReader {
         } else if Self.isDigit(scalar) || "?#@*!$-".unicodeScalars.contains(scalar) {
             at += 1
             if let next, Self.isLetter(next) || Self.isDigit(next) || "{$#?@*!\\".unicodeScalars.contains(next) { throw Unclear() }
+            if "?#$".unicodeScalars.contains(scalar), next != "[" {
+                text.append("\u{3}")
+                return
+            }
         } else {
             // Only the sign.
             guard (isQuoted ? " /.,|)%'\"\n" : " \t\n").unicodeScalars.contains(scalar) else { throw Unclear() }
