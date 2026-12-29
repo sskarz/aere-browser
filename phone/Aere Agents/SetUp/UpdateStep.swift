@@ -15,7 +15,7 @@ struct UpdateStep: View {
     private enum Asks { case no, yes, pressed }
     /// The person pressed "Update now" and sees what that ends. After "Stop and update" once more, if something new is there.
     @State private var asks = Asks.no
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     private enum Step: Equatable { case none, ready, busy, ends, waits, needsYou, goes, done }
 

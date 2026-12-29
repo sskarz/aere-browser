@@ -17,8 +17,9 @@ its note, then four blocks. Developer tools and Cursor are gone.
      Signed in as … · Sign Out".
    - Antigravity: "✓ Ready · your Google account".
    - GitHub Copilot: "✓ Ready · your GitHub account".
-   - OpenCode: "✓ Ready · your keys below · N services". N is the number of rows in "Your own keys"; with no rows it
-     reads "none yet".
+   - OpenCode: "✓ Ready · N accounts" with a line per account under it (`OpenCodeAccountsView`: "OpenAI  me@example.com
+     [Sign Out…]") and **Add account…**; plus "· N services below" with rows in "Your own keys". Without an account:
+     "✓ Ready · your keys below · N services", or "none yet".
    - An agent that isn't on this Mac says "Not on this Mac yet" and has a **Set it up** button, which runs the same
      one-press setup as the Agent pane. An agent that is here but not set up says "Needs a one-time setup"
      or "Not connected yet".

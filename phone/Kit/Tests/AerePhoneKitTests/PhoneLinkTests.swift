@@ -1110,11 +1110,16 @@ final class PhoneLinkTests: XCTestCase {
         link.wake()
         await wait("on") { link.isFresh }
         link.watch(chat)
-        mac.send(.usage(RemoteUsage(agent: "claude", chat: chat, full: 0.42)))
+        var usage = RemoteUsage(agent: "claude", chat: chat, full: 0.42)
+        usage.reply = .init(total: 90_000, cacheRead: 80_000, newInput: 4_000, answer: 6_000)
+        usage.atRates = "$4.82"
+        mac.send(.usage(usage))
         await wait("full") { link.fullness(of: chat) == 0.42 }
         XCTAssertNil(link.usage(of: "claude"), "that is the chat\u{2019}s, not the plan\u{2019}s")
+        XCTAssertEqual(link.usage(ofChat: chat), usage)
         link.unwatch(chat)
         XCTAssertNil(link.fullness(of: chat))
+        XCTAssertNil(link.usage(ofChat: chat))
         mac.send(.usage(RemoteUsage(agent: "claude", chat: chat, full: 0.5)))
         mac.send(.usage(limits("claude", 0.1)))
         await wait("the next one") { link.usage(of: "claude") != nil }

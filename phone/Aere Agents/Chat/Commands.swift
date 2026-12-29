@@ -172,7 +172,7 @@ private struct OffersCommands: ViewModifier {
     let box: MessageBox
     let isWriting: Bool
     @Binding var setup: Setup?
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     func body(content: Content) -> some View {
         // (They may come only now: that Mac was still being reached.)

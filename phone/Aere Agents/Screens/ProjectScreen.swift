@@ -13,7 +13,7 @@ import SwiftUI
 struct ProjectScreen: View {
     let link: PhoneLink
     let project: UUID
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         if let found = link.project(project) {

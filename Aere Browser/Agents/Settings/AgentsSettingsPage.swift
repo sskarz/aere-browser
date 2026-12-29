@@ -7,7 +7,8 @@
 //    `aere.settings.agents.note`      what it means, in one line
 //  (Agents redesign, PR 1, 2026-12-14) Then four blocks:
 //    1. Your agents (AgentsConnectSection): one row per agent with its logo, a plain-words status and its sign-in inline
-//       (Codex's row carries its ChatGPT sign-in, `accounts` = AgentAccountsSectionView); an agent not on this Mac yet
+//       (Codex's row carries its ChatGPT sign-in, `accounts` = AgentAccountsSectionView, OpenCode's the accounts it is
+//       signed in to, OpenCodeAccountsView); an agent not on this Mac yet
 //       says so and offers "Set it up". Settings and onboarding are the only places setup happens.
 //    2. Your own keys (AgentKeysSectionView): the services the user added for agents that use them (today, OpenCode),
 //       each checked before it is saved.
@@ -52,6 +53,8 @@ final class AgentsSettingsPageView: SettingsFormView {
     let connect = AgentsConnectSection()
     /// Codex's ChatGPT sign-in, inside the Codex row of "Your agents".
     let accounts = AgentAccountsSectionView(frame: .zero)
+    /// The accounts OpenCode is signed in to, inside its row.
+    let openCodeAccounts = OpenCodeAccountsView(frame: .zero)
     let keys = AgentKeysSectionView()
     let browse = AgentsBrowseRow()
     let sites = AgentsSitesSection()
@@ -105,6 +108,14 @@ final class AgentsSettingsPageView: SettingsFormView {
         // (Settings redesign) Sign in with ChatGPT is part of the Codex row, not a section of its own.
         accounts.onNeedsRelayout = { [weak self] in self?.connect.relayout() }
         connect.setAccessory(accounts, for: .codex) { [weak accounts] width in accounts?.height(forWidth: width) ?? 0 }
+        accounts.onSignedOut = { [weak self] in self?.connect.codexIsSignedOut = $0 }
+        openCodeAccounts.onNeedsRelayout = { [weak self] in self?.connect.relayout() }
+        openCodeAccounts.onAccounts = { [weak self] in self?.connect.openCodeAccounts = $0 }
+        connect.setAccessory(openCodeAccounts, for: .opencode) { [weak openCodeAccounts] width in openCodeAccounts?.height(forWidth: width) ?? 0 }
+        connect.onSignInsChanged = { [weak self] in
+            self?.accounts.refresh(forceCodex: true)
+            self?.openCodeAccounts.refresh(force: true)
+        }
         // OpenCode's row says how many services it can use.
         keys.onRowsChanged = { [weak self] rows in self?.connect.openCodeServices = rows.count }
         browse.onToggleSites = { [weak self] in self?.sitesPressed() }
@@ -219,7 +230,10 @@ final class AgentsSettingsPageView: SettingsFormView {
         for section in sections where section.isDescendant(of: self) { section.setAgentsOn(on); section.refresh() }
         // (Review round, perf #12) Every settings change lands here: the accounts' Keychain read runs only while the
         // page is in a window and Agents are on (turning them on, or showing the page, refreshes it).
-        if on, window != nil { accounts.refresh() }
+        if on, window != nil {
+            accounts.refresh()
+            openCodeAccounts.refresh()
+        }
     }
 
     override func viewDidMoveToWindow() {

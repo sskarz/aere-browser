@@ -20,6 +20,7 @@
 //  Recent rows `aere.agentPane.recent.<n>`, the zero-ready line `aere.agentPane.noAgent`.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI
@@ -43,6 +44,8 @@ enum AgentPaneSignInMemory {
     static let didOfferAgain = Notification.Name("aere.agentPane.signInMemory.didOfferAgain")
     /// Agents whose MESSAGE failed because they're signed out.
     private static var failedOnMessage: Set<AgentPaneAgentKind> = []
+    /// Signed-out agents that say so themselves (`heard`).
+    private static var saidSignedOut: Set<AgentPaneAgentKind> = []
 
     static func load() -> Set<AgentPaneAgentKind> { kinds }
 
@@ -57,6 +60,30 @@ enum AgentPaneSignInMemory {
             kinds.remove(kind)
             settingsKinds.remove(kind)
             failedOnMessage.remove(kind)
+            saidSignedOut.remove(kind)
+        }
+    }
+
+    /// (2026-12-27) What `kind` itself answered when asked. Signed out and then signed in again, in a terminal say: it isn't signed out any
+    /// more. Its "signed in" alone doesn't count: a sign-in the service refuses still looks like one to the agent. Nor does one that a phone
+    /// began, until it is known whose account it is (`RemoteHostSignIns`).
+    static func heard(_ kind: AgentPaneAgentKind, isSignedIn: Bool) {
+        guard settingsKinds.contains(kind), !RemoteHostSignIns.shared.isUnsettled(kind) else { return }
+        if !isSignedIn { saidSignedOut.insert(kind) } else if saidSignedOut.contains(kind) { set(kind, needsSignIn: false) }
+    }
+
+    /// Asks Claude Code or Codex whether it is signed in (the others can't say outside a chat), and hears the answer. When a chat finds it
+    /// signed out, and whenever Settings comes to the front.
+    static func ask(_ kind: AgentPaneAgentKind) {
+        guard kind == .claude || kind == .codex, AereSettings.shared.agentsEnabled, let launcher = AgentPaneServices.launcher,
+              AgentCredentials.isRealApp || !(launcher is AgentPaneLauncher) || AgentPaneServices.testSignInRoute != nil else { return }
+        Task {
+            guard let route = await launcher.signInRoute(kind), AereSettings.shared.agentsEnabled else { return }
+            switch await RemoteHostSignIns.account(route) {
+            case .signedOut?: heard(kind, isSignedIn: false)
+            case .signedIn?: heard(kind, isSignedIn: true)
+            case nil: break
+            }
         }
     }
 
@@ -75,6 +102,7 @@ enum AgentPaneSignInMemory {
     static func messageNeedsSignIn(_ kind: AgentPaneAgentKind) {
         set(kind, needsSignIn: true)
         failedOnMessage.insert(kind)
+        saidSignedOut.remove(kind)
     }
 
     /// A chat with `kind` started: it is signed in, unless it is an agent that only says so at the first message.
@@ -93,6 +121,7 @@ enum AgentPaneSignInMemory {
         kinds = []
         settingsKinds = []
         failedOnMessage = []
+        saidSignedOut = []
     }
 }
 

@@ -202,7 +202,7 @@ struct WhereLine: View {
     /// Something is known of it.
     private var showsUsage: Bool {
         guard let link, let chat, link.saysUsage else { return false }
-        return link.fullness(of: chat) != nil || link.usage(of: link.thread(chat)?.agent ?? "")?.limits.isEmpty == false
+        return link.fullness(of: chat) != nil || link.usage(ofChat: chat)?.spans.isEmpty == false || link.usage(of: link.thread(chat)?.agent ?? "")?.limits.isEmpty == false
     }
 
     private func part(_ asks: Setup, hint: String, @ViewBuilder label: () -> some View) -> some View {
@@ -232,7 +232,8 @@ struct SetupCard: View {
     let box: MessageBox
     /// How high it can be: never more than `most`.
     let room: CGFloat
-    static let most: CGFloat = 380
+    /// What a chat's usage unfolds is read as a whole, so it takes the room there is. The others are lists that scroll.
+    private var most: CGFloat { asks == .usage ? 680 : 380 }
 
     /// A page further in: the choices of an option with many, or a folder.
     private enum Deep: Hashable {
@@ -248,11 +249,13 @@ struct SetupCard: View {
     /// What that Mac said is in each folder, "" where to begin. One that didn't answer has a nil in it.
     @State private var looks: [String: RemoteFolders?] = [:]
     @State private var tall: CGFloat = 0
+    /// "Tokens" was just unfolded.
+    @State private var reveals = false
     @State private var headTall: CGFloat = 0
     /// Whether there was a folder to go without when one was taken: the list stays as it is until the card is gone.
     @State private var hadFolder: Bool?
     @FocusState private var hasKeyboard: Bool
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
@@ -275,7 +278,7 @@ struct SetupCard: View {
             head.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headTall = $0 }.geometryGroup()
             // As high as what is in it. A long list scrolls, each page on its own.
             ZStack(alignment: .top) {
-                ScrollView {
+                ScrollViewReader { scroll in ScrollView {
                     VStack(alignment: .leading, spacing: 0) { page }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(7)
@@ -286,10 +289,18 @@ struct SetupCard: View {
                 .defaultScrollAnchor(start)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
+                .onChange(of: app.showsTokens) { reveals = asks == .usage && app.showsTokens }
+                // On a small phone what unfolds is below the card's edge: its row goes to the top.
+                .onChange(of: tall) {
+                    guard reveals else { return }
+                    reveals = false
+                    if tall > min(most, room) - headTall { withAnimation(Feel.quiet.moving(isCalm)) { scroll.scrollTo(TokensOfChat.place, anchor: .top) } }
+                }
+                }
                 .id(deep)
                 .transition(.asymmetric(insertion: .offset(x: away).combined(with: .opacity), removal: .offset(x: -away).combined(with: .opacity)))
             }
-            .frame(height: min(tall, max(44, room - headTall)))
+            .frame(height: min(tall, max(44, min(most, room) - headTall)))
             // The page that goes stays below the top, which moves meanwhile.
             .geometryGroup()
             .clipped()
@@ -297,7 +308,7 @@ struct SetupCard: View {
         .clipShape(.rect(cornerRadius: 19, style: .continuous))
         .onInk(corner: 19, shadow: 5)
         // It stands on the box in here, in a frame that never changes: with the room's height the card leapt when the keyboard went.
-        .frame(height: Self.most, alignment: .bottom)
+        .frame(height: most, alignment: .bottom)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: deep)
         .animation(Feel.quiet.moving(isCalm), value: tall)
         .animation(Feel.quiet.moving(isCalm), value: room)
@@ -848,12 +859,15 @@ struct ModeMark: View {
 /// What it may do by itself, where all of it fits beside each other. A blot of ink runs to the one that is picked.
 struct ModeLine: View {
     let option: RemoteOption
+    /// Below each other, for letters too large to stand side by side.
+    var isStacked = false
     let pick: (String) -> Void
     @Namespace private var blot
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        HStack(spacing: 0) {
+        let layout = isStacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
             ForEach(option.offered, id: \.value) { choice in
                 let isPicked = choice.value == option.value
                 Button { pick(choice.value) } label: {
@@ -915,7 +929,7 @@ private struct WithSetupCard: ViewModifier {
     private var room: CGFloat {
         let free = box.minY - 11 - edge
         // (On its side, over the keyboard, there may be room for one row of what is looked for: writing on makes the list shorter.)
-        return min(SetupCard.most, isTyped ? free > 200 ? free - 44 : max(58, free) : max(96, isOver ? box.maxY - edge : free))
+        return isTyped ? free > 200 ? free - 44 : max(58, free) : max(96, isOver ? box.maxY - edge : free)
     }
 
     func body(content: Content) -> some View {

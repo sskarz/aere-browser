@@ -52,6 +52,9 @@ struct ProjectMark: View {
         return stamp.count == 3 ? symbols[stamp[1]] ?? "star.fill" : "star.fill"
     }
 
+    /// Nil: ink, or a picture.
+    var color: Color? { stored?.hasPrefix("stamp:") != true || picked == nil ? nil : name.map { Color($0) } }
+
     private var name: ColorResource? {
         switch stamp.last {
         case "red": .stampRed
@@ -206,7 +209,7 @@ struct TroubleView: View {
 struct TroubleHelp: View {
     let link: PhoneLink
     let text: PhoneTroubleText
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -253,7 +256,7 @@ extension View {
 
 private struct Placed: ViewModifier {
     let id: String
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @State private var owner = UUID()
     @State private var last = Last()
     /// Not observed: it changes with every frame of a scroll.

@@ -12,7 +12,7 @@ import SwiftUI
 import UIKit
 
 struct NeedsScreen: View {
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
@@ -64,7 +64,7 @@ private struct NeedCard: View {
     @State private var isReady = false
     /// It stays on the card while that is ticked and goes.
     @State private var ask: RemoteAsk?
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var newest: RemoteAsk? { link.chats[need.id]?.state.ask }
@@ -217,7 +217,7 @@ private struct UndeliveredRows: View {
     let link: PhoneLink
     /// Its project is gone, so there is no page that could show it.
     @State private var lost: PhoneLink.Outgoing?
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         if !link.undelivered.isEmpty { PenHeading(text: "Not sent").padding(.leading, 6).padding(.top, 6).padding(.bottom, 9) }

@@ -7052,7 +7052,34 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testTripsBetweenAPageAndTheAgentsSideKeepWhatIsRead`, `testATripKeepsTheWordsInALongAnswerWithCode`, `testATripFromJustAboveTheEndComesBackThere`; found by hand with 130 questions.
 - **Lesson:** Whatever gives rows another height keeps the reader's place, not only a new width.
 
-### 2474. Codex's Auto asked for everything in one folder and nothing in another (2026-12-27)
+### 2474. The iPhone showed a coordinator's chat as a pile of cards (2026-12-27)
+- **Area:** Aere Agents
+- **Symptom:** Every thread's whole report stood as a card in the coordinator's chat, each started thread had a box, and a thread's chat showed what the coordinator wrote to it. On the Mac the same chat is easy to read.
+- **Root Cause:** The Mac's rules for what shares a line, what folds and what stays out live in its AppKit rows. The phone drew each entry by itself.
+- **Files / Symbols:** `PhoneChatRow.rows`, `PhoneNoteLine`, `NoteLine`, `ChatView.standing`.
+- **Fix / Mitigation:** The rules are in the phone's Kit, without any drawing, and have the Mac's cases as tests.
+- **Verification:** `PhoneChatRowsTests`.
+- **Lesson:** Parity is not the same entries, it is the same page. Put both apps' screens of one real chat beside each other.
+
+### 2475. DigitalOcean looked like the way to sign in to OpenCode, and a signed-in OpenCode still said "Sign in…" (2026-12-27)
+- **Area:** Settings ▸ AI Agents, the sign-in sheet
+- **Symptom:** The sheet's black button, the one Return presses, was DigitalOcean; OpenCode's own account was sixth. After signing in, the row still offered "Sign in…", didn't say which account it had and had no way to sign out.
+- **Root Cause:** The providers were sorted by name and the first button was always the primary one. The row never asked OpenCode for its accounts.
+- **Files / Symbols:** `OpenCodeIntegration.isBefore`, `AgentSignInSheetController.openCodePrimary`, `OpenCodeAccountsView`, `AgentPaneSignInMemory.heard`.
+- **Fix / Mitigation:** OpenCode's own account is first and the only one that can be primary. The row lists the accounts, each with Sign Out…, and asks again whenever Settings comes to the front.
+- **Verification:** `testOpenCodesOwnAccountComesFirstAndIsTheOnlyOneThatCanLookPicked`, `testOpenCodeSignsOneAccountOut`, `testSignedInSomewhereElse`, `testOpenCodeAddsAnAccountFromItsReadyRow`.
+- **Lesson:** A primary button is a recommendation: it goes to the answer we'd give, never to whatever sorts first. A state that another program can change is asked for when its window comes to the front.
+
+### 2476. A message written under a question left the question waiting (2026-12-27)
+- **Area:** Agent pane, question cards
+- **Symptom:** Sanskar answered OpenCode's question by writing a normal message in the box. The card stayed until it was skipped, and the skip then sent the agent another message ("They skipped the question without answering.").
+- **Root Cause:** The message box and the card knew nothing of each other. The box stays under an `ask_person` question, and under any question when something was being written, but what was sent from it was only a message.
+- **Files / Symbols:** `AgentPaneChat.questionForMessage`, `closeQuestion`, `answerNote`; `AgentPaneController.sendFromComposer`; `RemoteHostActions.write`; `HostChat.hear`.
+- **Fix / Mitigation:** What is written under a question is its answer, once. Rules and exceptions: `docs/features/coordinator-inbox.md`, Cards.
+- **Verification:** `testAMessageUnderAnAskPersonQuestionIsTheOnlyAnswer`, `testAMessageUnderCodexsQuestionGoesBackInItsForm`, `testAMessageUnderAQuestionThatHoldsTheTurnAnswersIt`, `testWhatAMessageDoesNotAnswer`, `testAMessageUnderAskPersonsCardAnswersIt` (Mac), `testAMessageUnderAQuestionIsItsAnswer` (Linux).
+- **Lesson:** Two places to write on one screen are one conversation to the person. Whatever is asked there can be answered in either.
+
+### 2477. Codex's Auto asked for everything in one folder and nothing in another (2026-12-27)
 - **Area:** Agent chats, Codex
 - **Symptom:** Sanskar: Codex is stopped by its sandbox all the time, unlike the other agents. A commit failed, or a card came for each step, or a step just failed with no way to allow it.
 - **Root Cause:** Aere's Auto said when Codex should ask and what its sandbox allows, but not who answers (`approvalsReviewer`). Codex then took the person in a folder it doesn't trust and its own reviewer in one it does. What the reviewer refused came as `item/autoApprovalReview/completed`, which Aere didn't read. Auto also sent a sandbox without the person's own network and folder settings.

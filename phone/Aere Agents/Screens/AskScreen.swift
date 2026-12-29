@@ -18,9 +18,9 @@ struct AskScreen: View {
     let link: PhoneLink
     let project: UUID
     let chat: UUID
+    let fits: AskFits
     let close: () -> Void
-    @Environment(AppModel.self) private var app
-    @Environment(AskFits.self) private var fits
+    private let app = AppModel.shared
     @State private var shown: RemoteAsk?
     @State private var phase = Phase.asking
     @State private var problem: String?
@@ -94,12 +94,12 @@ struct AskScreen: View {
             let isOff = isOver || !isReady || phase != .asking
             Group {
                 if let question = shown.question {
-                    QuestionView(question: question, options: shown.options, isOff: isOff, phase: phase,
+                    QuestionView(question: question, options: shown.options, isOff: isOff, phase: phase, fits: fits,
                                  kept: link.answer(to: shown, in: chat), keep: { link.setAnswer(.init(picked: $0, words: $1), to: shown, in: chat) },
                                  answer: { option, words in answer(option, words, as: option == AgentChatQuestion.skipID ? AgentChatQuestion.skipID : "send") },
                                  move: { back in send(as: back ? "back" : "keep", isGiven: !back) { .move(id: $0, chat: chat, request: shown.id, back: back) } })
                 } else {
-                    PermissionView(ask: PhoneAsk(shown), agent: link.chats[chat]?.state.agentName ?? "The agent", place: PhoneText.place(of: link.chats[chat]?.state, line: link.project(project)?.folderLine, on: link.name), isOff: isOff, phase: phase,
+                    PermissionView(ask: PhoneAsk(shown), agent: link.chats[chat]?.state.agentName ?? "The agent", place: PhoneText.place(of: link.chats[chat]?.state, line: link.project(project)?.folderLine, on: link.name), isOff: isOff, phase: phase, fits: fits,
                                    allow: { option in allow(option) }, deny: { option in answer(option.id, nil, as: option.id) })
                 }
             }
@@ -209,6 +209,7 @@ private struct PermissionView: View {
     let place: String
     let isOff: Bool
     let phase: AskScreen.Phase
+    let fits: AskFits
     let allow: (RemoteAsk.Option) -> Void
     let deny: (RemoteAsk.Option) -> Void
     /// The end of what it wants was on screen once: only then it can be allowed.
@@ -218,7 +219,6 @@ private struct PermissionView: View {
     /// Where the next press of "Show More" goes: how far down the page.
     @State private var next: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var size
-    @Environment(AskFits.self) private var fits
 
     var body: some View {
         // The buttons stand below the page, not over it: what they cover would count as seen.
@@ -300,6 +300,7 @@ private struct QuestionView: View {
     let options: [RemoteAsk.Option]
     let isOff: Bool
     let phase: AskScreen.Phase
+    let fits: AskFits
     /// What was picked and written before, on this page or before it was left.
     let kept: PhoneLink.Answer?
     let keep: (Set<Int>, String) -> Void
@@ -312,7 +313,6 @@ private struct QuestionView: View {
     /// Around the number of a choice.
     @ScaledMetric(relativeTo: .footnote) private var markSide = 28.0
     @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(AskFits.self) private var fits
 
     private var ownWords: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// One thing is the answer: the choice, while there is one. What was written stays, and counts again without it.

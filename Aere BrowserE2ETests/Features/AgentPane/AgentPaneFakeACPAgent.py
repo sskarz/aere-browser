@@ -654,6 +654,11 @@ def acp_answer(msg, text, blocks):
         acp_message("named")
     elif "inkwell" in text:
         acp_update({"sessionUpdate": "usage_update", "used": 84000, "size": 200000, "cost": {"amount": 3.12, "currency": "USD"}})
+        # claude-agent-acp from 0.120: the whole chat with its subagents, the cache counted in the input.
+        acp_update({"sessionUpdate": "usage_update", "used": 84000, "size": 200000, "cumulativeUsage": {
+            "totalTokens": 1210000, "inputTokens": 1180000, "outputTokens": 30000, "cachedReadTokens": 1100000, "cachedWriteTokens": 60000,
+            "models": [{"model": "fake-large", "usage": {"totalTokens": 1200000, "inputTokens": 1171000, "outputTokens": 29000}},
+                       {"model": "fake-small", "usage": {"totalTokens": 10000, "inputTokens": 9000, "outputTokens": 1000}}]}})
         if USAGE:
             send({"jsonrpc": "2.0", "method": "quota/status_update", "params": fake_quota(40)})
         acp_message("counted")
@@ -1086,10 +1091,16 @@ def cx_prompt(msg):
             "total": {"totalTokens": 1, "inputTokens": 1, "cachedInputTokens": 0, "outputTokens": 0, "reasoningOutputTokens": 0},
             "last": {"totalTokens": 1, "inputTokens": 1, "cachedInputTokens": 0, "outputTokens": 0, "reasoningOutputTokens": 0},
             "modelContextWindow": 1000}})
+        # The first turn asked the model several times; each one after it adds its one request.
+        last = {"totalTokens": 61000, "inputTokens": 60000, "cachedInputTokens": 50000, "cacheWriteInputTokens": 0, "outputTokens": 1000,
+                "reasoningOutputTokens": 300}
+        before = state.get("codex_total")
+        state["codex_total"] = {part: before[part] + n for part, n in last.items()} if before else {
+            "totalTokens": 150000, "inputTokens": 140000, "cachedInputTokens": 120000, "cacheWriteInputTokens": 0, "outputTokens": 10000,
+            "reasoningOutputTokens": 4000}
         cx_notify("thread/tokenUsage/updated", {"threadId": thread, "turnId": turn_id, "tokenUsage": {
-            "total": {"totalTokens": 150000, "inputTokens": 140000, "cachedInputTokens": 120000, "cacheWriteInputTokens": 0,
-                      "outputTokens": 10000, "reasoningOutputTokens": 4000},
-            "last": {"totalTokens": 61000, "inputTokens": 60000, "cachedInputTokens": 50000, "outputTokens": 1000, "reasoningOutputTokens": 300},
+            "total": state["codex_total"],
+            "last": last,
             "modelContextWindow": 258000}})
         cx_notify("account/rateLimits/updated", {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 55, "windowDurationMins": 300,
                                                                                                  "resetsAt": int(time.time()) + 3600}}})
@@ -1343,6 +1354,10 @@ def codex_main():
                 "primary": {"usedPercent": 48, "windowDurationMins": 300, "resetsAt": now + 7200},
                 "secondary": {"usedPercent": 9, "windowDurationMins": 10080, "resetsAt": now + 5 * 86400},
                 "credits": {"hasCredits": False, "unlimited": False, "balance": None}}, "rateLimitsByLimitId": None}})
+        elif method == "account/usage/read" and USAGE:
+            days = [time.strftime("%Y-%m-%d", time.localtime(time.time() - back * 86400)) for back in (2, 1, 0)]
+            send({"id": msg["id"], "result": {"summary": {}, "dailyUsageBuckets": [
+                {"startDate": day, "tokens": tokens} for day, tokens in zip(days, (2000000, 8300000, 4200000))]}})
         elif method == "model/list" and CODEX_MODELS:
             # Two pages (like codex's paged list); hidden models only when asked for with includeHidden.
             params = msg.get("params") or {}

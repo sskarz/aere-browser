@@ -108,7 +108,8 @@ struct NewMessage: Codable, Equatable {
 
 @Observable
 final class AppModel {
-    /// One for the app: iOS starts it for an alert before there is a screen.
+    /// One for the app: iOS starts it for an alert before there is a screen. The screens take it from here, not from SwiftUI's environment: SwiftUI ends
+    /// the app when a page is laid out where that is missing, as on 2026-12-26 (docs/features/iphone-app.md).
     static let shared = AppModel()
 
     let macs: PhoneMacs
@@ -174,6 +175,9 @@ final class AppModel {
         set { if newValue != setupNow, !isWriting || (newValue != nil && newValue != .commands) { Keyboard.putAway() }; setupNow = newValue }
     }
     private var setupNow: Setup?
+    /// "Tokens" is unfolded in a chat's usage, and whose are shown there.
+    var showsTokens = false
+    var tokenSpan = RemoteUsage.Span.reply
     /// The threads or artifacts on screen are searched.
     var searchesPage: Bool {
         get { searchesPageNow }
@@ -344,16 +348,26 @@ final class AppModel {
     /// that one isn't swapped.
     var addressee: Addressee? { addressee(in: .new) }
 
-    /// Of a new thread: one of the agents on its project's Mac.
+    /// Of a new thread: one of the agents on its project's Mac, and the project's own until another is picked.
     func addressee(in box: MessageBox) -> Addressee? {
         let message = self[box], all = addressees(in: box)
         if let picked = message.addressee, all.contains(picked) || !message.isEmpty { return all.contains(picked) ? picked : nil }
+        // (Gone from that Mac: another is for the person to pick.)
+        if let own = projectsAgent(in: box) { return all.contains(own) ? own : nil }
         return last.flatMap { all.contains($0) ? $0 : nil } ?? all.first { !isSignedOut($0) } ?? all.first
+    }
+
+    /// The one its project's threads use. Nil: it is no thread, or that Mac doesn't say.
+    private func projectsAgent(in box: MessageBox) -> Addressee? {
+        guard case .thread(let mac, let project) = box else { return nil }
+        return shown[mac]?.project(project)?.threadAgent.map { .agent(mac: mac, $0) }
     }
 
     func addressees(in box: MessageBox) -> [Addressee] {
         if box == .newProject { return shown.links.filter(\.makesProjects).flatMap { addressees(on: $0) }.filter { if case .agent = $0 { true } else { false } } }
         guard case .thread(let mac, _) = box else { return shown.links.flatMap { addressees(on: $0) } }
+        // (That Mac hasn't said which agents it has.)
+        if let link = shown[mac], link.agentsAndSignedOut?.isEmpty != false, !isWithoutAgents(link), let own = projectsAgent(in: box) { return [own] }
         return (shown[mac].map { addressees(on: $0) } ?? []).filter { if case .agent = $0 { true } else { false } }
     }
 
