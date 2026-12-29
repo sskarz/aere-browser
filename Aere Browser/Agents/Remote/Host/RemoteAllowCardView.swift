@@ -65,9 +65,7 @@ final class RemoteAllowCardView: AgentAskingCardView {
             label.frame = NSRect(x: left, y: y, width: inner, height: height)
             y += height + gap
         }
-        let deny = denyButton.intrinsicContentSize, allow = allowButton.intrinsicContentSize
-        denyButton.frame = NSRect(x: left, y: y, width: deny.width, height: deny.height)
-        allowButton.frame = NSRect(x: cardRect.maxX - 24 - allow.width, y: y, width: allow.width, height: allow.height)
+        layoutAnswers([denyButton, allowButton], y: y)
         needsDisplay = true
     }
 }

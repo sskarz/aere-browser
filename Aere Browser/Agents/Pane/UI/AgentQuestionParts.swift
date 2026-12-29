@@ -93,6 +93,8 @@ final class AgentQuestionChoiceButton: ScribbleNSButton {
             needsDisplay = true
         }
     }
+    /// The least height of its face (a permission card's rows are lower than a question's).
+    var minHeight = AgentQuestionFace.minHeight
     /// The arrow keys or its number are on it: Return picks it.
     var isMarked = false { didSet { if isMarked != oldValue { needsDisplay = true } } }
 
@@ -162,10 +164,17 @@ final class AgentQuestionChoiceButton: ScribbleNSButton {
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
-        max(AgentQuestionFace.minHeight, words(width: width).height + 18) + AgentQuestionFace.above + AgentQuestionFace.below
+        max(minHeight, words(width: width).height + 18) + AgentQuestionFace.above + AgentQuestionFace.below
     }
 
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
+
+    /// As wide as its label on one line, or `maxWidth` with the label wrapped.
+    override func fittingSize(maxWidth: CGFloat) -> NSSize {
+        let label = ceil((title as NSString).size(withAttributes: [.font: Self.labelFont]).width) + 2
+        let width = min(maxWidth, AgentQuestionFace.textX + label + 34)
+        return NSSize(width: width, height: height(forWidth: width))
+    }
 
     // MARK: Drawing
 

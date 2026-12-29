@@ -76,7 +76,7 @@ extension CaptureE2ETests {
 
         // The card.
         for id in ["aere.captureCard", "aere.captureThumbnail", "aere.captureCaption", "aere.captureCopyButton",
-                   "aere.captureSaveButton", "aere.captureEaselButton", "aere.captureEaselPicker", "aere.captureNotice"] {
+                   "aere.captureSaveButton", "aere.captureEaselPicker", "aere.captureCloseButton", "aere.captureNotice"] {
             XCTAssertNotNil(driver.findView(identifier: id, in: window), "\(id) exists")
         }
         XCTAssertEqual(browser.capture.card?.notice, "")
@@ -245,9 +245,10 @@ extension CaptureE2ETests {
                                  "\(name): the wrapped notice fits its frame (\(needed) in \(label.frame))")
         XCTAssertGreaterThan(label.frame.height, 20, "\(name): this long notice takes more than one line")
         XCTAssertTrue(card.bounds.contains(label.frame), "\(name): the notice is inside the card")
-        for button in [card.copyButton, card.saveButton, card.doneButton].compactMap({ $0 }) {
-            XCTAssertFalse(button.frame.intersects(label.frame), "\(name): the notice never overlaps \(button.title)")
-            XCTAssertTrue(card.bounds.contains(button.frame), "\(name): \(button.title) is still inside the card")
+        for button in [card.copyButton, card.saveButton, card.closeButton].compactMap({ $0 as NSView? }) {
+            let frame = card.convert(button.bounds, from: button), id = button.identifier?.rawValue ?? ""
+            XCTAssertFalse(frame.intersects(label.frame), "\(name): the notice never overlaps \(id)")
+            XCTAssertTrue(card.bounds.contains(frame), "\(name): \(id) is still inside the card")
         }
     }
 
