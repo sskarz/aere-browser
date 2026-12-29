@@ -271,19 +271,25 @@ enum ArtifactMCPTools {
         let hasContent = arguments["content"] is String || arguments["path"] is String
         guard hasContent || title != nil || summary != nil else { return error("Give content, path, or a new title or summary.") }
         let file = (arguments["file"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        if hasContent, let slip = await designSlip(artifact, file: file, isWhole: arguments["path"] is String, by: maker) { return error(slip) }
+        // (A path to one page is that page, not the whole design.)
+        let isPage = arguments["content"] is String || ["html", "htm"].contains(((arguments["path"] as? String ?? "") as NSString).pathExtension.lowercased())
+        if hasContent, let slip = await designSlip(artifact, file: file, isWhole: !isPage) { return error(slip) }
         if file != nil, artifact.kind != .design { return error("file is only for a design's frames. Use edit_artifact, or give the whole folder with path.") }
         let turn = chat.turnStartedAt, into = ArtifactDesignEdits.version(of: artifact, in: maker.chatKey, turn: turn)
         let whole = joined(note, artifact, into)
         let ticket = ticket(chat, maker, "update_artifact", arguments, artifact)
         do {
             let payload = hasContent ? try await self.payload(chat, artifact.kind, arguments) : nil
-            let done = if artifact.kind == .design, let payload, file != nil || arguments["content"] is String {
-                try await AereArtifacts.edit(artifact.id, note: whole, title: title, summary: summary, by: maker, into: into) { old, _ in
+            let done = if artifact.kind == .design, let payload, file != nil || isPage {
+                try await AereArtifacts.edit(artifact.id, note: whole, title: title, summary: summary, by: maker, into: into, check: {
+                    if let why = await ArtifactDesignEdits.unseen(artifact, file: file, isPage: true, by: maker.chatKey) { throw EditSlip(text: why) }
+                }) { old, _ in
                     try frame(file, from: payload, in: old)
                 }
             } else {
-                try await AereArtifacts.update(artifact.id, payload: payload, note: whole, title: title, summary: summary, by: maker, into: into)
+                try await AereArtifacts.update(artifact.id, payload: payload, note: whole, title: title, summary: summary, by: maker, into: into, check: {
+                    if hasContent, let why = await ArtifactDesignEdits.unseen(artifact, by: maker.chatKey) { throw EditSlip(text: why) }
+                })
             }
             if case .saved(let current, let version) = done { ArtifactDesignEdits.saved(current, version: version, by: maker.chatKey, turn: turn) }
             switch done {
@@ -298,15 +304,16 @@ enum ArtifactMCPTools {
                 return result("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now.",
                               structured(current, version: version, bytes: payload?.bytes))
             }
+        } catch let slip as EditSlip {
+            return error(slip.text)
         } catch {
             return refuse(chat, ticket, "update_artifact", artifact.title, error)
         }
     }
 
     /// What is wrong with replacing a design's content like this (nil: nothing). `isWhole`: with a path, which may be all of it.
-    private static func designSlip(_ artifact: AereArtifact, file: String?, isWhole: Bool, by maker: ArtifactMaker) async -> String? {
+    private static func designSlip(_ artifact: AereArtifact, file: String?, isWhole: Bool) async -> String? {
         guard artifact.kind == .design else { return nil }
-        if let why = ArtifactDesignEdits.unseen(artifact, by: maker.chatKey) { return why }
         if let file { return ArtifactDesign.isFile(file) ? nil : "file must be a page of the design, like pay.html. Change design.json with edit_artifact." }
         guard !isWhole else { return nil }
         let (id, version, storage) = (artifact.id, artifact.latestVersion, AereArtifacts.storage)
@@ -385,8 +392,7 @@ enum ArtifactMCPTools {
         let given = (arguments["file"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let turn = chat.turnStartedAt, into = ArtifactDesignEdits.version(of: artifact, in: maker.chatKey, turn: turn)
         let isDesign = artifact.kind == .design, whole = joined(note, artifact, into)
-        // (The edits fit only what is there now, so nothing of the person's is lost; what they changed elsewhere stays unread.)
-        let hasRead = ArtifactDesignEdits.unseen(artifact, by: maker.chatKey) == nil
+        // (The edits fit only what is there now, so nothing of the person's is lost. What they changed stays unread.)
         let ticket = ticket(chat, maker, "edit_artifact", arguments, artifact)
         do {
             let (handle, changes) = (artifact.handle, edits)
@@ -404,7 +410,7 @@ enum ArtifactMCPTools {
             case .unchanged(let current):
                 return result("No change: \(current.handle) is already this (v\(current.latestVersion)).", structured(current, version: current.latestVersion, bytes: nil))
             case .saved(let current, let version):
-                if hasRead { ArtifactDesignEdits.saved(current, version: version, by: maker.chatKey, turn: turn) }
+                ArtifactDesignEdits.saved(current, version: version, by: maker.chatKey, turn: turn)
                 ticket.saved(current, version: version, isUpdate: true, note: whole, joins: into == version)
                 announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
                 return result("Saved \(current.handle) v\(version) (\(edits.count) edit\(edits.count == 1 ? "" : "s"): \(note)).",
@@ -457,7 +463,7 @@ enum ArtifactMCPTools {
         if arguments["picture"] as? Bool == true, artifact.kind != .image { return await look(artifact, version, file: arguments["file"] as? String) }
         let file = (arguments["file"] as? String) ?? version.entry
         let storage = AereArtifacts.storage
-        ArtifactDesignEdits.read(artifact, version: number, by: maker.chatKey)
+        await ArtifactDesignEdits.read(artifact, version: number, file: file, by: maker.chatKey)
         let id = artifact.id, isImage = artifact.kind == .image
         // (R1-5) The read, and the decode, count or picture of a file of up to 20 MB, all off the main thread.
         let (files, found) = await Task.detached { () -> ([(path: String, bytes: Int)], ReadBody?) in

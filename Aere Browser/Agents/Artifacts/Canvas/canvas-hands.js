@@ -331,7 +331,7 @@
   });
   document.addEventListener('keyup', (event) => { if (event.key === ' ') { isSpace = false; root.classList.remove('space'); } });
   addEventListener('blur', () => { isSpace = false; root.classList.remove('space'); it.flush(); });
-  addEventListener('pagehide', () => { if (it.typing) it.typing.end(); if (it.step) it.commit(); it.flush(); });
+  addEventListener('pagehide', () => { it.finish(); it.flush(); });
 
   const paste = () => {
     const pick = it.pick, frame = pick?.frame ?? it.design.frames[0], page = frame && it.pageOf(frame);

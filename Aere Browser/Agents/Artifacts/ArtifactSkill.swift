@@ -71,7 +71,7 @@ nonisolated enum ArtifactSkill {
       Colours and ranges come to every page as CSS variables (--accent, --round), switches and choices as attributes: html[data-badge="on"], html[data-tone="calm"]. The variable goes over the page's own of that name. Add two to five where the person would want to try things.
     - Look it over before you say it is done: read_artifact with picture: true and file, for each frame. Look at the picture yourself (does it hang together, is anything crowded, cut off or empty?), fix it, look again.
     - The person's own changes are versions "by you". Read the frame again before you replace it, and keep theirs. For a small change use edit_artifact with file.
-    - "What I picked in a7: button "Pay now", …" in a message is what they mean by "this".
+    - "What I picked in a7: "button" with the words "Pay now", …" in a message is what they mean by "this".
     - House style: in a project list_artifacts says which design is its house style. Read it first; use its colours, letters and tone. Asked for one, make a design that shows them (CSS variables on :root); the person picks it in its ··· menu.
     - Draw what was asked, with its real words, no lorem ipsum. Avoid what every generated page looks like: purple gradients, a row of three icon cards, everything centred and rounded.
 

@@ -54,6 +54,8 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     var isReplacing: Bool { previous != nil }
     private var scroll: CGPoint?
     private var loading = 0
+    /// When a canvas whose process ended was begun again.
+    private var restarts: [Date] = []
 
     override var isFlipped: Bool { true }
 
@@ -294,8 +296,14 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === self.webView else { return }
-        note("The page stopped (it used too much memory or crashed).")
         settle()
+        // The canvas begins again, with what is stored. (What was told is saved either way.)
+        restarts = restarts.filter { Date().timeIntervalSince($0) < 60 }
+        if canvas != nil, let artifactID, restarts.count < 3 {
+            restarts.append(Date())
+            return show(artifactID, version: shownVersion)
+        }
+        note("The page stopped (it used too much memory or crashed).")
     }
 }
 

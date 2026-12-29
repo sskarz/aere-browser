@@ -16,6 +16,7 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
     /// A page taller than this is cut.
     static let tallest: CGFloat = 8_000
     static let board = CGSize(width: 1_600, height: 1_000)
+    /// For all of it: a page whose script never ends answers nothing.
     static var limit: Duration = .seconds(20)
 
     private let handler: ArtifactSchemeHandler
@@ -24,6 +25,7 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
     private let height: CGFloat?
     private(set) var problems: [String] = []
     private var loaded: CheckedContinuation<Bool, Never>?
+    private var ends: ContinuousClock.Instant?
 
     /// `file`: a frame of a design (nil: its canvas). The width is the frame's own; a page's is 1,280.
     init(_ artifact: AereArtifact, _ row: AereArtifactVersion, file: String? = nil, design: ArtifactDesign? = nil) {
@@ -43,15 +45,35 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
         view.navigationDelegate = self
     }
 
+    /// What `body` makes, or a refusal once the time is up.
+    private func inTime<T>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
+        let now = ContinuousClock.now, end = max(ends ?? now + Self.limit, now + min(Self.limit, .seconds(3)))
+        ends = end
+        return try await withCheckedThrowingContinuation { continuation in
+            var isOver = false
+            func finish(_ result: Result<T, any Error>) {
+                guard !isOver else { return }
+                isOver = true
+                continuation.resume(with: result)
+            }
+            let work = Task { @MainActor in
+                do { finish(.success(try await body())) } catch { finish(.failure(error)) }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(until: end, clock: .continuous)
+                work.cancel()
+                finish(.failure(ArtifactRefusal("It took too long: something on the page doesn’t end.")))
+            }
+        }
+    }
+
     /// Loads it, waits until it stands, and gives it the height of what is on it.
-    func stand() async throws {
+    func stand() async throws { try await inTime { try await self.standing() } }
+
+    private func standing() async throws {
         let done = await withCheckedContinuation { continuation in
             loaded = continuation
             ArtifactWebView.load(handler.viewURL, in: view)
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: Self.limit)
-                self?.finish(false)
-            }
         }
         guard done else { throw ArtifactRefusal("It didn't load.") }
         let isPage = handler.page != nil || handler.kind == .page
@@ -77,13 +99,17 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
         let configuration = WKSnapshotConfiguration()
         let wide = (width ?? view.bounds.width * 2) / (NSScreen.main?.backingScaleFactor ?? 2)
         configuration.snapshotWidth = NSNumber(value: Double(wide))
-        let image = try await view.takeSnapshot(configuration: configuration)
+        let view = view
+        let image = try await inTime { try await view.takeSnapshot(configuration: configuration) }
         guard let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let png = NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:]) else { throw ArtifactRefusal("The picture couldn’t be made.") }
         return png
     }
 
-    func pdf() async throws -> Data { try await WebKitTab.createPDF(view, rect: view.bounds) }
+    func pdf() async throws -> Data {
+        let view = view
+        return try await inTime { try await WebKitTab.createPDF(view, rect: view.bounds) }
+    }
 
     func end() {
         finish(false)

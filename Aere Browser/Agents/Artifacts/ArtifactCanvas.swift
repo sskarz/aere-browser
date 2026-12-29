@@ -29,6 +29,11 @@ final class ArtifactCanvas {
     /// How often it was given another state.
     private var loads = 0
     private var shows = 0
+    /// What is stored now isn't on it: the person was in the middle of something, or it didn't take it.
+    private var isBehind = false
+    private var misses = 0
+    /// Runs when the person is done with what they are in the middle of.
+    private var onFree: (() -> Void)?
 
     private struct Waiting {
         var change: ArtifactDesign.Change
@@ -51,6 +56,13 @@ final class ArtifactCanvas {
 
     func hear(_ message: [String: Any]) {
         if let changed = message["changed"] as? [String: Any] { return take(changed) }
+        if message["free"] != nil {
+            if let then = onFree {
+                onFree = nil
+                saved(then)
+            }
+            return catchUp()
+        }
         if message["ready"] != nil {
             isReady = true
             base = (message["design"] as? String).map { Data($0.utf8) }
@@ -99,6 +111,7 @@ final class ArtifactCanvas {
             }
             isSaving = false
             if goesOn { save() }
+            catchUp()
         }
     }
 
@@ -135,12 +148,37 @@ final class ArtifactCanvas {
             let files = await Task.detached(priority: .userInitiated) { ArtifactFiles.design(of: id, version: row.version, storage: storage) }.value
             guard mine == shows, !files.isEmpty else { return }
             let state = ArtifactRender.CanvasState(files)
-            // (A change the person is in the middle of is told first, and saved on top of this.)
-            call("aereCanvas.load({ files, design })", ["files": state.files, "design": state.design], limit: .seconds(5)) { [self] _ in
+            // (A change that wasn't told yet is told first, and saved on top of this.)
+            call("return aereCanvas.load({ files, design })", ["files": state.files, "design": state.design], limit: .seconds(5)) { [self] isShown in
+                guard isShown as? Bool == true else {
+                    isBehind = true
+                    // (False: `free` follows. No answer: once or twice more.)
+                    if isShown == nil, misses < 2 {
+                        misses += 1
+                        catchUp()
+                    }
+                    return
+                }
+                misses = 0
                 loads += 1
                 base = files[ArtifactDesign.file]
                 known = row.sha256
             }
+        }
+    }
+
+    /// What is stored now under its number, once all that was changed here is.
+    private func catchUp() {
+        guard isBehind, !isSaving, waiting == nil, let artifact = AereArtifacts.artifact(artifactID), artifact.latestVersion == served,
+              let row = AereArtifacts.version(served, of: artifactID) else { return }
+        isBehind = false
+        show(row)
+    }
+
+    /// Runs `then` now, or when the person is done with what they are in the middle of (they type, or hold something).
+    func whenFree(_ then: @escaping () -> Void) {
+        call("return aereCanvas.waits()") { [self] waits in
+            if waits as? Bool == true { onFree = then } else { then() }
         }
     }
 

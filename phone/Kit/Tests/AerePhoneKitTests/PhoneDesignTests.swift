@@ -12,6 +12,8 @@ final class PhoneDesignTests: XCTestCase {
     private var said: [(name: String, state: [String: Any])] = []
     /// What the canvas does while it is given another state.
     private var onLoad: (() -> Void)?
+    /// The person is in the middle of something.
+    private var isHolding = false
 
     private func wait(_ what: String, _ isSo: () -> Bool, line: UInt = #line) async {
         let end = Date().addingTimeInterval(5)
@@ -52,7 +54,7 @@ final class PhoneDesignTests: XCTestCase {
         design.call = { [unowned self] name, json, then in
             said.append((name, (try? JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed)) as? [String: Any] ?? ["": json]))
             if json.contains("\"files\"") { onLoad?() }
-            then()
+            then(!(isHolding && json.contains("\"files\"")))
         }
         design.begins(from: PhoneArtifactFile(data: Data(), type: "text/html", stamp: one.about?.stamp))
         design.hear(Data(#"{"ready":true,"design":"{}"}"#.utf8))
@@ -220,7 +222,7 @@ final class PhoneDesignTests: XCTestCase {
         let old = PhoneDesign(kept!, one, of: project, version: 1, isLatest: false)
         old.call = { [unowned self] name, json, then in
             said.append((name, (try? JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed)) as? [String: Any] ?? [:]))
-            then()
+            then(true)
         }
         old.begins(from: PhoneArtifactFile(data: Data(), type: "text/html", stamp: "a"))
         old.hear(Data(#"{"ready":true,"design":"{}"}"#.utf8))
@@ -242,5 +244,59 @@ final class PhoneDesignTests: XCTestCase {
         let second = await one.file("home.html", version: 1)
         XCTAssertEqual(second?.data, Data("second".utf8))
         XCTAssertEqual(second?.stamp, "b")
+    }
+
+    func testWhatAnAgentChangedWaitsUntilThePersonIsDone() async {
+        stored(1, "a")
+        let (one, design) = await open()
+        isHolding = true
+        stored(2, "b", design: #"{"theirs":1}"#)
+        await one.look()
+        design.follow()
+        await wait("offered") { loaded.count == 1 }
+        try? await Task.sleep(for: .milliseconds(20))
+        design.follow()
+        try? await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(loaded.count, 1, "not again and again")
+        XCTAssertEqual(design.version, 1)
+        // They are done: what they did was made on the old one, and the new one comes.
+        isHolding = false
+        design.hear(Data(#"{"changed":{"design":"{\"mine\":1}","files":{},"steps":1}}"#.utf8))
+        design.hear(Data(#"{"free":true}"#.utf8))
+        await wait("shown") { loaded.count > 1 && design.version == 2 }
+        await design.settled()
+        XCTAssertEqual(changes.map(\.on), ["a"])
+        XCTAssertEqual(changes.map(\.base), ["{}"])
+    }
+
+    /// The screen went before that Mac had the change: it is sent once it can be reached.
+    func testAChangeLeftBehindIsSentLater() async {
+        stored(1, "a")
+        let (_, design) = await open()
+        mac[\.refusal] = "The disk is full."
+        design.hear(Data(#"{"changed":{"design":"{\"a\":1}","files":{"home.html":"1"},"steps":1}}"#.utf8))
+        await design.settled()
+        mac[\.refusal] = nil
+        design.leaves()
+        await wait("sent again") { changes.count == 2 }
+        XCTAssertEqual(changes.last?.files, ["home.html": "1"])
+        XCTAssertEqual(changes.last?.base, "{}")
+        XCTAssertEqual(changes.last?.on, "")
+        XCTAssertNotEqual(changes.first?.id, changes.last?.id)
+    }
+
+    /// The page began again while its change was on its way: the new page may not have it.
+    func testAPageThatBeginsAgainShowsWhatIsStored() async {
+        stored(1, "a")
+        let (one, design) = await open()
+        design.hear(Data(#"{"changed":{"design":"{\"a\":1}","files":{},"steps":1}}"#.utf8))
+        let id = changes.first?.id
+        design.begins(from: PhoneArtifactFile(data: Data(), type: "text/html", stamp: "a"))
+        design.hear(Data(#"{"ready":true,"design":"{}"}"#.utf8))
+        await design.settled()
+        stored(2, "own", change: id ?? changes.first?.id)
+        await one.look()
+        design.follow()
+        await wait("shown") { loaded.last == "<h1>own</h1>" }
     }
 }

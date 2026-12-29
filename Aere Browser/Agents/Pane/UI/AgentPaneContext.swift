@@ -49,20 +49,20 @@ struct AgentPanePickedPart: Equatable {
     init?(_ picked: Any?, of artifact: AereArtifact) {
         guard let picked = picked as? [String: Any], let name = picked["name"] as? String else { return nil }
         func text(_ key: String, _ most: Int = 200) -> String? {
-            (picked[key] as? String).map { AgentAttentionCaption.singleLine($0, limit: most) }.flatMap { $0.isEmpty ? nil : $0 }
+            (picked[key] as? String).map { ArtifactCommentAnchor.pageText($0, limit: most) }.flatMap { $0.isEmpty ? nil : $0 }
         }
         artifactID = artifact.id
         handle = artifact.handle
-        self.name = AgentAttentionCaption.singleLine(name, limit: 80)
+        self.name = ArtifactCommentAnchor.pageText(name, limit: 80)
         (frame, file, kind, words, selector) = (text("frameName", 80), text("file"), text("kind", 40), text("words"), text("selector", 400))
     }
 
-    /// The line the agent gets with the message.
+    /// The line the agent gets with the message. (It goes in the person's name, and an agent wrote the page: its words stand in quotes they can't end.)
     var line: String {
         guard let file else { return "What I picked in \(handle): the note “\(words ?? "")”" }
-        let at = "in \(file)" + (frame.map { " (the frame “\($0)”)" } ?? "")
-        guard let kind else { return "What I picked in \(handle): the frame “\(frame ?? name)”, \(file)" }
-        return "What I picked in \(handle): \(kind.lowercased())" + (words.map { " “\($0)”" } ?? "") + (selector.map { ", \($0)," } ?? "") + " \(at)"
+        let at = "in “\(file)”" + (frame.map { " (the frame “\($0)”)" } ?? "")
+        guard let kind else { return "What I picked in \(handle): the frame “\(frame ?? name)”, “\(file)”" }
+        return "What I picked in \(handle): “\(kind.lowercased())”" + (words.map { " with the words “\($0)”" } ?? "") + (selector.map { ", “\($0)”," } ?? "") + " \(at)"
     }
 }
 

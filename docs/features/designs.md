@@ -33,16 +33,17 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 
 - **Frames can't run anything.** Each is an iframe with `sandbox="allow-same-origin"` and no scripts, so the canvas can read and change it while nothing in it runs. The Content-Security-Policy is the artifacts' own.
 - **It hears everything itself.** WebKit calls no listener inside a frame without scripts, so the caret, the selection and the text field are the canvas's.
-- **To the app** (`webkit.messageHandlers.aereCanvas`, else `window.aereCanvasHost(json)`): `ready` with the design it shows, `changed {design, files, steps}` (an Undo counts -1), `picked`, `tool`, `escape`, `ask`, `askDials`, `fix`, `play`, `comment`.
-- **From the app** (`window.aereCanvas`): `load(state)`, `comments(list)`, `openComment(id)`, `tool`, `undo`, `redo`, `fit`, `zoom`, `flush()`, `view()`, `dropPick()`.
+- **To the app** (`webkit.messageHandlers.aereCanvas`, else `window.aereCanvasHost(json)`): `ready` with the design it shows, `changed {design, files, steps}` (an Undo counts -1), `picked`, `tool`, `escape`, `ask`, `askDials`, `fix`, `play`, `comment`, `free`.
+- **From the app** (`window.aereCanvas`): `load(state)`, `comments(list)`, `openComment(id)`, `tool`, `undo`, `redo`, `fit`, `zoom`, `flush()`, `view()`, `dropPick()`, `waits()`.
+- **Nothing is taken from under the person's hands.** While they type, are in a field or hold something, `load` with other files answers false (as `waits()` answers true), and `free` comes when they are done, after their `changed`. The app gives what is stored then. What stands around a design (comments, that an agent works) is taken at once.
 - `document.documentElement.dataset.aereReady` is `1` once every frame stands.
 
 ## Versions
 
 - **One sitting is one version.** What the person changes saves as they work, into the same version, until an agent saves one or the design is closed ("3 changes").
 - **One turn of an agent is one version** too, however many frames it draws. Its card moves along instead of a new one for each.
-- **Both at once are joined.** A save knows what it started from. Frames only one of them changed are kept from each; where both changed the same frame, the person's stays.
-- **An agent must have read the person's changes** before it replaces a frame or the whole. `edit_artifact` may always change what it finds.
+- **Both at once are joined.** A save knows what it started from. Frames only one of them changed are kept from each; where both changed the same frame, the person's stays. A frame an agent took away while the person wrote in it stays; two new things with the same id are two.
+- **An agent must have read the person's changes** before it writes over them: the frame it replaces, or for the whole folder each file they changed. The refusal names them. `edit_artifact` may always change what it finds.
 - **On screen:** a canvas that saved something shows it already. The same version written again is shown in place; a new version is made ready behind the one on screen, with the view and what is picked kept.
 
 ## For agents
@@ -54,7 +55,7 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 
 ## The person's words
 
-- **What is picked** goes along with the next message as a chip in the message box, and can be taken out.
+- **What is picked** goes along with the next message as a chip in the message box, and can be taken out. The words of a page stand in quotes they can't end, and only those a person can see are in it.
 - **A comment** is a pin on a frame or a part of it. It goes at once, as one message ("Comment 2 on a4: make it red"), to the chat beside the design, else to the one that made it, which is woken when it sleeps. It waits there while the agent works. What the agent says to it (its first paragraph) is the answer on the pin, read from the chat, so every agent gives one without a tool of its own. Without an answer (stopped, failed, taken back) the pin offers Send again. Resolve takes it away, with Undo. A part that is gone leaves its pin where it was in the frame.
 - **Fix**, on a frame that has a problem, sends that problem.
 
@@ -70,7 +71,7 @@ Share ▾ › Build This… starts a thread with the frames that are picked, in 
 
 The canvas is the Mac's own page, served by that Mac like any artifact's view ([artifacts.md](artifacts.md), "On the iPhone"); what the person does on it is saved there as if it was done there.
 
-- **`PhoneDesign`** (AerePhoneKit) hears the canvas and sends one change after the other (`RemoteDesignEdit`), each with the design it was made on, so that the Mac can join it with what an agent changed meanwhile. `RemoteArtifact.stamp` names what a version holds by now, `change` whose change made it: its own is on the canvas already, anything else is loaded into it in place. A change that couldn't be saved goes with the next one, or when the Mac is back.
+- **`PhoneDesign`** (AerePhoneKit) hears the canvas and sends one change after the other (`RemoteDesignEdit`), each with the design it was made on, so that the Mac can join it with what an agent changed meanwhile. `RemoteArtifact.stamp` names what a version holds by now, `change` whose change made it: its own is on the canvas already, anything else is loaded into it in place. A change that couldn't be saved goes with the next one, or when the Mac is back, also when the screen has gone by then.
 - **On screen:** a message field, Play and Comment stand at the bottom; what is picked, its look and a comment open in a sheet there. While the Mac is away the design is only looked at.
 - **Play** (`PlayScreen`) is one frame as the real page, under an artifact page's rules, on the whole screen. Its links lead to the design's other frames and nowhere else. A frame drawn wider than the screen is fitted to it.
 - **Share** gives PDF, PNG and ZIP, made by the Mac (`ArtifactRules.exportFile`). **Build This…** is in the menu that holding the title or its card opens.

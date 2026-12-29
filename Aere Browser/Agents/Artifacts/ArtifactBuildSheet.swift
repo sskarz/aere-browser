@@ -21,7 +21,7 @@ struct ArtifactBuildChoice: Equatable {
     /// The first message of the thread that builds it.
     static func task(_ artifact: AereArtifact, version: Int, frames: [ArtifactDesign.Frame], isAll: Bool) -> String {
         let title = ArtifactCommentAnchor.pageText(artifact.title, limit: ArtifactLimits.titleCharacters)
-        let names = frames.map { "“\(ArtifactCommentAnchor.pageText($0.name, limit: 80))” (\($0.file))" }.joined(separator: ", ")
+        let names = frames.map { "“\(ArtifactCommentAnchor.pageText($0.name, limit: 80))” (“\(ArtifactCommentAnchor.pageText($0.file, limit: 200))”)" }.joined(separator: ", ")
         return "Build the design \(artifact.handle) · “\(title)” (v\(version)) for real in this project: "
             + (isAll ? "all its frames, " : frames.count == 1 ? "the frame " : "the frames ") + names
             + ". Read each with read_artifact, and look at it with picture. Follow it closely, with what the project already uses."

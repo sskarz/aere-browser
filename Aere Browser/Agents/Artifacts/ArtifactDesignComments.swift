@@ -65,7 +65,7 @@ nonisolated extension RemoteDesignPart {
 @MainActor
 enum ArtifactDesignComments {
     /// Sent and not answered yet: the chat, and in it the comments with their artifact and the message's words.
-    private static var waiting: [UUID: [UUID: (artifact: UUID, text: String)]] = [:]
+    private static var waiting: [UUID: [UUID: (artifact: UUID, text: String, before: Int)]] = [:]
     static let answerCharacters = 600
 
     static func resetForTests() { waiting = [:] }
@@ -116,9 +116,9 @@ enum ArtifactDesignComments {
         }
     }
 
-    /// The comment goes to `chat` as `text`: what the chat says to that is its answer.
+    /// The comment goes to `chat` as `text`: what the chat says to that is its answer. (It may have been sent there before.)
     static func expect(_ id: UUID, of artifact: UUID, as text: String, in chat: AgentPaneChat) {
-        waiting[chat.projectKey, default: [:]][id] = (artifact, text)
+        waiting[chat.projectKey, default: [:]][id] = (artifact, text, rows(text, in: chat.entries).count)
         ArtifactComments.change(id, of: artifact) { $0.anchor.to = chat.projectKey }
     }
 
@@ -141,7 +141,7 @@ enum ArtifactDesignComments {
         guard let sent = waiting[chat.projectKey] else { return }
         let agent = chat.choice.displayName
         for (id, comment) in sent {
-            switch outcome(of: comment.text, in: chat.entries, queued: chat.personQueue.items.map(\.text)) {
+            switch outcome(of: comment.text, in: chat.entries, queued: chat.personQueue.items.map(\.text), before: comment.before) {
             case .answered(let answer):
                 forget(id)
                 ArtifactComments.change(id, of: comment.artifact) {
@@ -162,13 +162,15 @@ enum ArtifactDesignComments {
 
     /// What a chat has to `message`: the last the agent said to it before the person wrote again, else the last it said after it. One it
     /// read while it worked stands below what it said meanwhile, so that is its answer.
-    static func outcome(of message: String, in entries: [AgentPaneEntry], queued: [String]) -> Outcome {
+    /// `before`: as many rows said the same when it was sent; they are no news.
+    static func outcome(of message: String, in entries: [AgentPaneEntry], queued: [String], before: Int = 0) -> Outcome {
         func said(_ rows: ArraySlice<AgentPaneEntry>) -> String? {
             for entry in rows.reversed() { if case .agent(let text) = entry.kind, let answer = answer(text) { return answer } }
             return nil
         }
         func isPersons(_ entry: AgentPaneEntry) -> Bool { if case .user = entry.kind { true } else { false } }
-        guard let row = entries.lastIndex(where: { if case .user(let text, _) = $0.kind { text.contains(message) } else { false } }) else {
+        let asked = rows(message, in: entries)
+        guard asked.count > before, let row = asked.last else {
             return queued.contains { $0.contains(message) } ? .waits : .gone
         }
         let after = entries[(row + 1)...]
@@ -179,6 +181,10 @@ enum ArtifactDesignComments {
         let above = entries[..<row], start = above.lastIndex(where: { !isPersons($0) }) ?? 0
         if case .agent(let text)? = above.isEmpty ? nil : above[start].kind, start > 0, let answer = answer(text), after.isEmpty { return .answered(answer) }
         return .unanswered
+    }
+
+    private static func rows(_ message: String, in entries: [AgentPaneEntry]) -> [Int] {
+        entries.indices.filter { if case .user(let text, _) = entries[$0].kind { text.contains(message) } else { false } }
     }
 
     /// Its first paragraph, without Markdown's marks.
