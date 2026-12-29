@@ -3313,7 +3313,9 @@ extension AgentPaneE2ETests {
         try await service.start()
         let account = try await service.integrations().first { $0.id == OpenCodeIntegration.ownID }?.choices.first
         let attempt = try await service.begin(try XCTUnwrap(account))
-        while try await service.status(attempt) == .pending { try await Task.sleep(for: .milliseconds(50)) }
+        // (The stand-in's second answer says that it is done.)
+        var asked = 0
+        while asked < 20, try await service.status(attempt) == .pending { asked += 1 }
         await service.close()
         _ = await waitUntil(timeout: 15) { said("opencode")?.limits.isEmpty == false && said("opencode")?.isComing == nil }
         XCTAssertEqual(said("opencode"), RemoteUsage(agent: "opencode", limits: [.init(id: "opencode-go", name: "Go plan", meters: [
