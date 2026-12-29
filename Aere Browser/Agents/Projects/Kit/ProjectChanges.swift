@@ -35,6 +35,8 @@ enum ProjectChanges {
             var threadAgent: String?
         }
         var tool: UUID?
+        /// Put back made the tool without its keys (Aere was started again since): that it names none is nobody's change.
+        var lacksKeys: Bool?
         /// Its folder's name.
         var skill: String?
         var models: [Model]?
@@ -289,7 +291,8 @@ enum ProjectChanges {
         if let models = change.models, !isStill(models, in: project) { return "Another model was picked since. Pick one in the project’s settings." }
         if let tool = record.undo.tool {
             if let now = ProjectKit.tool(tool, in: project), let made = change.tool,
-               now.name != made.name || now.target != made.target || now.keyNames != made.keys { return changedSince(made.name) }
+               now.name != made.name || now.target != made.target
+                || (now.keyNames != made.keys && !(record.undo.lacksKeys == true && now.keyNames.isEmpty)) { return changedSince(made.name) }
             guard let removed = ProjectKit.remove(tool, in: project) else {
                 return ProjectKit.tool(tool, in: project) == nil ? "\(change.added ?? "It") isn’t in the project any more." : ProjectKit.saveFailure
             }
@@ -344,6 +347,7 @@ enum ProjectChanges {
                 }
                 if let problem = await ProjectKit.save(tool, keys: [:], in: project) { return problem }
                 now.undo.tool = tool.id
+                now.undo.lacksKeys = wanted.keys.isEmpty ? nil : true
             }
         }
         if let wanted = change.skill {
@@ -361,8 +365,8 @@ enum ProjectChanges {
     // MARK: In the chats and windows
 
     /// The lines about it in open chats say what it is now.
-    private static func show(_ record: Record, in project: UUID) {
-        for chat in ProjectSpaces.allChats where chat.projectSpaceID == project {
+    static func show(_ record: Record, in project: UUID, chats: [AgentPaneChat]? = nil) {
+        for chat in chats ?? ProjectSpaces.allChats where chat.projectSpaceID == project {
             for entry in chat.entries {
                 guard case .card(let card) = entry.kind, case .projectChange(_, let id?, _, _) = card.kind, id == record.id else { continue }
                 chat.updateCard(card.id) { $0.kind = Self.card(record, in: project) }

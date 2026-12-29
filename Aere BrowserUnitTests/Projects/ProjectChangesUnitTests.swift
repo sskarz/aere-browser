@@ -131,12 +131,12 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
 
     func testAToolComesGoesAndComesBackWithItsKey() async throws {
         let project = makeProject()
-        let record = try await make(parcels(["PARCELS_KEY"]), ["PARCELS_KEY": "s3cret-value"], in: project)
+        let record = try await make(parcels(["X-Parcels-Key"]), ["X-Parcels-Key": "s3cret-value"], in: project)
         let tool = try XCTUnwrap(ProjectKit.tools(in: project).first)
         XCTAssertEqual([tool.name, tool.target], ["Parcels", "https://parcels.example.com/mcp"])
         XCTAssertEqual(tool.toolCount, 1)
         var saved = await keys.keys(of: tool.id, project: project, part: .keys)
-        XCTAssertEqual(saved, ["PARCELS_KEY": "s3cret-value"])
+        XCTAssertEqual(saved, ["X-Parcels-Key": "s3cret-value"])
         let file = ProjectKit.folder(for: project).appendingPathComponent("changes.json")
         XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("s3cret"), "a key is only in the Keychain")
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int, 0o600)
@@ -152,19 +152,25 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
         XCTAssertNil(problem)
         XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [tool.id])
         saved = await keys.keys(of: tool.id, project: project, part: .keys)
-        XCTAssertEqual(saved, ["PARCELS_KEY": "s3cret-value"])
+        XCTAssertEqual(saved, ["X-Parcels-Key": "s3cret-value"])
     }
 
     func testPutBackAfterAereWasStartedAgainAsksForTheKeyAnew() async throws {
         let project = makeProject()
-        let record = try await make(parcels(["PARCELS_KEY"]), ["PARCELS_KEY": "s3cret-value"], in: project)
+        let record = try await make(parcels(["X-Parcels-Key"]), ["X-Parcels-Key": "s3cret-value"], in: project)
         _ = await ProjectChanges.setUndone(true, record.id, in: project)
         ProjectChanges.resetForTests()
         let problem = await ProjectChanges.setUndone(false, record.id, in: project)
         XCTAssertNil(problem)
         let tool = try XCTUnwrap(ProjectKit.tools(in: project).first)
         XCTAssertFalse(tool.isOn, "without its key it can't work")
-        XCTAssertEqual(tool.problem?.contains("PARCELS_KEY"), true)
+        XCTAssertEqual(tool.problem?.contains("X-Parcels-Key"), true)
+        var mine = tool
+        mine.keyNames = ["X-Mine"]
+        _ = await ProjectKit.save(mine, keys: ["X-Mine": "x"], in: project)
+        let refused = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertEqual(refused?.contains("changed since"), true, "a key of the person's own is their change")
+        _ = await ProjectKit.save(tool, keys: [:], in: project)
         let again = await ProjectChanges.setUndone(true, record.id, in: project)
         XCTAssertNil(again, "Undo finds the one that Put back made")
         XCTAssertEqual(ProjectKit.tools(in: project), [])
@@ -172,7 +178,7 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
 
     func testPutBackThatCouldntBeDoneKeepsTheKeyForTheNextTry() async throws {
         let project = makeProject()
-        let record = try await make(parcels(["PARCELS_KEY"]), ["PARCELS_KEY": "s3cret-value"], in: project)
+        let record = try await make(parcels(["X-Parcels-Key"]), ["X-Parcels-Key": "s3cret-value"], in: project)
         _ = await ProjectChanges.setUndone(true, record.id, in: project)
         let other = ProjectTool(name: "Parcels", target: "https://other.example.com/mcp")
         _ = await ProjectKit.save(other, keys: [:], in: project)
@@ -183,7 +189,7 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
         XCTAssertNil(problem)
         let tool = try XCTUnwrap(ProjectKit.tools(in: project).first)
         let saved = await keys.keys(of: tool.id, project: project, part: .keys)
-        XCTAssertEqual(saved, ["PARCELS_KEY": "s3cret-value"])
+        XCTAssertEqual(saved, ["X-Parcels-Key": "s3cret-value"])
     }
 
     func testUndoLeavesAToolOrSkillThePersonChangedSince() async throws {
@@ -280,28 +286,31 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
 
     func testOnlyTheCardThatShowsItAllCanSayYes() async throws {
         let project = makeProject(), chat = makeChat(in: project)
-        let answer = try await setup(chat, ["tool": ["name": "Parcels", "run": "https://parcels.example.com/mcp", "keys": ["PARCELS_KEY"]]])
+        let answer = try await setup(chat, ["tool": ["name": "Parcels", "run": "https://parcels.example.com/mcp", "keys": ["X-Parcels-Key"]]])
         XCTAssertFalse(answer.isError, answer.text)
         let request = try XCTUnwrap(chat.pendingPermission)
         XCTAssertEqual(request.question?.text, "Add Parcels to Shop?")
-        XCTAssertEqual(request.question?.change?.keys, ["PARCELS_KEY"])
+        XCTAssertEqual(request.question?.change?.keys, ["X-Parcels-Key"])
         chat.answerPermission(requestID: request.id, optionID: "choice.0")
         XCTAssertEqual(chat.pendingPermission?.id, request.id, "a row, a key or another device's plain answer is no yes")
-        XCTAssertEqual(chat.approveChange(requestID: request.id, keys: [:]), "Paste the key for PARCELS_KEY.")
-        XCTAssertEqual(chat.approveChange(requestID: request.id, keys: ["PARCELS_KEY": ""]), "Paste the key for PARCELS_KEY.")
+        XCTAssertEqual(chat.approveChange(requestID: request.id, keys: [:]), "Paste the key for X-Parcels-Key.")
+        XCTAssertEqual(chat.approveChange(requestID: request.id, keys: ["X-Parcels-Key": ""]), "Paste the key for X-Parcels-Key.")
         XCTAssertNotNil(chat.pendingPermission, "the card stays")
 
-        XCTAssertNil(chat.approveChange(requestID: request.id, keys: ["PARCELS_KEY": "s3cret-value"]))
+        XCTAssertNil(chat.approveChange(requestID: request.id, keys: ["X-Parcels-Key": "s3cret-value"]))
         XCTAssertNil(chat.pendingPermission)
         XCTAssertEqual(lines(chat), ["Adding Parcels to Shop…"])
-        XCTAssertNotNil(chat.approveChange(requestID: request.id, keys: ["PARCELS_KEY": "s3cret-value"]), "once")
+        XCTAssertNotNil(chat.approveChange(requestID: request.id, keys: ["X-Parcels-Key": "s3cret-value"]), "once")
         let isDone = await waitUntil { self.lines(chat) == ["Parcels added to Shop"] }
         XCTAssertTrue(isDone, "\(lines(chat))")
         XCTAssertEqual(ProjectKit.tools(in: project).map(\.name), ["Parcels"])
         XCTAssertFalse("\(chat.entries) \(chat.queuedMessages)".contains("s3cret"), "what is typed there never enters the chat")
 
         let record = try XCTUnwrap(ProjectChanges.records(in: project).first)
-        _ = await ProjectChanges.setUndone(true, record.id, in: project)
+        let problem = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertNil(problem)
+        // (A unit test's chat is in no window, so it is told here.)
+        ProjectChanges.show(try XCTUnwrap(ProjectChanges.record(record.id, in: project)), in: project, chats: [chat])
         XCTAssertEqual(lines(chat), ["Parcels removed"])
     }
 
