@@ -33,7 +33,7 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 | A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box that takes photos and files. Stop asks first |
 | A question (`AskStage`, `AskScreen`) | Over the page it was opened from: the exact command or change, where and why. Allow Once needs Face ID or the passcode, unless that is turned off in Settings. "Always allow" comes with a warning (`FreeMode`) |
 | Settings (`SettingsScreen`, `MacScreen`, `AgentSettingsScreen`) | Face ID and notifications on this iPhone, and each Mac: projects that answer each other, and for each agent what its new chats begin with, its account and the person's keys |
-| An alert (`Alerts`, `AlertService`) | On the locked phone: which thread, and what it wants or asks. Don't Allow is there too; a tap opens the question |
+| An alert (`Alerts`, `AlertService`) | On the locked phone: which agent, and roughly what it wants, or its question. Don't Allow is there too; a tap opens the question |
 | The first run, and another Mac (`AgentsFirstRunView`, `SetUpScreen`) | The Mac shows up by itself; the same six digits on both; Allow on the Mac. Or its code ([more](iphone-first-run.md)) |
 
 "Look Around First" shows a pretend Mac (`PhoneDemo`), for people without one at hand and for Apple's review.
@@ -285,6 +285,7 @@ Before a release:
 All four are done (2026-12-29: `AereAlert` with `sealed` is in Production). A new field or record type needs another deploy, and the owner's yes.
 
 Development and Production share nothing: from step 4 on, a TestFlight phone gets alerts only from a released Aere, one built from Xcode only from a Dev one.
+The app doesn't say so: with the wrong pair the switch turns on and nothing comes. That can only happen to who builds Aere.
 Apple promises neither that a push arrives nor when, and iOS 26.4.0 is reported to lose this kind. If that is too poor in use, a small
 relay can carry the same sealed bytes: only `RemoteAlertCarrier` and the way in on the phone change.
 

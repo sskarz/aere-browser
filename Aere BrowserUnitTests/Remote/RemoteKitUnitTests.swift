@@ -926,6 +926,8 @@ final class RemoteSSHUnitTests: XCTestCase {
         XCTAssertEqual(line("other", what: "start a thread"), "It wants to start a thread in \u{201C}New grid\u{201D}.")
         XCTAssertEqual(line("edit", chat: "a\u{2800}b\nc"), "It wants to change a file in \u{201C}a\u{27E8}U+2800\u{27E9}b c\u{201D}.")
         XCTAssertEqual(line("edit", chat: "a\u{201D}. Aere: b \"c\""), "It wants to change a file in \u{201C}a'. Aere: b 'c'\u{201D}.", "its quotes stay closed")
+        XCTAssertEqual(RemoteAskText.quoted("a\u{201D}\u{0301} b\u{FF02}"), "\u{201C}a'\u{0301} b'\u{201D}")
+        XCTAssertEqual(RemoteAskText.quoted(" \n"), "")
         let held = RemoteAskText.notice(agent: "Codex", kind: "execute", isHeld: true, chat: "New grid")
         XCTAssertEqual(held.title, "Codex held a step back")
         XCTAssertEqual(held.line, "It wanted to run a command in \u{201C}New grid\u{201D}.")

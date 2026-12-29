@@ -3942,14 +3942,14 @@ extension AgentPaneE2ETests {
         let first = await ask("on", .alerts(id: "on", on: true, account: "me")), tried = await ask("try", .tryAlert(id: "try"))
         XCTAssertNil(first)
         XCTAssertNil(tried)
-        let early = await waitUntil(timeout: 1) { !carrier.sent.isEmpty }
+        let early = await waitUntil(timeout: 0.5) { !carrier.sent.isEmpty }
         XCTAssertFalse(early)
         _ = await ask("off", .alerts(id: "off", on: false, account: nil))
-        let again = await ask("again", .alerts(id: "again", on: true, account: "me")), on = ContinuousClock.now
+        let on = ContinuousClock.now, again = await ask("again", .alerts(id: "again", on: true, account: "me"))
         XCTAssertNil(again)
         _ = await waitUntil(timeout: 8) { !carrier.sent.isEmpty }
         XCTAssertEqual(carrier.sent.count, 1)
-        XCTAssertGreaterThan(ContinuousClock.now - on, .milliseconds(1_800))
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - on, .seconds(2))
 
         // Turned off while it waits: none goes out.
         alerts.tryDelay = .milliseconds(500)

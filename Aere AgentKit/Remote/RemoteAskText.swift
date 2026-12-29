@@ -53,11 +53,13 @@ nonisolated public enum RemoteAskText {
         return (isHeld ? "\(agent) held a step back" : "\(agent) needs your approval", "It \(isHeld ? "wanted" : "wants") to \(what)\(name.isEmpty ? "" : " in " + name).")
     }
 
-    /// A chat's name in quotes that it can't close itself. Empty: it has none.
-    public static func quoted(_ name: String) -> String {
-        let name = AgentStepWords.oneLine(visible(name), limit: 60).map { "\u{201C}\u{201D}\u{201E}\u{201F}\"".contains($0) ? "'" : String($0) }.joined()
+    /// What an agent wrote, a chat's name say, in quotes that it can't close itself. Empty: there is nothing.
+    public static func quoted(_ text: String, limit: Int = 60) -> String {
+        // (By scalar: a mark with an accent on it is another character.)
+        let name = String(String.UnicodeScalarView(AgentStepWords.oneLine(visible(text), limit: limit).unicodeScalars.map { quotes.contains($0) ? "'" : $0 }))
         return name.isEmpty ? "" : "\u{201C}\(name)\u{201D}"
     }
+    private static let quotes: Set<Unicode.Scalar> = ["\"", "\u{201C}", "\u{201D}", "\u{201E}", "\u{201F}", "\u{275D}", "\u{275E}", "\u{2760}", "\u{301D}", "\u{301E}", "\u{301F}", "\u{FF02}"]
 
     private static func what(_ kind: String) -> String {
         switch kind.lowercased() {
