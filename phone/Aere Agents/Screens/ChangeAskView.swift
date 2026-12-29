@@ -22,6 +22,7 @@ struct ChangeAskView: View {
     /// What `AskScreen` calls its two buttons.
     static let yes = "yes"
     @State private var keys: [String: String] = [:]
+    @AppStorage(Owner.key) private var asksOwner = true
 
     private var typed: [String: String] {
         Dictionary(change.keys.map { ($0, (keys[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) }, uniquingKeysWith: { first, _ in first })
@@ -67,7 +68,7 @@ struct ChangeAskView: View {
         .scrollIndicatorsFlash(onAppear: true)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             AskBar {
-                Button { yes(typed) } label: { AskButton(key: Self.yes, words: change.yes, icon: .face, phase: phase) }.buttonStyle(.inkPrimary).disabled(typed.values.contains(""))
+                Button { yes(typed) } label: { AskButton(key: Self.yes, words: change.yes, icon: asksOwner ? .face : nil, phase: phase) }.buttonStyle(.inkPrimary).disabled(typed.values.contains(""))
                 Button(action: no) { AskButton(key: AgentChatQuestion.skipID, words: change.no, phase: phase, color: .signal, isNo: true).frame(maxWidth: .infinity) }.buttonStyle(.word)
             }
             .disabled(isOff)
@@ -93,6 +94,6 @@ private struct KeyField: View {
     @FocusState private var isWriting: Bool
 
     var body: some View {
-        WritingBox(hint: hint, text: $text, lines: 1...1, isSecret: true, isWriting: $isWriting, place: "key.\(name)").textInputAutocapitalization(.never).autocorrectionDisabled()
+        WritingBox(hint: hint, text: $text, lines: 1...1, isSecret: true, isWriting: $isWriting, place: "key.\(name)", send: { isWriting = false }).textInputAutocapitalization(.never).autocorrectionDisabled()
     }
 }

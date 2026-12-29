@@ -58,6 +58,10 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         super.init(frame: .zero)
         // (Question card) `AgentPaneQuestionCard` draws a question.
         guard request.question == nil else { return }
+        if request.isHeld {
+            showHeld(agentName: agentName, cwd: cwd)
+            return
+        }
         // (2026-12-14) Aere's own tools (ask_person, start_thread…) and JSON arguments read as words, not raw JSON.
         let shown = AgentPanePermissionText.present(request.toolCall, agentName: agentName, cwd: cwd)
         let title = shown.title
@@ -85,6 +89,46 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         detailLabel.toolTip = fullDetail.isEmpty ? shown.detail : fullDetail
         [titleLabel, detailLabel].forEach(addSubview)
         if let planView { addSubview(planView) }
+        addButtons()
+    }
+
+    /// (2026-12-27) What the agent's own reviewer refused (`AgentChatHeld`): what it was, all of it, and the reviewer's reason.
+    private func showHeld(agentName: String, cwd: String?) {
+        let call = request.toolCall, title = "\(agentName) held this back"
+        // (Without a reason `detail` is what it would send.)
+        let what = AgentPanePermissionText.held(call, cwd: cwd), why = AgentPanePermissionText.strictJSONObject(call.detail ?? "") == nil ? call.detail : nil
+        ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
+        setAccessibilityValue(what)
+        titleLabel.stringValue = title
+        titleLabel.font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
+        titleLabel.textColor = AereTheme.Swatch.ink.nsColor
+        // The tooltip has all of it, or says that nobody has.
+        let whole = AgentAttentionCaption.singleLine(what), isCut = call.isInputCut || call.areChangesCut
+        let words = NSMutableAttributedString(string: AgentAttentionCaption.singleLine(what, limit: 600), attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: AereTheme.Swatch.ink.nsColor,
+        ])
+        if let why, !why.isEmpty {
+            let apart = NSMutableParagraphStyle()
+            apart.paragraphSpacingBefore = 6
+            words.append(NSAttributedString(string: "\n" + AgentAttentionCaption.singleLine(why, limit: 400), attributes: [
+                .font: AereTheme.nsBodyFont(size: 13), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor, .paragraphStyle: apart,
+            ]))
+        }
+        detailLabel.attributedStringValue = words
+        detailLabel.maximumNumberOfLines = Self.mostLines
+        detailLabel.cell?.truncatesLastVisibleLine = true
+        if isCut {
+            words.append(NSAttributedString(string: "\nThere is more to it than Aere can show, so it can’t be allowed here.", attributes: [
+                .font: AereTheme.nsBodyFont(size: 13), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+            ]))
+            detailLabel.attributedStringValue = words
+        }
+        detailLabel.toolTip = [whole, why.map { AgentAttentionCaption.singleLine($0) }].compactMap { $0 }.joined(separator: "\n\n")
+        [titleLabel, detailLabel].forEach(addSubview)
+        addButtons()
+    }
+
+    private func addButtons() {
         var used: [String: Int] = [:]
         for option in request.options.prefix(6) {
             let base = Self.slug(option.kind.isEmpty ? option.id : option.kind)
@@ -247,7 +291,8 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         drawShadow(ctx, dark: dark)
-        ScribbleCardPainter.drawCard(ctx, rect: sheetRect, seed: Self.seed, dark: dark, radius: Self.radius, offset: 0, anchored: true)
+        ScribbleCardPainter.drawCard(ctx, rect: sheetRect, seed: Self.seed, dark: dark, radius: Self.radius, offset: 0, anchored: true,
+                                     line: request.isHeld ? .accent : .ink)
     }
 
     static let seed = AereTheme.seed(for: "aere.agentPane.permissionCard")
@@ -433,6 +478,22 @@ enum AgentPanePermissionText {
         return (tool, arguments)
     }
 
+    /// What the agent's reviewer refused, as it would have run: the whole command, else its line and what it would send.
+    static func held(_ call: AgentChatToolCall, cwd: String? = nil) -> String {
+        let input = strictJSONObject(call.input ?? "") ?? strictJSONObject(call.detail ?? "") ?? [:]
+        if call.kind == "execute", let command = input["command"] as? String, !command.isEmpty {
+            guard let folder = input["cwd"] as? String, !folder.isEmpty, folder != cwd else { return command }
+            return command + "  (in \((folder as NSString).abbreviatingWithTildeInPath))"
+        }
+        if call.kind == "edit", call.paths.count > 1 { return "Change \(call.paths.count) files: " + call.paths.joined(separator: ", ") }
+        if let text = input["text"] as? String {
+            guard let running = input["into"] as? String, !running.isEmpty else { return "Type into a running command: " + text }
+            guard let folder = input["cwd"] as? String, !folder.isEmpty, folder != cwd else { return "Type into \(running): \(text)" }
+            return "Type into \(running)  (in \((folder as NSString).abbreviatingWithTildeInPath)): \(text)"
+        }
+        return input.isEmpty ? call.title : call.title + "  " + readable(input, limit: AgentChatToolCall.maxInputCharacters)
+    }
+
     static func present(_ call: AgentChatToolCall, agentName: String, cwd: String? = nil) -> Shown {
         // (Plan card) The plan, and what is sent with it, stand under these words.
         if call.plan != nil { return Shown(title: "\(agentName) made a plan. Go ahead with it?", detail: "", isProse: false) }
@@ -506,13 +567,25 @@ enum AgentPanePermissionText {
     /// (2026-12-14) A step of the transcript that calls one of Aere's tools, in words ("open a page · https://…"),
     /// nil for anything else (Antigravity's steps read "Run MCP Tool navigate").
     static func stepLine(_ call: AgentChatToolCall) -> String? {
+        guard let (what, detail) = step(call) else { return nil }
+        return AgentPaneToolText.asked(detail.isEmpty ? what : "\(what) · \(detail)", call.tense)
+    }
+
+    /// The same for the line that says what goes on: "open apple.com/mac", "read the page". Of what the call takes only the
+    /// address (never what it types).
+    static func stepWords(_ call: AgentChatToolCall) -> String? {
+        guard let (what, detail) = step(call) else { return nil }
+        guard what.hasPrefix("open a page"), let page = AgentStepWords.page(detail) else { return what }
+        return "open " + page + what.dropFirst("open a page".count)
+    }
+
+    private static func step(_ call: AgentChatToolCall) -> (what: String, detail: String)? {
         guard aereTool(call) != nil else { return nil }
         let shown = present(call, agentName: "")
         var what = shown.title.trimmingCharacters(in: .whitespaces)
         if what.hasPrefix("wants to ") { what.removeFirst("wants to ".count) }
         if what.hasSuffix(" in Aere") { what.removeLast(" in Aere".count) }
-        let detail = shown.detail.components(separatedBy: "\n").first ?? ""
-        return AgentPaneToolText.asked(detail.isEmpty ? what : "\(what) · \(detail)", call)
+        return (what, shown.detail.components(separatedBy: "\n").first ?? "")
     }
 
     /// (Coordinator chat's Needs you card) An Aere tool call in words ("Wants to ask you something: “Ship it?”"), nil
@@ -653,14 +726,7 @@ enum AgentPanePermissionText {
     }
 
     /// The JSON object in `text` (the whole text, or from its first "{" to its last "}"), nil when there is none.
-    static func jsonObject(in text: String) -> [String: Any]? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let open = trimmed.firstIndex(of: "{"), let close = trimmed.lastIndex(of: "}"), open < close else { return nil }
-        let candidate = String(trimmed[open...close])
-        guard candidate.utf8.count <= 64 * 1024,
-              let object = try? JSONSerialization.jsonObject(with: Data(candidate.utf8)) as? [String: Any] else { return nil }
-        return object
-    }
+    static func jsonObject(in text: String) -> [String: Any]? { AgentStepWords.jsonObject(in: text) }
 
     /// "command: ls -la · cwd: /tmp" (keys in order, nested values as compact text).
     static func readable(_ object: [String: Any], limit: Int) -> String {

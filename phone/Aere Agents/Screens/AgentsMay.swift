@@ -101,7 +101,7 @@ struct AgentsMay: View {
     }
 
     private func ifOwner(_ send: @escaping () -> Void) {
-        guard AppModel.shared.demo == nil else { return send() }
+        guard AppModel.shared.demo == nil, Owner.isAsked else { return send() }
         Task {
             switch await Owner.confirm("Allow this on \(link.name)") {
             case .yes: send()

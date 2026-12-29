@@ -28,11 +28,15 @@ public struct PhoneAsk: Equatable, Sendable {
     public var why: String?
     /// It didn't come whole.
     public var isCut = false
-    /// In the agent's order. Those that last stay on the Mac (`RemotePhoneLimits`).
+    /// Once first, then what allows it for good. Of a plan in the agent's order.
     public var allow: [RemoteAsk.Option] = []
     public var deny: RemoteAsk.Option?
     /// Its answers say what comes after the plan ("Yes, manually approve edits"), so they keep the agent's words.
     public var isPlan: Bool { parts.contains { if case .plan = $0 { true } else { false } } }
+    /// The agent's own reviewer refused it, and the agent went on without it.
+    public var isHeld = false
+    /// This answer allows more than this one time.
+    public static func lasts(_ option: RemoteAsk.Option) -> Bool { option.kind != "allow_once" }
     /// Something was left out of `allow`.
     public var hasMoreOnTheMac = false
 
@@ -40,7 +44,8 @@ public struct PhoneAsk: Equatable, Sendable {
     /// itself (`RemoteTool.isCut`).
     static let titleLimit = 299
 
-    public init(_ ask: RemoteAsk) {
+    /// `takesLasting`: that Mac lets a phone allow it for good (`PhoneLink.takesFreeModes`).
+    public init(_ ask: RemoteAsk, takesLasting: Bool = false) {
         var tool = ask.tool
         let hasWholePlan = tool.takePlanFromDetail()
         let title = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -60,6 +65,7 @@ public struct PhoneAsk: Equatable, Sendable {
         case "fetch": "open this"
         default: "do this"
         }
+        isHeld = ask.isHeld == true
         isCut = tool.isCut == true || !hasWholePlan
         if tool.plan != nil { verb = "go ahead with its plan" }
         why = (!reason.isEmpty ? reason : tool.summary ?? input?["description"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
@@ -99,9 +105,10 @@ public struct PhoneAsk: Equatable, Sendable {
         if parts.isEmpty || (kind == "edit" && input == nil && tool.changes?.isEmpty != false) { isCut = true }
 
         let usable = ask.options.filter { RemotePhoneLimits.mayAnswer(kind: $0.kind) }
-        allow = isCut ? [] : usable.filter { $0.kind == "allow_once" }
+        let once = usable.filter { $0.kind == "allow_once" }, lasting = takesLasting ? usable.filter { $0.kind == "allow_always" } : []
+        allow = isCut ? [] : tool.plan != nil ? usable.filter { once.contains($0) || lasting.contains($0) } : once + lasting
         deny = usable.first { $0.kind == "reject_once" } ?? usable.first { $0.kind == "reject_always" }
-        hasMoreOnTheMac = isCut || ask.options.contains { $0.kind.hasPrefix("allow") && $0.kind != "allow_once" }
+        hasMoreOnTheMac = isCut || ask.options.contains { option in option.kind.hasPrefix("allow") && !once.contains(option) && !lasting.contains(option) }
     }
 
     private static func looksLikeJSON(_ text: String) -> Bool { text.hasPrefix("{") || text.hasPrefix("[") }

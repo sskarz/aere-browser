@@ -123,6 +123,8 @@ struct WritingBox: View {
     let isWriting: FocusState<Bool>.Binding
     /// Its own, where a page has more than one.
     var place = WritingPlace.box
+    /// Return on a real keyboard. Nil: it makes a line.
+    var send: (() -> Void)?
     @Environment(\.writingPage) private var page
     @Environment(\.verticalSizeClass) private var room
     @State private var seen = Seen()
@@ -147,6 +149,10 @@ struct WritingBox: View {
         // On its side, above a keyboard, the largest letters would leave no line of it to see.
         .dynamicTypeSize(...(room == .compact ? DynamicTypeSize.accessibility1 : .accessibility5))
         .focused(isWriting)
+        .realKeys(isWriting, stays: { send == nil }) { key in
+            if key == .send { if let send { send() } else { Keyboard.insertLine() } }
+            return key == .send
+        }
         .padding(.horizontal, Self.padding)
         .padding(.vertical, room == .compact ? 8 : Self.padding)
         .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card).strokeBorder(isWriting.wrappedValue ? Color.ink : .line, lineWidth: 2) }

@@ -1,5 +1,5 @@
 @testable import Aere_Browser
-import AereAgentKit
+@testable import AereAgentKit
 import Foundation
 import XCTest
 
@@ -28,15 +28,35 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
         func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
             let text = Self.text(content)
-            return try await withCheckedThrowingContinuation { next in lock.withLock { sent.append(text); turn = next } }
+            return try await withCheckedThrowingContinuation { next in lock.withLock { sent.append(text); told.append(text); turn = next } }
         }
         func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome {
             let answer: AgentChatSteerOutcome? = lock.withLock {
                 steered.append(Self.text(content))
+                told.append(Self.text(content))
                 return holdsSteers ? nil : steerAnswer
             }
             if let answer { return answer }
             return await withCheckedContinuation { next in lock.withLock { heldSteers.append(next) } }
+        }
+        /// What was allowed, in one line with the prompts and steers after it ("yes 1", …). The answers wait for `takeYeses`.
+        var heard: [String] { lock.withLock { told } }
+        private var told: [String] = []
+        private var yeses: [CheckedContinuation<Void, Never>] = []
+        var holdsYeses = false
+        var refuses: Set<String> = []
+        func allowHeld(_ approval: Data) async throws {
+            let id = String(decoding: approval, as: UTF8.self)
+            if lock.withLock({ holdsYeses }) {
+                await withCheckedContinuation { next in lock.withLock { yeses.append(next); told.append("yes " + id) } }
+            } else {
+                lock.withLock { told.append("yes " + id) }
+            }
+            if refuses.contains(id) { throw Boom() }
+        }
+        func takeYeses() {
+            let waiting = lock.withLock { defer { (yeses, holdsYeses) = ([], false) }; return yeses }
+            waiting.forEach { $0.resume() }
         }
         func answerHeldSteers(_ outcome: AgentChatSteerOutcome) {
             let waiting = lock.withLock { defer { heldSteers = [] }; return heldSteers }
@@ -44,7 +64,9 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         }
         func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async { lock.withLock { said.append(answer) } }
         var answers: [AgentChatPermissionAnswer] { lock.withLock { said } }
-        func cancel() async { end(.success(.cancelled)) }
+        /// The test ends the turn that was cancelled.
+        var holdsCancel = false
+        func cancel() async { if !holdsCancel { end(.success(.cancelled)) } }
         func close() async { end(.failure(AgentChatError.closed)) }
         var prompts: [String] { lock.withLock { sent } }
         var steers: [String] { lock.withLock { steered } }
@@ -197,6 +219,34 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(ready)
         XCTAssertEqual([step("a")?.status, step("c")?.status], [.completed, .failed])
         XCTAssertEqual(step("c")?.wasRefused, true)
+    }
+
+    /// (Real agents, 2026-12-29) After Stop, Claude Code, OpenCode and Antigravity say that the step failed and then end the turn: it read
+    /// "Couldn't wait 30 seconds".
+    func testStopIsNoFailureOfTheStepItEnds() async throws {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .none, agent: agent)
+        func steps() -> [AgentChatToolCall] {
+            chat.entries.compactMap { if case .activity(let activity) = $0.kind { activity.tools } else { nil } }.flatMap { $0 }
+        }
+        func command(_ id: String, _ status: AgentChatToolStatus) -> AgentChatToolCall { .init(id: id, title: "sleep 30", kind: "execute", status: status) }
+        agent.say(.toolCall(command("a", .inProgress)))
+        agent.say(.toolCallUpdate(command("a", .failed)))
+        agent.say(.toolCall(command("b", .inProgress)))
+        agent.say(.toolCall(command("c", .inProgress)))
+        let told = await until { steps().map(\.status) == [.failed, .inProgress, .inProgress] }
+        XCTAssertTrue(told)
+        agent.holdsCancel = true
+        chat.cancel()
+        agent.say(.toolCallUpdate(command("b", .failed)))
+        let failed = await until { steps().map(\.status) == [.failed, .failed, .inProgress] }
+        XCTAssertTrue(failed)
+        agent.end(.success(.cancelled))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        XCTAssertEqual(steps().map(\.tense), [.failed, .stopped, .stopped], "the first one failed by itself")
+        guard case .activity(let activity)? = chat.entries.first(where: { if case .activity = $0.kind { true } else { false } })?.kind else { return XCTFail() }
+        XCTAssertTrue(activity.summary.contains("1 failed"), activity.summary)
     }
 
     /// Bug class: a command left running ends in a later turn, and stood there a second time, or spun on.
@@ -548,6 +598,141 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(chat.draftToRestore?.text, "A long answer")
     }
 
+    // MARK: What Codex's own reviewer held back (2026-12-27)
+
+    private func held(_ id: String) -> AgentChatHeld {
+        var held = AgentChatHeld(codexReview: [
+            "threadId": "t", "reviewId": id, "review": ["status": "denied"], "action": ["type": "command", "source": "shell", "command": "push \(id)", "cwd": "/"],
+        ], steps: [:])!
+        held.approval = Data(id.utf8)
+        return held
+    }
+
+    /// The person allows what is on the card, `ids` one after the other.
+    private func allow(_ ids: [String], in chat: AgentPaneChat, _ agent: FakeAgent) async {
+        for id in ids { agent.say(.held(held(id))) }
+        for id in ids {
+            let shown = await until { chat.pendingPermission?.toolCall.title == "push \(id)" }
+            XCTAssertTrue(shown, id)
+            chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: "accept")
+        }
+    }
+
+    /// Nothing runs: the yes goes first, then its message. A second one allowed meanwhile needs no message of its own.
+    func testWhatIsAllowedAtRestIsToldBeforeItsMessage() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .none, agent: agent)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        agent.holdsYeses = true
+        await allow(["1", "2"], in: chat, agent)
+        let asked = await until { agent.heard.last == "yes 1" }
+        XCTAssertTrue(asked, "\(agent.heard)")
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"], "it hasn't taken the yes yet")
+        agent.takeYeses()
+        let went = await until { agent.prompts.count == 2 }
+        XCTAssertTrue(went)
+        XCTAssertEqual(agent.heard, ["First", "yes 1", "yes 2", AgentChatHeld.goAhead])
+        XCTAssertFalse(chat.hasMessageWaiting, "one message for both")
+        agent.end(.success(.endTurn))
+        let rests = await until { chat.phase == .ready }
+        XCTAssertTrue(rests)
+    }
+
+    /// Two in one turn, the second while the agent still takes the first: one message, after both.
+    func testWhatIsAllowedInATurnIsToldOnce() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        agent.holdsYeses = true
+        await allow(["1", "2"], in: chat, agent)
+        let asked = await until { agent.heard.last == "yes 1" }
+        XCTAssertTrue(asked)
+        agent.takeYeses()
+        let steered = await until { !agent.steers.isEmpty }
+        XCTAssertTrue(steered)
+        await settle()
+        XCTAssertEqual(agent.heard, ["First", "yes 1", "yes 2", AgentChatHeld.goAhead])
+        XCTAssertFalse(chat.hasMessageWaiting)
+    }
+
+    /// Stopped while the agent takes a yes, and then another one is allowed that it refuses: there is nothing to go ahead with.
+    func testAYesTheAgentRefusesIsNotSpokenOf() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .none, agent: agent)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        agent.holdsYeses = true
+        agent.refuses = ["2"]
+        await allow(["1"], in: chat, agent)
+        let asked = await until { agent.heard.last == "yes 1" }
+        XCTAssertTrue(asked)
+        chat.cancel()
+        await allow(["2"], in: chat, agent)
+        agent.takeYeses()
+        let refused = await until { agent.heard.last == "yes 2" && chat.phase == .ready && !chat.hasMessageWaiting }
+        XCTAssertTrue(refused, "\(agent.heard)")
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"])
+        guard case .notice(_, isProblem: true)? = chat.entries.last?.kind else {
+            return XCTFail("nobody stopped it: \(chat.entries.suffix(2).map(\.kind))")
+        }
+    }
+
+    /// Stopped before the agent took the message: it isn't sent again after the stop.
+    func testStopTakesBackWhatWasAllowed() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        agent.holdsSteers = true
+        await allow(["1"], in: chat, agent)
+        let steered = await until { agent.steers == [AgentChatHeld.goAhead] }
+        XCTAssertTrue(steered)
+        XCTAssertEqual(agent.heard, ["First", "yes 1", AgentChatHeld.goAhead])
+        chat.cancel()
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        agent.answerHeldSteers(.noTurnRunning)
+        // (Its row goes once the answer is there.)
+        let isBack = await until { !chat.entries.contains { $0.from == AgentPaneChat.codexAnswerSource } }
+        XCTAssertTrue(isBack)
+        await settle()
+        XCTAssertEqual(chat.phase, .ready)
+        XCTAssertEqual(agent.prompts, ["First"])
+    }
+
+    /// Another agent takes over, or the chat is deleted, at the very end of the turn: what this one hasn't heard goes nowhere.
+    func testWhatWasAllowedStaysWithItsAgent() async {
+        let agent = FakeAgent()
+        // Its program takes nothing into a running turn: the yes waits in line.
+        let next = await runningChat(.codex, steering: .none, agent: agent)
+        await allow(["1"], in: next, agent)
+        XCTAssertTrue(next.hasMessageWaiting)
+        XCTAssertTrue(next.stopForNext().isEmpty)
+        await settle()
+        XCTAssertEqual(agent.heard, ["First"])
+        XCTAssertTrue(notices(next).contains { $0.hasPrefix("Taken back: ") }, "\(notices(next))")
+        XCTAssertFalse(notices(next).contains { $0.hasPrefix("Allowed once: ") }, "\(notices(next))")
+
+        let slow = FakeAgent()
+        let deleted = await runningChat(.codex, steering: .codexTurnSteer, agent: slow)
+        slow.holdsYeses = true
+        await allow(["1"], in: deleted, slow)
+        let asked = await until { slow.heard.last == "yes 1" }
+        XCTAssertTrue(asked)
+        slow.end(.success(.endTurn))
+        let ready = await until { deleted.phase == .ready }
+        XCTAssertTrue(ready)
+        deleted.setAside()
+        deleted.takeBack()
+        slow.takeYeses()
+        await settle()
+        XCTAssertFalse(deleted.hasMessageWaiting)
+        XCTAssertEqual(slow.heard, ["First", "yes 1"])
+        XCTAssertEqual(notices(deleted).filter { $0.contains("couldn't be sent") }, [])
+    }
+
     override func setUpWithError() throws {
         try super.setUpWithError()
         AgentPaneQueueSettings.antigravityOverride = false
@@ -564,6 +749,100 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
             chat.handle(.toolCall(AgentChatToolCall(id: id, title: id, kind: "other", status: status, detail: nil)))
         }
         XCTAssertEqual(chat.runningTools, 2)
+    }
+
+    /// What paid last time is shown until the agent says it, but not for ever: one that doesn't say it gets no tag.
+    func testAnOldTagGoesWhenTheAgentNeverSaysWhoPays() async {
+        AgentPaneOptionsMemory.clear()
+        AgentPaneChat.paySaidWithin = .milliseconds(300)
+        addTeardownBlock { @MainActor in
+            AgentPaneChat.paySaidWithin = .seconds(35)
+            AgentPaneOptionsMemory.clear()
+        }
+        let plan = AgentPay(.plan, "Max plan")
+        let bare = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "a", choices: [.init(value: "a", name: "A"), .init(value: "b", name: "B")])
+        AgentPaneOptionsMemory.remember([bare.paid { _ in plan }], for: .claude)
+        let chat = makeChat(.claude, steering: .none, agent: FakeAgent())
+        chat.handle(.configOptions([bare]))
+        XCTAssertEqual(chat.modelOption?.currentPay, plan, "last time's, meanwhile")
+        let isGone = await until { chat.modelOption?.currentPay == nil }
+        XCTAssertTrue(isGone)
+        XCTAssertNil(AgentPaneOptionsMemory.paying([bare], for: .claude)[0].currentPay, "nor in the next chat")
+    }
+
+    /// (2026-12-29) What the person allows for a project holds where they said it: in that folder, and not in a thread that only reads.
+    func testAProjectsRulesGoByTheThreadsFolderAndMode() async throws {
+        let project = UUID(), chat = await runningChat(.claude, steering: .none, agent: FakeAgent())
+        chat.projectSpaceID = project
+        AgentPaneOptionsMemory.clear()
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectCoordinator.forget(project)
+                AgentPaneOptionsMemory.clear()
+            }
+        }
+        func asks(_ id: String, _ command: String, helper: String? = nil, cwd: String? = nil) -> AgentChatPermissionRequest {
+            var call = AgentChatToolCall(id: id, title: command, kind: "execute", status: .pending,
+                                         detail: "{\"command\":\"\(command)\"\(cwd.map { ",\"cwd\":\"\($0)\"" } ?? "")}")
+            call.helper = helper
+            return AgentChatPermissionRequest(id: "p" + id, toolCall: call, options: [.init(id: "once", name: "Allow", kind: "allow_once")])
+        }
+        func runs(_ id: String, _ command: String) {
+            var call = asks(id, command).toolCall
+            chat.handle(.toolCall(call))
+            call.status = .completed
+            chat.handle(.toolCallUpdate(call))
+        }
+        func answer(_ request: AgentChatPermissionRequest) -> String? { ProjectCoordinator.standingAnswer(for: request, in: chat) }
+        for request in [asks("0", "npm test"), asks("0", "npm test", cwd: "/a"), asks("0", "cd /a && npm test")] {
+            XCTAssertTrue(ProjectCoordinator.wouldHold(request, in: chat), request.toolCall.title)
+            ProjectCoordinator.allow(try XCTUnwrap(ProjectCoordinator.rule(for: request, in: chat)), in: project)
+            XCTAssertEqual(answer(request), "once", request.toolCall.title)
+        }
+        XCTAssertFalse(ProjectCoordinator.wouldHold(asks("0", "cd sub && npm test"), in: chat), "it would be asked about again")
+        XCTAssertNil(answer(asks("0", "npm test", helper: "h")), "a helper may have a folder of its own")
+
+        // What Codex says about a command isn't the command, nor the file it changes.
+        var said = asks("0", "npm test", cwd: "/a")
+        said.toolCall.detailIsReason = true
+        XCTAssertNil(answer(said))
+
+        // A thread that only reads or plans.
+        func mode(_ current: String) -> AgentChatConfigOption {
+            AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: current,
+                                  choices: [.init(value: "default", name: "Default"), .init(value: "plan", name: "Plan Mode")])
+        }
+        for kind in ["edit", "read"] { ProjectCoordinator.allow(kind, in: project) }
+        func file(_ kind: String) -> AgentChatPermissionRequest {
+            let path = FileManager.default.temporaryDirectory.appendingPathComponent("a.swift").path
+            return AgentChatPermissionRequest(id: "f", toolCall: AgentChatToolCall(id: "f", title: "a.swift", kind: kind, status: .pending, paths: [path]),
+                                              options: [.init(id: "once", name: "Allow", kind: "allow_once")])
+        }
+        chat.handle(.configOptions([mode("plan")]))
+        XCTAssertTrue(chat.onlyReads)
+        XCTAssertNil(answer(asks("0", "npm test")))
+        XCTAssertFalse(ProjectCoordinator.wouldHold(asks("0", "npm test"), in: chat))
+        XCTAssertNil(answer(file("edit")))
+        XCTAssertEqual(answer(file("read")), "once")
+        var own = mode("config")
+        own.choices.append(.init(value: "config", name: "Your Codex config", description: CodexAppServerClient.ownReadOnlyDetail))
+        chat.handle(.configOptions([own]))
+        XCTAssertTrue(chat.onlyReads)
+        chat.handle(.configOptions([mode("default")]))
+        XCTAssertFalse(chat.onlyReads)
+        var folder = file("edit")
+        folder.toolCall.goesFurther = true
+        XCTAssertNil(answer(folder), "more than this change")
+        XCTAssertEqual(answer(asks("0", "npm test")), "once")
+        XCTAssertEqual(answer(file("edit")), "once")
+
+        runs("1", "npm run build")
+        XCTAssertEqual(answer(asks("2", "npm test")), "once", "still in the folder")
+        runs("3", "cd sub")
+        XCTAssertNil(answer(asks("4", "npm test")))
+        XCTAssertFalse(ProjectCoordinator.wouldHold(asks("4", "npm test"), in: chat))
+        XCTAssertEqual(answer(asks("4", "npm test", cwd: "/a")), "once", "it says where it runs")
+        XCTAssertEqual(answer(asks("4", "cd /a && npm test")), "once", "so does this one")
     }
 
     private func makeChat(_ kind: AgentPaneAgentKind, steering: AgentChatSteering, agent: FakeAgent) -> AgentPaneChat {
@@ -676,6 +955,16 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         await wrapper.close()
     }
 
+    /// (Play-test) The same for what the person allows: it never reached Codex in the real app.
+    func testTheDeferredClientPassesOnWhatIsAllowed() async throws {
+        let agent = SteeringAgent()
+        let wrapper = AgentPaneDeferredClient { .init(client: agent, cleanup: {}) }
+        _ = try await wrapper.start()
+        try await wrapper.allowHeld(Data("yes".utf8))
+        XCTAssertEqual(agent.allowed, [Data("yes".utf8)])
+        await wrapper.close()
+    }
+
     /// A saved key is read while the launch is worked out, inside the wrapper: whoever starts it still hears of macOS' question.
     func testAQuestionInsideTheDeferredClientReachesWhoeverStartsIt() async throws {
         actor Heard {
@@ -706,6 +995,10 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
         func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason { .endTurn }
         func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome { .joinedTurn }
+        private let lock = NSLock()
+        private var approvals: [Data] = []
+        var allowed: [Data] { lock.withLock { approvals } }
+        func allowHeld(_ approval: Data) async throws { lock.withLock { approvals.append(approval) } }
         func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
         func cancel() async {}
         func close() async { feed.finish() }

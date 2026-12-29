@@ -2,7 +2,8 @@
 //  DownloadsScreen.swift
 //  Aere Browser (iPhone)
 //
-//  In the Library: the files that pages gave, by day, and those on their way. iOS shows a file, and saves or sends it on from there.
+//  In the Library: the files that pages gave, by day, and those on their way. iOS shows a file, and saves or sends it on from there. The newest few also have a
+//  short sheet of their own: where "Show" goes as a file comes.
 //
 
 import AereBrowserKit
@@ -22,7 +23,7 @@ struct DownloadsList: View {
         SettingsList(scene: .files) {
             ForEach(Self.days(files), id: \.day) { day in
                 Section {
-                    ForEach(day.files) { file in FileRow(file: file) { show(file) } }
+                    ForEach(day.files) { file in FileRow(file: file, shown: $shown) }
                         .onDelete { places in model.downloads.remove(Set(places.map { day.files[$0].id })) }
                 } header: { Text(HistoryList.name(of: day.day)).font(.small).soft().textCase(nil) }
             }
@@ -31,14 +32,9 @@ struct DownloadsList: View {
         .overlay { if files.isEmpty { Text("Nothing yet").soft().transition(.opacity) } }
         .animation(.fade, value: files.isEmpty)
         .quickLookPreview($shown)
+        .asksInSheet(shown != nil)
         // What is in the list has been seen.
         .onChange(of: model.downloads.files.unseen.map(\.id), initial: true) { _, new in new.filter { !model.downloads.files.isPrivate($0) }.forEach(model.downloads.files.seen) }
-    }
-
-    /// (One that somebody shared a Space with is offered as that.)
-    private func show(_ file: PhoneFile) {
-        guard let url = model.downloads.files.url(of: file.id), PhoneShare.canBe(url) else { return shown = model.downloads.files.url(of: file.id) }
-        Task { if case .success(let share) = await BrowserModel.read(url) { model.offer(share) } else { shown = url } }
     }
 
     private static func days(_ files: [PhoneFile]) -> [(day: Date, files: [PhoneFile])] {
@@ -46,9 +42,70 @@ struct DownloadsList: View {
     }
 }
 
+/// As high as what is in it. The rest is a tap away.
+struct NewestDownloads: View {
+    @Environment(BrowserModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var height
+    @State private var shown: URL?
+    @State private var high = 320.0
+
+    var body: some View {
+        let files = model.downloads.files.newest()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 14) {
+                    PenHeading(text: "Downloads", size: 24).padding(.leading, 6).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    // (On its side a phone gives it the whole screen, without the handle.)
+                    if height == .compact { RoundButton(icon: .close, name: "Close") { dismiss() } }
+                }
+                SettingsCard {
+                    ForEach(files) { FileRow(file: $0, shown: $shown).padding(.horizontal, 14).padding(.vertical, 8) }
+                    library
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 28)
+            .padding(.bottom, 12)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { high = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // (Below a closed iPhone Duo's clock and camera: nothing to keep clear of at its side.)
+        .withoutStrip()
+        .background(Color.paper.ignoresSafeArea())
+        .quickLookPreview($shown)
+        .asksInSheet(shown != nil)
+        .onChange(of: files.filter { $0.isNew && $0.state == .here }.map(\.id), initial: true) { _, new in new.forEach(model.downloads.files.seen) }
+        // (The last one was deleted.)
+        .onChange(of: files.isEmpty) { _, isEmpty in if isEmpty, model.sheet == .downloads { model.sheet = nil } }
+        .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.height(high)])
+        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color.paper)
+    }
+
+    private var library: some View {
+        Button { model.sheet = .library(.downloads) } label: {
+            HStack(spacing: 11) {
+                PenMark(.shelf, side: 22).frame(width: 30)
+                Text("Library").bold().frame(maxWidth: .infinity, alignment: .leading)
+                PenMark(.next, side: 14).foregroundStyle(Color.ink.opacity(0.5))
+            }
+            .foregroundStyle(Color.ink)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 54)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.press)
+    }
+}
+
 private struct FileRow: View {
     let file: PhoneFile
-    let show: () -> Void
+    /// The one that iOS has on screen.
+    @Binding var shown: URL?
     @Environment(BrowserModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
@@ -96,6 +153,12 @@ private struct FileRow: View {
         }
     }
 
+    /// (One that somebody shared a Space with is offered as that.)
+    private func show() {
+        guard let url = model.downloads.files.url(of: file.id), PhoneShare.canBe(url) else { return shown = model.downloads.files.url(of: file.id) }
+        Task { if case .success(let share) = await BrowserModel.read(url) { model.offer(share) } else { shown = url } }
+    }
+
     private var sizeText: some View { Text(size).font(.footnote).soft().monospacedDigit().accessibilityHidden(true) }
 
     private func button(_ icon: PenIcon, _ word: String, _ action: @escaping () -> Void) -> some View {
@@ -125,7 +188,7 @@ private struct FileLine: View {
     var body: some View {
         ZStack(alignment: .leading) {
             Squiggle(wave: 18).stroke(Color.line, style: Self.pen)
-            if share == nil, isRunning { InkLine(line: 2.2, isSoft: false).transition(.opacity) } else {
+            if share == nil, isRunning { InkLine(line: 2.2).transition(.opacity) } else {
                 Squiggle(wave: 18).stroke(isRunning ? Color.signal : Color.inkSoft, style: Self.pen)
                     .mask(alignment: .leading) { GeometryReader { space in Rectangle().frame(width: space.size.width * (share ?? 0)) } }
                     .transition(.opacity)

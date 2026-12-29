@@ -12,8 +12,8 @@ each agent's OWN sign-in, unmodified, out of sight:
 | Codex | `codex app-server` `account/login/start {type: chatgpt}` (as the "ChatGPT plan" line) | `~/.codex` |
 | OpenCode | `opencode serve --hostname 127.0.0.1 --port 0` with a random `OPENCODE_SERVER_PASSWORD`; `/api/integration/{id}/connect/oauth` per provider | OpenCode's own files |
 
-Stages (the sheet's accessibility value): `asking` → `choose` (one button per way the agent offers; API-key methods left
-out, "Sign in with a code instead" last) → `waiting` ("Finish in your browser", the one-time code when the program
+Stages (the sheet's accessibility value): `asking` → `choose` (one button per way the agent offers; the agent's own
+API-key methods left out; "Use an API key" is Aere's, and last: [your own API keys](own-api-keys.md)) → `waiting` ("Finish in your browser", the one-time code when the program
 printed one, "Open the sign-in page", a box for a code the page gives) → `done` (the account from ACP `auth/status`) or
 `failed` (the agent's own words + Try again). Cancel / Esc ends what the sheet started (the agent, its login program,
 OpenCode's server). Only a finished sign-in clears the row's "Signed out".
@@ -23,7 +23,7 @@ OpenCode's server). Only a finished sign-in clears the row's "Signed out".
 - Aere never reads, copies or stores an agent's sign-in. It reads only the address, the code and the exit status of a
   login program, and the output is never logged.
 - A terminal method's `env` is never applied. An older `_meta["terminal-auth"]` command must be an absolute path to a program.
-- OpenCode: only `/api/integration…` routes on 127.0.0.1, and `DELETE /api/credential/{id}` to sign one account out
+- OpenCode: only `/api/integration…` routes on 127.0.0.1, `GET /api/model` ([what pays](what-pays.md)) and `DELETE /api/credential/{id}` to sign one account out
   (`mayAsk`; never reading `/api/credential`, which lists secrets); ids are checked segment by segment. The API is marked experimental in OpenCode 2.5.1; an OpenCode without it gets "Update OpenCode".
 - Antigravity terms §6: third-party UI over ACP with the unmodified agy and its own Google sign-in is allowed; token
   reuse is not. Google's "Make sure that you downloaded this app from Google" page is Google's usual check for agy.

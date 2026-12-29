@@ -17,6 +17,8 @@ enum Setup: Hashable {
     case add
     /// Which agent, and how it works.
     case who
+    /// What it may do by itself.
+    case mode
     case mac, folder
     /// The agent works in a copy of its own, or in the person's files.
     case own
@@ -40,11 +42,30 @@ extension RemoteOption {
         return String(last.range(of: " (").map { last[..<$0.lowerBound] } ?? last)
     }
 
+    /// "Ask for approval" as "Ask", where the box has no room for it. The same words as on the Mac.
+    static func brief(_ name: String, look: AgentModeLook?) -> String {
+        let name = short(name)
+        guard name.count > 11 else { return name }
+        return switch look {
+        case .reads: "Read"
+        case .asks: "Ask"
+        case .edits: "Edit"
+        case .checks: "Auto"
+        case .free: "Full"
+        case nil: name
+        }
+    }
+
     /// How much it thinks, beside the model's name. Nil for the agent's own default: "Opus Default" says nothing.
     var level: String? { choice.map { Self.level($0.name) }.flatMap { ["", "default"].contains($0.lowercased()) ? nil : $0 } }
 
     /// "high" as "High", however an agent writes it.
     static func level(_ name: String) -> String { let name = short(name); return name.prefix(1).uppercased() + name.dropFirst() }
+}
+
+extension [RemoteOption] {
+    /// What pays for the model that is picked.
+    var pay: AgentPay? { first { $0.kind == "model" }?.choice?.pay }
 }
 
 // MARK: - In the box
@@ -78,14 +99,15 @@ struct SetupChips<Mark: View>: View {
     var body: some View {
         let model = options.first { $0.kind == "model" }?.choice, mode = options.first { $0.kind == "mode" }?.choice
         let think = options.first { $0.kind == "thought_level" }
-        // Long names and large letters need the room: the marks that it opens go first, then how much it thinks.
+        // Long names and large letters need the room: the marks that it opens go first, then how much it thinks, then all but a word of what it may do.
         ZStack(alignment: .leading) {
             ViewThatFits(in: .horizontal) {
                 ForEach([2, 1, 0], id: \.self) { room in
                     HStack(spacing: 0) { chips(model, think, mode, room: room) }
                 }
+                if !textSize.isAccessibilitySize { HStack(spacing: 0) { chips(model, think, mode, room: 0, isBrief: true) } }
                 // Side by side the largest leave "G…" of a name.
-                if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, room: 0) } }
+                if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, room: 0, isStacked: true) } }
             }
             // Made anew for another agent: one that didn't fit for a while came back as wide as what it had said before, with its mark over "Auto".
             .id([name] + options.map(\.id))
@@ -95,28 +117,43 @@ struct SetupChips<Mark: View>: View {
         .animation(.fade, value: name)
     }
 
-    @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ think: RemoteOption?, _ mode: RemoteOption.Choice?, room: Int) -> some View {
+    @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ think: RemoteOption?, _ mode: RemoteOption.Choice?, room: Int, isStacked: Bool = false, isBrief: Bool = false) -> some View {
+        // Beside what pays the largest left "Opu…" of a name: there it goes below it.
+        let lines = isStacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout(spacing: 8))
         chip("Picks who does it", isWhole: room == 2) {
-            mark
-            Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).minimumScaleFactor(room == 0 ? 0.85 : 1).contentTransition(.opacity)
+            lines {
+                HStack(spacing: 8) {
+                    mark
+                    Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).minimumScaleFactor(room == 0 ? 0.85 : 1).contentTransition(.opacity)
+                }
+                if let pay = model?.pay { PayTag(pay: pay) }
+            }
+            .padding(.vertical, isStacked && model?.pay != nil ? 5 : 0)
             if room > 0, let level = think?.level { Text(verbatim: level).soft().lineLimit(1).contentTransition(.opacity).accessibilityHidden(true) }
         }
         .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")
         if let mode {
-            chip("Picks what it may do", isWhole: room == 2) { Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity) }.layoutPriority(1)
+            let look = AgentModeLook(value: mode.value, name: mode.name)
+            chip("Picks what it may do", opens: .mode, isWhole: room == 2) {
+                if room > 0, let look { ModeMark(look: look, side: 17) }
+                Text(verbatim: isBrief ? RemoteOption.brief(mode.name, look: look) : RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity)
+            }
+            .accessibilityLabel(Text(verbatim: RemoteOption.short(mode.name)))
+            .foregroundStyle(look == .free ? Color.signal : .ink)
+            .layoutPriority(1)
         }
     }
 
-    private func chip(_ hint: String, isWhole: Bool, @ViewBuilder label: () -> some View) -> some View {
-        Button { setup = setup == .who ? nil : .who } label: {
+    private func chip(_ hint: String, opens asks: Setup = .who, isWhole: Bool, @ViewBuilder label: () -> some View) -> some View {
+        Button { setup = setup == asks ? nil : asks } label: {
             HStack(spacing: 8) {
                 label()
-                if isWhole { PenMark(.down, side: 11, weight: 3).rotationEffect(.degrees(setup == .who ? 180 : 0)).opacity(0.7) }
+                if isWhole { PenMark(.down, side: 11, weight: 3).rotationEffect(.degrees(setup == asks ? 180 : 0)).opacity(0.7) }
             }
             .font(.system(.subheadline, design: .rounded, weight: .heavy))
             .padding(.horizontal, 10)
             .frame(minHeight: 36)
-            .background { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.ink.opacity(setup == .who ? 0.1 : 0)) }
+            .background { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.ink.opacity(setup == asks ? 0.1 : 0)) }
             .frame(minHeight: 48)
             .contentShape(.rect)
         }
@@ -140,9 +177,11 @@ struct WhereLine: View {
     @Binding var setup: Setup?
     @State private var width: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var textSize
+    private let app = AppModel.shared
 
     var body: some View {
         if let link {
+            let pay = pay
             HStack(spacing: 0) {
                 part(isNew ? .mac : .again, hint: isNew ? "Picks the Mac it runs on" : "Offers a new chat here") {
                     MacMark(link: link)
@@ -171,10 +210,19 @@ struct WhereLine: View {
                     .layoutPriority(1)
                     .transition(.opacity)
                 }
+                if pay != nil || showsUsage { Spacer(minLength: 0) }
+                // (A new one has it on the model, in the box.)
+                if let pay {
+                    Button { setup = setup == .who ? nil : .who } label: { PayTag(pay: pay).padding(.horizontal, 4).frame(minHeight: 30).contentShape(Rectangle().inset(by: -7)) }
+                        .buttonStyle(.press)
+                        .accessibilityLabel("Model, \(pay.name)")
+                        .accessibilityHint("Picks the model")
+                        .layoutPriority(2)
+                        .transition(.opacity)
+                }
                 if let chat, showsUsage {
-                    Spacer(minLength: 0)
                     // Where the names need the room the ring says it alone.
-                    UsageButton(link: link, chat: chat, hasWords: textSize <= .xLarge && width > (folder != nil && isOwnCopy != nil ? 390 : 300), setup: $setup).fixedSize().transition(.opacity)
+                    UsageButton(link: link, chat: chat, hasWords: textSize <= .xLarge && width > (folder != nil && isOwnCopy != nil ? 390 : 300) + (folder != nil && pay != nil ? 60 : 0), setup: $setup).fixedSize().transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -185,11 +233,18 @@ struct WhereLine: View {
             .animation(.fade, value: folder)
             .animation(.fade, value: isOwnCopy)
             .animation(.fade, value: showsUsage)
+            .animation(.fade, value: pay)
         }
     }
 
-    /// Large letters on a narrow phone: the names of the Mac and the folder need the room, and the symbol says whose files.
-    private var isTight: Bool { textSize > .xLarge && width < 480 }
+    /// Of a chat that runs. Not while another agent is about to take it over: that one's is on its chip.
+    private var pay: AgentPay? {
+        guard let link, let chat, app.nextAgent(of: chat) == nil else { return nil }
+        return link.options(in: chat)?.pay
+    }
+
+    /// Large letters on a narrow phone, or what pays beside it: the names of the Mac and the folder need the room, and the symbol says whose files.
+    private var isTight: Bool { textSize > .xLarge && width < 480 || pay != nil && width < 430 }
 
     /// Something is known of it.
     private var showsUsage: Bool {
@@ -246,6 +301,8 @@ struct SetupCard: View {
     @State private var headTall: CGFloat = 0
     /// Whether there was a folder to go without when one was taken: the list stays as it is until the card is gone.
     @State private var hadFolder: Bool?
+    /// A mode in which the agent never asks was pressed.
+    @State private var warning: FreeMode?
     @FocusState private var hasKeyboard: Bool
     private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
@@ -253,7 +310,7 @@ struct SetupCard: View {
 
     /// Who the card is about when it isn't the chat's own agent: whoever gets a new chat, or this one's next message.
     private var to: Addressee? { chat == nil ? app.addressee(in: box) : app.nextAgent(of: chat) }
-    private var options: [RemoteOption] { chat.flatMap { app.nextAgent(of: $0) == nil ? link?.options(in: $0) ?? [] : nil } ?? (chat == nil ? app.options(in: box) : app.options(of: to)) }
+    private var options: [RemoteOption] { chat.flatMap { app.nextAgent(of: $0) == nil ? link?.options(in: $0) ?? [] : nil } ?? app.options(in: box, of: to) }
     private var wanted: String { words.trimmingCharacters(in: .whitespaces) }
     private func isWanted(_ name: String) -> Bool { wanted.isEmpty || name.localizedStandardContains(wanted) }
 
@@ -279,8 +336,11 @@ struct SetupCard: View {
                         .putsKeyboardAway(byTap: false)
                 }
                 .defaultScrollAnchor(start)
+                .showsNewFolder()
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
+                // (No further than it has to.)
+                .onChange(of: app.keyedCommand) { if asks == .commands, let name = app.keyedCommand { scroll.scrollTo(name) } }
                 .onChange(of: app.showsTokens) { reveals = asks == .usage && app.showsTokens }
                 // On a small phone what unfolds is below the card's edge: its row goes to the top.
                 .onChange(of: tall) {
@@ -312,6 +372,7 @@ struct SetupCard: View {
         .onChange(of: hasSearch) { if !hasSearch { words = "" } }
         // Asked for again before it was gone.
         .onChange(of: setup) { if setup == asks { hadFolder = nil } }
+        .warns(of: $warning)
         // Asked again when that Mac is back.
         .task(id: "\(link?.isOn == true) \(folderOnScreen ?? "")") { if asks == .folder { await look(in: folderOnScreen) } }
         // (The words that look for a command are written in the box.)
@@ -403,12 +464,18 @@ struct SetupCard: View {
 
     @ViewBuilder private var page: some View {
         switch deep.last {
-        case .option(let id)?: if let option = options.first(where: { $0.id == id }) { choices(of: option) }
+        case .option(let id)?: if let option = options.first(where: { $0.id == id }) { if option.kind == "mode" { modes(of: option) } else { choices(of: option) } }
         case .folder(let path, _)?: folders(in: path)
         case nil:
             switch asks {
             case .add: add
             case .who: who
+            case .mode:
+                if let option = options.first(where: { $0.kind == "mode" }) {
+                    Text(verbatim: "What \(agentName) may do").font(.system(.footnote, design: .rounded, weight: .heavy)).soft().padding(.horizontal, 9).padding(.top, 7).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
+                    modes(of: option)
+                }
+                if let chat, to == nil, let problem = link?.pickProblem(in: chat) { Text(verbatim: problem).font(.footnote).foregroundStyle(Color.signal).padding(9).transition(.opacity) }
             case .mac: macs
             case .folder: places
             case .own: own
@@ -459,12 +526,14 @@ struct SetupCard: View {
     // MARK: "/"
 
     private var commands: some View {
-        let found = PhoneCommands.found(PhoneCommands.query(app.words(in: box)) ?? "", in: app.offeredCommands(in: box))
+        let found = app.foundCommands(in: box)
         return LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(found) { command in
                 row("/" + command.name, note: command.inNewChat == true ? "In a new chat" : nil, below: command.line.isEmpty ? command.hint : command.line, isPicked: false) { EmptyView() } action: {
                     app.take(command, in: box) { setup = $0 }
                 }
+                .background { if command.name == app.keyedCommand { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.ink.opacity(0.08)) } }
+                .id(command.name)
             }
             if found.isEmpty { nothing("Nothing by that name") }
         }
@@ -493,12 +562,7 @@ struct SetupCard: View {
             Group {
                 if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
                 else if option.kind == "model", option.offered.count <= 5 { choices(of: option) }
-                else if option.kind == "mode" {
-                    ViewThatFits(in: .horizontal) {
-                        ModeLine(option: option) { pick($0, for: option) }
-                        further(option)
-                    }
-                } else { further(option) }
+                else { further(option) }
             }
             .transition(.inTurn)
         }
@@ -537,9 +601,10 @@ struct SetupCard: View {
         }
     }
 
-    private func pick(_ value: String, for option: RemoteOption) {
+    /// `isSure`: the person was warned of it.
+    private func pick(_ value: String, for option: RemoteOption, isSure: Bool = false) {
         guard value != option.value else { return }
-        if let chat, to == nil { link?.pick(value, for: option.id, in: chat) } else { app.pick(value, for: option.id, of: chat == nil ? nil : to, in: box) }
+        if let chat, to == nil { link?.pick(value, for: option.id, isSure: isSure, in: chat) } else { app.pick(value, for: option.id, of: chat == nil ? nil : to, in: box, isSure: isSure) }
     }
 
     private func tile(_ to: Addressee) -> some View {
@@ -574,7 +639,7 @@ struct SetupCard: View {
     /// Without more to pick or to say that was all.
     private func choose(_ to: Addressee) {
         if let chat {
-            withAnimation(.fade) { app.hand(chat, to: to == ownAgent ? nil : to) }
+            withAnimation(.fade) { app.hand(chat, to: to, isItsOwn: to == ownAgent) }
         } else { withAnimation(.fade) { app.address(to, in: box) } }
         if box == .newProject || (app.options(of: to).isEmpty && !app.looksForOptions(of: to) && !app.isSignedOut(to)) { close() }
     }
@@ -588,7 +653,10 @@ struct SetupCard: View {
                 pair {
                     Text(verbatim: option.name).bold().lineLimit(1).minimumScaleFactor(isLarge ? 0.7 : 1)
                     if !isLarge { Spacer(minLength: 4) }
-                    Text(verbatim: option.choice.map { RemoteOption.short($0.name) } ?? option.value).soft().lineLimit(1).contentTransition(.opacity)
+                    HStack(spacing: 8) {
+                        Text(verbatim: option.choice.map { RemoteOption.short($0.name) } ?? option.value).soft().lineLimit(1).contentTransition(.opacity)
+                        if let pay = option.choice?.pay { PayTag(pay: pay) }
+                    }
                 }
                 if isLarge { Spacer(minLength: 0) }
                 PenMark(.next, side: 13, weight: 2.8).soft()
@@ -602,15 +670,45 @@ struct SetupCard: View {
 
     private func choices(of option: RemoteOption) -> some View {
         let all = option.offered.filter { isWanted($0.name) || isWanted($0.group ?? "") && !wanted.isEmpty }
+        // (Of all that is there, not only of what was found.)
+        let isGrouped = option.offered.contains { $0.group?.isEmpty == false }, pays = Dictionary(grouping: option.offered) { isGrouped ? $0.group ?? "" : "" }.mapValues { AgentPay.shared($0.map(\.pay)) }
+        let one = isGrouped ? nil : pays[""] ?? nil
         return LazyVStack(alignment: .leading, spacing: 0) {
+            // (On the card from the start: when what pays came later, it pushed the rows away from under the finger.)
+            if !all.isEmpty, one != nil || deep.isEmpty && !isGrouped { PayHeading(name: option.name, pay: one).padding(.top, 6).padding(.bottom, 2).transition(.inTurn) }
             ForEach(Array(all.enumerated()), id: \.element.value) { index, choice in
+                let over = isGrouped ? choice.group.flatMap { $0.isEmpty ? nil : pays[$0] ?? nil } : one
                 if let group = choice.group, !group.isEmpty, index == 0 || all[index - 1].group != group {
-                    Text(verbatim: group).font(.system(.footnote, design: .rounded, weight: .heavy)).soft().padding(.horizontal, 9).padding(.top, index == 0 ? 4 : 12).padding(.bottom, 2)
+                    if index > 0 { Rectangle().fill(Color.line).frame(height: 1.5).padding(.horizontal, 9).padding(.top, 6) }
+                    PayHeading(name: group, pay: over).padding(.top, index == 0 ? 4 : 10).padding(.bottom, 2)
                 }
                 // What it is for: only where there is a page for it.
-                row(choice.name, below: deep.isEmpty ? nil : choice.line, isPicked: choice.value == option.value) { EmptyView() } action: { pick(choice.value, for: option) }
+                row(choice.name, below: deep.isEmpty ? nil : choice.line, pay: choice.pay == over ? nil : choice.pay, isPicked: choice.value == option.value) { EmptyView() } action: { pick(choice.value, for: option) }
             }
             if all.isEmpty { nothing("Nothing found") }
+        }
+    }
+
+    private var agentName: String { chat.flatMap { to == nil ? link?.chats[$0]?.state.agentName : nil } ?? app.name(of: to) }
+
+    /// Each with its symbol and the agent's words for it. Those in which it never asks come after a warning. (An older Aere there takes them only
+    /// at the Mac: they stand here all the same, so that nobody looks for them.)
+    private func modes(of option: RemoteOption) -> some View {
+        ForEach(option.choices) { choice in
+            let look = AgentModeLook(value: choice.value, name: choice.name), isPicked = choice.value == option.value, isFree = choice.onlyThere == true && !isPicked, isThere = isFree && link?.takesFreeModes != true
+            row(RemoteOption.short(choice.name), note: isThere ? "On the Mac" : nil, below: choice.line, isPicked: isPicked) { if let look { ModeMark(look: look, side: 22) } } action: {
+                if isFree, let link {
+                    warning = FreeMode(link: link, agent: agentName, value: choice.value, name: choice.name) {
+                        pick(choice.value, for: option, isSure: true)
+                        if asks == .mode { close() }
+                    }
+                    return
+                }
+                pick(choice.value, for: option)
+                if asks == .mode { close() }
+            }
+            .foregroundStyle(look == .free ? Color.signal : .ink)
+            .disabled(isThere)
         }
     }
 
@@ -666,6 +764,14 @@ struct SetupCard: View {
                             Button { go(.folder(path: folder.path, name: folder.name)) } label: { deeper(folder.name) { PenMark(.folder, side: 21) } }.buttonStyle(.pressRow)
                         }
                         if let problem = look.problem { nothing(problem) } else if all.isEmpty { nothing(look.folders.isEmpty ? "No folders" : "Nothing found") }
+                        if let link, wanted.isEmpty, let place = look.path, NewFolderRow.isShown(in: look, home: (looks[""] ?? nil)?.path, on: link) {
+                            NewFolderRow(link: link, place: place, inset: 9) { new in
+                                looks[path ?? ""] = look.with(new)
+                                // (There is nothing in it to ask that Mac for.)
+                                looks[new.path] = RemoteFolders(path: new.path, parent: look.path, folders: [])
+                                if folderOnScreen == path { go(.folder(path: new.path, name: new.name)) }
+                            }
+                        }
                     }
                 } else {
                     HStack {
@@ -706,16 +812,17 @@ struct SetupCard: View {
 
     // MARK: Rows
 
-    private func row(_ name: String, note: String? = nil, below: String? = nil, isPicked: Bool, @ViewBuilder mark: () -> some View, action: @escaping () -> Void) -> some View {
+    private func row(_ name: String, note: String? = nil, below: String? = nil, pay: AgentPay? = nil, isPicked: Bool, @ViewBuilder mark: () -> some View, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 mark().frame(minWidth: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: name).bold().lineLimit(textSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.leading)
-                    if let below, !below.isEmpty { Text(verbatim: below).font(.footnote).soft().lineLimit(2).multilineTextAlignment(.leading) }
+                    if let below, !below.isEmpty { Text(verbatim: below).font(.footnote).soft().lineLimit(textSize.isAccessibilitySize ? 4 : 2).multilineTextAlignment(.leading) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let note { Text(note).font(.small).soft() }
+                if let pay { PayTag(pay: pay) }
                 DrawnTick(isOn: isPicked, side: 20)
             }
             .padding(.horizontal, 9)
@@ -744,7 +851,7 @@ struct SetupCard: View {
 // MARK: - How it works
 
 /// How much it thinks: a drawn line from little to much, with a stop for each step the agent has.
-private struct ThinkLine: View {
+struct ThinkLine: View {
     let option: RemoteOption
     let pick: (String) -> Void
     @State private var held: Int?
@@ -813,6 +920,22 @@ private struct ThinkLine: View {
             path.addCurve(to: CGPoint(x: rect.maxX, y: rect.midY), control1: CGPoint(x: rect.minX + rect.width * 0.7, y: rect.midY - 1.7), control2: CGPoint(x: rect.minX + rect.width * 0.88, y: rect.midY + 1.2))
             return path
         }
+    }
+}
+
+/// The symbol of a mode, the same as on the Mac.
+struct ModeMark: View {
+    let look: AgentModeLook
+    @ScaledMetric private var side: CGFloat
+
+    init(look: AgentModeLook, side: CGFloat) {
+        self.look = look
+        _side = ScaledMetric(wrappedValue: side, relativeTo: .body)
+    }
+
+    var body: some View {
+        PenDrawing(data: look.drawing, box: CGSize(width: 24, height: 24)).stroke(style: .init(lineWidth: 2.2 * side / 24, lineCap: .round, lineJoin: .round))
+            .frame(width: side, height: side).accessibilityHidden(true)
     }
 }
 
@@ -915,6 +1038,7 @@ private struct WithSetupCard: ViewModifier {
         switch asks {
         case .add, .commands, .steps: 0.06
         case .who, .mac, .again: 0.12
+        case .mode: 0.4
         case .folder: 0.45
         case .own: 0.75
         case .usage: 0.94

@@ -205,6 +205,9 @@ nonisolated enum AgentChatText {
         return line
     }
 
+    /// `secret`, or enough of it to matter: `text` may have been cut in the middle of it.
+    static func mayHold(_ secret: String, in text: String) -> Bool { text.contains(secret.prefix(12)) }
+
     /// The same, at its full length.
     static func uncut(_ text: String) -> String {
         let scalars = text.unicodeScalars.map { scalar -> Character in

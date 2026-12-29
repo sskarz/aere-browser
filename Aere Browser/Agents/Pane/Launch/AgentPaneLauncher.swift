@@ -457,6 +457,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         /// The person's whole environment (`agentEnvironment`); nil only in tests that build a plan by hand, which then
         /// get the minimal one (`baseEnvironment`).
         var environment: [String: String]? = nil
+        /// The variables in it that hold a key saved in Aere.
+        var savedKeys: Set<String> = []
     }
 
     func plan(for kind: AgentPaneAgentKind) -> Plan? {
@@ -505,17 +507,20 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         return track(AgentPaneDeferredClient {
             var plan = plan
             if plan.kind == .claude, let own = await self.ownClaudeCode() { plan.environment?[AgentOwnClaudeCode.variable] = own }
+            let own = try await Self.ownKey(for: plan)
+            plan = Self.handing(own, to: plan)
             if plan.kind == .opencode {
                 // (OpenCode) The keys and local model saved in Settings, in the variables OpenCode reads itself.
                 let inherited = plan.environment ?? Self.baseEnvironment(loginPath: plan.loginPath)
                 let added = await Self.openCodeAdditions(inherited: inherited, profileID: profileID)
                 if !added.isEmpty { plan.environment = inherited.merging(added) { own, _ in own } }
+                plan.savedKeys = Set(added.keys)
                 // (Project skills and instructions) After those, so that all of it fits in the one variable.
                 plan.environment = Self.adding(kit, to: plan.environment ?? inherited)
             }
             var credential: String?
             if let variable = plan.keyVariable {
-                // (No agent takes a key from Aere today: each signs in on its own. Kept for a plan that names one.)
+                // (No plan names one today: an agent's own key goes the agent's own way, `ownKey`. Kept for a plan that does.)
                 let provider = AgentProvider.allCases.first { $0.apiKeyEnvironmentVariable == variable }
                 // (Nightly security review) The chat's own profile, never the front window's.
                 let store = await MainActor.run { AgentCredentials.shared.store }
@@ -527,7 +532,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 }
             }
             let (folder, isTemporary) = try Self.workingFolder(projectFolder)
-            let launch = try Self.launch(plan: plan, credential: credential, workingDirectory: folder)
+            var launch = try Self.launch(plan: plan, credential: credential, workingDirectory: folder)
+            launch.signInKey = AgentOwnKey.variable(of: plan.kind) == nil ? own : nil
             // (Project Spaces, step 1) The chat's folder is only the agent's working folder: no file-system capability
             // is offered, so the agent reads and writes with its own tools, exactly as in Terminal.
             let client = Self.client(for: launch, projectFolder: nil)
@@ -569,6 +575,27 @@ final class AgentPaneLauncher: AgentPaneLaunching {
               let config = AgentOpenCodeEnvironment.adding(skills: kit.skills?.skills, instructions: kit.instructionsFile,
                                                            hiding: kit.hiddenServers, to: environment[name]) else { return environment }
         return environment.merging([name: config]) { _, new in new }
+    }
+
+    /// (Own keys, 2026-12-29) The key the person gave this agent, when it is to be handed over at its start (`AgentOwnKey`). Nil where the
+    /// person's own environment decides already, as in Terminal. One that is listed and can't be read isn't passed over: the chat would go on
+    /// with another account, and somebody else would pay.
+    nonisolated static func ownKey(for plan: Plan) async throws -> String? {
+        guard AgentOwnKey.isHandedOver(to: plan.kind), !AgentOwnKey.isDecided(for: plan.kind, by: plan.environment ?? [:]),
+              await AgentCredentials.shared.ownKeyInfo(of: plan.kind) != nil else { return nil }
+        guard let key = await AgentCredentials.shared.ownKey(of: plan.kind) else {
+            throw AgentChatError.launchFailed("Its API key couldn't be read from your Keychain. Paste it again in Settings ▸ AI Agents ▸ Your own keys.")
+        }
+        return key
+    }
+
+    /// `plan` with `own` in the variable its agent reads it from. (One without a variable gets it once it runs, `AgentChatLaunch.signInKey`.)
+    nonisolated static func handing(_ own: String?, to plan: Plan) -> Plan {
+        guard let own, let name = AgentOwnKey.variable(of: plan.kind) else { return plan }
+        var plan = plan
+        plan.environment = (plan.environment ?? baseEnvironment(loginPath: plan.loginPath)).merging([name: own]) { _, new in new }
+        plan.savedKeys.insert(name)
+        return plan
     }
 
     /// (OpenCode) What `AgentOpenCodeEnvironment` adds from the chat's profile's "Other AI services" (`profileID`; nothing
@@ -670,7 +697,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         }
         return AgentChatLaunch(protocolKind: plan.protocolKind, executable: launchPlan.executable, arguments: launchPlan.arguments,
                                environment: launchPlan.environment, workingDirectory: workingDirectory,
-                               deliveredKeyVariable: launchPlan.delivery == .ownLogin ? nil : plan.keyVariable)
+                               deliveredKeyVariable: launchPlan.delivery == .ownLogin ? nil : plan.keyVariable, savedKeyVariables: plan.savedKeys)
     }
 
     nonisolated static func baseEnvironment(loginPath: String?) -> [String: String] {

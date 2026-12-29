@@ -21,6 +21,8 @@ struct SearchFace: View {
     @State private var site: PhoneSiteSearch?
     @State private var rows: [PhoneSearchRow] = []
     @State private var suggestions: [String] = []
+    /// Where the arrows of a keyboard are.
+    @State private var pick = PhoneRowPick()
     /// The first rows come one after the other, from the field up.
     @State private var hasCome = false
     @State private var rowsHeight: CGFloat = 0
@@ -47,24 +49,28 @@ struct SearchFace: View {
     }
 
     private var answers: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                // Read from the best on, whatever the eye sees first.
-                ForEach(Array(rows.enumerated().reversed()), id: \.element.id) { index, row in
-                    RowView(row: row, isFirst: index == 0 && !written.isEmpty) { if case .search(let site) = row.action { choose(site) } else { model.perform(row.action) } }
-                        .accessibilitySortPriority(Double(rows.count - index))
-                        .modifier(ComesUp(wait: hasCome ? nil : 0.05 + Double(index) * 0.026))
+        let marked = pick.index(in: rows.map(\.id)) ?? (written.isEmpty ? nil : 0)
+        return ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Read from the best on, whatever the eye sees first.
+                    ForEach(Array(rows.enumerated().reversed()), id: \.element.id) { index, row in
+                        RowView(row: row, isMarked: index == marked) { open(row) }
+                            .accessibilitySortPriority(Double(rows.count - index))
+                            .modifier(ComesUp(wait: hasCome ? nil : 0.05 + Double(index) * 0.026))
+                    }
                 }
+                .accessibilityElement(children: .contain)
+                .padding(.horizontal, 6)
+                .padding(.top, 7)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = rows.isEmpty ? 0 : $0 }
             }
-            .accessibilityElement(children: .contain)
-            .padding(.horizontal, 6)
-            .padding(.top, 7)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = rows.isEmpty ? 0 : $0 }
+            .defaultScrollAnchor(.bottom)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.never)
+            .onChange(of: pick) { if let id = pick.id ?? rows.first?.id { withAnimation(Feel.quiet.moving(isCalm)) { reader.scrollTo(id) } } }
         }
-        .defaultScrollAnchor(.bottom)
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollIndicators(.hidden)
-        .scrollDismissesKeyboard(.never)
     }
 
     private var field: some View {
@@ -75,6 +81,7 @@ struct SearchFace: View {
                 .keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
                 .focused($isWriting)
                 .onSubmit { Task { await go() } }
+                .onKeyPress(keys: [.upArrow, .downArrow, .tab], action: pressed)
                 .frame(minHeight: 50)
             if !written.isEmpty {
                 Button { text = site == nil ? "" : Self.mark } label: { PenMark(.close, side: 17).opacity(0.7).frame(width: 40, height: 50) }.buttonStyle(.press).accessibilityLabel("Clear").transition(isCalm ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
@@ -92,8 +99,23 @@ struct SearchFace: View {
         .padding(.bottom, 10)
     }
 
+    /// ↑ goes away from the field, ↓ back to it. Tab goes on like ↑, or into the site whose word is written, as on the Mac.
+    private func pressed(_ press: KeyPress) -> KeyPress.Result {
+        // (With one of these the arrows move the caret, or are a shortcut.)
+        guard press.modifiers.isDisjoint(with: [.command, .option, .control]), !Keyboard.isComposing else { return .ignored }
+        let isBack = press.modifiers.contains(.shift)
+        if press.key == .tab, !isBack, site == nil, let found = model.browser.site(for: text), text.lowercased() == found.keyword { choose(found) } else {
+            guard press.key == .tab || !isBack else { return .ignored }
+            pick.move(press.key == .upArrow || press.key == .tab && !isBack ? 1 : -1, in: rows.map(\.id), isFirstMarked: !written.isEmpty)
+        }
+        return .handled
+    }
+
+    private func open(_ row: PhoneSearchRow) { if case .search(let site) = row.action { choose(site) } else { model.perform(row.action) } }
+
     /// "yt" and then a space. (Not what was pasted, or is changed further in.)
     private func typed(_ new: String, after old: String) {
+        pick.forget()
         if site != nil {
             // ⌫ before the first letter: the word is there again.
             guard !new.hasPrefix(Self.mark) else { return }
@@ -141,6 +163,7 @@ struct SearchFace: View {
 
     /// What Return does is decided for what is written now, not for the rows of a letter ago.
     private func go() async {
+        if let index = pick.index(in: rows.map(\.id)) { return open(rows[index]) }
         let written = written
         if let site {
             if let first = model.browser.rows(for: written, in: site).first { model.perform(first.action) } else { isWriting = true }
@@ -178,7 +201,8 @@ private struct SiteChip: View {
 
 private struct RowView: View {
     let row: PhoneSearchRow
-    let isFirst: Bool
+    /// Return opens it.
+    let isMarked: Bool
     let action: () -> Void
     @ScaledMetric private var side = 28.0
     @Environment(\.dynamicTypeSize) private var textSize
@@ -208,7 +232,7 @@ private struct RowView: View {
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 50)
-            .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.ink.opacity(0.07)).animation(.fade) { $0.opacity(isFirst ? 1 : 0) } }
+            .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.ink.opacity(0.07)).animation(.fade) { $0.opacity(isMarked ? 1 : 0) } }
         }
         .buttonStyle(.pressRow)
         .accessibilityLabel(row.kind == .suggestion || row.kind == .siteSearch ? row.title : row.kind == .inSite ? "Search \(row.detail) for \(row.title)" : "\(row.title), \(row.detail)")

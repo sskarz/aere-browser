@@ -22,6 +22,7 @@ struct BrowserRoot: View {
         BrowserView()
             .accessibilityHidden(isFirstRun)
             .overlay { if let firstRun = model.firstRun { BrowserFirstRunView(firstRun: firstRun) } }
+            .background { BrowserKeys() }
             .environment(model)
             .withoutStrip()
             .findsHomeRoom()
@@ -150,10 +151,13 @@ private struct BrowserView: View {
                 switch sheet {
                 case .settings: BrowserSettings()
                 case .library: LibraryScreen()
+                case .downloads: NewestDownloads()
                 case .join: JoinScreen()
                 case .feed: FeedScreen()
                 }
             }
+            // (Spaces that are on their way in aren't to be left by a key.)
+            .background { if sheet != .join { SheetKeys() } }
             .fontDesign(.rounded)
             .tint(.signal)
         }

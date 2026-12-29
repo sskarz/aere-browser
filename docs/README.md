@@ -58,7 +58,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Notes](features/m14-notes.md) ·
 [Live Folders](features/m14-live-folders.md) ·
 [Capture](features/m14-capture.md) ·
-[Library drawer](features/library-drawer-2026-12-14.md) ·
+[Library drawer](features/library-drawer-2026-12-14.md) · [how it pushes in](features/library-push.md) ·
 [onboarding and import](features/onboarding.md) ·
 [First Ink: the first-launch welcome](features/first-ink.md) ·
 [disk image window and install card](features/install-card.md) ·
@@ -72,7 +72,8 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [floating sidebar hide](features/fixround-2026-12-08-sidebar.md) ·
 [download activity + tooltips](features/download-activity-2026-12-10.md) ·
 [download pause, resume, try again](features/download-pause-retry-2026-12-13.md) ·
-[download notice](features/download-notice-2026-12-11.md)
+[download notice](features/download-notice-2026-12-11.md) ·
+[recent downloads](features/downloads-menu.md)
 
 **On-device AI**
 [rules and decisions](features/m16-ai-draft.md) ·
@@ -118,6 +119,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [a Linux machine as the home of projects](features/linux-host.md) ·
 [Aere Agents for iPhone](features/iphone-app.md) ·
 [signing an agent in again from it](features/agent-sign-in-from-iphone.md) ·
+[your own API keys](features/own-api-keys.md) ·
 [Aere Browser for iPhone](features/iphone-browser.md) ·
 [the first runs of both iPhone apps](features/iphone-first-run.md) ·
 [how both iPhone apps look and move](features/iphone-look.md) ·
@@ -134,6 +136,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [projects and chats writing to each other](features/project-to-project.md) ·
 [the person's own message in threads](features/forwarded-messages.md) ·
 [queue, steer, interrupt](features/agent-queue-steer.md) ·
+[one line for what an agent does](features/agent-step-line.md) ·
 [artifacts](features/artifacts.md) ·
 [project memory](features/project-memory.md) ·
 [earlier chats and memory for every agent](features/earlier-chat-and-memory.md) ·
@@ -142,6 +145,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [threads don't overwrite each other](features/thread-safety.md) ·
 [context budget and the prompt cache](features/context-budget.md) ·
 [Inkwell: the usage meter](features/inkwell.md) ·
+[what pays for a model](features/what-pays.md) ·
 [agent sign-in without Terminal](features/agent-sign-in-sheet-2026-12-16.md) ·
 [how long agent tools take](features/agent-tool-timing/README.md) ·
 [old model: Spaces as projects](features/project-spaces.md) ·

@@ -278,10 +278,11 @@ enum ProjectMCPTools {
               "multi_select": ["type": "boolean", "description": "The person may pick several (default false)."]],
              ["question"], false)
         default:  // report
-            ("Report to the person and the coordinator: a report card shows in the coordinator's chat. Use it when you "
-                + "finished, are blocked or need a decision. Keep it short.",
+            ("Report to the person and the coordinator (a card in its chat) when you finished, are blocked or "
+                + "need a decision.",
              ["text": ["type": "string", "description": "One or two sentences."],
-              "done": ["type": "boolean", "description": "Nothing is left for you (not while a PR awaits review): resolved at turn end; a message reopens it."]],
+              "done": ["type": "boolean", "description": "Nothing is left for you (not while a PR awaits review): resolved at turn end; a message reopens it."],
+              "stuck": ["type": "boolean", "description": "You can't go on without help."]],
              ["text"], false)
         }
         var input: [String: Any] = ["type": "object", "properties": properties]
@@ -328,9 +329,12 @@ enum ProjectMCPTools {
         default:
             let message = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !message.isEmpty else { return error("report needs text.") }
-            let isDone = arguments["done"] as? Bool == true
-            switch ProjectMessageGuard.checkReport(from: chat, text: message) {
-            case .ok: ProjectMessageGuard.recordReport(from: chat, text: message)
+            let isStuck = arguments["stuck"] as? Bool == true
+            let isDone = arguments["done"] as? Bool == true && !isStuck
+            // (Said before, and now that it's stuck: that is news.)
+            let said = isStuck ? "stuck: " + message : message
+            switch ProjectMessageGuard.checkReport(from: chat, text: said) {
+            case .ok: ProjectMessageGuard.recordReport(from: chat, text: said)
             case .duplicate:
                 // (Review) The same words again, now saying it's done: the done still counts.
                 if isDone {
@@ -342,7 +346,7 @@ enum ProjectMCPTools {
             case .tooMany(let why): return error("Not reported: \(why). Put it in one report, or wait a minute.")
             case .stopped: return error("Not reported.")
             }
-            ProjectSpaces.addReport(from: chat, text: message)
+            ProjectSpaces.addReport(from: chat, text: message, isStuck: isStuck)
             let check = ProjectInbox.checkStarted(in: space)
             if !isDone { await ProjectThreadSafety.recheckHeldWork(of: chat) }
             // (Thread safety PR 2) Whether its branch merges, read only, without holding up its answer. The coordinator hears
@@ -548,6 +552,7 @@ enum ProjectMCPTools {
         // (Review) A thread's own scratch folder is made only now that it starts.
         guard AereProjects.makeThreadScratch(place) else { return .failure(Refusal(text: "Aere couldn't make the thread's scratch folder.")) }
         let started = owner.startChat(choice, workplace: place, project: start, shows: false)
+        started?.isBegunElsewhere = coordinator != nil || fromPlan || afar != nil
         if let started, let afar {
             guard started.takeFromAfar(afar) else {
                 owner.closeChat(started, ask: false, reselect: false)

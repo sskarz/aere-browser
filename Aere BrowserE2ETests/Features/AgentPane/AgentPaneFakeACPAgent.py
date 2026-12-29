@@ -50,6 +50,9 @@
 #           reported as "steered: <text>"; "laterask idle" ends the turn at once
 #   noend   (codex) commands that end without saying so, one that runs and one that waits for the person ("noend oldcodex": it can't
 #           list what runs); reports how often it was asked what runs
+#   held    (codex, with --reviews) in Auto the agent's own reviewer refuses `git push`, as codex-cli 0.180 says it, and the turn goes on;
+#           "go ahead" then tells what thread/approveGuardianDeniedAction was given ("held both": two refusals;
+#           "held cancel": the turn then waits for Stop; "slowly": that request is answered late; "refuses": with an error)
 #   inkwell (Inkwell) usage: ACP usage_update + the answer's usage and _meta.quota (+ quota/status_update with --usage);
 #           codex thread/tokenUsage/updated + account/rateLimits/updated
 #
@@ -110,6 +113,8 @@ PIDFILE = arg_value("--pidfile")
 CHILDPIDFILE = arg_value("--childpidfile")
 EMBEDDED = "--no-embedded" not in args
 AUTH_REQUIRED = "--auth-required" in args
+# (Own keys, 2026-12-29) --own-key KEY: ACP offers "gemini-api-key" and `authenticate` takes that key in _meta.apiKey, as agy 1.5.32 does.
+OWN_KEY = arg_value("--own-key")
 SILENT_EXIT = arg_value("--silent-exit")
 IMAGES = "--images" in args
 CONFIG = "--config" in args
@@ -129,6 +134,10 @@ ALWAYS_CURSOR = "--always-cursor" in args
 # got a message can't be loaded or listed).
 LAZY_SESSIONS = "--lazy-sessions" in args
 OPENCODE = "--opencode" in args
+# (What pays) --opencode-models: models of several providers, as OpenCode names them; the first is on the Go plan.
+OPENCODE_MODELS = "--opencode-models" in args
+# With --usage: what `auth/status` says pays, as "kind/detail".
+PAYS = arg_value("--pays") or "account/"
 # (2026-12-16) Deleting a session from the history: ACP advertises `sessionCapabilities.delete` and answers session/delete,
 # codex answers thread/delete (both: an unknown id succeeds), unless --no-delete (no capability; codex: Method not found).
 DELETES = HISTORY and "--no-delete" not in args
@@ -161,6 +170,10 @@ LOGIN_MODE = arg_value("--login") or "browser"
 USAGE = "--usage" in args
 # codex: the person's own developer_instructions that config/read returns; --no-config-read answers it as unknown.
 DEV_INSTRUCTIONS = arg_value("--dev-instructions")
+# codex: it says who answers its requests, and has a reviewer of its own (0.180); --no-own-reviewer: the organization rules that out;
+# --network: the person's own config lets commands use the network.
+REVIEWS = "--reviews" in args
+REVIEWER = {"approvalsReviewer": "user"} if REVIEWS else {}
 NO_CONFIG_READ = "--no-config-read" in args
 # codex: the names of the servers in the person's own config, comma separated. A thread that names another without saying
 # how to reach it is refused, as the real one does.
@@ -235,6 +248,11 @@ print("hi")
 
 def config_options():
     v = state["values"]
+    if OPENCODE_MODELS:
+        models = [("opencode-go/glm", "OpenCode Go / GLM"), ("opencode/big", "OpenCode / Big"), ("opencode/pickle", "OpenCode / Pickle Free"),
+                  ("fake-plan/large", "Fake Plan / Large"), ("already/one", "Already / One")]
+        return [{"id": "model", "name": "Model", "category": "model", "type": "select",
+                 "currentValue": v["model"] if "/" in v["model"] else models[0][0], "options": [{"value": m, "name": n} for m, n in models]}]
     return [
         {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": v["model"],
          "options": [{"group": "claude", "name": "Claude", "options": [
@@ -852,10 +870,17 @@ def acp_main():
             result = {"protocolVersion": 1,
                       "agentCapabilities": capabilities,
                       "agentInfo": {"name": "OpenCode", "version": "2.6.1"} if OPENCODE else {"name": "@agentclientprotocol/claude-agent-acp" if CLAUDE_BACKGROUND else "fake-acp", "title": "Fake ACP Agent", "version": "0.1"},
-                      "authMethods": [{"id": "agent", "name": "Log in"}] if AUTH_REQUIRED else []}
+                      "authMethods": ([{"id": "agent", "name": "Log in"}] if AUTH_REQUIRED else []) + ([{"id": "gemini-api-key", "name": "Use an API key"}] if OWN_KEY else [])}
             send({"id": msg["id"], "result": result})
+        elif method == "authenticate" and OWN_KEY:
+            given = (msg["params"].get("_meta") or {}).get("apiKey")
+            if msg["params"].get("methodId") == "gemini-api-key" and given == OWN_KEY:
+                state["signed_in"] = True
+                send({"id": msg["id"], "result": {}})
+            else:
+                send({"id": msg["id"], "error": {"code": -32602, "message": "bad key %s" % given}})
         elif method == "session/new":
-            if AUTH_REQUIRED:
+            if AUTH_REQUIRED and not state.get("signed_in"):
                 send({"id": msg["id"], "error": {"code": -32000, "message": "Authentication required"}})
                 continue
             servers = msg["params"].get("mcpServers", [])
@@ -920,8 +945,10 @@ def acp_main():
             state["quota_asked"] = state.get("quota_asked", 0) + 1
             send({"id": msg["id"], "result": fake_quota(31)})
         elif method == "auth/status" and USAGE:
+            kind, detail = PAYS.split("/", 1)
             send({"id": msg["id"], "result": {"state": "authenticated", "accounts": [
-                {"label": "Claude Max", "active": True, "email": "x@example.com", "_meta": {"claudeCode": {"kind": "account", "plan": "max"}}}]}})
+                {"label": "Claude Max" if kind == "account" else "API key", "active": True, "email": "x@example.com",
+                 "_meta": {"claudeCode": {"kind": kind, "plan": "max", "detail": detail or None}}}]}})
         elif method == "session/list" and HISTORY:
             acp_list(msg)
         elif method == "session/load" and HISTORY:
@@ -950,7 +977,7 @@ def cx_prompt(msg):
     thread = state["thread"]
     turn_id = "turn-%d" % state["turn"]
     text = " ".join(i.get("text", "") for i in msg["params"]["input"] if i.get("type") == "text")
-    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "sandboxPolicy")}
+    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "approvalsReviewer", "sandboxPolicy")}
     cancelled.clear()
     send({"id": msg["id"], "result": {"turn": {"id": turn_id, "status": "inProgress", "items": []}}})
     cx_notify("turn/started", {"threadId": thread, "turn": {"id": turn_id, "status": "inProgress", "items": []}})
@@ -1031,6 +1058,23 @@ def cx_prompt(msg):
             item = dict(item, status="completed", result={"content": [{"type": "text", "text": result}]})
             cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 2})
             delta("mcp result: " + result)
+    elif "Go ahead" in text:
+        delta("approved: " + (" and ".join(json.dumps(one, sort_keys=True) for one in state.pop("approved", [])) or "null"))
+    elif "held" in text:
+        for number, command in enumerate(["/bin/zsh -lc 'git push'", "curl example.com"][:2 if "both" in text else 1]):
+            item = {"type": "commandExecution", "id": "h%d" % number, "command": command, "cwd": "/tmp", "aggregatedOutput": None, "exitCode": None}
+            review = {"threadId": thread, "turnId": turn_id, "startedAtMs": 5, "reviewId": "review-%s-%d" % (turn_id, number), "targetItemId": item["id"],
+                      "action": {"type": "command", "source": "unifiedExec", "command": command, "cwd": "/tmp"}}
+            cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "startedAtMs": 5, "item": dict(item, status="inProgress")})
+            cx_notify("item/autoApprovalReview/started", dict(review, review={"status": "inProgress", "riskLevel": None, "userAuthorization": None, "rationale": None}))
+            cx_notify("item/autoApprovalReview/completed", dict(review, completedAtMs=6, decisionSource="agent", review={
+                "status": "denied", "riskLevel": "high", "userAuthorization": "low", "rationale": "Nobody asked for it."}))
+            cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "completedAtMs": 6, "item": dict(item, status="declined")})
+        state["approval"] = [word for word in ("slowly", "refuses") if word in text]
+        delta("went on without it")
+        if "cancel" in text:
+            cancelled.wait(30)
+            status = "interrupted"
     elif "settings" in text:
         delta("settings: " + json.dumps(state["turn_params"], sort_keys=True))
     elif "echo" in text:
@@ -1260,6 +1304,11 @@ def codex_main():
             send({"id": msg["id"], "result": {"account": cx_account(), "requiresOpenaiAuth": True}})
         elif method == "account/login/start" and (msg.get("params") or {}).get("type") == "chatgpt":
             cx_login_start(msg)
+        elif method == "account/login/start" and (msg.get("params") or {}).get("type") == "apiKey":
+            # Codex keeps it without trying it.
+            cx_write_account({"type": "apiKey"})
+            send({"id": msg["id"], "result": {"type": "apiKey"}})
+            send({"method": "account/login/completed", "params": {"loginId": None, "success": True, "error": None}})
         elif method == "account/login/cancel":
             with login_lock:
                 found = login["id"] is not None and (msg.get("params") or {}).get("loginId") == login["id"]
@@ -1271,7 +1320,7 @@ def codex_main():
             send({"id": msg["id"], "result": {}})
         elif method == "config/read" and not NO_CONFIG_READ:
             state["config_read"] = msg.get("params") or {}
-            send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "developer_instructions": DEV_INSTRUCTIONS,
+            send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "sandbox_workspace_write": {"network_access": True} if "--network" in args else None, "developer_instructions": DEV_INSTRUCTIONS,
                                                          "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS}},
                                               "origins": {}}})
         elif method == "thread/start":
@@ -1288,7 +1337,17 @@ def codex_main():
             state["cwd"] = params.get("cwd")
             state["thread"] = new_session_id("thr") if SESSIONS_FILE else "thr-1"
             send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": params.get("cwd", "/"),
-                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
+                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER}})
+        elif method == "configRequirements/read" and REVIEWS:
+            send({"id": msg["id"], "result": {"requirements": {"allowedApprovalsReviewers": ["user"]} if "--no-own-reviewer" in args else None}})
+        elif method == "thread/approveGuardianDeniedAction" and REVIEWS:
+            if "slowly" in state.get("approval", []):
+                time.sleep(1.5)
+            if "refuses" in state.get("approval", []):
+                send({"id": msg["id"], "error": {"code": -32600, "message": "no such review"}})
+            else:
+                state.setdefault("approved", []).append(msg["params"]["event"])
+                send({"id": msg["id"], "result": {}})
         elif method == "thread/list":
             params = msg.get("params") or {}
             state["list_params"] = params
@@ -1319,7 +1378,7 @@ def codex_main():
             state["cwd"] = params.get("cwd") or entry.get("cwd")
             thread = cx_thread(entry, "--no-turns" not in args)
             send({"id": msg["id"], "result": {"thread": thread, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": state["cwd"] or "/",
-                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
+                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER}})
         elif method == "account/rateLimits/read" and USAGE:
             now = int(time.time())
             send({"id": msg["id"], "result": {"rateLimits": {"limitId": "codex", "planType": "plus",

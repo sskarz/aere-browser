@@ -21,11 +21,13 @@ extension AgentPaneE2ETests {
         // These tests pick modes themselves; the Settings default (Auto) has its own test.
         AgentPanePermissionDefault.current = .agentDefault
         for kind in AgentPaneAgentKind.allCases {
+            AereSettings.shared.defaults.removeObject(forKey: AgentPanePermissionDefault.usualKey(kind))
             for option in options { AereSettings.shared.defaults.removeObject(forKey: AgentPaneChat.rememberedKey(kind, option.id)) }
         }
         addTeardownBlock {
             MainActor.assumeIsolated {
                 for kind in AgentPaneAgentKind.allCases {
+                    AereSettings.shared.defaults.removeObject(forKey: AgentPanePermissionDefault.usualKey(kind))
                     for option in options { AereSettings.shared.defaults.removeObject(forKey: AgentPaneChat.rememberedKey(kind, option.id)) }
                 }
                 AgentPaneController.testFilePanelResult = nil
@@ -265,6 +267,46 @@ extension AgentPaneE2ETests {
         XCTAssertNil(paneWorkingPhrase(pane), "gone after the turn")
         XCTAssertFalse(pane.transcript.working.isAnimating, "and nothing animates")
         XCTAssertTrue(pane.stopButton.isHidden)
+    }
+
+    /// (2026-12-27, docs/features/agent-step-line.md) What Sanskar asked for: "a one liner that updates showing what tools are happening
+    /// instead of listing".
+    func testPaneSaysTheStepsInOneLineAndOpensThemOnAPress() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller), working = pane.transcript.working
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        try await paneSend("[step]", controller: controller, window: window)
+        let named = await waitUntil(timeout: 5) { working.words.hasSuffix("“ink trails”") }
+        XCTAssertTrue(named, working.words)
+        window.layoutIfNeeded()
+        let entry = try XCTUnwrap(chat.entries.last { if case .activity = $0.kind { true } else { false } })
+        let row = try XCTUnwrap(pane.transcript.activityRow(entry.id))
+        XCTAssertIdentical(pane.transcript.liveRow, row)
+        XCTAssertEqual(row.frame.height, 0, "no list and no second line above it")
+        await paneSnapshot(window, "agent-pane-step-line-light")
+
+        paneClick(try paneFind("aere.agentPane.working.steps", in: window), in: window)
+        window.layoutIfNeeded()
+        XCTAssertTrue(row.isExpanded)
+        XCTAssertEqual(row.steps.count, 2)
+        XCTAssertGreaterThan(row.frame.height, 40)
+        XCTAssertGreaterThanOrEqual(working.frame.minY, row.frame.maxY, "the steps open above the line")
+        await paneSnapshot(window, "agent-pane-step-line-open-light")
+
+        paneClick(pane.stopButton, in: window)
+        _ = await paneWaitTurn(controller)
+        chat.flush()
+        window.layoutIfNeeded()
+        XCTAssertTrue(working.isHidden)
+        XCTAssertNil(pane.transcript.liveRow)
+        let over = try XCTUnwrap(pane.transcript.activityRow(entry.id))
+        XCTAssertTrue(over.isExpanded, "what the person opened stays open")
+        XCTAssertEqual(over.toggle.accessibilityValue() as? String, "expanded")
+        guard case .activity(let activity)? = chat.entries.first(where: { $0.id == entry.id })?.kind else { return XCTFail("no steps") }
+        XCTAssertEqual(activity.tools.last.map { AgentPaneToolText.line(for: $0) }, "Stopped searching the web for “ink trails”")
+        XCTAssertFalse(activity.summary.contains("failed"), activity.summary)
     }
 
     func testPaneToolTrailStepsOpenToTheirDiffs() async throws {
@@ -619,7 +661,26 @@ extension AgentPaneE2ETests {
             XCTAssertEqual(card.permissionButton.title, "Plan", "changed for this chat")
             XCTAssertNil(AereSettings.shared.defaults.string(forKey: AgentPaneChat.rememberedKey(kind, "mode")),
                          "a per-chat pick doesn't change what new chats start in")
+            XCTAssertNil(AereSettings.shared.defaults.string(forKey: AgentPanePermissionDefault.usualKey(kind)))
+            // The menu stays for the button beside the picked mode.
+            let isThere = await waitUntil(timeout: 2) { self.driver.findView(identifier: "aere.agentPane.option.mode.1.use", in: window) != nil }
+            XCTAssertTrue(isThere)
+            try paneView(controller).closeMenu()
         }
+        // The button makes it the usual mode of this agent alone.
+        _ = try await paneStart(.codex, rig: rig, controller: controller, window: window)
+        _ = await waitUntil(timeout: 3) { controller.agentPaneController.chat?.permissionOption?.currentValue == "acceptEdits" }
+        _ = try paneOpenMenu("permissions", in: window)
+        paneClick(try paneFind("aere.agentPane.option.mode.1", in: window), in: window)
+        _ = await waitUntil(timeout: 2) { self.driver.findView(identifier: "aere.agentPane.option.mode.1.use", in: window) != nil }
+        paneClick(try paneFind("aere.agentPane.option.mode.1.use", in: window), in: window)
+        let isUsual = await waitUntil(timeout: 2) { AereSettings.shared.defaults.string(forKey: AgentPanePermissionDefault.usualKey(.codex)) == "plan" }
+        XCTAssertTrue(isUsual)
+        XCTAssertNil(AereSettings.shared.defaults.string(forKey: AgentPanePermissionDefault.usualKey(.claude)))
+        try paneView(controller).closeMenu()
+        let planned = try await paneStart(.codex, rig: rig, controller: controller, window: window)
+        _ = await waitUntil(timeout: 3) { !planned.optionChanges.isEmpty }
+        XCTAssertEqual(planned.optionChanges.map { "\($0.id)=\($0.value)" }, ["mode=plan"], "its next chat starts in it")
         // An agent with a real Auto mode gets it; the agent's own default leaves it alone.
         var withAuto = FakePaneChatClient.sampleOptions
         withAuto[1].choices.append(.init(value: "auto", name: "Auto"))

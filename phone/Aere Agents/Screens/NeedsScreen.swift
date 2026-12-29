@@ -132,7 +132,7 @@ private struct NeedCard: View {
         if let ask, ask.question == nil {
             let asked = PhoneAsk(ask)
             VStack(alignment: .leading, spacing: 9) {
-                Text("Let it \(asked.verb)?").font(.headline)
+                Text(verbatim: asked.isHeld ? "It held this back" : "Let it \(asked.verb)?").font(.headline)
                 if case .code(let text)? = asked.parts.first {
                     Text(verbatim: text).font(.code).fontDesign(.monospaced).lineLimit(textSize.isAccessibilitySize ? 4 : 2).truncationMode(.tail).padding(.horizontal, 10).padding(.vertical, 7).background(Color.ink.opacity(0.08), in: .rect(cornerRadius: 8, style: .continuous))
                 }
@@ -248,6 +248,7 @@ private struct UndeliveredRows: View {
                 Button("Cancel", role: .cancel) {}
             } message: { Text(verbatim: message.text) }
             .inkQuestion()
+            .coversPages(lost?.id == message.id)
         }
     }
 }

@@ -14,7 +14,8 @@
 //     pointing at it: the file's slip, "Downloading", the name, a percentage and a red ink line that fills (a short
 //     stroke chases along while the size is unknown). It folds back into the button after a few seconds (not while
 //     the pointer is on it). When the downloads land it springs out again: a red tick is drawn over the slip, ink
-//     ticks burst and "Saved to Downloads" says where the file went. Clicking it opens the Downloads card.
+//     ticks burst and "Saved to Downloads" says where the file went. Clicking it opens the recent
+//     downloads, which it grows into (RecentDownloadsCard.swift).
 //     With the sidebar collapsed (and not slid in) the tag sits at the page card's bottom corner on the sidebar's
 //     side, pointing at the edge the sidebar comes from, and the slip flies there.
 //
@@ -632,6 +633,17 @@ final class DownloadTagView: FlippedDrawnView {
         }
     }
 
+    /// The recent downloads menu takes its place: it is gone at once.
+    func giveWay() {
+        guard isShown else { return }
+        holdWork?.cancel()
+        isShown = false
+        springStart = nil
+        stampStart = nil
+        refreshAccessibility()
+        finishFold()
+    }
+
     private func finishFold() {
         foldStart = nil
         isHidden = true
@@ -827,7 +839,7 @@ final class DownloadTagView: FlippedDrawnView {
                           height: cardRect.height - off - 2)
         ScribbleCardPainter.drawCard(ctx, rect: face, seed: seed &+ boil, dark: dark, radius: AereTheme.compactCornerRadius,
                                      offset: off)
-        drawTail(ctx, face: face, dark: dark)
+        Self.drawTail(ctx, tail, from: face, to: tip, seed: seed, dark: dark)
 
         // The slip, with the red tick once done.
         let slipSize = DownloadSlipPainter.size
@@ -906,7 +918,7 @@ final class DownloadTagView: FlippedDrawnView {
     }
 
     /// The speech tail from the card's edge to `tip`: paper filled over the outline, two ink edges.
-    private func drawTail(_ ctx: CGContext, face: NSRect, dark: Bool) {
+    static func drawTail(_ ctx: CGContext, _ tail: Tail, from face: NSRect, to tip: CGPoint, seed: Int, dark: Bool) {
         let half: CGFloat = 6.5
         let a: CGPoint, b: CGPoint
         switch tail {
@@ -945,6 +957,7 @@ extension BrowserRootView {
     /// Lays the tag at the Library button (or, with the sidebar away, at the page card's corner on the sidebar's
     /// side). `sidebarFrame` / `card` are this layout pass's rects.
     func layoutDownloadTag(sidebarFrame: NSRect, card: NSRect, sidebarAway: Bool) {
+        downloadPlaces = (sidebarFrame, card)
         let size = DownloadTagView.cardSize
         if let button = downloadsButtonRect(sidebarFrame: sidebarFrame), !sidebarAway {
             let width = min(size.width, max(150, sidebarFrame.width - 24))
@@ -953,17 +966,51 @@ extension BrowserRootView {
                               height: size.height)
             downloadTag.place(card: rect, tip: CGPoint(x: button.midX, y: button.minY - 2), tail: .below)
         } else {
-            let y = card.maxY - size.height - 16
-            let tipY = y + (size.height - AereTheme.compactShadowOffset) / 2
-            if isSidebarOnRight {
-                let rect = NSRect(x: card.maxX - 14 - DownloadTagView.tailLength - size.width, y: y, width: size.width,
-                                  height: size.height)
-                downloadTag.place(card: rect, tip: CGPoint(x: card.maxX - 6, y: tipY), tail: .trailing)
-            } else {
-                let rect = NSRect(x: card.minX + 14 + DownloadTagView.tailLength, y: y, width: size.width, height: size.height)
-                downloadTag.place(card: rect, tip: CGPoint(x: card.minX + 6, y: tipY), tail: .leading)
-            }
+            let spot = cornerSpot(for: size, in: card)
+            downloadTag.place(card: spot.rect, tip: spot.tip, tail: spot.tail)
         }
+        // The recent downloads menu goes along (its overlay is laid out after this).
+        if overlay?.card is RecentDownloadsCard { overlay?.needsLayout = true }
+    }
+
+    /// A card of `size` at the bottom corner of the page (`card`) on the sidebar's side. Its tail points at the same place
+    /// whatever its size.
+    private func cornerSpot(for size: NSSize, in card: NSRect) -> (rect: NSRect, tip: CGPoint, tail: DownloadTagView.Tail) {
+        let reach = 14 + DownloadTagView.tailLength
+        let tipY = card.maxY - 16 - (DownloadTagView.cardSize.height + AereTheme.compactShadowOffset) / 2
+        let x = isSidebarOnRight ? card.maxX - reach - size.width : card.minX + reach
+        return (NSRect(x: x, y: card.maxY - 16 - size.height, width: size.width, height: size.height),
+                CGPoint(x: isSidebarOnRight ? card.maxX - 6 : card.minX + 6, y: tipY), isSidebarOnRight ? .trailing : .leading)
+    }
+
+    /// Stands the recent downloads menu where the note was: at the Library button, wider than the sidebar if need be, or at
+    /// the page's corner.
+    func placeDownloadsMenu(_ menu: RecentDownloadsCard) {
+        guard let (sidebarFrame, card) = downloadPlaces else { return }
+        if !menu.isAtCorner, let button = downloadsButtonRect(sidebarFrame: sidebarFrame) {
+            let bottom = button.minY - 6 - DownloadTagView.tailLength
+            let size = menu.size(within: bottom - 12)
+            let least = isSidebarOnRight ? 12 : sidebarFrame.minX + 12
+            let most = (isSidebarOnRight ? sidebarFrame.maxX : bounds.width) - 12 - size.width
+            let x = max(least, min(button.midX - size.width * 0.62, most))
+            menu.stand(at: NSRect(x: x, y: bottom - size.height, width: size.width, height: size.height),
+                       tip: CGPoint(x: button.midX, y: button.minY - 2), tail: .below)
+        } else {
+            let spot = cornerSpot(for: menu.size(within: card.height - 32), in: card)
+            menu.stand(at: spot.rect, tip: spot.tip, tail: spot.tail)
+        }
+    }
+
+    /// The note that is out, for the menu to grow out of; it is gone then.
+    func takeDownloadNote() -> RecentDownloadsCard.Note? {
+        let tag = downloadTag
+        guard tag.isShown, !tag.isHidden else { return nil }
+        // What is written on it (its edge is the menu's own).
+        let inside = tag.cardRect.insetBy(dx: 4, dy: 4)
+        let words = InkPicture(of: tag, rect: inside)?.ghost(inside)
+        let note = RecentDownloadsCard.Note(rect: convert(tag.cardRect, from: tag), words: words)
+        tag.giveWay()
+        return note
     }
 
     /// The Library button in this view's coordinates for a sidebar at `sidebarFrame`. The button keeps its distance
@@ -999,7 +1046,8 @@ extension BrowserRootView {
         flight.onLanded = { [weak self, weak flight] in
             guard let self else { return }
             self.sidebar.libraryButton.gulp()
-            if let content = flight?.pendingContent { self.downloadTag.present(content) }
+            // (Not under the recent downloads menu, which lists it.)
+            if let content = flight?.pendingContent, !(self.overlay?.card is RecentDownloadsCard) { self.downloadTag.present(content) }
         }
         flight.onFinished = { [weak self, weak flight] in
             guard let self, self.downloadFlight === flight else { return }

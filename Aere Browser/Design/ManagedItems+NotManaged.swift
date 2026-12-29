@@ -48,6 +48,7 @@ nonisolated extension ManagedItems {
         .init(source: .row("OnboardingBrowserTile"), reason: "A browser to import from, on the welcome screens."),
         .init(source: .row("AgentsSideRowView"), reason: "The shared look of rows on the Agents side; projects and chats have their own entries."),
         .init(source: .row("LibraryRowView"), reason: "The shared look of rows in the Library; downloads, pages and tabs put away have their own entries."),
+        .init(source: .row("DownloadsMenuLibraryRow"), reason: "The way to the whole Library, below the newest downloads. The downloads have their own entry."),
         .init(source: .row("GlyphItemRowView"), reason: "The shared look of a note’s and a Sketchbook’s row."),
         .init(source: .row("WindowTabRowView"), reason: "The shared look of the rows of an agent chat and of Learn Aere, opened as tabs."),
         .init(source: .row("PressableRowView"), reason: "The shared behaviour of rows that can be pressed."),

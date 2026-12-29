@@ -316,6 +316,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(500, {"message": "never call this"})
             oc_change(lambda i, had: [c for c in had if c.get("id") != parts[2]])
             return self.reply(204)
+        if verb == "GET" and parts == ["api", "model"]:
+            price = {"input": 1, "output": 2, "cache": {"read": 0, "write": 0}}
+            return self.reply(200, [{"providerID": p, "id": m, "cost": [dict(price, input=0, output=0) if free else price]} for p, m, free in [
+                ("opencode", "big", False), ("opencode", "pickle", True), ("fake-plan", "large", True), ("already", "one", False)]])
         if parts[:2] != ["api", "integration"]:
             return self.reply(404, {"message": "Not found"})
         if verb == "GET" and len(parts) == 2:

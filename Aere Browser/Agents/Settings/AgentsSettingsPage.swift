@@ -14,7 +14,8 @@
 //       each checked before it is saved.
 //    3. What agents can do (`aere.settings.agents.permissions`): Browse with Aere (AgentsBrowseRow; its "N sites ›"
 //       unfolds AgentsSitesSection), Remember across chats (AgentsMemoryRow; its "N notes ›" unfolds AgentsMemorySection), the signed-in sessions switch (AgentsProfileSection), history in the agent chat
-//       and the default for new chats (AgentsPaneSection) and the floating monitor (AgentsMonitorSection).
+//       (AgentsPaneSection) and the floating monitor (AgentsMonitorSection). Then "New chats start in", a mode for each agent
+//       (AgentsNewChatsSection).
 //    4. More (`aere.settings.agents.moreToggle`, value "shown" | "hidden", remembered in
 //       `aere.settings.agents.showAdvanced`, folded by default):
 //       Connect agents automatically (AgentsAutoConnectSection) · Running now (AgentsActiveSessionsSection) · Activity
@@ -60,8 +61,9 @@ final class AgentsSettingsPageView: SettingsFormView {
     let memory = AgentsMemorySection()
     let profile = AgentsProfileSection()
     let strict = AgentsStrictSection()
-    /// (M18 Phase 5) The Agent pane's shortcut, history switch and the default for new chats.
+    /// (M18 Phase 5) The Agent pane's shortcut and history switch, and the mode each agent's new chats start in.
     let pane = AgentsPaneSection()
+    let newChats = AgentsNewChatsSection()
     let monitor = AgentsMonitorSection()
     let autoConnect = AgentsAutoConnectSection()
     let activeSessions = AgentsActiveSessionsSection()
@@ -73,7 +75,7 @@ final class AgentsSettingsPageView: SettingsFormView {
     /// What is under "More", for search while it is folded.
     static let moreWords = "Connect automatically · Running now · Activity log · Apps that connect without asking · Saved copies"
     private var sections: [AgentsSectionView] {
-        [connect, keys, browse, sites, remember, memory, profile, strict, pane, monitor, autoConnect, activeSessions, audit, allowedClients, copies]
+        [connect, keys, browse, sites, remember, memory, profile, strict, pane, newChats, monitor, autoConnect, activeSessions, audit, allowedClients, copies]
     }
     private var mainGroups: [SettingsGroupView] = []
     /// The groups behind "More", in page order.
@@ -104,6 +106,8 @@ final class AgentsSettingsPageView: SettingsFormView {
         // (Settings redesign) Sign in with ChatGPT is part of the Codex row, not a section of its own.
         accounts.onNeedsRelayout = { [weak self] in self?.connect.relayout() }
         connect.setAccessory(accounts, for: .codex) { [weak accounts] width in accounts?.height(forWidth: width) ?? 0 }
+        accounts.onCodex = { [weak self] in self?.keys.codex = $0 }
+        keys.onCodexChanged = { [weak self] in self?.accounts.refresh(forceCodex: true) }
         accounts.onSignedOut = { [weak self] in self?.connect.codexIsSignedOut = $0 }
         openCodeAccounts.onNeedsRelayout = { [weak self] in self?.connect.relayout() }
         openCodeAccounts.onAccounts = { [weak self] in self?.connect.openCodeAccounts = $0 }
@@ -111,9 +115,13 @@ final class AgentsSettingsPageView: SettingsFormView {
         connect.onSignInsChanged = { [weak self] in
             self?.accounts.refresh(forceCodex: true)
             self?.openCodeAccounts.refresh(force: true)
+            self?.keys.reload()
         }
-        // OpenCode's row says how many services it can use.
-        keys.onRowsChanged = { [weak self] rows in self?.connect.openCodeServices = rows.count }
+        // OpenCode's row says how many services it can use, the others' whether they have a key of their own.
+        keys.onRowsChanged = { [weak self] rows in
+            self?.connect.openCodeServices = rows.count { $0.agent == nil }
+            self?.connect.withOwnKey = Set(rows.compactMap(\.agent))
+        }
         browse.onToggleSites = { [weak self] in self?.sitesPressed() }
         sites.onSitesCounted = { [weak self] count in
             guard let self else { return }
@@ -137,6 +145,7 @@ final class AgentsSettingsPageView: SettingsFormView {
             SettingsGroupView("Your agents", accessory: connect.refreshButton, [AgentsSectionBox(connect, words: AereAgent.allCases.map(\.displayName) + ["ChatGPT plan", "Sign in"])]),
             SettingsGroupView("Your own keys", [AgentsSectionBox(keys, words: AgentKeyService.allCases.map(\.title) + ["API key", "Add a service"])]),
             permissions,
+            SettingsGroupView("New chats start in", [newChats]),
             SettingsGroupView([moreRow]),
         ]
         moreGroups = [

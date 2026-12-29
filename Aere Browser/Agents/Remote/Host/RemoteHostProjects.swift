@@ -83,7 +83,7 @@ enum RemoteHostProjects {
 
     // MARK: Projects
 
-    /// A phone makes, deletes and changes them, and names only folders it is shown. The rest is done at this Mac.
+    /// A phone makes, deletes and changes them, and names only folders it is shown, or makes one beside those. The rest is done at this Mac.
     static func changeFromPhone(_ change: RemoteProjectChange) async -> String? {
         let folder: String
         switch change {
@@ -91,7 +91,11 @@ enum RemoteHostProjects {
         case .add(let path, _, _, _, _) where path.allSatisfy(\.isWhitespace): return await self.change(change)
         case .add(let path, _, _, _, _), .folder(_, let path, .add): folder = path
         case .rename, .remove, .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .disallow, .instruct, .model, .agentsMay, .agentChange: return await self.change(change)
-        case .makeFolder, .lookForAgents: return RemotePhoneLimits.onlyOnTheMac
+        case .makeFolder(let path):
+            let home = home
+            guard await offMain({ RemoteFolderLook.mayMake(path, home: home) }) else { return "Make that folder on the Mac itself." }
+            return await self.change(change)
+        case .lookForAgents: return RemotePhoneLimits.onlyOnTheMac
         }
         let typed = folder.trimmingCharacters(in: .whitespacesAndNewlines), home = home, recent = recentFolders()
         let isOffered = await offMain { !typed.isEmpty && RemoteFolderLook.isOffered(typed, home: home, recent: recent) }
@@ -201,8 +205,8 @@ enum RemoteHostProjects {
             return missing(agent.flatMap(AgentPaneAgentKind.init(rawValue:)))
         }
         if let problem = RemoteHostCommands.problem(with: message, for: choice.kind) { return problem }
-        let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind), of: choice.kind)
-        if let problem = RemoteHostOptions.problem(with: picks, in: offered, agent: choice.displayName) { return problem }
+        let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind, mustAsk: true), of: choice.kind)
+        if let problem = RemoteHostOptions.problem(with: picks, isSure: setup?.isSure == true, in: offered, agent: choice.displayName) { return problem }
         if let project {
             // As Start on the project's New thread card.
             await ProjectChatStore.waitUntilLoaded()
@@ -214,7 +218,7 @@ enum RemoteHostProjects {
             return nil
         }
         if let source {
-            guard !source.isBusy, source.pendingPermission == nil else { return "\(source.choice.displayName) is still at work in that chat. Stop it first, or wait until it is done." }
+            guard !source.isBusy, source.pendingPermission == nil else { return isAtWork(source) }
             // As picked in the chat's own agent menu here, under the key it has on the phone.
             guard let next = await pane.handOver(source, to: choice, key: key) else { return RemoteHostActions.couldNotStart }
             guard next.takeFromAfar(message) else {
@@ -276,8 +280,11 @@ enum RemoteHostProjects {
         return (said ?? chat.personQueue.items.first.map { AgentPaneAfar($0.text, files: $0.files) }).map { $0.text == message.text && $0.files.map(\.id) == message.files.map(\.id) } ?? !chat.hasFailed
     }
 
+    /// No other agent goes on with it now.
+    static func isAtWork(_ chat: AgentPaneChat) -> String { "\(chat.choice.displayName) is still at work in that chat. Stop it first, or wait until it is done." }
+
     /// Why an agent can't be written to that isn't among the ready ones.
-    private static func missing(_ kind: AgentPaneAgentKind?) -> String {
+    static func missing(_ kind: AgentPaneAgentKind?) -> String {
         let name = kind.map { AereAgent(kind: $0).displayName } ?? "That agent"
         return kind.map { AgentPaneSignInMemory.load().contains($0) } == true ? "\(name) isn\u{2019}t signed in on that Mac. Sign in there first." : "\(name) isn\u{2019}t set up on that Mac any more."
     }
