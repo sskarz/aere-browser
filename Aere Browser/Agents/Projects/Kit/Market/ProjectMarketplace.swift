@@ -22,10 +22,8 @@
 import AereAgentKit
 import Foundation
 
-/// What the tasks asking for OpenAI's plugin manifests have found so far. They leave their answer here and return nothing,
-/// rather than carrying a path and its manifest out of the task group: Swift 6.4.4 in Release dropped that `String` store into
-/// the child's indirect result buffer, and `TaskGroup::offer` dereferenced the uninitialised value (a crash at 0x20).
-/// A class with a lock, because the tasks finish side by side.
+/// OpenAI's plugin manifests as they come in. The tasks that ask leave them here and return nothing: with a `(path, answer)`
+/// returned from both a `do` and its `catch`, Swift 6.4.4's optimizer lost the path, and Aere crashed (lesson 2477).
 private nonisolated final class CodexManifestReads: @unchecked Sendable {
     private let lock = NSLock()
     private var kept: [String: Data] = [:]
