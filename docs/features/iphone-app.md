@@ -220,7 +220,8 @@ Compared feature by feature on 2026-12-26.
 - **When** (`RemoteAlertPlan`): a question, in a project or outside, waited 10 seconds; 2 minutes when the person is at that Mac or has the chat open on
   another device. Once for each question, at most 40 an hour, none from a muted project. One that doesn't get out is tried again each minute.
 - **What travels** (`RemoteAlert`): the thread, what it wants, the ids to answer it with. It is sealed for each phone with a key that phone got
-  over its own line (`RemoteAlertKey`). iCloud holds bytes and a random name. The push itself only says "An agent needs you"; the
+  over its own line (`RemoteAlertKey`). iCloud holds sealed bytes, and sees from their labels which
+  alerts come from the same Mac and how many phones each is for. The push itself only says "An agent needs you"; the
   extension puts the words in, and without them those stay. A command is shown itself; a title is in quotes, since an agent writes it.
 - **Several iPhones**: iCloud's subscriptions belong to the person, and it pushes to all their devices. So a question is one record for all phones
   that want alerts (`RemoteAlertPost`), and there is one pair of subscriptions for all of them. A record per phone would ring every phone once for each.

@@ -84,6 +84,8 @@ final class PhoneAlertTests: XCTestCase {
         XCTAssertFalse(macs.wantsNoAlerts)
         macs.wake()
         await wait("told to stop") { mac.requests.contains { if case .alerts(_, false, nil) = $0 { true } else { false } } }
+        await wait("its answer") { mac[\.offer]?.key == nil && !link.hasPresses }
+        XCTAssertEqual(mac.requests.filter { if case .alerts = $0 { true } else { false } }.count, 1)
         XCTAssertEqual(link.canAlert, false)
         XCTAssertFalse(link.hasAlerts)
         XCTAssertTrue(macs.wantsNoAlerts)
@@ -95,9 +97,12 @@ final class PhoneAlertTests: XCTestCase {
         let mac = FakeMac(), macs = try macs(mac, alerts: true)
         _ = mac.alertKeys.save(mac.identity.alertKey(for: "phone").secret, as: mac.identity.alertKey(for: "phone").name)
         macs.wake()
-        await wait("on") { macs.links[0].isFresh && macs.links[0].canAlert == true }
-        macs.remove(macs.links[0])
+        let link = macs.links[0]
+        await wait("on") { link.isFresh && link.canAlert == true }
+        macs.remove(link)
+        XCTAssertTrue(link.isOn, "the line closes when that Mac has answered")
         await wait("told so") { mac.requests.contains { if case .alerts(_, false, nil) = $0 { true } else { false } } }
+        await wait("closed") { !link.isOn }
     }
 
     @MainActor func testAnAereWithoutAlertsSaysNothing() async throws {

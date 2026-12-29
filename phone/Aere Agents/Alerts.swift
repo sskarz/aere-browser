@@ -55,7 +55,7 @@ final class Alerts: NSObject {
             return
         }
         UIApplication.shared.registerForRemoteNotifications()
-        Task { if await checkAccount() { try? await subscribe() } }
+        Task { if await checkAccount(), Self.areOut { try? await subscribe() } }
     }
 
     // MARK: On and off
@@ -104,12 +104,13 @@ final class Alerts: NSObject {
         if let problem = await link.setAlerts(true, account: account) { return .problem(problem) }
         // The Mac's answer came with the key its alerts open with.
         guard link.mac.alertKey != nil else { return .problem("This iPhone\u{2019}s keychain couldn\u{2019}t be written to. Unlock the phone and try again.") }
+        // Before the subscription: if that gets no answer, or the app ends meanwhile, the next start makes it.
+        UserDefaults.standard.set(account, forKey: Self.accountKey)
+        UserDefaults.standard.set(false, forKey: Self.otherAccountKey)
         do { try await subscribe() } catch {
             _ = await link.setAlerts(false, account: nil)
             return .problem(Trouble.notAnswering.words)
         }
-        UserDefaults.standard.set(account, forKey: Self.accountKey)
-        UserDefaults.standard.set(false, forKey: Self.otherAccountKey)
         UIApplication.shared.registerForRemoteNotifications()
         return .done
     }

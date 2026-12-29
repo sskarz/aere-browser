@@ -178,8 +178,16 @@ public final class PhoneMacs {
         link.onKeep = nil
         // Else that Mac would go on writing alerts for this phone. One that isn't connected now does, until the phone is removed there
         // too; they are listed without a sound (`PhoneAlert.Found.forAnother`).
-        if link.hasAlerts { link.press({ .alerts(id: $0, on: false, account: nil) }) { _ in } }
-        link.sleep()
+        if link.hasAlerts, link.isOn {
+            // Closing the line right behind the words could swallow them.
+            link.press({ .alerts(id: $0, on: false, account: nil) }) { _ in link.sleep() }
+            Task { [second = world.second] in
+                try? await Task.sleep(for: .seconds(2 * second))
+                link.sleep()
+            }
+        } else {
+            link.sleep()
+        }
         link.stopUploads()
         link.media.forget()
         link.forgetAlerts()

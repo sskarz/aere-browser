@@ -4,7 +4,7 @@
 //
 //  (iPhone, 2026-12-23) "An agent needs you", from a Mac to a locked phone (docs/features/iphone-app.md, "Alerts"). It goes through
 //  the person's own iCloud, so it is sealed first: only the phones it is for can read it, each with a key it got over its own
-//  line to that Mac. Whatever carries it sees a random name and a block of bytes, so another carrier could take its place.
+//  line to that Mac. Whatever carries it sees sealed bytes under names that say nothing, so another carrier could take its place.
 //
 //  When one goes out is `RemoteAlertPlan`'s to say. How: `RemoteHostAlerts` on the Mac, the notification extension on the phone.
 //
