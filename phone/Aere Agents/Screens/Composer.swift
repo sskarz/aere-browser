@@ -28,11 +28,14 @@ struct Composer: View {
         let looks = link?.looksForAgents == true || app.shown.links.allSatisfy { !$0.isFresh && $0.trouble == nil }
         // On a phone on its side, over the keyboard, every point counts.
         let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
+        let maySend = !app[box].isEmpty && to != nil && app.coming[box]?.isEmpty != false
+        let sendIt: () -> Void = { withAnimation(.fade) { if let thread { app.startThread(on: thread.mac, of: thread.project) } else { app.sendMessage() } } }
         VStack(alignment: .leading, spacing: 5) {
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
                     FileTiles(box: box)
                     TextField(hint, text: $app[box].text, prompt: Text(hint).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 2 : 6)).focused($isFocused).accessibilityLabel("Message")
+                        .realKeys { app.press($0, in: box, setup: app.setup, open: { app.setup = $0 }) { if maySend { sendIt() } } }
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
                         .padding(.horizontal, 17).padding(.top, isTight ? 6 : 14).padding(.bottom, isTight ? 0 : 6).frame(maxWidth: .infinity, alignment: .leading)
@@ -43,7 +46,7 @@ struct Composer: View {
                             .disabled(to == nil && (looks || link == nil || (thread == nil ? link.map { app.addressees(on: $0) } ?? [] : app.addressees(in: box)).isEmpty))
                             .padding(.leading, link?.takesFiles == true ? 0 : 7)
                         Spacer(minLength: 4)
-                        SendButton(isOn: !app[box].isEmpty && to != nil && app.coming[box]?.isEmpty != false, height: 48) { withAnimation(.fade) { if let thread { app.startThread(on: thread.mac, of: thread.project) } else { app.sendMessage() } } }
+                        SendButton(isOn: maySend, height: 48, action: sendIt)
                     }
                 }
             }
@@ -62,6 +65,7 @@ struct Composer: View {
         .onChange(of: isFocused) { if isFocused { app.write(in: box) } else if app.writes == box { app.stopWriting(isGone: true) } }
         .onChange(of: app.writes == box, initial: true) { _, writes in if isFocused != writes { isFocused = writes } }
         .accessibilityAction(.escape) { app.setup = nil; app.stopWriting() }
+        .background { if app.isAtRest { ShortcutKey(name: "Write", key: .return, with: []) { app.write(in: box) } } }
     }
 }
 

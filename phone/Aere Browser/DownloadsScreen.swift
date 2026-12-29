@@ -125,7 +125,7 @@ private struct FileLine: View {
     var body: some View {
         ZStack(alignment: .leading) {
             Squiggle(wave: 18).stroke(Color.line, style: Self.pen)
-            if share == nil, isRunning { InkLine(line: 2.2, isSoft: false).transition(.opacity) } else {
+            if share == nil, isRunning { InkLine(line: 2.2).transition(.opacity) } else {
                 Squiggle(wave: 18).stroke(isRunning ? Color.signal : Color.inkSoft, style: Self.pen)
                     .mask(alignment: .leading) { GeometryReader { space in Rectangle().frame(width: space.size.width * (share ?? 0)) } }
                     .transition(.opacity)

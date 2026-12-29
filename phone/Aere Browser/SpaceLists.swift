@@ -435,7 +435,7 @@ private struct TodayHeading: View {
         let isSorting = model.sorting == space
         ListHeading(text: isSorting ? "Sorting" : "Today") {
             if isSorting {
-                InkLine().frame(width: 46, height: 14).transition(.opacity)
+                InkTrail().frame(width: 46, height: 14).accessibilityHidden(true).transition(.opacity)
                 Button("Stop") { model.stopSorting() }.buttonStyle(.word).font(.footnote).accessibilityLabel("Stop Sorting")
             } else if hasTabs {
                 Button { model.clearToday() } label: { PenMark(.broom, side: 19).opacity(0.75).frame(width: 42, height: 42) }.buttonStyle(.press).accessibilityLabel("Clear Today")

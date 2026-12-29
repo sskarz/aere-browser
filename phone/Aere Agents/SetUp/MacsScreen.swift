@@ -2,7 +2,8 @@
 //  MacsScreen.swift
 //  Aere Agents
 //
-//  The Macs this iPhone was let in by: add one, take one off, and the notes of each (`NotesScreen`).
+//  The Macs this iPhone was let in by: add one, take one off, and the notes of each (`NotesScreen`). And whether allowing asks for
+//  the phone's owner (`OwnerSwitch`).
 //
 
 import AereAgentKit
@@ -33,6 +34,7 @@ struct MacsScreen: View {
         NavigationStack(path: $pages) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    OwnerSwitch().padding(14).onInk()
                     ForEach(links) { link in
                         VStack(alignment: .leading, spacing: 12) {
                             HStack(spacing: 12) {

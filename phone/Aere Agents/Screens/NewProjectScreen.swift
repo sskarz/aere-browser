@@ -60,6 +60,10 @@ private struct NameBox: View {
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
                     TextField(hint, text: $app[box].text, prompt: Text(verbatim: hint).foregroundStyle(Color.inkSoft)).focused($isFocused).accessibilityLabel("Name")
+                        .realKeys { key in
+                            if key == .send, isOn { Task { await app.makeProject() } }
+                            return key == .send
+                        }
                         .submitLabel(.done)
                         .onSubmit { app.stopWriting() }
                         .padding(.horizontal, 17).padding(.top, 14).padding(.bottom, 6).frame(maxWidth: .infinity, alignment: .leading)

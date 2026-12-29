@@ -108,7 +108,7 @@ private struct ProjectRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if project.isMuted == true { PenMark(.mute, side: 16).soft().transition(.opacity) }
             ZStack(alignment: .trailing) {
-                if isFresh, project.isWorking { InkLine().frame(width: 44, height: 14).transition(.opacity) }
+                if isFresh, project.isWorking { InkTrail().frame(width: 44, height: 14).accessibilityHidden(true).transition(.opacity) }
                 else if needs { NeedDot().transition(.scale.combined(with: .opacity)) }
                 else { PenMark(.next, side: 15).opacity(0.5).transition(.opacity) }
             }
