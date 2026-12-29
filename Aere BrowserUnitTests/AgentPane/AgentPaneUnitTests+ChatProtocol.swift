@@ -373,18 +373,26 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(isThere)
         await client.close()
         XCTAssertEqual(said().map { $0.contains("put in mine first; ") }, [false, true, false, false], "once, after Full access")
-        // They gave it another name while the thread had Full access: it is closed again under that one.
-        let other = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--reviews", "--sessions", store, "--profiles", "--was-free", "--renames"], scratch: scratch))
-        let otherLog = AgentChatLog(other)
-        _ = try await other.start()
-        _ = try await other.loadSession(thread, cwd: nil, options: AgentChatSessionOptions(mcpServer: mcp))
-        for mode in ["full-access", "auto"] {
-            _ = try await other.setConfigOption(CodexAppServerClient.permissionOptionID, value: mode)
+        // They gave it another name while the thread had Full access: it is closed again under that one, which a pick of the old one means, too.
+        for (renames, mode, said) in [("--renames", "auto", "put in new first; settings: {"), ("--renames", "profile:mine", #""permissions": "new""#), ("--renames-only", "auto", nil)] {
+            let other = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--reviews", "--sessions", store, "--profiles", "--was-free", renames], scratch: scratch))
+            let otherLog = AgentChatLog(other)
+            _ = try await other.start()
+            _ = try await other.loadSession(thread, cwd: nil, options: AgentChatSessionOptions(mcpServer: mcp))
+            _ = try await other.setConfigOption(CodexAppServerClient.permissionOptionID, value: "full-access")
             try await ask(other, "settings")
+            _ = try await other.setConfigOption(CodexAppServerClient.permissionOptionID, value: mode)
+            if let said {
+                try await ask(other, "settings")
+                let isThere = await waitUntil { otherLog.text.contains(said) }
+                XCTAssertTrue(isThere, "\(mode): \(otherLog.text)")
+                let options = await waitOptions(otherLog)
+                XCTAssertEqual(options.first { $0.id == CodexAppServerClient.permissionOptionID }?.choices.map(\.value).contains("profile:mine"), false)
+            } else {
+                do { try await ask(other, "settings"); XCTFail("its settings still name it, so what it keeps out would be open") } catch {}
+            }
+            await other.close()
         }
-        let isRenamed = await waitUntil { otherLog.text.contains("put in new first; settings: {") }
-        XCTAssertTrue(isRenamed, otherLog.text)
-        await other.close()
         // The profile it was in has another name now, or the config has none.
         let renamed = try await reopen(["--profiles", "--profile-gone"], picking: "auto")
         XCTAssertTrue(renamed.said.contains(#""type": "workspaceWrite""#), renamed.said)
@@ -403,7 +411,14 @@ extension AgentPaneUnitTests {
             XCTAssertTrue(isThere, log.text)
         }
         XCTAssertFalse(log.text.contains("networkAccess"), log.text)
+        XCTAssertFalse(log.text.contains("refused 2"), "asked for once: \(log.text)")
         await client.close()
+        // A mode it refuses for another reason: nothing starts in the one before.
+        let (other, otherLog, _) = try await startFake(codex: true, ["--reviews", "--modes-refused"], scratch: try makeScratch())
+        _ = await waitOptions(otherLog)
+        _ = try await other.setConfigOption(CodexAppServerClient.permissionOptionID, value: "auto")
+        do { try await ask(other, "/compact"); XCTFail("it was refused") } catch {}
+        await other.close()
     }
 
     /// The person's settings for work in a folder go along whole, those Codex gets later too.

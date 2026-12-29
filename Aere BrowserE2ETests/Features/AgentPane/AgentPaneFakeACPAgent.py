@@ -175,7 +175,8 @@ DEV_INSTRUCTIONS = arg_value("--dev-instructions")
 REVIEWS = "--reviews" in args
 # --profiles: it lists its permission modes (0.180), two pages of them, with one of the person's own, their default; the organization rules
 # out Full access. --was-free: a thread it opens again was in Full access; --profile-gone: in a profile that is gone.
-# --renames: the person gives theirs another name once the thread had Full access; --network-refused: the organization doesn't allow it.
+# --renames: the person gives theirs another name once the thread had Full access; --renames-only: and their settings still name the old
+# one; --network-refused: the organization doesn't allow it; --modes-refused: nor any mode told without a turn.
 PROFILES = "--profiles" in args
 REVIEWER = {"approvalsReviewer": "user"} if REVIEWS else {}
 NO_CONFIG_READ = "--no-config-read" in args
@@ -982,7 +983,7 @@ def cx_prompt(msg):
     turn_id = "turn-%d" % state["turn"]
     text = " ".join(i.get("text", "") for i in msg["params"]["input"] if i.get("type") == "text")
     state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "approvalsReviewer", "sandboxPolicy", "permissions")}
-    if "--renames" in args and (state["turn_params"].get("sandboxPolicy") or {}).get("type") == "dangerFullAccess":
+    if ("--renames" in args or "--renames-only" in args) and (state["turn_params"].get("sandboxPolicy") or {}).get("type") == "dangerFullAccess":
         state["renamed"] = "new"
     cancelled.clear()
     send({"id": msg["id"], "result": {"turn": {"id": turn_id, "status": "inProgress", "items": []}}})
@@ -1084,6 +1085,8 @@ def cx_prompt(msg):
     elif "settings" in text:
         if state.get("put_in"):
             delta("put in %s first; " % state.pop("put_in"))
+        if state.get("refused"):
+            delta("refused %d; " % state["refused"])
         delta("settings: " + json.dumps(state["turn_params"], sort_keys=True))
     elif "echo" in text:
         for item in msg["params"]["input"]:
@@ -1329,7 +1332,7 @@ def codex_main():
         elif method == "config/read" and not NO_CONFIG_READ:
             state["config_read"] = msg.get("params") or {}
             send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "sandbox_workspace_write": {"network_access": True} if "--network" in args else None, "developer_instructions": DEV_INSTRUCTIONS,
-                                                         **({"default_permissions": state.get("renamed", "mine"), "approval_policy": "untrusted"} if PROFILES else {}),
+                                                         **({"default_permissions": "mine" if "--renames-only" in args else state.get("renamed", "mine"), "approval_policy": "untrusted"} if PROFILES else {}),
                                                          "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS}},
                                               "origins": {}}})
         elif method == "thread/start":
@@ -1349,7 +1352,10 @@ def codex_main():
                                               "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER,
                                               **({"activePermissionProfile": {"id": "mine", "extends": ":read-only"}} if PROFILES else {})}})
         elif method in ("turn/start", "thread/settings/update") and "--network-refused" in args and (msg["params"].get("sandboxPolicy") or {}).get("networkAccess"):
+            state["refused"] = state.get("refused", 0) + 1
             send({"id": msg["id"], "error": {"code": -32600, "message": "sandboxPolicy exceeds the built-in permissions. Select an allowed permission profile."}})
+        elif method == "thread/settings/update" and "--modes-refused" in args:
+            send({"id": msg["id"], "error": {"code": -32600, "message": "managed requirements do not allow it"}})
         elif method == "thread/settings/update" and state.get("renamed") and msg["params"].get("permissions") == "mine":
             send({"id": msg["id"], "error": {"code": -32600, "message": "failed to load configuration: default_permissions refers to undefined profile `mine`"}})
         elif method == "thread/settings/update" and PROFILES:

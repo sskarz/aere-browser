@@ -125,7 +125,7 @@ public actor CodexAppServerClient: AgentChatClient {
         .init(value: "full-access", name: "Full access", detail: "Everything on this computer, never asks",
               approval: "never", sandbox: "dangerFullAccess", reviewer: person),
     ]
-    private nonisolated static let person = "user", ownReviewer = "auto_review"
+    private nonisolated static let person = "user", ownReviewer = "auto_review", everything = "dangerFullAccess"
     /// Who may answer Codex's requests here; empty with a Codex that has no reviewer. The person's organization can rule one out.
     private var reviewers: [String] = []
     /// (2026-12-29) What Codex itself lists (`permissionProfile/list`), without what the person's organization rules out. Nil: a Codex that
@@ -635,7 +635,6 @@ public actor CodexAppServerClient: AgentChatClient {
 
     /// `permissionProfile/list`, every page.
     private func readProfiles() async {
-        profiles = nil
         var found: [(id: String, detail: String?)] = [], cursor: String?
         for page in 0..<10 {
             var params: [String: Any] = [:]
@@ -843,13 +842,15 @@ public actor CodexAppServerClient: AgentChatClient {
         if let chosenModel, !models.isEmpty { params["model"] = chosenModel }
         if let chosenEffort, !models.isEmpty { params["effort"] = chosenEffort }
         try await closeAgain(threadID)
-        params.merge(permissionParams()) { _, new in new }
+        params.merge(try permissionParams()) { _, new in new }
         return try await awaitTurn(turn, threadID: threadID, starting: "turn/start", params)
     }
 
     /// The picked mode, as a turn takes it. Only when the person picked one; otherwise Codex keeps its own config.
-    private func permissionParams() -> [String: Any] {
+    private func permissionParams() throws -> [String: Any] {
         var params: [String: Any] = [:]
+        // (Also when it was picked while the thread was being closed again.)
+        defer { if (params["sandboxPolicy"] as? [String: Any])?["type"] as? String == Self.everything { fullAccessSent = true } }
         if let chosenPermission, let preset = offeredPresets.first(where: { $0.value == chosenPermission }) {
             params["approvalPolicy"] = preset.approval
             params["sandboxPolicy"] = preset.sandbox == PermissionPreset.folder ? workspacePolicy ?? Self.workspacePolicy([:]) : ["type": preset.sandbox]
@@ -861,6 +862,8 @@ public actor CodexAppServerClient: AgentChatClient {
             if let profileApproval { params["approvalPolicy"] = profileApproval }
             if let profileReviewer { params["approvalsReviewer"] = profileReviewer }
             presetSent = true
+        } else if chosenPermission != nil {
+            throw AgentChatError.agentError("The mode picked for this chat is no longer in your Codex settings. Pick another one.")
         } else if presetSent, let configApproval, let policy = Self.sandboxPolicy(configSandbox) {
             // Back to the person's own config after a preset: send what the thread started with.
             params["approvalPolicy"] = configApproval
@@ -872,28 +875,36 @@ public actor CodexAppServerClient: AgentChatClient {
 
     /// After Full access, before a policy that is less: what the person's profile keeps out is closed again.
     private func closeAgain(_ threadID: String) async throws {
-        if chosenPermission.map({ value in Self.presets.contains { $0.value == value && $0.sandbox == "dangerFullAccess" } }) == true {
-            fullAccessSent = true
-        } else if fullAccessSent {
-            if let closedBy {
-                do {
-                    do { try await putIn(closedBy) } catch let error as AgentRPCError {
-                        // The person may have given it another name since, or taken it out.
-                        guard let config = await readConfig(sessionCwd) else { throw error }
-                        await readProfiles()
-                        let now = ownProfiles.first { $0.id == config["default_permissions"] as? String }?.id
-                        guard now != closedBy else { throw error }
-                        if let now { try await putIn(now) }
-                        if configProfile == closedBy { configProfile = now }
-                        self.closedBy = now
-                    }
-                } catch let error as AgentRPCError { throw error.chatError }
-            }
-            fullAccessSent = false
+        if chosenPermission.map({ value in Self.presets.contains { $0.value == value && $0.sandbox == Self.everything } }) == true { return }
+        guard fullAccessSent else { return }
+        if let closedBy {
+            do {
+                do { try await putIn(closedBy) } catch let error as AgentRPCError where Self.isUnknownProfile(error) {
+                    // The person gave it another name since, or took it out. (One that is still named, or can't be read, holds the message up.)
+                    guard let config = await readConfig(sessionCwd) else { throw error }
+                    let named = (config["default_permissions"] as? String).flatMap { $0.hasPrefix(":") ? nil : $0 }
+                    guard named != closedBy else { throw error }
+                    if let named { try await putIn(named) }
+                    await readProfiles()
+                    let was = AgentModeLook.ownProfile + closedBy, now = named.map { AgentModeLook.ownProfile + $0 }
+                    if configProfile == closedBy { configProfile = named }
+                    if configPermission == was { configPermission = now ?? Self.ownPermissionsID }
+                    if chosenPermission == was, let now { chosenPermission = now }
+                    self.closedBy = named
+                    rebuildOptions()
+                    continuation.yield(.configOptions(configOptions))
+                }
+            } catch let error as AgentRPCError { throw error.chatError }
         }
+        fullAccessSent = false
         func putIn(_ profile: String) async throws {
             _ = try await call("thread/settings/update", ["threadId": threadID, "permissions": profile], timeout: Self.requestTimeout)
         }
+    }
+
+    /// Codex's words for a profile its settings don't have.
+    private nonisolated static func isUnknownProfile(_ error: AgentRPCError) -> Bool {
+        error.message.contains("undefined profile") || error.message.contains("default_permissions requires a")
     }
 
     /// A call that may carry a mode. Where the person's organization doesn't allow the network or the further folders of their settings,
@@ -914,7 +925,7 @@ public actor CodexAppServerClient: AgentChatClient {
     /// A review, a compaction and a goal's own turns take no mode with them: the thread is put in it first.
     private func settleMode(_ threadID: String) async throws {
         try await closeAgain(threadID)
-        let params = permissionParams()
+        let params = try permissionParams()
         guard !params.isEmpty else { return }
         do { _ = try await callInMode("thread/settings/update", params.merging(["threadId": threadID]) { _, new in new }, timeout: Self.requestTimeout) }
         catch let error as AgentRPCError {
