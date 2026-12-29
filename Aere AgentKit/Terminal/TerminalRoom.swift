@@ -42,6 +42,8 @@ public final class TerminalRoom {
         var log = RemoteTerminalLog()
         var size: RemoteTerminalSize
         var viewers: [RemoteTerminalViewer] = []
+        /// The one it is used from: the last that opened it or said its size.
+        weak var user: RemoteTerminalViewer?
         /// Its shell ended with this, and some haven't got all it wrote yet.
         var end: (code: Int32?, Void)?
         var looksAgain = false
@@ -94,7 +96,7 @@ public final class TerminalRoom {
             switch word {
             case .size(let size): resize(session, to: size.bounded, by: viewer)
             case .close: close(session.terminal.id)
-            case .from, .ended: break
+            case .from, .ended, .inUse: break
             }
         }
         end.onRoom = { [weak self, weak session] in
@@ -102,7 +104,11 @@ public final class TerminalRoom {
             send(session, to: viewer)
         }
         end.onFinish = { [weak viewer] in viewer?.end.finish() }
-        end.onEnd = { [weak session] _ in session?.viewers.removeAll { $0 === viewer } }
+        end.onEnd = { [weak self, weak session] _ in
+            guard let self, let session else { return }
+            session.viewers.removeAll { $0 === viewer }
+            if session.user === viewer, let next = session.viewers.last { use(session, by: next) }
+        }
         let isCut = opening.have.map { $0 < session.log.start } ?? (session.log.start > 0)
         resize(session, to: opening.size.bounded, by: viewer)
         if isCut { redraw(session) }
@@ -111,10 +117,19 @@ public final class TerminalRoom {
 
     /// The size is that of whoever used it last; the others draw it as it is.
     private func resize(_ session: Session, to size: RemoteTerminalSize, by viewer: RemoteTerminalViewer) {
+        use(session, by: viewer)
         guard size != session.size else { return }
         session.size = size
         session.shell.resize(size)
         for other in session.viewers where other !== viewer { other.end.say(RemoteTerminalWord.size(size)) }
+    }
+
+    private func use(_ session: Session, by viewer: RemoteTerminalViewer) {
+        guard session.user !== viewer else { return }
+        session.user?.end.say(RemoteTerminalWord.inUse(false))
+        // (A new one takes itself for that from the start.)
+        if session.user != nil || session.viewers.count > 1 { viewer.end.say(RemoteTerminalWord.inUse(true)) }
+        session.user = viewer
     }
 
     /// A program that fills the whole screen draws it again when its window changes: whoever missed how it was drawn sees it then.

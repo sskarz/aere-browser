@@ -29,6 +29,9 @@
       "version": {
         "up-to-next-major-version": "1.1.0",
       },
+    }, {
+      "kind": "local",
+      "path": "vendor/SwiftTerm",
     },
   ],
   "files": [
@@ -133,6 +136,10 @@
         }, {
           "package": "swift-psl",
           "product-name": "PublicSuffixList",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "SwiftTerm",
+          "product-name": "SwiftTerm",
           "build-phase": { "build-phase": "frameworks" },
         },
       ],

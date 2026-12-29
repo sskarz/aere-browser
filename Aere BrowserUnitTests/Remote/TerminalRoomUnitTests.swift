@@ -136,6 +136,44 @@ final class TerminalRoomUnitTests: XCTestCase {
         XCTAssertEqual(world.room.terminals.first?.folder, "~")
     }
 
+    /// A program can ask its terminal something (where the cursor is). One screen answers, once, and never what was asked before it came.
+    @MainActor func testOneScreenAnswersAndNothingOld() async throws {
+        let world = try World()
+        defer { world.end() }
+        let first = Screen()
+        first.open(in: world)
+        first.type("stty -echo; echo ask=$((1+1))\n")
+        await wait("it ran") { first.text.contains("ask=2") }
+        // The second answers whatever it is sent: a shell would run it.
+        let second = Screen(first.id)
+        second.reader.onBytes = { [unowned second] in
+            second.data += $0
+            second.reader.answer(Data("echo old=$((3+4))\n".utf8))
+        }
+        second.open(in: world, isKnown: true)
+        await wait("it has all") { second.text.contains("ask=2") && !first.reader.isInUse }
+        XCTAssertTrue(second.reader.isInUse)
+        second.reader.onBytes = { [unowned second] in second.data += $0 }
+        // Both hear a question; only the one in use answers.
+        for screen in [first, second] {
+            let answer = screen === first ? "echo first=$((4+4))\n" : "echo second=$((4+5))\n"
+            var hasAnswered = false
+            screen.reader.onBytes = { [unowned screen] in
+                screen.data += $0
+                if !hasAnswered, screen.text.contains("where=3") { hasAnswered = true; screen.reader.answer(Data(answer.utf8)) }
+            }
+        }
+        second.type("echo where=$((1+2))\n")
+        await wait("answered") { second.text.contains("second=9") }
+        second.type("echo last=$((5+5))\n")
+        await wait("on both") { first.text.contains("last=10") }
+        XCTAssertFalse(first.text.contains("old=7"), first.text)
+        XCTAssertFalse(first.text.contains("first=8"), first.text)
+        // It goes: the other one is in use again.
+        second.reader.leave()
+        await wait("in use again") { first.reader.isInUse }
+    }
+
     @MainActor func testInterruptAndResize() async throws {
         let world = try World()
         defer { world.end() }

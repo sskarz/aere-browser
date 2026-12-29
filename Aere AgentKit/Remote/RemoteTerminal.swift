@@ -69,7 +69,10 @@ nonisolated public enum RemoteTerminalWord: Codable, Equatable, Sendable {
     /// From the device: the person closed it, and what runs in it ends.
     case close
     /// To the device: the bytes that follow begin here. Where that isn't what it has, it begins with an empty screen, and with `modes` first.
-    case from(Int, modes: String)
+    /// Up to `live` it was written before: a program that asked its terminal something in there waits for no answer any more.
+    case from(Int, modes: String, live: Int)
+    /// To the device: whether it is the one in use. When several look at a terminal, only that one answers what a program asks it.
+    case inUse(Bool)
     /// To the device: its shell ended by itself.
     case ended(code: Int32?)
 }
@@ -185,7 +188,7 @@ public final class RemoteTerminalViewer {
     private func begin(_ log: RemoteTerminalLog, _ have: Int?) {
         let beginning = log.beginning(for: have)
         place = beginning.place
-        end.say(RemoteTerminalWord.from(place, modes: beginning.modes))
+        end.say(RemoteTerminalWord.from(place, modes: beginning.modes, live: log.end))
     }
 
     public func send(from log: RemoteTerminalLog) {
@@ -213,12 +216,20 @@ public final class RemoteTerminalReader {
     /// The screen is to be empty, as a new one.
     public var onReset: (() -> Void)?
     public var onSize: ((RemoteTerminalSize) -> Void)?
+    /// It is used from here again, or from another device now (`isInUse`).
+    public var onUse: ((Bool) -> Void)?
     /// Its shell ended.
     public var onExit: ((Int32?) -> Void)?
     /// The stream is over, though the terminal may go on there. `take(up:)` with a new one goes on from here.
     public var onLost: ((RemoteBytesProblem?) -> Void)?
     private var end: RemoteBytesEnd?
     public private(set) var hasExited = false
+    /// The terminal is used from here, and not from another device that looks at it too.
+    public private(set) var isInUse = true
+    /// What comes before this was written before.
+    private var live = 0
+    /// What is on its way to the screen now was written before.
+    private var isOld = false
 
     public init() {}
 
@@ -227,20 +238,29 @@ public final class RemoteTerminalReader {
     public func take(up end: RemoteBytesEnd) {
         self.end?.end()
         self.end = end
+        isInUse = true
         end.onBytes = { [weak self] data, through in
             guard let self else { return through() }
-            have = (have ?? 0) + data.count
-            onBytes?(data)
+            let place = have ?? 0, old = min(data.count, max(0, live - place))
+            have = place + data.count
+            isOld = true
+            if old > 0 { onBytes?(Data(data.prefix(old))) }
+            isOld = false
+            if old < data.count { onBytes?(old == 0 ? data : Data(data.dropFirst(old))) }
             through()
         }
         end.onWord = { [weak self] text in
             guard let self, let word = RemoteWire.read(RemoteTerminalWord.self, from: Data(text.utf8)) else { return }
             switch word {
-            case .from(let place, let modes):
+            case .from(let place, let modes, let live):
+                self.live = live
                 guard place != have else { return }
                 if have != nil { onReset?() }
                 have = place
                 if !modes.isEmpty { onBytes?(Data(modes.utf8)) }
+            case .inUse(let isInUse):
+                self.isInUse = isInUse
+                onUse?(isInUse)
             case .size(let size): onSize?(size.bounded)
             case .ended(let code):
                 hasExited = true
@@ -257,6 +277,8 @@ public final class RemoteTerminalReader {
 
     /// What the person types or pastes.
     public func type(_ data: Data) { end?.send(data) }
+    /// What the terminal itself says to a program that asked it something, in `onBytes`.
+    public func answer(_ data: Data) { if isInUse, !isOld { end?.send(data) } }
     public func resize(_ size: RemoteTerminalSize) { end?.say(RemoteTerminalWord.size(size)) }
     /// The terminal is to end there.
     public func close() { end?.say(RemoteTerminalWord.close) }
