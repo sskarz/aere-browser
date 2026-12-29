@@ -4254,6 +4254,7 @@ final class AgentPaneChat {
         if inTurn, !agentInTurn, phase != .running || turnEndedEarly { startsNewReply = true }
         if backgroundTasks > 0, tasks == 0 { backgroundEndedAt = .now }
         backgroundTasks = tasks
+        if agentInTurn, !inTurn { lastWordsAt = nil }
         agentInTurn = inTurn
         if phase == .ready { scheduleRest() }
         guard backgroundHold != .none, phase == .ready || phase == .resting else { return }
@@ -4790,6 +4791,7 @@ final class AgentPaneChat {
             show(made)
         case .messageEnded:
             (replyIsWhole, askedIsWhole) = (true, true)
+            lastWordsAt = nil
             guard answeredWhileWriting else { break }
             answeredWhileWriting = false
             revealAll()
@@ -4866,7 +4868,7 @@ final class AgentPaneChat {
             // is, in its own row: it used to start a new row with a copy of the step, and its first copy spun forever.
             // A command left running ends in a later turn.
             if updateEarlierTool(call, inThisTurn: false) { return }
-            if addAboveAnswer(call) { return }
+            if addAboveAnswer(call, isUpdate: true) { return }
             let replaying = isReplayingHistory
             updateActivity { activity in
                 if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {
@@ -4947,6 +4949,7 @@ final class AgentPaneChat {
             // `prompt`'s answer ends the turn; this marks where its events end in the stream (#1747).
             clientSendsTurnEnded = true
             turnEndsSeen += 1
+            lastWordsAt = nil
             if phase == .running { turnEndedEarly = true }
             let kept = usageBeforeWake.afterTurn(total: usage.chatTotal, was: totalBeforeWake)
             if kept != usageBeforeWake {
@@ -5125,23 +5128,25 @@ final class AgentPaneChat {
 
     /// The agent still writes its answer when its last words came so lately (nothing says that a message ended, with most agents).
     static var answerPause: TimeInterval = 5
+    /// When they came; nil once that message or its turn is over.
+    private var lastWordsAt: Date?
 
     /// (2026-12-29) A helper works on while the agent writes. A new step of it goes with the steps above the answer: a row of its own
     /// would cut the answer in two there. False: nothing is being written, or the step isn't a helper's.
-    private func addAboveAnswer(_ call: AgentChatToolCall) -> Bool {
-        guard call.isByHelper, !isReplayingHistory, !replyIsWhole, let lastChunkAt, Date().timeIntervalSince(lastChunkAt) < Self.answerPause else { return false }
+    /// `isUpdate`: the agent told of the step before, so it may be one that the row above keeps no longer.
+    private func addAboveAnswer(_ call: AgentChatToolCall, isUpdate: Bool = false) -> Bool {
+        guard call.isByHelper, !isReplayingHistory, let lastWordsAt, Date().timeIntervalSince(lastWordsAt) < Self.answerPause else { return false }
         // (The answer's first words may still wait to be shown.)
         revealAll()
-        guard let answer = entries.indices.last, case .agent(let text) = entries[answer].kind else { return false }
-        for index in entries.indices.reversed() {
-            if Self.startsTurn(entries[index]) { break }
-            guard case .activity(var activity) = entries[index].kind else { continue }
+        guard let answer = entries.indices.last, case .agent(let text) = entries[answer].kind, !entries[answer].isOnCard else { return false }
+        if answer > 0, case .activity(var activity) = entries[answer - 1].kind {
+            if isUpdate, activity.droppedTools > 0 { return true }
             Self.appendTool(call, to: &activity, began: Date())
-            entries[index].kind = .activity(activity)
-            markDirty(index)
+            entries[answer - 1].kind = .activity(activity)
+            markDirty(answer - 1)
             return true
         }
-        // The first steps of this turn: they take the answer's row, and the answer the next one.
+        // No steps there yet: they take the answer's row, and the answer the next one.
         var activity = AgentPaneActivity()
         Self.appendTool(call, to: &activity, began: Date())
         let isCapped = cappedReplies.remove(entries[answer].id) != nil
@@ -5412,6 +5417,7 @@ final class AgentPaneChat {
             revealGap = revealGap * 0.7 + gap * 0.3
         }
         lastChunkAt = now
+        lastWordsAt = now
         guard Self.smoothReveal, !isReplayingHistory, phase == .running else {
             revealAll()
             appendReply(text)

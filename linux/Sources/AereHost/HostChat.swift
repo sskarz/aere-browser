@@ -476,7 +476,8 @@ final class HostChat {
         }
         switch event {
         case .messageChunk(let text):
-            closeRunningRow()
+            // (Not `closeRunningRow`: outside a turn of the person's it ends the answer, so each chunk made a row of its own.)
+            if let last = record.entries.indices.last, record.entries[last].activity?.isRunning == true { close(last) }
             hearText(HostText.shown(text))
         case .messageEnded: replyIsWhole = true
         case .thoughtChunk(let text):
@@ -552,6 +553,22 @@ final class HostChat {
         center.save(self)
     }
 
+    /// An answer that was saved in pieces is one again (`AgentChatPieces`).
+    static func mended(_ entries: [RemoteEntry]) -> [RemoteEntry] {
+        let rows = entries.map { entry -> AgentChatPieces.Row in
+            switch entry.kind {
+            case "agent": .answer(entry.text)
+            case "user": .message
+            default: entry.activity.map { $0.tools.isEmpty && $0.dropped == 0 } == true ? .thought : .other
+            }
+        }
+        return AgentChatPieces.joined(rows, most: maxText).map { pieces in
+            var entry = entries[pieces[0]]
+            if pieces.count > 1 { entry.text = pieces.map { entries[$0].text }.joined() }
+            return entry
+        }
+    }
+
     /// When the agent's last words came.
     private var lastWordsAt: Date?
 
@@ -594,6 +611,8 @@ final class HostChat {
             Self.keepTime(&record.entries[index].activity!.tools[at])
             // (Its last step ended, and something else stands below it.)
             if index < record.entries.count - 1, let row = record.entries[index].activity, row.isRunning, !Self.hasOpenStep(row) { close(index) }
+            // (A row that is over says what its steps came to.)
+            if let row = record.entries[index].activity, !row.isRunning { record.entries[index].text = Self.summary(row) }
             return
         }
         if addAboveAnswer(call) { return }
@@ -619,20 +638,19 @@ final class HostChat {
     private func addAboveAnswer(_ call: AgentChatToolCall) -> Bool {
         guard call.isByHelper, !replyIsWhole, let lastWordsAt, Date().timeIntervalSince(lastWordsAt) < 5,
               let answer = record.entries.indices.last, record.entries[answer].kind == "agent", record.entries[answer].isStreaming == true else { return false }
-        for index in record.entries.indices.reversed() {
-            if record.entries[index].kind == "user" { break }
-            guard var row = record.entries[index].activity else { continue }
+        if answer > 0, var row = record.entries[answer - 1].activity {
             Self.add(call, to: &row)
-            record.entries[index].activity = row
-            if !row.isRunning { record.entries[index].text = Self.summary(row) }
+            record.entries[answer - 1].activity = row
+            if !row.isRunning { record.entries[answer - 1].text = Self.summary(row) }
             return true
         }
-        // The first steps of this turn: they take the answer's row, and the answer the next one.
+        // No steps there yet: they take the answer's row, and the answer the next one.
         var words = record.entries[answer]
         var steps = RemoteEntry(id: words.id, kind: "activity"), row = RemoteActivity(isRunning: true)
         Self.add(call, to: &row)
         steps.activity = row
         record.entries[answer] = steps
+        if !Self.hasOpenStep(row) { close(answer) }
         words.id = record.nextEntry
         record.nextEntry += 1
         record.entries.append(words)

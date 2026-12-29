@@ -1112,6 +1112,10 @@ def cx_prompt(msg):
         def helper(method, **fields):
             cx_notify(method, dict({"threadId": "helper", "turnId": "h1", "rootTurnId": turn_id}, **fields))
         delta("No valid ")
+        inner = {"id": "h1", "rootTurnId": turn_id, "status": "inProgress", "items": []}
+        cx_notify("turn/started", {"threadId": "helper", "turn": inner})
+        helper("turn/plan/updated", plan=[{"step": "A helper's plan", "status": "pending"}])
+        helper("error", error={"message": "A helper's trouble"}, willRetry=False)
         helper("item/started", item={"type": "agentMessage", "id": "hm", "text": ""}, startedAtMs=1)
         helper("item/agentMessage/delta", itemId="hm", delta="A helper's ")
         helper("item/reasoning/summaryTextDelta", itemId="hr", summaryIndex=0, delta="A helper's thought.")
@@ -1121,6 +1125,9 @@ def cx_prompt(msg):
         command = {"type": "commandExecution", "id": "h1", "command": "ls", "cwd": "/tmp", "status": "inProgress", "aggregatedOutput": None}
         helper("item/started", item=command, startedAtMs=1)
         helper("item/completed", item=dict(command, status="completed", aggregatedOutput="total 0", exitCode=0), completedAtMs=2)
+        # Its turn ends, and names ours as its root (codex-cli 0.167 and later).
+        cx_notify("turn/completed", {"threadId": "helper", "turn": dict(inner, status="failed", error={"message": "A helper's trouble"})})
+        time.sleep(0.2)
         delta("coupon code.")
     elif "stream" in text:
         for chunk in ["Hello", ", ", "world"]:

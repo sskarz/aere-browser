@@ -1207,7 +1207,7 @@ public actor CodexAppServerClient: AgentChatClient {
     private func isHelpersWords(_ method: String, _ params: [String: Any]) -> Bool {
         guard !isThisThread(params) else { return false }
         switch method {
-        case "item/agentMessage/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta": return true
+        case "item/agentMessage/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta", "turn/plan/updated", "error": return true
         case "item/completed":
             guard let item = params["item"] as? [String: Any] else { return false }
             return ["agentMessage", "plan"].contains(item["type"] as? String) && AgentChatAsked(codexItem: item) == nil
@@ -1334,7 +1334,7 @@ public actor CodexAppServerClient: AgentChatClient {
             let done = (status: status, message: message)
             let completed = turn["id"] as? String
             if isThisThread(params), ((turn["rootTurnId"] as? String) ?? completed) == completed { countReply() }
-            if let completed, let active = activeTurn, active.startsTurn, active.id == nil, active.finished == nil {
+            if isThisThread(params), let completed, let active = activeTurn, active.startsTurn, active.id == nil, active.finished == nil {
                 if earlyCompletions.count >= 16 { earlyCompletions.removeAll() }
                 earlyCompletions[completed] = done
             }
@@ -1345,7 +1345,8 @@ public actor CodexAppServerClient: AgentChatClient {
                 // (Review) Our prompt joined that turn (its answer named the same id): it ends with it.
                 guard let active = activeTurn, active.startsTurn, active.id == own else { return }
             }
-            guard let active = activeTurn, active.startsTurn else { return }
+            // (2026-12-29) A helper's turn names ours as its root, too. Ours goes on when it ends. (A review's inner turn is in our thread.)
+            guard isThisThread(params), let active = activeTurn, active.startsTurn else { return }
             if let id = active.id, let completed, id != completed, (turn["rootTurnId"] as? String) != id { return }
             forgetCommands()  // (the pane ends the turn's steps itself)
             active.finished = done
