@@ -357,7 +357,10 @@
     comment.answer ? said(comment.by || 'Agent', comment.answer) : comment.state === 'sent' ? Object.assign(make('p', 'wv', { 'aria-label': 'Working' }), { innerHTML: it.wave }) : comment.problem ? make('p', 'pr', {}, comment.problem) : null,
     make('div', 'ta', {}, comment.state === 'open' ? button('comment.send', 'Send', 'Send', () => send({ comment: { send: comment.id } }), 'press') : null,
       button('comment.resolve', 'Resolve', [icon('check', 15, 1.9), 'Resolve'], () => { it.openComment = null; send({ comment: { resolve: comment.id } }); it.draw(); }, 'press soft'))];
-  const nextNumber = () => Math.max(0, ...it.comments.map((comment) => comment.number)) + 1;
+  /// (A number isn't given again when its comment is resolved: the chat still has it.)
+  let highest = 0;
+  const nextNumber = () => highest + 1;
+  it.changed(() => { highest = Math.max(highest, ...it.comments.map((comment) => comment.number)); });
   /// What is written in a new comment: the words, and the two buttons. On a phone Return begins a line.
   const writing = () => {
     const field = make('textarea', it.isPhone ? 'wt' : '', { rows: '2', 'aria-label': 'Comment', 'data-id': 'comment.words', placeholder: 'What should change?', maxlength: '2000' });
@@ -472,6 +475,7 @@
     const pick = it.pick, typing = it.typing, isTool = it.tool !== 'select', r = pick && it.rectOfPick(pick), box = root.getBoundingClientRect();
     if (pick?.kind === 'thing' && !pick.el.isConnected) return it.setPick(null);
     root.classList.toggle('typing', !!typing);
+    root.classList.toggle('far', it.zoom < 0.25);  // (names alone stand over small frames)
     percent.textContent = `${Math.round(it.zoom * 100)}%`;
     for (const [name] of [['select'], ['text'], ['frame'], ['note'], ['pen']]) { const el = toolbar.querySelector(`[data-id="tool.${name}"]`); el.classList.toggle('on', it.tool === name); el.setAttribute('aria-pressed', String(it.tool === name)); el.hidden = !it.canEdit && name !== 'select'; }
     toolbar.hidden = it.isPhone;

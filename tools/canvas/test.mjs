@@ -357,6 +357,12 @@ test('comments: written, sent, answered, resolved', async (lab) => {
   near((await lab.page.locator('[data-id="pin.1"]').boundingBox()).x, at[0], 3);
   await lab.press('comment.resolve');
   assert.deepEqual((await lab.told('comment')).at(-1), { resolve: 'c1' });
+  // Its number isn't given again.
+  await lab.js(() => { aereCanvas.comments([]); aereCanvas.tool('comment'); });
+  await lab.settle();
+  await lab.page.mouse.click(...at);
+  await lab.settle();
+  assert.equal(await lab.page.locator('.pin.top .pn').innerText(), '2');
 });
 
 test('a new state from the agent keeps the view and what is picked', async (lab) => {
