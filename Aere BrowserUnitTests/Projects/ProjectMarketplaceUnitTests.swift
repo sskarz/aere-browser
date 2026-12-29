@@ -205,8 +205,7 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
     }
 
     func testOpenAIsMarketplaceIsWholeOrIsAskedAgainSoon() async throws {
-        let many = (0..<40).map { #"{"name": "p\#($0)", "source": {"source": "local", "path": "./plugins/p\#($0)"}}"# }.joined(separator: ",")
-        let file = Data("{\"plugins\": [\(many)]}".utf8), manifest = Data(#"{"version": "1"}"#.utf8)
+        let file = manyPlugins(40), manifest = Data(#"{"version": "1"}"#.utf8)
         func read(_ manifests: @escaping @Sendable (String) throws -> Data) async throws -> (ProjectMarketplace.Reading, asked: Int) {
             let asked = Count()
             let reading = try await ProjectMarketplace.codexPublicList { path in
