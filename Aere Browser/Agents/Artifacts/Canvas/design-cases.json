@@ -1,0 +1,19 @@
+{
+  "about": "What design.json may say, and what its dials do to a page. canvas-design.js and DesignDials (Swift) both answer like this.",
+  "dials": [
+    { "name": "a colour, a range, a switch and a choice",
+      "dials": [ { "id": "accent", "name": "Accent", "kind": "color", "options": ["#12443f", "#1e3a6e"], "value": "#12443f" }, { "id": "round", "kind": "range", "min": 0, "max": 36, "unit": "px", "value": 14 }, { "id": "card", "kind": "switch", "value": false }, { "id": "density", "kind": "choice", "options": ["Calm", "Full"], "value": "Full" } ],
+      "css": ":root:root:root{--accent:#12443f;--round:14px}", "attributes": { "data-card": "off", "data-density": "Full" } },
+    { "name": "values out of their range, or not among the options",
+      "dials": [ { "id": "round", "kind": "range", "min": 0, "max": 36, "unit": "px", "value": 90 }, { "id": "density", "kind": "choice", "options": ["Calm", "Full"], "value": "Loud" } ],
+      "css": ":root:root:root{--round:36px}", "attributes": { "data-density": "Calm" } },
+    { "name": "words that would end the style are no colour, no unit and no name",
+      "dials": [ { "id": "a", "kind": "color", "value": "red;}</style><script>x()</script>" }, { "id": "b", "kind": "range", "min": 0, "max": 2, "unit": "px;}", "value": 1 }, { "id": "c}x", "kind": "color", "value": "#fff" }, { "id": "d", "kind": "choice", "options": ["\"><script>", "Calm"], "value": "Calm" }, { "id": "e", "kind": "color", "value": "url(https://example.com)" } ],
+      "css": ":root:root:root{--b:1}", "attributes": {} },
+    { "name": "whole numbers have no point, others keep theirs",
+      "dials": [ { "id": "tilt", "kind": "range", "min": 0, "max": 12, "step": 0.5, "unit": "deg", "value": 4.0 }, { "id": "air", "kind": "range", "min": 0, "max": 3, "step": 0.05, "value": 1.35 } ],
+      "css": ":root:root:root{--tilt:4deg;--air:1.35}", "attributes": {} },
+    { "name": "two with one name: the first", "dials": [ { "id": "a", "kind": "switch", "value": true }, { "id": "a", "kind": "switch", "value": false } ], "css": "", "attributes": { "data-a": "on" } }
+  ],
+  "files": { "yes": ["page.html", "screens/pay.html", "Über uns.htm"], "no": ["", "page.txt", "../page.html", "/page.html", "a//b.html", ".hidden.html", "a/.x/b.html", "https://example.com/a.html", "a\\b.html", "a%2e.html", "a?x.html"] }
+}

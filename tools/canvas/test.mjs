@@ -1,0 +1,441 @@
+// Tests of the design canvas (Aere Browser/Agents/Artifacts/Canvas) in a real browser, with the artifacts' own rules.
+//   node tools/canvas/test.mjs [part of a test's name …]      (needs Playwright; --shots <folder> keeps pictures)
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { files, design } from './shop.mjs';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const here = path.dirname(fileURLToPath(import.meta.url)), code = path.join(here, '../../Aere Browser/Agents/Artifacts/Canvas');
+const rules = fs.readFileSync(path.join(here, '../../Aere AgentKit/Remote/RemoteArtifact.swift'), 'utf8');
+const args = process.argv.slice(2), shotsAt = args.includes('--shots') ? args.splice(args.indexOf('--shots'), 2)[1] : null;
+if (shotsAt) fs.mkdirSync(shotsAt, { recursive: true });
+
+// MARK: The page, as the app writes it, under the rules the app sends with it
+
+const policy = "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+const scripts = ['canvas-design', 'canvas-page', 'canvas', 'canvas-hands', 'canvas-parts'];
+const pageOf = (state) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><link rel="stylesheet" href="/canvas.css"></head><body><script>window.sent=[];window.aereCanvasHost=(text)=>sent.push(JSON.parse(text))</script><script type="application/json" id="aere-state">${JSON.stringify(state).replace(/</g, '\\u003c')}</script>${scripts.map((name) => `<script src="/${name}.js"></script>`).join('')}</body></html>`;
+let state = {}, asked = [];
+const server = http.createServer((request, response) => {
+  const name = request.url.split('?')[0];
+  asked.push(name);
+  const send = (type, body, status = 200) => { response.writeHead(status, { 'Content-Type': type, 'Content-Security-Policy': policy }); response.end(body); };
+  if (name === '/') return send('text/html', pageOf(state));
+  if (name === '/canvas.css' || scripts.some((item) => name === `/${item}.js`)) return send(name.endsWith('css') ? 'text/css' : 'text/javascript', fs.readFileSync(path.join(code, name.slice(1))));
+  send('text/plain', '', 404);
+}).listen(0, '127.0.0.1');
+await new Promise((done) => server.once('listening', done));
+const address = `http://127.0.0.1:${server.address().port}`;
+
+// MARK: Helpers
+
+const mac = { width: 1200, height: 800 };
+const tests = [];
+const test = (name, body, options = {}) => tests.push({ name, body, options });
+const colours = ['#14201e', '#12443f', '#f2b632', '#f4f6f3'];
+
+class Lab {
+  constructor(page) { this.page = page; }
+  js(body, arg) { return this.page.evaluate(body, arg); }
+  settle() { return this.js(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))); }
+  /// The middle of what `selector` finds in a frame, on the screen.
+  async at(frame, selector, across = 0.5, down = 0.5) {
+    await this.settle();
+    return this.js(([frame, selector, across, down]) => { const f = canvas.frame(frame), r = canvas.rectOf(f, canvas.pageOf(f).doc.querySelector(selector)); return [r.left + r.width * across, r.top + r.height * down]; }, [frame, selector, across, down]);
+  }
+  async click(frame, selector, options, across, down) { const [x, y] = await this.at(frame, selector, across, down); await this.page.mouse.click(x, y, options); await this.settle(); }
+  async drag(from, to, steps = 6) { const { mouse } = this.page; await mouse.move(...from); await mouse.down(); await mouse.move(from[0] + (to[0] - from[0]) / 2, from[1] + (to[1] - from[1]) / 2, { steps }); await mouse.move(...to, { steps }); await mouse.up(); await this.settle(); }
+  async press(id) { await this.page.locator(`[data-id="${id}"]`).click(); await this.settle(); }
+  async key(...keys) { for (const key of keys) await this.page.keyboard.press(key); await this.settle(); }
+  /// What the app was told: the messages with `name`, after everything held back was sent.
+  async told(name) { await this.js(() => aereCanvas.flush()); return this.js((name) => sent.filter((item) => name in item).map((item) => item[name]), name); }
+  async file(name) { return this.js((name) => canvas.files[name], name); }
+  style(frame, selector, name) { return this.js(([frame, selector, name]) => { const el = canvas.pageOf(canvas.frame(frame)).doc.querySelector(selector); return el.ownerDocument.defaultView.getComputedStyle(el).getPropertyValue(name); }, [frame, selector, name]); }
+  picked() { return this.js(() => canvas.described()); }
+  async shot(name) { if (shotsAt) { await this.settle(); await this.page.waitForTimeout(220); await this.page.screenshot({ path: path.join(shotsAt, `${name}.png`) }); } }
+}
+const near = (a, b, by = 1.5, what = '') => assert.ok(Math.abs(a - b) <= by, `${what} ${a} is not near ${b}`);
+const command = 'Control';
+
+// MARK: Tests
+
+test('draws the frames, and nothing in them runs', async (lab) => {
+  assert.deepEqual(await lab.js(() => [...canvas.pages.values()].map((part) => part.state)), ['', '', '']);
+  assert.ok(!(await lab.js(() => canvas.pageOf(canvas.frame('page')).body.innerText)).includes('SCRIPT RAN'));
+  assert.ok(await lab.js(() => canvas.heightOf(canvas.frame('checkout')) > 850), 'as tall as its page');
+  await lab.shot('all');
+});
+
+test('a hostile page reaches nothing', async (lab) => {
+  assert.equal(await lab.js(() => window.stolen), undefined);
+  assert.equal(await lab.js(() => canvas.design.frames.length), 1);
+  assert.ok(!asked.some((name) => /steal|out|form|child/.test(name)), String(asked));
+  await lab.click('page', '#go');
+  await lab.page.waitForTimeout(400);
+  assert.ok(lab.page.url().startsWith(address + '/'));
+  assert.ok(!asked.some((name) => /steal|out|form|child/.test(name)), String(asked));
+}, { state: { files: { 'page.html': `<!doctype html><html><head><meta http-equiv="refresh" content="0;url=/out-refresh"><base href="/out-base/"></head><body style="padding:40px">
+  <img src="x" onerror="parent.stolen=1"><svg onload="parent.stolen=2"></svg><script>parent.stolen=3;parent.sent.push(1)</script>
+  <iframe src="/child"></iframe><iframe srcdoc="<script>parent.parent.stolen=4</script>"></iframe><object data="/out-object"></object><embed src="/out-embed">
+  <a id="go" href="javascript:parent.stolen=5" target="_top" onclick="parent.stolen=6" style="display:block;padding:20px">Go</a><form action="/form"><button autofocus onfocus="parent.stolen=7">Send</button></form>
+  <details open ontoggle="parent.stolen=8"></details><style>@import "http://127.0.0.1:9/import";body{background:url(http://127.0.0.1:9/out)}</style></body></html>` }, design: '{"frames":[{"file":"page.html","width":600,"height":400}]}' } });
+
+test('picks what is meant, tells the app, and Escape goes up', async (lab) => {
+  await lab.click('page', 'p b');
+  assert.deepEqual(await lab.picked(), { frame: 'page', frameName: 'Page', file: 'page.html', name: 'Text on Page', kind: 'Text', words: 'For any kettle, tea or cup in the shop. By email, or in a little box.', selector: 'body > main > section > p' });
+  await lab.shot('picked');
+  await lab.click('page', '.gift svg');
+  assert.equal((await lab.picked()).kind, 'Picture');
+  await lab.key('Escape');
+  assert.equal((await lab.picked()).kind, 'Gift card');
+  await lab.key('Escape', 'Escape');
+  assert.equal((await lab.picked()).name, 'Page');
+  await lab.key('Escape');
+  assert.equal(await lab.picked(), null);
+  await lab.key('Escape');
+  assert.equal((await lab.told('escape')).length, 1);
+  assert.equal((await lab.told('picked')).at(-1), null);
+});
+
+test('moves a thing, and one undo puts it back', async (lab) => {
+  const before = await lab.file('page.html'), from = await lab.at('page', '.gift', 0.2, 0.8);
+  await lab.drag(from, [from[0] + 60, from[1] + 91]);
+  const moved = await lab.style('page', '.gift', 'translate'), zoom = await lab.js(() => canvas.zoom);
+  near(parseFloat(moved), 60 / zoom, 8, 'across');
+  const [changed] = await lab.told('changed');
+  assert.equal(changed.steps, 1);
+  assert.deepEqual(Object.keys(changed.files), ['page.html']);
+  assert.ok(changed.files['page.html'].includes('translate:'));
+  assert.ok(!changed.files['page.html'].includes('data-aere-own') && !changed.files['page.html'].includes('data-card="on"'), 'nothing of ours in the file');
+  assert.ok(changed.files['page.html'].includes("document.body.append('SCRIPT RAN')"), 'its own script stays');
+  await lab.key(`${command}+z`);
+  assert.equal(await lab.style('page', '.gift', 'translate'), 'none');
+  assert.equal(await lab.file('page.html'), before, 'the very same text');
+  await lab.key(`${command}+Shift+z`);
+  assert.equal(await lab.style('page', '.gift', 'translate'), moved);
+  assert.equal((await lab.picked()).kind, 'Gift card');
+});
+
+test('Escape in the middle of a move leaves all as it was', async (lab) => {
+  const from = await lab.at('page', '.gift', 0.2, 0.8);
+  await lab.page.mouse.move(...from);
+  await lab.page.mouse.down();
+  await lab.page.mouse.move(from[0] + 50, from[1] + 50, { steps: 5 });
+  await lab.key('Escape');
+  await lab.page.mouse.up();
+  await lab.settle();
+  assert.equal(await lab.style('page', '.gift', 'translate'), 'none');
+  assert.equal((await lab.told('changed')).length, 0);
+});
+
+test('sizes a picture in its shape and words by width alone', async (lab) => {
+  await lab.click('page', 'h1');
+  const corner = async (name) => { const r = await lab.js((name) => { const r = document.querySelector(`.mark .${name}`).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, name); return r; };
+  let at = await corner('br');
+  const wide = parseFloat(await lab.style('page', 'h1', 'width'));
+  await lab.drag(at, [at[0] + 50, at[1] + 30]);
+  near(parseFloat(await lab.style('page', 'h1', 'width')), wide + 50 / (await lab.js(() => canvas.zoom)), 3);
+  assert.equal(await lab.js(() => canvas.pageOf(canvas.frame('page')).doc.querySelector('h1').style.height), '');
+  await lab.click('page', '.gift svg');
+  const ratio = parseFloat(await lab.style('page', '.gift svg', 'width')) / parseFloat(await lab.style('page', '.gift svg', 'height'));
+  at = await corner('br');
+  await lab.drag(at, [at[0] + 20, at[1] + 2]);
+  near(parseFloat(await lab.style('page', '.gift svg', 'width')) / parseFloat(await lab.style('page', '.gift svg', 'height')), ratio, 0.05);
+});
+
+test('types over words, and bold stays bold', async (lab) => {
+  await lab.click('page', 'p b', { clickCount: 2 });
+  assert.equal(await lab.js(() => !!canvas.typing), true);
+  await lab.shot('typing');
+  await lab.page.keyboard.type('mug');
+  await lab.settle();
+  await lab.key('End');
+  await lab.page.keyboard.type('!');
+  await lab.key('Escape');
+  const text = await lab.js(() => canvas.pageOf(canvas.frame('page')).doc.querySelector('p').innerHTML);
+  assert.match(text, /<b>.*mug.*<\/b>/);
+  assert.ok(text.includes('!'));
+  assert.equal((await lab.told('changed')).reduce((sum, item) => sum + item.steps, 0), 1, 'one step');
+  await lab.key(`${command}+z`);
+  assert.match(await lab.js(() => canvas.pageOf(canvas.frame('page')).doc.querySelector('p').innerHTML), /<b>cup in the shop<\/b>/);
+});
+
+test('Enter types over everything, with several lines', async (lab) => {
+  await lab.click('page', 'h1');
+  await lab.key('Enter');
+  await lab.page.keyboard.type('Slow');
+  await lab.key('Enter');
+  await lab.page.keyboard.type('mornings');
+  await lab.settle();
+  await lab.shot('typed');
+  await lab.key(`${command}+Enter`);
+  assert.equal(await lab.js(() => canvas.pageOf(canvas.frame('page')).doc.querySelector('h1').innerHTML), 'Slow<br>mornings');
+  await lab.key('Enter', 'ArrowUp', 'Home');
+  await lab.page.keyboard.type('X');
+  await lab.key('Escape');
+});
+
+test('the caret goes up and down the page\'s own lines', async (lab) => {
+  await lab.click('page', 'h1');
+  await lab.key('Enter');
+  const at = () => lab.js(() => canvas.typing.focus);
+  await lab.key('ArrowRight');
+  const end = await at();
+  await lab.key('ArrowUp');
+  const up = await at();
+  assert.ok(up < end && up > 0, `${up} < ${end}`);
+  await lab.key('ArrowDown');
+  near(await at(), end, 0);
+  await lab.key('Home');
+  const start = await at();
+  assert.ok(start < end && start > up - 12);
+  await lab.key('Escape');
+  assert.equal((await lab.told('changed')).length, 0, 'looking is no change');
+});
+
+test('the bar changes size and colour', async (lab) => {
+  await lab.click('page', '.cta');
+  await lab.press('bigger');
+  near(parseFloat(await lab.style('page', '.cta', 'font-size')), 20, 0.1);
+  await lab.page.locator('.quick [data-colour="#f2b632"]').click();
+  await lab.settle();
+  assert.equal(await lab.style('page', '.cta', 'background-color'), 'rgb(242, 182, 50)');
+  await lab.press('ask');
+  assert.equal((await lab.told('ask'))[0].name, 'Button on Page');
+  assert.equal((await lab.told('changed')).reduce((sum, item) => sum + item.steps, 0), 2);
+});
+
+test('the panel: words, weight, size, where it goes', async (lab) => {
+  await lab.click('page', '.cta');
+  await lab.press('panel');
+  await lab.shot('look');
+  await lab.page.locator('.panel [data-id="words"]').fill('Take this one');
+  await lab.page.locator('.panel [data-id="words"]').blur();
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.pageOf(canvas.frame('page')).doc.querySelector('.cta').textContent), 'Take this one');
+  await lab.press('weight');
+  await lab.press('menu.weight.800');
+  assert.equal(await lab.style('page', '.cta', 'font-weight'), '800');
+  await lab.press('goesTo');
+  await lab.press('menu.goesTo.phone');
+  assert.ok((await lab.file('page.html')).includes('href="phone.html"'));
+  await lab.page.locator('.panel [data-id="corners"]').evaluate((el) => { for (const value of [20, 25, 30]) { el.value = value; el.dispatchEvent(new Event('input')); } el.dispatchEvent(new Event('change')); });
+  await lab.settle();
+  assert.equal(await lab.style('page', '.cta', 'border-top-left-radius'), '30px');
+  assert.equal((await lab.told('changed')).reduce((sum, item) => sum + item.steps, 0), 4, 'a whole drag is one step');
+  await lab.press('panel.close');
+  assert.equal(await lab.page.locator('.panel').count(), 0);
+});
+
+test('layers pick, dials turn', async (lab) => {
+  await lab.js(() => aereCanvas.panel('layers'));
+  await lab.settle();
+  await lab.shot('layers');
+  await lab.page.locator('.lay', { hasText: '€50' }).click();
+  await lab.settle();
+  assert.equal((await lab.picked()).words, '€50');
+  await lab.press('dials.phone');
+  await lab.shot('dials');
+  await lab.press('dial.card');
+  assert.equal(await lab.style('page', '.gift', 'visibility'), 'hidden');
+  await lab.page.locator('.panel [data-colour="#5a2145"]').click();
+  await lab.settle();
+  assert.equal(await lab.style('phone', '.b', 'background-color'), 'rgb(90, 33, 69)');
+  const told = await lab.told('changed'), last = JSON.parse(told.at(-1).design);
+  assert.deepEqual(told.at(-1).files, {}, 'the pages\' files stay as they are');
+  assert.equal(last.dials[0].value, '#5a2145');
+  assert.equal(last.dials[3].value, false);
+  await lab.key(`${command}+z`, `${command}+z`);
+  assert.equal(await lab.style('page', '.gift', 'visibility'), 'visible');
+});
+
+test('frames: moved, named, added, doubled, deleted and back', async (lab) => {
+  const name = lab.page.locator('.nm[data-frame="phone"] b'), r = await name.boundingBox();
+  await lab.drag([r.x + 10, r.y + 6], [r.x + 100, r.y + 46]);
+  const zoom = await lab.js(() => canvas.zoom);
+  near(await lab.js(() => canvas.frame('phone').x), 1080 + 90 / zoom, 8 / zoom);
+  await name.dblclick();
+  await lab.page.keyboard.type('On a phone');
+  await lab.key('Enter');
+  assert.equal(await lab.js(() => canvas.frame('phone').name), 'On a phone');
+  await lab.key(`${command}+d`);
+  assert.equal(await lab.js(() => canvas.design.frames.length), 4);
+  assert.equal(await lab.js(() => canvas.pages.get(canvas.pick.frame.id).state), '');
+  const file = await lab.js(() => canvas.pick.frame.file);
+  await lab.key('Delete');
+  assert.equal(await lab.js(() => canvas.design.frames.length), 3);
+  const told = await lab.told('changed');
+  assert.equal(told.at(-1).files[file], null);
+  await lab.key(`${command}+z`);
+  assert.equal(await lab.js(() => canvas.design.frames.length), 4);
+  assert.ok((await lab.file(file)).includes('slow morning'));
+  await lab.key('f');
+  await lab.drag([700, 500], [800, 640]);
+  assert.equal(await lab.js(() => canvas.design.frames.length), 5);
+  assert.equal(await lab.js(() => canvas.tool), 'select');
+  await lab.key(`${command}+z`, `${command}+z`);
+  assert.equal(await lab.js(() => canvas.design.frames.length), 3);
+  assert.equal((await lab.told('changed')).at(-1).files[file], null);
+});
+
+test('notes, words and the pencil', async (lab) => {
+  await lab.key('n');
+  await lab.page.mouse.click(900, 650);
+  await lab.settle();
+  await lab.page.keyboard.type('Warmer');
+  await lab.key('Escape');
+  assert.equal(await lab.js(() => canvas.design.notes.at(-1).text), 'Warmer');
+  await lab.key('p');
+  await lab.drag([760, 600], [900, 560], 12);
+  await lab.key('p');
+  assert.equal(await lab.js(() => canvas.design.lines.length), 1);
+  await lab.key('t');
+  const at = await lab.at('checkout', '.tall');
+  await lab.page.mouse.click(...at);
+  await lab.settle();
+  await lab.key('Escape');
+  await lab.key('t');
+  await lab.page.mouse.click(at[0], (await lab.at('checkout', 'h2'))[1] - 12);
+  await lab.settle();
+  await lab.key('Escape');
+  await lab.shot('notes');
+  const all = JSON.parse((await lab.told('changed')).at(-1).design);
+  assert.equal(all.notes.length, 2);
+  assert.equal(all.lines.length, 1);
+});
+
+test('wheel and pinch keep the point under the pointer', async (lab) => {
+  const at = await lab.at('page', '.gift');
+  await lab.page.mouse.move(...at);
+  const world = () => lab.js(([x, y]) => canvas.toWorld(x, y), at);
+  const before = await world(), zoom = await lab.js(() => canvas.zoom);
+  await lab.page.keyboard.down('Control');
+  await lab.page.mouse.wheel(0, -60);
+  await lab.page.keyboard.up('Control');
+  await lab.settle();
+  assert.ok(await lab.js(() => canvas.zoom) > zoom * 1.3);
+  const after = await world();
+  near(after[0], before[0]); near(after[1], before[1]);
+  await lab.page.mouse.wheel(30, 40);
+  await lab.page.waitForTimeout(80);
+  near((await world())[0], before[0] + 30 / (await lab.js(() => canvas.zoom)), 2);
+  await lab.press('zoom.fit');
+  near(await lab.js(() => canvas.zoom), zoom, 0.001);
+}, { plain: true });  // (Playwright halves the wheel on a sharp screen.)
+
+test('comments: written, sent, answered, resolved', async (lab) => {
+  await lab.js(() => aereCanvas.tool('comment'));
+  await lab.settle();
+  const at = await lab.at('page', 'h1', 0.3, 0.5);
+  await lab.page.mouse.click(...at);
+  await lab.settle();
+  await lab.shot('comment');
+  await lab.page.keyboard.type('Bigger');
+  await lab.key('Enter');
+  const [comment] = await lab.told('comment');
+  assert.equal(comment.text, 'Bigger');
+  assert.equal(comment.selector, 'body > main > section > h1');
+  near(comment.at[0], 0.3, 0.02);
+  await lab.js((comment) => { aereCanvas.tool('comment'); aereCanvas.comments([{ ...comment, id: 'c1', number: 1, state: 'sent' }]); }, comment);
+  await lab.settle();
+  const pin = await lab.page.locator('[data-id="pin.1"]').boundingBox();
+  near(pin.x, at[0], 3);
+  await lab.press('pin.1');
+  assert.equal(await lab.page.locator('.th .wv').count(), 1);
+  await lab.js((comment) => aereCanvas.comments([{ ...comment, id: 'c1', number: 1, state: 'answered', answer: 'Now twice the size.', by: 'Claude Code' }]), comment);
+  await lab.settle();
+  await lab.shot('answered');
+  assert.ok((await lab.page.locator('.th').innerText()).includes('Now twice the size.'));
+  await lab.press('comment.resolve');
+  assert.deepEqual((await lab.told('comment')).at(-1), { resolve: 'c1' });
+});
+
+test('a new state from the agent keeps the view and what is picked', async (lab) => {
+  await lab.click('page', 'h1');
+  await lab.page.mouse.wheel(20, 20);
+  await lab.settle();
+  const view = await lab.js(() => aereCanvas.view());
+  await lab.js(([files, design]) => aereCanvas.load({ files: { ...files, 'page.html': files['page.html'].replace('a slow morning', 'a quiet morning') }, design }), [files, design]);
+  await lab.settle();
+  await lab.page.waitForTimeout(100);
+  assert.deepEqual(await lab.js(() => aereCanvas.view()), view);
+  assert.ok((await lab.picked()).words.includes('quiet'));
+});
+
+test('frames that have no page yet are being drawn, or can be fixed', async (lab) => {
+  await lab.shot('wet');
+  assert.deepEqual(await lab.js(() => [...canvas.pages.values()].map((part) => part.state)), ['', 'wet', '']);
+  await lab.js(() => aereCanvas.load({ isWorking: false }));
+  await lab.settle();
+  await lab.shot('broken');
+  await lab.press('fix');
+  assert.equal((await lab.told('fix'))[0].file, 'phone.html');
+}, { state: { files: { ...files, 'phone.html': undefined }, isWorking: true } });
+
+test('looking only: nothing changes', async (lab) => {
+  await lab.click('page', 'h1');
+  await lab.key('Delete', 't', 'f');
+  await lab.drag(await lab.at('page', 'h1'), [600, 600]);
+  assert.equal(await lab.picked(), null);
+  assert.equal((await lab.told('changed')).length, 0);
+}, { state: { canEdit: false } });
+
+test('in the dark', async (lab) => { await lab.click('page', 'h1'); await lab.js(() => aereCanvas.panel('look')); await lab.shot('dark'); }, { dark: true });
+
+test('on a phone: a tap picks, the sheet changes it, two fingers zoom', async (lab) => {
+  await lab.shot('phone');
+  await lab.page.touchscreen.tap(...await lab.at('page', 'h1'));
+  await lab.settle();
+  assert.equal((await lab.picked()).kind, 'Heading');
+  await lab.shot('phone-sheet');
+  await lab.page.locator('.sheet [data-id="words"]').fill('Slow tea');
+  await lab.page.locator('.sheet [data-id="words"]').blur();
+  await lab.settle();
+  assert.ok((await lab.file('page.html')).includes('Slow tea'));
+  await lab.page.locator('.sheet [data-id="sheet.ask"]').fill('Shorter');
+  await lab.press('sheet.send');
+  assert.equal((await lab.told('ask'))[0].text, 'Shorter');
+  await lab.press('sheet.done');
+  assert.equal(await lab.page.locator('.sheet').count(), 0);
+  const zoom = await lab.js(() => canvas.zoom), client = await lab.page.context().newCDPSession(lab.page);
+  const touch = (type, ...points) => client.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  await touch('touchStart', [150, 300]); await touch('touchStart', [150, 300], [250, 300]);
+  for (let i = 1; i <= 5; i++) await touch('touchMove', [150 - i * 10, 300], [250 + i * 10, 300]);
+  await touch('touchEnd');
+  await lab.settle();
+  near(await lab.js(() => canvas.zoom), zoom * 2, zoom * 0.25);
+  const x = await lab.js(() => canvas.x);
+  await touch('touchStart', [100, 500]); await touch('touchMove', [130, 500]); await touch('touchMove', [160, 500]); await touch('touchEnd');
+  await lab.settle();
+  near(await lab.js(() => canvas.x), x + 60, 12);
+}, { phone: true });
+
+// MARK: Running them
+
+const browser = await chromium.launch();
+let failed = 0;
+const wanted = args.length ? tests.filter((item) => args.some((part) => item.name.includes(part))) : tests;
+for (const { name, body, options } of wanted) {
+  state = { files, design, colours, ...(options.phone ? { isPhone: true } : {}), ...options.state };
+  asked = [];
+  const context = await browser.newContext({ viewport: options.phone ? { width: 393, height: 740 } : mac, colorScheme: options.dark ? 'dark' : 'light', hasTouch: !!options.phone, deviceScaleFactor: shotsAt && !options.plain ? 2 : 1 });
+  const page = await context.newPage(), problems = [];
+  page.on('pageerror', (error) => problems.push(error.stack));
+  await page.goto(address + '/');
+  await page.waitForFunction(() => window.sent?.some((item) => item.ready));
+  const lab = new Lab(page);
+  await lab.settle();
+  await page.waitForTimeout(60);
+  try { await body(lab); assert.deepEqual(problems, []); console.log(`ok    ${name}`); }
+  catch (error) { failed++; console.log(`FAIL  ${name}\n${String(error.stack ?? error).split('\n').slice(0, 9).join('\n')}${problems.length ? '\n' + problems[0] : ''}`); if (shotsAt) await page.screenshot({ path: path.join(shotsAt, `FAIL-${name.slice(0, 20)}.png`) }).catch(() => {}); }
+  await context.close();
+}
+await browser.close();
+server.close();
+console.log(failed ? `${failed} of ${wanted.length} failed` : `${wanted.length} passed`);
+process.exit(failed ? 1 : 0);

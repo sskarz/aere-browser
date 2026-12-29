@@ -1,0 +1,501 @@
+//
+//  canvas.js
+//  Aere's design canvas: the frames on their paper, what is picked, moving and changing it, undo, and the line to the app.
+//
+//  The app writes the first state into the page (`<script type="application/json" id="aere-state">`), calls `aereCanvas.…`,
+//  and hears `send({ … })`. What each says is listed in docs/features/designs.md. Files stay with the app: the canvas gives it
+//  the new text of what changed.
+//
+
+const send = (message) => {
+  const post = window.webkit?.messageHandlers?.aereCanvas;
+  if (post) post.postMessage(message); else window.aereCanvasHost?.(JSON.stringify(message));
+};
+
+const make = (tag, className = '', props = {}, ...inside) => {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+    else if (key === 'style') el.style.cssText = value;
+    else if (key in el && !key.includes('-') && typeof value !== 'string') el[key] = value;
+    else el.setAttribute(key, value === true ? '' : value);
+  }
+  el.append(...inside.flat().filter((item) => item !== null && item !== undefined && item !== false));
+  return el;
+};
+
+const canvas = (() => {
+  const zooms = [0.03, 4];
+  const root = make('div', 'cv', { tabindex: '0', role: 'application', 'aria-label': 'Design' });
+  const world = make('div', 'world'), over = make('div', 'over');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.classList.add('lines');
+  world.append(svg);
+  root.append(world, over);
+
+  const it = {
+    root, world, over,
+    design: Design.read({}), files: {}, pages: new Map(), notes: new Map(),
+    canEdit: true, isWorking: false, isPhone: false, colours: [], problems: {},
+    x: 0, y: 0, zoom: 1, tool: 'select', pick: null, hover: null, typing: null, comments: [], draft: null, openComment: null,
+    past: [], next: [], step: null, inset: 0, isFitted: true,
+  };
+  const listeners = [];
+  it.changed = (listener) => listeners.push(listener);
+  let isDue = false;
+  /// Everything around the frames is drawn again, once per frame of the screen.
+  it.draw = () => { if (!isDue) { isDue = true; requestAnimationFrame(() => { isDue = false; place(); for (const listener of listeners) listener(); }); } };
+
+  // MARK: Places
+
+  const heightOf = (frame) => frame.height ?? it.pages.get(frame.id)?.measured ?? 800;
+  it.heightOf = heightOf;
+  const box = () => root.getBoundingClientRect();
+  it.toWorld = (x, y) => { const b = box(); return [(x - b.left - it.x) / it.zoom, (y - b.top - it.y) / it.zoom]; };
+  it.frame = (id) => it.design.frames.find((frame) => frame.id === id) ?? null;
+  it.pageOf = (frame) => it.pages.get(frame.id)?.page ?? null;
+
+  const place = () => {
+    world.style.transform = `translate(${it.x}px, ${it.y}px) scale(${it.zoom})`;
+    root.style.setProperty('--u', String(1 / it.zoom));
+    const dot = 22 * Math.max(0.5, Math.min(1.5, it.zoom < 0.5 ? it.zoom * 2 : it.zoom));
+    root.style.backgroundSize = `${dot}px ${dot}px`;
+    root.style.backgroundPosition = `${it.x}px ${it.y}px`;
+  };
+
+  it.setView = (x, y, zoom, isTheirs = true) => {
+    [it.x, it.y, it.zoom] = [x, y, Math.min(zooms[1], Math.max(zooms[0], zoom))];
+    if (isTheirs) it.isFitted = false;
+    it.draw();
+  };
+  it.zoomAt = (factor, x, y) => {
+    const b = box(), px = (x ?? b.left + (b.width - it.inset) / 2) - b.left, py = (y ?? b.top + b.height / 2) - b.top;
+    const zoom = Math.min(zooms[1], Math.max(zooms[0], it.zoom * factor)), by = zoom / it.zoom;
+    it.setView(px - (px - it.x) * by, py - (py - it.y) * by, zoom);
+  };
+  /// All of the frames and notes (or `only` one frame) in view.
+  it.fit = (only = null) => {
+    const parts = only ? [only] : it.design.frames, b = box();
+    const all = parts.map((frame) => [frame.x, frame.y, frame.x + frame.width, frame.y + heightOf(frame)]);
+    if (!only) all.push(...it.design.notes.map((note) => [note.x, note.y, note.x + note.width, note.y + note.height]));
+    if (!all.length || !b.width) { it.setView(b.width / 2, b.height / 2, 0.5, false); it.isFitted = true; return; }
+    const [l, t, r, d] = [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...all.map((item) => item[k])));
+    const side = it.isPhone ? 20 : 40, top = it.isPhone ? 40 : 56, bottom = it.isPhone ? 24 : 92, width = b.width - it.inset;
+    const zoom = Math.min((width - side * 2) / (r - l), (b.height - top - bottom) / (d - t), 1);
+    const wide = (r - l) * zoom, tall = (d - t) * zoom;
+    it.setView((width - wide) / 2 - l * zoom, (it.isPhone ? top : top + Math.max(0, (b.height - top - bottom - tall) / 2)) - t * zoom, zoom, false);
+    it.isFitted = !only;
+  };
+
+  /// Where an element of a frame is on the screen (within the canvas).
+  it.rectOf = (frame, el) => {
+    const r = el.getBoundingClientRect();
+    return { left: it.x + (frame.x + r.left) * it.zoom, top: it.y + (frame.y + r.top) * it.zoom, width: r.width * it.zoom, height: r.height * it.zoom };
+  };
+  it.rectOfPick = (pick = it.pick) => {
+    if (!pick) return null;
+    if (pick.kind === 'thing') return pick.el.isConnected ? it.rectOf(pick.frame, pick.el) : null;
+    if (pick.kind === 'line') { const b = svg.querySelector(`[data-id="${pick.line.id}"]`)?.getBBox(); return b ? { left: it.x + b.x * it.zoom, top: it.y + b.y * it.zoom, width: b.width * it.zoom, height: b.height * it.zoom } : null; }
+    const thing = pick.frame ?? pick.note, height = pick.kind === 'frame' ? heightOf(thing) : thing.height;
+    return { left: it.x + thing.x * it.zoom, top: it.y + thing.y * it.zoom, width: thing.width * it.zoom, height: height * it.zoom };
+  };
+
+  // MARK: Frames, notes, lines
+
+  const wave = '<svg viewBox="0 0 20 10" aria-hidden="true"><path d="M1 6.5C3 1.500 5 1.500 7 5s4 3.500 6 0 2.500-3 3.500-1.500" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="17.5" cy="4.5" r="1.9" fill="currentColor"/></svg>';
+  it.wave = wave;
+
+  const over1 = (part, frame) => {
+    const isMissing = typeof it.files[frame.file] !== 'string', problem = it.problems[frame.file];
+    const state = isMissing ? (it.isWorking ? 'wet' : 'broken') : problem || part.isBlank ? (it.isWorking && !problem ? 'wet' : 'broken') : '';
+    if (part.state === state) return;
+    part.state = state;
+    part.cover?.remove();
+    part.cover = null;
+    if (state === 'wet') { part.cover = make('div', 'cover wet', { 'aria-label': 'Drawing' }); part.cover.innerHTML = wave; }
+    if (state === 'broken') {
+      part.cover = make('div', 'cover broken', {}, make('p', '', {}, isMissing || part.isBlank ? 'This frame is empty' : 'This frame has a problem'),
+        it.canEdit && make('button', 'press', { 'data-id': 'fix', onclick: () => send({ fix: { frame: frame.id, name: it.frame(frame.id)?.name ?? frame.name, file: frame.file, problem: problem ?? (isMissing ? 'its file is missing' : 'nothing in it shows (the canvas runs no scripts)') } }) }, 'Ask to fix'));
+    }
+    if (part.cover) part.art.append(part.cover);
+  };
+
+  const drawFrame = (frame, keeps) => {
+    let part = it.pages.get(frame.id);
+    if (!part) {
+      part = { page: new Page(frame.name), measured: null };
+      part.name = make('span', 'nm', { 'data-frame': frame.id });
+      part.art = make('div', 'art');
+      part.el = make('div', 'fr', { 'data-frame': frame.id }, part.name, part.art);
+      world.insertBefore(part.el, svg);
+      it.pages.set(frame.id, part);
+    }
+    const height = heightOf(frame), page = part.page;
+    page.name = frame.name;
+    if (part.label !== frame.name + it.design.dials.length) {
+      part.label = frame.name + it.design.dials.length;
+      part.name.replaceChildren(make('b', '', {}, frame.name), ...(it.design.dials.length && it.canEdit ? [make('button', 'dl', { 'aria-label': `Dials for ${frame.name}`, 'data-id': `dials.${frame.id}`, onclick: () => { it.setPick({ kind: 'frame', frame: it.frame(frame.id) }); if (!it.isPhone) it.openPanel('dials'); } }, it.icon?.('dials') ?? '')] : []));
+    }
+    part.el.style.cssText = `left:${frame.x}px;top:${frame.y}px;width:${frame.width}px;height:${height}px`;
+    const text = it.files[frame.file];
+    if (page.view) { page.view.style.width = frame.width + 'px'; page.view.style.height = height + 'px'; }
+    if (typeof text !== 'string') { page.view?.remove(); page.view = null; page.source = ''; part.shown = null; part.isBlank = false; }
+    else if (part.shown !== text && !(keeps && page.view)) {
+      page.dials = it.design.dials;
+      page.show(text, part.art, { width: frame.width, height, ready: () => {
+        const at = it.frame(frame.id);
+        if (!at) return;
+        part.isBlank = page.isBlank;
+        if (at.height === null) {
+          const tall = part.isBlank ? 800 : Math.min(Design.most.side, Math.max(40, page.tall || 800));
+          if (tall !== part.measured) { part.measured = tall; drawFrame(at, true); if (it.isFitted) it.fit(); }
+        }
+        over1(part, at);
+        it.draw();
+      } });
+    }
+    part.shown = text ?? null;
+    over1(part, frame);
+  };
+
+  const drawNote = (note) => {
+    let el = it.notes.get(note.id);
+    if (!el) {
+      el = make('div', 'note', { 'data-note': note.id }, make('div', 'nw'));
+      world.append(el);
+      it.notes.set(note.id, el);
+    }
+    el.style.cssText = `left:${note.x}px;top:${note.y}px;width:${note.width}px;height:${note.height}px`;
+    if (el.firstChild.textContent !== note.text && !el.classList.contains('typing')) el.firstChild.textContent = note.text;
+  };
+
+  const lineOf = (points) => {
+    let d = `M${points[0]} ${points[1]}`;
+    for (let i = 2; i < points.length - 2; i += 2) d += `Q${points[i]} ${points[i + 1]} ${(points[i] + points[i + 2]) / 2} ${(points[i + 1] + points[i + 3]) / 2}`;
+    return d + `L${points.at(-2)} ${points.at(-1)}`;
+  };
+
+  /// The whole design as it stands now. `keeps`: the pages themselves are up to date (they were changed in place).
+  it.show = (keeps = false) => {
+    const { frames, notes, lines } = it.design;
+    for (const frame of frames) drawFrame(frame, keeps);
+    for (const [id, part] of it.pages) if (!frames.some((frame) => frame.id === id)) { part.el.remove(); it.pages.delete(id); }
+    for (const note of notes) drawNote(note);
+    for (const [id, el] of it.notes) if (!notes.some((note) => note.id === id)) { el.remove(); it.notes.delete(id); }
+    svg.replaceChildren(...lines.map((line) => {
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', lineOf(line.points));
+      path.dataset.id = line.id;
+      return path;
+    }));
+    it.draw();
+  };
+
+  it.setDial = (dial, value) => {
+    dial.value = value;
+    for (const { page } of it.pages.values()) page.dial(it.design.dials);
+    it.draw();
+  };
+
+  // MARK: Picking
+
+  const wayOf = (pick) => !pick ? null : pick.kind === 'thing' ? { kind: 'thing', id: pick.frame.id, path: it.pageOf(pick.frame).path(pick.el) }
+    : { kind: pick.kind, id: (pick.frame ?? pick.note ?? pick.line).id };
+  const pickAt = (way) => {
+    if (!way) return null;
+    if (way.kind === 'note' || way.kind === 'line') { const thing = it.design[way.kind + 's'].find((item) => item.id === way.id); return thing ? { kind: way.kind, [way.kind]: thing } : null; }
+    const frame = it.frame(way.id);
+    if (!frame) return null;
+    if (way.kind === 'frame') return { kind: 'frame', frame };
+    const el = it.pageOf(frame)?.at(way.path);
+    return el ? { kind: 'thing', frame, el } : null;
+  };
+
+  /// What is picked, as the message box and the agent get it.
+  it.described = (pick = it.pick) => {
+    if (!pick || pick.kind === 'line') return null;
+    if (pick.kind === 'note') return { name: 'Note', note: pick.note.id, words: Design.line(pick.note.text, 80) };
+    const { id, name, file } = pick.frame, frame = { frame: id, frameName: name, file };
+    if (pick.kind === 'frame') return { ...frame, name };
+    return { ...frame, name: `${Page.kind(pick.el)} on ${name}`, kind: Page.kind(pick.el), words: Page.words(pick.el), selector: Page.selector(pick.el) };
+  };
+
+  let told = 'null';
+  it.setPick = (pick) => {
+    if (it.typing && pick?.el !== it.typing.el) it.typing.end();
+    it.pick = pick;
+    it.hover = null;
+    const now = JSON.stringify(it.described());
+    if (now !== told) { told = now; send({ picked: JSON.parse(now) }); }
+    it.draw();
+  };
+  it.dropPick = () => { told = 'null'; it.pick = null; it.draw(); };
+
+  /// What is under a point of the screen.
+  it.hit = (x, y, target, inside = null) => {
+    const name = target?.closest?.('.nm');
+    if (name) return { kind: 'frame', frame: it.frame(name.dataset.frame), isName: true };
+    const note = target?.closest?.('.note');
+    if (note) return { kind: 'note', note: it.design.notes.find((item) => item.id === note.dataset.note) };
+    if (target?.localName === 'path' && target.dataset.id) return { kind: 'line', line: it.design.lines.find((item) => item.id === target.dataset.id) };
+    const [wx, wy] = it.toWorld(x, y);
+    const frame = it.design.frames.findLast((item) => wx >= item.x && wy >= item.y && wx <= item.x + item.width && wy <= item.y + heightOf(item));
+    if (!frame) return null;
+    const part = it.pages.get(frame.id), el = part?.state ? null : part?.page.pick(wx - frame.x, wy - frame.y, inside);
+    return el ? { kind: 'thing', frame, el } : { kind: 'frame', frame };
+  };
+
+  // MARK: Steps, undo, and telling the app
+
+  let toSend = new Set(), steps = 0, timer = 0;
+  const flush = () => {
+    clearTimeout(timer);
+    timer = 0;
+    if (!steps) return;
+    const files = {};
+    for (const file of toSend) files[file] = it.files[file] ?? null;
+    send({ changed: { design: Design.write(it.design), files, steps } });
+    toSend = new Set();
+    steps = 0;
+  };
+  it.flush = flush;
+  const tell = (files, by = 1) => {
+    for (const file of files) toSend.add(file);
+    steps += by;
+    clearTimeout(timer);
+    timer = setTimeout(flush, 450);
+  };
+
+  const snapshot = (frames) => ({ design: Design.write(it.design), files: Object.fromEntries(frames.map((frame) => [frame.file, it.files[frame.file] ?? null])), pick: wayOf(it.pick) });
+
+  /// Begins a change to the design, and to the pages of `frames`. `commit` ends it: one step to undo.
+  it.begin = (frames = []) => {
+    if (it.step) it.commit();
+    it.step = { frames, before: snapshot(frames), pages: new Map(frames.map((frame) => [frame, it.pageOf(frame)?.html])) };
+  };
+  it.commit = () => {
+    const step = it.step;
+    if (!step) return;
+    it.step = null;
+    for (const frame of step.frames) { const part = it.pages.get(frame.id); if (part?.page.view && part.page.html !== step.pages.get(frame)) { it.files[frame.file] = part.page.html; part.shown = it.files[frame.file]; part.isBlank = part.page.isBlank; } }
+    const after = snapshot(step.frames);
+    for (const frame of it.design.frames) if (!(frame.file in step.before.files) && step.added?.includes(frame.file)) { step.before.files[frame.file] = null; after.files[frame.file] = it.files[frame.file]; }
+    if (step.gone) after.files[step.gone] = null;
+    const files = Object.keys(after.files).filter((file) => after.files[file] !== step.before.files[file]);
+    if (!files.length && after.design === step.before.design) return;
+    it.past.push({ before: step.before, after, files });
+    if (it.past.length > 200) it.past.shift();
+    it.next = [];
+    tell(files);
+    send({ undo: { canUndo: true, canRedo: false } });
+    it.show(true);
+  };
+  it.cancel = () => {
+    const step = it.step;
+    it.step = null;
+    if (!step) return;
+    // (The pages were changed in place: they are drawn anew.)
+    for (const frame of step.frames) { const part = it.pages.get(frame.id); if (part) part.shown = null; }
+    restore(step.before);
+  };
+  /// One whole change.
+  it.change = (frames, body) => { it.begin(frames); body(); it.commit(); };
+
+  const restore = (state) => {
+    it.typing = null;
+    it.pick = null;
+    it.design = Design.read(state.design);
+    for (const [file, text] of Object.entries(state.files)) { if (text === null) delete it.files[file]; else it.files[file] = text; }
+    it.show();
+    for (const { page } of it.pages.values()) page.dial(it.design.dials);
+    it.setPick(pickAt(state.pick));
+  };
+  const travel = (from, to, side) => {
+    if (it.typing) it.typing.end();
+    if (it.step) it.commit();
+    const step = from.pop();
+    if (!step) return;
+    to.push(step);
+    restore(step[side]);
+    tell(step.files);
+    send({ undo: { canUndo: it.past.length > 0, canRedo: it.next.length > 0 } });
+  };
+  it.undo = () => travel(it.past, it.next, 'before');
+  it.redo = () => travel(it.next, it.past, 'after');
+
+  // MARK: Changing what is picked
+
+  const styleOf = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
+  it.styleOf = styleOf;
+  it.setStyle = (el, props) => { for (const [name, value] of Object.entries(props)) { if (value === null) el.style.removeProperty(name); else el.style.setProperty(name, value); } };
+  it.restyle = (props, pick = it.pick) => it.change([pick.frame], () => it.setStyle(pick.el, props));
+
+  const startOf = (el) => {
+    const style = styleOf(el), isPlaced = style.position === 'absolute' || style.position === 'fixed';
+    if (isPlaced) return { isPlaced, x: el.offsetLeft, y: el.offsetTop, left: parseFloat(style.left), top: parseFloat(style.top) };
+    const [x = 0, y = 0] = style.translate === 'none' || !style.translate ? [] : style.translate.split(' ').map(parseFloat);
+    return { isPlaced, x, y };
+  };
+  it.startOf = startOf;
+  it.moveBy = (el, start, dx, dy) => {
+    [dx, dy] = [Math.round(dx), Math.round(dy)];
+    if (start.isPlaced) {
+      const left = Number.isFinite(start.left) ? start.left : start.x, top = Number.isFinite(start.top) ? start.top : start.y;
+      it.setStyle(el, { left: `${left + dx}px`, top: `${top + dy}px`, right: el.style.right ? 'auto' : null, bottom: el.style.bottom ? 'auto' : null });
+    } else {
+      const [x, y] = [start.x + dx, start.y + dy];
+      it.setStyle(el, { translate: x || y ? `${x}px ${y}px` : null });
+    }
+  };
+  const isDrawn = (el) => Page.pictures.has(el.localName === 'svg' ? 'svg' : el.tagName);
+  it.sizeStart = (el) => { const style = styleOf(el); return { width: parseFloat(style.width) || el.getBoundingClientRect().width, height: parseFloat(style.height) || el.getBoundingClientRect().height, isWords: Page.hasWords(el) && !Page.isControl(el), ratio: isDrawn(el), display: style.display }; };
+  it.sizeTo = (el, start, width, height) => {
+    width = Math.max(8, Math.round(width));
+    const props = { width: `${width}px`, 'max-width': 'none' };
+    if (start.display === 'inline') props.display = 'inline-block';
+    if (!start.isWords) props.height = `${Math.max(8, Math.round(start.ratio && start.width ? start.height * width / start.width : height))}px`;
+    else if (el.style.height) props.height = 'auto';
+    if (/flex/.test(styleOf(el.parentElement).display)) props['flex-shrink'] = '0';
+    it.setStyle(el, props);
+  };
+
+  it.remove = () => {
+    const pick = it.pick;
+    if (!pick || !it.canEdit) return;
+    if (pick.kind === 'thing') it.change([pick.frame], () => { pick.el.remove(); it.setPick(null); });
+    else if (pick.kind === 'frame') it.change([pick.frame], () => {
+      it.design.frames = it.design.frames.filter((frame) => frame !== pick.frame);
+      delete it.files[pick.frame.file];
+      it.step.frames = [];
+      it.step.gone = pick.frame.file;
+      it.setPick(null);
+    });
+    else it.change([], () => { const list = pick.kind + 's'; it.design[list] = it.design[list].filter((item) => item !== pick[pick.kind]); it.setPick(null); });
+  };
+
+  const newFile = (name) => { const taken = new Set([...Object.keys(it.files), ...it.design.frames.map((frame) => frame.file)]); let file = `${name}.html`, count = 2; while (taken.has(file)) file = `${name}-${count++}.html`; return file; };
+  const freeName = (name) => { const taken = new Set(it.design.frames.map((frame) => frame.name)); let next = name, count = 2; while (taken.has(next)) next = `${name} ${count++}`; return next; };
+  const takenIDs = () => new Set([...it.design.frames, ...it.design.notes, ...it.design.lines].map((item) => item.id));
+  it.freeID = (name) => Design.free(name, takenIDs());
+
+  it.addFrame = (x, y, width, height, text = null, name = 'Frame') => {
+    if (it.design.frames.length >= Design.most.frames) return null;
+    const file = newFile(name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'frame');
+    const frame = { id: it.freeID('frame'), name: freeName(name), file, x: Math.round(x), y: Math.round(y), width: Math.round(width), height: height === null ? null : Math.round(height) };
+    it.change([], () => {
+      it.step.added = [file];
+      it.files[file] = text ?? '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<style>body { margin: 0; min-height: 100vh; background: #fff; color: #161512; font: 16px/1.5 system-ui, sans-serif; }</style>\n</head>\n<body></body>\n</html>\n';
+      it.design.frames.push(frame);
+      it.show();
+    });
+    it.setPick({ kind: 'frame', frame });
+    return frame;
+  };
+
+  it.duplicate = () => {
+    const pick = it.pick;
+    if (!pick || !it.canEdit) return;
+    if (pick.kind === 'thing') {
+      let copy;
+      it.change([pick.frame], () => {
+        copy = pick.el.cloneNode(true);
+        for (const item of [copy, ...copy.querySelectorAll('[id]')]) item.removeAttribute('id');
+        pick.el.after(copy);
+        if (startOf(copy).isPlaced) it.moveBy(copy, startOf(copy), 24, 24);
+      });
+      it.setPick({ kind: 'thing', frame: pick.frame, el: copy });
+    } else if (pick.kind === 'frame') {
+      const { frame } = pick;
+      it.addFrame(frame.x + frame.width + Design.gap, frame.y, frame.width, frame.height, it.files[frame.file] ?? null, frame.name);
+    } else if (pick.kind === 'note' && it.design.notes.length < Design.most.notes) {
+      const note = { ...pick.note, id: it.freeID('note'), x: pick.note.x + 30, y: pick.note.y + 30 };
+      it.change([], () => it.design.notes.push(note));
+      it.setPick({ kind: 'note', note });
+    }
+  };
+
+  it.addNote = (x, y) => {
+    if (it.design.notes.length >= Design.most.notes) return;
+    const note = { id: it.freeID('note'), x: Math.round(x), y: Math.round(y), width: 240, height: 180, text: '' };
+    it.change([], () => it.design.notes.push(note));
+    it.setPick({ kind: 'note', note });
+    it.typeNote(note);
+  };
+
+  it.typeNote = (note) => {
+    const el = it.notes.get(note.id);
+    if (!el || el.classList.contains('typing')) return;
+    const area = make('textarea', '', { 'aria-label': 'Note', maxlength: String(Design.most.words) });
+    area.value = note.text;
+    el.classList.add('typing');
+    el.append(area);
+    it.begin([]);
+    let isOver = false;
+    const end = () => { if (isOver) return; isOver = true; el.classList.remove('typing'); const now = it.design.notes.find((item) => item.id === note.id); if (now) now.text = area.value; area.remove(); it.commit(); it.draw(); };
+    area.addEventListener('blur', end);
+    area.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Escape') { end(); root.focus({ preventScroll: true }); } });
+    area.focus({ preventScroll: true });
+  };
+
+  it.addWords = (frame, x, y) => {
+    const page = it.pageOf(frame);
+    if (!page?.body) return;
+    let el;
+    it.change([frame], () => {
+      el = page.doc.createElement('p');
+      el.textContent = 'Text';
+      el.setAttribute('style', `position: absolute; left: ${Math.round(x)}px; top: ${Math.round(y - 14)}px; margin: 0; font-size: 20px; line-height: 1.4`);
+      page.body.append(el);
+    });
+    it.setPick({ kind: 'thing', frame, el });
+    it.type(true);
+  };
+
+  it.setTool = (tool) => {
+    if (it.typing) it.typing.end();
+    it.tool = it.tool === tool ? 'select' : tool;
+    if (!it.canEdit && it.tool !== 'comment') it.tool = 'select';
+    root.dataset.tool = it.tool;
+    if (it.tool !== 'comment') it.draft = null;
+    if (it.tool !== 'select') it.setPick(null);
+    send({ tool: it.tool });
+    it.draw();
+  };
+
+  // MARK: State from the app
+
+  it.load = (state) => {
+    const isFirst = !it.isLoaded, way = wayOf(it.pick), wasTyping = it.typing;
+    // What the person is in the middle of goes first: the app gives the new state again once it was told.
+    if (wasTyping) wasTyping.end();
+    if (it.step) it.commit();
+    if (steps && !state.isTheirs) flush();
+    it.isLoaded = true;
+    if (state.isPhone !== undefined) { it.isPhone = !!state.isPhone; document.documentElement.classList.toggle('phone', it.isPhone); }
+    if (state.colours) it.colours = state.colours.filter(Design.isColour).slice(0, 8);
+    if (state.canEdit !== undefined) it.canEdit = !!state.canEdit;
+    if (state.isWorking !== undefined) it.isWorking = !!state.isWorking;
+    if (state.problems) it.problems = state.problems;
+    if (state.files) {
+      it.files = { ...state.files };
+      it.design = Design.read(state.design ?? '');
+      it.past = [];
+      it.next = [];
+      it.pick = null;
+      send({ undo: { canUndo: false, canRedo: false } });
+    }
+    for (const part of it.pages.values()) part.label = null;
+    it.show();
+    for (const { page } of it.pages.values()) page.dial(it.design.dials);
+    if (state.view) it.setView(state.view.x, state.view.y, state.view.zoom, !state.view.isFitted);
+    if (isFirst || it.isFitted) { if (!state.view || state.view.isFitted) it.fit(); }
+    if (state.files) it.setPick(it.canEdit ? pickAt(state.pick ?? way) : null);
+    if (state.comments) it.comments = state.comments;
+    it.draw();
+  };
+  it.view = () => ({ x: it.x, y: it.y, zoom: it.zoom, isFitted: it.isFitted, pick: wayOf(it.pick) });
+
+  return it;
+})();
