@@ -96,7 +96,8 @@ final class TerminalRoomUnitTests: XCTestCase {
         #if os(Linux)
         Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("aere").path
         #else
-        Bundle(for: TerminalRoom.self).bundleURL.deletingLastPathComponent().appendingPathComponent("aere").path
+        // The one in the app, which hosts these tests: the loose one beside it doesn't find its framework.
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/aere").path
         #endif
     }
 
