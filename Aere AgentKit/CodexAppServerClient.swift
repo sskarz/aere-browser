@@ -312,7 +312,7 @@ public actor CodexAppServerClient: AgentChatClient {
         // (2026-12-17, queueing) `turn/steer` is part of the stable v2 API.
         info.steering = .codexTurnSteer
         info.acceptsInstructions = true
-        info.changesFolders = true
+        (info.changesFolders, info.takesFoldersBack) = (true, true)
         return info
     }
 

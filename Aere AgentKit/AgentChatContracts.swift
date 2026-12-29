@@ -158,6 +158,9 @@ nonisolated public struct AgentChatAgentInfo: Sendable, Equatable {
     /// (Folders in any chat) It takes other folders into a session that goes on, between two turns (ACP `session/resume` with
     /// `additionalDirectories`, codex `runtimeWorkspaceRoots`).
     public var changesFolders = false
+    /// (Folders in any chat) A shorter list takes a folder away from it (codex: its sandbox gets the list with each turn). ACP has no word
+    /// for that: an agent can say yes and read on there, so only a program that starts anew is surely without the folder.
+    public var takesFoldersBack = false
     /// (2026-12-16) The agent deletes one of its own sessions from its history (ACP `sessionCapabilities.delete`, an
     /// object when supported, stable since June 2026; codex `thread/delete`).
     public var canDeleteSessions = false
@@ -730,8 +733,8 @@ public protocol AgentChatClient: AnyObject, Sendable {
     /// "false"). Returns the whole list as it is now (also sent as a `.configOptions` event). Throws when the agent
     /// refuses; the old value then stays.
     func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption]
-    /// (Folders in any chat) From the next message on the session has these folders beside its own (`addedFolders`): the whole list, so a
-    /// shorter one takes a folder out. Only when `AgentChatAgentInfo.changesFolders` (or before the first message, for an agent that
+    /// (Folders in any chat) From the next message on the session has these folders beside its own (`addedFolders`): the whole list. A
+    /// shorter one takes a folder out only with `AgentChatAgentInfo.takesFoldersBack`. Only when `AgentChatAgentInfo.changesFolders` (or before the first message, for an agent that
     /// takes extra roots), and never while a turn runs: that would end it.
     func changeFolders(_ folders: [URL]) async throws -> AgentChatFolderChange
     /// (Session history) One page of the agent's own sessions (ACP `session/list` with no folder filter, codex

@@ -68,7 +68,13 @@ names in code; plain-language settings; anything missing is set up for the perso
     2.1.352 and Antigravity 1.6.5 keep the conversation and read and write there. The answer has the agent's default settings, so the
     chat's model and mode are set again before anyone sees them. Before the first message there is nothing to resume:
     `session/new` once more.
-  - Codex: `runtimeWorkspaceRoots` with the next `turn/start` (0.179.0). It keeps a folder until a list without it comes.
+  - Codex: `runtimeWorkspaceRoots` with the next `turn/start` (0.179.0). It keeps a folder until a list without it comes; then its
+    sandbox stops writes there.
+  - **Taking a folder out starts an ACP agent's program again** (`closeTakenOutFolders`: it rests, and the message wakes it). A
+    `session/resume` with a shorter list isn't enough: Antigravity 1.6.5 answers it without an error and reads on in the folder without
+    asking. In a new process it asks, and still knows the conversation (tried 2026-12-29). `AgentChatAgentInfo.takesFoldersBack` is
+    for those that surely forget it. While something of the agent's runs in the background its program goes on, and the chat says that
+    the folder is still open to it.
   - An agent that can't gets the folder's path once, with the next message, as a dropped folder is.
   - **Never while a turn runs, nor while something it started still runs**: Claude Code and Antigravity end the turn as "cancelled".
   - "Always allow" in a project doesn't reach an added folder. Taken out, a folder's copy stays until the chat ends, since it may hold

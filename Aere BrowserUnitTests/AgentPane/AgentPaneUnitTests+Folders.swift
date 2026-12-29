@@ -105,7 +105,8 @@ extension AgentPaneUnitTests {
     // MARK: The chat
 
     func testAFolderJoinsWithTheNextMessage() async throws {
-        let scratch = try makeScratch(), one = try folder("one", in: scratch), agent = FolderAgent(), chat = makeChat(with: agent, changesFolders: true)
+        let scratch = try makeScratch(), one = try folder("one", in: scratch), agent = FolderAgent()
+        let chat = makeChat(with: agent, changesFolders: true, takesFoldersBack: true)
         XCTAssertTrue(chat.send("First", context: [], contextNames: nil))
         let runs = await waitUntil { agent.prompts.count == 1 }
         XCTAssertTrue(runs)
@@ -137,6 +138,34 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(agent.changes.last, [])
         XCTAssertEqual(chat.addedFolders, [], "nothing is left to keep")
         agent.end()
+    }
+
+    /// An agent may go on reading a folder that isn't in its list any more. The chat never keeps quiet about one that is still open to it.
+    func testAFolderThatCantBeClosedIsSaid() async throws {
+        let scratch = try makeScratch(), one = try folder("one", in: scratch), two = try folder("two", in: scratch), agent = FolderAgent()
+        let chat = makeChat(with: agent, changesFolders: true)
+        chat.addFolder(AgentChatFolder(one, isGit: false, ownCopy: false))
+        func say(_ text: String) async {
+            let count = agent.prompts.count
+            XCTAssertTrue(chat.send(text, context: [], contextNames: nil))
+            let runs = await waitUntil { agent.prompts.count == count + 1 }
+            XCTAssertTrue(runs)
+            agent.end()
+            _ = await waitUntil { chat.phase == .ready }
+        }
+        func notices() -> [String] { chat.entries.compactMap { if case .notice(let text, _) = $0.kind { text } else { nil } } }
+        await say("First")
+        XCTAssertEqual(notices(), [])
+        chat.removeFolder(one)
+        await say("Second")
+        await say("Third")
+        XCTAssertEqual(notices(), ["Claude Code can still use one in this chat."], "once")
+        XCTAssertEqual(agent.changes, [[one.standardizedFileURL]], "a shorter list would say that it is closed")
+        chat.addFolder(AgentChatFolder(two, isGit: false, ownCopy: false))
+        await say("Fourth")
+        XCTAssertEqual(agent.changes.count, 2)
+        XCTAssertEqual(chat.folders.map(\.name), ["two"])
+        XCTAssertEqual(notices().count, 1)
     }
 
     /// An agent without a way for it is told once where the folder is.
@@ -211,12 +240,12 @@ extension AgentPaneUnitTests {
         log.events.compactMap { if case .configOptions(let options) = $0 { options } else { nil } }
     }
 
-    private func makeChat(with agent: FolderAgent, changesFolders: Bool) -> AgentPaneChat {
+    private func makeChat(with agent: FolderAgent, changesFolders: Bool, takesFoldersBack: Bool = false) -> AgentPaneChat {
         let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])
         let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory))
         addTeardownBlock { MainActor.assumeIsolated { chat.close() } }
         var info = AgentChatAgentInfo(name: "fake", version: nil, acceptsImages: false, acceptsEmbeddedContext: false)
-        (info.changesFolders, info.acceptsAdditionalDirectories) = (changesFolders, changesFolders)
+        (info.changesFolders, info.acceptsAdditionalDirectories, info.takesFoldersBack) = (changesFolders, changesFolders, takesFoldersBack)
         agent.canChange = changesFolders
         chat.becomeReadyForTests(agent, info: info)
         return chat

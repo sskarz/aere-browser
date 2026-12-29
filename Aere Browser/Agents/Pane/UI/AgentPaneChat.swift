@@ -485,6 +485,8 @@ final class AgentPaneChat {
     private(set) var addedFolders: [AgentChatFolder] = []
     /// Those its agent has now, as it was last given them.
     private var givenFolders: [URL] = []
+    /// The person was told that these are still open to it (`closeTakenOutFolders`).
+    private var saidStillOpen: [URL] = []
     /// The very folder picked for it in the new chat box: an own copy's `workplace` has the top folder of its git project.
     var pickedFolder: URL?
     /// (Project Spaces, step 1) The chat's name (the pane's header, the sidebar's Chats), one line: the best there is (`AgentChatTitle`).
@@ -3282,6 +3284,7 @@ final class AgentPaneChat {
         // sends for the person, Inkwell's `/context`, doesn't.)
         if isWork, from != Self.summarySource { ProjectCoordinator.reopenIfResolved(self) }
         ProjectCoordinator.persist(self)
+        closeTakenOutFolders()
         if phase == .resting {
             contentAfterWake = content
             let persons = Self.isThePersons(from) && setsTitle
@@ -6086,13 +6089,50 @@ final class AgentPaneChat {
 
     /// Its session was opened with `given`.
     private func foldersWereGiven(_ given: [URL], isReopened: Bool) {
-        guard !addedFolders.isEmpty || !given.isEmpty else { return }
+        guard !addedFolders.isEmpty || !given.isEmpty || !givenFolders.isEmpty else { return }
         // (A new session knows none of them yet, whatever an earlier one had.)
         if !isReopened { for index in addedFolders.indices { addedFolders[index].hasJoined = false } }
         guard agentInfo?.acceptsAdditionalDirectories == true || agentInfo?.changesFolders == true else { return }
-        // (One taken out before the chat was closed: its agent may still have it, and is told with the next message.)
-        givenFolders = given + (isReopened ? addedFolders.filter { $0.isOut && $0.hasJoined }.compactMap(\.place) : [])
+        // (One taken out before the chat was closed: Codex still has it, and is told with the next message. Another agent's program is
+        // new, and never heard of it.)
+        givenFolders = given + (isReopened && agentInfo?.takesFoldersBack == true ? addedFolders.filter { $0.isOut && $0.hasJoined }.compactMap(\.place) : [])
+        forgetTakenOut()
         joined(given)
+    }
+
+    /// Those that its agent doesn't have any more. One with a copy is kept, for what is in it.
+    private func forgetTakenOut() {
+        let before = addedFolders, given = Set(givenFolders.map(\.standardizedFileURL.path))
+        func isGone(_ folder: AgentChatFolder) -> Bool { folder.isOut && !(folder.place.map { given.contains($0.standardizedFileURL.path) } ?? false) }
+        addedFolders.removeAll { isGone($0) && $0.part.entry == nil }
+        for index in addedFolders.indices where isGone(addedFolders[index]) { addedFolders[index].hasJoined = false }
+        if addedFolders != before { foldersChanged() }
+    }
+
+    /// Taken out by the person, but its agent's program has them until it ends (`AgentChatAgentInfo.takesFoldersBack`).
+    private var foldersStillOpen: [URL] {
+        guard sessionOnDisk, agentInfo?.takesFoldersBack != true, !givenFolders.isEmpty else { return [] }
+        let wanted = Set(foldersThere.map(\.standardizedFileURL.path))
+        return givenFolders.filter { !wanted.contains($0.standardizedFileURL.path) }
+    }
+
+    /// Before a message goes: the program that had a folder which was taken out closes, and the message starts it again without it. What
+    /// it runs in the background isn't ended for that. The person hears then that the folder is still open to it.
+    private func closeTakenOutFolders() {
+        let open = foldersStillOpen
+        guard phase == .ready, !open.isEmpty else { return }
+        let runsCommand = choice.kind != .claude && commandsSince.map { since in
+            client?.processIdentifier.map { AgentLeftCommands.areRunning(under: $0, since: since) } ?? false
+        } ?? false
+        if !worksInBackground, !runsCommand, rest() {
+            saidStillOpen = []
+            return
+        }
+        guard open != saidStillOpen else { return }
+        saidStillOpen = open
+        let names = open.map { url in addedFolders.first { $0.place?.standardizedFileURL == url.standardizedFileURL }?.name ?? url.lastPathComponent }
+        appendEntry(.notice(text: "\(choice.displayName) can still use \(names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) \(canRest ? "until what it runs in the background is done" : "in this chat").",
+                            isProblem: true))
     }
 
     private func joined(_ given: [URL]) {
@@ -6108,9 +6148,9 @@ final class AgentPaneChat {
         guard !addedFolders.isEmpty || !givenFolders.isEmpty else { return [] }
         await makeFolderCopies()
         guard phase == .running, !stopAskedThisTurn else { return [] }
-        let wanted = foldersThere
+        let wanted = foldersThere + foldersStillOpen
         // (What it runs in the background goes on: opening the session anew could end that. The next message tries again.)
-        if wanted != givenFolders, !agentInTurn, backgroundTasks == 0, !(await hasCommandsRunning()) {
+        if Set(wanted) != Set(givenFolders), !agentInTurn, backgroundTasks == 0, !(await hasCommandsRunning()) {
             let modeBefore = owedMode ?? AgentPanePermissionDefault.option(in: configOptions)?.currentValue
             modePickedMeanwhile = nil
             let change = try? await client.changeFolders(wanted)
@@ -6122,8 +6162,7 @@ final class AgentPaneChat {
                 if !change.options.isEmpty { configOptions = change.options }
                 // (It started the session on a mode of its own: no message goes in that one.)
                 if let mode, let option = AgentPanePermissionDefault.option(in: configOptions), option.currentValue != mode { owedMode = mode }
-                addedFolders.removeAll { $0.isOut && $0.part.entry == nil }
-                for index in addedFolders.indices where addedFolders[index].isOut { addedFolders[index].hasJoined = false }
+                forgetTakenOut()
                 joined(wanted)
                 foldersChanged()
             } else if agentInfo?.changesFolders == true, let mode {

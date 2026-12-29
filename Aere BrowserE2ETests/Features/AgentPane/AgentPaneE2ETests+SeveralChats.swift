@@ -360,6 +360,7 @@ extension AgentPaneE2ETests {
     /// is said in the message.
     func testAFolderJoinsAChatThatGoesOnAndLeavesItAgain() async throws {
         let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
         let notes = try makePlainFolder("Notes Folder"), docs = try makePlainFolder("Docs Site")
         AgentPaneController.testFolderPanelResult = notes
         addTeardownBlock { MainActor.assumeIsolated { AgentPaneController.testFolderPanelResult = nil } }
@@ -403,9 +404,21 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.folders.map(\.name), ["Docs Site"])
         XCTAssertEqual(try paneOpenMenu("workIn", in: window).rows.first { $0.item.title == "Notes Folder" }?.item.isOn, false)
         pane.closeMenu()
+        XCTAssertFalse(agent.closed)
         try await paneSend("and now", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
-        XCTAssertEqual(agent.folderChanges.last?.map(\.lastPathComponent), ["Docs Site"])
+        // Only a program that starts anew is surely without it: the conversation goes on in one.
+        let next = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertTrue(agent.closed && next !== agent)
+        XCTAssertEqual(next.loaded, [chat.agentSessionID])
+        XCTAssertEqual(next.sessionOptions?.addedFolders.map(\.lastPathComponent), ["Docs Site"])
+        XCTAssertEqual(next.prompts.count, 1)
+        XCTAssertEqual(chat.addedFolders.map(\.name), ["Docs Site"])
+        let count = rig.launcher.clients.count
+        try await paneSend("and again", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertEqual(next.prompts.count, 2)
+        XCTAssertEqual(rig.launcher.clients.count, count, "once")
     }
 
     /// (2026-12-25) A new chat has no name in the header; its first words name it, and the agent's own title takes over, there and in
