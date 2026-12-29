@@ -7139,3 +7139,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `realKeys`, `ShortcutKey` (`phone/Shared/RealKeyboard.swift`), `Shortcuts`, `AppModel.press(_:in:setup:open:send:)`, `isOnTop`, `isCovered`.
 - **Fix / Mitigation:** Return sends, with ⇧ or ⌥ it makes a line, and the "/" list has the Mac's keys. iOS looks for a shortcut in all that is on the screen, also behind a sheet or a card, so each asks first whether its page is the one that is seen.
 - **Lesson:** A shortcut has no place on the screen. It has to know by itself what lies over it.
+
+### 2484. A chat on the iPhone went to its end by itself, or stopped following an answer (2026-12-29)
+- **Area:** Aere Agents
+- **Symptom:** Sanskar: the chat keeps scrolling up by itself while the keyboard is up. In a simulator: someone reading further up was pulled to the end; at the end, the page stayed where it was while an answer went on, up to 4,900 points behind, for good.
+- **Root Cause:** Two. (1) When the line to the Mac broke, the chat went to its end wherever the reader was, each time. For a question or a message that failed, "near the end" was measured without the keyboard, so with it up a reader 390 points further up counted as near. (2) When words come, iOS may report the page's new place and leave the page where it is. The next words then start from a page that isn't at its end, and `.defaultScrollAnchor(.bottom, for: .sizeChanges)` lets go. It takes a busy app or, more often, a finger on the page: not every touch does it.
+- **Files / Symbols:** `ChatView`, `Seen.keepsEnd`, `lowest`, `returns`.
+- **Fix / Mitigation:** The chat remembers that it goes along with its end, until somebody moves it up, by the place the scroll view really has. Whatever leads to the end asks that first, and if iOS has let go, the chat goes back there softly, never under a finger.
+- **Verification:** In a simulated iPhone 17 Pro with a log of every frame. Many tiny pulls in one answer: the end lost for good in 2 of 2 runs before, in none of 3 after. A line that breaks and a question while reading further up: pulled to the end before, not after. Not seen on a real iPhone, so it isn't certain that this is all of what Sanskar saw.
+- **Lesson:** "Is it at the end" can't be asked of one moment in a page that grows. Keep what the reader wants, and change it only by what the reader does.
