@@ -2029,6 +2029,18 @@ final class AgentPaneChat {
     /// (PR 4) The session's folder as last sent to the agent.
     var sessionWorkingFolder: String? { sessionCwd }
 
+    /// (2026-12-29) Whether the agent's shell is still in that folder.
+    private(set) var shellPlace = ProjectShellPlace()
+
+    /// (2026-12-29) In a mode that only reads or plans, or on the way from one to another.
+    var onlyReads: Bool {
+        let modes = [AgentPanePermissionDefault.option(in: configOptions), permissionOption].compactMap { $0 }
+        return modes.contains { mode in
+            mode.id == changingOption || AgentModeLook(value: mode.currentValue, name: mode.currentName) == .reads
+                || mode.choices.contains { $0.value == mode.currentValue && $0.description == CodexAppServerClient.ownReadOnlyDetail }
+        }
+    }
+
     /// (PR 97 review) Whether the newest message in the chat is the person's own (not one from another agent).
     /// (2026-12-17) A message of the person's that the coordinator forwarded counts: their own words, sent on once
     /// (`ProjectMCPTools.forwardable`).
@@ -4736,6 +4748,11 @@ final class AgentPaneChat {
         eventsHandled += 1
         lastEventAt = .now
         guard phase != .closed else { return }
+        // (Also the steps of a session that is opened again.)
+        switch event {
+        case .toolCall(let call), .toolCallUpdate(let call): shellPlace.note(call, folder: sessionCwd ?? resume?.cwd ?? workplace.workingFolder?.path)
+        default: break
+        }
         if isWaking || hidesReplay {
             // (Project Spaces, step 1) The agent replays the transcript the chat already shows: only its settings,
             // commands, the end of the replay and a failure count.

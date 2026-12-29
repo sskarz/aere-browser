@@ -770,6 +770,75 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertNil(AgentPaneOptionsMemory.paying([bare], for: .claude)[0].currentPay, "nor in the next chat")
     }
 
+    /// (2026-12-29) What the person allows for a project holds where they said it: in that folder, and not in a thread that only reads.
+    func testAProjectsRulesGoByTheThreadsFolderAndMode() async throws {
+        let project = UUID(), chat = await runningChat(.claude, steering: .none, agent: FakeAgent())
+        chat.projectSpaceID = project
+        addTeardownBlock { MainActor.assumeIsolated { ProjectCoordinator.forget(project) } }
+        func asks(_ id: String, _ command: String, helper: String? = nil, cwd: String? = nil) -> AgentChatPermissionRequest {
+            var call = AgentChatToolCall(id: id, title: command, kind: "execute", status: .pending,
+                                         detail: "{\"command\":\"\(command)\"\(cwd.map { ",\"cwd\":\"\($0)\"" } ?? "")}")
+            call.helper = helper
+            return AgentChatPermissionRequest(id: "p" + id, toolCall: call, options: [.init(id: "once", name: "Allow", kind: "allow_once")])
+        }
+        func runs(_ id: String, _ command: String) {
+            var call = asks(id, command).toolCall
+            chat.handle(.toolCall(call))
+            call.status = .completed
+            chat.handle(.toolCallUpdate(call))
+        }
+        func answer(_ request: AgentChatPermissionRequest) -> String? { ProjectCoordinator.standingAnswer(for: request, in: chat) }
+        for request in [asks("0", "npm test"), asks("0", "npm test", cwd: "/a"), asks("0", "cd /a && npm test")] {
+            XCTAssertTrue(ProjectCoordinator.wouldHold(request, in: chat), request.toolCall.title)
+            ProjectCoordinator.allow(try XCTUnwrap(ProjectCoordinator.rule(for: request, in: chat)), in: project)
+            XCTAssertEqual(answer(request), "once", request.toolCall.title)
+        }
+        XCTAssertFalse(ProjectCoordinator.wouldHold(asks("0", "cd sub && npm test"), in: chat), "it would be asked about again")
+        XCTAssertNil(answer(asks("0", "npm test", helper: "h")), "a helper may have a folder of its own")
+
+        // What Codex says about a command isn't the command, nor the file it changes.
+        var said = asks("0", "npm test", cwd: "/a")
+        said.toolCall.detailIsReason = true
+        XCTAssertNil(answer(said))
+
+        // A thread that only reads or plans.
+        func mode(_ current: String) -> AgentChatConfigOption {
+            AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: current,
+                                  choices: [.init(value: "default", name: "Default"), .init(value: "plan", name: "Plan Mode")])
+        }
+        for kind in ["edit", "read"] { ProjectCoordinator.allow(kind, in: project) }
+        func file(_ kind: String) -> AgentChatPermissionRequest {
+            let path = FileManager.default.temporaryDirectory.appendingPathComponent("a.swift").path
+            return AgentChatPermissionRequest(id: "f", toolCall: AgentChatToolCall(id: "f", title: "a.swift", kind: kind, status: .pending, paths: [path]),
+                                              options: [.init(id: "once", name: "Allow", kind: "allow_once")])
+        }
+        chat.handle(.configOptions([mode("plan")]))
+        XCTAssertTrue(chat.onlyReads)
+        XCTAssertNil(answer(asks("0", "npm test")))
+        XCTAssertFalse(ProjectCoordinator.wouldHold(asks("0", "npm test"), in: chat))
+        XCTAssertNil(answer(file("edit")))
+        XCTAssertEqual(answer(file("read")), "once")
+        var own = mode("config")
+        own.choices.append(.init(value: "config", name: "Your Codex config", description: CodexAppServerClient.ownReadOnlyDetail))
+        chat.handle(.configOptions([own]))
+        XCTAssertTrue(chat.onlyReads)
+        chat.handle(.configOptions([mode("default")]))
+        XCTAssertFalse(chat.onlyReads)
+        var folder = file("edit")
+        folder.toolCall.asksForFolder = true
+        XCTAssertNil(answer(folder), "more than this change")
+        XCTAssertEqual(answer(asks("0", "npm test")), "once")
+        XCTAssertEqual(answer(file("edit")), "once")
+
+        runs("1", "npm run build")
+        XCTAssertEqual(answer(asks("2", "npm test")), "once", "still in the folder")
+        runs("3", "cd sub")
+        XCTAssertNil(answer(asks("4", "npm test")))
+        XCTAssertFalse(ProjectCoordinator.wouldHold(asks("4", "npm test"), in: chat))
+        XCTAssertEqual(answer(asks("4", "npm test", cwd: "/a")), "once", "it says where it runs")
+        XCTAssertEqual(answer(asks("4", "cd /a && npm test")), "once", "so does this one")
+    }
+
     private func makeChat(_ kind: AgentPaneAgentKind, steering: AgentChatSteering, agent: FakeAgent) -> AgentPaneChat {
         let choice = AgentPaneAgentChoice(kind: kind, displayName: "\(kind)", isAvailable: true, unavailableReason: nil, models: [])
         let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory))

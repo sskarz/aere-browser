@@ -441,6 +441,10 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var input: String?
     /// (iPhone) Part of what it would do is in none of these: a longer input, more files, a longer change.
     public var isInputCut = false, areChangesCut = false
+    /// (Codex) `detail` is what the agent says about it, not its input.
+    public var detailIsReason = false
+    /// (Codex) It asks for a whole folder, not only for this change.
+    public var asksForFolder = false
     /// (One line for every step) When Aere heard of it, and that it ended. Nil: nobody knows, as for a step of an old chat.
     public var began: Date?, ended: Date?
     /// The turn ended before it did: no failure.
@@ -463,6 +467,7 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     mutating func take(input value: Any?) {
         guard let whole = AgentChatText.compactJSON(value, limit: Self.maxInputCharacters + 1) else { return }
         detail = String(whole.prefix(Self.maxDetailCharacters))
+        detailIsReason = false
         isInputCut = whole.count > Self.maxInputCharacters
         input = isInputCut || whole.count <= Self.maxDetailCharacters ? nil : whole
     }
@@ -472,6 +477,7 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
         guard let reason else { return }
         if input == nil, !isInputCut { input = detail }
         detail = String(reason.prefix(Self.maxDetailCharacters))
+        detailIsReason = true
     }
 
     /// (Plan card) The plan this call asks the person to approve, as Markdown, whole. `detail` is then the rest of the input.

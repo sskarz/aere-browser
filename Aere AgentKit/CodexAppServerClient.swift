@@ -104,6 +104,8 @@ public actor CodexAppServerClient: AgentChatClient {
     public nonisolated static let permissionOptionID = "permissions"
     /// "Your Codex config": the person's own Codex settings, when none of the presets says the same.
     public nonisolated static let ownPermissionsID = "config"
+    /// What stands under it when those settings let Codex only read.
+    public nonisolated static let ownReadOnlyDetail = "However your Codex settings say: read only"
     /// `reviewer`: who answers what Codex asks for: the person (`user`), or Codex's own reviewer (`auto_review`).
     private struct PermissionPreset { var value: String; var name: String; var detail: String; var approval: String; var sandbox: String; var reviewer: String }
     /// (2026-12-27) As in Codex's own `/permissions`: "Ask for approval" and "Approve for me" (here "Auto") differ only in the
@@ -623,7 +625,9 @@ public actor CodexAppServerClient: AgentChatClient {
         var choices: [AgentChatConfigOption.Choice] = offeredPresets.map { .init(value: $0.value, name: $0.name, description: $0.detail) }
         let fromConfig = configPermission ?? Self.ownPermissionsID
         if fromConfig == Self.ownPermissionsID {
-            choices.insert(.init(value: Self.ownPermissionsID, name: "Your Codex config", description: "However your Codex settings say"), at: 0)
+            let reads = Self.sandboxPolicy(configSandbox)?["type"] as? String == "readOnly"
+            choices.insert(.init(value: Self.ownPermissionsID, name: "Your Codex config",
+                                 description: reads ? Self.ownReadOnlyDetail : "However your Codex settings say"), at: 0)
         }
         return AgentChatConfigOption(id: Self.permissionOptionID, name: "Permissions", category: "mode",
                                      currentValue: chosenPermission ?? fromConfig, choices: choices)
@@ -1630,7 +1634,8 @@ public actor CodexAppServerClient: AgentChatClient {
             var call = tools[itemID] ?? AgentChatToolCall(id: itemID, title: "Change files", kind: "edit", status: .pending)
             // It asks for a whole folder, or didn't say what changes: no card shows that.
             if params["grantRoot"] is String || call.diffs.isEmpty { call.areChangesCut = true }
-            if let reason = params["reason"] as? String { call.detail = String(reason.prefix(4096)) }
+            call.asksForFolder = params["grantRoot"] is String
+            if let reason = params["reason"] as? String { (call.detail, call.detailIsReason) = (String(reason.prefix(4096)), true) }
             ask(id: id, kind: .fileChange, call: call, options: Self.commandOptions)
         case "mcpServer/elicitation/request":
             // The approval form (no fields) is a permission card; (Decision cards) a form with fields is asked question
