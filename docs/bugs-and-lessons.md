@@ -7168,3 +7168,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The chat remembers that it goes along with its end, until somebody moves it up, by the place the scroll view really has. Whatever leads to the end asks that first, and if iOS has let go, the chat goes back there softly, never under a finger.
 - **Verification:** In a simulated iPhone 17 Pro with a log of every frame. Many tiny pulls in one answer: the end lost for good in 2 of 2 runs before, in none of 3 after. A line that breaks and a question while reading further up: pulled to the end before, not after. Not seen on a real iPhone, so it isn't certain that this is all of what Sanskar saw.
 - **Lesson:** "Is it at the end" can't be asked of one moment in a page that grows. Keep what the reader wants, and change it only by what the reader does.
+
+### 2488. A finished agent's card left from under the pointer (2026-12-29)
+- **Area:** Agents, the floating card
+- **Symptom:** When an agent has finished, its card shows "✓" and, under the pointer, Open. The card went 6 s after the end, whatever the pointer did, so Open could vanish as it was about to be pressed. Found by hand.
+- **Root Cause:** `AgentAttentionModel.scheduleRemoval` counted only the time. Since the card's buttons lie on the page and show under the pointer, the pointer says that somebody is about to use them.
+- **Files / Symbols:** `scheduleRemoval`, `pointedRemovalDelay`, `AgentMonitorController.isPointed(at:)`.
+- **Fix / Mitigation:** While the pointer is over the page of the card, it stays, and it goes within a second after the pointer left.
+- **Verification:** `testFinishAPointedCardStaysUntilThePointerLeaves`.
+- **Lesson:** Something that goes by itself must not go while somebody points at it.

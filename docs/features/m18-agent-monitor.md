@@ -95,7 +95,7 @@ the row dot can't show for that first card. A retry on a tab the person has paus
 | needs you: `grant`, `download` | a card is on screen (a queued one doesn't count) | the card ends, whatever ended it |
 | needs you: `handoff` | the agent handed the tab over | the person gives it back |
 | needs you: `blockedField`, `consent` | a password, card or code field, or a payment, sign-in or security page was refused | the next step succeeds, or give back |
-| done | the client closed with nothing in flight, the Agent pane chat's turn ended, or 90 s without a call | 6 s later |
+| done | the client closed with nothing in flight, the Agent pane chat's turn ended, or 90 s without a call | 6 s later, and never while the pointer is over its page (#2488) |
 | failed | the session ended in a call, an internal error, a crashed page | 20 s later, or a new call |
 
 - The last open need is the one shown. Stop, and turning Agents off, remove the entry at once.

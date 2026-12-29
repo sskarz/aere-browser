@@ -120,6 +120,27 @@ extension AgentMonitorE2ETests {
         XCTAssertFalse(monitor.hasPendingThumbnailWork)
     }
 
+    /// (#2488) A finished card doesn't go from under the pointer, where its Open is about to be pressed.
+    func testFinishAPointedCardStaysUntilThePointerLeaves() async throws {
+        attentionRig()
+        AgentMonitorController.enabledUnderTests = true
+        addTeardownBlock { @MainActor in AgentMonitorController.enabledUnderTests = false }
+        AgentAttentionModel.doneRemovalDelay = 0.3
+        let session = try await openAttentionSession()
+        _ = try await attentionTab(session)
+        let panel = try await monitorViewPanel()
+        _ = try await session.perform(step(.read))
+        panel.card.setPointing(true)
+        let held = AgentAttentionModel.shared.heldRemovals
+        AgentSessionManager.shared.closeSession(session.id)
+        let isHeld = await waitUntil(timeout: 5) { AgentAttentionModel.shared.heldRemovals >= held + 2 }
+        XCTAssertTrue(isHeld, "its time was over, twice")
+        XCTAssertEqual(entry(session)?.state, .done, "still there under the pointer")
+        panel.card.setPointing(false)
+        let gone = await waitUntil(timeout: 3) { self.entry(session) == nil }
+        XCTAssertTrue(gone, "gone once the pointer left")
+    }
+
     /// A still that comes back one flat colour (a page with nothing painted) is never shown: "No page" instead.
     func testFinishABlankStillShowsTheNoPageFace() async throws {
         let white = NSImage(size: NSSize(width: 40, height: 30), flipped: false) { rect in

@@ -482,7 +482,7 @@ final class AgentMonitorCardView: FlippedView {
     let openButton = AgentMonitorButton(frame: .zero)
     /// Which buttons lie on the page.
     private(set) var mode = AgentMonitorDockMode.working
-    private var isPointing = false
+    private(set) var isPointing = false
     /// (#1642) The shown session has ended.
     private(set) var isEnded = false
     /// The shown session has a tab of its own to show in the lens (see `layout`).

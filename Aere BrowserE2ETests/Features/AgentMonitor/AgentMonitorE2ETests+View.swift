@@ -136,18 +136,15 @@ extension AgentMonitorE2ETests {
         AgentMonitorController.expandHandler = { opened.append($0) }
         monitorViewClick(viewport, in: panel)
         XCTAssertEqual(opened, [AgentMonitorExpandRequest(sessionID: session.id, tabID: tab.id, fromTakeOver: false)])
-        try await Task.sleep(nanoseconds: 300_000_000)
-        let opening = try await monitorViewCounters(tab)
-        XCTAssertEqual(opening["down"], 0, "the press that opens the tab stays with the card: \(opening)")
-        XCTAssertEqual(opening["click"], 0)
         XCTAssertEqual(tab.state.agentControl?.isPaused, false)
 
-        // Control: a press delivered to the web view itself does reach the page (the counters work).
+        // Control: a press delivered to the web view itself does reach the page (the counters work). A page gets its presses in
+        // order, so once this one is there, the one that opened the tab would be too.
         let inWindow = webView.convert(NSPoint(x: webView.bounds.midX, y: webView.bounds.midY), to: nil)
         driver.clickDirectly(webView, at: inWindow)
         _ = await waitUntilAsync(timeout: 3) { ((try? await self.monitorViewCounters(tab))?["down"] ?? 0) > 0 }
         let after = try await monitorViewCounters(tab)
-        XCTAssertGreaterThan(after["down"] ?? 0, 0, "the page counts presses that do reach it")
+        XCTAssertEqual(after["down"], 1, "the page counts the press that does reach it, and the one that opened the tab stayed with the card: \(after)")
     }
 
     func testMonitorViewDrawsTheAgentCursorAtTheMappedPoint() async throws {

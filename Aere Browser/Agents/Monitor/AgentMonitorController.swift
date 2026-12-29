@@ -237,6 +237,9 @@ final class AgentMonitorController {
         scheduleThumbnails(entries)
     }
 
+    /// The card shows this session, and the pointer is over its page.
+    func isPointed(at session: AgentSessionID) -> Bool { isPresented && shownSessionID == session && panel?.card.isPointing == true }
+
     /// (2026-12-12, owner) The person looks at the page of every listed session: no panel on screen. The panel (with its
     /// place and its observers) is kept, ordered out; nothing in it animates or is lent.
     private func hideWhileViewed() {
