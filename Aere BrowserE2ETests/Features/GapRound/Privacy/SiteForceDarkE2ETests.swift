@@ -40,6 +40,8 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         fixtureServer.registerRoute("/sm/own-dark") { _ in .html(own) }
         let only = light.replacingOccurrences(of: "<title>Light</title>", with: "<title>Only Light</title><meta name=\"color-scheme\" content=\"only light\">")
         fixtureServer.registerRoute("/sm/only-light") { _ in .html(only) }
+        let painted = only.replacingOccurrences(of: "<body style=\"margin:0\">", with: "<body style=\"margin:0;background:#fff\">")
+        fixtureServer.registerRoute("/sm/only-light-painted") { _ in .html(painted) }
     }
 
     private func bitmap(of tab: BrowserTabHandle) async throws -> NSBitmapImageRep {
@@ -210,7 +212,12 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
     /// User story: apple.com asks to stay light, and does in a dark Aere, where its switch says so. Switched on for that
     /// site, it turns dark all the same, live, and is dark from its first load the next time. Off: as before, no answer kept.
     func testAPageThatAsksToStayLightTurnsOnlyWhenChosen() async throws {
-        try await askedToStayLight()
+        try await askedToStayLight("/sm/only-light-painted")
+    }
+
+    /// WebKit would darken this one by itself: it leaves alone only what such a page paints.
+    func testAPageThatAsksToStayLightAndPaintsNothingTurnsOnlyWhenChosen() async throws {
+        try await askedToStayLight("/sm/only-light")
     }
 
     /// The same where Aere's script makes the dark look (before macOS 27.3).
@@ -218,15 +225,15 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         let had = PageLook.hasAdaptiveDarkMode
         PageLook.hasAdaptiveDarkMode = false
         defer { PageLook.hasAdaptiveDarkMode = had }
-        try await askedToStayLight()
+        try await askedToStayLight("/sm/only-light-painted")
     }
 
-    private func askedToStayLight() async throws {
+    private func askedToStayLight(_ path: String) async throws {
         PageLook.includesLocalSites = true
         defer { PageLook.includesLocalSites = false }
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Dark"])
         registerPages()
-        let url = fixtureURL("/sm/only-light")
+        let url = fixtureURL(path)
         let opened = try await openTabAndWait(url), tab = try XCTUnwrap(opened as? WebKitTab)
         _ = await waitUntil { tab.webView?.window != nil }
         let known = await waitUntil { PageLook.state(of: tab).keeps?.look == .light }

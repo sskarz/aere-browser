@@ -623,9 +623,20 @@ nonisolated enum PageLookScript {
         ':is([' + MARK + '=invert],[' + MARK + '=dim],' + OVER + '){filter:invert(1) hue-rotate(180deg)!important}}';
       /// (WebKit leaves a page alone that says "only light". Chosen all the same: it is a plain light one.)
       const PLAIN = '@media screen{:root{color-scheme:light!important}}';
+      /// And it leaves only what is painted alone: a page that paints nothing would be dark all the same. (A frame may be
+      /// clear on purpose.)
+      const PAPER = '@media screen{:root{background-color:#fff}}';
+      const stayLight = () => {
+        if (window !== top || onlyLook !== 'light' || chosen) { return; }
+        if ([document.documentElement, document.body].some((el) => { const style = getComputedStyle(el); return ground(style) || hasPhoto(style); })) { return; }
+        sheet = make(PAPER);
+        wear(document, sheet);
+      };
       const help = (why) => {
+        // (`PAPER`)
+        if (mode === 'native') { clear(); }
         const before = onlyLook;
-        if (declares() || pageFits()) { clear(); mode = 'native'; return; }
+        if (declares() || pageFits()) { clear(); mode = 'native'; stayLight(); return; }
         if (mode !== 'lifted') { mode = 'lifted'; sheet = make(onlyLook ? PLAIN + LIFT : LIFT); }
         // (It said so only now.)
         else if (onlyLook !== before) { sheet.replaceSync(PLAIN + LIFT); }

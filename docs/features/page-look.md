@@ -67,7 +67,7 @@ are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides wh
 `color-scheme: only light`, in a style or in `<meta name="color-scheme">` (apple.com), and `only dark`:
 
 - Without an answer for the site they are left alone, whatever Aere's look is (`declares`). The page's script tells the app (`keeps`), unless it is painted in the other look all the same, so the switch in Site Settings says what is on the screen, and a press on it asks for the other look, not for the one the page has already (`PageLook.isDark`, `choose`).
-- With an answer they turn like any other page: the script gets `CHOSEN` beside `ON`. Under Adaptive Dark Mode, which leaves such pages alone too, the root says `color-scheme: light` for as long, without the "only" (`PLAIN`).
+- With an answer they turn like any other page: the script gets `CHOSEN` beside `ON`. Under Adaptive Dark Mode, which leaves such pages alone too, the root says `color-scheme: light` for as long, without the "only" (`PLAIN`). Measured on macOS 27.3: WebKit leaves only what such a page paints alone, and darkens one that paints no ground at all, so that one gets a white ground while it isn't to turn (`PAPER`).
 - On the iPhone the same: Look ▸ Dark in "…" turns them, System leaves them.
 
 ## Three traps
