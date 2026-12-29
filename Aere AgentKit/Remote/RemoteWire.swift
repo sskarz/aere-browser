@@ -316,13 +316,16 @@ nonisolated public struct RemoteOption: Codable, Equatable, Sendable, Identifiab
         public var group: String?
         /// A mode in which the agent never asks, or may not. Picked only at that Mac, or here after a warning (`RemoteProjects.takesFreeModes`).
         public var onlyThere: Bool?
+        /// A model: what pays for it, where that Mac knows.
+        public var pay: AgentPay?
         public var id: String { value }
-        public init(value: String, name: String, line: String? = nil, group: String? = nil, onlyThere: Bool? = nil) {
+        public init(value: String, name: String, line: String? = nil, group: String? = nil, onlyThere: Bool? = nil, pay: AgentPay? = nil) {
             self.value = value
             self.name = name
             self.line = line
             self.group = group
             self.onlyThere = onlyThere
+            self.pay = pay
         }
     }
     public var id: String

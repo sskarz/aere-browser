@@ -23,7 +23,7 @@ OpenCode's server). Only a finished sign-in clears the row's "Signed out".
 - Aere never reads, copies or stores an agent's sign-in. It reads only the address, the code and the exit status of a
   login program, and the output is never logged.
 - A terminal method's `env` is never applied. An older `_meta["terminal-auth"]` command must be an absolute path to a program.
-- OpenCode: only `/api/integration…` routes on 127.0.0.1, and `DELETE /api/credential/{id}` to sign one account out
+- OpenCode: only `/api/integration…` routes on 127.0.0.1, `GET /api/model` ([what pays](what-pays.md)) and `DELETE /api/credential/{id}` to sign one account out
   (`mayAsk`; never reading `/api/credential`, which lists secrets); ids are checked segment by segment. The API is marked experimental in OpenCode 2.5.1; an OpenCode without it gets "Update OpenCode".
 - Antigravity terms §6: third-party UI over ACP with the unmodified agy and its own Google sign-in is allowed; token
   reuse is not. Google's "Make sure that you downloaded this app from Google" page is Google's usual check for agy.

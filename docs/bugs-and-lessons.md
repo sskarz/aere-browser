@@ -7115,7 +7115,16 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testCodexsAutoHasItsOwnReviewerAndKeepsThePersonsNetwork`, `testWhatCodexHeldBackCanBeAllowed`, `testWhatTheAgentsReviewerHeldBackIsAllowedOnce` (Linux); with codex-cli 0.180.0 and a stand-in model through the Linux host: a commit and a file outside the folder, each refused, allowed, and then done.
 - **Lesson:** A setting left out isn't neutral: the agent fills it in from something the person doesn't see. And what a client can do has to go through `AgentPaneDeferredClient` too: Allow Once passed every test and never reached Codex in the app, as steering once did (`testTheDeferredClientPassesOnWhatIsAllowed`).
 
-### 2481. The ink line stuttered on the iPhone while an answer came in, and ran the wrong way (2026-12-29)
+### 2481. Nobody could tell whether a chat ran on a plan or on an API key (2026-12-27)
+- **Area:** the agents' message box and model menu, Aere Agents
+- **Symptom:** The same model on the OpenCode Go plan and on a key looked the same; Claude Code used a key from the shell instead of the subscription without a word.
+- **Root Cause:** The narrow box cut the provider off the model's name, and what the agents say about the account was read for the usage meter only.
+- **Files / Symbols:** `AgentPay`, `OpenCodePay`, `OpenCodePayLook`, `AgentPayTag`, `PayTag`, `AgentChatConfigOption.grouped`.
+- **Fix / Mitigation:** What pays belongs to each model choice and is shown on the model, on the Mac and the iPhone.
+- **Verification:** `AgentPayUnitTests`.
+- **Lesson:** What is cut off a name to make room may be the part that costs money. Give it a place of its own before shortening.
+
+### 2482. The ink line stuttered on the iPhone while an answer came in, and ran the wrong way (2026-12-29)
 - **Area:** Aere Agents
 - **Symptom:** While an agent worked, the line at the end of the chat jerked, and it ran into the red pen instead of out of it.
 - **Root Cause:** The phone had a drawing of its own, made anew on the main thread for every frame. Each few words that came laid the page out on the same thread. It was also not what was picked for the Mac ("Paper Feed"), where the pen stays and the paper goes.
@@ -7123,7 +7132,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Both apps draw it with the Mac's layer, which Core Animation moves without the app. The view starts it again when it comes back to a window or the app to the front.
 - **Lesson:** What moves for as long as something works never runs on the thread that does the work.
 
-### 2482. Return on a Bluetooth keyboard ended the writing instead of sending (2026-12-29)
+### 2483. Return on a Bluetooth keyboard ended the writing instead of sending (2026-12-29)
 - **Area:** Aere Agents
 - **Symptom:** With a real keyboard on an iPhone, Return didn't send, and nothing else could be done by key.
 - **Root Cause:** A SwiftUI field of several lines takes a real Return as its end. No shortcut was there at all.

@@ -16,13 +16,15 @@ extension AgentPaneUnitTests {
     /// A key given to an agent signs it in before the first chat is opened, for that process only.
     func testAnOwnKeySignsAnACPAgentIn() async throws {
         let scratch = try makeScratch()
-        let flags = ["--auth-required", "--own-key", Self.key]
+        let flags = ["--auth-required", "--own-key", Self.key, "--config"]
         var launch = try fakeLaunch(flags, scratch: scratch)
         launch.signInKey = Self.key
         let options = AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]))
         let client = ACPClient(launch: launch)
         _ = try await client.start()
         _ = try await client.newSession(options)
+        let model = try await client.setConfigOption("model", value: "opus").first(where: \.isModel)
+        XCTAssertEqual(model?.currentPay, AgentPay(.key, "API key", source: AgentPay.savedInAere))
         await client.close()
 
         // Without it the same agent is signed out, as before.
@@ -118,7 +120,9 @@ extension AgentPaneUnitTests {
             let own = try await AgentPaneLauncher.ownKey(for: plan(kind))
             XCTAssertNil(own, kind.rawValue)
         }
-        XCTAssertEqual(AgentPaneLauncher.handing(Self.key, to: plan(.claude)).environment, ["PATH": "/usr/bin", "ANTHROPIC_API_KEY": Self.key])
+        let handed = AgentPaneLauncher.handing(Self.key, to: plan(.claude))
+        XCTAssertEqual(handed.environment, ["PATH": "/usr/bin", "ANTHROPIC_API_KEY": Self.key])
+        XCTAssertEqual(handed.savedKeys, ["ANTHROPIC_API_KEY"], "its tag says where the key comes from")
         XCTAssertEqual(AgentPaneLauncher.handing(Self.key, to: plan(.antigravity)), plan(.antigravity))
         XCTAssertEqual(AgentPaneLauncher.handing(nil, to: plan(.claude)), plan(.claude))
     }

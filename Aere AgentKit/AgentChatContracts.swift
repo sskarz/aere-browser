@@ -45,17 +45,23 @@ nonisolated public struct AgentChatLaunch: Sendable, Equatable, CustomStringConv
     /// (Own keys, 2026-12-29) The key the person gave this agent, for one that takes it in its own ACP sign-in (Antigravity). It is handed
     /// over after `initialize`, so the commands the agent runs never see it.
     public var signInKey: String?
+    /// The variables that hold a key saved in Aere: the others are the person's own (`AgentPay`).
+    public var savedKeyVariables: Set<String>
 
     public init(protocolKind: AgentChatProtocolKind, executable: URL, arguments: [String], environment: [String: String],
-                workingDirectory: URL?, deliveredKeyVariable: String? = nil, signInKey: String? = nil) {
+                workingDirectory: URL?, deliveredKeyVariable: String? = nil, savedKeyVariables: Set<String> = [], signInKey: String? = nil) {
         self.protocolKind = protocolKind
         self.executable = executable
         self.arguments = arguments
         self.environment = environment
         self.workingDirectory = workingDirectory
         self.deliveredKeyVariable = deliveredKeyVariable
+        self.savedKeyVariables = savedKeyVariables
         self.signInKey = signInKey
     }
+
+    /// Those that say something. Never what.
+    var setVariables: Set<String> { Set(environment.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.keys) }
 
     /// (#1722) Never prints the environment values (a delivered API key lives there): a test failure, a `print` or a log line
     /// that shows a launch shows the variable names only.
@@ -290,12 +296,15 @@ nonisolated public struct AgentChatConfigOption: Sendable, Equatable, Identifiab
         public var description: String?
         /// A heading the agent grouped this choice under (ACP option groups), or nil.
         public var group: String?
+        /// A model: what pays for it, where that is known.
+        public var pay: AgentPay?
         public var id: String { value }
-        public init(value: String, name: String, description: String? = nil, group: String? = nil) {
+        public init(value: String, name: String, description: String? = nil, group: String? = nil, pay: AgentPay? = nil) {
             self.value = value
             self.name = name
             self.description = description
             self.group = group
+            self.pay = pay
         }
     }
 

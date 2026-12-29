@@ -32,6 +32,7 @@ Tried with the real programs on Linux and made-up keys, 2026-12-29. Aere changes
 - **Read without Touch ID.** It is the agent's sign-in, and a chat may start while nobody is there: from the phone, or by a project. OpenCode's keys keep their question.
 - **Signing in with the account again removes the key** (`forgetOwnKey`): the person said who is to pay.
 - **A key only goes in.** No page, phone or log gets it back: a phone sees `sk-ant-…4f2a`, of Codex only that there is one. `RemoteKeyChange` hides it in its own description.
+- **The tag on the model says it** ([what pays](what-pays.md)): "API key", with "Saved in Aere", or "Saved in Codex".
 - A phone adds, changes and removes keys, and still can't sign an agent out of its account in any other way ([signing in from it](agent-sign-in-from-iphone.md)).
 
 ## Not tried
