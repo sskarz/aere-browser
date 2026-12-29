@@ -28,7 +28,7 @@ extension AgentPaneE2ETests {
         }
     }
 
-    private func instructions(_ probe: ProjectMCPProbe) async -> String {
+    func instructions(_ probe: ProjectMCPProbe) async -> String {
         let hello = await projectRequest(probe, "initialize", ["protocolVersion": "2025-06-18"])
         return ((hello?["result"] as? [String: Any])?["instructions"] as? String) ?? ""
     }
@@ -381,6 +381,54 @@ extension AgentPaneE2ETests {
             XCTAssertEqual(said(ending), rows + ["person: and make it blue", "agent: Blue.", "person: and round", "agent: Round."])
             panes.closeChat(ending, ask: false)
         }
+    }
+
+    /// (Review 2026-12-29) A coordinator's answer to a chat outside projects stays that coordinator's when the chat is opened again (its
+    /// agent tells it as the person's words, with Aere's line), and for another agent that takes over.
+    func testAnotherAgentsMessageNeverTurnsIntoThePersons() async throws {
+        useOwnFolders()
+        let rig = paneRig()
+        rig.launcher.choiceList = [choice(.claude), choice(.codex)]
+        rig.launcher.claudeKeepsSessions()
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("Ask the app for its colour", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let chat = try XCTUnwrap(panes.chat), source = "the coordinator of “Browser”"
+        XCTAssertTrue(chat.deliver("Red", from: source))
+        _ = await waitUntil(timeout: 8) { chat.phase == .ready && self.said(chat).contains("\(source): Red") }
+        let rows = said(chat), told = AgentPaneChat.sentText("Red", from: source)
+        XCTAssertEqual(rows.filter { $0.hasPrefix("person: ") }.count, 1)
+        panes.closeChat(chat, ask: false)
+        ChatCopies.flushNow()
+        let saved = try XCTUnwrap(AgentPaneRecentChats.load().first)
+
+        // The agent tells all of it, less than Aere has, or it with no copy of Aere's.
+        func answer(_ row: Int) -> String { String(rows[row].dropFirst("agent: ".count)) }
+        for (turns, hasCopy) in [([("Ask the app for its colour", answer(1)), (told, answer(3))], true), ([("Ask the app for its colour", answer(1))], true),
+                                 ([("Ask the app for its colour", answer(1)), (told, answer(3))], false)] {
+            rig.launcher.replay[saved.sessionID] = turns
+            if !hasCopy { ChatCopies.forget([saved.wireKey]) }
+            let back = try await open(saved, in: panes)
+            XCTAssertEqual(said(back), rows, "\(turns.count) \(hasCopy)")
+            XCTAssertFalse(back.latestMessageIsThePersons)
+            panes.closeChat(back, ask: false)
+        }
+
+        // Another agent takes over, and the next message is a coordinator's: the note that goes with it doesn't call it the person's.
+        let last = try await open(saved, in: panes)
+        let title = last.title
+        let codex = try await switchAgent(to: .codex, rig, panes, window)
+        XCTAssertTrue(note(codex).hasSuffix(AgentPickUp.personFollows))
+        XCTAssertFalse(note(codex).contains("What it was asked last"), "nor is Red what it was asked: \(note(codex))")
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertTrue(codex.deliver("Or blue", from: source))
+        _ = await waitUntil(timeout: 8) { codex.phase == .ready && client.allSentText.contains("Or blue") }
+        XCTAssertTrue(client.allSentText.contains(AgentPickUp.messageFollows), client.allSentText)
+        XCTAssertFalse(client.allSentText.contains(AgentPickUp.personFollows), client.allSentText)
+        XCTAssertTrue(note(codex).hasSuffix(AgentPickUp.messageFollows), "the chat shows what was sent")
+        XCTAssertEqual(codex.title, title, "nor does it name the chat")
     }
 
     /// (2026-12-25, review) A session that can't be opened once goes on in a new one, but the person opened the first from the agent's

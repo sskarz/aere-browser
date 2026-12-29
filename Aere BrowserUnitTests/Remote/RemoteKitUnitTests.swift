@@ -854,6 +854,14 @@ final class RemoteSSHUnitTests: XCTestCase {
         XCTAssertEqual(mine.seal(longer, id: "a")?.count, sealed.count, "its length doesn't say what it is")
         XCTAssertFalse(String(decoding: sealed, as: UTF8.self).contains("Grid"))
         XCTAssertNil(mine.open(Data("no".utf8), id: "a"))
+
+        // One record for both phones; each finds its own.
+        let post = try XCTUnwrap(RemoteAlertPost(alert, for: [mine, other, mine], id: "a"))
+        let read = try XCTUnwrap(RemoteWire.read(RemoteAlertPost.self, from: RemoteWire.line(post)))
+        XCTAssertEqual(Set(read.sealed.keys), [mine.name, other.name])
+        XCTAssertEqual(try mine.open(XCTUnwrap(read.sealed[mine.name]), id: "a"), alert)
+        XCTAssertEqual(try other.open(XCTUnwrap(read.sealed[other.name]), id: "a"), alert)
+        XCTAssertNil(RemoteAlertPost(alert, for: [], id: "a"))
     }
 
     func testAnAlertThatDidntGoOutIsTriedAgainUnderItsName() {
