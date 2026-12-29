@@ -172,7 +172,7 @@ DEV_INSTRUCTIONS = arg_value("--dev-instructions")
 # --network: the person's own config lets commands use the network.
 REVIEWS = "--reviews" in args
 # --profiles: it lists its permission modes (0.180), two pages of them, with one of the person's own, their default; the organization rules
-# out Full access.
+# out Full access. --was-free: a thread it opens again was in Full access; --profile-gone: in a profile that is gone.
 PROFILES = "--profiles" in args
 REVIEWER = {"approvalsReviewer": "user"} if REVIEWS else {}
 NO_CONFIG_READ = "--no-config-read" in args
@@ -1310,7 +1310,7 @@ def codex_main():
         elif method == "config/read" and not NO_CONFIG_READ:
             state["config_read"] = msg.get("params") or {}
             send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "sandbox_workspace_write": {"network_access": True} if "--network" in args else None, "developer_instructions": DEV_INSTRUCTIONS,
-                                                         **({"default_permissions": "mine", "permissions": {"mine": {"extends": ":workspace"}}} if PROFILES else {}),
+                                                         **({"default_permissions": "mine", "approval_policy": "untrusted"} if PROFILES else {}),
                                                          "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS}},
                                               "origins": {}}})
         elif method == "thread/start":
@@ -1328,10 +1328,10 @@ def codex_main():
             state["thread"] = new_session_id("thr") if SESSIONS_FILE else "thr-1"
             send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": params.get("cwd", "/"),
                                               "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER,
-                                              **({"activePermissionProfile": {"id": "mine", "extends": ":workspace"}} if PROFILES else {})}})
+                                              **({"activePermissionProfile": {"id": "mine", "extends": ":read-only"}} if PROFILES else {})}})
         elif method == "permissionProfile/list" and PROFILES:
             first = not (msg.get("params") or {}).get("cursor")
-            named = [(":read-only", None, True), (":workspace", None, True), (":danger-full-access", None, False)] if first else [
+            named = [(":read-only", None, True), (":workspace", None, True), (":danger-full-access", None, "--was-free" in args)] if first else [
                 ("mine", "Keeps the secrets out", True), ("auto-free", None, True), (":newer", None, True)]
             send({"id": msg["id"], "result": {"data": [{"id": i, "description": d, "allowed": a} for i, d, a in named], "nextCursor": "2" if first else None}})
         elif method == "configRequirements/read" and REVIEWS:
@@ -1361,6 +1361,9 @@ def codex_main():
             send({"id": msg["id"], "error": {"code": -32600, "message": "Invalid request: unknown variant `thread/delete`, expected one of `initialize`, `thread/start`"}})
         elif method == "thread/resume":
             params = msg.get("params") or {}
+            if "--profile-gone" in args and params.get("permissions") != ":read-only":
+                send({"id": msg["id"], "error": {"code": -32600, "message": "Could not load saved permission profile `gone`. Select a permission profile explicitly to continue."}})
+                continue
             entry = find_session(load_store(), params.get("threadId"))
             if entry is None:
                 send({"id": msg["id"], "error": {"code": -32600, "message": "no rollout found for thread id %s" % params.get("threadId")}})
@@ -1374,7 +1377,8 @@ def codex_main():
             state["cwd"] = params.get("cwd") or entry.get("cwd")
             thread = cx_thread(entry, "--no-turns" not in args)
             send({"id": msg["id"], "result": {"thread": thread, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": state["cwd"] or "/",
-                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER}})
+                                              **({"approvalPolicy": "never", "sandbox": {"type": "workspaceWrite", "writableRoots": ["/"], "networkAccess": True}}
+                                                 if "--was-free" in args else {"approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}), **REVIEWER}})
         elif method == "account/rateLimits/read" and USAGE:
             now = int(time.time())
             send({"id": msg["id"], "result": {"rateLimits": {"limitId": "codex", "planType": "plus",

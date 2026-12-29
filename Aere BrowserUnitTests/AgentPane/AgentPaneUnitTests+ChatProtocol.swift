@@ -301,7 +301,7 @@ extension AgentPaneUnitTests {
     }
 
     /// (2026-12-29) A Codex that lists its modes: what the organization rules out is gone, the person's own and one Aere never heard of are
-    /// there under their names, and Auto works in the person's own profile for a folder.
+    /// there under their names. In one of those the person's config says who is asked, whatever mode came before.
     func testCodexsModesComeFromCodex() async throws {
         let (client, log, _) = try await startFake(codex: true, ["--reviews", "--network", "--profiles"], scratch: try makeScratch())
         let options = await waitOptions(log)
@@ -309,23 +309,58 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(permissions.choices.map(\.value), ["read-only", "ask", "auto", "profile:mine", "profile:auto-free", "profile::newer"])
         XCTAssertEqual(permissions.choices.suffix(3).map(\.name), ["mine", "auto-free", "newer"])
         XCTAssertEqual(permissions.choices[3].description, "Keeps the secrets out")
+        XCTAssertEqual(permissions.currentValue, "profile:mine", "it may allow more than Read only")
         XCTAssertEqual(AgentPanePermissionDefault.auto.match(permissions), "auto")
-        for (mode, reviewer, limits) in [("auto", "auto_review", #""permissions": "mine""#), ("read-only", "user", #""type": "readOnly""#),
-                                         ("profile::newer", "user", #""permissions": ":newer""#)] {
+        for (mode, approval, reviewer, limits) in [("auto", "on-request", "auto_review", #""type": "workspaceWrite""#), ("read-only", "on-request", "user", #""type": "readOnly""#),
+                                                   ("profile::newer", "untrusted", "user", #""permissions": ":newer""#)] {
             _ = try await client.setConfigOption(CodexAppServerClient.permissionOptionID, value: mode)
             let before = log.text.count
             try await ask(client, "settings")
             let isThere = await waitUntil { log.text.dropFirst(before).contains("settings: {") }
             XCTAssertTrue(isThere)
             let said = String(log.text.dropFirst(before))
-            for part in [#""approvalPolicy": "on-request""#, "\"approvalsReviewer\": \"\(reviewer)\"", limits] { XCTAssertTrue(said.contains(part), "\(mode): \(said)") }
+            for part in ["\"approvalPolicy\": \"\(approval)\"", "\"approvalsReviewer\": \"\(reviewer)\"", limits] { XCTAssertTrue(said.contains(part), "\(mode): \(said)") }
             XCTAssertFalse(said.contains("permissions") && said.contains("sandboxPolicy"), "Codex refuses both together: \(said)")
+            XCTAssertFalse(said.contains(#""networkAccess": true"#), "Codex reads no folder settings beside a profile")
         }
         do {
             _ = try await client.setConfigOption(CodexAppServerClient.permissionOptionID, value: "full-access")
             XCTFail("the organization rules it out")
         } catch {}
         await client.close()
+    }
+
+    /// A thread comes back in the mode it was in last: that isn't what the person's config says.
+    func testAReopenedCodexThreadIsNoFreerThanPicked() async throws {
+        let scratch = try makeScratch(), store = scratch.path("threads.json")
+        let mcp = AgentChatMCPServer(command: "/usr/bin/true", environment: [:])
+        var thread = ""
+        func reopen(_ extra: [String], picking mode: String) async throws -> (was: String, said: String) {
+            let client = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--reviews", "--sessions", store] + extra, scratch: scratch))
+            let log = AgentChatLog(client)
+            _ = try await client.start()
+            thread = thread.isEmpty ? try await client.newSession(AgentChatSessionOptions(mcpServer: mcp))
+                : try await client.loadSession(thread, cwd: nil, options: AgentChatSessionOptions(mcpServer: mcp))
+            let options = await waitOptions(log)
+            let permissions = try XCTUnwrap(options.first { $0.id == CodexAppServerClient.permissionOptionID })
+            _ = try await client.setConfigOption(CodexAppServerClient.permissionOptionID, value: mode)
+            let before = log.text.count
+            try await ask(client, "settings")
+            let isThere = await waitUntil { log.text.dropFirst(before).contains("settings: {") }
+            XCTAssertTrue(isThere)
+            await client.close()
+            return (permissions.currentValue, String(log.text.dropFirst(before)))
+        }
+        _ = try await reopen([], picking: "auto")
+        let auto = try await reopen(["--profiles", "--was-free"], picking: "auto")
+        XCTAssertEqual(auto.was, "full-access", "Codex says it as work in a folder that is the whole disk")
+        XCTAssertTrue(auto.said.contains(#""type": "workspaceWrite""#), auto.said)
+        XCTAssertFalse(auto.said.contains("writableRoots") || auto.said.contains("networkAccess"), auto.said)
+        let own = try await reopen(["--profiles", "--was-free"], picking: "profile:mine").said
+        XCTAssertTrue(own.contains(#""approvalPolicy": "untrusted""#) && own.contains(#""approvalsReviewer": "user""#), own)
+        // The profile it was in has another name now.
+        let gone = try await reopen(["--profiles", "--profile-gone"], picking: "read-only").said
+        XCTAssertTrue(gone.contains(#""type": "readOnly""#), gone)
     }
 
     /// The person's settings for work in a folder go along whole, those Codex gets later too.

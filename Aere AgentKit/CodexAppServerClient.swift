@@ -136,9 +136,9 @@ public actor CodexAppServerClient: AgentChatClient {
     private func ownProfile(_ value: String) -> String? { ownProfiles.first { AgentModeLook.ownProfile + $0.id == value }?.id }
     /// The profile the thread came in, for the way back to the config; nil when it is in none that can be asked for by name.
     private var configProfile: String?
-    /// The person's own profile for work in a folder, when their config names one: Auto and Ask for approval work in it, for a policy
-    /// would lose what it keeps out (a file nobody may read).
-    private var folderProfile: String?
+    /// Who is asked in a profile of the person's: as their config says. What a reopened thread came with is the mode it was in last.
+    private var profileApproval: Any?
+    private var profileReviewer: String?
     private var offeredPresets: [PermissionPreset] {
         reviewedPresets.filter { preset in profiles?.contains { $0.id == preset.profile } ?? true }
     }
@@ -472,7 +472,13 @@ public actor CodexAppServerClient: AgentChatClient {
         threadID = id
         let answer: AgentJSON?
         do {
-            answer = try await call("thread/resume", params, timeout: Self.requestTimeout)
+            do {
+                answer = try await call("thread/resume", params, timeout: Self.requestTimeout)
+            } catch let error as AgentRPCError where error.message.contains("permission profile") {
+                // The profile it was in has another name now, or none: it opens in Codex's most careful one.
+                params["permissions"] = ":read-only"
+                answer = try await call("thread/resume", params, timeout: Self.requestTimeout)
+            }
         } catch let error as AgentRPCError {
             threadID = nil
             if AgentChatText.looksSignedOut(error.message) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
@@ -572,30 +578,23 @@ public actor CodexAppServerClient: AgentChatClient {
             let allowed = (answer?["requirements"] as? [String: Any])?["allowedApprovalsReviewers"] as? [String]
             reviewers = [Self.person, Self.ownReviewer].filter { allowed?.contains($0) ?? true }
         }
-        (workspacePolicy, folderProfile) = (nil, nil)
-        let reported = Self.sandboxPolicy(configSandbox)
+        workspacePolicy = nil
         let config = (try? await call("config/read", sessionCwd.map { ["cwd": $0] } ?? [:], timeout: Self.requestTimeout)?.object)?["config"] as? [String: Any]
-        if let own = config?["default_permissions"] as? String, ownProfiles.contains(where: { $0.id == own }),
-           Self.isForAFolder(own, in: config?["permissions"] as? [String: Any] ?? [:])
-            || (configProfile == own && reported?["type"] as? String == PermissionPreset.folder) {
-            folderProfile = own
-        }
-        if let own = config?["sandbox_workspace_write"] as? [String: Any] {
+        func said(_ key: String) -> Any? { config?[key].flatMap { $0 is NSNull ? nil : $0 } }
+        profileApproval = said("approval_policy") ?? (threadIsNew ? configApproval : nil) ?? "on-request"
+        profileReviewer = configReviewer == nil ? nil : said("approvals_reviewer") as? String ?? (threadIsNew ? configReviewer : nil) ?? Self.person
+        // (Codex leaves the table out as soon as the config names a profile.)
+        if let own = said("sandbox_workspace_write") as? [String: Any], said("default_permissions") == nil {
             workspacePolicy = Self.workspacePolicy(own)
-        } else if reported?["type"] as? String == "workspaceWrite", reported?["networkAccess"] != nil {
+        } else if threadIsNew, let reported = Self.sandboxPolicy(configSandbox), reported["type"] as? String == PermissionPreset.folder,
+                  reported["networkAccess"] != nil, !Self.isEverywhere(reported) {
             workspacePolicy = reported
         }
     }
 
-    /// Whether a profile of the person's builds on Codex's own for work in a folder.
-    private nonisolated static func isForAFolder(_ profile: String, in config: [String: Any]) -> Bool {
-        var name = profile
-        for _ in 0..<10 {
-            guard let next = (config[name] as? [String: Any])?["extends"] as? String else { return false }
-            if next == ":workspace" { return true }
-            name = next
-        }
-        return false
+    /// Codex says Full access like that when something stays closed to it (a profile's `deny`): work in a folder, and the folder is the disk.
+    private nonisolated static func isEverywhere(_ sandbox: Any?) -> Bool {
+        ((sandbox as? [String: Any])?["writableRoots"] as? [String])?.contains("/") == true
     }
 
     /// `permissionProfile/list`, every page.
@@ -679,7 +678,11 @@ public actor CodexAppServerClient: AgentChatClient {
     /// The preset matching what Codex reports (`approvalPolicy` string, `sandbox` policy object or mode string, `approvalsReviewer`).
     private func preset(approval: Any?, sandbox: Any?, reviewer: String?) -> String {
         let mode = ((sandbox as? [String: Any])?["type"] as? String) ?? (sandbox as? String)
-        let normalized = mode.map { $0.replacingOccurrences(of: "-", with: "").lowercased() }
+        let normalized = Self.isEverywhere(sandbox) ? "dangerfullaccess" : mode.map { $0.replacingOccurrences(of: "-", with: "").lowercased() }
+        // A profile of the person's may allow more than what Codex calls its kind (`readOnly`, and yet the network).
+        if let configProfile, normalized != PermissionPreset.folder.lowercased(), ownProfiles.contains(where: { $0.id == configProfile }) {
+            return AgentModeLook.ownProfile + configProfile
+        }
         return offeredPresets.first { preset in
             // Nobody is asked in a mode that never asks, and an older Codex names no reviewer: any will do then.
             preset.approval == approval as? String && preset.sandbox.lowercased() == normalized
@@ -810,20 +813,15 @@ public actor CodexAppServerClient: AgentChatClient {
         var params: [String: Any] = [:]
         if let chosenPermission, let preset = offeredPresets.first(where: { $0.value == chosenPermission }) {
             params["approvalPolicy"] = preset.approval
-            if preset.sandbox != PermissionPreset.folder {
-                params["sandboxPolicy"] = ["type": preset.sandbox]
-            } else if let folderProfile {
-                params["permissions"] = folderProfile
-            } else {
-                params["sandboxPolicy"] = workspacePolicy ?? Self.workspacePolicy([:])
-            }
+            // (What a profile of the person's keeps out, Codex goes on keeping out under a policy.)
+            params["sandboxPolicy"] = preset.sandbox == PermissionPreset.folder ? workspacePolicy ?? Self.workspacePolicy([:]) : ["type": preset.sandbox]
             if let reviewer = reviewers.contains(preset.reviewer) ? preset.reviewer : reviewers.first { params["approvalsReviewer"] = reviewer }
             presetSent = true
         } else if let chosenPermission, let profile = ownProfile(chosenPermission) {
             // It says what Codex may reach. Who is asked is as in the person's config, whatever mode came before.
             params["permissions"] = profile
-            if let configApproval { params["approvalPolicy"] = configApproval }
-            if let configReviewer { params["approvalsReviewer"] = configReviewer }
+            if let profileApproval { params["approvalPolicy"] = profileApproval }
+            if let profileReviewer { params["approvalsReviewer"] = profileReviewer }
             presetSent = true
         } else if presetSent, let configApproval, let policy = Self.sandboxPolicy(configSandbox) {
             // Back to the person's own config after a preset: send what the thread started with.
@@ -836,12 +834,16 @@ public actor CodexAppServerClient: AgentChatClient {
     }
 
     /// A review, a compaction and a goal's own turns take no mode with them: the thread is put in it first.
-    private func settleMode(_ threadID: String) async {
+    private func settleMode(_ threadID: String) async throws {
         let params = permissionParams()
         guard !params.isEmpty else { return }
         // An older Codex can't be told now: the next message tells it.
         do { _ = try await call("thread/settings/update", params.merging(["threadId": threadID]) { _, new in new }, timeout: Self.requestTimeout) }
-        catch { presetSent = true }
+        catch {
+            presetSent = true
+            // A profile that is gone from the config: not on in the mode before, which may allow more.
+            if params["permissions"] != nil { throw (error as? AgentRPCError)?.chatError ?? error }
+        }
     }
 
     /// Starts a turn with `method` (`turn/start`, `review/start`, `thread/compact/start`) and waits for its end. A
@@ -947,10 +949,10 @@ public actor CodexAppServerClient: AgentChatClient {
     private func runBuiltin(_ name: String, _ rest: String, threadID: String, turn: Turn) async throws -> AgentChatStopReason {
         switch name {
         case "compact":
-            await settleMode(threadID)
+            try await settleMode(threadID)
             return try await awaitTurn(turn, threadID: threadID, starting: "thread/compact/start", ["threadId": threadID])
         case "review":
-            await settleMode(threadID)
+            try await settleMode(threadID)
             let target: [String: Any] = rest.isEmpty ? ["type": "uncommittedChanges"] : ["type": "custom", "instructions": rest]
             return try await awaitTurn(turn, threadID: threadID, starting: "review/start",
                                        ["threadId": threadID, "target": target, "delivery": "inline"])
@@ -1081,11 +1083,11 @@ public actor CodexAppServerClient: AgentChatClient {
             _ = try await request("thread/goal/clear", ["threadId": threadID])
             return "Goal cleared."
         case "pause", "resume":
-            if rest.lowercased() == "resume" { await settleMode(threadID) }
+            if rest.lowercased() == "resume" { try await settleMode(threadID) }
             _ = try await request("thread/goal/set", ["threadId": threadID, "status": rest.lowercased() == "pause" ? "paused" : "active"])
             return rest.lowercased() == "pause" ? "Goal paused." : "Goal resumed."
         default:
-            await settleMode(threadID)
+            try await settleMode(threadID)
             _ = try await request("thread/goal/set", ["threadId": threadID, "objective": rest, "status": "active"])
             return "Goal set: \(rest)"
         }

@@ -341,7 +341,7 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(mac.texts(chat).count, count)
     }
 
-    /// A Codex that lists its modes: its own Auto, in the person's own profile for a folder, and not the profile called "auto-free".
+    /// A Codex that lists its modes: its own Auto, and not the profile called "auto-free".
     func testAChatStartsInTheAgentsOwnAuto() throws {
         machine = try Machine()
         try machine.addCodex("--reviews", "--profiles")
@@ -349,8 +349,8 @@ final class HostTests: XCTestCase {
         let (_, chat) = try start(mac, "settings", agent: "codex")
         XCTAssertTrue(mac.until { mac.texts(chat).last?.hasPrefix("settings: {") == true })
         let said = try XCTUnwrap(mac.texts(chat).last)
-        for part in [#""approvalPolicy": "on-request""#, #""approvalsReviewer": "auto_review""#, #""permissions": "mine""#] { XCTAssertTrue(said.contains(part), said) }
-        XCTAssertFalse(said.contains("sandboxPolicy"), said)
+        for part in [#""approvalPolicy": "on-request""#, #""approvalsReviewer": "auto_review""#, #""type": "workspaceWrite""#] { XCTAssertTrue(said.contains(part), said) }
+        XCTAssertFalse(said.contains("permissions"), said)
     }
 
     private func allowBoth(_ mac: Mac, _ chat: UUID) {

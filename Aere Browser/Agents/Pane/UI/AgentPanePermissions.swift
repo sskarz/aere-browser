@@ -81,7 +81,14 @@ enum AgentPanePermissionDefault: String, CaseIterable {
         if let picked, let choice = option.choices.first(where: { $0.value == picked }), !mustAsk || mayBePickedFromAfar(choice, usual: nil) {
             return picked
         }
+        if let picked, isGone(picked, in: option) { return ask.match(option) }
         return picked == agentDefault.rawValue ? nil : current.match(option)
+    }
+
+    /// A profile the person picked that isn't there now (Codex lists a project's only in that project): what it held back nobody knows,
+    /// so the agent asks.
+    private static func isGone(_ mode: String, in option: AgentChatConfigOption) -> Bool {
+        mode.hasPrefix(AgentModeLook.ownProfile) && !option.choices.contains { $0.value == mode }
     }
 
     /// The mode a reopened chat goes back to: `last`, the one it was in (`AgentChatModes`), or without one the agent's own
@@ -93,6 +100,7 @@ enum AgentPanePermissionDefault: String, CaseIterable {
         guard let last else {
             return option.currentValue == Self.plan.match(option) ? option.currentValue : nil
         }
+        if isGone(last, in: option) { return ask.match(option) }
         guard let choice = option.choices.first(where: { $0.value == last }), !neverAsks((choice.value + " " + choice.name).lowercased()) else { return nil }
         return last == CodexAppServerClient.ownPermissionsID || last.hasPrefix(AgentModeLook.ownProfile) || Self.auto.match(option) == nil || allCases.contains { $0.match(option) == last }
             || mayBePickedFromAfar(choice, usual: nil) ? last : nil
