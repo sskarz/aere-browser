@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import SwiftUI
 
 extension NSView {
     /// What this view draws differently next fades in over what it shows now.
