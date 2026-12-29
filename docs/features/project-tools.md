@@ -27,7 +27,7 @@ A tool that can't start never stops a chat. The helper then answers as an MCP se
 
 An agent also has MCP servers of its own, in its own settings, and loads them in every chat. A project can do two things about one (part 3, `ProjectSharedTools`).
 
-**Go without it.** Under the project's tools, "From your agents' own settings" opens a switch for each. Off: this project's chats start without it. The agent's settings aren't touched, and its other chats have it. A name that its agent doesn't have any more is forgotten when the list is opened, so another server given that name later starts on.
+**Go without it.** "From your agents" in the project's settings has a switch for each, with the agents' plugins and skills ([agent-plugins.md](agent-plugins.md)). Off: this project's chats start without it. The agent's settings aren't touched, and its other chats have it. A name that its agent doesn't have any more is forgotten when the list is opened, so another server given that name later starts on.
 
 | Agent | How one chat goes without a server |
 |---|---|

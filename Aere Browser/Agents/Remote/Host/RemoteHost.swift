@@ -100,6 +100,8 @@ final class RemoteHost {
     var work: [String: Task<Void, Never>] = [:]
     /// The same for each chat's model, mode and thinking. An agent may take its time with these: only a message to that chat waits for it.
     var picks: [UUID: Task<Void, Never>] = [:]
+    /// And for what each agent has for all of its chats: an update takes as long as its files do.
+    var plugins: [String: Task<Void, Never>] = [:]
     /// Devices that came in with a setup link: each may still say its lasting key after the link ran out.
     var mayRegister: Set<String> = []
     private var observers: [NSObjectProtocol] = []
@@ -658,6 +660,9 @@ final class RemoteHost {
                 MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.sayNotes(); $0.saySettings(); $0.sayOptionsOfNewChats() } }
             },
             center.addObserver(forName: OpenCodePayLook.signInsDidChange, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostUsage.openCodeAccountsChanged() } },
+            center.addObserver(forName: ProjectPluginIcons.didLoad, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.sayKitPictures() } }
+            },
             center.addObserver(forName: AereArtifacts.changed, object: nil, queue: .main) { note in
                 let id = note.object as? UUID
                 MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.artifactChanged(id) } }
@@ -677,6 +682,7 @@ final class RemoteHost {
         presses = [:]
         work = [:]
         picks = [:]
+        plugins = [:]
         mayRegister = []
         RemoteHostProjects.resetForTests()
         RemoteHostOptions.resetForTests()

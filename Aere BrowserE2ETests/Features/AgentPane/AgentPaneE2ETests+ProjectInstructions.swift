@@ -14,10 +14,16 @@ extension AgentPaneE2ETests {
         ProjectKit.folderOverride = base
         ProjectKit.keys = keys
         AgentToolsServices.testHarness = { agents[$0] }
+        AgentPluginsServices.testHarness = { kind in agents[kind].map { _ in FakePluginsHarness(kind: kind, .init()) } }
+        AgentToolsServices.testHome = base
+        AgentPluginsBoard.shared.resetForTests()
         addTeardownBlock {
             MainActor.assumeIsolated {
                 ProjectSpaces.resetForTests()
                 AgentToolsServices.testHarness = nil
+                AgentPluginsServices.testHarness = nil
+                AgentToolsServices.testHome = nil
+                AgentPluginsBoard.shared.resetForTests()
             }
             ProjectSkillCopies.erase(base)
         }
@@ -77,11 +83,10 @@ extension AgentPaneE2ETests {
         let elsewhere = AereProjects.create(name: "Community", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: controller.currentSpace.profileID)
         addTeardownBlock { MainActor.assumeIsolated { AereProjects.delete(elsewhere.id) } }
         XCTAssertTrue(ProjectInstructions.save("Be brief.", in: elsewhere.id))
-        let tool = ProjectSharedTool(name: "GitHub", owners: [.init(kind: .claude, server: OwnServersAgent.server("GitHub"))])
-        XCTAssertTrue(ProjectSharedTools.turn(false, tool, in: elsewhere.id))
+        XCTAssertTrue(ProjectSharedTools.turn(false, [.claude: .init(servers: ["github"])], in: elsewhere.id))
         let client = try await paneOpenChat(rig, in: controller, window: window)
         XCTAssertNil(client.sessionOptions?.projectInstructions)
-        XCTAssertEqual(client.sessionOptions?.hiddenServers, [])
+        XCTAssertEqual(client.sessionOptions?.leftOut, .init())
         XCTAssertTrue(rig.launcher.kits.allSatisfy { $0 == ProjectChatKit() })
     }
 
@@ -180,30 +185,52 @@ extension AgentPaneE2ETests {
         let (controller, window, space, keys) = try kitProject("Community moves", agents: [.claude: claude, .antigravity: antigravity])
         ProjectToolStarter.testCheck = { _, _ in .init(tools: ["send_message"]) }
         let coordinator = try await paneCoordinator(controller, space.id, message: "Hello")
-        XCTAssertEqual(rig.launcher.clients.last?.sessionOptions?.hiddenServers, [])
-        _ = openContext(controller, window)
-        let context = showProjectSettings(controller, window, at: .general)
+        XCTAssertEqual(rig.launcher.clients.last?.sessionOptions?.leftOut, .init())
+        XCTAssertEqual(claude.reads, 0, "the agents' settings aren't read before they are on screen")
 
-        // Not read until their page is open; then a switch for each.
-        XCTAssertEqual(claude.reads, 0, "the agents' settings aren't read before")
-        showProjectSettings(controller, window, at: .kit)
-        let listed = await waitUntil { context.sharedRows.count == 3 }
-        XCTAssertTrue(listed, context.card?.sharedTools.noteLine ?? "closed")
-        XCTAssertEqual(context.sharedRows.map(\.tool.name), ["discord", "github", "maps"])
-        XCTAssertEqual(context.sharedRows.map { $0.toggle != nil }, [true, true, false], "Antigravity can't leave one out")
+        // The Context tab has a picture for each, and at it a switch for each agent.
+        let tab = openContext(controller, window)
+        let found = await waitUntil { tab.agentTiles.count == 3 }
+        XCTAssertTrue(found, "\(tab.agentTiles.map(\.itemID))")
+        XCTAssertEqual(tab.agentTiles.map(\.itemID), ["plugin/discord", "plugin/github", "plugin/maps"])
+        XCTAssertFalse(tab.agentsHeading.isHidden)
+        window.layoutIfNeeded()
+        await paneSnapshot(window, "project-context-from-agents-light")
+        await paneSnapshot(window, "project-context-from-agents-dark")
+        XCTAssertTrue(tab.agentTiles[2].accessibilityPerformPress())
+        XCTAssertEqual(tab.agentPopover?.view.rows.map(\.kind), [.antigravity])
+        XCTAssertEqual(tab.agentPopover?.view.rows.first?.toggle.isHidden, true, "Antigravity can't leave one out")
+        XCTAssertTrue(tab.agentTiles[1].accessibilityPerformPress())
+        let card1 = try XCTUnwrap(tab.agentPopover?.view)
+        card1.rows[0].toggle.performClick(nil)
+        XCTAssertEqual(ProjectSharedTools.leftOut(in: space.id), ["claude": .init(servers: ["github"])])
+        XCTAssertFalse(tab.agentTiles[1].offLabel.isHidden, "it says so under its picture")
+        XCTAssertEqual(tab.agentPopover?.view.rows.first?.toggle.isOn, false)
+        card1.rows[0].toggle.performClick(nil)
+        XCTAssertEqual(ProjectSharedTools.leftOut(in: space.id), [:])
+        XCTAssertTrue(tab.agentTiles[1].offLabel.isHidden)
+        tab.agentPopover?.close()
+        XCTAssertNil(tab.agentPopover)
+
+        // The settings have the same, with one switch for all of its agents.
+        let context = showProjectSettings(controller, window, at: .kit)
+        let listed = await waitUntil { context.agentItemRows.count == 3 }
+        XCTAssertTrue(listed, context.card?.agentItems.noteLine ?? "closed")
+        XCTAssertEqual(context.agentItemRows.map(\.item.id), ["plugin/discord", "plugin/github", "plugin/maps"])
+        XCTAssertEqual(context.agentItemRows.map(\.toggle.isHidden), [false, false, true], "Antigravity can't leave one out")
         window.layoutIfNeeded()
         await paneSnapshot(window, "project-shared-tools-light")
         await paneSnapshot(window, "project-shared-tools-dark")
         press("aere.context.shared.1.switch", in: window)
-        XCTAssertEqual(ProjectSharedTools.off(for: .claude, in: space.id), ["github"])
-        XCTAssertEqual(context.sharedRows[1].lineLabel.stringValue, "Claude Code · Off in this project")
+        XCTAssertEqual(ProjectSharedTools.leftOut(for: .claude, in: space.id).servers, ["github"])
+        XCTAssertEqual(context.agentItemRows[1].lineLabel.stringValue, "Claude Code · Off in this project")
         XCTAssertEqual(claude.servers.count, 2, "the agent's settings stay")
         let before = rig.launcher.clients.count
         XCTAssertTrue(coordinator.rest())
         coordinator.wake()
         let awake = await waitUntil(timeout: 5) { rig.launcher.clients.count == before + 1 && coordinator.phase == .ready }
         XCTAssertTrue(awake, "\(coordinator.phase)")
-        XCTAssertEqual(rig.launcher.clients.last?.sessionOptions?.hiddenServers, ["github"])
+        XCTAssertEqual(rig.launcher.clients.last?.sessionOptions?.leftOut.servers, ["github"])
 
         // Move Here: one that fails says why in its row; then it is the project's.
         press("aere.context.tools.add", in: window)
