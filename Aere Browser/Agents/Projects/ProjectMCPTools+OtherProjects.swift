@@ -163,9 +163,10 @@ extension ProjectMCPTools {
         + "can answer; a wrong name lists them. "
     /// (Play-test 2026-12-29) The same for a thread's role and a chat outside projects (`outsideRole(for:)`), as a coordinator's
     /// role has it. OpenCode shows no MCP tool until it searches for one: asked for "my Website project", it looked for a folder
-    /// of that name in the home folder and for a session of its own. Names the tool against both.
-    static let otherProjectsRole = "The person's projects are in Aere: to ask another one, call message_thread with project, its "
-        + "name (load the tool first if it is deferred). Don't look for its folder or among your own sessions."
+    /// of that name in the home folder and for a session of its own. It says what is so, and forbids nothing: "my Website project" can
+    /// be a folder too.
+    static let otherProjectsRole = "The person's Aere projects have agents you can ask: message_thread with project, its name (load the "
+        + "tool first if it is deferred). No search of folders or of your own sessions finds them."
     static let maxListedProjects = 40
 
     // MARK: Chats outside projects

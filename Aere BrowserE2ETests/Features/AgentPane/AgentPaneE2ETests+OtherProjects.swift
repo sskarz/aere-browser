@@ -74,6 +74,12 @@ extension AgentPaneE2ETests {
             } else { false }
         }, "Aere's own line says who wrote it")
         XCTAssertTrue(AgentPaneChat.isAgentSource(source))
+        // The person reads the words alone, and who wrote them; Aere's line is for the agent.
+        let row = AgentPaneUserRow(entry: try XCTUnwrap(site.entries.first { $0.from == source }))
+        XCTAssertTrue(row.isFromAgent)
+        XCTAssertEqual(row.accessibilityValue() as? String, "Beta 49 is out: update the page")
+        XCTAssertEqual(row.accessibilityLabel(), "From the coordinator of “Browser”")
+        XCTAssertTrue(row.subviews.contains { ($0 as? NSTextField)?.stringValue == "From the coordinator of “Browser”" })
         XCTAssertFalse(site.latestMessageIsThePersons, "never the person's word")
         XCTAssertNil(ProjectForwards.latest(in: site), "nor passed on to a thread as theirs")
         XCTAssertFalse(AgentPaneChat.isHiddenRelay(try XCTUnwrap(site.entries.first { $0.from == source })), "the person can read it there")

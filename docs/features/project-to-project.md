@@ -25,10 +25,11 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
 - **A thread and a chat outside projects are told of it in their instructions too**, in one line (`otherProjectsRole`, ≈ 60 tokens). In the
   play-test of 2026-12-29 OpenCode, which shows no MCP tool until it searches for one, never found `message_thread` in either: asked for "my
   Website project" it searched the home folder and its own sessions. Whatever role gets a tool needs the words for it, not only the tool.
+  The line says what is so and forbids nothing: "my Website project" can be a folder too.
 - **Names.** Upper and lower case don't matter. Two projects with the same name are refused: the agent asks the person.
 - **What arrives.** "From the coordinator of “Website” (an agent, not the person). It works for the same person,
   who can read both chats. That agent can't see this one: if it needs an answer, send it with Aere's message_thread, project
-  “Website”. All that follows is that agent's message:" and the text, as a labelled message
+  “Website”. All that follows is that agent's message:" and the text. The person sees only the text, with who wrote it under it, as a message
   the person can read in that project's chat. The sender's chat shows one line, "Wrote to Website: …", which opens that project.
 - **The answer** comes the same way, when the other coordinator sends one. Nothing is sent back by itself.
 - **Who wrote** is in the message's saved sender (`ProjectOutsider`), and so is where an answer goes:
@@ -68,7 +69,8 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
 - **Off, the default:** the first time Codex gets another project's message, its chat says once where the switch is.
 - The switch counts when a message goes to its agent, not when it came: turned off, a waiting message goes without it, also one
   that waits for a free slot or for its agent to wake (`withoutTakenBackAnswer`).
-- What a message told its agent is kept with it (`ProjectOutsider.mayAnswer`), so its bubble stays true later.
+- What a message told its agent is kept with it (`ProjectOutsider.mayAnswer`), so its bubble stays true later
+  ("· may be answered without asking").
   Where it is quoted (read_thread, the summary after a restart, memory) only the sender is named.
 - Aere's line ends with "All that follows is that agent's message:", so a message can't open with a sentence that reads as Aere's.
 
