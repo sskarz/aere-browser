@@ -124,8 +124,9 @@ nonisolated enum PageLookScript {
       const inkState = (value) => cached(inks, value, () => { const c = parse(value); return !!c && c.a > 0.5 && inkFits(c); });
       // ---- What the page is
       /// `chosen`: the person chose this look for the site. `onlyLook`: the only look the page wants to have ("only light").
-      let chosen = false, onlyLook = '';
-      /// The app's switch for this site shows what the page really looks like.
+      /// null: not read yet.
+      let chosen = false, onlyLook = null;
+      /// The app's switch for this site shows what the page really looks like, and WebKit's own dark look isn't for it.
       const tellOnlyLook = () => {
         if (window !== top) { return; }
         try { window.webkit.messageHandlers.aere.postMessage({ kind: 'look', keeps: onlyLook }); } catch (e) {}
@@ -621,22 +622,11 @@ nonisolated enum PageLookScript {
       const LIFT = '@media screen{a[' + MARK + '=ink]:link:not(:hover){color:#00a!important}a[' + MARK + ']{transition:none!important}' +
         '[' + MARK + '=shade]{background-color:rgba(0,0,0,.5)!important}' +
         ':is([' + MARK + '=invert],[' + MARK + '=dim],' + OVER + '){filter:invert(1) hue-rotate(180deg)!important}}';
-      /// (WebKit leaves a page alone that says "only light". Chosen all the same: it is a plain light one.)
+      /// (WebKit leaves the colours of a page alone that says "only light". Chosen all the same: it is a plain light one.)
       const PLAIN = '@media screen{:root{color-scheme:light!important}}';
-      /// And it leaves only what is painted alone: a page that paints nothing would be dark all the same. (A frame may be
-      /// clear on purpose.)
-      const PAPER = '@media screen{:root{background-color:#fff}}';
-      const stayLight = () => {
-        if (window !== top || onlyLook !== 'light' || chosen) { return; }
-        if ([document.documentElement, document.body].some((el) => { const style = getComputedStyle(el); return ground(style) || hasPhoto(style); })) { return; }
-        sheet = make(PAPER);
-        wear(document, sheet);
-      };
       const help = (why) => {
-        // (`PAPER`)
-        if (mode === 'native') { clear(); }
         const before = onlyLook;
-        if (declares() || pageFits()) { clear(); mode = 'native'; stayLight(); return; }
+        if (declares() || pageFits()) { clear(); mode = 'native'; return; }
         if (mode !== 'lifted') { mode = 'lifted'; sheet = make(onlyLook ? PLAIN + LIFT : LIFT); }
         // (It said so only now.)
         else if (onlyLook !== before) { sheet.replaceSync(PLAIN + LIFT); }
@@ -916,8 +906,8 @@ nonisolated enum PageLookScript {
           const isNew = onlyLook && onlyLook !== target && chosen !== isChosen;
           [on, chosen] = [value, isChosen];
           follow(isNew);
-          // (A page from the history: the app has forgotten.)
-          if (onlyLook) { tellOnlyLook(); }
+          // (A page from the history.)
+          if (onlyLook !== null) { tellOnlyLook(); }
         },
         get on() { return on; },
         get chosen() { return chosen; },

@@ -62,6 +62,22 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         return (Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent))
     }
 
+    /// How dark and light an element is drawn, words and ground.
+    private func tones(of selector: String, in tab: BrowserTabHandle) async throws -> (darkest: Double, lightest: Double, mean: Double) {
+        let raw = try await js("(() => { const r = document.querySelector('\(selector)').getBoundingClientRect(); return [r.x, r.y, r.width, r.height, innerWidth, innerHeight]; })()", in: tab)
+        let rect = try XCTUnwrap(raw as? [Double]), bitmap = try await bitmap(of: tab)
+        let across = Double(bitmap.pixelsWide) / rect[4], down = Double(bitmap.pixelsHigh) / rect[5]
+        var all: [Double] = []
+        // (Only its left part: a heading is as wide as the page.)
+        for y in stride(from: rect[1] * down, to: (rect[1] + rect[3]) * down - 1, by: 1) {
+            for x in stride(from: rect[0] * across, to: (rect[0] + min(rect[2], 200)) * across - 1, by: 1) {
+                guard let color = driver.srgbColor(in: bitmap, x: Int(x), y: Int(y)) else { continue }
+                all.append(luminance((Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent))))
+            }
+        }
+        return (try XCTUnwrap(all.min()), try XCTUnwrap(all.max()), all.reduce(0, +) / Double(all.count))
+    }
+
     private func luminance(_ c: (r: Double, g: Double, b: Double)) -> Double { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
 
     /// Whether the page is drawn dark: its ground at the bottom right, where the pages here have nothing.
@@ -215,7 +231,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         try await askedToStayLight("/sm/only-light-painted")
     }
 
-    /// WebKit would darken this one by itself: it leaves alone only what such a page paints.
+    /// WebKit would darken this one's ground by itself: it leaves alone only what such a page paints.
     func testAPageThatAsksToStayLightAndPaintsNothingTurnsOnlyWhenChosen() async throws {
         try await askedToStayLight("/sm/only-light")
     }
@@ -240,6 +256,8 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         XCTAssertTrue(known, "The page said that it stays light")
         let left = await isDark(tab)
         XCTAssertFalse(left, "A dark Aere leaves it alone")
+        let plain = try await tones(of: "#h", in: tab)
+        XCTAssertTrue(plain.darkest < 0.3 && plain.mean > 0.6, "Its words too, which have no colour of their own: dark on white (\(plain))")
         XCTAssertEqual(PageLook.isDark(in: try browser), false, "And the switch says what is seen")
 
         let token = try await loadToken(of: tab)
@@ -247,6 +265,8 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         XCTAssertEqual(PageLook.answer(tab, url: url), .dark, "An answer, though Aere is dark too")
         let turned = await waitUntilAsync(timeout: 5) { await self.isDark(tab) }
         XCTAssertTrue(turned, "The person's choice wins")
+        let dark = try await tones(of: "#h", in: tab)
+        XCTAssertTrue(dark.lightest > 0.7 && dark.mean < 0.4, "Light words on dark (\(dark))")
         XCTAssertEqual(PageLook.isDark(in: try browser), true)
         let photo = try await pixel(of: "#photo", in: tab)
         XCTAssertGreaterThan(photo.r - max(photo.g, photo.b), 0.4, "The photo keeps its red (\(photo))")
@@ -261,6 +281,8 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         XCTAssertNil(PageLook.answer(tab, url: url), "It is light without an answer")
         let back = await waitUntilAsync(timeout: 5) { await !self.isDark(tab) }
         XCTAssertTrue(back, "As its makers want it again")
+        let light = try await tones(of: "#h", in: tab)
+        XCTAssertTrue(light.darkest < 0.3 && light.mean > 0.6, "\(light)")
         let after = try await loadToken(of: tab)
         XCTAssertEqual(after, token, "Not loaded again")
     }

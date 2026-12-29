@@ -134,7 +134,7 @@ enum PageLook {
         state.generation &+= 1
         state.reconcileOnCommit = isHistoryNavigation
         apply(to: tab, url: url)
-        guard wanted(tab, url: url) == .dark else { return uncover(tab) }
+        guard isDark(tab, url: url) else { return uncover(tab) }
         if loadsPage { cover(tab) }
     }
 
@@ -159,13 +159,15 @@ enum PageLook {
     /// A back / forward page committed: it may be the cached page with the script state it was left in.
     static func didCommit(_ tab: WebKitTab) {
         let state = state(of: tab)
-        (state.frames, state.keeps) = ([], nil)
+        state.frames = []
+        // Another page of the same site most likely asks for the same, and soon says so itself.
+        if keeps(tab, url: tab.webView?.url) == nil { state.keeps = nil }
         guard state.reconcileOnCommit else { return }
         state.reconcileOnCommit = false
         tab.callInAereWorld(source(for: state))
         // WebKit draws a cached page again only when the switch changes while it is on screen.
         guard hasAdaptiveDarkMode, state.switchedAdaptive, let web = tab.webView else { return }
-        let preferences = web.configuration.preferences, on = wanted(tab, url: web.url) == .dark
+        let preferences = web.configuration.preferences, on = wantsAdaptive(tab, url: web.url)
         set(adaptiveDarkMode, !on, in: preferences)
         set(adaptiveDarkMode, on, in: preferences)
     }
@@ -184,6 +186,8 @@ enum PageLook {
             if frame.securityOrigin.port != 0 { page.port = frame.securityOrigin.port }
             let site = PrivacySiteSettings.siteKey(for: page.url)
             state(of: tab).keeps = Look(rawValue: keeps).flatMap { look in site.map { (look: look, site: $0) } }
+            applyAdaptive(to: tab, url: address(of: tab))
+            if !isDark(tab, url: address(of: tab)) { uncover(tab) }
         } else if let on = news["on"] as? Bool {
             frameSaidHello(tab, frame: frame, on: on, isChosen: news["chosen"] as? Bool ?? false)
         }
@@ -238,7 +242,18 @@ enum PageLook {
         // Only an answer needs an appearance of its own: the others have Aere's already, and follow it.
         web.appearance = answer?.appearance
         set(colorFilter, look != nil, in: web.configuration.preferences)
-        let adaptive = look == .dark && hasAdaptiveDarkMode
+        applyAdaptive(to: tab, url: url)
+    }
+
+    /// Not for a page that is to stay light: WebKit leaves the colours of one that says "only light" alone, but not its own
+    /// under them (the ground, words and buttons without a colour), so its words would be white on white.
+    private static func wantsAdaptive(_ tab: WebKitTab, url: URL?) -> Bool {
+        hasAdaptiveDarkMode && wanted(tab, url: url) == .dark && isDark(tab, url: url)
+    }
+
+    private static func applyAdaptive(to tab: WebKitTab, url: URL?) {
+        guard let web = tab.webView else { return }
+        let state = state(of: tab), adaptive = wantsAdaptive(tab, url: url)
         if web.url != nil, WebKitTabEngine.isFeatureOn(adaptiveDarkMode, in: web.configuration.preferences) == !adaptive { state.switchedAdaptive = true }
         set(adaptiveDarkMode, adaptive, in: web.configuration.preferences)
     }
