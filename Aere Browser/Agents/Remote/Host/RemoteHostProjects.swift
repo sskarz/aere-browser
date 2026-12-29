@@ -211,7 +211,6 @@ enum RemoteHostProjects {
             // As Start on the project's New thread card.
             await ProjectChatStore.waitUntilLoaded()
             guard RemoteHostChats.isOpen(project) else { return RemoteHostActions.noProject }
-            if let full = RemoteHostActions.threadsAreFull(project) { return full }
             switch await ProjectMCPTools.startThread(choice.kind, task: "", in: project, byCoordinator: nil, owner: pane, afar: message, key: key) {
             case .success(let started): RemoteHostOptions.setUp(started.chat, with: picks, from: offered)
             case .failure(let refusal): return refusal.text

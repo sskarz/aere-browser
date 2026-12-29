@@ -66,7 +66,6 @@ struct MacScreen: View {
                     }
                     if let settings {
                         Toggle("Answer your other projects", isOn: Binding { settings.answersProjects } set: { change(.answersProjects($0)) }).bold().frame(minHeight: 50).disabled(!link.isOn)
-                        AtOnce(settings: settings) { change(.atOnce($0)) }.disabled(!link.isOn)
                     }
                 }
                 .transition(.opacity)
@@ -126,47 +125,5 @@ extension RemoteAgentSettings.Agent {
         let model = options.first { $0.kind == "model" }?.choice?.name, mode = keepsOwnMode == true ? nil : options.first { $0.kind == "mode" }?.choice?.name
         let parts = [model, mode].compactMap { $0.map(RemoteOption.short) }
         return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
-    }
-}
-
-/// How many agents work there at the same time. The others wait for their turn.
-private struct AtOnce: View {
-    let settings: RemoteAgentSettings
-    let pick: (Int?) -> Void
-    @Environment(\.dynamicTypeSize) private var textSize
-
-    var body: some View {
-        let now = settings.limit, isLarge = textSize.isAccessibilitySize, row = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
-        row {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Agents at once").bold()
-                if settings.atOnce == nil { Text("Automatic").font(.subheadline).soft().transition(.opacity) } else {
-                    // The way back to what the Mac finds right by itself.
-                    Button("Use Automatic (\(settings.automatic))") { pick(nil) }.font(.subheadline.bold()).foregroundStyle(Color.signal).buttonStyle(.press).frame(minHeight: 30).contentShape(.rect).transition(.opacity)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 2) {
-                step(.minus, "Fewer", now - 1)
-                Text(verbatim: "\(now)").font(.digits).monospacedDigit().contentTransition(.numericText(value: Double(now))).frame(minWidth: 32)
-                step(.plus, "More", now + 1)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Agents at once")
-            .accessibilityValue("\(now)")
-            .accessibilityAdjustableAction { way in
-                let next = way == .increment ? now + 1 : now - 1
-                if (1...RemoteAgentSettings.mostAtOnce).contains(next) { pick(next) }
-            }
-        }
-        .padding(.vertical, 6)
-        .frame(minHeight: 60)
-        .animation(.fade, value: settings.atOnce)
-        .sensoryFeedback(.selection, trigger: now)
-    }
-
-    private func step(_ icon: PenIcon, _ name: String, _ next: Int) -> some View {
-        Button { pick(next) } label: { PenMark(icon, side: 18, weight: 2.8).frame(width: 44, height: 44).contentShape(.rect) }
-            .buttonStyle(.press).disabled(!(1...RemoteAgentSettings.mostAtOnce).contains(next)).accessibilityLabel(name)
     }
 }

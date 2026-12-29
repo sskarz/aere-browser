@@ -51,7 +51,7 @@ public final class PhoneDemo: @unchecked Sendable {
         "opencode": RemoteKeys(services: [.init(id: "openrouterKey", name: "OpenRouter", shown: "sk-or-\u{2026}9c1e"), .init(id: "anthropic", name: "Anthropic"), .init(id: "openai", name: "OpenAI"), .init(id: "gemini", name: "Google Gemini"), .init(id: "local", name: "Your own server", isAddress: true)]),
     ]
     /// Its Settings: what isn't in `usual`, and the modes in which an agent never asks that new chats there start in.
-    private var settings = RemoteAgentSettings(agents: [], answersProjects: false, atOnce: nil, automatic: 4)
+    private var settings = RemoteAgentSettings(agents: [], answersProjects: false)
     private var freeModes: [String: String] = [:]
     private var followsSettings = false
     private var picked: [UUID: [RemoteOption]] = [:]

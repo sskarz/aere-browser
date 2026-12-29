@@ -384,8 +384,8 @@ final class AgentPaneChat {
         case starting
         /// Waiting for the person.
         case ready
-        /// (Project Spaces, step 1) A message waits for a free slot (`AgentRunSlots`): every slot is taken, or memory is
-        /// tight. It starts on its own; Stop takes it back.
+        /// (Project Spaces, step 1) A message waits because memory is tight and another chat works (`AgentRunSlots`). It
+        /// starts on its own; Stop takes it back.
         case waiting
         /// A turn runs.
         case running
@@ -471,8 +471,11 @@ final class AgentPaneChat {
     /// How long the chat waits for the title of an agent that names its chats, before it asks the Mac's model.
     static var agentTitleWait: TimeInterval = 6
     /// (Project Spaces, step 1) What `.starting` is doing, for the status line ("making its own copy…").
-    private(set) var startingNote: String?
-    /// (Project Spaces, step 1) The slot of the turn that runs or waits (`AgentRunSlots`).
+    var startingNote: String? { startPlace.map(AgentRunSlots.shared.isHeldByMemory) == true ? "waiting for memory to free up" : startNote }
+    private var startNote: String?
+    /// (2026-12-29) A project thread's place among the programs that start (`AgentRunSlots`), while it is `.starting`.
+    private var startPlace: AgentRunSlots.StartPlace?
+    /// (Project Spaces, step 1) The turn that runs or waits (`AgentRunSlots`).
     private var ticket: AgentRunSlots.Ticket?
     /// A message sent while the chat rested: it goes once the agent is back.
     private var contentAfterWake: [AgentChatContent]?
@@ -919,6 +922,7 @@ final class AgentPaneChat {
         appendEntry(.notice(text: Self.unsentNotice, isProblem: true))
         unsentNoticeID = entries.last?.id
     }
+    /// From one sender: forty threads may each have something for their coordinator.
     static let maxQueuedMessages = 5
 
     /// (iPhone, 2026-12-24) What went wrong at the end of the last turn ("API Error: 529 the service is overloaded"), until the chat is
@@ -940,7 +944,7 @@ final class AgentPaneChat {
     }
 
     /// (Project Spaces, step 3) Sends `text` now when the chat can take a message, else keeps it (at most
-    /// `maxQueuedMessages`) until the chat is ready. `from` labels the message in the transcript ("From the coordinator").
+    /// `maxQueuedMessages` of one sender's) until the chat is ready. `from` labels the message in the transcript ("From the coordinator").
     /// Returns false when the chat can't take it at all (ended, failed, or too many waiting).
     /// (2026-12-17) A message of the person's that the coordinator forwards comes with `forward` (`from` is then
     /// `forwardedSource`). `raw`: what the agent gets instead of `text` (`codexAnswerSource`).
@@ -964,7 +968,7 @@ final class AgentPaneChat {
         case .idle, .starting, .waiting, .running: break
         }
         // (Codex's questions) The person's answer isn't turned away for others' messages (few can be open at once).
-        guard queuedMessages.count < Self.maxQueuedMessages || from == Self.codexAnswerSource else { return false }
+        guard from == Self.codexAnswerSource || queuedMessages.count(where: { $0.from == from }) < Self.maxQueuedMessages else { return false }
         queuedMessages.append((text, from, copied(forward), raw))
         return true
     }
@@ -1020,7 +1024,7 @@ final class AgentPaneChat {
     /// The agent can take a message into the running turn (its protocol has a way).
     var canSteer: Bool { (agentInfo?.steering ?? .none) != .none }
 
-    /// A message written now is queued (the agent works, starts, or waits for a slot), not sent.
+    /// A message written now is queued (the agent works, starts, or waits for memory), not sent.
     var acceptsQueuedMessage: Bool {
         guard !isSetAside, !holdsMessages else { return false }
         switch phase {
@@ -1078,8 +1082,10 @@ final class AgentPaneChat {
         let way: AgentPaneQueueDelivery = phase == .running && canSteer ? delivery : .afterTurn
         personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way, typed: typed, isFromAfar: afar != nil, answers: answers)
         hasUnseenFinish = false
-        ProjectMessageGuard.personWrote(to: self)
         dropHeld(Array(heldBack.keys))
+        ProjectMessageGuard.personWrote(to: self)
+        // (It may be in line to load, for a coordinator's message.)
+        if let startPlace { AgentRunSlots.shared.startNow(startPlace) }
         onChange?(.queue)
         handOverQueued()
         return true
@@ -1238,7 +1244,7 @@ final class AgentPaneChat {
         if let id { personQueue.moveToFront(id) }
         switch phase {
         case .waiting:
-            // (Review) The message before them waits for a free slot: stopping would drop it. They go right after it.
+            // (Review) The message before them waits for memory: stopping would drop it. They go right after it.
             personQueue.setDelivery(.afterTurn, for: personQueue.held.map(\.id))
             onChange?(.queue)
         case .running:
@@ -2210,7 +2216,7 @@ final class AgentPaneChat {
         let card = AgentPaneCard(kind: .projectServers(folder: folder.path, servers: servers, answer: nil))
         appendEntry(.card(card))
         // (Review) The note before (a woken chat's "picking up where it left off…") comes back after the answer.
-        let noteBefore = startingNote
+        let noteBefore = startNote
         setStartingNote("waiting for your answer about this folder's MCP servers…")
         projectServersPlace = (folder, source)
         Self.waitingOnProjectServers.removeAll { $0.chat == nil || $0.chat === self }
@@ -2570,9 +2576,6 @@ final class AgentPaneChat {
             }
     }
 
-    /// Where this chat's waiting message is in line (1 = next), nil when nothing waits.
-    var queuePosition: Int? { ticket.flatMap { AgentRunSlots.shared.position(of: $0) } }
-
     /// (2026-12-14) The agent's program while it runs (what it starts runs under it).
     var agentProcessIdentifier: pid_t? {
         guard let pid = client?.processIdentifier, pid > 0 else { return nil }
@@ -2585,7 +2588,7 @@ final class AgentPaneChat {
     /// (Session history) One page of the agent's own sessions (all of them, wherever they ran). Throws when the chat
     /// isn't ready or the agent can't list them.
     func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
-        // (History fix) A chat waiting for a run slot has its agent running too.
+        // (History fix) A chat whose message waits for memory has its agent running too.
         guard let client, phase == .ready || phase == .running || phase == .waiting else {
             throw AgentChatError.notReady("The chat isn't ready yet.")
         }
@@ -2638,6 +2641,7 @@ final class AgentPaneChat {
             session = handle
             sessionID = handle.id
             guard phase == .starting else { return releaseSession() }
+            guard await mayStartNow() else { return }
             if workplace.needsCopy, let project = workplace.folder {
                 // (Project Spaces, step 1) Its own copy of the project, made before the agent starts in it.
                 setStartingNote("making its own copy…")
@@ -3015,8 +3019,8 @@ final class AgentPaneChat {
     // MARK: Turns
 
     /// Sends one message (the person's text, then the context blocks). Returns false when the chat can't send now.
-    /// (Project Spaces, step 1) The turn takes a slot first (`AgentRunSlots`): with every slot taken the message waits
-    /// (`.waiting`) and starts on its own. A resting chat wakes first.
+    /// (Project Spaces, step 1) The turn asks `AgentRunSlots` first: while memory is tight and another chat works, the message
+    /// waits (`.waiting`) and starts on its own. A resting chat wakes first.
     @discardableResult
     /// (PR 97 review) Whether a message's sender is another agent (the coordinator, its plan, a thread).
     static func isAgentSource(_ from: String?) -> Bool {
@@ -3224,7 +3228,7 @@ final class AgentPaneChat {
         return true
     }
 
-    /// Waits for a slot (`.waiting`), then runs the turn. A free slot starts it right away.
+    /// Runs the turn: right away, or after a wait for memory (`.waiting`).
     private func takeSlot(for content: [AgentChatContent]) {
         cancelRest()
         // This message's turn will say it all.
@@ -4862,7 +4866,7 @@ final class AgentPaneChat {
             permissionQueue.insert(request, at: at)
             notePermission(request, .waiting)
             if permissionQueue.first?.id != before {
-                // (Project Spaces, step 1 follow-up) While it waits for the person, its slot is free for another chat.
+                // (Project Spaces, step 1 follow-up) While it waits for the person, another chat may work even when memory is tight.
                 if let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, true) }
                 onChange?(.permission)
             }
@@ -5138,6 +5142,9 @@ final class AgentPaneChat {
         }
         return nil
     }
+
+    /// A line of Aere's own in the chat.
+    func say(_ notice: String) { appendEntry(.notice(text: notice, isProblem: false)) }
 
     private func appendEntry(_ kind: AgentPaneEntry.Kind) {
         // (Smooth reveal) A new row of another kind comes after the answer text that arrived before it.
@@ -5436,6 +5443,10 @@ final class AgentPaneChat {
             endStreamingReply()
         }
         self.phase = phase
+        if phase != .starting, let place = startPlace {
+            startPlace = nil
+            AgentRunSlots.shared.startEnded(place)
+        }
         if phase == .ready { idleSince = Date(); scheduleRest() } else { cancelRest() }
         keepMode()
         onChange?(.phase)
@@ -5458,15 +5469,30 @@ final class AgentPaneChat {
         }
     }
 
+    /// A project's coordinator may start any number of threads: their programs load a few at a time, and while memory is tight
+    /// only when nothing works. False when the start was called off meanwhile. `setPhase` gives the place back.
+    ///
+    /// What the person writes or opens starts at once: their message then waits for its turn, where Stop takes it back.
+    private func mayStartNow() async -> Bool {
+        let isThePersons = contentAfterWake != nil
+            ? textAfterWake != nil || !afarAfterWake.isEmpty || !filesAfterWake.isEmpty || answerAfterWake
+            : queuedMessages.first.map { Self.isThePersons($0.from) || $0.from == Self.codexAnswerSource } ?? true
+        guard projectSpaceID != nil, !isCoordinator, !isThePersons, startPlace == nil else { return true }
+        let place = AgentRunSlots.StartPlace()
+        startPlace = place
+        guard await AgentRunSlots.shared.waitToStart(place) else { return false }
+        return phase == .starting && startPlace === place
+    }
+
     private func setStartingNote(_ note: String?) {
-        guard note != startingNote else { return }
-        startingNote = note
+        guard note != startNote else { return }
+        startNote = note
         onChange?(.phase)
     }
 
     /// Reading a key saved in Aere can ask the person on this Mac to confirm it, and they may be looking at their phone.
     private func sayingWhenAsked<Result: Sendable>(_ start: () async throws -> Result) async throws -> Result {
-        let noteBefore = startingNote, generation = clientGeneration
+        let noteBefore = startNote, generation = clientGeneration
         return try await AgentSecretQuestion.$isUp.withValue({ @MainActor [weak self] isUp in
             guard let self, phase == .starting, clientGeneration == generation else { return }
             setStartingNote(isUp ? "confirm it on your Mac…" : noteBefore)
@@ -5759,7 +5785,7 @@ final class AgentPaneChat {
             guard self.phase == .starting else { return }
             // One program at a time has a session: Codex refuses a second while the first still closes.
             await self.restClosing?.value
-            guard self.phase == .starting else { return }
+            guard self.phase == .starting, await self.mayStartNow() else { return }
             do {
                 guard AereSettings.shared.agentsEnabled else {
                     throw AgentChatError.launchFailed("Agents are switched off. Turn them on in Settings ▸ Agents.")

@@ -980,10 +980,9 @@ final class PhoneLinkTests: XCTestCase {
 
         // The page is open while that Mac gets a newer Aere.
         link.sleep()
-        mac[\.agentSettings] = RemoteAgentSettings(agents: [.init(kind: "claude", name: "Claude Code", options: offered())], answersProjects: false, atOnce: nil, automatic: 4)
+        mac[\.agentSettings] = RemoteAgentSettings(agents: [.init(kind: "claude", name: "Claude Code", options: offered())], answersProjects: false)
         link.wake()
         await wait("settings") { link.shownSettings != nil }
-        XCTAssertEqual(link.shownSettings?.limit, 4)
         func usual(_ id: String) -> String? { link.shownSettings?.agent("claude")?.options.first { $0.id == id }?.value }
 
         mac[\.isMute] = true
@@ -991,19 +990,19 @@ final class PhoneLinkTests: XCTestCase {
         await wait("at once") { usual("model") == "haiku" }
         let second = Task { await link.change(.usual(agent: "claude", option: "model", value: "opus")) }
         await wait("the later one counts") { usual("model") == "opus" }
-        let most = Task { await link.change(.atOnce(6)) }
-        await wait("with it") { link.shownSettings?.limit == 6 }
+        let others = Task { await link.change(.answersProjects(true)) }
+        await wait("with it") { link.shownSettings?.answersProjects == true }
         mac[\.isMute] = false
         await wait("asked") { mac.requests.count { if case .changeSetting = $0 { true } else { false } } == 3 }
         for ask in mac.requests { if case .changeSetting(let id, _) = ask { mac.send(.done(id: id, problem: nil)) } }
-        let answers = await [first.value, second.value, most.value]
+        let answers = await [first.value, second.value, others.value]
         XCTAssertEqual(answers, [nil, nil, nil])
-        await wait("taken") { link.goingSettings.isEmpty && usual("model") == "opus" && link.shownSettings?.atOnce == 6 }
+        await wait("taken") { link.goingSettings.isEmpty && usual("model") == "opus" && link.shownSettings?.answersProjects == true }
 
         mac[\.refusal] = "Not there."
-        let refused = await link.change(.answersProjects(true))
+        let refused = await link.change(.answersProjects(false))
         XCTAssertEqual(refused, "Not there.")
-        XCTAssertEqual(link.shownSettings?.answersProjects, false, "as it was")
+        XCTAssertEqual(link.shownSettings?.answersProjects, true, "as it was")
 
         // Left to the agent itself, and to a mode of its own again.
         _ = await link.change(.usual(agent: "claude", option: "mode", value: nil))
@@ -1019,7 +1018,7 @@ final class PhoneLinkTests: XCTestCase {
     @MainActor func testWhoIsSignedOutThere() async {
         let mac = FakeMac(), link = known(mac)
         mac[\.agents] = [.init(kind: "claude", name: "Claude Code"), .init(kind: "codex", name: "Codex", isSignedOut: true)]
-        mac[\.agentSettings] = RemoteAgentSettings(agents: ["claude", "codex", "antigravity"].map { .init(kind: $0, name: $0, options: []) }, answersProjects: false, atOnce: nil, automatic: 4)
+        mac[\.agentSettings] = RemoteAgentSettings(agents: ["claude", "codex", "antigravity"].map { .init(kind: $0, name: $0, options: []) }, answersProjects: false)
         link.wake()
         let page = Task { await link.followSettings() }
         await wait("settings") { link.isFresh && link.shownSettings != nil }
@@ -1045,7 +1044,7 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(sent(), 0)
 
         link.sleep()
-        mac[\.agentSettings] = RemoteAgentSettings(agents: [], answersProjects: false, atOnce: nil, automatic: 4)
+        mac[\.agentSettings] = RemoteAgentSettings(agents: [], answersProjects: false)
         link.wake()
         await wait("newer") { link.takesSettings }
         let saved = await link.change(key)

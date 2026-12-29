@@ -386,7 +386,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         } else if holds {
             transcript.setWorking(phrase: "waiting for you", seconds: nil, waiting: true)
         } else if status == "waiting" {
-            transcript.setWorking(phrase: "waiting for a free slot", seconds: nil, waiting: true)
+            transcript.setWorking(phrase: "waiting for memory to free up", seconds: nil, waiting: true)
         } else if let turn {
             transcript.setWorking(phrase: "working", seconds: max(0, Int(Date().timeIntervalSince(turn.began))))
         } else {

@@ -4,7 +4,7 @@
 //
 //  (Your Machines, step 1, 2026-12-22) What an allowed device may do here: write to a project's chats, stop a turn, answer
 //  what an agent asks and press the buttons of Aere's cards. Each one is what the person's own press on this Mac does, with
-//  the same rules (an archived project takes nothing, at most so many threads at once), and nothing on this Mac's screen
+//  the same rules (an archived project takes nothing), and nothing on this Mac's screen
 //  changes for it: no window comes forward, no chat is opened, and what is typed or waits in a box here stays there.
 //
 
@@ -138,8 +138,6 @@ enum RemoteHostActions {
         if let problem = RemoteHostCommands.problem(with: message, for: choice.kind) { return problem }
         let offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind), of: choice.kind)
         if let problem = RemoteHostOptions.problem(with: next.picks, isSure: isSure, in: offered, agent: choice.displayName) { return problem }
-        // (A resolved thread counts as one more again.)
-        if now.live.map({ !$0.isCoordinator && ProjectCoordinator.isResolved($0) }) ?? (now.saved?.role == .thread), let full = threadsAreFull(project) { return full }
         // Its own agent isn't started for that, and may be one that can't be: what was said is Aere's.
         guard let chat = now.live ?? now.saved.flatMap({ pane.reopenProjectChat($0, shows: false, rests: true) }) else { return couldNotStart }
         // (One that is just waking for a message would never answer it.)
@@ -181,8 +179,6 @@ enum RemoteHostActions {
 
     /// As the person's own Return in this chat's box.
     static func write(_ message: AgentPaneAfar, to chat: AgentPaneChat) -> String? {
-        // A resolved thread that a message opens again counts as one more.
-        if ProjectCoordinator.isResolved(chat), let project = chat.projectSpaceID, let full = threadsAreFull(project) { return full }
         if case .failed(let why) = chat.phase {
             // Its agent crashed or never started. From afar this message is the only way to start it again.
             guard let isTaken = ProjectSpaces.controller(of: chat)?.startAgain(chat, forRemote: message) else { return "This chat stopped: \(why)" }
@@ -227,14 +223,8 @@ enum RemoteHostActions {
     static let noProject = "This project is archived, or was removed."
     static let cantTake = "This chat can't take a message right now."
 
-    static func threadsAreFull(_ project: UUID) -> String? {
-        guard ProjectSpaces.activeThreads(in: project).count >= ProjectSpaces.maxThreadsForCoordinator else { return nil }
-        return "This project already has \(ProjectSpaces.maxThreadsForCoordinator) threads running. Wait for one to finish."
-    }
-
     /// `picks`: what was picked with the message. Only the mode counts here.
     static func wake(_ record: ProjectChatRecord, for message: AgentPaneAfar, picks: [String: String] = [:], isSure: Bool = false) async -> String? {
-        if record.role == .thread, let full = threadsAreFull(record.projectID) { return full }
         guard let pane = pane(for: record.projectID) else { return noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         // Someone woke it meanwhile.

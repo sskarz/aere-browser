@@ -2407,7 +2407,6 @@ extension AgentPaneE2ETests {
             AgentPaneOptionsMemory.clear()
             keys.forEach { defaults.removeObject(forKey: $0) }
             ProjectAnswers.resetForTests()
-            AgentRunSlots.shared.chosenLimit = nil
         }
         let phone = try await allowedPhone()
         func said() -> RemoteAgentSettings? { phone.events.reversed().lazy.compactMap { if case .settings(let said) = $0 { said } else { nil } }.first }
@@ -2424,7 +2423,6 @@ extension AgentPaneE2ETests {
         phone.ask(.settings(true))
         _ = await waitUntil(timeout: 5) { said() != nil }
         XCTAssertEqual(usual(modeID), "auto")
-        XCTAssertEqual(said()?.limit, AgentRunSlots.shared.automaticLimit)
 
         let first = await change("s1", .usual(agent: "claude", option: models.id, value: model))
         XCTAssertNil(first)
@@ -2449,15 +2447,13 @@ extension AgentPaneE2ETests {
         XCTAssertNil(own)
         XCTAssertEqual(said()?.agent("claude")?.keepsOwnMode, true)
         for (id, wrong) in [("s6", RemoteSettingChange.usual(agent: "claude", option: models.id, value: nil)), ("s7", .usual(agent: "claude", option: modeID, value: "gone")),
-                            ("s8", .usual(agent: "nobody", option: modeID, value: "plan")), ("s9", .atOnce(40))] {
+                            ("s8", .usual(agent: "nobody", option: modeID, value: "plan"))] {
             let answer = await change(id, wrong)
             XCTAssertNotNil(answer, id)
         }
 
-        let most = await change("s10", .atOnce(2)), answers = await change("s11", .answersProjects(true))
-        XCTAssertNil(most)
+        let answers = await change("s11", .answersProjects(true))
         XCTAssertNil(answers)
-        XCTAssertEqual(AgentRunSlots.shared.chosenLimit, 2)
         XCTAssertTrue(ProjectAnswers.isAllowed)
         // Changed here: it shows there.
         AgentPanePermissionDefault.setUsual("plan", for: .claude)

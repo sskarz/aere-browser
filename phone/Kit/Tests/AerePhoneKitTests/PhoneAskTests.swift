@@ -321,7 +321,7 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertNil(PhoneText.waitsAtTheMac(asks))
 
         XCTAssertTrue(PhoneText.canStop(state("working", "Working", seconds: 3)))
-        XCTAssertTrue(PhoneText.canStop(state("waiting", "Waiting for a free slot")))
+        XCTAssertTrue(PhoneText.canStop(state("waiting", "Waiting for memory to free up")))
         XCTAssertFalse(PhoneText.canStop(state("working", "Working in the background")))
         XCTAssertFalse(PhoneText.canStop(asks), "asked after the turn")
 

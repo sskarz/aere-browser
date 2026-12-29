@@ -32,7 +32,7 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 | A project (`ProjectScreen`, `ThreadsScreen`) | Its coordinator's chat, and its threads in the Mac's groups. + starts a new one (`NewThreadScreen`), beside the project's chat where there is room |
 | A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box that takes photos and files. Stop asks first |
 | A question (`AskStage`, `AskScreen`) | Over the page it was opened from: the exact command or change, where and why. Allow Once needs Face ID or the passcode, unless that is turned off in Settings. "Always allow" comes with a warning (`FreeMode`) |
-| Settings (`SettingsScreen`, `MacScreen`, `AgentSettingsScreen`) | Face ID and alerts on this iPhone, and each Mac: how many agents work at once, projects that answer each other, and for each agent what its new chats begin with, its account and the person's keys |
+| Settings (`SettingsScreen`, `MacScreen`, `AgentSettingsScreen`) | Face ID and alerts on this iPhone, and each Mac: projects that answer each other, and for each agent what its new chats begin with, its account and the person's keys |
 | An alert (`Alerts`, `AlertService`) | On the locked phone: which thread, and what it wants or asks. Don't Allow is there too; a tap opens the question |
 | The first run, and another Mac (`AgentsFirstRunView`, `SetUpScreen`) | The Mac shows up by itself; the same six digits on both; Allow on the Mac. Or its code ([more](iphone-first-run.md)) |
 
@@ -106,7 +106,7 @@ The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHo
 - It reads, writes, deletes and puts back the notes chats outside projects share, and turns them on and off ([more](earlier-chat-and-memory.md#aere-agents-on-iphone)), and those of each open project.
 - It says when a newer Aere that the Mac found itself goes in, and updates that Mac's Codex and OpenCode with their own updaters. It may start an update, not choose one ([more](update-from-iphone.md)).
 - It allows something for good ("Always allow"), and picks a mode in which an agent doesn't ask (`RemoteOption.Choice.onlyThere`); such a mode only when it says that the person was warned (`isSure`). Sanskar's choice, 2026-12-29: "with a warning and Face ID".
-- It changes what that Mac's Settings say of its agents (`RemoteAgentSettings`, `RemoteHostSettings`): the model, thinking and mode new chats begin with, how many work at once, whether projects may answer each other. And it gives an agent a key of the person's, another one or none ([more](own-api-keys.md)). It never gets one back.
+- It changes what that Mac's Settings say of its agents (`RemoteAgentSettings`, `RemoteHostSettings`): the model, thinking and mode new chats begin with, whether projects may answer each other. And it gives an agent a key of the person's, another one or none ([more](own-api-keys.md)). It never gets one back.
 - Any other option of an agent's, a new tool, skill or plugin, a folder anywhere else and letting devices in: only at the Mac.
 - Sign-ins too, with one exception: it may **start, not choose**. An agent that was signed in on that Mac before can be signed in again, on the agent's own page and with the same account ([how, and what holds it to that](agent-sign-in-from-iphone.md)).
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
