@@ -67,6 +67,7 @@ final class TerminalScreen: UIView, @preconcurrency TerminalViewDelegate {
         reader.onSize = { [weak self] in self?.follow($0) }
         reader.onUse = { [weak self] isInUse in if isInUse { self?.use() } }
         // (Its clock would keep the view for ever.)
+        terminal.onOwnSize = { [weak self] in if let self, let fits = self.terminal?.fits { resize(fits) } }
         terminal.onDrop = { [weak self] in self?.view.updateUiClosed() }
     }
 

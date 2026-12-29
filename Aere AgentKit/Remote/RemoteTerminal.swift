@@ -17,16 +17,18 @@ nonisolated public struct RemoteTerminal: Codable, Equatable, Hashable, Sendable
     public var name: String
     /// "~/code/app": where it was opened.
     public var folder: String
-    /// The chat it was opened from.
+    /// The chat it was opened from, and the project that is of (one nobody has written in yet has no chat).
     public var chat: UUID?
+    public var project: UUID?
     public var began: Date
     /// Something else than its shell runs in it.
     public var isBusy: Bool
-    public init(id: UUID, name: String, folder: String, chat: UUID? = nil, began: Date = Date(), isBusy: Bool = false) {
+    public init(id: UUID, name: String, folder: String, chat: UUID? = nil, project: UUID? = nil, began: Date = Date(), isBusy: Bool = false) {
         self.id = id
         self.name = name
         self.folder = folder
         self.chat = chat
+        self.project = project
         self.began = began
         self.isBusy = isBusy
     }
@@ -52,16 +54,18 @@ nonisolated public struct RemoteTerminalSize: Codable, Equatable, Hashable, Send
 nonisolated public struct RemoteTerminalOpening: Codable, Equatable, Sendable {
     /// Made by the device, so that one asked for twice is opened once.
     public var terminal: UUID
-    /// A new one starts in the folder that this chat works in. Nil: in the person's home.
+    /// A new one starts in the folder that this chat works in, or else in this project's. Neither: in the person's home.
     public var chat: UUID?
+    public var project: UUID?
     /// It is to be there already.
     public var isKnown: Bool
     public var size: RemoteTerminalSize
     /// The device has everything up to here on screen (`RemoteTerminalReader.have`). Nil: nothing.
     public var have: Int?
-    public init(terminal: UUID, chat: UUID? = nil, isKnown: Bool = false, size: RemoteTerminalSize, have: Int? = nil) {
+    public init(terminal: UUID, chat: UUID? = nil, project: UUID? = nil, isKnown: Bool = false, size: RemoteTerminalSize, have: Int? = nil) {
         self.terminal = terminal
         self.chat = chat
+        self.project = project
         self.isKnown = isKnown
         self.size = size
         self.have = have

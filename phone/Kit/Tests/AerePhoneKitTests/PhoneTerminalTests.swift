@@ -100,6 +100,45 @@ final class PhoneTerminalTests: XCTestCase {
         XCTAssertEqual(ofMac.terminals.selected, link.terminals.last?.id)
     }
 
+    /// A project nobody has written in yet, or whose chat was removed: its terminals are there all the same.
+    @MainActor func testAProjectWithoutAChat() async throws {
+        let macs = PhoneDemo.macs(), link = macs.links[0]
+        macs.wake()
+        await wait("projects") { link.hasTerminal && link.isFresh && !link.projects.isEmpty }
+        let project = try XCTUnwrap(link.projects.first).id
+        let page = Page(PhoneTerminals(link, .init(project: project, chat: nil)))
+        page.terminals.unlock()
+        await wait("one there") { page.turn(); return link.terminals.count == 1 }
+        page.turn()
+        XCTAssertEqual(page.terminals.shown.map(\.id), link.terminals.map(\.id))
+        XCTAssertEqual(link.terminals.first?.project, project)
+        XCTAssertNil(link.terminals.first?.chat)
+        // Another page of the same project finds it, and makes none.
+        let again = Page(PhoneTerminals(link, .init(project: project, chat: nil)))
+        again.terminals.unlock()
+        again.turn()
+        XCTAssertEqual(again.terminals.selected, page.terminals.selected)
+        XCTAssertEqual(link.terminals.count, 1)
+    }
+
+    /// Closed in the moment the line broke: said again once it is back.
+    @MainActor func testClosedOverADeadLine() async throws {
+        let macs = PhoneDemo.macs(), link = macs.links[0]
+        macs.wake()
+        await wait("the Mac") { link.hasTerminal && link.isFresh }
+        let page = Page(PhoneTerminals(link)), terminals = page.terminals
+        terminals.unlock()
+        await wait("one there") { page.turn(); return link.terminals.count == 1 && page.text.contains("%") }
+        terminals.close(try XCTUnwrap(terminals.selected))
+        XCTAssertTrue(terminals.shown.isEmpty)
+        macs.sleep()
+        macs.wake()
+        await wait("the line again") { link.isFresh && link.grants != nil }
+        terminals.unlock()
+        await wait("closed there") { terminals.refresh(); return link.terminals.isEmpty }
+        XCTAssertTrue(terminals.shown.isEmpty)
+    }
+
     /// A Mac that says no, takes its yes back, or doesn't know terminals.
     @MainActor func testWhatStandsInTheWay() async throws {
         let mac = FakeMac(), keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey(), kept = PhoneMac(mac.link)

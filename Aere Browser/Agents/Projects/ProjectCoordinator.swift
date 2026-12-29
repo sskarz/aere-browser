@@ -302,6 +302,7 @@ enum ProjectChatStore {
         removedProjects.insert(projectID)
         let keys = records.values.filter { $0.projectID == projectID }.map(\.key)
         AgentPaneMediaDesk.forget(keys)
+        MacTerminals.shared.closeAll(in: [], project: projectID)
         EarlierChats.forget(keys)
         for record in records.values where record.projectID == projectID { remove(record.key) }
         let folder = folder, media = AgentPaneMediaDesk.rootFolder, earlier = EarlierChats.folder

@@ -22,7 +22,12 @@ final class TerminalPanel: FlippedDrawnView {
         var chats: Set<UUID>?
         /// The chat whose folder a new one starts in; nil: the person's home.
         var chat: UUID?
-        func has(_ terminal: RemoteTerminal) -> Bool { chats.map { chats in terminal.chat.map(chats.contains) ?? false } ?? true }
+        /// Its project: all of that one's are shown, and a new one starts in its folder while there is no chat.
+        var project: UUID?
+        func has(_ terminal: RemoteTerminal) -> Bool {
+            guard let chats else { return true }
+            return terminal.chat.map(chats.contains) == true || project != nil && terminal.project == project
+        }
     }
 
     struct Page: Hashable {
@@ -48,7 +53,9 @@ final class TerminalPanel: FlippedDrawnView {
     private(set) var tabs: [TerminalTabView] = []
     private(set) var screens: [UUID: TerminalScreenView] = [:]
     /// Opened here, and not listed by its Mac yet.
-    private var pending: [(id: UUID, chat: UUID?)] = []
+    private var pending: [RemoteTerminal] = []
+    /// As its Mac listed those that are on a screen here: when one ends, the list says so before the terminal itself does.
+    private var listed: [UUID: RemoteTerminal] = [:]
     /// Ended as soon as they began: what they wrote says why, so it stays to be read.
     private var kept: [RemoteTerminal] = []
     /// Being closed: out of the row at once.
@@ -116,9 +123,9 @@ final class TerminalPanel: FlippedDrawnView {
         guard new !== source || newScope != scope else { return refresh() }
         if new !== source {
             dropScreens()
-            (pending, kept, closing, fronts) = ([], [], [], [:])
+            (pending, kept, closing, listed) = ([], [], [], [:])
         } else if newScope.chats != scope.chats {
-            pending.removeAll { item in !(newScope.chats.map { chats in item.chat.map(chats.contains) ?? false } ?? true) }
+            pending.removeAll { !newScope.has($0) }
             kept.removeAll { !newScope.has($0) }
         }
         if new !== source || newScope.page != scope.page {
@@ -132,28 +139,38 @@ final class TerminalPanel: FlippedDrawnView {
 
     /// Terminals there are, those just opened last.
     private var shown: [RemoteTerminal] {
-        let listed = source.terminals.filter { scope.has($0) && !closing.contains($0.id) }
-        let ids = Set(listed.map(\.id))
-        return listed + kept.filter { !ids.contains($0.id) }
-            + pending.filter { !ids.contains($0.id) }.map { RemoteTerminal(id: $0.id, name: "Terminal", folder: "", chat: $0.chat) }
+        var all = source.terminals.filter { scope.has($0) && !closing.contains($0.id) }
+        // One that ended, and its screen hasn't heard yet what it wrote last and that it is over.
+        let ending = source.obstacle != nil ? [] : screens.compactMap { id, screen in screen.reader.isOn && !screen.reader.hasExited ? listed[id] : nil }.filter { scope.has($0) && !closing.contains($0.id) }
+        var ids = Set(all.map(\.id))
+        for more in [ending.sorted { $0.began < $1.began }, kept, pending] { all += more.filter { ids.insert($0.id).inserted } }
+        return all
     }
 
     /// Something changed: its Mac's list, the line to it, what it may.
     func refresh() {
-        let listed = Set(source.terminals.map(\.id))
-        for item in pending where listed.contains(item.id) { screens[item.id]?.isListed() }
-        pending.removeAll { listed.contains($0.id) }
-        closing.formIntersection(listed)
+        let there = Set(source.terminals.map(\.id))
+        for item in pending where there.contains(item.id) { screens[item.id]?.isListed() }
+        for terminal in source.terminals { listed[terminal.id] = terminal }
+        listed = listed.filter { there.contains($0.key) || screens[$0.key] != nil }
+        pending.removeAll { there.contains($0.id) }
+        closing.formIntersection(there)
         let obstacle = source.obstacle
         if obstacle != self.obstacle {
             // A question that was answered, or one that starts over.
             if case .asks(_, true, _) = obstacle { isAsking = false }
             self.obstacle = obstacle
         }
-        if case .asks(_, false, false) = obstacle, asksByItself { ask() }
-        if obstacle == nil {
+        switch obstacle {
+        case .asks(_, false, false): if asksByItself { ask() }
+        // From now on only the person asks again.
+        case .asks(_, _, true): asksByItself = false
+        case nil:
             asksByItself = false
             screens.values.forEach { $0.takeUp() }
+            // The line was gone before that Mac heard it.
+            for id in closing where !isBeingClosed(id) { sayClose(id) }
+        default: break
         }
         refreshTabs()
         if obstacle == nil, wantsNew {
@@ -161,6 +178,11 @@ final class TerminalPanel: FlippedDrawnView {
             if tabs.isEmpty { return openNew() }
         }
         select(selected.flatMap { id in tabs.contains { $0.id == id } ? id : nil } ?? tabs.last?.id, takesKeyboard: false)
+        // It had the keyboard before something came in the way, and nobody took it meanwhile.
+        if obstacle == nil, wantsKeyboard, let selected, let screen = screens[selected], let window, window.firstResponder === window {
+            wantsKeyboard = false
+            screen.focus()
+        }
         refreshWords()
     }
 
@@ -198,7 +220,9 @@ final class TerminalPanel: FlippedDrawnView {
     private func select(_ id: UUID?, takesKeyboard: Bool) {
         let hadKeyboard = hasKeyboard
         selected = id
-        fronts[scope.page] = id
+        if let id { fronts[scope.page] = id }
+        // Hidden, its screen would hand the keyboard to whatever is next, the chat's box for one.
+        if hadKeyboard, id == nil || obstacle != nil { window?.makeFirstResponder(nil) }
         for tab in tabs { tab.isSelected = tab.id == id }
         if let id, screens[id] == nil, obstacle == nil, bounds.width > 0 { screens[id] = makeScreen(id) }
         for (key, screen) in screens { screen.isHidden = key != id || obstacle != nil }
@@ -209,7 +233,7 @@ final class TerminalPanel: FlippedDrawnView {
 
     private func makeScreen(_ id: UUID) -> TerminalScreenView {
         let item = pending.first { $0.id == id }
-        let screen = TerminalScreenView(id, source: source, chat: item?.chat, isKnown: item == nil, frame: content)
+        let screen = TerminalScreenView(id, source: source, chat: item?.chat, project: item?.project, isKnown: item == nil, frame: content)
         screen.onLink = { [weak self] url in self?.onLink?(url) }
         screen.onExit = { [weak self] atOnce in self?.ended(id, atOnce: atOnce) }
         screen.onGone = { [weak self] in self?.gone(id) }
@@ -250,7 +274,7 @@ final class TerminalPanel: FlippedDrawnView {
         guard obstacle == nil else { return comeUp() }
         guard !pending.contains(where: { screens[$0.id] == nil }) else { return }
         let id = UUID()
-        pending.append((id, scope.chat))
+        pending.append(RemoteTerminal(id: id, name: "Terminal", folder: "", chat: scope.chat, project: scope.project))
         refreshTabs()
         layoutSubtreeIfNeeded()
         select(id, takesKeyboard: true)
@@ -273,28 +297,41 @@ final class TerminalPanel: FlippedDrawnView {
     private func end(_ id: UUID) {
         if source.terminals.contains(where: { $0.id == id }) { closing.insert(id) }
         if let screen = screens[id], screen.reader.isOn {
+            // What it still says is nobody's any more.
+            (screen.onExit, screen.onGone, screen.onRefused) = (nil, nil, nil)
             screen.close()
             // (Its stream goes only after that word.)
             leaving.append(screen)
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in MainActor.assumeIsolated { self?.leaving.removeAll { $0 === screen } } }
-        } else if obstacle == nil, let end = source.open(RemoteTerminalOpening(terminal: id, isKnown: true, size: RemoteTerminalSize(80, 24))) {
-            let reader = RemoteTerminalReader()
-            reader.take(up: end)
-            reader.close()
-            closers.append(reader)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in MainActor.assumeIsolated { self?.closers.removeAll { $0 === reader } } }
-        }
+        } else if obstacle == nil { sayClose(id) }
         gone(id)
     }
-    private var leaving: [TerminalScreenView] = [], closers: [RemoteTerminalReader] = []
+    private var leaving: [TerminalScreenView] = [], closers: [(id: UUID, reader: RemoteTerminalReader)] = []
+
+    /// Its Mac is on it: that word is on its way, and the line is there.
+    private func isBeingClosed(_ id: UUID) -> Bool {
+        leaving.contains { $0.id == id && $0.reader.isOn } || closers.contains { $0.id == id && $0.reader.isOn }
+    }
+
+    /// Without a screen.
+    private func sayClose(_ id: UUID) {
+        guard let end = source.open(RemoteTerminalOpening(terminal: id, isKnown: true, size: RemoteTerminalSize(80, 24))) else { return }
+        let reader = RemoteTerminalReader()
+        reader.take(up: end)
+        reader.close()
+        closers.append((id, reader))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in MainActor.assumeIsolated {
+            reader.leave()
+            self?.closers.removeAll { $0.reader === reader }
+        } }
+    }
 
     private func ended(_ id: UUID, atOnce: Bool) {
         if atOnce, !closing.contains(id) {
             // Its own words stay: "command not found", a start-up file that ends the shell.
             pending.removeAll { $0.id == id }
             if !kept.contains(where: { $0.id == id }) {
-                let known = source.terminals.first { $0.id == id }
-                kept.append(known ?? RemoteTerminal(id: id, name: "Terminal", folder: "", chat: scope.chat))
+                kept.append(listed[id] ?? RemoteTerminal(id: id, name: "Terminal", folder: "", chat: scope.chat, project: scope.project))
             }
             return refresh()
         }

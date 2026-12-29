@@ -123,7 +123,8 @@ final class TerminalDrawer: FlippedDrawnView {
 
     func close() {
         guard let page, isOpen else { return }
-        let hadKeyboard = panel?.hasKeyboard == true
+        // (Or nobody has it: the terminal it was in just ended.)
+        let hadKeyboard = panel?.hasKeyboard == true || window.map { $0.firstResponder === $0 } == true
         openPages.remove(page)
         rise.go(to: 0, in: self)
         if hadKeyboard { onLeave?() }

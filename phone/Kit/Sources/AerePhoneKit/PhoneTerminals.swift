@@ -23,12 +23,14 @@ public final class PhoneTerminal: Identifiable {
     public var screen: AnyObject?
     /// It isn't shown any more, so its screen can stop. The terminal may go on there.
     public var onDrop: (() -> Void)?
+    /// It had another device's size, and is used from here again: the screen goes back to `fits`.
+    public var onOwnSize: (() -> Void)?
     /// How much fits on the page. Nil: it has none yet, and nothing is opened.
     public private(set) var fits: RemoteTerminalSize?
     /// Its lines break as on another device, which uses it.
     public private(set) var isForeign = false
 
-    fileprivate let chat: UUID?
+    fileprivate let chat: UUID?, project: UUID?
     /// It is there on its Mac: from now on it is taken up, never made anew.
     fileprivate var isKnown: Bool
     private weak var page: PhoneTerminals?
@@ -36,9 +38,10 @@ public final class PhoneTerminal: Identifiable {
     private var isWaiting = false
     private let began = Date()
 
-    fileprivate init(_ id: UUID, chat: UUID?, isKnown: Bool, page: PhoneTerminals) {
+    fileprivate init(_ id: UUID, chat: UUID?, project: UUID?, isKnown: Bool, page: PhoneTerminals) {
         self.id = id
         self.chat = chat
+        self.project = project
         self.isKnown = isKnown
         self.page = page
         reader.onExit = { [weak self] _ in self.map { $0.page?.ended($0.id, atOnce: Date().timeIntervalSince($0.began) < 3) } }
@@ -49,8 +52,11 @@ public final class PhoneTerminal: Identifiable {
     fileprivate func takeUp() {
         guard !reader.isOn, !reader.hasExited, let fits, let page, page.obstacle == nil else { return }
         said = fits
-        isForeign = false
-        reader.take(up: page.link.bytes.open(.terminal, RemoteTerminalOpening(terminal: id, chat: chat, isKnown: isKnown, size: fits, have: reader.have)))
+        if isForeign {
+            isForeign = false
+            onOwnSize?()
+        }
+        reader.take(up: page.link.bytes.open(.terminal, RemoteTerminalOpening(terminal: id, chat: chat, project: project, isKnown: isKnown, size: fits, have: reader.have)))
     }
 
     private func lost(_ problem: RemoteBytesProblem?) {
@@ -122,8 +128,8 @@ public final class PhoneTerminals {
 
     /// Which ones it shows, and where a new one starts.
     public struct Scope: Equatable, Sendable {
-        /// The project they are of (`RemoteWire.noProject`: none), and the chat whose folder a new one starts in. Neither: all of that Mac's, and
-        /// a new one starts in the person's home.
+        /// The project they are of (`RemoteWire.noProject`: none), and the chat whose folder a new one starts in; without one it is the project's.
+        /// Neither: all of that Mac's, and a new one starts in the person's home.
         public var project: UUID?
         public var chat: UUID?
         public init(project: UUID? = nil, chat: UUID? = nil) {
@@ -145,7 +151,9 @@ public final class PhoneTerminals {
 
     @ObservationIgnored private var open: [UUID: PhoneTerminal] = [:]
     /// Opened here, and not listed by its Mac yet.
-    private var pending: [(id: UUID, chat: UUID?)] = []
+    private var pending: [RemoteTerminal] = []
+    /// As that Mac listed those that are open here: when one ends, the list says so before the terminal itself does.
+    private var listed: [UUID: RemoteTerminal] = [:]
     /// Ended as soon as they began: what they wrote says why, so it stays to be read.
     private var kept: [RemoteTerminal] = []
     /// Being closed: out of the list at once.
@@ -157,7 +165,7 @@ public final class PhoneTerminals {
     @ObservationIgnored private var asksByItself = true
     /// A new one is wanted as soon as nothing is in the way.
     @ObservationIgnored private var wantsNew = true
-    @ObservationIgnored private var closers: [RemoteTerminalReader] = []
+    @ObservationIgnored private var closers: [(id: UUID, reader: RemoteTerminalReader)] = []
 
     public init(_ link: PhoneLink, _ scope: Scope = Scope()) {
         self.link = link
@@ -186,30 +194,42 @@ public final class PhoneTerminals {
 
     /// Those there are, the ones just opened last.
     public var shown: [RemoteTerminal] {
-        let chats = chats
-        let listed = link.terminals.filter { terminal in !closing.contains(terminal.id) && (chats.map { chats in terminal.chat.map(chats.contains) ?? false } ?? true) }
-        let ids = Set(listed.map(\.id))
-        return listed + kept.filter { !ids.contains($0.id) } + pending.filter { !ids.contains($0.id) }.map { RemoteTerminal(id: $0.id, name: "Terminal", folder: "", chat: $0.chat) }
+        let chats = chats, project = project
+        func has(_ terminal: RemoteTerminal) -> Bool {
+            guard !closing.contains(terminal.id) else { return false }
+            return chats.map { chats in terminal.chat.map(chats.contains) == true || project != nil && terminal.project == project } ?? true
+        }
+        var all = link.terminals.filter(has), ids = Set(all.map(\.id))
+        // One that ended, and its screen hasn't heard yet what it wrote last and that it is over.
+        let ending = obstacle != nil ? [] : listed.values.filter { terminal in open[terminal.id].map { $0.reader.isOn && !$0.reader.hasExited } == true && has(terminal) }
+        for more in [ending.sorted { $0.began < $1.began }, kept, pending] { all += more.filter { ids.insert($0.id).inserted } }
+        return all
     }
+    /// The one a new terminal is of.
+    private var project: UUID? { scope.project == RemoteWire.noProject ? nil : scope.project }
 
     public var front: PhoneTerminal? {
         guard let selected else { return nil }
         if let there = open[selected] { return there }
-        let item = pending.first { $0.id == selected }, new = PhoneTerminal(selected, chat: item?.chat, isKnown: item == nil, page: self)
+        let item = pending.first { $0.id == selected }, new = PhoneTerminal(selected, chat: item?.chat, project: item?.project, isKnown: item == nil, page: self)
         open[selected] = new
         return new
     }
 
     /// Something changed: that Mac's list, the line to it, what this phone may, whether it is unlocked. (`changes` says when.)
     public func refresh() {
-        let listed = Set(link.terminals.map(\.id))
-        for id in listed { open[id]?.isKnown = true }
-        if pending.contains(where: { listed.contains($0.id) }) { pending.removeAll { listed.contains($0.id) } }
-        if !closing.isSubset(of: listed) { closing.formIntersection(listed) }
+        let there = Set(link.terminals.map(\.id))
+        for id in there { open[id]?.isKnown = true }
+        if pending.contains(where: { there.contains($0.id) }) { pending.removeAll { there.contains($0.id) } }
+        if !closing.isSubset(of: there) { closing.formIntersection(there) }
+        let known = link.terminals.reduce(into: listed.filter { open[$0.key] != nil }) { $0[$1.id] = $1 }
+        if known != listed { listed = known }
         // The question is there, or was answered.
         if isAsking, link.grants != before { isAsking = false }
         let obstacle = obstacle
         if case .asks(false, false) = obstacle, asksByItself { ask() }
+        // From now on only the person asks again.
+        if case .asks(_, true) = obstacle { asksByItself = false }
         guard obstacle == nil else { return }
         asksByItself = false
         let shown = shown
@@ -225,6 +245,8 @@ public final class PhoneTerminals {
             if hadOne, selected == nil { onEmpty?() }
         }
         open.values.forEach { $0.takeUp() }
+        // The line was gone before that Mac heard it.
+        for id in closing where !closers.contains(where: { $0.id == id && $0.reader.isOn }) { sayClose(id) }
     }
 
     /// What `refresh` looks at.
@@ -271,7 +293,7 @@ public final class PhoneTerminals {
     public func openNew() {
         guard obstacle == nil else { return }
         let id = UUID()
-        pending.append((id, scope.chat))
+        pending.append(RemoteTerminal(id: id, name: "Terminal", folder: "", chat: scope.chat, project: project))
         selected = id
     }
 
@@ -281,24 +303,27 @@ public final class PhoneTerminals {
     public func close(_ id: UUID) {
         if let there = open[id], there.reader.isOn {
             there.reader.close()
-            holdOn(to: there.reader)
-        } else if obstacle == nil, link.terminals.contains(where: { $0.id == id }) {
-            let reader = RemoteTerminalReader()
-            reader.take(up: link.bytes.open(.terminal, RemoteTerminalOpening(terminal: id, isKnown: true, size: RemoteTerminalSize(80, 24))))
-            reader.close()
-            holdOn(to: reader)
-        }
+            holdOn(to: there.reader, of: id)
+        } else if obstacle == nil, link.terminals.contains(where: { $0.id == id }) { sayClose(id) }
         gone(id)
     }
 
+    /// Without a screen.
+    private func sayClose(_ id: UUID) {
+        let reader = RemoteTerminalReader()
+        reader.take(up: link.bytes.open(.terminal, RemoteTerminalOpening(terminal: id, isKnown: true, size: RemoteTerminalSize(80, 24))))
+        reader.close()
+        holdOn(to: reader, of: id)
+    }
+
     /// Its stream goes only after that word.
-    private func holdOn(to reader: RemoteTerminalReader) {
+    private func holdOn(to reader: RemoteTerminalReader, of id: UUID) {
         (reader.onBytes, reader.onReset, reader.onSize, reader.onUse, reader.onExit, reader.onLost) = (nil, nil, nil, nil, nil, nil)
-        closers.append(reader)
+        closers.append((id, reader))
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
             reader.leave()
-            self?.closers.removeAll { $0 === reader }
+            self?.closers.removeAll { $0.reader === reader }
         }
     }
 
@@ -306,7 +331,7 @@ public final class PhoneTerminals {
         guard atOnce, !closing.contains(id) else { return gone(id) }
         // Its own words stay: "command not found", a start-up file that ends the shell.
         pending.removeAll { $0.id == id }
-        if !kept.contains(where: { $0.id == id }) { kept.append(link.terminals.first { $0.id == id } ?? RemoteTerminal(id: id, name: "Terminal", folder: "", chat: scope.chat)) }
+        if !kept.contains(where: { $0.id == id }) { kept.append(listed[id] ?? RemoteTerminal(id: id, name: "Terminal", folder: "", chat: scope.chat, project: project)) }
     }
 
     /// It is over. The next one comes in front.
@@ -314,6 +339,7 @@ public final class PhoneTerminals {
         let place = shown.firstIndex { $0.id == id }
         pending.removeAll { $0.id == id }
         kept.removeAll { $0.id == id }
+        listed[id] = nil
         // (That Mac's list says so a moment later.)
         if link.terminals.contains(where: { $0.id == id }) { closing.insert(id) }
         drop(id)
@@ -331,6 +357,6 @@ public final class PhoneTerminals {
     private func drop(_ id: UUID) {
         guard let there = open.removeValue(forKey: id) else { return }
         there.onDrop?()
-        if !closers.contains(where: { $0 === there.reader }) { there.reader.leave() }
+        if !closers.contains(where: { $0.reader === there.reader }) { there.reader.leave() }
     }
 }

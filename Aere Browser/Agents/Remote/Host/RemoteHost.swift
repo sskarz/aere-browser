@@ -133,8 +133,14 @@ final class RemoteHost {
     }
 
     var devices: [RemoteAllowedDevice] {
-        defaults.data(forKey: Self.devicesKey).flatMap { try? JSONDecoder().decode([RemoteAllowedDevice].self, from: $0) } ?? []
+        guard let data = defaults.data(forKey: Self.devicesKey) else { return [] }
+        // (Asked for at every piece of what a terminal writes.)
+        if let readDevices, readDevices.data == data { return readDevices.list }
+        let list = (try? JSONDecoder().decode([RemoteAllowedDevice].self, from: data)) ?? []
+        readDevices = (data, list)
+        return list
     }
+    private var readDevices: (data: Data, list: [RemoteAllowedDevice])?
 
     func setDevices(_ devices: [RemoteAllowedDevice]) {
         defaults.set(try? JSONEncoder().encode(devices), forKey: Self.devicesKey)

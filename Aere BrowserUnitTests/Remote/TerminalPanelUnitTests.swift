@@ -20,7 +20,23 @@ final class TerminalPanelUnitTests: XCTestCase {
         /// What the machine was told, in order.
         var said: [String] = []
         var asked = 0, locks = 0, isRight = true
-        private lazy var desk: RemoteBytesDesk = RemoteBytesDesk { [weak self] _, message in self?.said.append("\(message)") }
+        /// The machine at the other end, which holds what it is asked to open.
+        var ends: [UUID: RemoteBytesEnd] = [:]
+        private lazy var host: RemoteBytesDesk = {
+            let host = RemoteBytesDesk { [weak self] stream, message in self?.desk.hear(message, on: stream) }
+            host.mayUse = { $0 == .terminal }
+            host.onOpen = { [weak self] end, what in
+                guard let opening = RemoteWire.read(RemoteTerminalOpening.self, from: Data(what.utf8)) else { return .refused }
+                self?.ends[opening.terminal] = end
+                return nil
+            }
+            return host
+        }()
+        private lazy var desk: RemoteBytesDesk = RemoteBytesDesk { [weak self] stream, message in
+            self?.said.append("\(message)")
+            self?.host.hearOpener(message, on: stream)
+        }
+        func breakLine() { desk.lineEnded(); host.lineEnded(); ends = [:] }
 
         func open(_ opening: RemoteTerminalOpening) -> RemoteBytesEnd? {
             guard obstacle == nil else { return nil }
@@ -47,8 +63,8 @@ final class TerminalPanelUnitTests: XCTestCase {
         (window, source) = (nil, nil)
     }
 
-    private func panel(chats: Set<UUID>? = nil) -> TerminalPanel {
-        let panel = TerminalPanel(source, scope: .init(page: .init(id: chat), chats: chats, chat: chat))
+    private func panel(chats: Set<UUID>? = nil, chat: UUID?? = nil, project: UUID? = nil) -> TerminalPanel {
+        let panel = TerminalPanel(source, scope: .init(page: .init(id: self.chat), chats: chats, chat: chat ?? self.chat, project: project))
         panel.frame = NSRect(x: 0, y: 0, width: 700, height: 400)
         window.contentView?.addSubview(panel)
         panel.layoutSubtreeIfNeeded()
@@ -134,6 +150,55 @@ final class TerminalPanelUnitTests: XCTestCase {
         XCTAssertTrue(panel.screens.isEmpty)
         NotificationCenter.default.post(name: MacTerminals.didChange, object: nil)
         XCTAssertEqual(source.opened.count, 1)
+    }
+
+    func testAProjectNobodyHasWrittenIn() {
+        let project = UUID(), panel = panel(chats: [], chat: .some(nil), project: project)
+        panel.comeUp()
+        XCTAssertEqual(source.opened.map(\.project), [project])
+        XCTAssertNil(source.opened.first?.chat)
+        XCTAssertEqual(panel.tabs.count, 1)
+        source.terminals = [RemoteTerminal(id: panel.tabs[0].id, name: "zsh", folder: "~", chat: nil, project: project), terminal(chat: other)]
+        panel.refresh()
+        XCTAssertEqual(panel.tabs.map(\.id), [source.terminals[0].id])
+    }
+
+    /// The list says it is gone before the terminal itself says that it ended.
+    func testOneThatEndsByItself() throws {
+        source.terminals = [terminal(chat: chat), terminal(chat: chat)]
+        let panel = panel(), first = source.terminals[0].id, last = source.terminals[1].id
+        var isEmpty = false
+        panel.onEmpty = { isEmpty = true }
+        XCTAssertEqual(panel.selected, last)
+        source.terminals.removeLast()
+        panel.refresh()
+        XCTAssertNotNil(panel.screens[last], "its last words are still to come")
+        try XCTUnwrap(source.ends[last]).say(RemoteTerminalWord.ended(code: 0))
+        XCTAssertEqual(panel.tabs.map(\.id), [first])
+        XCTAssertNil(panel.screens[last])
+        source.terminals = []
+        panel.refresh()
+        try XCTUnwrap(source.ends[first]).say(RemoteTerminalWord.ended(code: 0))
+        XCTAssertTrue(panel.tabs.isEmpty)
+        XCTAssertTrue(isEmpty)
+    }
+
+    func testClosedOverADeadLine() {
+        source.terminals = [terminal(chat: chat)]
+        let panel = panel(), id = source.terminals[0].id
+        panel.close(id)
+        source.breakLine()
+        source.obstacle = .connecting("Mac mini")
+        panel.refresh()
+        source.said = []
+        source.obstacle = nil
+        panel.refresh()
+        XCTAssertTrue(source.said.contains { $0.contains("close") }, "\(source.said)")
+        XCTAssertTrue(panel.tabs.isEmpty)
+        // Once, while that word is under way.
+        source.said = []
+        panel.refresh()
+        XCTAssertEqual(source.said, [])
     }
 
     func testEachPageRemembersItsDrawer() {

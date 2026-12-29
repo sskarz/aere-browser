@@ -12,11 +12,11 @@ import Foundation
 @MainActor
 final class PhoneDemoTerminals {
     private final class Shell {
-        let id: UUID, chat: UUID?, folder: String, began = Date()
+        let id: UUID, chat: UUID?, project: UUID?, folder: String, began = Date()
         var log = RemoteTerminalLog(), viewers: [RemoteTerminalViewer] = [], typed = ""
         /// In the middle of `ESC [ A`, which a real shell takes for a key.
         var isInKey = false
-        init(_ id: UUID, chat: UUID?, folder: String) { (self.id, self.chat, self.folder) = (id, chat, folder) }
+        init(_ id: UUID, chat: UUID?, project: UUID?, folder: String) { (self.id, self.chat, self.project, self.folder) = (id, chat, project, folder) }
     }
 
     private var shells: [Shell] = []
@@ -33,7 +33,7 @@ final class PhoneDemoTerminals {
         desk.onOpen = { [weak self] in self?.open($0, $1) }
     }
 
-    var list: [RemoteTerminal] { shells.map { RemoteTerminal(id: $0.id, name: "zsh", folder: $0.folder, chat: $0.chat, began: $0.began) } }
+    var list: [RemoteTerminal] { shells.map { RemoteTerminal(id: $0.id, name: "zsh", folder: $0.folder, chat: $0.chat, project: $0.project, began: $0.began) } }
     func hear(_ message: RemoteBytesMessage, on stream: Int) { desk.hearOpener(message, on: stream) }
     func lineEnded() { desk.lineEnded() }
 
@@ -43,7 +43,7 @@ final class PhoneDemoTerminals {
         if let there = shells.first(where: { $0.id == opening.terminal }) { shell = there } else {
             guard !opening.isKnown else { return .nothingThere }
             guard shells.count < 12 else { return .refused }
-            shell = Shell(opening.terminal, chat: opening.chat, folder: opening.chat.flatMap(folder) ?? "~")
+            shell = Shell(opening.terminal, chat: opening.chat, project: opening.project, folder: opening.chat.flatMap(folder) ?? "~")
             shells.append(shell)
             write(prompt(shell), to: shell)
             saysList(list)
@@ -70,11 +70,12 @@ final class PhoneDemoTerminals {
 
     private func close(_ shell: Shell) {
         shells.removeAll { $0 === shell }
+        // (In a real Mac's order.)
+        saysList(list)
         for viewer in shell.viewers {
             viewer.end.say(RemoteTerminalWord.ended(code: 0))
             viewer.end.finish()
         }
-        saysList(list)
     }
 
     // MARK: What it says

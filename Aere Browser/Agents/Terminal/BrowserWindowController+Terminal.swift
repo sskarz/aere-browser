@@ -30,7 +30,7 @@ extension BrowserWindowController {
         guard let project = openProjectID, page.id == project else { return .init(page: page, chats: page.id.map { [$0] }, chat: page.id) }
         let coordinator = ProjectDeletion.coordinatorKey(in: project)
         return .init(page: page, chats: ProjectDeletion.threadKeys(in: project).union([coordinator].compactMap { $0 }),
-                     chat: projectPageThread?.projectKey ?? agentPaneController.chat?.projectKey ?? coordinator)
+                     chat: projectPageThread?.projectKey ?? agentPaneController.chat?.projectKey ?? coordinator, project: project)
     }
 
     /// The page, or what is on it, changed.

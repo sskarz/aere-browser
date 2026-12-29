@@ -87,8 +87,8 @@ final class TerminalRoomUnitTests: XCTestCase {
             reader.onExit = { [unowned self] in self.exit = .some($0) }
             reader.onLost = { [unowned self] in self.lost.append($0) }
         }
-        func open(in world: World, isKnown: Bool = false, _ size: RemoteTerminalSize = RemoteTerminalSize(80, 24)) {
-            reader.take(up: world.device.open(.terminal, RemoteTerminalOpening(terminal: id, isKnown: isKnown, size: size, have: reader.have)))
+        func open(in world: World, chat: UUID? = nil, project: UUID? = nil, isKnown: Bool = false, _ size: RemoteTerminalSize = RemoteTerminalSize(80, 24)) {
+            reader.take(up: world.device.open(.terminal, RemoteTerminalOpening(terminal: id, chat: chat, project: project, isKnown: isKnown, size: size, have: reader.have)))
         }
         func type(_ text: String) { reader.type(Data(text.utf8)) }
     }
@@ -318,6 +318,26 @@ final class TerminalRoomUnitTests: XCTestCase {
         await wait("it is gone") { kill(process, 0) != 0 }
         XCTAssertTrue(world.room.terminals.isEmpty)
         await wait("the device hears of it") { stubborn.exit != nil }
+    }
+
+    @MainActor func testTheyGoWithTheirChatAndProject() async throws {
+        let world = try World(), chat = UUID(), next = UUID(), project = UUID()
+        defer { world.end() }
+        let ofChat = Screen(), ofProject = Screen(), ofNobody = Screen()
+        ofChat.open(in: world, chat: chat)
+        ofProject.open(in: world, project: project)
+        ofNobody.open(in: world)
+        await wait("three") { world.room.terminals.count == 3 }
+        // Another agent goes on with the chat.
+        world.room.move(from: chat, to: next)
+        XCTAssertEqual(world.room.terminals.first { $0.id == ofChat.id }?.chat, next)
+        world.room.closeAll(in: [chat])
+        XCTAssertEqual(world.room.terminals.count, 3)
+        world.room.closeAll(in: [next])
+        await wait("the chat's is gone") { world.room.terminals.count == 2 && ofChat.exit != nil }
+        world.room.closeAll(in: [], project: project)
+        await wait("the project's too") { ofProject.exit != nil }
+        XCTAssertEqual(world.room.terminals.map(\.id), [ofNobody.id])
     }
 
     @MainActor func testARemovedDevicesTerminalsEnd() async throws {

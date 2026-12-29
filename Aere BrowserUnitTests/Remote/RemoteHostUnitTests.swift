@@ -7,6 +7,7 @@
 @testable import AereAgentKit
 import Darwin
 import Foundation
+import os
 import XCTest
 
 /// Bug class: an agent on the Mac that is shared logs in to it over SSH and lets a device in as if it were the person.

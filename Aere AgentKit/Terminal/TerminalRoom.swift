@@ -76,7 +76,7 @@ public final class TerminalRoom {
             guard sessions.count < Self.most else { return .tooMany }
             guard let place = place(), let launch = launch(place.folder, opening.size.bounded), let shell = TerminalShell(launch) else { return .refused }
             let name = (launch.shell as NSString).lastPathComponent
-            session = Session(shell, RemoteTerminal(id: opening.terminal, name: name, folder: place.name, chat: opening.chat), owner: owner, size: opening.size.bounded)
+            session = Session(shell, RemoteTerminal(id: opening.terminal, name: name, folder: place.name, chat: opening.chat, project: opening.project), owner: owner, size: opening.size.bounded)
             sessions[opening.terminal] = session
             follow(session)
             onChange?()
@@ -199,6 +199,18 @@ public final class TerminalRoom {
     /// The device was removed: what it opened ends.
     public func closeAll(of owner: String) {
         for session in sessions.values where session.owner == owner { session.shell.close() }
+    }
+
+    /// These chats were deleted, or this project with all it had.
+    public func closeAll(in chats: Set<UUID>, project: UUID? = nil) {
+        for session in sessions.values where session.terminal.chat.map(chats.contains) == true || project != nil && session.terminal.project == project { session.shell.close() }
+    }
+
+    /// The chat goes on under another key.
+    public func move(from old: UUID, to new: UUID) {
+        let moved = sessions.values.filter { $0.terminal.chat == old }
+        moved.forEach { $0.terminal.chat = new }
+        if !moved.isEmpty { onChange?() }
     }
 
     /// No device may come in any more.

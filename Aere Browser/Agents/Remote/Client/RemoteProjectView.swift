@@ -200,7 +200,7 @@ final class RemoteProjectView: FlippedDrawnView {
         let page = TerminalPanel.Page(machine: shown.machine, id: shown.isPlain ? shown.thread : shown.project)
         guard !shown.isPlain else { return .init(page: page, chats: Set([shown.thread].compactMap { $0 }), chat: shown.thread) }
         let project = link?.project(shown.project), coordinator = project?.coordinator?.id
-        return .init(page: page, chats: Set((project?.threads.map(\.id) ?? []) + [coordinator].compactMap { $0 }), chat: shown.thread ?? coordinator)
+        return .init(page: page, chats: Set((project?.threads.map(\.id) ?? []) + [coordinator].compactMap { $0 }), chat: shown.thread ?? coordinator, project: shown.project)
     }
 
     private func refreshTerminal(_ shown: Shown) {

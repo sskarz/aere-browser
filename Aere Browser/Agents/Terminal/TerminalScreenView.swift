@@ -18,7 +18,7 @@ import SwiftTerm
 final class TerminalScreenView: FlippedDrawnView, TerminalViewDelegate {
     let id: UUID
     private let source: any TerminalSource
-    private let chat: UUID?
+    private let chat: UUID?, project: UUID?
     let reader = RemoteTerminalReader()
     private let screen: InkTerminalView
     /// It is there on its Mac: from now on it is taken up, never made anew.
@@ -42,10 +42,11 @@ final class TerminalScreenView: FlippedDrawnView, TerminalViewDelegate {
     static let font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
     private static let inset = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 4)
 
-    init(_ id: UUID, source: any TerminalSource, chat: UUID?, isKnown: Bool, frame: NSRect) {
+    init(_ id: UUID, source: any TerminalSource, chat: UUID?, project: UUID? = nil, isKnown: Bool, frame: NSRect) {
         self.id = id
         self.source = source
         self.chat = chat
+        self.project = project
         self.isKnown = isKnown
         screen = InkTerminalView(frame: Self.inner(NSRect(origin: .zero, size: frame.size)), font: Self.font)
         super.init(frame: frame)
@@ -103,11 +104,12 @@ final class TerminalScreenView: FlippedDrawnView, TerminalViewDelegate {
 
     /// The line is there (again).
     func takeUp() {
-        guard !reader.isOn, !reader.hasExited, source.obstacle == nil,
-              let end = source.open(RemoteTerminalOpening(terminal: id, chat: chat, isKnown: isKnown, size: size, have: reader.have)) else { return }
+        guard !isClosing, !reader.isOn, !reader.hasExited, source.obstacle == nil else { return }
+        // (Who opens it uses it, so its lines break as they do here.)
+        if isForeign { takeOwnSize() }
+        guard let end = source.open(RemoteTerminalOpening(terminal: id, chat: chat, project: project, isKnown: isKnown, size: size, have: reader.have)) else { return }
         said = size
         reader.take(up: end)
-        isForeign = false
     }
 
     /// It was listed by its Mac.
@@ -131,7 +133,11 @@ final class TerminalScreenView: FlippedDrawnView, TerminalViewDelegate {
     }
 
     /// Ends what runs in it.
-    func close() { reader.close() }
+    func close() {
+        isClosing = true
+        reader.close()
+    }
+    private var isClosing = false
 
     // MARK: Its size
 
@@ -148,13 +154,17 @@ final class TerminalScreenView: FlippedDrawnView, TerminalViewDelegate {
     /// The person works here now.
     private func use() {
         guard isForeign || !reader.isInUse else { return }
+        takeOwnSize()
+        said = size
+        reader.resize(size)
+    }
+
+    private func takeOwnSize() {
         isForeign = false
         // (It looks at how much fits, and says so when that is something else.)
         isFollowing = true
         screen.setFrameSize(screen.frame.size)
         isFollowing = false
-        said = size
-        reader.resize(size)
     }
 
     override func layout() {

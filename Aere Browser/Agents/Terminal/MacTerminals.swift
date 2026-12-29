@@ -35,17 +35,23 @@ final class MacTerminals {
     // MARK: Opening
 
     func open(_ opening: RemoteTerminalOpening, on end: RemoteBytesEnd, for device: String?) -> RemoteBytesProblem? {
-        room.open(opening, on: end, owner: device) { Self.place(for: opening.chat) }
+        room.open(opening, on: end, owner: device) { Self.place(for: opening.chat, in: opening.project, isOwn: device == nil) }
     }
 
     /// For a page of this window.
     func open(_ opening: RemoteTerminalOpening) -> RemoteBytesEnd { desk.open(opening) }
 
-    /// A device names a chat and never a folder. Nil: that chat isn't here.
-    static func place(for chat: UUID?) -> TerminalRoom.Place? {
+    /// A device names a chat or a project and never a folder. Nil: that isn't here. `isOwn`: for the page of this Mac, which also shows an
+    /// archived project.
+    static func place(for chat: UUID?, in project: UUID? = nil, isOwn: Bool = false) -> TerminalRoom.Place? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        guard let chat else { return .init(folder: home, name: "~") }
-        guard let found = RemoteHostChats.find(chat) else { return nil }
+        guard chat != nil || project != nil else { return .init(folder: home, name: "~") }
+        guard let found = chat.flatMap(RemoteHostChats.find) else {
+            // Nobody has written to its coordinator yet.
+            guard let project, let there = AereProjects.project(project), isOwn || !there.isArchived else { return nil }
+            guard let folder = there.folders.first?.url.path, AgentWorkplaceMemory.isFolder(folder) else { return .init(folder: home, name: "~") }
+            return .init(folder: folder, name: (folder as NSString).abbreviatingWithTildeInPath)
+        }
         // A chat without a folder has one of its own, where its agent works.
         let folder: String? = switch found {
         case .live(let chat): chat.workplace.workingFolder?.path ?? chat.sessionWorkingFolder
@@ -89,6 +95,10 @@ final class MacTerminals {
     func close(_ terminal: UUID) { room.close(terminal) }
     /// The device was removed, or may not any more: what it opened ends with that.
     func closeAll(of device: String) { room.closeAll(of: device) }
+    /// These chats are deleted for good, or this project.
+    func closeAll(in chats: [UUID], project: UUID? = nil) { room.closeAll(in: Set(chats), project: project) }
+    /// The chat goes on under another key.
+    func move(from old: UUID, to new: UUID) { room.move(from: old, to: new) }
     /// No device may come in any more.
     func closeAllOfDevices() { room.closeAllOfDevices() }
     /// Aere quits, or its agents were switched off.

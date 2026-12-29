@@ -14,10 +14,11 @@ or an open port. Agents have no way to these terminals.
 | Aere Agents on iPhone (`TerminalPage`) | The terminal button of a project, or of a chat with a folder, and one beside each Mac in Your Macs. It fills the screen, or stands beside its chat where there is room for two pages. A press on its name leads to the other terminals, a new one and Close; esc, tab, ctrl, / and -, and the arrows are in a row over the keyboard (`TerminalKeys`) |
 | Settings ▸ Your Machines, on the Mac that is opened | For each device: Terminal Off or On. Both this and the switch for Touch ID below are there |
 
-Esc and the control keys belong to the shell while it has the keyboard. A dark page in both looks, 16 colours of Aere's own (`TerminalInk`).
+Esc and the control keys belong to the shell while it has the keyboard; only ⌃⇥ stays Aere's (`BrowserWindow.sendEvent`). A dark page in both looks, 16 colours of Aere's own (`TerminalInk`).
 
-A terminal goes on when its page is closed, when the line drops and when a phone leaves; it ends when it is closed, when its shell ends, and
-when Aere quits. Several devices can look at the same one: lines are as long as on the device that was used last.
+A terminal goes on when its page is closed, when the line drops and when a phone leaves; it ends when it is closed, when its shell ends,
+when its chat or project is deleted for good, and when Aere quits. When another agent goes on with a chat, its terminals come along. In a project
+nobody has written in yet a terminal is the project's own and starts in its first folder. Several devices can look at the same one: lines are as long as on the device that was used last.
 
 ## Who may
 
