@@ -32,8 +32,8 @@ enum HostTools {
         + "working at the same time) with start_thread, one per independent part, all in the same turn, then combine "
         + "their reports for the person. Yourself, do only a quick answer, a few lookups in the project's files or one small edit. Parts are, for example, a mockup and a "
         + "build; work whose steps depend on each other goes to one thread. Tell the person what you "
-        + "started, then end your turn: reports come to you as messages. At most \(HostCenter.maxThreads) threads at once, finished ones included until resolved "
-        + "(resolve_thread): group parts, and give a finished thread its next part with message_thread. The person isn't at this machine: they "
+        + "started, then end your turn: reports come to you as messages. You decide how many threads the work needs: there is no limit. "
+        + "Give a finished thread its next part with message_thread. The person isn't at this machine: they "
         + "read your chat from their Mac."
     static let threadRole = "You are a thread of an Aere project: another agent (the coordinator) or the person gave you one piece of the work. Do "
         + "your piece, and call report when you finish, get blocked or need the person's decision (with done: true once nothing is left for you). "
@@ -67,7 +67,7 @@ enum HostTools {
                 + "same turn, then combine their reports. The thread gets the person's latest message word for word, with `task` as your note (pass_on "
                 + "latest, the default if they wrote since your last turn), or `task` alone (none). The person never sees `task`: write it so the "
                 + "thread needs nothing else (its part, where, how to check, call report when done). The person answers its permission questions; you "
-                + "can't. At most \(HostCenter.maxThreads) threads at once. Returns the thread's id.",
+                + "can't. Returns the thread's id.",
              ["agent": ["type": "string", "enum": kinds], "title": ["type": "string", "maxLength": 60, "description": "A short name (default: from the task)."],
               "task": string, "pass_on": passOn,
               "workplace": ["type": "string", "enum": ["own_copy", "project_folder"],
@@ -189,7 +189,6 @@ enum HostTools {
             switch messages(note: words, byDefault: false) {
             case .failure(let why): return (why.words, true)
             case .success(let messages):
-                if thread.record.isResolved, let full = center.threadsAreFull(project) { return (full.words, true) }
                 guard maySend(chat) else { return tooOften }
                 for message in messages { if let problem = thread.write(message) { return (problem, true) } }
                 if chat.record.isCoordinator { chat.append(RemoteHostCard(.asked(thread: thread.key, name: thread.spokenName, text: HostText.line(words, limit: 400)))) }
@@ -198,7 +197,6 @@ enum HostTools {
         case "resolve_thread":
             guard let thread = named() else { return noThread }
             if arguments["reopen"] as? Bool == true {
-                if thread.record.isResolved, let full = center.threadsAreFull(project) { return (full.words, true) }
                 thread.reopened()
                 return ("Reopened \(thread.label ?? "").", false)
             }
@@ -243,16 +241,18 @@ enum HostTools {
         let threads = center.threads(of: project)
         guard !threads.isEmpty else { return "No threads yet. Start one with start_thread." }
         let open = threads.filter { !$0.record.isResolved }
+        // With many of them the list stays one the coordinator can read again and again.
+        let reportCharacters = open.count > 12 ? 100 : 300
         var lines = open.map { thread in
             var line = "- \(thread.label ?? "?") · \(thread.kind.name) · \(thread.record.title) · \(HostOut.line(thread))"
             line += thread.record.copy.map { " · works in its own copy \($0) on branch \(thread.record.branch ?? "")" } ?? " · works in the project folder"
-            if let report = thread.record.latestReport { line += "\n  latest report: \(HostText.line(report, limit: 300))" }
+            if let report = thread.record.latestReport { line += "\n  latest report: \(HostText.line(report, limit: reportCharacters))" }
             return line
         }
         let resolved = threads.filter(\.record.isResolved).suffix(20).map { ($0.label ?? "?") + ($0.record.branch.map { " (branch \($0))" } ?? "") }
         if !resolved.isEmpty { lines.append("- Resolved: \(resolved.joined(separator: ", ")) (a message reopens one)") }
         // Titles and reports are other agents' words.
-        return "\(open.count) thread\(open.count == 1 ? "" : "s") (at most \(HostCenter.maxThreads) at once):\n" + HostText.untrusted(lines.joined(separator: "\n"))
+        return "\(open.count) thread\(open.count == 1 ? "" : "s"):\n" + HostText.untrusted(lines.joined(separator: "\n"))
     }
 
     private static func read(_ thread: HostChat, last: Int) -> String {

@@ -1330,7 +1330,7 @@ final class AgentPaneWorkingView: FlippedView {
         let hand: String
         let detail: String
         if isWaiting {
-            // Waiting on the person (or a free slot) is said plainly.
+            // Waiting on the person (or for memory) is said plainly.
             playfulPhrase = nil
             hand = phrase
             detail = ""

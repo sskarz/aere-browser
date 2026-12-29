@@ -413,11 +413,10 @@ extension AgentPaneE2ETests {
 
         // A message that leaves the line again gives the thread its wait back.
         let (fourth, fourthClient) = try await backgrounded("Measure it")
-        let slots = AgentRunSlots.shared.chosenLimit
-        AgentRunSlots.shared.chosenLimit = 1
-        defer { AgentRunSlots.shared.chosenLimit = slots }
-        let busy = try await startPersonThread(controller, space.id, task: "[slow] Hold the slot")
+        let busy = try await startPersonThread(controller, space.id, task: "[slow] Keep working")
         _ = await waitUntil(timeout: 8) { busy.phase == .running }
+        AgentRunSlots.shared.setPressure(true)
+        defer { AgentRunSlots.shared.setPressure(false) }
         XCTAssertTrue(fourth.send("And the images", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 3) { fourth.phase == .waiting }
         XCTAssertEqual(fourth.phase, .waiting)
@@ -432,7 +431,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(notes().last?.contains("was stopped before it ended") == true, "\(notes())")
 
         // A command that never ends doesn't keep the agent's program open forever.
-        AgentRunSlots.shared.chosenLimit = slots
+        AgentRunSlots.shared.setPressure(false)
         AgentPaneChat.restAfter = 0.3
         AgentPaneChat.restWithBackgroundAfter = 1
         let (fifth, _) = try await backgrounded("Start the server")

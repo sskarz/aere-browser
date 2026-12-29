@@ -35,11 +35,8 @@ enum ProjectSpaces {
     /// Posted (no object) when a thread, the coordinator, the inbox or a project changed.
     static let didChangeNotification = Notification.Name("aere.projectSpaces.didChange")
     static let mutedKey = "aere.projects.muted"
-    /// At most this many threads per project at once (the coordinator can't start more; the person can, as before, up to the
-    /// window's chat limit).
-    static var maxThreadsForCoordinator = 6
-    /// Reports kept per project (newest last).
-    static let maxReports = 20
+    /// Reports kept per project (newest last). There is no limit on a project's threads, and `list_threads` shows each one's latest.
+    static let maxReports = 100
 
     private static var scheduled = false
     private static var observers: [NSObjectProtocol] = []
@@ -107,7 +104,7 @@ enum ProjectSpaces {
         allChats.filter { $0.projectSpaceID == spaceID && !$0.isCoordinator && $0.phase != .closed && !$0.isNewChat }
     }
 
-    /// (2026-12-16) The threads that count against the project's limit: a resolved one shown to be read doesn't.
+    /// (2026-12-16) The threads that are open: not a resolved one shown to be read.
     static func activeThreads(in spaceID: UUID) -> [AgentPaneChat] {
         threads(in: spaceID).filter { !ProjectCoordinator.isResolved($0) }
     }
@@ -607,7 +604,6 @@ enum ProjectSpaces {
         availableKinds = nil
         availableKindsCheckedAt = nil
         threadCounters = [:]
-        maxThreadsForCoordinator = 6
         ProjectSides.resetForTests()
         ProjectCoordinator.resetForTests()
         ProjectInbox.resetForTests()

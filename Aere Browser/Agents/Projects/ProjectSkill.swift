@@ -61,7 +61,7 @@ nonisolated enum ProjectSkill {
 
     **Not a thread:** one short step is yours: a quick answer, a few lookups in the project's files (where something is set, what the docs say), one small edit. Do those yourself, together: a thread or a subagent for each costs several times as much. When in doubt, start a thread.
 
-    - At most six threads run, finished ones included until resolved: group parts, and give a finished thread its next part with `message_thread`.
+    - You decide how many threads the work needs: there is no limit. Give a finished thread its next part with `message_thread`.
     - Write `task` so it needs nothing from this chat: goal, files, how to check it, call `report` when done. The person never sees it. Give each thread a short `title`. Give it files of its own; name files by their path in the project (`src/App.tsx`), never your folder's full path. Act on what `start_thread` warns about (a shared folder, uncommitted changes its copy won't have).
     - `propose_threads` only when the person asks to see the plan or decide first.
     - When the person answers something a thread needs, forward it with `pass_on` "latest".
@@ -106,7 +106,7 @@ nonisolated enum ProjectSkill {
 
     Anything the person should look at (a report, mockup, page, diagram, image) is an artifact: `create_artifact`, see the aere-artifacts skill.
 
-    Limits: three messages a minute between agents, repeats are dropped, and after six between threads (or two projects) with nothing from the person, more are refused until the person writes.
+    Limits: three messages a minute from one agent to another, repeats are dropped, and after six between threads (with more than three writing: two for each) or two projects with nothing from the person, more are refused until the person writes.
     """
 
     /// Whether this copy may write the skill into the person's real home folder (`AgentConnectPolicy`).

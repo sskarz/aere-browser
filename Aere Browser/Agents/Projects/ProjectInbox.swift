@@ -16,7 +16,8 @@
 //    line (thread, what happened, a few hundred characters of outcome, whether it waits for the person). Lines that land
 //    close together go as one message, and only while the coordinator is idle; never a transcript (it reads a thread
 //    with read_thread when it wants more). The person can switch this off per project. After `maxNotesWithoutPerson`
-//    notes with nothing from the person, more wait until the person writes (no agent loops through notes).
+//    notes with nothing from the person (or two for each thread they were about, when that is more), further ones wait until
+//    the person writes (no agent loops through notes).
 //  - **Away mode.** While Aere is in the background, routine events are collected and one "While you were away" card,
 //    one line on what the threads worked on (`AwaySummary`), goes into each project's coordinator chat on return; one
 //    summary notification goes out when a project's threads have all stopped working. A thread's question (permission
@@ -37,8 +38,9 @@ enum ProjectInbox {
     /// Cards kept per project while there's no coordinator chat (the oldest go past this).
     static let maxKeptCards = 60
     /// Note lines waiting per project (the oldest go past this).
-    static let maxNotes = 12
-    /// Notes delivered to the coordinator with nothing from the person in between, before more wait for the person.
+    static let maxNotes = 40
+    /// Notes delivered to the coordinator with nothing from the person in between, before more wait for the person: this many,
+    /// or two for each thread that had something to say (`ProjectMessageGuard.allowance`).
     static var maxNotesWithoutPerson = 6
     /// How long the inbox waits for more notes before sending them as one message.
     static var batchDelay: Duration = testHost ? .seconds(3600) : .seconds(20)
@@ -66,6 +68,8 @@ enum ProjectInbox {
     private static var newestAway: [UUID: UUID] = [:]
     private static var notes: [UUID: [String]] = [:]
     private static var notesSincePerson: [UUID: Int] = [:]
+    /// The threads the notes since then were about.
+    private static var heardOf: [UUID: Set<UUID>] = [:]
     private static var deliveries: [UUID: Task<Void, Never>] = [:]
     private static var deadlines: [UUID: ContinuousClock.Instant] = [:]
     /// When the oldest waiting note came, and whether a waiting note needs the person (`maxHold`). Not saved: notes
@@ -276,6 +280,7 @@ enum ProjectInbox {
         notes[project] = list
         if heldSince[project] == nil { heldSince[project] = Date() }
         heldFrom[project, default: []].insert(thread.projectKey)
+        heardOf[project, default: []].insert(thread.projectKey)
         if waits || what == "failed" { urgent.insert(project) }
         saveSoon(project)
         scheduleDelivery(project, after: batchDelay)
@@ -384,7 +389,7 @@ enum ProjectInbox {
               let coordinator = liveCoordinator(in: project),
               coordinator.phase == .ready || coordinator.phase == .resting,
               coordinator.queuedMessages.isEmpty, coordinator.pendingPermission == nil,
-              (notesSincePerson[project] ?? 0) < maxNotesWithoutPerson else { return false }
+              (notesSincePerson[project] ?? 0) < ProjectMessageGuard.allowance(maxNotesWithoutPerson, threads: heardOf[project]?.count ?? 0) else { return false }
         guard coordinator.deliver(noteMessage(lines), from: AgentPaneChat.aereNoteSource) else { return false }
         notes[project] = held.isEmpty ? nil : held
         noNotesWait(project)
@@ -402,13 +407,18 @@ enum ProjectInbox {
 
     /// The person wrote in one of the project's chats: notes may go again.
     static func personWrote(in project: UUID) {
-        notesSincePerson[project] = 0
+        startCounting(project)
         scheduleDelivery(project, after: .seconds(1))
     }
 
     /// (2026-12-24) Another project's coordinator wrote to this one's: what its threads do about it must reach it even when
     /// the person hasn't written here for long. No endless loop: those messages are limited themselves (`ProjectMessageGuard`).
-    static func otherProjectWrote(in project: UUID) { notesSincePerson[project] = 0 }
+    static func otherProjectWrote(in project: UUID) { startCounting(project) }
+
+    private static func startCounting(_ project: UUID) {
+        notesSincePerson[project] = 0
+        heardOf[project] = heldFrom[project]
+    }
 
     // MARK: Away mode
 
@@ -618,6 +628,7 @@ enum ProjectInbox {
         maxHold = 120
         holdRecheck = .seconds(10)
         notesSincePerson = [:]
+        heardOf = [:]
         deliveries.values.forEach { $0.cancel() }
         deliveries = [:]
         pendingSaves = []

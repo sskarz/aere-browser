@@ -400,9 +400,9 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(said(chat), rows, "half a replay isn't what shows")
 
         // Stopped while it waited for its turn: the agent has nothing yet, so the note goes with the next message, and is there once.
-        let slots = AgentRunSlots.shared.chosenLimit, other = AgentRunSlots.Ticket {}
-        AgentRunSlots.shared.chosenLimit = 1
+        let other = AgentRunSlots.Ticket {}
         AgentRunSlots.shared.enqueue(other)
+        AgentRunSlots.shared.setPressure(true)
         try await paneSend("never mind", controller: controller, window: window)
         XCTAssertEqual(chat.phase, .waiting)
         XCTAssertEqual(chat.listedSessionID, first.sessionID)
@@ -410,7 +410,7 @@ extension AgentPaneE2ETests {
         _ = await paneWaitTurn(controller)
         XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), [first.sessionID])
         AgentRunSlots.shared.finish(other)
-        AgentRunSlots.shared.chosenLimit = slots
+        AgentRunSlots.shared.setPressure(false)
         try await paneSend("and make it blue", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         let prompt = try XCTUnwrap(rig.launcher.clients.last?.prompts.last)

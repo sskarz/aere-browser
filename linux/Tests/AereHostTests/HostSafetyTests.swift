@@ -112,14 +112,42 @@ final class HostSafetyTests: XCTestCase {
         XCTAssertTrue(said.hasSuffix("0"), said)
     }
 
-    func testSixThreadsStartedTogetherAllWork() throws {
+    func testManyThreadsStartedTogetherAllWork() throws {
         machine = try Machine()
         let mac = try connect()
         let at = try start(mac, "say hi", git: true)
         mac.until { mac.isIdle(at.chat) }
-        for _ in 0..<6 { XCTAssertNil(say(mac, at, at.chat, try startThread("say done"))) }
-        XCTAssertTrue(mac.until(30) { mac.first?.threads.count == 6 && mac.first!.threads.allSatisfy { $0.group != "working" && $0.line == "done" } },
+        for _ in 0..<20 { XCTAssertNil(say(mac, at, at.chat, try startThread("say done"))) }
+        XCTAssertTrue(mac.until(90) { mac.first?.threads.count == 20 && mac.first!.threads.allSatisfy { $0.group != "working" && $0.line == "done" } },
                       "\(mac.first?.threads.map(\.line) ?? [])")
+    }
+
+    /// While the machine is short of memory agents take turns, and one always works. All go once memory frees up.
+    func testAgentsTakeTurnsWhileMemoryIsShort() throws {
+        machine = try Machine()
+        let memory = machine.home.path + "/meminfo"
+        func free(_ megabytes: Int) throws {
+            try "MemTotal:       16000000 kB\nMemFree:           10000 kB\nMemAvailable:   \(megabytes * 1_000) kB\n".write(toFile: memory, atomically: true, encoding: .utf8)
+        }
+        machine.environment["AERE_TEST_MEMINFO"] = memory
+        try free(8_000)
+        let mac = try connect()
+        let at = try start(mac, "say hi")
+        mac.until { mac.isIdle(at.chat) }
+        for _ in 0..<3 { XCTAssertNil(say(mac, at, at.chat, try startThread("say ready", inCopy: false))) }
+        XCTAssertTrue(mac.until(30) { mac.first?.threads.count == 3 && mac.first!.threads.allSatisfy { $0.line == "ready" } && mac.isIdle(at.chat) })
+        // (What the threads said has gone to the coordinator, and its answer is over.)
+        sleep(2)
+        try free(100)
+        for thread in try XCTUnwrap(mac.first).threads { XCTAssertNil(say(mac, at, thread.id, "run sleep 6; echo done")) }
+        func count(_ line: String) -> Int { mac.first?.threads.filter { $0.line == line }.count ?? 0 }
+        XCTAssertTrue(mac.until(30) { mac.first?.threads.count == 3 && count("Waiting for memory to free up") == 2 }, "\(mac.first?.threads.map(\.line) ?? [])")
+        XCTAssertEqual(mac.first?.threads.filter { $0.group == "working" }.count, 3)
+        // The next one goes though memory stays short.
+        XCTAssertTrue(mac.until(30) { count("Waiting for memory to free up") == 1 }, "\(mac.first?.threads.map(\.line) ?? [])")
+        try free(8_000)
+        XCTAssertTrue(mac.until(5) { count("Waiting for memory to free up") == 0 })
+        XCTAssertTrue(mac.until(30) { mac.first!.threads.allSatisfy { $0.group != "working" } }, "\(mac.first?.threads.map(\.line) ?? [])")
     }
 
     // MARK: Connections

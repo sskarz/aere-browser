@@ -172,23 +172,23 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(card.isHidden)
     }
 
-    /// (Play-test, #2353) A project with all the threads it can have refuses one more: the card comes back with the words and the agent.
+    /// (Play-test, #2353) A thread that can't start (its agent is gone meanwhile): the card comes back with the words and the agent.
     func testARefusedThreadGivesItsWordsBack() async throws {
-        _ = paneRig()
+        let rig = paneRig()
         let (controller, window, space) = try pageProject("Full site")
         setWindowWidth(window, 1_440)
         _ = try await paneCoordinator(controller, space.id)
         let panel = controller.projectDesk.threadsPanel
         panel.reduceMotion = { true }
-        let most = ProjectSpaces.maxThreadsForCoordinator
-        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.maxThreadsForCoordinator = most } }
-        ProjectSpaces.maxThreadsForCoordinator = 0
+        let choices = rig.launcher.choiceList
         let card = panel.newThreadCard
-        func start(_ task: String) {
+        func start(_ task: String, isRefused: Bool = true) {
+            rig.launcher.choiceList = choices
             panel.openNewThreadCard()
             card.taskField.stringValue = task
             card.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: card.taskField))
             card.choose(.claude)
+            if isRefused { rig.launcher.choiceList = choices.filter { $0.kind != .claude } }
             card.startButton.performClick(nil)
             XCTAssertTrue(card.isHidden, "Start closes the card")
         }
@@ -208,9 +208,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 1) { card.task != "Something else" }
         XCTAssertEqual(card.task, "Something else")
 
-        // With room again, the same card starts it.
-        ProjectSpaces.maxThreadsForCoordinator = most
-        start("Write the FAQ")
+        // With the agent back, the same card starts it.
+        start("Write the FAQ", isRefused: false)
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 1 }
         XCTAssertEqual(ProjectSpaces.threads(in: space.id).count, 1)
         XCTAssertTrue(card.isHidden)

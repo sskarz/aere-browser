@@ -73,6 +73,8 @@ final class HostChat {
     private var askedAt: TimeInterval = 0
     private(set) var turnStartedAt: Date?
     private(set) var isStarting = false
+    /// Its turn has not begun: the machine is short of memory and another agent works.
+    private(set) var waitsForMemory = false
     /// It works on its own, outside a turn of Aere's (a command it left running ended, say).
     private(set) var isWorkingAlone = false
     private var backgroundTasks = 0
@@ -193,6 +195,8 @@ final class HostChat {
         changed()
         var outcome = "Finished"
         do {
+            await waitForRoom()
+            guard !stopAsked, !center.isClosing else { return endTurn("Stopped") }
             let summary = try await wake()
             guard !stopAsked else { return endTurn("Stopped") }
             // Its mode first (at most two seconds): a turn that began before it was set ran in the agent's own default. An agent
@@ -284,13 +288,37 @@ final class HostChat {
 
     // MARK: The agent's program
 
+    /// Whether it uses the machine now: not while it waits for memory, or for the person's answer.
+    var isAtWork: Bool { turnStartedAt != nil && !waitsForMemory && asks.isEmpty }
+
+    /// Until the machine can take one more agent at work, and one more program that starts (`HostRoom`).
+    private func waitForRoom() async {
+        while !stopAsked, !center.isClosing {
+            let answer = center.room.ask(for: self, among: center.chats.values)
+            if waitsForMemory != (answer == .shortOfMemory) {
+                waitsForMemory = answer == .shortOfMemory
+                changed()
+            }
+            guard answer != .go else { return }
+            try? await Task.sleep(for: answer == .soon ? .milliseconds(100) : HostRoom.lookAgain)
+        }
+        center.room.gaveUp(self)
+        if waitsForMemory {
+            waitsForMemory = false
+            changed()
+        }
+    }
+
     /// Starts the program if it isn't there. Returns what an agent without its old session has to be told first.
     private func wake() async throws -> String? {
         guard client == nil else { return nil }
         guard let project = center.project(record.project) else { throw HostAgents.Failure.because("This project isn't there any more.") }
         isStarting = true
         changed()
-        defer { isStarting = false }
+        defer {
+            isStarting = false
+            center.room.started(self)
+        }
         let folder = try await workplace(of: project)
         // Stopped or resolved before there was a program to stop.
         guard !stopAsked else { throw AgentChatError.closed }

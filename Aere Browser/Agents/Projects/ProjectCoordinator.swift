@@ -1013,17 +1013,21 @@ enum ProjectCoordinator {
 
 // MARK: - Agents messaging each other
 
-/// Limits on messages between agents of a project (message_thread, ask_coordinator): at most `perMinute` from one
-/// sender and into one chat per minute; an exact repeat of the last message to the same chat is dropped; after
-/// `maxExchanges` messages from threads with nothing from the person, further ones are refused until the person writes.
+/// Limits on messages between agents of a project (message_thread, ask_coordinator), so that no two of them go on for ever:
+/// at most `perMinute` from one to the same other one; an exact repeat of the last message to the same chat is dropped; after
+/// `maxExchanges` messages from threads with nothing from the person (or two for each thread that wrote, when that is more),
+/// further ones are refused until the person writes. (2026-12-29) They no longer depend on how many threads a project has:
+/// a coordinator may write to forty of them in one turn, and each of those may ask it something.
 @MainActor
 enum ProjectMessageGuard {
     static var perMinute = 3
     static var maxExchanges = 6
-    private static var sent: [UUID: [Date]] = [:]
-    private static var received: [UUID: [Date]] = [:]
+    /// When each wrote to each ("sender>target").
+    private static var sent: [String: [Date]] = [:]
     private static var last: [String: String] = [:]
     private static var exchanges: [UUID: Int] = [:]
+    /// The threads that sent those.
+    private static var writers: [UUID: Set<UUID>] = [:]
     /// (2026-12-24) Messages between two projects' coordinators, both ways together, since the person last wrote in either.
     private static var across: [Set<UUID>: Int] = [:]
 
@@ -1034,22 +1038,25 @@ enum ProjectMessageGuard {
         if last["\(sender.projectKey)>\(target)"] == text { return .duplicate }
         // (2026-12-24) A coordinator isn't stopped in its own project, but two of them could go on for ever.
         if let otherProject, exchanges(between: project, and: otherProject) >= maxExchanges { return .stopped }
-        if !sender.isCoordinator, (exchanges[project] ?? 0) >= maxExchanges { return .stopped }
-        let recent = { (list: [Date]?) in (list ?? []).filter { now.timeIntervalSince($0) < 60 }.count }
-        if recent(sent[sender.projectKey]) >= perMinute { return .tooMany("you've sent \(perMinute) messages in the last minute") }
-        if recent(received[target]) >= perMinute { return .tooMany("it has had \(perMinute) messages in the last minute") }
+        if !sender.isCoordinator,
+           (exchanges[project] ?? 0) >= allowance(maxExchanges, threads: (writers[project] ?? []).union([sender.projectKey]).count) { return .stopped }
+        let recent = (sent["\(sender.projectKey)>\(target)"] ?? []).filter { now.timeIntervalSince($0) < 60 }
+        if recent.count >= perMinute { return .tooMany("you've sent it \(perMinute) messages in the last minute") }
         return .ok
     }
+
+    /// How many times agents may go on without the person: `least`, or twice for each of the threads that take part.
+    static func allowance(_ least: Int, threads: Int) -> Int { max(least, 2 * threads) }
 
     static func record(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, otherProject: UUID? = nil,
                        now: Date = Date()) {
         if let otherProject { across[[project, otherProject], default: 0] += 1 }
-        last["\(sender.projectKey)>\(target)"] = text
-        sent[sender.projectKey, default: []].append(now)
-        received[target, default: []].append(now)
-        sent[sender.projectKey] = sent[sender.projectKey]?.filter { now.timeIntervalSince($0) < 60 }
-        received[target] = received[target]?.filter { now.timeIntervalSince($0) < 60 }
-        if !sender.isCoordinator { exchanges[project, default: 0] += 1 }
+        let pair = "\(sender.projectKey)>\(target)"
+        last[pair] = text
+        sent[pair] = (sent[pair] ?? []).filter { now.timeIntervalSince($0) < 60 } + [now]
+        guard !sender.isCoordinator else { return }
+        exchanges[project, default: 0] += 1
+        writers[project, default: []].insert(sender.projectKey)
     }
 
     static func exchanges(in project: UUID) -> Int { exchanges[project] ?? 0 }
@@ -1081,15 +1088,16 @@ enum ProjectMessageGuard {
     /// The person wrote in one of the project's chats: threads may talk again.
     static func personWrote(in project: UUID) {
         exchanges[project] = 0
+        writers[project] = nil
         across = across.filter { !$0.key.contains(project) }
         ProjectInbox.personWrote(in: project)
     }
 
     static func resetForTests() {
         sent = [:]
-        received = [:]
         last = [:]
         exchanges = [:]
+        writers = [:]
         across = [:]
         reports = [:]
         lastReport = [:]

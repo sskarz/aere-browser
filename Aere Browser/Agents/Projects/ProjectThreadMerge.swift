@@ -193,20 +193,59 @@ enum ProjectThreadMerge {
     /// Checks `source` against the folder's branch and the other open threads' branches (nil: nothing to bring in, or git
     /// couldn't say).
     static func check(_ source: Source, besides key: UUID?, in space: UUID?) async -> Check? {
-        guard let target = await AgentWorktrees.branch(of: source.root), target != source.branch,
-              let tip = await hash("refs/heads/\(source.branch)", in: source.root),
-              let count = await ahead(tip, of: target, in: source.root), count > 0,
-              let files = await conflicts(merging: tip, into: target, in: source.root) else { return nil }
+        let root = source.root
+        guard let target = await AgentWorktrees.branch(of: root), target != source.branch else { return nil }
+        let others = (space.map(ProjectSpaces.activeThreads) ?? []).filter { $0.projectKey != key }.compactMap(Self.source(of:))
+            .filter { $0.root.standardizedFileURL == root.standardizedFileURL }
+        let tips = await tips(of: [target, source.branch] + others.map(\.branch), in: root)
+        guard let ours = tips[target], let tip = tips[source.branch],
+              let count = await knownAhead(tip, of: ours, in: root), count > 0,
+              let files = await knownConflicts(merging: tip, into: ours, in: root) else { return nil }
         var check = Check(target: target, ahead: count, tip: tip, conflicts: files)
-        if let space {
-            for other in ProjectSpaces.activeThreads(in: space) where other.projectKey != key {
-                guard let theirs = Self.source(of: other), theirs.root.standardizedFileURL == source.root.standardizedFileURL,
-                      (await ahead(theirs.branch, of: target, in: source.root) ?? 0) > 0,
-                      let clash = await conflicts(merging: source.branch, into: theirs.branch, in: source.root), !clash.isEmpty else { continue }
-                check.others.append((theirs.label, clash))
-            }
+        for other in others {
+            guard let theirs = tips[other.branch], (await knownAhead(theirs, of: ours, in: root) ?? 0) > 0,
+                  let clash = await knownConflicts(merging: tip, into: theirs, in: root), !clash.isEmpty else { continue }
+            check.others.append((other.label, clash))
         }
         return check
+    }
+
+    // (2026-12-29) Every report has every other thread's branch checked again against all the rest: with forty threads that is 1,600
+    // pairs, nearly all of them the same commits as the last time. What git said about two commits stays true, so it is asked once.
+    private static var counts: [String: Int] = [:]
+    private static var clashes: [String: [String]] = [:]
+    private static let maxKnown = 10_000
+
+    /// The commit each of `branches` is on, in one call.
+    nonisolated private static func tips(of branches: [String], in root: URL) async -> [String: String] {
+        let start = "refs/heads/"
+        guard let result = await gitStatus(["for-each-ref", "--format=%(objectname) %(refname)"] + Set(branches).sorted().map { start + $0 }, in: root,
+                                           timeout: 10, limit: 1_024 * 1_024), result.status == 0 else { return [:] }
+        var tips: [String: String] = [:]
+        for line in result.output.split(separator: "\n") {
+            let parts = line.split(separator: " ", maxSplits: 1)
+            guard parts.count == 2, parts[1].hasPrefix(start) else { continue }
+            tips[String(parts[1].dropFirst(start.count))] = String(parts[0])
+        }
+        return tips
+    }
+
+    private static func knownAhead(_ tip: String, of target: String, in root: URL) async -> Int? {
+        let key = "\(tip) \(target)"
+        if let known = counts[key] { return known }
+        guard let count = await ahead(tip, of: target, in: root) else { return nil }
+        if counts.count >= maxKnown { counts = [:] }
+        counts[key] = count
+        return count
+    }
+
+    private static func knownConflicts(merging theirs: String, into ours: String, in root: URL) async -> [String]? {
+        let key = "\(theirs) \(ours)"
+        if let known = clashes[key] { return known }
+        guard let files = await conflicts(merging: theirs, into: ours, in: root) else { return nil }
+        if clashes.count >= maxKnown { clashes = [:] }
+        clashes[key] = files
+        return files
     }
 
     /// After a thread reported: its check again, and (play-test, PR 235) every other open copy thread's of the project,
@@ -402,5 +441,7 @@ enum ProjectThreadMerge {
         checks = [:]
         generations = [:]
         merging = [:]
+        counts = [:]
+        clashes = [:]
     }
 }

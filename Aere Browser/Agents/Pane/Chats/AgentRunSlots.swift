@@ -2,19 +2,24 @@
 //  AgentRunSlots.swift
 //  Aere Browser
 //
-//  (Project Spaces, step 1, 2026-12-13) How many agent chats may work at once, across every window: a turn takes a
-//  slot while it runs; a message sent when every slot is taken waits in line ("Waiting for a free slot") and starts,
-//  oldest first, when one frees up. An agent program waiting for the person is cheap; what costs memory is what agents
-//  run (builds, dev servers, searches), so the limit is on working turns.
+//  (Project Spaces, step 1, 2026-12-13) What keeps many agents at once from taking the Mac down, across every window.
 //
-//  The limit: Automatic (by this Mac's memory: 2 below 16 GB, 3 on 16 GB, 4 on 24 GB, 6 on 32 GB or more), or the
-//  number picked in Settings ▸ AI Agents (`aere.agents.runLimit`, 1–8). While macOS reports memory pressure, chats take
-//  turns one at a time: a turn still starts when none is working, but no second one starts (waiting ones stay in line);
-//  a running turn is never stopped. (2026-12-19) Before, pressure let no turn start at all, so on a Mac that sat in
-//  "warning" (common on 8–16 GB Macs with a few apps open) even the only chat said "waiting for memory" for good.
+//  (2026-12-29) There is no limit on how many agents work at once: the person, or a project's coordinator, decides how
+//  many to start. Before, a turn waited for one of 1–8 slots (`aere.agents.runLimit`, or by the Mac's memory). What is
+//  left follows what the Mac can take at the moment:
+//
+//  - **Turns.** While macOS reports memory pressure, chats take turns one at a time: a turn still starts when none is
+//    working, but no second one starts (waiting ones stay in line, "Waiting for memory to free up"); a running turn is
+//    never stopped. Without pressure every turn starts at once. (2026-12-19) Before, pressure let no turn start at all, so
+//    on a Mac that sat in "warning" (common on 8–16 GB Macs with a few apps open) even the only chat said "waiting for
+//    memory" for good.
+//  - **Starts.** A project's threads start their agents' programs a few at a time (`startsAtOnce`, each for `startPace` at
+//    most), so forty of them don't all load, and copy the project, in the same second; how many run is not limited by it.
+//    Under memory pressure a thread's program starts only when no turn works or waits. Chats the person talks to directly
+//    (plain chats, coordinators) never wait to start.
 //
 //  Idle rule: the memory-pressure watcher exists only while some chat is open; the kernel-level recheck ticks only while
-//  a message waits for memory.
+//  a message or a thread's start waits for memory.
 //
 
 import Dispatch
@@ -24,17 +29,16 @@ import Foundation
 final class AgentRunSlots {
     static let shared = AgentRunSlots()
 
-    /// One chat holding or waiting for a slot.
+    /// One chat whose turn works, or waits for memory.
     final class Ticket {
         fileprivate let start: () -> Void
         fileprivate(set) var isRunning = false
-        /// (Project Spaces, step 1 follow-up) The turn waits for the person's answer to a permission question: its slot
-        /// counts as free meanwhile (an agent waiting for the person costs nothing).
+        /// (Project Spaces, step 1 follow-up) The turn waits for the person's answer to a permission question: it doesn't
+        /// count as working meanwhile (an agent waiting for the person costs nothing).
         fileprivate(set) var isWaitingForPerson = false
         init(start: @escaping () -> Void) { self.start = start }
     }
 
-    static let limitKey = "aere.agents.runLimit"
     static let didChangeNotification = Notification.Name("aere.agentRunSlots.didChange")
 
     private(set) var running: [Ticket] = []
@@ -45,52 +49,18 @@ final class AgentRunSlots {
     /// Chats open anywhere (they keep the pressure watcher alive).
     private var openChats = 0
 
-    // MARK: The limit
+    /// The number once picked in Settings; nothing reads it any more.
+    private static let oldLimitKey = "aere.agents.runLimit"
 
-    /// (Tests) Physical memory in bytes instead of this Mac's.
-    var memoryOverride: UInt64?
+    private init() { AereSettings.shared.defaults.removeObject(forKey: Self.oldLimitKey) }
 
-    /// The automatic limit for this Mac.
-    var automaticLimit: Int {
-        let gigabytes = Double(memoryOverride ?? ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
-        switch gigabytes {
-        case ..<15: return 2
-        case ..<23: return 3
-        case ..<31: return 4
-        default: return 6
-        }
-    }
+    /// Another turn may start now: always, or while memory is tight only when none works (never none at all, so a lone
+    /// message always starts).
+    var hasRoom: Bool { !isUnderPressure || working == 0 }
 
-    /// The person's pick (1–8), or nil for Automatic.
-    var chosenLimit: Int? {
-        get {
-            let value = AereSettings.shared.defaults.integer(forKey: Self.limitKey)
-            return (1...8).contains(value) ? value : nil
-        }
-        set {
-            if let newValue, (1...8).contains(newValue) {
-                AereSettings.shared.defaults.set(newValue, forKey: Self.limitKey)
-            } else {
-                AereSettings.shared.defaults.removeObject(forKey: Self.limitKey)
-            }
-            pump()
-            changed()
-        }
-    }
+    // MARK: Turns
 
-    var limit: Int { chosenLimit ?? automaticLimit }
-
-    /// How many turns may work right now: the limit, or one while memory is tight (never none, so a lone message
-    /// always starts).
-    var effectiveLimit: Int { isUnderPressure ? 1 : limit }
-
-    /// A waiting message is held by memory pressure rather than by the limit (the words the chat shows).
-    var isHeldByMemory: Bool { isUnderPressure && !waiting.isEmpty && working < limit }
-
-    // MARK: Slots
-
-    /// Asks for a slot: the ticket's `start` runs now when one is free (only one works while memory is tight), else when one frees
-    /// up. Hand the ticket back with `finish` (turn over, or no longer wanted). Keep it before enqueueing: `start` may
+    /// The ticket's `start` runs now, or while memory is tight and another turn works, once that ends or memory eases. Hand the ticket back with `finish` (turn over, or no longer wanted). Keep it before enqueueing: `start` may
     /// run before this returns.
     func enqueue(_ ticket: Ticket) {
         guard !waiting.contains(where: { $0 === ticket }), !running.contains(where: { $0 === ticket }) else { return }
@@ -100,7 +70,7 @@ final class AgentRunSlots {
         changed()
     }
 
-    /// The ticket's turn ended (or never started, or was taken back): its slot goes to the next in line.
+    /// The ticket's turn ended (or never started, or was taken back): the next in line may go.
     func finish(_ ticket: Ticket) {
         running.removeAll { $0 === ticket }
         waiting.removeAll { $0 === ticket }
@@ -109,8 +79,8 @@ final class AgentRunSlots {
     }
 
     /// (Project Spaces, step 1 follow-up) A running turn waits for the person (true) or goes on (false). While it waits,
-    /// its slot goes to the next in line; when it goes on it keeps running even if that puts one over the limit for a
-    /// while (a running turn is never stopped), and nothing new starts until the count is under the limit again.
+    /// the next in line may go; when it goes on it keeps running even if another one works by then (a running turn is
+    /// never stopped).
     func setWaitingForPerson(_ ticket: Ticket, _ waiting: Bool) {
         guard ticket.isRunning, running.contains(where: { $0 === ticket }), ticket.isWaitingForPerson != waiting else { return }
         ticket.isWaitingForPerson = waiting
@@ -118,20 +88,83 @@ final class AgentRunSlots {
         changed()
     }
 
-    /// Turns that hold a slot now (running, not waiting for the person).
+    /// Turns that work now (running, not waiting for the person).
     var working: Int { running.filter { !$0.isWaitingForPerson }.count }
 
-    /// Where `ticket` stands in line (1 = next), nil when it runs or is gone.
-    func position(of ticket: Ticket) -> Int? {
-        waiting.firstIndex { $0 === ticket }.map { $0 + 1 }
-    }
-
     private func pump() {
-        while working < effectiveLimit, !waiting.isEmpty {
+        while hasRoom, !waiting.isEmpty {
             let next = waiting.removeFirst()
             next.isRunning = true
             running.append(next)
             next.start()
+        }
+        pumpStarts()
+    }
+
+    // MARK: Starts
+
+    /// A thread's place among those whose agents' programs start now, or in line for one.
+    final class StartPlace {
+        fileprivate var goAhead: CheckedContinuation<Bool, Never>?
+        fileprivate var pace: Task<Void, Never>?
+    }
+
+    /// This many programs start in the same moment.
+    static let startsAtOnce = 4
+    /// A start still going after this long doesn't hold the next one up (it may wait for the person, or copy a big project).
+    static var startPace: Duration = .seconds(10)
+
+    private(set) var starting: [StartPlace] = []
+    private(set) var startLine: [StartPlace] = []
+
+    /// Returns true once `place`'s program may start, false when it was given back first. Every place goes back with
+    /// `startEnded`, however the start ends.
+    func waitToStart(_ place: StartPlace) async -> Bool {
+        guard place.goAhead == nil, !starting.contains(where: { $0 === place }) else { return false }
+        recheckKernel()
+        return await withCheckedContinuation { go in
+            place.goAhead = go
+            startLine.append(place)
+            pumpStarts()
+            changed()
+        }
+    }
+
+    /// The program runs, or never will: the next in line may start.
+    func startEnded(_ place: StartPlace) {
+        let waited = place.goAhead
+        place.goAhead = nil
+        place.pace?.cancel()
+        place.pace = nil
+        starting.removeAll { $0 === place }
+        startLine.removeAll { $0 === place }
+        waited?.resume(returning: false)
+        pumpStarts()
+        changed()
+    }
+
+    /// `place` waits for memory, not for the ones just before it (the words the chat shows).
+    func isHeldByMemory(_ place: StartPlace) -> Bool { isUnderPressure && place.goAhead != nil }
+
+    private var mayStartOne: Bool {
+        guard !isUnderPressure else { return working == 0 && waiting.isEmpty && starting.isEmpty }
+        return starting.count < Self.startsAtOnce
+    }
+
+    private func pumpStarts() {
+        while mayStartOne, !startLine.isEmpty {
+            let next = startLine.removeFirst()
+            starting.append(next)
+            next.pace = Task { [weak self, weak next] in
+                try? await Task.sleep(for: Self.startPace)
+                guard !Task.isCancelled, let self, let next else { return }
+                self.starting.removeAll { $0 === next }
+                self.pumpStarts()
+                self.changed()
+            }
+            let go = next.goAhead
+            next.goAhead = nil
+            go?.resume(returning: true)
         }
     }
 
@@ -144,7 +177,7 @@ final class AgentRunSlots {
 
     /// The tight reading came from macOS (not a test's `setPressure`): the kernel's level is read again to see it end.
     private var pressureFromKernel = false
-    /// Reads the kernel's level again while a message waits for memory (only then: nothing ticks otherwise).
+    /// Reads the kernel's level again while a message or a start waits for memory (only then: nothing ticks otherwise).
     private var recheckTimer: Timer?
     static let recheckInterval: TimeInterval = 5
 
@@ -200,7 +233,7 @@ final class AgentRunSlots {
     var isRecheckingKernel: Bool { recheckTimer != nil }
 
     private func updateRecheckTimer() {
-        let needed = pressureFromKernel && isHeldByMemory
+        let needed = pressureFromKernel && !(waiting.isEmpty && startLine.isEmpty)
         if needed, recheckTimer == nil {
             let timer = Timer(timeInterval: Self.recheckInterval, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.recheckKernel() }
@@ -220,8 +253,7 @@ final class AgentRunSlots {
         pressureSource?.cancel()
         pressureSource = nil
         pressureFromKernel = false
-        isUnderPressure = false
-        updateRecheckTimer()
+        apply(tight: false)
     }
 
     /// (Tests) Memory got tight / eased, as if macOS said so and the kernel agreed until told otherwise.
@@ -241,11 +273,13 @@ final class AgentRunSlots {
         running = []
         waiting = []
         isUnderPressure = false
+        let line = startLine
+        startLine = []
+        (line + starting).forEach(startEnded)
+        Self.startPace = .seconds(10)
         pressureFromKernel = false
         kernelLevelOverride = nil
         recheckTimer?.invalidate()
         recheckTimer = nil
-        memoryOverride = nil
-        AereSettings.shared.defaults.removeObject(forKey: Self.limitKey)
     }
 }

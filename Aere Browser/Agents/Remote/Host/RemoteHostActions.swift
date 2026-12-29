@@ -114,8 +114,6 @@ enum RemoteHostActions {
 
     /// As the person's own Return in this chat's box.
     static func write(_ message: AgentPaneAfar, to chat: AgentPaneChat) -> String? {
-        // A resolved thread that a message opens again counts as one more.
-        if ProjectCoordinator.isResolved(chat), let project = chat.projectSpaceID, let full = threadsAreFull(project) { return full }
         if case .failed(let why) = chat.phase {
             // Its agent crashed or never started. From afar this message is the only way to start it again.
             guard let isTaken = ProjectSpaces.controller(of: chat)?.startAgain(chat, forRemote: message) else { return "This chat stopped: \(why)" }
@@ -160,13 +158,7 @@ enum RemoteHostActions {
     static let noProject = "This project is archived, or was removed."
     static let cantTake = "This chat can't take a message right now."
 
-    static func threadsAreFull(_ project: UUID) -> String? {
-        guard ProjectSpaces.activeThreads(in: project).count >= ProjectSpaces.maxThreadsForCoordinator else { return nil }
-        return "This project already has \(ProjectSpaces.maxThreadsForCoordinator) threads running. Wait for one to finish."
-    }
-
     static func wake(_ record: ProjectChatRecord, for message: AgentPaneAfar) async -> String? {
-        if record.role == .thread, let full = threadsAreFull(record.projectID) { return full }
         guard let pane = pane(for: record.projectID) else { return noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         // Someone woke it meanwhile.

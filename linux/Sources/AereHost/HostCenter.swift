@@ -30,12 +30,11 @@ extension HostProject {
 
 @MainActor
 public final class HostCenter {
-    /// Threads of a project that aren't resolved, as on the Mac.
-    static let maxThreads = 6
     static let maxResolved = 50
 
     let agents = HostAgents()
     let devices = HostDevices()
+    let room = HostRoom()
     private(set) var projects: [HostProject] = []
     private(set) var chats: [UUID: HostChat] = [:]
     /// Threads in copies that git can make (asked once for each folder).
@@ -176,7 +175,6 @@ public final class HostCenter {
         guard let project = project(projectID) else { return .goneProject }
         if let key {
             guard let chat = chats[key], chat.record.project == projectID else { return .goneChat }
-            if chat.record.isResolved, let full = threadsAreFull(projectID) { return full }
             return chat.hear(text).map { .init($0) }
         }
         if let chat = coordinator(of: projectID) { return chat.hear(text).map { .init($0) } }
@@ -196,11 +194,6 @@ public final class HostCenter {
         return agents.ready.first?.kind
     }
 
-    func threadsAreFull(_ project: UUID) -> HostRefusal? {
-        openThreads(of: project).count < Self.maxThreads ? nil
-            : .init("This project already has \(Self.maxThreads) threads. Resolve one that is done first.")
-    }
-
     func startThread(_ kind: HostAgentKind, title: String, messages: [HostMessage], ownCopy: Bool?, by coordinator: HostChat) async -> Result<HostChat, HostRefusal> {
         let id = coordinator.record.project
         guard let folder = project(id)?.folder else { return .failure(.goneProject) }
@@ -213,8 +206,6 @@ public final class HostCenter {
             canCopy = await HostGit.isRepository(folder)
             if canCopy { isGit[folder] = true }
         }
-        // Counted after the last wait: several may be started together.
-        if let full = threadsAreFull(id) { return .failure(full) }
         guard let index = projects.firstIndex(where: { $0.id == id }) else { return .failure(.goneProject) }
         projects[index].threadsMade += 1
         var record = HostRecord(key: UUID(), project: id, isCoordinator: false, kind: kind, number: projects[index].threadsMade, title: title)
@@ -464,6 +455,7 @@ enum HostOut {
         if let ask = chat.asks.first { return "Needs you · " + HostText.line(ask.question?.text ?? ask.toolCall.title, limit: 160) }
         if let failure = chat.failure { return HostText.line(failure, limit: 160) }
         if chat.record.isResolved { return chat.record.resolvedNote ?? "Resolved" }
+        if chat.waitsForMemory { return "Waiting for memory to free up" }
         if chat.isStarting { return "Starting…" }
         if chat.isBusy { return chat.turnStartedAt == nil ? "Working in the background…" : "Working…" }
         if let report = chat.record.latestReport { return HostText.line(report, limit: 160) }
@@ -474,7 +466,7 @@ enum HostOut {
     static func chat(_ chat: HostChat) -> RemoteChat {
         let record = chat.record
         let started = chat.turnStartedAt
-        let status = !chat.asks.isEmpty ? "needsYou" : chat.failure != nil ? "failed" : chat.isStarting ? "starting" : chat.isBusy ? "working"
+        let status = !chat.asks.isEmpty ? "needsYou" : chat.failure != nil ? "failed" : chat.waitsForMemory ? "waiting" : chat.isStarting ? "starting" : chat.isBusy ? "working"
             : chat.isAwake ? "ready" : "resting"
         var state = RemoteChatState(title: record.title, agent: record.kind.rawValue, agentName: record.kind.name, isCoordinator: record.isCoordinator,
                                     status: status, line: status == "resting" && !record.isResolved ? "Asleep · a message wakes it" : line(chat),
