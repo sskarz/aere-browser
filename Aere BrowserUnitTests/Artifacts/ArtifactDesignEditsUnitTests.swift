@@ -396,17 +396,16 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
             payload.files["pay.html"] = Data("<p>Agent</p>".utf8)
             return payload
         }
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertTrue(view.surface.canvas === canvas)
-        XCTAssertEqual(view.version, 1)
+        let moved = await waitUntil(timeout: 0.4) { view.surface.canvas !== canvas || view.version != 1 }
+        XCTAssertFalse(moved)
         canvas.call("canvas.commit()")
         let went = await waitUntil(timeout: 15) { view.version == 3 && view.surface.canvas?.isReady == true }
         XCTAssertTrue(went, "the agent's, and the person's on top of it")
         XCTAssertEqual(file(artifact, "pay.html", version: 3), "<p>Agent</p>")
         view.surface.canvas?.call("canvas.begin([]); canvas.design.frames[0].x += 10")
         view.close()
-        try await Task.sleep(for: .milliseconds(800))
-        XCTAssertEqual(AereArtifacts.artifact(artifact.id)?.latestVersion, 3, "it still belongs to that sitting")
+        let isAnother = await waitUntil(timeout: 0.8) { AereArtifacts.artifact(artifact.id)?.latestVersion != 3 }
+        XCTAssertFalse(isAnother, "it still belongs to that sitting")
     }
 
     func testPlayGoesFromFrameToFrame() async throws {
