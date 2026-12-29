@@ -355,8 +355,11 @@ private struct ProblemView: View {
                 Text(problem.title).font(.headline2).fontDesign(.serif).accessibilityAddTraits(.isHeader)
                 Text(problem.detail).soft()
                 HStack(spacing: 10) {
-                    if problem.canRetry { Button("Try Again", action: again).buttonStyle(.inkSmall) }
-                    if let back { Button("Go Back", action: back).buttonStyle(.inkSmall) }
+                    if problem.canRetry { Button("Try Again", action: again).buttonStyle(.inkSmallPrimary) }
+                    if let back {
+                        if problem.canRetry { Button("Go Back", action: back).buttonStyle(.word).padding(.horizontal, 6) }
+                        else { Button("Go Back", action: back).buttonStyle(.inkSmallPrimary) }
+                    }
                 }
             }
             .padding(24)

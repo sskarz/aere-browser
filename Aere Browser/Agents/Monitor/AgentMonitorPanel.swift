@@ -3,14 +3,17 @@
 //  Aere Browser
 //
 //  (M18b, stream monitor-view) The floating agent monitor: a non-activating panel (never key, never main, never
-//  activates Aere) with one Scribble card (agent name + colour dot, fold, the live lens of the agent's tab inside a
-//  ring in the session's colour, one-line step caption, Take over / Pause / Stop / Expand, thumbnails when several
-//  sessions run) or, folded, a pill. The lens area is view-only: `sendEvent` swallows every press, scroll, gesture and
-//  key, so nothing a person does over the monitor reaches the page. Presses in the first 0.5 s after the panel appeared
-//  or its layout changed (fold, thumbnails, another session) are ignored (clickjacking guard, like the grant card).
+//  activates Aere) with one Scribble card (agent name + colour dot, its step under the name, Stop, Fold, the live lens of
+//  the agent's tab inside a ring in the session's colour, thumbnails when several sessions run) or, folded, a pill with
+//  Stop in it. (2026-12-29) The other buttons lie on the page, on a small dock that comes when the pointer is over it
+//  (`AgentMonitorDockMode`); pressing the page itself opens the agent's tab. The page is view-only: a press on it goes to
+//  the card's own picture button, and `sendEvent` swallows every other press, scroll, gesture and key, so nothing a person
+//  does over the monitor reaches the page. Presses in the first 0.5 s after the panel appeared or its layout or buttons
+//  changed (fold, thumbnails, another session) are ignored (clickjacking guard, like the grant card).
 //
-//  Ids: `aere.agentMonitor` (panel), `.card`, `.lens`, `.viewport`, `.face`, `.ring`, `.name`, `.caption`, `.takeOver`,
-//  `.pause`, `.stop`, `.expand`, `.fold`, `.pill`, `.thumbnail.<n>` (0-based, start order), `.cursor`.
+//  Ids: `aere.agentMonitor` (panel), `.card`, `.lens`, `.viewport`, `.face`, `.ring`, `.name`, `.caption`, `.stop`, `.fold`,
+//  `.expand` (the picture), `.dock` with `.pause`, `.takeOver`, `.resume`, `.open`, `.pill` with `.pillStop`,
+//  `.thumbnail.<n>` (0-based, start order), `.cursor`.
 //
 
 import AppKit
@@ -28,35 +31,49 @@ extension AereMotion.Timing {
 enum AgentMonitorLayout {
     static let cardWidth: CGFloat = 340
     static let pad: CGFloat = 12
-    static let headerHeight: CGFloat = 30
+    /// The name and, under it, the step; Stop and Fold beside them.
+    static let headerHeight: CGFloat = 48
+    /// Where the page starts under the header.
+    static let viewportTop: CGFloat = headerHeight + 8
     static var viewportWidth: CGFloat { cardWidth - 2 * pad }
+    static let captionTop: CGFloat = 29
     static let captionHeight: CGFloat = 18
-    static let buttonHeight: CGFloat = 28
-    static let buttonGap: CGFloat = 6
     static let thumbnailSize = NSSize(width: 72, height: 58)
     static let thumbnailGap: CGFloat = 6
     /// Thumbnails wrap into rows of this many (the card is 340 pt wide) and stop at `maxThumbnails`.
     static var thumbnailsPerRow: Int { max(1, Int((viewportWidth + thumbnailGap) / (thumbnailSize.width + thumbnailGap))) }
     static let maxThumbnails = 12
-    static let pillSize = NSSize(width: 230, height: 38)
+    static let pillSize = NSSize(width: 230, height: 40)
     /// The fold button, top-right of the card (card coordinates, flipped).
-    static var foldButtonFrame: NSRect { NSRect(x: cardWidth - pad - 28 + 4, y: 4, width: 28, height: 28) }
-    /// (2026-12-12) Attention's header mark (working / done / failed) sits just left of Fold, centred on the header line.
-    /// It used to be drawn over Fold, so the working mark's loops and Fold's bar mixed into one broken picture.
-    static func headerMarkFrame(size: CGFloat) -> NSRect {
-        let fold = foldButtonFrame
-        return NSRect(x: fold.minX - 2 - size, y: (fold.midY - size / 2).rounded(), width: size, height: size)
+    static var foldButtonFrame: NSRect { NSRect(x: cardWidth - pad - 28 + 4, y: 15, width: 28, height: 28) }
+    /// Stop, just left of Fold, on the same line (its face is 2 pt smaller than its frame at the right and bottom).
+    static var stopButtonFrame: NSRect {
+        let side = ScribbleNSButton.solidHeight
+        return NSRect(x: foldButtonFrame.minX - side, y: foldButtonFrame.midY - side / 2 + 1, width: side, height: side)
+    }
+    /// (2026-12-12) Attention's header mark (working / done / failed) sits just left of Stop (of Fold when there's no Stop),
+    /// centred on the header line. It used to be drawn over Fold, so the working mark's loops and Fold's bar mixed into one
+    /// broken picture.
+    static func headerMarkFrame(size: CGFloat, hasStop: Bool) -> NSRect {
+        let end = (hasStop ? stopButtonFrame : foldButtonFrame).minX - 2
+        return NSRect(x: end - size, y: (foldButtonFrame.midY - size / 2).rounded(), width: size, height: size)
     }
     /// The widest header mark (the done tick); the agent's name stops before it.
     static let headerMarkMaxSize: CGFloat = 24
-    /// Room kept at the pill's right end for its small mark, so the caption never runs under it.
+    /// Stop in the pill, at its right end.
+    static var pillStopFrame: NSRect { NSRect(x: pillSize.width - 35, y: pillSize.height / 2 - 14, width: 30, height: 30) }
+    /// Room kept at the pill's right end (left of its Stop) for its small mark, so the caption never runs under it.
     static let pillMarkSize: CGFloat = 14
     static let pillMarkInset: CGFloat = 8
+    static func pillMarkFrame(size: CGFloat, hasStop: Bool) -> NSRect {
+        let end = hasStop ? pillStopFrame.minX - 4 : pillSize.width - pillMarkInset
+        return NSRect(x: end - size, y: ((pillSize.height - size) / 2).rounded(), width: size, height: size)
+    }
     /// Margin from the screen's visible frame (bottom-right corner).
     static let screenMargin: CGFloat = 16
     /// How tall the card gets once the agent has a page (one session, the tallest viewport).
     static var tallestCardHeight: CGFloat {
-        headerHeight + 6 + (viewportWidth * 0.8).rounded() + 9 + captionHeight + 6 + buttonHeight + pad + 2 + AereTheme.shadowOffset
+        viewportTop + (viewportWidth * 0.8).rounded() + pad + 2 + AereTheme.shadowOffset
     }
 
     /// Where the panel (`size`, with `outset` around the card) starts: the bottom-right corner of `visible`, or just left
@@ -248,7 +265,8 @@ final class AgentMonitorPanel: NSPanel {
                 swallowingClick = true
                 return
             }
-            if !isFolded, isOverViewport(event) {
+            // A press on the page is a press on the card's picture button (or its dock), never on the web view under them.
+            if !isFolded, isOverViewport(event), event.type != .leftMouseDown || !card.takesPresses(on: event) {
                 swallowedPageEvents += 1
                 swallowingClick = true
                 return
@@ -291,8 +309,11 @@ final class AgentMonitorRootView: FlippedView {
 // MARK: - Buttons that work at the first click (the panel is never key; the app may be inactive)
 
 @MainActor
-final class AgentMonitorButton: ScribbleNSButton {
+class AgentMonitorButton: ScribbleNSButton {
     var onPress: (() -> Void)?
+
+    /// The panel floats over other apps' windows: the pointer lights its buttons there too.
+    override var hoverScope: NSTrackingArea.Options { .activeAlways }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -313,16 +334,67 @@ final class AgentMonitorButton: ScribbleNSButton {
 
     override func mouseDragged(with event: NSEvent) {
         guard isEnabled else { return }
-        isHighlighted = bounds.contains(convert(event.locationInWindow, from: nil))
+        isHighlighted = isInside(event)
     }
 
     override func mouseUp(with event: NSEvent) {
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        let inside = isInside(event)
         isHighlighted = false
         if inside, isEnabled { onPress?() }
     }
 
+    /// The pointer is still over what the press began on.
+    func isInside(_ event: NSEvent) -> Bool { bounds.contains(convert(event.locationInWindow, from: nil)) }
+
     @objc private func pressed() { onPress?() }
+}
+
+/// The page itself as a button: it lies over the lens, opens the agent's tab, dims the page while the agent is paused and
+/// says when the pointer is over the page.
+@MainActor
+final class AgentMonitorPictureButton: AgentMonitorButton {
+    var onPointing: ((Bool) -> Void)?
+    var isPointed = false { didSet { if isPointed != oldValue { needsDisplay = true } } }
+    /// Part of the picture that belongs to something else (the dock), in this view's coordinates.
+    var notMine: () -> NSRect = { .zero }
+    var isDimmed = false {
+        didSet {
+            guard isDimmed != oldValue else { return }
+            fadeNextChange()
+            needsDisplay = true
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onPointing?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onPointing?(false)
+    }
+
+    override func isInside(_ event: NSEvent) -> Bool {
+        super.isInside(event) && !notMine().contains(convert(event.locationInWindow, from: nil))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        if isDimmed {
+            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: 8, cornerHeight: 8, transform: nil))
+            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark).copy(alpha: 0.45) ?? .clear)
+            ctx.fillPath()
+        }
+        guard isEnabled, isPointed || isHighlighted else { return }
+        // What a press does: the page opens at its full size.
+        let corner = NSRect(x: bounds.maxX - 34, y: 8, width: 26, height: 26)
+        ctx.addPath(CGPath(roundedRect: corner, cornerWidth: 8, cornerHeight: 8, transform: nil))
+        ctx.setFillColor((isHighlighted ? AereTheme.Swatch.buttonHover : .card).cgColor(dark: dark))
+        ctx.fillPath()
+        ScribbleFlat.stroke(ctx, ScribbleGlyph.expand.path(in: corner, seed: seed), .ink, width: 1.6, dark: dark)
+    }
 }
 
 @MainActor
@@ -361,21 +433,57 @@ final class AgentMonitorIconButton: ScribbleIconButton {
 
 // MARK: - Card
 
+/// Which buttons lie on the page.
+enum AgentMonitorDockMode: Equatable {
+    /// Pause and Take over, while the pointer is over the page.
+    case working
+    /// The agent waits: Resume, or Give back when the person took its tab over. Always there.
+    case paused(taken: Bool)
+    /// The agent waits for the person: Take over. Always there.
+    case needsYou
+    /// It finished, failed or left: Open, while the pointer is over the page.
+    case over
+
+    init(_ entry: AgentMonitorEntry, ended: Bool, taken: Bool) {
+        if ended { self = .over; return }
+        switch entry.state {
+        case .done, .failed: self = .over
+        case .needsYou where !(entry.isPaused && taken): self = .needsYou
+        case .needsYou, .working: self = entry.isPaused ? .paused(taken: taken) : .working
+        }
+    }
+
+    /// It stays without the pointer over the page.
+    var stays: Bool {
+        switch self {
+        case .paused, .needsYou: true
+        case .working, .over: false
+        }
+    }
+}
+
 @MainActor
 final class AgentMonitorCardView: FlippedView {
     static let seed = AereTheme.seed(for: "agentMonitorCard")
 
-    let nameLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .semibold)
+    let nameLabel = ScribbleLabels.body("", size: 14.5, swatch: .ink, weight: .semibold)
     let foldButton = AgentMonitorIconButton(glyph: .minimize, identifier: "aere.agentMonitor.fold",
                                             label: "Fold the agent monitor")
     let viewport = AgentMonitorViewportView()
     let ring = AgentMonitorRingView()
     let captionLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
-    let takeOverButton = AgentMonitorButton(frame: .zero)
-    let pauseButton = AgentMonitorButton(frame: .zero)
     let stopButton = AgentMonitorButton(frame: .zero)
-    let expandButton = AgentMonitorButton(frame: .zero)
-    /// (#1642) The shown session has ended: Pause / Resume and Stop are hidden.
+    /// The whole page is one button: it opens the agent's tab.
+    let expandButton = AgentMonitorPictureButton(frame: .zero)
+    let dock = ScribbleDockView()
+    let pauseButton = AgentMonitorButton(frame: .zero)
+    let takeOverButton = AgentMonitorButton(frame: .zero)
+    let resumeButton = AgentMonitorButton(frame: .zero)
+    let openButton = AgentMonitorButton(frame: .zero)
+    /// Which buttons lie on the page.
+    private(set) var mode = AgentMonitorDockMode.working
+    private var isPointing = false
+    /// (#1642) The shown session has ended.
     private(set) var isEnded = false
     /// The shown session has a tab of its own to show in the lens (see `layout`).
     private(set) var hasPage = true
@@ -395,20 +503,33 @@ final class AgentMonitorCardView: FlippedView {
         captionLabel.lineBreakMode = .byTruncatingTail
         captionLabel.maximumNumberOfLines = 1
         captionLabel.cell?.usesSingleLineMode = true
+        stopButton.look = .stop
+        pauseButton.look = .bare
+        pauseButton.icon = .pause
+        pauseButton.toolTip = "Pause"
+        stopButton.toolTip = "Stop"
         takeOverButton.title = "Take over"
-        pauseButton.title = "Pause"
-        stopButton.title = "Stop"
-        stopButton.style = .primary
-        expandButton.title = "Expand"
-        for button in [takeOverButton, pauseButton, stopButton, expandButton] { button.labelInset = 7 }
-        ScribbleLabels.identify(takeOverButton, "aere.agentMonitor.takeOver", label: "Take over from the agent")
-        ScribbleLabels.identify(pauseButton, "aere.agentMonitor.pause", label: "Pause the agent")
-        ScribbleLabels.identify(stopButton, "aere.agentMonitor.stop", label: "Stop the agent")
-        ScribbleLabels.identify(expandButton, "aere.agentMonitor.expand", label: "Show the agent's tab")
-        for view in [nameLabel, foldButton, viewport, ring, captionLabel, takeOverButton, pauseButton, stopButton,
-                     expandButton] as [NSView] {
+        openButton.title = "Open"
+        resumeButton.title = "Resume"
+        for button in [takeOverButton, resumeButton, openButton] { button.style = .primary }
+        for (button, name, label) in [(stopButton, "stop", "Stop the agent"), (pauseButton, "pause", "Pause the agent"),
+                                      (takeOverButton, "takeOver", "Take over from the agent"),
+                                      (resumeButton, "resume", "Let the agent go on"), (openButton, "open", "Open the agent's tab"),
+                                      (expandButton, "expand", "Open the agent's tab")] as [(AgentMonitorButton, String, String)] {
+            ScribbleLabels.identify(button, "aere.agentMonitor.\(name)", label: label)
+            button.seed = AereTheme.seed(for: "agentMonitor.\(name)")
+        }
+        ScribbleLabels.identify(dock, "aere.agentMonitor.dock")
+        dock.setButtons([pauseButton, takeOverButton, resumeButton, openButton])
+        expandButton.onPointing = { [weak self] in self?.setPointing($0) }
+        expandButton.notMine = { [weak self] in
+            guard let self, dock.isShown, !dock.isHidden else { return .zero }
+            return expandButton.convert(dock.strip(on: viewport.frame), from: self)
+        }
+        for view in [nameLabel, captionLabel, stopButton, foldButton, viewport, expandButton, ring, dock] as [NSView] {
             addSubview(view)
         }
+        updateDock(animated: false)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -417,42 +538,37 @@ final class AgentMonitorCardView: FlippedView {
     /// `hasPage` false (2026-12-18, owner): the session has no tab of its own (it only looks at the person's tabs or page,
     /// or hasn't opened one yet): no lens box and no buttons (each needs a tab), just the name and the caption, or
     /// `message` (`message(for:)`) in the caption's place, on more lines when one is too short for it.
-    /// Returns true when the buttons moved (the press guard re-arms).
+    /// Returns true when the buttons moved or became others (the press guard re-arms).
     @discardableResult
-    func layout(aspect: CGFloat, thumbnailCount: Int, ended: Bool = false, hasPage: Bool = true, message: String? = nil) -> Bool {
+    func layout(aspect: CGFloat, thumbnailCount: Int, mode: AgentMonitorDockMode = .working, ended: Bool = false, hasPage: Bool = true,
+                message: String? = nil) -> Bool {
         let pad = AgentMonitorLayout.pad
         let width = AgentMonitorLayout.cardWidth
         let inner = AgentMonitorLayout.viewportWidth
+        let hasStop = hasPage && mode != .over
         let nameX = pad + 16
-        let nameEnd = AgentMonitorLayout.headerMarkFrame(size: AgentMonitorLayout.headerMarkMaxSize).minX - 6
-        nameLabel.frame = NSRect(x: nameX, y: 9, width: max(0, nameEnd - nameX), height: 18)
+        let nameEnd = AgentMonitorLayout.headerMarkFrame(size: AgentMonitorLayout.headerMarkMaxSize, hasStop: hasStop).minX - 6
+        nameLabel.frame = NSRect(x: nameX, y: 10, width: max(0, nameEnd - nameX), height: 19)
         foldButton.frame = AgentMonitorLayout.foldButtonFrame
-        let viewportRect = NSRect(x: pad, y: AgentMonitorLayout.headerHeight + 6, width: inner,
-                                  height: (inner * aspect).rounded())
-        viewport.frame = viewportRect
-        ring.frame = viewportRect.insetBy(dx: -4, dy: -4)
-        viewport.isHidden = !hasPage
-        ring.isHidden = !hasPage
+        stopButton.frame = AgentMonitorLayout.stopButtonFrame
         setMessage(message)
-        captionLabel.frame = NSRect(x: pad + 2, y: hasPage ? viewportRect.maxY + 9 : AgentMonitorLayout.headerHeight + 4,
-                                    width: inner - 4, height: captionHeight(width: inner - 4))
-        let buttonsY = captionLabel.frame.maxY + 6
-        let gap = AgentMonitorLayout.buttonGap
-        // (#1642, owner's default) After the session ended only Take over and Expand are left (nothing to pause or stop).
-        let endedChanged = ended != isEnded || hasPage != self.hasPage
+        captionLabel.frame = NSRect(x: nameX, y: AgentMonitorLayout.captionTop, width: max(0, nameEnd - nameX),
+                                    height: captionHeight(width: nameEnd - nameX))
+
+        let buttonsChanged = mode != self.mode || hasPage != self.hasPage
+        self.mode = mode
         isEnded = ended
         self.hasPage = hasPage
-        let shown = !hasPage ? [] : ended ? [takeOverButton, expandButton] : [takeOverButton, pauseButton, stopButton, expandButton]
-        var x = pad
-        for (button, buttonWidth) in zip(shown, buttonWidths(shown, room: inner - CGFloat(shown.count - 1) * gap)) {
-            button.frame = NSRect(x: x, y: buttonsY, width: buttonWidth, height: AgentMonitorLayout.buttonHeight)
-            x += buttonWidth + gap
-        }
-        pauseButton.isHidden = ended || !hasPage
-        stopButton.isHidden = ended || !hasPage
-        takeOverButton.isHidden = !hasPage
-        expandButton.isHidden = !hasPage
-        var bottom = hasPage ? buttonsY + AgentMonitorLayout.buttonHeight : captionLabel.frame.maxY
+        let viewportRect = NSRect(x: pad, y: AgentMonitorLayout.viewportTop, width: inner, height: (inner * aspect).rounded())
+        viewport.frame = viewportRect
+        expandButton.frame = viewportRect
+        ring.frame = viewportRect.insetBy(dx: -4, dy: -4)
+        for view in [viewport, expandButton, ring, dock] as [NSView] { view.isHidden = !hasPage }
+        stopButton.isHidden = !hasStop
+        updateDock(animated: buttonsChanged)
+        dock.place(on: viewportRect)
+
+        var bottom = hasPage ? viewportRect.maxY : max(captionLabel.frame.maxY, AgentMonitorLayout.headerHeight)
         let count = thumbnailCount >= 2 ? thumbnailCount : 0
         let changed = count != thumbnails.count
         while thumbnails.count > count { thumbnails.removeLast().removeFromSuperview() }
@@ -477,10 +593,48 @@ final class AgentMonitorCardView: FlippedView {
         }
         let height = bottom + pad + 2
         let newSize = NSSize(width: width + AereTheme.shadowOffset, height: height + AereTheme.shadowOffset)
-        let moved = changed || endedChanged || frame.size != newSize
+        let moved = changed || buttonsChanged || frame.size != newSize
         setFrameSize(newSize)
         needsDisplay = true
         return moved
+    }
+
+    /// The dock's buttons for `mode`, and whether it shows now.
+    private func updateDock(animated: Bool) {
+        let (isWorking, isPaused, taken): (Bool, Bool, Bool) = switch mode {
+        case .working: (true, false, false)
+        case .paused(let taken): (false, true, taken)
+        case .needsYou, .over: (false, false, false)
+        }
+        if animated, dock.isShown { dock.fadeNextChange() }
+        pauseButton.isHidden = !hasPage || !isWorking
+        takeOverButton.isHidden = !hasPage || !(isWorking || mode == .needsYou)
+        resumeButton.isHidden = !hasPage || !isPaused
+        openButton.isHidden = !hasPage || mode != .over
+        resumeButton.title = taken ? "Give back" : "Resume"
+        expandButton.isDimmed = isPaused
+        dock.setShown(mode.stays || isPointing || NSWorkspace.shared.isVoiceOverEnabled, animated: animated)
+    }
+
+    /// The pointer came over the page or left it.
+    func setPointing(_ pointing: Bool) {
+        guard pointing != isPointing else { return }
+        isPointing = pointing
+        expandButton.isPointed = pointing
+        updateDock(animated: true)
+    }
+
+    /// Where the pointer is now: AppKit says nothing about a page that comes, goes or moves under a resting pointer.
+    func refreshPointing() {
+        guard !AereLaunchOptions.current.isXCTestHost, let window else { return }
+        let point = expandButton.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        setPointing(window.isVisible && !expandButton.isHiddenOrHasHiddenAncestor && expandButton.bounds.contains(point))
+    }
+
+    /// A left press on the page has a button to go to.
+    func takesPresses(on event: NSEvent) -> Bool {
+        guard let hit = hitTest(superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow) else { return false }
+        return (hit === expandButton && expandButton.isEnabled) || hit.isDescendant(of: dock)
     }
 
     /// (2026-12-26) What a card without a page says in its caption line while the session needs the person or failed:
@@ -514,55 +668,6 @@ final class AgentMonitorCardView: FlippedView {
         return max(oneLine, ceil(text.height) + 2)
     }
 
-    /// (2026-12-18) The button row's widths, filling `room`. Equal widths when every label fits on one line that way;
-    /// otherwise each button gets what its label needs plus an equal share of what is left, so "Take over" and "Expand"
-    /// never wrap onto two lines (equal quarters of the 340 pt card were too narrow for them). Pause is measured with
-    /// "Resume" too, so nothing moves when it flips. If even that can't fit, the labels step down a point at a time.
-    private func buttonWidths(_ buttons: [AgentMonitorButton], room: CGFloat) -> [CGFloat] {
-        guard !buttons.isEmpty else { return [] }
-        func needed(_ button: AgentMonitorButton) -> CGFloat {
-            let titles = button === pauseButton ? ["Pause", "Resume", button.title] : [button.title]
-            return titles.map { Self.oneLineWidth(of: button, for: $0) }.max() ?? 0
-        }
-        var titleSize: CGFloat = 13
-        var needs: [CGFloat] = []
-        while true {
-            for button in buttons where button.titleSize != titleSize { button.titleSize = titleSize }
-            needs = buttons.map(needed)
-            if needs.reduce(0, +) <= room || titleSize <= 11 { break }
-            titleSize -= 1
-        }
-        let equal = floor(room / CGFloat(buttons.count))
-        var widths: [CGFloat]
-        // Equal when that already fits, and (never expected) when even the smallest labels can't fit: wrapping beats
-        // running off the card.
-        if needs.allSatisfy({ $0 <= equal }) || needs.reduce(0, +) > room {
-            widths = Array(repeating: equal, count: buttons.count)
-        } else {
-            let spare = max(0, room - needs.reduce(0, +))
-            widths = needs.map { floor($0 + spare / CGFloat(buttons.count)) }
-        }
-        // The last button ends at the row's right edge (rounding never leaves a ragged gap).
-        widths[widths.count - 1] = max(widths[widths.count - 1], room - widths.dropLast().reduce(0, +))
-        return widths
-    }
-
-    /// (Perf, n8) `oneLineWidth` is pure in the label and the button's title size, style and inset, and every monitor
-    /// refresh measured the same few labels again (6-18 times): each width is measured once.
-    private struct LabelWidthKey: Hashable {
-        var title: String, titleSize: CGFloat, style: ScribbleNSButton.Style, labelInset: CGFloat
-    }
-    private static var labelWidths: [LabelWidthKey: CGFloat] = [:]
-
-    private static func oneLineWidth(of button: AgentMonitorButton, for title: String) -> CGFloat {
-        let key = LabelWidthKey(title: title, titleSize: button.titleSize, style: button.style, labelInset: button.labelInset)
-        if let known = labelWidths[key] { return known }
-        let width = button.oneLineWidth(for: title)
-        if labelWidths.count > 256 { labelWidths.removeAll(keepingCapacity: true) }
-        labelWidths[key] = width
-        return width
-    }
-
     /// The card's face (without the checker shadow).
     var faceRect: NSRect {
         NSRect(x: 1, y: 1, width: bounds.width - AereTheme.shadowOffset - 2, height: bounds.height - AereTheme.shadowOffset - 2)
@@ -582,6 +687,12 @@ final class AgentMonitorCardView: FlippedView {
         return String(String(out).prefix(limit))
     }
 
+    /// What the caption line says while the agent waits.
+    private var pausedCaption: String? {
+        guard case .paused(let taken) = mode else { return nil }
+        return taken ? "You have the tab" : "Paused"
+    }
+
     func apply(_ entry: AgentMonitorEntry) {
         if colorHex != entry.colorHex {
             colorHex = entry.colorHex
@@ -593,23 +704,15 @@ final class AgentMonitorCardView: FlippedView {
             nameLabel.stringValue = name
             nameLabel.setAccessibilityLabel(name)
         }
-        let caption = message ?? Self.displayText(entry.caption, limit: 300)
+        let caption = message ?? pausedCaption ?? Self.displayText(entry.caption, limit: 300)
         if captionLabel.stringValue != caption {
             captionLabel.stringValue = caption
             captionLabel.setAccessibilityLabel(caption)
             captionLabel.toolTip = caption
         }
-        let pauseTitle = entry.isPaused ? "Resume" : "Pause"
-        if pauseButton.title != pauseTitle {
-            pauseButton.title = pauseTitle
-            pauseButton.setAccessibilityLabel(entry.isPaused ? "Give control back to the agent" : "Pause the agent")
-        }
-        pauseButton.setAccessibilityValue(entry.isPaused ? "paused" : "running")
         let hasTab = entry.tabID != nil
-        takeOverButton.isEnabled = hasTab
-        expandButton.isEnabled = hasTab
-        pauseButton.isEnabled = hasTab && !isEnded
-        stopButton.isEnabled = hasTab && !isEnded
+        for button in [stopButton, expandButton, pauseButton, takeOverButton, resumeButton, openButton] { button.isEnabled = hasTab }
+        for button in [stopButton, pauseButton] where isEnded { button.isEnabled = false }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -646,7 +749,7 @@ final class AgentMonitorCardView: FlippedView {
         ctx.setLineJoin(.round)
         ctx.strokePath()
         // The session's colour dot before the name.
-        let dot = NSRect(x: AgentMonitorLayout.pad + 1, y: 13, width: 10, height: 10)
+        let dot = NSRect(x: AgentMonitorLayout.pad + 1, y: 15, width: 10, height: 10)
         ctx.setFillColor(AgentMarking.color(colorHex).cgColor)
         ctx.fillEllipse(in: dot)
         ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
@@ -943,11 +1046,13 @@ final class AgentMonitorThumbnailView: NSView {
 
 // MARK: - Pill
 
-/// The folded monitor: a small card with the colour dot, the agent's name and the step caption. Pressing it unfolds.
+/// The folded monitor: a small card with the colour dot, the agent's name, the step caption and Stop. Pressing it anywhere
+/// else unfolds.
 @MainActor
 final class AgentMonitorPillView: NSView {
     var onPress: (() -> Void)?
     let label = ScribbleLabels.body("", size: 12, swatch: .ink, weight: .medium)
+    let stopButton = AgentMonitorButton(frame: AgentMonitorLayout.pillStopFrame)
     private var colorHex = "#2F6FDE"
 
     override init(frame frameRect: NSRect) {
@@ -959,8 +1064,20 @@ final class AgentMonitorPillView: NSView {
         addSubview(label)
         let size = AgentMonitorLayout.pillSize
         setFrameSize(NSSize(width: size.width + AereTheme.shadowOffset, height: size.height + AereTheme.shadowOffset))
-        let markRoom = AgentMonitorLayout.pillMarkSize + AgentMonitorLayout.pillMarkInset + 6
-        label.frame = NSRect(x: 30, y: (size.height - 16) / 2, width: size.width - 30 - markRoom, height: 16)
+        stopButton.look = .stop
+        stopButton.toolTip = "Stop"
+        stopButton.seed = AereTheme.seed(for: "agentMonitor.pillStop")
+        ScribbleLabels.identify(stopButton, "aere.agentMonitor.pillStop", label: "Stop the agent")
+        addSubview(stopButton)
+        setHasStop(false)
+    }
+
+    /// The agent has something to stop.
+    func setHasStop(_ hasStop: Bool) {
+        stopButton.isHidden = !hasStop
+        stopButton.isEnabled = hasStop
+        let mark = AgentMonitorLayout.pillMarkFrame(size: AgentMonitorLayout.pillMarkSize, hasStop: hasStop)
+        label.frame = NSRect(x: 30, y: (AgentMonitorLayout.pillSize.height - 16) / 2, width: mark.minX - 6 - 30, height: 16)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -971,7 +1088,8 @@ final class AgentMonitorPillView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        return faceRect.contains(local) ? self : nil
+        guard faceRect.contains(local) else { return nil }
+        return !stopButton.isHidden && stopButton.frame.contains(local) ? stopButton : self
     }
 
     var faceRect: NSRect {
@@ -995,7 +1113,8 @@ final class AgentMonitorPillView: NSView {
 
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
-        if faceRect.contains(convert(event.locationInWindow, from: nil)) { onPress?() }
+        let point = convert(event.locationInWindow, from: nil)
+        if faceRect.contains(point), stopButton.isHidden || !stopButton.frame.contains(point) { onPress?() }
     }
 
     override func viewDidChangeEffectiveAppearance() {

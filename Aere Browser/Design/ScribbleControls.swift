@@ -5,8 +5,9 @@
 //  Scribble controls (ScribbleNSButton, SpaceBezelView, and the ScribbleActionButton SwiftUI wrapper): the
 //  AppKit views the browser chrome uses and E2E tests drive by identifier.
 //
-//  Button motion: hover lifts the face (-1,-1); pressing sinks it (+3,+3) into its checker shadow; a
-//  primary button floods with red zig-zag hatching while pressed.
+//  (2026-12-29, docs/design/cards-and-buttons.md) Outline and checker shadow belong to the card, not to every button on
+//  it: a button is a solid face, ink for the one main action and a soft tint for the others, or no face at all until the
+//  pointer is over it (`.bare`). Stop is a red hand-drawn ring everywhere.
 //
 
 import AppKit
@@ -16,17 +17,24 @@ import SwiftUI
 
 class ScribbleNSButton: ScribbleDrawnButton {
     enum Style { case primary, secondary }
-    /// How it is drawn: a card with its checker shadow, or (Settings) flat in a row, as a button or as a pop-up menu
-    /// with its two arrows.
-    enum Look { case card, flat, popUp }
+    /// How it is drawn: a solid face (ink when `.primary`), no face until the pointer is over it (also as one of a list's
+    /// rows, icon and title at the left), the red ring of Stop, a small card with its checker shadow (a Space's colour chip),
+    /// or (Settings) flat in a row, as a button or as a pop-up menu with its two arrows.
+    enum Look { case solid, bare, row, stop, card, flat, popUp }
 
-    var look: Look = .card { didSet { if look != oldValue { needsDisplay = true; invalidateIntrinsicContentSize() } } }
+    var look: Look = .solid { didSet { if look != oldValue { needsDisplay = true; invalidateIntrinsicContentSize() } } }
     var style: Style = .secondary { didSet { if style != oldValue { needsDisplay = true } } }
     /// Draws a red hand-drawn loop around the button (selected state, e.g. the current Space).
     var isCircled = false { didSet { if isCircled != oldValue { needsDisplay = true } } }
     /// Optional face colour (Space chips); nil = card paper / ink for primary.
     var faceSwatch: AereTheme.Swatch? { didSet { if faceSwatch != oldValue { needsDisplay = true } } }
     var labelSwatch: AereTheme.Swatch? { didSet { if labelSwatch != oldValue { needsDisplay = true } } }
+    /// (`.solid`, `.bare`) A hand-drawn icon before the title, or alone when the title is empty (then VoiceOver and the tooltip
+    /// need a label of their own).
+    var icon: ScribbleGlyph? { didSet { if icon != oldValue { needsDisplay = true; invalidateIntrinsicContentSize() } } }
+    /// (`.solid`, `.bare`) What it says for a moment after a press ("Copied", see `flashDone`): its size has room for that too.
+    var doneTitle: String? { didSet { if doneTitle != oldValue { invalidateIntrinsicContentSize() } } }
+    var doneWork: DispatchWorkItem?
     var seed = 1 { didSet { if seed != oldValue { needsDisplay = true } } }
     /// Label size in points (13 by default; small pills such as a project's "Needs you" use less).
     var titleSize: CGFloat = 13 { didSet { if titleSize != oldValue { needsDisplay = true; invalidateIntrinsicContentSize() } } }
@@ -39,6 +47,8 @@ class ScribbleNSButton: ScribbleDrawnButton {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        // (AppKit's own is "Button", which an icon alone would show.)
+        title = ""
         isBordered = false
         setButtonType(.momentaryChange)
         focusRingType = .none
@@ -55,7 +65,11 @@ class ScribbleNSButton: ScribbleDrawnButton {
     static let flatHeight: CGFloat = 28
 
     override var intrinsicContentSize: NSSize {
-        look == .card ? size(titled: title) : flatSize
+        switch look {
+        case .solid, .bare, .row, .stop: solidSize(titled: title)
+        case .card: size(titled: title)
+        case .flat, .popUp: flatSize
+        }
     }
 
     /// The size of the card with `text` for its title.
@@ -69,7 +83,7 @@ class ScribbleNSButton: ScribbleDrawnButton {
     /// The narrowest frame width that draws `text` (the title when nil) on one line, without wrapping (see `draw`).
     func oneLineWidth(for text: String? = nil) -> CGFloat {
         let size = ((text ?? title) as NSString).size(withAttributes: [.font: titleFont])
-        return ceil(size.width) + 2 * labelInset + AereTheme.shadowOffset + 3 + 1
+        return ceil(size.width) + 2 * labelInset + AereTheme.shadowOffset + 3 + 1 + iconRoom
     }
 
     /// (PR agent commands) The button's size when it may be at most `maxWidth` wide: a title too long for one line wraps
@@ -77,15 +91,18 @@ class ScribbleNSButton: ScribbleDrawnButton {
     func fittingSize(maxWidth: CGFloat) -> NSSize {
         let one = intrinsicContentSize
         guard one.width > maxWidth else { return one }
-        let text = (title as NSString).boundingRect(with: NSSize(width: max(20, maxWidth - 30 - AereTheme.shadowOffset), height: 400),
+        let text = (title as NSString).boundingRect(with: NSSize(width: max(20, maxWidth - 30 - AereTheme.shadowOffset - iconRoom), height: 400),
                                                     options: [.usesLineFragmentOrigin], attributes: [.font: titleFont])
         return NSSize(width: maxWidth, height: max(one.height, ceil(text.height) + 14 + AereTheme.shadowOffset))
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        refreshHoverArea(&trackingArea, active: .activeInActiveApp)
+        refreshHoverArea(&trackingArea, active: hoverScope)
     }
+
+    /// When the pointer lights it up. A panel that floats over other apps' windows says `.activeAlways`.
+    var hoverScope: NSTrackingArea.Options { .activeInActiveApp }
 
     override func mouseEntered(with event: NSEvent) { isHovering = true }
     override func mouseExited(with event: NSEvent) { isHovering = false }
@@ -93,7 +110,12 @@ class ScribbleNSButton: ScribbleDrawnButton {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        guard look == .card else { return drawFlat(ctx, dark: dark, hovering: isHovering) }
+        switch look {
+        case .solid, .bare, .row: return drawSolid(ctx, dark: dark)
+        case .stop: return drawStop(ctx, dark: dark)
+        case .flat, .popUp: return drawFlat(ctx, dark: dark, hovering: isHovering)
+        case .card: break
+        }
         let off = AereTheme.shadowOffset
         let face = CGRect(x: 1.5, y: 1.5, width: bounds.width - off - 3, height: bounds.height - off - 3)
         let pressed = isHighlighted

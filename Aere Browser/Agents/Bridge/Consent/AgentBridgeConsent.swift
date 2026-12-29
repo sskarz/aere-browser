@@ -287,8 +287,8 @@ final class AgentConsentCardView: AgentAskingCardView {
         originLabel.setAccessibilityValue(originLabel.stringValue)
         [titleLabel, messageLabel, originLabel].forEach(addSubview)
         configure(denyButton, "Deny", "aere.agentConsent.deny", .secondary, #selector(denyPressed))
-        configure(onceButton, "Allow once", "aere.agentConsent.once", .secondary, #selector(oncePressed))
-        configure(alwaysButton, "Always", "aere.agentConsent.always", .primary, #selector(alwaysPressed))
+        configure(onceButton, "Allow once", "aere.agentConsent.once", .primary, #selector(oncePressed))
+        configure(alwaysButton, "Always allow", "aere.agentConsent.always", .secondary, #selector(alwaysPressed))
         // Nothing to remember an unverified client by.
         alwaysButton.isHidden = !verified
     }
@@ -319,14 +319,7 @@ final class AgentConsentCardView: AgentAskingCardView {
         cursor += messageHeight + 6
         originLabel.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: originHeight)
         cursor += originHeight + 18
-        var right = cardRect.maxX - 24
-        for button in [alwaysButton, onceButton] where !button.isHidden {
-            let size = button.intrinsicContentSize
-            button.frame = NSRect(x: right - size.width, y: cursor, width: size.width, height: size.height)
-            right = button.frame.minX - 8
-        }
-        let denySize = denyButton.intrinsicContentSize
-        denyButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: denySize.width, height: denySize.height)
+        layoutAnswers(extras: [alwaysButton], [denyButton, onceButton], y: cursor)
         needsDisplay = true
     }
 }

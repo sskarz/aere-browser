@@ -497,7 +497,11 @@ private struct OutgoingView: View {
             }
             .opacity(message.problem == nil ? 0.6 : 1)
             if let problem = message.problem {
-                Text(problem).font(.small).foregroundStyle(Color.signal).multilineTextAlignment(.trailing)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    PenMark(.warning, side: 15).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }.accessibilityHidden(true)
+                    Text(problem).multilineTextAlignment(.trailing)
+                }
+                .font(.small).foregroundStyle(Color.signal)
                 // Below each other where the letters are too large.
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 9) { buttons }
@@ -539,9 +543,13 @@ private struct OutgoingView: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        Button("Remove") { app.takeBack(message, on: link) }.buttonStyle(.inkSmall)
-        Button("Edit") { edit() }.buttonStyle(.inkSmall)
-        if !message.isTooLong { Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmall) }
+        Button { app.takeBack(message, on: link) } label: { PenMark(.bin, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(.press).accessibilityLabel("Remove")
+        if message.isTooLong {
+            Button("Edit") { edit() }.buttonStyle(.inkSmallPrimary)
+        } else {
+            Button("Edit") { edit() }.buttonStyle(.word).padding(.trailing, 6)
+            Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmallPrimary)
+        }
     }
 }
 

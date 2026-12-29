@@ -6,19 +6,21 @@
 //  card (`OverlayCardView`), like every other card.
 //
 //  (2026-12-14) The preview follows the capture's shape: the whole picture, aspect-fit, in a box as tall or as wide
-//  as the window allows (`CapturePreviewFit`). The card grows wider for wide shots and taller for tall ones, never
-//  narrower than its buttons. A shape too extreme to read when fitted (a strip, a whole long page) is shown at a
-//  readable size in a preview that scrolls, starting at the top or the left edge.
+//  as the window allows (`CapturePreviewFit`). The card grows wider for wide shots and taller for tall ones. A
+//  shape too extreme to read when fitted (a strip, a whole long page) is shown at a readable size in a preview that
+//  scrolls, starting at the top or the left edge.
+//
+//  (2026-12-29, docs/design/cards-and-buttons.md) The buttons lie on the picture, on a dock at its bottom; under a picture too
+//  small for that. The size stands beside the title, ✕ closes, and "Copied" is said by the Copy button itself.
 //
 //  Ids: `aere.captureCard`, `aere.capturePreview` (the scrolling box; its value is `fits`, `scrollsDown` or
 //  `scrollsAcross`), `aere.captureThumbnail`, `aere.captureCaption`, `aere.captureNotice` (a message under
-//  the picture: a cut page, "Copied", "Saved …", or why something failed; its value is the text; it wraps and the
-//  card grows, never cut with an ellipsis),
-//  `aere.captureCopyButton`, `aere.captureSaveButton`, `aere.captureEaselButton` (the Space's most recently used
-//  Easel, or a new one), `aere.captureEaselPicker` (a menu: New Easel, or one of this Space's Easels; items
-//  `aere.captureEaselPicker.new` / `.<easel id>`), `aere.captureDoneButton`.
+//  the picture: a cut page, "Saved …", or why something failed; its value is the text, "Copied to the clipboard" too,
+//  which it doesn't show; it wraps and the card grows, never cut with an ellipsis), `aere.captureDock` with
+//  `aere.captureSaveButton`, `aere.captureEaselPicker` (a menu: New Easel, or one of this Space's Easels, the last used first;
+//  items `aere.captureEaselPicker.new` / `.<easel id>`) and `aere.captureCopyButton`; `aere.captureCloseButton`.
 //
-//  An incognito window's card has no Easel buttons at all (incognito has no Easels).
+//  An incognito window's card has no Easel button at all (incognito has no Easels).
 //
 
 import AppKit
@@ -44,9 +46,9 @@ final class CaptureCard: OverlayCardView {
     private let noticeLabel = ScribbleLabels.body("", size: 12, swatch: .ink, weight: .medium)
     private(set) var copyButton: ScribbleNSButton!
     private(set) var saveButton: ScribbleNSButton!
-    private(set) var easelButton: ScribbleNSButton!
-    let easelPicker = ScribbleMenuButton(identifier: "aere.captureEaselPicker", title: "▾")
-    private(set) var doneButton: ScribbleNSButton!
+    let easelPicker = ScribbleMenuButton(identifier: "aere.captureEaselPicker", title: "")
+    let dock = ScribbleDockView()
+    let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.captureCloseButton", label: "Close")
 
     /// A destination was pressed.
     var onCopy: (() -> Void)?
@@ -73,9 +75,9 @@ final class CaptureCard: OverlayCardView {
         previewScroll.hasVerticalScroller = false
         previewScroll.hasHorizontalScroller = false
         ScribbleLabels.identify(previewScroll, "aere.capturePreview", label: "Preview")
-        caption.stringValue = "\(pixelWidth.formatted()) × \(pixelHeight.formatted()) px · \(kind == .region ? "Region" : "Whole page")"
+        caption.stringValue = "\(pixelWidth.formatted()) × \(pixelHeight.formatted())"
         ScribbleLabels.identify(caption, "aere.captureCaption", label: "Size")
-        caption.setAccessibilityValue(caption.stringValue)
+        caption.setAccessibilityValue("\(caption.stringValue) px · \(kind == .region ? "Region" : "Whole page")")
         ScribbleLabels.identify(noticeLabel, "aere.captureNotice", label: "Notice")
         // (Polish 2026-12-13) The notice wraps onto as many lines as it needs and the card grows: cut in the middle it
         // hid the part that matters ("…screens of about 78 were captured" without how many were kept).
@@ -84,13 +86,18 @@ final class CaptureCard: OverlayCardView {
         noticeLabel.cell?.wraps = true
         noticeLabel.cell?.truncatesLastVisibleLine = false
         copyButton = .make("Copy", identifier: "aere.captureCopyButton", style: .primary, target: self, action: #selector(copyClicked))
-        saveButton = .make("Save…", identifier: "aere.captureSaveButton", target: self, action: #selector(saveClicked))
-        easelButton = .make("Add to Sketchbook", identifier: "aere.captureEaselButton", target: self, action: #selector(easelClicked))
-        doneButton = .make("Done", identifier: "aere.captureDoneButton", target: self, action: #selector(doneClicked))
+        copyButton.doneTitle = "Copied"
+        saveButton = .icon(.download, label: "Save…", identifier: "aere.captureSaveButton", target: self, action: #selector(saveClicked))
+        closeButton.target = self
+        closeButton.action = #selector(closeClicked)
         easelPicker.menuProvider = { [weak self] in self?.easelMenu() ?? NSMenu() }
-        easelPicker.button.setAccessibilityLabel("Choose a Sketchbook")
-        [previewScroll, caption, noticeLabel, copyButton, saveButton, doneButton].forEach(addSubview)
-        if offersEasel { [easelButton, easelPicker].forEach(addSubview) }
+        easelPicker.button.look = .bare
+        easelPicker.button.icon = .sketchbook
+        easelPicker.button.setAccessibilityLabel("Add to Sketchbook")
+        easelPicker.button.toolTip = "Add to Sketchbook"
+        ScribbleLabels.identify(dock, "aere.captureDock")
+        dock.setButtons(offersEasel ? [saveButton, easelPicker, copyButton] : [saveButton, copyButton])
+        [previewScroll, dock, caption, closeButton, noticeLabel].forEach(addSubview)
         setNotice(note ?? "")
     }
 
@@ -102,15 +109,25 @@ final class CaptureCard: OverlayCardView {
         notice = text
         noticeLabel.stringValue = text
         noticeLabel.setAccessibilityValue(text)
-        noticeLabel.isHidden = text.isEmpty
+        noticeLabel.isHidden = !showsNotice
         needsLayout = true
         superview?.needsLayout = true   // the card's height follows the notice's lines
     }
 
+    /// It is on the clipboard: the Copy button says so itself, not the notice line.
+    func showCopied(_ text: String) {
+        quietNotice = text
+        setNotice(text)
+        copyButton.flashDone()
+    }
+
+    private var quietNotice: String?
+    private var showsNotice: Bool { !notice.isEmpty && notice != quietNotice }
+
     /// While a destination works the buttons rest (nothing is pressed twice).
     func setBusy(_ busy: Bool) {
         isBusy = busy
-        [copyButton, saveButton, easelButton].forEach { $0?.isEnabled = !busy }
+        [copyButton, saveButton].forEach { $0?.isEnabled = !busy }
         easelPicker.button.isEnabled = !busy
     }
 
@@ -118,8 +135,7 @@ final class CaptureCard: OverlayCardView {
 
     @objc private func copyClicked() { if !isBusy { onCopy?() } }
     @objc private func saveClicked() { if !isBusy { onSave?() } }
-    @objc private func easelClicked() { if !isBusy { onAddToEasel?(.lastUsed) } }
-    @objc private func doneClicked() { onCancel?() }
+    @objc private func closeClicked() { onCancel?() }
 
     private func easelMenu() -> NSMenu {
         let menu = NSMenu()
@@ -140,7 +156,7 @@ final class CaptureCard: OverlayCardView {
 
     // MARK: Layout
 
-    /// The card's width before it grows for a wide capture (and never narrower than its buttons).
+    /// The card's width before it grows for a wide capture.
     private static let baseContentWidth: CGFloat = 400
     /// The widest and tallest the preview gets, however big the window.
     private static let maxPreviewWidth: CGFloat = 760
@@ -154,32 +170,35 @@ final class CaptureCard: OverlayCardView {
         return NSSize(width: pixelSize.width / scale, height: pixelSize.height / scale)
     }
 
-    /// Copy, Save, Add to Sketchbook + picker and Done side by side, with a gap before Done.
-    private var buttonRowWidth: CGFloat {
-        var width = copyButton.intrinsicContentSize.width + 6 + saveButton.intrinsicContentSize.width + 16
-            + doneButton.intrinsicContentSize.width
-        if offersEasel { width += 6 + easelButton.intrinsicContentSize.width + 2 + easelPicker.intrinsicContentSize.width }
-        return ceil(width)
-    }
+    /// Under a picture lower than this the buttons get a strip of their own: they would cover too much of it.
+    private static let dockedHeight: CGFloat = 220
+    private static let dockLane = ScribbleNSButton.solidHeight + 2 * ScribbleDockView.pad + 2 * ScribbleDockView.lift - 6
 
     private var horizontalChrome: CGFloat { AereTheme.shadowOffset + 2 + 2 * Self.padding }
     private var headerHeight: CGFloat { 16 + titleLabel.fittingSize.height + 14 }
     private var footerChrome: CGFloat { Self.padding + AereTheme.shadowOffset + 2 }
-    /// Caption, notice and buttons under the preview, for a content width.
-    private func belowPreview(_ width: CGFloat) -> CGFloat { 8 + 18 + noticeRowHeight(width) + 8 + 36 }
+    /// The notice under the preview, for a content width.
+    private func belowPreview(_ width: CGFloat) -> CGFloat { showsNotice ? 8 + noticeTextHeight(width) : 0 }
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let minContent = max(Self.baseContentWidth, buttonRowWidth)
+        let minContent = Self.baseContentWidth
         let maxContent = max(minContent, min(Self.maxPreviewWidth, maxWidth - horizontalChrome))
-        // The window's height (the overlay's) bounds the preview, so a tall capture fits without pushing the buttons off.
+        // The window's height (the overlay's) bounds the preview, so a tall capture fits without pushing the notice off.
         let available = (superview?.bounds.height ?? 900) - 2 * Self.overlayMargin
         let room = available - headerHeight - belowPreview(minContent) - footerChrome
         let maxPreviewHeight = max(CapturePreviewFit.minBoxHeight, min(Self.maxPreviewHeight, floor(room)))
-        let fit = CapturePreviewFit.fit(natural: naturalSize, maxWidth: maxContent, maxHeight: maxPreviewHeight,
-                                        minWidth: minContent)
-        let contentWidth = min(maxContent, max(minContent, fit.box.width))
-        let height = headerHeight + fit.box.height + belowPreview(contentWidth) + footerChrome
+        let fit = fitPreview(maxWidth: maxContent, maxHeight: maxPreviewHeight, minWidth: minContent)
+        let contentWidth = min(maxContent, max(minContent, fit.preview.box.width))
+        let height = headerHeight + fit.preview.box.height + fit.lane + belowPreview(contentWidth) + footerChrome
         return NSSize(width: min(maxWidth, contentWidth + horizontalChrome), height: ceil(height))
+    }
+
+    /// The preview in at most `maxHeight`, with the strip the buttons need under it (0: they lie on the picture).
+    private func fitPreview(maxWidth: CGFloat, maxHeight: CGFloat, minWidth: CGFloat) -> (preview: CapturePreviewFit, lane: CGFloat) {
+        let whole = CapturePreviewFit.fit(natural: naturalSize, maxWidth: maxWidth, maxHeight: maxHeight, minWidth: minWidth)
+        guard whole.box.height < Self.dockedHeight else { return (whole, 0) }
+        return (CapturePreviewFit.fit(natural: naturalSize, maxWidth: maxWidth, maxHeight: max(1, maxHeight - Self.dockLane), minWidth: minWidth),
+                Self.dockLane)
     }
 
     /// The notice's height when wrapped to `width` (one line's worth when there is no notice).
@@ -189,9 +208,7 @@ final class CaptureCard: OverlayCardView {
         return max(18, ceil(size.height))
     }
 
-    private func noticeRowHeight(_ width: CGFloat) -> CGFloat { noticeTextHeight(width) + 4 }
-
-    /// The preview fills what the card has left above the caption; the picture is fitted again to that (the overlay
+    /// The preview fills what the card has left above the notice; the picture is fitted again to that (the overlay
     /// may have given the card less height than it asked for).
     private func layoutPreview(in rect: NSRect) {
         var fit = CapturePreviewFit.fit(natural: naturalSize, maxWidth: rect.width, maxHeight: rect.height, minWidth: rect.width)
@@ -226,29 +243,15 @@ final class CaptureCard: OverlayCardView {
     override func layout() {
         super.layout()
         let r = contentRect
-        let below = belowPreview(r.width)
-        let previewHeight = max(1, floor(r.height - below))
-        layoutPreview(in: NSRect(x: r.minX, y: r.minY, width: r.width, height: previewHeight))
-        var y = r.minY + previewHeight + 8
-        caption.frame = NSRect(x: r.minX, y: y, width: r.width, height: 18)
-        y += 18
-        let noticeHeight = noticeTextHeight(r.width)
-        noticeLabel.frame = NSRect(x: r.minX, y: y + 2, width: r.width, height: noticeHeight)
-        y += noticeHeight + 4 + 8
-        let copy = copyButton.intrinsicContentSize, save = saveButton.intrinsicContentSize
-        let easel = easelButton.intrinsicContentSize, done = doneButton.intrinsicContentSize
-        let picker = easelPicker.intrinsicContentSize
-        var x = r.minX
-        copyButton.frame = NSRect(x: x, y: y, width: copy.width, height: copy.height)
-        x += copy.width + 6
-        saveButton.frame = NSRect(x: x, y: y, width: save.width, height: save.height)
-        x += save.width + 6
-        if offersEasel {
-            easelButton.frame = NSRect(x: x, y: y, width: easel.width, height: easel.height)
-            x += easel.width + 2
-            easelPicker.frame = NSRect(x: x, y: y, width: picker.width, height: picker.height)
-        }
-        doneButton.frame = NSRect(x: r.maxX - done.width, y: y, width: done.width, height: done.height)
+        let titleWidth = ceil(titleLabel.attributedStringValue.size().width), side = ScribbleIconButton.defaultSide
+        closeButton.frame = NSRect(x: r.maxX - side + 6, y: (titleLabel.frame.midY - side / 2).rounded(), width: side, height: side)
+        let captionX = r.minX + titleWidth + 14
+        caption.frame = NSRect(x: captionX, y: (titleLabel.frame.midY - 7).rounded(), width: max(0, closeButton.frame.minX - 8 - captionX), height: 17)
+        let area = NSRect(x: r.minX, y: r.minY, width: r.width, height: max(1, floor(r.height - belowPreview(r.width))))
+        let lane = min(area.height - 1, fitPreview(maxWidth: area.width, maxHeight: area.height, minWidth: area.width).lane)
+        layoutPreview(in: NSRect(x: area.minX, y: area.minY, width: area.width, height: area.height - lane))
+        dock.place(on: NSRect(x: area.minX, y: area.minY, width: area.width, height: area.height + (lane > 0 ? ScribbleDockView.lift - 4 : 0)))
+        noticeLabel.frame = NSRect(x: r.minX, y: area.maxY + 8, width: r.width, height: noticeTextHeight(r.width))
     }
 }
 

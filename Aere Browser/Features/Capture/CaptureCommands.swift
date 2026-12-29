@@ -544,7 +544,7 @@ extension BrowserWindowController {
         if let libraryNotice = capture.libraryNotice {
             libraryNotice(text, problem, outcome)
         } else if let card = capture.card {
-            card.setNotice(text)
+            if outcome == .copied { card.showCopied(text) } else { card.setNotice(text) }
         } else {
             rootView.pageNotice.show(text, kind: problem ? .problem : .saved)
         }

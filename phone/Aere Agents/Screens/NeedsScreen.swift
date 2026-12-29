@@ -147,21 +147,22 @@ private struct NeedCard: View {
         if choices.isEmpty || ask == nil {
             Button(!need.isQuestion ? "Open" : ask != nil && ask?.question == nil ? "Look at It" : "Answer") { app.open(need) }.buttonStyle(AnswerButton(isPicked: true)).place("look \(need.id)")
         } else if let ask {
-            let isTall = textSize.isAccessibilitySize || choices.count > 2 || choices.contains { $0.choice.shownLabel.count > 18 }
-            let layout = isTall ? AnyLayout(VStackLayout(spacing: 9)) : AnyLayout(HStackLayout(spacing: 9))
-            layout {
-                ForEach(choices, id: \.id) { one in
+            // Numbered, as where the whole question is.
+            VStack(spacing: 7) {
+                ForEach(Array(choices.enumerated()), id: \.element.id) { index, one in
                     let detail = [one.choice.isRecommended ? "Recommended" : nil, one.choice.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". ")
                     Button { answer(one.id, to: ask) } label: {
-                        HStack(spacing: 9) {
-                            VStack(spacing: 1) {
+                        HStack(spacing: 11) {
+                            Text("\(index + 1)").font(.small).opacity(0.68).frame(minWidth: 16).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 1) {
                                 Text(verbatim: one.choice.shownLabel)
                                 if !detail.isEmpty { Text(verbatim: detail).font(.caption.bold()).opacity(0.68) }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             if picked == one.id, !isTicked { LoopMark(side: 16, color: .card) }
                         }
                     }
-                    .buttonStyle(AnswerButton(isPicked: picked == one.id))
+                    .buttonStyle(AnswerButton(isPicked: picked == one.id, isRow: true))
                     // A finger that is down on one question never lands on the next one.
                     .id("\(ask.id) \(one.id)")
                 }
@@ -194,17 +195,19 @@ private struct NeedCard: View {
 struct AnswerButton: ButtonStyle {
     /// Filled with ink.
     var isPicked = false
+    /// One of a list, its words at the left.
+    var isRow = false
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(.body, design: .rounded, weight: .heavy))
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 10)
+            .multilineTextAlignment(isRow ? .leading : .center)
+            .padding(.horizontal, isRow ? 14 : 10)
             .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, minHeight: 50, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 48, maxHeight: .infinity)
             .foregroundStyle(isPicked ? Color.card : .ink)
-            .background { RoundedRectangle(cornerRadius: 13, style: .continuous).fill(isPicked ? Color.ink : .clear).strokeBorder(Color.ink, lineWidth: 2) }
+            .background(isPicked ? Color.ink : Color.line.opacity(0.6), in: .rect(cornerRadius: 13, style: .continuous))
             .contentShape(.rect)
             .scaleEffect(configuration.isPressed && !isCalm ? 0.96 : 1)
             .animation(isCalm ? .fade : Feel.panel.animation, value: configuration.isPressed)

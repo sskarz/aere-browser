@@ -36,7 +36,7 @@ class UndoToastView: NSView {
         setAccessibilityRole(.group)
         label.lineBreakMode = .byTruncatingTail
         addSubview(label)
-        button = ScribbleNSButton.make("Undo", identifier: undoIdentifier, style: .secondary, target: self,
+        button = ScribbleNSButton.make("Undo", identifier: undoIdentifier, style: .primary, target: self,
                                        action: #selector(undoPressed))
         addSubview(button)
     }
@@ -89,15 +89,14 @@ class UndoToastView: NSView {
         guard !newEnd.isEmpty || !oldEnd.isEmpty else { return }
         let font = button.titleFont
         let measure = { (text: String) in (text as NSString).size(withAttributes: [.font: font]) }
-        let off = AereTheme.shadowOffset
         let b = button.frame
-        let face = CGRect(x: b.minX + 1.5, y: b.minY + 1.5, width: b.width - off - 3, height: b.height - off - 3)
+        let face = CGRect(x: b.minX, y: b.minY, width: b.width - 2, height: b.height - 2)
         let size = measure(new)
         let textX = face.midX - size.width / 2 + measure(shared).width
         let rect = CGRect(x: textX - 1, y: face.minY + 4, width: max(measure(oldEnd).width, measure(newEnd).width) + 3,
                           height: face.height - 8)
         guard rect.width > 2, rect.height > 2 else { return }
-        countRoll = ToastMotion.rollText(oldEnd, to: newEnd, font: font, color: motor.ink.color(.ink), face: motor.ink.color(.card),
+        countRoll = ToastMotion.rollText(oldEnd, to: newEnd, font: font, color: motor.ink.color(.onInk), face: motor.ink.color(.ink),
                                          in: rect, textLeft: textX, textTop: face.midY - size.height / 2, host: motor.ink.root, up: true,
                                          duration: AereMotion.Timing.Toast.countRoll,
                                          scale: window?.backingScaleFactor ?? 2, replacing: countRoll)

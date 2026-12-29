@@ -187,7 +187,9 @@ One task per agent, later presses join it.
 - First in, first out, one at a time; an answer is tied to its request's id (#1739). End of turn and cancel answer all that wait.
 - **Press guard** (`answerGuardDelay`, 0.5 s after it appears or moves), never first responder, no Return or Esc default. The guard counts from
   when the card stands still, also when the pane around it moved (2330).
-- Empty arguments show nothing; a file's path that climbs is written out (`readablePaths`, never for a command); long buttons wrap (2321).
+- Empty arguments show nothing; a file's path that climbs is written out (`readablePaths`, never for a command); long answers wrap (2321).
+- **A numbered row per answer,** the agent's own words, as on a question's card. In a chat too low for them the answers stand beside each
+  other (`isLow`), and only then are the command's lines cut further.
 
 ### A plan to approve
 

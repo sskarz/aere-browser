@@ -91,6 +91,8 @@ final class SummaryCard: OverlayCardView {
         askButton = .make("Ask a question…", identifier: "aere.summaryAsk", target: self, action: #selector(askClicked))
         copyButton = .make("Copy", identifier: "aere.summaryCopy", target: self, action: #selector(copyClicked))
         stopButton = .make("Stop", identifier: "aere.aiStop", target: self, action: #selector(stopClicked))
+        stopButton.look = .stop
+        stopButton.toolTip = "Stop"
         [mark, progressLabel, noteLabel, messageLabel, aiLabel, askButton, copyButton, stopButton].forEach(addSubview)
         apply(model)
     }

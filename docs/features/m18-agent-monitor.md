@@ -32,10 +32,12 @@ into `AgentMonitorCenter`; the **panel** (`AgentMonitorController`) reads it and
   or left of an open Agent pane it would cover; the place is chosen for the height the card gets once it has a page (2365). Folding to
   the pill keeps the bottom-right corner.
 - **A session without a tab** has a card with only the name and the caption: no lens, no buttons (each needs a tab).
-- **View only.** `AgentMonitorPanel.sendEvent` swallows keys, scrolls, gestures and every press over the page. The agent still
+- **View only.** `AgentMonitorPanel.sendEvent` swallows keys, scrolls, gestures and every press over the page but a left click, which goes to
+  the card's own picture button or dock (`takesPresses(on:)`), never to the web view. The agent still
   works there, because `AgentInput` calls the web view's own `mouseDown` / `keyDown` and never goes through `sendEvent`.
 - **Press guard:** presses in the first 0.5 s after the panel appears or its buttons move are dropped, so nobody presses what just slid
-  under the pointer. A change that moves nothing (a caption, Pause to Resume) must not re-arm it.
+  under the pointer. So it does when the buttons become others (Pause to Resume: a double-click must not do both). A change of words
+  only (a caption) must not re-arm it.
 - **Buttons act on a mouse-up inside, without AppKit's tracking loop,** and accept the first mouse: in a panel that is never key, the
   loop waits for events in its own run-loop mode.
 - **Watch mode counts on the lens:** an unfolded card on screen that shows the tab live is "in front" for banking, health and government
@@ -55,9 +57,20 @@ into `AgentMonitorCenter`; the **panel** (`AgentMonitorController`) reads it and
 
 ### Buttons
 
-- **Take over** pauses the agent and expands; **Pause / Resume** brings nothing in front; **Stop** ends the task. After the session
-  ended only Take over and Expand are left.
-- **`AgentMonitorController.expandHandler` is the one way to show an agent's tab:** Expand, Take over and the grant card's "show the
+(2026-12-29, [cards and their buttons](../design/cards-and-buttons.md)) The step stands under the name; Stop is a red ring beside Fold, also
+in the pill. The other buttons lie on the page, on a dock (`AgentMonitorDockMode`):
+
+| The agent | On the page | When it is there |
+|---|---|---|
+| works | Pause, **Take over** | the pointer is over the page (always with VoiceOver) |
+| waits, paused here | **Resume** | always, the page dimmed |
+| waits, its tab was taken over from the card | **Give back** | always, the page dimmed |
+| needs you | **Take over** | always |
+| is done, failed or left | **Open**, and no Stop | the pointer is over the page |
+
+- **A press on the page** opens the agent's tab (`aere.agentMonitor.expand`; Expand in this document). **Take over** pauses the agent and
+  expands; **Pause / Resume** brings nothing in front; **Stop** ends the task.
+- **`AgentMonitorController.expandHandler` is the one way to show an agent's tab:** Expand, Open, Take over and the grant card's "show the
   page" call it. The default (`bringAgentTabInFront`) first asks `AgentPaneFeature.handleExpand` (a window of the person's that has the
   tab selects it and opens the chat's pane), else brings the agent window in front.
 

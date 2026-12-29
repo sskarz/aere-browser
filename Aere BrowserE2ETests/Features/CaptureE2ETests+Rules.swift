@@ -248,12 +248,12 @@ extension CaptureE2ETests {
             saveSnapshot(window: window, "capture-card-\(style.lowercased())")
             let thumbnail = try XCTUnwrap(driver.findView(identifier: "aere.captureThumbnail", in: window))
             XCTAssertGreaterThan(thumbnail.frame.width, 40)
-            for id in ["aere.captureCopyButton", "aere.captureSaveButton", "aere.captureEaselButton", "aere.captureDoneButton"] {
+            for id in ["aere.captureCopyButton", "aere.captureSaveButton", "aere.captureEaselPicker", "aere.captureCloseButton"] {
                 let button = try XCTUnwrap(driver.findView(identifier: id, in: window), id)
                 XCTAssertGreaterThan(button.frame.width, 20, id)
             }
             let card = try XCTUnwrap(browser.capture.card)
-            let row = [card.copyButton, card.saveButton, card.easelButton, card.easelPicker, card.doneButton].compactMap { $0 as NSView? }
+            let row = [card.saveButton, card.easelPicker, card.copyButton].compactMap { $0 as NSView? }
             for (left, right) in zip(row, row.dropFirst()) {
                 XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX, "Buttons don't overlap (\(style)): \(left.frame) / \(right.frame)")
             }

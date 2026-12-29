@@ -11,9 +11,10 @@
 //  Under the XCTest host the monitor stays off unless a test sets `enabledUnderTests` (existing agent tests keep their
 //  web views in the agent window).
 //
-//  Buttons (real session API, `AgentSessionManager`): Take over = pause (`takeOver(tab:)`) + Expand; Pause / Resume =
-//  `takeOver(tab:)` / `giveBack(tab:)` without bringing anything in front; Stop = `stop(tab:)`; Expand = the web view
-//  goes back to its pane and the tab's window comes in front (user-initiated; under tests recorded, never activated).
+//  Buttons (real session API, `AgentSessionManager`): Take over = pause (`takeOver(tab:)`) + Expand; Pause / Resume (Give
+//  back) = `takeOver(tab:)` / `giveBack(tab:)` without bringing anything in front; Stop = `stop(tab:)`; Expand (a press on the
+//  page, or Open once the agent is done) = the web view goes back to its pane and the tab's window comes in front
+//  (user-initiated; under tests recorded, never activated).
 //
 
 import AppKit
@@ -55,6 +56,9 @@ final class AgentMonitorController {
     private(set) var status: AgentMonitorLender.Status = .noPage
     /// Tabs the user expanded (shown in their window: the monitor shows the face until that window stops being main).
     private var expandedTabs: Set<UUID> = []
+    /// Sessions whose tab the person took over from the card (true once the agent was seen paused): they get Give back, not
+    /// Resume, until the agent goes on.
+    private var takenOver: [AgentSessionID: Bool] = [:]
     /// Tests: every Expand (and Take over) press, by tab.
     private(set) var expandRequests: [UUID] = []
     /// Tests: the same presses with their session and origin.
@@ -112,6 +116,7 @@ final class AgentMonitorController {
         tearDown()
         chosenSessionID = nil
         isFolded = false
+        takenOver = [:]
         expandedTabs = []
         expandRequests = []
         expandRequestLog = []
@@ -164,6 +169,10 @@ final class AgentMonitorController {
             blankThumbnails.remove(session)
             blankAttempts[session] = nil
         }
+        for (session, wasPaused) in takenOver {
+            let isPaused = entries.first { $0.sessionID == session }?.isPaused
+            if isPaused == true { takenOver[session] = true } else if isPaused == nil || wasPaused { takenOver[session] = nil }
+        }
         let names = Self.displayNames(entries)
 
         let created = panel == nil
@@ -192,11 +201,15 @@ final class AgentMonitorController {
         let card = panel.card
         let listed = thumbnailList(entries, shown: entry.sessionID)
         let ended = Self.hasEnded(entry.sessionID)
+        let mode = AgentMonitorDockMode(entry, ended: ended, taken: takenOver[entry.sessionID] != nil)
+        let hasStop = entry.tabID != nil && mode != .over
         let moved = card.layout(aspect: AgentMonitorLayout.viewportAspect(for: pageSize), thumbnailCount: listed.count,
-                                ended: ended, hasPage: entry.tabID != nil,
+                                mode: mode, ended: ended, hasPage: entry.tabID != nil,
                                 message: AgentMonitorCardView.message(for: entry))
         card.apply(Self.named(entry, names))
         panel.pill.apply(Self.named(entry, names))
+        panel.pill.setHasStop(hasStop)
+        for overlay in [panel.cardOverlay, panel.pillOverlay] { overlay.hasStop = hasStop }
         wireButtons(entry)
         layoutLens(pageSize: pageSize, entry: entry)
         for (index, view) in card.thumbnails.enumerated() where index < listed.count {
@@ -217,6 +230,7 @@ final class AgentMonitorController {
             isPresented = true
             present(panel)
         }
+        card.refreshPointing()
         scheduleThumbnails(entries)
     }
 
@@ -232,6 +246,7 @@ final class AgentMonitorController {
         panel.cardOverlay.apply(nil, folded: false, cardRect: .zero, reduceMotion: true)
         panel.pillOverlay.apply(nil, folded: true, cardRect: .zero, reduceMotion: true)
         if isPresented { panel.orderOut(nil) }
+        panel.card.setPointing(false)
         isPresented = false
         isHiddenWhileViewed = true
         shownSessionID = nil
@@ -459,6 +474,7 @@ final class AgentMonitorController {
         thumbnailTakenAt = [:]
         thumbnailEntries = [:]
         expandedTabs = []
+        takenOver = [:]
         isFolded = false
         chosenSessionID = nil
     }
@@ -520,11 +536,12 @@ final class AgentMonitorController {
         let session = entry.sessionID
         card.takeOverButton.onPress = { [weak self] in self?.perform(.takeOver, session: session) }
         card.pauseButton.onPress = { [weak self] in self?.perform(.pause, session: session) }
-        card.stopButton.onPress = { [weak self] in self?.perform(.stop, session: session) }
-        card.expandButton.onPress = { [weak self] in self?.perform(.expand, session: session) }
+        card.resumeButton.onPress = { [weak self] in self?.perform(.resume, session: session) }
+        for button in [card.stopButton, panel?.pill.stopButton] { button?.onPress = { [weak self] in self?.perform(.stop, session: session) } }
+        for button in [card.expandButton, card.openButton] { button.onPress = { [weak self] in self?.perform(.expand, session: session) } }
     }
 
-    enum Action { case takeOver, pause, stop, expand }
+    enum Action { case takeOver, pause, resume, stop, expand }
 
     func perform(_ action: Action, session: AgentSessionID) {
         guard let entry = AgentMonitorCenter.shared.entry(for: session), let tabID = entry.tabID else { return }
@@ -535,17 +552,20 @@ final class AgentMonitorController {
             switch action {
             case .takeOver, .expand: expand(tabID, session: session, fromTakeOver: action == .takeOver)
             case .stop: attention.stopped(session); return
-            case .pause: break
+            case .pause, .resume: break
             }
             attention.personLooked(session)
             return
         }
         switch action {
         case .takeOver:
+            takenOver[session] = entry.isPaused
             sessions.takeOver(tab: tabID)
             expand(tabID, session: session, fromTakeOver: true)
         case .pause:
-            if entry.isPaused { sessions.giveBack(tab: tabID) } else { sessions.takeOver(tab: tabID) }
+            sessions.takeOver(tab: tabID)
+        case .resume:
+            sessions.giveBack(tab: tabID)
         case .stop:
             sessions.stop(tab: tabID)
         case .expand:
