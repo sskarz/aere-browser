@@ -254,6 +254,8 @@ struct SetupCard: View {
     @State private var headTall: CGFloat = 0
     /// Whether there was a folder to go without when one was taken: the list stays as it is until the card is gone.
     @State private var hadFolder: Bool?
+    /// A mode in which the agent never asks was pressed.
+    @State private var warning: FreeMode?
     @FocusState private var hasKeyboard: Bool
     private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
@@ -322,6 +324,7 @@ struct SetupCard: View {
         .onChange(of: hasSearch) { if !hasSearch { words = "" } }
         // Asked for again before it was gone.
         .onChange(of: setup) { if setup == asks { hadFolder = nil } }
+        .warns(of: $warning)
         // Asked again when that Mac is back.
         .task(id: "\(link?.isOn == true) \(folderOnScreen ?? "")") { if asks == .folder { await look(in: folderOnScreen) } }
         // (The words that look for a command are written in the box.)
@@ -550,9 +553,10 @@ struct SetupCard: View {
         }
     }
 
-    private func pick(_ value: String, for option: RemoteOption) {
+    /// `isSure`: the person was warned of it.
+    private func pick(_ value: String, for option: RemoteOption, isSure: Bool = false) {
         guard value != option.value else { return }
-        if let chat, to == nil { link?.pick(value, for: option.id, in: chat) } else { app.pick(value, for: option.id, of: chat == nil ? nil : to, in: box) }
+        if let chat, to == nil { link?.pick(value, for: option.id, isSure: isSure, in: chat) } else { app.pick(value, for: option.id, of: chat == nil ? nil : to, in: box, isSure: isSure) }
     }
 
     private func tile(_ to: Addressee) -> some View {
@@ -629,11 +633,19 @@ struct SetupCard: View {
 
     private var agentName: String { chat.flatMap { to == nil ? link?.chats[$0]?.state.agentName : nil } ?? app.name(of: to) }
 
-    /// Each with its symbol and the agent's words for it. Those only the Mac may pick stand there too, so that nobody looks for them.
+    /// Each with its symbol and the agent's words for it. Those in which it never asks come after a warning. (An older Aere there takes them only
+    /// at the Mac: they stand here all the same, so that nobody looks for them.)
     private func modes(of option: RemoteOption) -> some View {
         ForEach(option.choices) { choice in
-            let look = AgentModeLook(value: choice.value, name: choice.name), isPicked = choice.value == option.value, isThere = choice.onlyThere == true && !isPicked
+            let look = AgentModeLook(value: choice.value, name: choice.name), isPicked = choice.value == option.value, isFree = choice.onlyThere == true && !isPicked, isThere = isFree && link?.takesFreeModes != true
             row(RemoteOption.short(choice.name), note: isThere ? "On the Mac" : nil, below: choice.line, isPicked: isPicked) { if let look { ModeMark(look: look, side: 22) } } action: {
+                if isFree, let link {
+                    warning = FreeMode(link: link, agent: agentName, value: choice.value, name: choice.name) {
+                        pick(choice.value, for: option, isSure: true)
+                        if asks == .mode { close() }
+                    }
+                    return
+                }
                 pick(choice.value, for: option)
                 if asks == .mode { close() }
             }

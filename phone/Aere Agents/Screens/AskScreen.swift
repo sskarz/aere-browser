@@ -28,6 +28,8 @@ struct AskScreen: View {
     @State private var isReady = false
     /// The owner is asked for.
     @State private var isConfirming = false
+    /// An answer after which the agent never asks was pressed.
+    @State private var warning: FreeMode?
 
     private var current: RemoteAsk? { link.chats[chat]?.state.ask }
     private var isOver: Bool { link.chats[chat] != nil && current?.id != shown?.id && phase == .asking }
@@ -54,6 +56,7 @@ struct AskScreen: View {
             try? await Task.sleep(for: .milliseconds(500))
             isReady = !Task.isCancelled
         }
+        .warns(of: $warning)
         .onChange(of: phase) { if case .sending = phase { fits.isSending = true } else { fits.isSending = false } }
         .sensoryFeedback(trigger: phase) { _, new in if case .done = new { .success } else { nil } }
         .sensoryFeedback(.error, trigger: problem) { _, new in new != nil }
@@ -101,7 +104,7 @@ struct AskScreen: View {
                                  answer: { option, words in answer(option, words, as: option == AgentChatQuestion.skipID ? AgentChatQuestion.skipID : "send") },
                                  move: { back in send(as: back ? "back" : "keep", isGiven: !back) { .move(id: $0, chat: chat, request: shown.id, back: back) } })
                 } else {
-                    PermissionView(ask: PhoneAsk(shown), agent: link.chats[chat]?.state.agentName ?? "The agent", place: PhoneText.place(of: link.chats[chat]?.state, line: link.project(project)?.folderLine, on: link.name), isOff: isOff, phase: phase, fits: fits,
+                    PermissionView(ask: PhoneAsk(shown, takesLasting: link.takesFreeModes), agent: agent, place: PhoneText.place(of: link.chats[chat]?.state, line: link.project(project)?.folderLine, on: link.name), isOff: isOff, phase: phase, fits: fits,
                                    allow: { option in allow(option) }, deny: { option in answer(option.id, nil, as: option.id) })
                 }
             }
@@ -117,7 +120,14 @@ struct AskScreen: View {
         }
     }
 
+    private var agent: String { link.chats[chat]?.state.agentName ?? "The agent" }
+
     private func allow(_ option: RemoteAsk.Option) {
+        // What comes after a plan may be a mode in which the agent never asks.
+        if shown?.tool.plan != nil, AgentModeLook(value: option.id, name: option.name) == .free {
+            let asked = shown?.id
+            return warning = FreeMode(link: link, agent: agent, value: option.id, name: option.name, isAnswer: true) { if !isOver, shown?.id == asked { answer(option.id, nil, as: option.id) } }
+        }
         guard Owner.isAsked else { return answer(option.id, nil, as: option.id) }
         // (A key that is held down comes again and again.)
         guard !isConfirming else { return }
@@ -145,7 +155,7 @@ struct AskScreen: View {
         guard phase == .asking, !isOver else { return }
         phase = .sending(button)
         problem = nil
-        let isNo = shown?.question == nil && !(shown.map { PhoneAsk($0).allow.contains { $0.id == button } } ?? false)
+        let isNo = shown?.question == nil && !(shown.map { PhoneAsk($0, takesLasting: link.takesFreeModes).allow.contains { $0.id == button } } ?? false)
         let asked = shown?.id, given = isGiven ? shown : nil
         app.deck.hold(chat)
         Task {
@@ -267,8 +277,12 @@ private struct PermissionView: View {
     }
 
     @ViewBuilder private var buttons: some View {
+        let once = ask.allow.filter { !PhoneAsk.lasts($0) }
         ForEach(ask.allow, id: \.id) { option in
-            Button { allow(option) } label: { AskButton(key: option.id, words: ask.allow.count == 1 && !ask.isPlan ? (ask.isHeld ? option.name.capitalized : "Allow Once") : option.name, icon: asksOwner ? .face : nil, phase: phase) }.buttonStyle(.inkPrimary).keyboardShortcut(ask.allow.count == 1 ? KeyboardShortcut(.return, modifiers: .command) : nil).place("allow")
+            // For good is the second thing to press, in the agent's own words: they say how far it goes.
+            let isLast = PhoneAsk.lasts(option) && !ask.isPlan, isOnly = !isLast && once.count == 1
+            Button { allow(option) } label: { AskButton(key: option.id, words: isOnly && !ask.isPlan ? (ask.isHeld ? option.name.capitalized : "Allow Once") : option.name, icon: asksOwner ? .face : nil, phase: phase, color: isLast ? .ink : .card) }
+                .buttonStyle(InkButton(isPrimary: !isLast)).keyboardShortcut(isOnly && (!ask.isPlan || ask.allow.count == 1) ? KeyboardShortcut(.return, modifiers: .command) : nil).place(isLast ? "allow for good" : "allow")
         }
         if let option = ask.deny { Button { deny(option) } label: { AskButton(key: option.id, words: ask.isPlan ? option.name : "Don\u{2019}t Allow", phase: phase, color: .signal, isNo: true).frame(maxWidth: .infinity) }.buttonStyle(.word) }
     }
