@@ -6,6 +6,7 @@
 //  is the real page and its links lead to the others. What is picked goes along with the next message to the chat beside it.
 //
 
+import AereAgentKit
 import AppKit
 
 extension ArtifactViewerView {
