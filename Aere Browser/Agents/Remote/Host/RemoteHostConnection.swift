@@ -46,6 +46,8 @@ final class RemoteHostConnection {
     /// What this phone was told can be picked, by agent and by chat.
     private var saidOptions: [String: [AgentChatConfigOption]] = [:]
     private var saidComing: Set<String> = []
+    /// `RemoteOption.usual` of each agent.
+    private var saidUsual: [String: String] = [:]
     private var saidCommands: [String: RemoteHostCommands.Source] = [:]
     /// What it asked about, for each chat it looks at.
     private var artifacts: [UUID: Set<UUID>] = [:]
@@ -65,6 +67,9 @@ final class RemoteHostConnection {
     /// Its page of notes is open there, and what it was told of them.
     private var followsNotes = false
     private var saidNotes: RemoteNotes?
+    /// The same of its settings page.
+    private var followsSettings = false
+    private var saidSettings: RemoteSettings?
     /// The project a phone asked last how it is set up, and what was said.
     private var setup: (project: UUID, said: RemoteProjectSettings)?
     /// To go out with the next list.
@@ -193,6 +198,11 @@ final class RemoteHostConnection {
             followsNotes = follows
             saidNotes = nil
             sayNotes()
+        case .settings(let follows):
+            guard isPhone else { return }
+            followsSettings = follows
+            saidSettings = nil
+            saySettings()
         case .note(let id, let owner, let file):
             guard isPhone, id.count <= 100 else { return }
             send(.note(id: id, text: RemoteHostNotes.text(of: file, owner: owner)))
@@ -402,8 +412,8 @@ final class RemoteHostConnection {
     }
 
     /// And for the next chat with each agent that is ready here.
-    private func sayOptionsOfNewChats() {
-        guard isPhone else { return }
+    func sayOptionsOfNewChats() {
+        guard isPhone, device != nil else { return }
         for agent in RemoteHostProjects.agents ?? [] {
             guard let kind = AgentPaneAgentKind(rawValue: agent.kind) else { continue }
             say(AgentPaneOptionsMemory.predicted(for: kind, mustAsk: true), of: agent.kind, in: nil, isComing: RemoteHostOptions.asking.contains(kind))
@@ -421,10 +431,11 @@ final class RemoteHostConnection {
     private func say(_ options: [AgentChatConfigOption], of agent: String, in chat: UUID?, isComing: Bool = false) {
         let key = chat?.uuidString ?? agent
         // The first time also that there is none: the phone may have a list from before.
-        guard options != saidOptions[key] || isComing != saidComing.contains(key) else { return }
-        saidOptions[key] = options
+        let kind = AgentPaneAgentKind(rawValue: agent), usual = chat == nil ? kind.flatMap { kind in AgentPanePermissionDefault.option(in: options).flatMap { RemoteHostOptions.usualOnlyHere(of: kind, in: $0) } } : nil
+        guard options != saidOptions[key] || isComing != saidComing.contains(key) || usual != saidUsual[key] else { return }
+        (saidOptions[key], saidUsual[key]) = (options, usual)
         if isComing { saidComing.insert(key) } else { saidComing.remove(key) }
-        send(.options(RemoteOptions(agent: agent, chat: chat, options: AgentPaneAgentKind(rawValue: agent).map { RemoteHostOptions.wire(options, of: $0) } ?? [], isComing: isComing ? true : nil)))
+        send(.options(RemoteOptions(agent: agent, chat: chat, options: kind.map { RemoteHostOptions.wire(options, of: $0, usual: chat == nil) } ?? [], isComing: isComing ? true : nil)))
     }
 
     /// How full a chat is that it looks at, and its tokens.
@@ -459,6 +470,14 @@ final class RemoteHostConnection {
         send(.update(update))
     }
 
+    func saySettings() {
+        guard followsSettings, device != nil else { return }
+        let now = RemoteHostSettings.now()
+        guard now != saidSettings else { return }
+        saidSettings = now
+        send(.settings(now))
+    }
+
     func sayNotes() {
         guard followsNotes, device != nil else { return }
         let now = RemoteHostNotes.all()
@@ -477,7 +496,7 @@ final class RemoteHostConnection {
     }
 
     func show(_ projects: RemoteProjects) {
-        defer { sayOptionsOfNewChats(); sayLimits(); sayNotes(); sayArtifacts(); saySetup(); if isPhone { say(RemoteHostUpdates.shared.now()) } }
+        defer { sayOptionsOfNewChats(); sayLimits(); sayNotes(); saySettings(); sayArtifacts(); saySetup(); if isPhone { say(RemoteHostUpdates.shared.now()) } }
         var projects = projects
         // (Another Mac has no page for them.)
         if !isPhone { projects.archived = nil }

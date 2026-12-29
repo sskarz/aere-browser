@@ -932,6 +932,89 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertNil(link.options(in: chat))
     }
 
+    /// Bug class: an agent that never asks any more, and nobody was warned.
+    @MainActor func testAModeThatNeverAsksIsOnlyPickedByWhoWasWarned() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.options] = ["claude": offered()]
+        mac[\.chatOptions] = [chat: offered()]
+        mac[\.plain] = []
+        mac[\.agents] = [RemoteAgent(kind: "claude", name: "Claude Code")]
+        link.wake()
+        link.watch(chat)
+        await wait("options") { link.options(in: chat) != nil }
+        func mode() -> String? { link.options(in: chat)?.last?.value }
+        XCTAssertFalse(link.takesFreeModes, "an Aere from before that")
+        link.pick("never", for: "mode", isSure: true, in: chat)
+        XCTAssertFalse(link.hasPresses, "that Mac would refuse it")
+
+        link.sleep()
+        link.unwatch(chat)
+        mac[\.takesFreeModes] = true
+        link.wake()
+        link.watch(chat)
+        await wait("it can") { link.isFresh && link.takesFreeModes }
+        mac.send(.options(RemoteOptions(agent: "claude", chat: chat, options: offered())))
+        await wait("options") { link.options(in: chat) != nil }
+        link.pick("never", for: "mode", in: chat)
+        XCTAssertFalse(link.hasPresses, "nobody was warned")
+        link.pick("never", for: "mode", isSure: true, in: chat)
+        XCTAssertEqual(mode(), "never")
+        await wait("taken") { !link.hasPresses }
+        XCTAssertTrue(mac.requests.contains { if case .option(_, chat, "mode", "never", true) = $0 { true } else { false } })
+        link.pick("auto", for: "mode", in: chat)
+        await wait("taken") { !link.hasPresses }
+        XCTAssertTrue(mac.requests.contains { if case .option(_, chat, "mode", "auto", nil) = $0 { true } else { false } })
+
+        link.startChat(agent: "claude", text: "Hello", picks: ["mode": "never"], isSure: true)
+        await wait("the new chat says so too") { mac.requests.contains { if case .newChat(_, _, _, _, _, RemoteChatSetup(picks: ["mode": "never"], isSure: true), _, _) = $0 { true } else { false } } }
+    }
+
+    /// Bug class: a switch that jumps back, or stays where the Mac didn't take it.
+    @MainActor func testHowAgentsWorkIsSeenAndChangedFromHere() async {
+        let mac = FakeMac(), link = known(mac)
+        link.wake()
+        let page = Task { await link.followSettings() }
+        await wait("there") { link.isFresh }
+        XCTAssertFalse(link.takesSettings, "an Aere from before that")
+        XCTAssertFalse(mac.requests.contains { if case .settings = $0 { true } else { false } }, "and it isn't asked")
+
+        // The page is open while that Mac gets a newer Aere.
+        link.sleep()
+        mac[\.agentSettings] = RemoteSettings(agents: [.init(kind: "claude", name: "Claude Code", options: offered())], answersProjects: false, atOnce: nil, automatic: 4)
+        link.wake()
+        await wait("settings") { link.shownSettings != nil }
+        XCTAssertEqual(link.shownSettings?.limit, 4)
+        func usual(_ id: String) -> String? { link.shownSettings?.agent("claude")?.options.first { $0.id == id }?.value }
+
+        mac[\.isMute] = true
+        let first = Task { await link.change(.usual(agent: "claude", option: "model", value: "haiku")) }
+        await wait("at once") { usual("model") == "haiku" }
+        let second = Task { await link.change(.usual(agent: "claude", option: "model", value: "opus")) }
+        await wait("the later one counts") { usual("model") == "opus" }
+        let most = Task { await link.change(.atOnce(6)) }
+        await wait("with it") { link.shownSettings?.limit == 6 }
+        mac[\.isMute] = false
+        await wait("asked") { mac.requests.count { if case .changeSetting = $0 { true } else { false } } == 3 }
+        for ask in mac.requests { if case .changeSetting(let id, _) = ask { mac.send(.done(id: id, problem: nil)) } }
+        let answers = await [first.value, second.value, most.value]
+        XCTAssertEqual(answers, [nil, nil, nil])
+        await wait("taken") { link.goingSettings.isEmpty && usual("model") == "opus" && link.shownSettings?.atOnce == 6 }
+
+        mac[\.refusal] = "Not there."
+        let refused = await link.change(.answersProjects(true))
+        XCTAssertEqual(refused, "Not there.")
+        XCTAssertEqual(link.shownSettings?.answersProjects, false, "as it was")
+
+        // Left to the agent itself, and to a mode of its own again.
+        _ = await link.change(.usual(agent: "claude", option: "mode", value: nil))
+        XCTAssertEqual(link.shownSettings?.agent("claude")?.keepsOwnMode, true)
+        _ = await link.change(.usual(agent: "claude", option: "mode", value: "never", isSure: true))
+        await wait("a mode") { link.shownSettings?.agent("claude")?.keepsOwnMode == nil && usual("mode") == "never" }
+
+        page.cancel()
+        await wait("nobody looks any more") { if case .settings(false)? = mac.requests.last { true } else { false } }
+    }
+
     /// Bug class: a name that jumps back until the Mac's list comes, or a chat that is gone here and still there.
     @MainActor func testWhatIsDoneToAChatShowsAtOnceAndGoesBackIfRefused() async {
         let mac = FakeMac(), link = known(mac), plain = RemoteThread(id: UUID(), title: "Trip", agent: "codex", agentName: "Codex")

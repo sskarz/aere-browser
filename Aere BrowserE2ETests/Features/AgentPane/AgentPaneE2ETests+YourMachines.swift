@@ -1466,15 +1466,23 @@ extension AgentPaneE2ETests {
         phone.ask(.card(id: "always", chat: key, card: UUID(), action: "allowAlways", words: nil))
         _ = await waitUntil(timeout: 5) { phone.answer(to: "always") != nil }
         XCTAssertEqual(phone.answer(to: "always"), .some(RemotePhoneLimits.onlyOnTheMac))
-        // Nor the agent's own "always".
-        phone.ask(.answer(id: "agents", chat: key, request: question.id, option: "always", words: nil))
-        _ = await waitUntil(timeout: 5) { phone.answer(to: "agents") != nil }
-        XCTAssertEqual(phone.answer(to: "agents"), .some(RemotePhoneLimits.onlyOnTheMac))
         XCTAssertNotNil(coordinator.pendingPermission)
 
         phone.ask(.answer(id: "once", chat: key, request: question.id, option: "allow", words: nil))
         _ = await waitUntil(timeout: 5) { phone.answer(to: "once") != nil && coordinator.pendingPermission == nil }
         XCTAssertEqual(phone.answer(to: "once"), .some(nil))
+        XCTAssertNil(coordinator.pendingPermission)
+
+        // (2026-12-29) What the agent itself offers to allow for good can be allowed here too.
+        XCTAssertEqual(phone.projects.last?.takesFreeModes, true)
+        _ = await waitUntil(timeout: 5) { !coordinator.isBusy }
+        XCTAssertTrue(coordinator.send("[ask always]", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission != nil }
+        let next = try XCTUnwrap(coordinator.pendingPermission)
+        XCTAssertEqual(next.options.first { $0.id == "always" }?.kind, "allow_always")
+        phone.ask(.answer(id: "agents", chat: key, request: next.id, option: "always", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "agents") != nil && coordinator.pendingPermission == nil }
+        XCTAssertEqual(phone.answer(to: "agents"), .some(nil))
         XCTAssertNil(coordinator.pendingPermission)
 
         // Its key says "a Mac" the next time: it stays the phone that was allowed.
@@ -1948,8 +1956,8 @@ extension AgentPaneE2ETests {
         addTeardownBlock { @MainActor in AgentPaneOptionsMemory.clear() }
         let phone = try await allowedPhone(), key = coordinator.projectKey
         func live() -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == key && $0.phase != .closed } }
-        func send(_ id: String, mode: String) async -> String? {
-            phone.ask(.send(id: id, project: space, chat: key, text: "Go on", next: RemoteNextAgent(agent: "codex", picks: ["mode": mode])))
+        func send(_ id: String, mode: String, isSure: Bool? = nil) async -> String? {
+            phone.ask(.send(id: id, project: space, chat: key, text: "Go on", next: RemoteNextAgent(agent: "codex", picks: ["mode": mode], isSure: isSure)))
             _ = await waitUntil(timeout: 12) { phone.answer(to: id) != nil }
             return phone.answer(to: id) ?? "no answer"
         }
@@ -1973,6 +1981,10 @@ extension AgentPaneE2ETests {
         let refused = await send("m4", mode: "bypassPermissions")
         XCTAssertEqual(refused, RemotePhoneLimits.onlyOnTheMac)
         await isIn("auto")
+        // Unless the person was warned.
+        let sure = await send("m7", mode: "bypassPermissions", isSure: true)
+        XCTAssertNil(sure)
+        await isIn("bypassPermissions")
 
         // Asleep, and its agent takes its time to come up for a message.
         controller.agentPaneController.closeChat(try XCTUnwrap(live()), ask: false)
@@ -1989,7 +2001,7 @@ extension AgentPaneE2ETests {
         rig.launcher.holdsStart = false
         rig.launcher.clients.last?.releaseStart()
         await isIn("plan")
-        XCTAssertEqual(live()?.entries.compactMap { if case .user(let text, _) = $0.kind, !EarlierChats.isNote(from: $0.from) { text } else { nil } }, ["Plan the site", "Go on", "Go on", "Go on"])
+        XCTAssertEqual(live()?.entries.compactMap { if case .user(let text, _) = $0.kind, !EarlierChats.isNote(from: $0.from) { text } else { nil } }, ["Plan the site", "Go on", "Go on", "Go on", "Go on"])
     }
 
     /// (iPhone, 2026-12-25) The earlier chat isn't open on the Mac any more: it is opened first, so nothing said in it is missing.
@@ -2366,6 +2378,103 @@ extension AgentPaneE2ETests {
         XCTAssertNotNil(phone.answer(to: "o3") ?? nil)
         XCTAssertEqual(value("model", of: new), models.value, "said before the answer")
         XCTAssertEqual(chat.permissionOption?.currentValue, other)
+
+        // (2026-12-29) Once the phone warned the person it is taken, in this chat and in a new one.
+        phone.ask(.option(id: "o4", chat: new, option: "mode", value: "bypassPermissions", isSure: true))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "o4") != nil }
+        XCTAssertEqual(phone.answer(to: "o4"), .some(nil))
+        XCTAssertEqual(chat.configOptions.first { $0.category == "mode" }?.currentValue, "bypassPermissions")
+        let free = UUID()
+        phone.ask(.newChat(id: "n3", chat: free, folder: nil, agent: "claude", text: "And the moss", setup: RemoteChatSetup(picks: ["mode": "bypassPermissions"], isSure: true)))
+        _ = await waitUntil(timeout: 8) { panes.chats.first { $0.projectKey == free }?.configOptions.first { $0.category == "mode" }?.currentValue == "bypassPermissions" }
+        XCTAssertEqual(phone.answer(to: "n3"), .some(nil))
+        XCTAssertEqual(panes.chats.first { $0.projectKey == free }?.configOptions.first { $0.category == "mode" }?.currentValue, "bypassPermissions")
+        XCTAssertEqual(value("mode", of: nil), "auto", "the next one asks again")
+    }
+
+    /// (iPhone, 2026-12-29) How agents work here, seen and changed from the phone: the same settings as in Settings ▸ AI Agents.
+    func testThePhoneSetsHowAgentsWork() async throws {
+        let (rig, _, _, _, _, _) = try await machinesRig()
+        var options = FakePaneChatClient.sampleOptions
+        let at = try XCTUnwrap(options.firstIndex { $0.category == "mode" })
+        options[at].choices = [.init(value: "auto", name: "Auto"), .init(value: "plan", name: "Plan"), .init(value: "bypassPermissions", name: "Bypass Permissions")]
+        options[at].currentValue = "auto"
+        rig.launcher.optionsByKind[.claude] = options
+        AgentPaneOptionsMemory.remember(options, for: .claude)
+        let modeID = options[at].id, models = try XCTUnwrap(options.first(where: \.isModel)), model = try XCTUnwrap(models.choices.first { $0.value != models.currentValue }?.value)
+        let defaults = AereSettings.shared.defaults, keys = [AgentPanePermissionDefault.usualKey(.claude), AgentPaneChat.rememberedKey(.claude, models.id)]
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            keys.forEach { defaults.removeObject(forKey: $0) }
+            ProjectAnswers.resetForTests()
+            AgentRunSlots.shared.chosenLimit = nil
+        }
+        let phone = try await allowedPhone()
+        func said() -> RemoteSettings? { phone.events.reversed().lazy.compactMap { if case .settings(let said) = $0 { said } else { nil } }.first }
+        func usual(_ id: String) -> String? { said()?.agent("claude")?.options.first { $0.id == id }?.value }
+        func offered() -> RemoteOption? { phone.events.reversed().lazy.compactMap { if case .options(let said) = $0, said.agent == "claude", said.chat == nil { said.options.first { $0.kind == "mode" } } else { nil } }.first }
+        func change(_ id: String, _ change: RemoteSettingChange) async -> String? {
+            phone.ask(.changeSetting(id: id, change))
+            _ = await waitUntil(timeout: 5) { phone.answer(to: id) != nil }
+            return phone.answer(to: id) ?? "no answer"
+        }
+        _ = await waitUntil(timeout: 5) { offered() != nil }
+        XCTAssertEqual(phone.projects.last?.takesSettings, true)
+        XCTAssertNil(said(), "only while its page is open there")
+        phone.ask(.settings(true))
+        _ = await waitUntil(timeout: 5) { said() != nil }
+        XCTAssertEqual(usual(modeID), "auto")
+        XCTAssertEqual(said()?.limit, AgentRunSlots.shared.automaticLimit)
+
+        let first = await change("s1", .usual(agent: "claude", option: models.id, value: model))
+        XCTAssertNil(first)
+        XCTAssertEqual(usual(models.id), model, "said before the answer")
+        XCTAssertEqual(AgentPaneOptionsMemory.predicted(for: .claude).first(where: \.isModel)?.currentValue, model)
+        let planned = await change("s2", .usual(agent: "claude", option: modeID, value: "plan"))
+        XCTAssertNil(planned)
+        XCTAssertEqual(AgentPanePermissionDefault.usual(for: .claude, in: options[at]), "plan")
+
+        // One that never asks, only after a warning. The phone's own chats don't start in it by themselves, but it hears of it.
+        let refused = await change("s3", .usual(agent: "claude", option: modeID, value: "bypassPermissions"))
+        XCTAssertEqual(refused, RemotePhoneLimits.onlyOnTheMac)
+        XCTAssertEqual(usual(modeID), "plan")
+        let sure = await change("s4", .usual(agent: "claude", option: modeID, value: "bypassPermissions", isSure: true))
+        XCTAssertNil(sure)
+        XCTAssertEqual(usual(modeID), "bypassPermissions")
+        _ = await waitUntil(timeout: 5) { offered()?.usual == "bypassPermissions" }
+        XCTAssertEqual(offered()?.usual, "bypassPermissions")
+        XCTAssertNotEqual(offered()?.value, "bypassPermissions")
+
+        let own = await change("s5", .usual(agent: "claude", option: modeID, value: nil))
+        XCTAssertNil(own)
+        XCTAssertEqual(said()?.agent("claude")?.keepsOwnMode, true)
+        for (id, wrong) in [("s6", RemoteSettingChange.usual(agent: "claude", option: models.id, value: nil)), ("s7", .usual(agent: "claude", option: modeID, value: "gone")),
+                            ("s8", .usual(agent: "nobody", option: modeID, value: "plan")), ("s9", .atOnce(40))] {
+            let answer = await change(id, wrong)
+            XCTAssertNotNil(answer, id)
+        }
+
+        let most = await change("s10", .atOnce(2)), answers = await change("s11", .answersProjects(true))
+        XCTAssertNil(most)
+        XCTAssertNil(answers)
+        XCTAssertEqual(AgentRunSlots.shared.chosenLimit, 2)
+        XCTAssertTrue(ProjectAnswers.isAllowed)
+        // Changed here: it shows there.
+        AgentPanePermissionDefault.setUsual("plan", for: .claude)
+        ProjectAnswers.isAllowed = false
+        _ = await waitUntil(timeout: 5) { said()?.answersProjects == false && usual(modeID) == "plan" }
+        XCTAssertEqual(said()?.answersProjects, false)
+        XCTAssertEqual(usual(modeID), "plan")
+
+        let mac = await RemoteHostActions.perform(.changeSetting(id: "s12", .answersProjects(true)), device: "mac", isPhone: false)
+        XCTAssertEqual(mac, RemotePhoneLimits.onlyOnTheMac)
+        phone.ask(.settings(false))
+        phone.ask(.tryAlert(id: "after"))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "after") != nil }
+        let count = phone.events.count { if case .settings = $0 { true } else { false } }
+        AgentPanePermissionDefault.setUsual("auto", for: .claude)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(phone.events.count { if case .settings = $0 { true } else { false } }, count, "nobody looks any more")
     }
 
     /// (iPhone, 2026-12-25) What "/" offers here travels to the phone, and with Aere's own controls what they do.

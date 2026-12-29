@@ -299,6 +299,14 @@ public final class PhoneLink: Identifiable {
     private var switchesProjectAgents = false
     /// A folder can be made there (`makeFolder`).
     public private(set) var makesFolders = false
+    /// A mode in which an agent never asks can be picked there from here, and what one asks allowed for good. The person is warned first.
+    public private(set) var takesFreeModes = false
+    /// (PhoneSettings.swift) How the agents there work can be seen and changed.
+    public private(set) var takesSettings = false
+    /// As that Mac said last. Shown with what was just changed here: `shownSettings`.
+    var settings: RemoteSettings?
+    var goingSettings: [(id: UUID, change: RemoteSettingChange)] = []
+    @ObservationIgnored var settingsPages = 0
 
     @ObservationIgnored private let world: PhoneWorld
     /// How long a second of waiting takes.
@@ -895,8 +903,14 @@ public final class PhoneLink: Identifiable {
             switchesAgents = new.switchesAgents == true
             switchesProjectAgents = new.switchesProjectAgents == true
             makesFolders = new.makesFolders == true
+            takesFreeModes = new.takesFreeModes == true
+            takesSettings = new.takesSettings == true
             if !keepsNotes { notes = nil }
-            if !isFresh { askForNotes() }
+            if !takesSettings { settings = nil }
+            if !isFresh {
+                askForNotes()
+                askForSettings()
+            }
             offers = new.signIns
             if let addresses = new.addresses { mac.take(addresses: addresses) }
             if let about = new.about, mac.direct != nil {
@@ -959,6 +973,7 @@ public final class PhoneLink: Identifiable {
                 onKeep?()
             }
         case .notes(let new): notes = new
+        case .settings(let new): settings = new
         case .note(let id, let text): readings.removeValue(forKey: id)?.resume(returning: text.map(PhoneNoteText.text) ?? .gone)
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
         case .projectSetup(let project, let settings): setups[project] = settings
@@ -1090,14 +1105,15 @@ public final class PhoneLink: Identifiable {
     }
     public func commands(for agent: String) -> [RemoteAgentCommand] { mac.commands?[agent] ?? [] }
 
-    /// Changes a chat that is there. Shown at once; if that Mac refuses, it goes back and `pickProblem` says why.
-    public func pick(_ value: String, for option: String, in chat: UUID) {
-        guard let now = options(in: chat)?.first(where: { $0.id == option }), now.value != value, now.takes(value), RemotePhoneLimits.mayPick(value, for: now) else { return }
+    /// Changes a chat that is there. Shown at once; if that Mac refuses, it goes back and `pickProblem` says why. `isSure`: the person was
+    /// warned of a mode that may ask nothing.
+    public func pick(_ value: String, for option: String, isSure: Bool = false, in chat: UUID) {
+        guard let now = options(in: chat)?.first(where: { $0.id == option }), now.value != value, now.takes(value), RemotePhoneLimits.mayPick(value, for: now, isSure: isSure && takesFreeModes) else { return }
         pickProblems[chat] = nil
         picks += 1
         let mine = picks
         picking[chat, default: [:]][option] = (value, mine)
-        press({ .option(id: $0, chat: chat, option: option, value: value) }) { [weak self] problem in
+        press({ .option(id: $0, chat: chat, option: option, value: value, isSure: isSure ? true : nil) }) { [weak self] problem in
             // Another one was picked since.
             guard let self, self.picking[chat]?[option]?.press == mine else { return }
             self.picking[chat]?[option] = nil
@@ -1564,10 +1580,10 @@ public final class PhoneLink: Identifiable {
     /// that its page can be opened at once. `agent`: one of `agents`; nil: that Mac picks. `folder`: a path there (`folders`); nil: none.
     /// `ownCopy`: for a git folder (`RemoteFolders.Folder.isGit`); nil: as that Mac did last. `picks`: what the person changed in
     /// `options(for:)`, by `RemoteOption.id`. All but the agent only where `takesPicks` is true. `goesOnFrom`: a chat of that Mac outside
-    /// projects that this one goes on from, where that one worked: only where `mayGoOn(from:)`.
+    /// projects that this one goes on from, where that one worked: only where `mayGoOn(from:)`. `isSure`: as in `pick`.
     @discardableResult
-    public func startChat(agent: String?, text: String, files: [PhoneFile] = [], folder: String? = nil, ownCopy: Bool? = nil, picks: [String: String] = [:], goesOnFrom: UUID? = nil) -> UUID {
-        let chat = UUID(), setup = picks.isEmpty && ownCopy == nil && goesOnFrom == nil ? nil : RemoteChatSetup(picks: picks, ownCopy: ownCopy, goesOnFrom: goesOnFrom)
+    public func startChat(agent: String?, text: String, files: [PhoneFile] = [], folder: String? = nil, ownCopy: Bool? = nil, picks: [String: String] = [:], isSure: Bool = false, goesOnFrom: UUID? = nil) -> UUID {
+        let chat = UUID(), setup = picks.isEmpty && ownCopy == nil && goesOnFrom == nil ? nil : RemoteChatSetup(picks: picks, ownCopy: ownCopy, goesOnFrom: goesOnFrom, isSure: isSure ? true : nil)
         wentOnFrom[chat] = goesOnFrom
         send(Outgoing(id: UUID(), project: RemoteWire.noProject, chat: chat, text: Self.said(text, with: files), files: files.isEmpty ? nil : files, startsChat: true,
                       start: Start(agent: agent, folder: folder, setup: setup)))
@@ -1623,10 +1639,10 @@ public final class PhoneLink: Identifiable {
 
     /// The same for a new thread of `project`, in its folder or a copy of its own, as the project says. Only where `startsThreads` is true.
     @discardableResult
-    public func startThread(in project: UUID, agent: String?, text: String, files: [PhoneFile] = [], picks: [String: String] = [:]) -> UUID {
+    public func startThread(in project: UUID, agent: String?, text: String, files: [PhoneFile] = [], picks: [String: String] = [:], isSure: Bool = false) -> UUID {
         let chat = UUID()
         send(Outgoing(id: UUID(), project: project, chat: chat, text: Self.said(text, with: files), files: files.isEmpty ? nil : files, startsChat: true,
-                      start: Start(agent: agent, setup: picks.isEmpty ? nil : RemoteChatSetup(picks: picks), project: project)))
+                      start: Start(agent: agent, setup: picks.isEmpty ? nil : RemoteChatSetup(picks: picks, isSure: isSure ? true : nil), project: project)))
         return chat
     }
 

@@ -44,6 +44,10 @@ public final class PhoneDemo: @unchecked Sendable {
     private var setups: [UUID: RemoteProjectSettings] = [:]
     /// What a new chat with each agent starts with, and what the chats are on.
     private var usual = ["claude": PhoneDemo.claude, "codex": PhoneDemo.codex]
+    /// Its Settings: what isn't in `usual`, and the modes in which an agent never asks that new chats there start in.
+    private var settings = RemoteSettings(agents: [], answersProjects: false, atOnce: nil, automatic: 4)
+    private var freeModes: [String: String] = [:]
+    private var followsSettings = false
     private var picked: [UUID: [RemoteOption]] = [:]
     /// The pictures of websites that the person pressed.
     private var pressed: Set<String> = []
@@ -166,7 +170,7 @@ public final class PhoneDemo: @unchecked Sendable {
         var tool = RemoteTool(id: "install", title: "npm install sharp", kind: "execute", status: "pending")
         tool.detail = #"{"command":"npm install sharp","description":"Install the sharp package"}"#
         t4.state.ask = RemoteAsk(id: "perm-demo-1", tool: tool, options: [
-            .init(id: "always", name: "Always Allow", kind: "allow_always"), .init(id: "once", name: "Allow", kind: "allow_once"), .init(id: "no", name: "Reject", kind: "reject_once"),
+            .init(id: "always", name: "Always allow npm install", kind: "allow_always"), .init(id: "once", name: "Allow", kind: "allow_once"), .init(id: "no", name: "Reject", kind: "reject_once"),
         ])
         var bakery = chat(bakeryLead, Self.bakery, "Bakery app", isLead: true, status: "needsYou", [
             entry(1, "user", "Let people order bread for the next morning."),
@@ -258,7 +262,7 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut, switchesProjectAgents: true, makesFolders: true)
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true)
     }
 
     // MARK: Another agent
@@ -467,6 +471,19 @@ public final class PhoneDemo: @unchecked Sendable {
         case .changeNote(let press, let change):
             self.change(change)
             done(press)
+        case .settings(let follows):
+            followsSettings = follows
+            saySettings()
+        case .changeSetting(let press, let change):
+            settings = settings.with(change)
+            if case .usual(let agent, let id, let value, _) = change, let index = usual[agent]?.firstIndex(where: { $0.id == id }), let option = usual[agent]?[index] {
+                let isFree = option.choices.contains { $0.value == value && $0.onlyThere == true }
+                if option.kind == "mode" { freeModes[agent] = isFree ? value : nil }
+                usual[agent]?[index].value = isFree || value == nil ? "auto" : value ?? option.value
+                sayUsual()
+            }
+            saySettings()
+            done(press)
         case .folders(let id, let path): line?.send(.folders(id: id, Self.folders(path, with: newFolders)))
         case .media(let id, let chat, let ask):
             if ask.press == .show { pressed.insert(ask.target) }
@@ -499,9 +516,9 @@ public final class PhoneDemo: @unchecked Sendable {
             if part.from == one.data.count { one.data.append(part.data) }
             files[part.file] = one
             line?.send(.file(id: id, RemoteFileState(have: one.data.count)))
-        case .option(let press, let chat, let option, let value):
+        case .option(let press, let chat, let option, let value, let isSure):
             var options = options(of: chat)
-            if let index = options.firstIndex(where: { $0.id == option && $0.takes(value) && RemotePhoneLimits.mayPick(value, for: $0) }) { options[index].value = value }
+            if let index = options.firstIndex(where: { $0.id == option && $0.takes(value) && RemotePhoneLimits.mayPick(value, for: $0, isSure: isSure == true) }) { options[index].value = value }
             picked[chat] = options
             sayOptions(of: chat)
             done(press)
@@ -606,6 +623,7 @@ public final class PhoneDemo: @unchecked Sendable {
             // As on a real Mac: the next one starts the same, but the mode is each chat's own.
             usual[state.agent] = zip(usual[state.agent] ?? [], options).map { $0.kind == "mode" ? $0 : $1 }
             sayUsual()
+            saySettings()
             // As on a Mac: the chat goes on, with a line where the other agent takes over.
             var entries = before?.entries ?? []
             var last = entries.map(\.id).max() ?? 0
@@ -624,7 +642,7 @@ public final class PhoneDemo: @unchecked Sendable {
         case .answer(let press, let chat, _, let option, _):
             done(press)
             guard streams[chat]?.chat.state.ask != nil else { return }
-            isInstalled = chat == Self.t4 && option == "once"
+            isInstalled = chat == Self.t4 && ["once", "always"].contains(option)
             change(chat) { $0.state.ask = nil }
             if chat == Self.bakeryLead { work(in: chat, step: "Building the order page", then: "Thanks. The order page follows your answer now.") }
             else if isInstalled { work(in: chat, step: "Installing sharp", then: "Installed. Making 214 small photos now.") }
@@ -668,9 +686,24 @@ public final class PhoneDemo: @unchecked Sendable {
 
     private func options(of chat: UUID) -> [RemoteOption] { picked[chat] ?? usual[streams[chat]?.chat.state.agent ?? "claude"] ?? [] }
     private func sayOptions(of chat: UUID) { if let state = streams[chat]?.chat.state { line?.send(.options(RemoteOptions(agent: state.agent, chat: chat, options: options(of: chat)))) } }
+    private func saySettings() {
+        guard followsSettings else { return }
+        settings.agents = [("claude", "Claude Code"), ("codex", "Codex")].map { kind, name in
+            RemoteSettings.Agent(kind: kind, name: name, options: (usual[kind] ?? []).map { option in
+                var option = option
+                if option.kind == "mode", let free = freeModes[kind] { option.value = free }
+                return option
+            }, keepsOwnMode: settings.agent(kind)?.keepsOwnMode)
+        }
+        line?.send(.settings(settings))
+    }
     private func sayUsual() {
         for (agent, options) in usual {
-            line?.send(.options(RemoteOptions(agent: agent, options: options)))
+            line?.send(.options(RemoteOptions(agent: agent, options: options.map { option in
+                var option = option
+                if option.kind == "mode" { option.usual = freeModes[agent] }
+                return option
+            })))
             line?.send(.commands(RemoteAgentCommands(agent: agent, commands: Self.commands)))
         }
     }
