@@ -669,6 +669,13 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         let file = scratch.appendingPathComponent(".agents/skills/aere-artifacts/SKILL.md")
         XCTAssertNotNil(ArtifactSkill.file.install(for: .codex, home: scratch))
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), ArtifactSkill.text)
+        // What only a design needs stands beside it, and comes back when it is gone or old.
+        let designs = file.deletingLastPathComponent().appendingPathComponent("designs.md")
+        XCTAssertTrue(ArtifactSkill.text.contains("designs.md"))
+        XCTAssertEqual(try String(contentsOf: designs, encoding: .utf8), ArtifactSkill.designs)
+        try Data("# Designs (aere-artifacts)\nold".utf8).write(to: designs)
+        ArtifactSkill.file.migrateInstalled(home: scratch)
+        XCTAssertEqual(try String(contentsOf: designs, encoding: .utf8), ArtifactSkill.designs)
         // An earlier Aere's copy is brought up to date; a file of someone else's is left alone.
         try Data("---\nname: aere-artifacts\nold".utf8).write(to: file)
         ArtifactSkill.file.migrateInstalled(home: scratch)

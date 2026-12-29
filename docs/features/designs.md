@@ -48,6 +48,7 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 
 ## For agents
 
+- What an agent is told is what there is and how it fits together, never how to work or what looks good. An agent that makes no design carries only the kind and two inputs; the rest is in `designs.md` beside the `aere-artifacts` skill (`ArtifactSkill.designs`).
 - `create_artifact` with `kind: "design"`; `update_artifact` with `file` replaces or adds one frame; `edit_artifact` with `file` changes a part, `design.json` included.
 - `read_artifact` with `picture` answers with the frame drawn (or the whole canvas) and what is wrong with it: files that don't load, links that go nowhere, words that are cut off or hard to read.
 - A design opens by itself beside the chat that makes it, only while that chat is on screen and nothing else is open there.

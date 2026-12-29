@@ -13,7 +13,29 @@ import Foundation
 
 nonisolated enum ArtifactSkill {
     static let folderName = "aere-artifacts"
-    static let file = AereSkillFile(name: folderName, text: text)
+    static let file = AereSkillFile(name: folderName, text: text, guide: .init(file: "designs.md", text: designs))
+
+    /// Only an agent that makes a design reads it. What there is and how it fits together, nothing about how to work or what looks good.
+    static let designs = """
+    # Designs (aere-artifacts)
+
+    A design is a canvas with frames side by side. Each frame is an HTML page of its own, and the person changes it by hand: words, colours, sizes, places.
+
+    - The canvas runs no scripts, so what a script would draw is missing there. Inline SVG shows.
+    - data-name="Price" on an element is its name for the person. A colour that is a CSS variable on :root is changed in one place.
+    - Links between frames: <a href="pay.html">, or data-goes-to="pay.html" on any element. Play follows them.
+    - One frame: create_artifact with content. Several: a folder with one .html per frame, and design.json if they shouldn't just stand in a row:
+      {"frames": [{"name": "Cart", "file": "cart.html", "width": 390, "x": 0, "y": 0, "height": 844}, {"name": "Pay", "file": "pay.html", "width": 390, "x": 486, "y": 0}]}
+      Without height a frame is as tall as its page.
+    - update_artifact with file replaces or adds one frame, edit_artifact with file changes a part of one. All you save in one turn is one version.
+    - read_artifact with picture: true and file shows a frame as it is drawn, and what is wrong on it.
+    - The person's own changes are versions "by you". A frame they changed can be replaced once you have read it again.
+    - Dials are controls for this one design that the person can turn, in design.json beside frames:
+      "dials": [{"id": "accent", "name": "Accent", "kind": "color", "value": "#d9482b", "options": ["#d9482b", "#2f6fde"]}, {"id": "round", "name": "Corners", "kind": "range", "value": 12, "min": 0, "max": 32, "step": 2, "unit": "px"}, {"id": "badge", "name": "Show the badge", "kind": "switch", "value": true}, {"id": "tone", "name": "Tone", "kind": "choice", "value": "calm", "options": ["calm", "loud"]}]
+      Colours and ranges come to every page as CSS variables (--accent, --round), over the page's own of that name; switches and choices as attributes: html[data-badge="on"], html[data-tone="calm"].
+    - list_artifacts says which design is the project's house style (its colours, letters and tone). The person picks it in a design's ··· menu.
+
+    """
 
     static let text = """
     ---
@@ -27,7 +49,7 @@ nonisolated enum ArtifactSkill {
 
     ## When to make one
 
-    - Make one for: a report, plan or comparison longer than about 25 lines; any mockup, screen, flow, poster, prototype, page or slide deck; a diagram of a flow or system; an image.
+    - Make one for: a report, plan or comparison longer than about 25 lines; any mockup, prototype, page or slide deck; a diagram of a flow or system; an image.
     - Don't for: short answers (say them in chat), code changes (they go in the repo and its branches), secrets (never put a key or token in an artifact).
     - One artifact per thing. To change it later use update_artifact or edit_artifact, never a second copy.
 
@@ -49,31 +71,11 @@ nonisolated enum ArtifactSkill {
 
     ## Kinds
 
-    - design: how something looks: screens, a flow, a poster, a few directions to choose from. See "Designs" below. Anything the person will want to move, reword or recolour by hand.
-    - page: something that works: a prototype with real behaviour, a report, slides. One HTML document. Put everything in it, or pass path with a folder holding index.html and relative assets.
+    - design: how something looks (screens, a flow, a poster): HTML frames on a canvas, which the person moves, rewords and recolours by hand. designs.md beside this file has its files, links, dials and house style.
+    - page: one HTML document that works (a prototype, a report, slides). Put everything in it, or pass path with a folder holding index.html and relative assets.
     - doc: Markdown. ```mermaid blocks become diagrams.
     - diagram: Mermaid source, or SVG.
     - image: a PNG, JPEG, WebP or GIF file, via path.
-
-    ## Designs
-
-    A design is a canvas with frames side by side. Each frame is an HTML page of its own. The person changes them by hand: words, colours, sizes, places. So write pages that are easy to change:
-
-    - Plain HTML and CSS, no scripts: the canvas runs none, so whatever a script would draw is missing there. Charts and icons as inline SVG.
-    - Real layout (flex, grid, gap, padding), real text in real elements, colours as CSS variables on :root. One thing, one element. data-name="Price" on an element names it for the person.
-    - Links between frames: <a href="pay.html">, or data-goes-to="pay.html" on any element. Play follows them.
-    - One frame: create_artifact with content. Several: a folder with one .html per frame, and design.json if they shouldn't just stand in a row:
-      {"frames": [{"name": "Cart", "file": "cart.html", "width": 390, "x": 0, "y": 0, "height": 844}, {"name": "Pay", "file": "pay.html", "width": 390, "x": 486, "y": 0}]}
-      Without height a frame is as tall as its page. Leave about 96 between frames. Usual widths: 390 phone, 820 tablet, 1280 computer.
-    - Let the person see it grow: create the design with its first frame, then add each next one with update_artifact and file. All you do in one turn is one version.
-    - Dials are controls you give the person for this one design, in design.json beside frames:
-      "dials": [{"id": "accent", "name": "Accent", "kind": "color", "value": "#d9482b", "options": ["#d9482b", "#2f6fde"]}, {"id": "round", "name": "Corners", "kind": "range", "value": 12, "min": 0, "max": 32, "step": 2, "unit": "px"}, {"id": "badge", "name": "Show the badge", "kind": "switch", "value": true}, {"id": "tone", "name": "Tone", "kind": "choice", "value": "calm", "options": ["calm", "loud"]}]
-      Colours and ranges come to every page as CSS variables (--accent, --round), switches and choices as attributes: html[data-badge="on"], html[data-tone="calm"]. The variable goes over the page's own of that name. Add two to five where the person would want to try things.
-    - Look it over before you say it is done: read_artifact with picture: true and file, for each frame. Look at the picture yourself (does it hang together, is anything crowded, cut off or empty?), fix it, look again.
-    - The person's own changes are versions "by you". Read the frame again before you replace it, and keep theirs. For a small change use edit_artifact with file.
-    - "What I picked in a7: "button" with the words "Pay now", …" in a message is what they mean by "this".
-    - House style: in a project list_artifacts says which design is its house style. Read it first; use its colours, letters and tone. Asked for one, make a design that shows them (CSS variables on :root); the person picks it in its ··· menu.
-    - Draw what was asked, with its real words, no lorem ipsum. Avoid what every generated page looks like: purple gradients, a row of three icon cards, everything centred and rounded.
 
     ## Pages that work in Aere
 
