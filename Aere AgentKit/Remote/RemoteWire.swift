@@ -844,6 +844,9 @@ nonisolated public struct RemoteEntry: Codable, Equatable, Sendable, Identifiabl
     public var isProblem: Bool?
     /// Its questions are on the card: the transcript leaves it out.
     public var isOnCard: Bool?
+    /// (2026-12-29, one message when the work is done) Aere's note to a coordinator while other threads of the project still work: what
+    /// it answers is folded into the note's line, for the person to open. Aere sets it; nothing in the text does.
+    public var foldsAnswer: Bool?
     public var activity: RemoteActivity?
     /// One of Aere's cards as JSON; `text` says the same in words for an app that can't draw it.
     public var card: String?
