@@ -341,20 +341,39 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(mac.texts(chat).count, count)
     }
 
-    /// Allowed one right after the other: no message goes out that tells of nothing.
-    func testTwoStepsAllowedAtOnceAreEachToldOnce() throws {
-        machine = try Machine()
-        try machine.addCodex("--reviews")
-        let mac = try allowedMac()
-        let (_, chat) = try start(mac, "held both", agent: "codex")
+    private func allowBoth(_ mac: Mac, _ chat: UUID) {
         XCTAssertTrue(mac.until { mac.texts(chat).last == "went on without it" && mac.chats[chat]?.state.ask != nil })
         for title in ["git push", "curl example.com"] {
             XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask?.tool.title == title })
             XCTAssertNil(mac.press { .answer(id: $0, chat: chat, request: mac.chats[chat]?.state.ask?.id ?? "", option: "accept", words: nil) })
         }
-        XCTAssertTrue(mac.until { mac.texts(chat).contains { $0.hasPrefix("approved: {") && $0.contains("curl example.com") } }, "\(mac.texts(chat))")
+    }
+
+    /// The second is allowed while the agent still takes the first: one message speaks for both.
+    func testTwoStepsAllowedAtOnceAreEachToldOnce() throws {
+        machine = try Machine()
+        try machine.addCodex("--reviews")
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, "held both slowly", agent: "codex")
+        allowBoth(mac, chat)
+        func told() -> [String] { mac.texts(chat).filter { $0.hasPrefix("approved: ") } }
+        XCTAssertTrue(mac.until { !told().isEmpty && mac.isIdle(chat) }, "\(mac.texts(chat))")
         mac.until(1) { false }
-        XCTAssertFalse(mac.texts(chat).contains("approved: null"), "\(mac.texts(chat))")
+        XCTAssertEqual(told().count, 1, "\(told())")
+        for command in ["git push", "curl example.com"] { XCTAssertEqual(told().first?.components(separatedBy: command).count, 2, "\(told())") }
+    }
+
+    /// The agent takes neither: it gets no message about them.
+    func testStepsTheAgentDoesntTakeAreNotSpokenOf() throws {
+        machine = try Machine()
+        try machine.addCodex("--reviews")
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, "held both slowly refuses", agent: "codex")
+        allowBoth(mac, chat)
+        XCTAssertTrue(mac.until { mac.isIdle(chat) })
+        mac.until(1) { false }
+        XCTAssertTrue(mac.isIdle(chat))
+        XCTAssertFalse(mac.texts(chat).contains { $0.hasPrefix("approved: ") }, "\(mac.texts(chat))")
     }
 
     /// Allowed while a turn runs, it waits for the end of that turn. Stop takes it back: no later message brings it along.

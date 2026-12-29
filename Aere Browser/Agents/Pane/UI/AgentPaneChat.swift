@@ -1377,6 +1377,7 @@ final class AgentPaneChat {
     func setAside() {
         isSetAside = true
         holdsMessages = true
+        takeBackAllowed()
         cancel()
     }
 
@@ -1674,6 +1675,7 @@ final class AgentPaneChat {
     /// Another agent is about to take over: its turn stops, and what waits is taken out. What the person queued is in the box's draft
     /// (`takeDraftToRestore`). Undone by `giveBack`.
     func stopForNext() -> Unsent {
+        takeBackAllowed()
         isSetAside = true
         holdsMessages = true
         var unsent = Unsent()
@@ -3326,8 +3328,10 @@ final class AgentPaneChat {
                 if isGoAhead {
                     let isTold = chat.allowedHeld.isEmpty ? true : await chat.passOnAllowed(client)
                     guard chat.phase == .running else { return }
-                    chat.queuedMessages.removeAll(where: Self.goesAhead)
-                    guard isTold, !chat.stopAskedThisTurn else {
+                    // (What was allowed after a Stop waits for the next one.)
+                    let isStopped = chat.stopAskedThisTurn
+                    if !isStopped { chat.queuedMessages.removeAll(where: Self.goesAhead) }
+                    guard isTold, !isStopped else {
                         chat.settleMessage(arrived: false)
                         chat.turnEnded(.cancelled)
                         return
@@ -3642,7 +3646,9 @@ final class AgentPaneChat {
 
     /// The message goes to the agent as any other and is the answer by itself (`ask_person`: its answers are messages anyway, and this one
     /// needn't wait for the turn's end). The others are answered with `answerQuestion`: the agent waits for the answer in its own form.
-    func isAnsweredByMessage(_ request: AgentChatPermissionRequest) -> Bool { localQuestions.contains(request.id) && request.form == nil }
+    func isAnsweredByMessage(_ request: AgentChatPermissionRequest) -> Bool {
+        localQuestions.contains(request.id) && request.form == nil && !request.isHeld
+    }
 
     /// What Aere tells the agent with that message. `beside`: what the person had ticked or typed on the card.
     func answerNote(beside: [String] = []) -> String {
@@ -3813,7 +3819,7 @@ final class AgentPaneChat {
         message.from == codexAnswerSource && message.text == AgentChatHeld.goAhead
     }
 
-    /// The person pressed Stop: what they allowed and the agent hasn't heard yet is gone, with its message.
+    /// Stopped, deleted or handed to another agent: what the person allowed and the agent hasn't heard yet is gone, with its message.
     private func takeBackAllowed() {
         allowedHeld = []
         queuedMessages.removeAll(where: Self.goesAhead)

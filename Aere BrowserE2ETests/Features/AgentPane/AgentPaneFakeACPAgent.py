@@ -52,7 +52,7 @@
 #           list what runs); reports how often it was asked what runs
 #   held    (codex, with --reviews) in Auto the agent's own reviewer refuses `git push`, as codex-cli 0.180 says it, and the turn goes on;
 #           "go ahead" then tells what thread/approveGuardianDeniedAction was given ("held both": two refusals;
-#           "held cancel": the turn then waits for Stop)
+#           "held cancel": the turn then waits for Stop; "slowly": that request is answered late; "refuses": with an error)
 #   inkwell (Inkwell) usage: ACP usage_update + the answer's usage and _meta.quota (+ quota/status_update with --usage);
 #           codex thread/tokenUsage/updated + account/rateLimits/updated
 #
@@ -1039,7 +1039,7 @@ def cx_prompt(msg):
             cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 2})
             delta("mcp result: " + result)
     elif "Go ahead" in text:
-        delta("approved: " + json.dumps(state.pop("approved", None), sort_keys=True))
+        delta("approved: " + (" and ".join(json.dumps(one, sort_keys=True) for one in state.pop("approved", [])) or "null"))
     elif "held" in text:
         for number, command in enumerate(["/bin/zsh -lc 'git push'", "curl example.com"][:2 if "both" in text else 1]):
             item = {"type": "commandExecution", "id": "h%d" % number, "command": command, "cwd": "/tmp", "aggregatedOutput": None, "exitCode": None}
@@ -1050,6 +1050,7 @@ def cx_prompt(msg):
             cx_notify("item/autoApprovalReview/completed", dict(review, completedAtMs=6, decisionSource="agent", review={
                 "status": "denied", "riskLevel": "high", "userAuthorization": "low", "rationale": "Nobody asked for it."}))
             cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "completedAtMs": 6, "item": dict(item, status="declined")})
+        state["approval"] = [word for word in ("slowly", "refuses") if word in text]
         delta("went on without it")
         if "cancel" in text:
             cancelled.wait(30)
@@ -1315,8 +1316,13 @@ def codex_main():
         elif method == "configRequirements/read" and REVIEWS:
             send({"id": msg["id"], "result": {"requirements": {"allowedApprovalsReviewers": ["user"]} if "--no-own-reviewer" in args else None}})
         elif method == "thread/approveGuardianDeniedAction" and REVIEWS:
-            state["approved"] = msg["params"]["event"]
-            send({"id": msg["id"], "result": {}})
+            if "slowly" in state.get("approval", []):
+                time.sleep(1.5)
+            if "refuses" in state.get("approval", []):
+                send({"id": msg["id"], "error": {"code": -32600, "message": "no such review"}})
+            else:
+                state.setdefault("approved", []).append(msg["params"]["event"])
+                send({"id": msg["id"], "result": {}})
         elif method == "thread/list":
             params = msg.get("params") or {}
             state["list_params"] = params

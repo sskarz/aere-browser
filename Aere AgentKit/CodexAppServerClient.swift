@@ -1030,7 +1030,7 @@ public actor CodexAppServerClient: AgentChatClient {
         let input = Self.input(content)
         let words = input.first?["text"] as? String ?? ""
         // (Codex's questions) An answer to them isn't one of the person's queued messages: nobody waits to hear it was read.
-        if AgentChatAsked.readable(words) == nil { steersWaiting.append(words) }
+        if AgentChatAsked.readable(words) == nil, words != AgentChatHeld.goAhead { steersWaiting.append(words) }
         do {
             _ = try await call("turn/steer", ["threadId": threadID, "expectedTurnId": turnID, "input": input],
                                timeout: Self.requestTimeout)
