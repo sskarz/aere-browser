@@ -185,6 +185,7 @@ final class ArtifactCanvas {
     /// Runs `then` once all that was changed is stored (or can't be).
     func saved(_ then: @escaping () -> Void) {
         call("aereCanvas.flush()") { [self] _ in
+            save()  // (one that couldn't be stored, once more)
             Task { @MainActor in
                 for _ in 0..<100 where isSaving { try? await Task.sleep(for: .milliseconds(30)) }
                 then()
@@ -194,6 +195,9 @@ final class ArtifactCanvas {
 
     /// It goes: `then` runs once it has told what was changed last.
     func leave(_ then: @escaping () -> Void) {
-        call("aereCanvas.flush()") { _ in then() }
+        call("aereCanvas.flush()") { [self] _ in
+            save()
+            then()
+        }
     }
 }
