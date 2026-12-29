@@ -6,6 +6,7 @@
 import AereAgentKit
 @testable import Aere_Browser
 import AppKit
+import WebKit
 import XCTest
 
 /// (docs/features/designs.md) Designs on the Mac: what an agent hands over, the person's changes as one version per sitting beside an agent's,

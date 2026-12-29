@@ -82,10 +82,10 @@ enum ArtifactCommentSending {
         }
         var found: [ArtifactCommentTarget] = []
         // (A copy from another project says who made the first one. No chat there can read this one.)
-        let maker = maker.flatMap { $0.projectSpaceID == project ? $0 : nil }
-        if let maker, !maker.isCoordinator {
-            found.append(target(maker))
-        } else if maker == nil, let record = record(artifact.chatKey), record.projectID == project, record.role == .thread {
+        let own = maker.flatMap { $0.projectSpaceID == project ? $0 : nil }
+        if let own, !own.isCoordinator {
+            found.append(target(own))
+        } else if own == nil, let record = record(artifact.chatKey), record.projectID == project, record.role == .thread {
             found.append(target(record))
         }
         let coordinator = coordinator(live.first { $0.projectSpaceID == project && $0.isCoordinator }, coordinatorRecord)
