@@ -119,7 +119,7 @@ nonisolated struct ProjectPluginListing: Codable, Equatable, Identifiable, Senda
         case work = "Work", design = "Design", data = "Data", coding = "Coding", writing = "Writing"
     }
 
-    struct Offer: Codable, Equatable, Sendable {
+    struct Offer: Codable, Hashable, Sendable {
         var market: ProjectMarket
         var source: ProjectPluginSource
         var version: String?

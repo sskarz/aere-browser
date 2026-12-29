@@ -71,7 +71,15 @@ final class AgentPluginsBoard {
     /// The agent whose page is open, in Settings and in its marketplace.
     var agent = AgentPaneAgentKind.claude { didSet { if agent != oldValue { tell() } } }
     /// The plugin whose page is open.
-    var listing: ProjectPluginListing? { didSet { if listing != oldValue { tell() } } }
+    var detail: Detail? { didSet { if detail != oldValue { tell() } } }
+
+    /// A plugin from a marketplace, or one that an agent has and no marketplace names.
+    struct Detail: Equatable {
+        var listing: ProjectPluginListing
+        /// The agent that has it, and its name there.
+        var own: AgentPaneAgentKind?
+        var ownID: String?
+    }
 
     /// The page's order.
     nonisolated static let kinds: [AgentPaneAgentKind] = [.claude, .codex, .antigravity, .opencode]
@@ -107,6 +115,11 @@ final class AgentPluginsBoard {
         guard look != looks[kind] else { return }
         looks[kind] = look
         tell()
+    }
+
+    func resetForTests() {
+        (Array(loads.values) + Array(changes.values)).forEach { $0.cancel() }
+        (looks, loads, changes, watchers, detail, agent) = ([:], [:], [:], [], nil, .claude)
     }
 
     // MARK: Reading

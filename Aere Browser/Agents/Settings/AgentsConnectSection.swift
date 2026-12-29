@@ -16,9 +16,9 @@
 //    `aere.settings.agents.disconnectAsk`            (Managing things) the shared question before Disconnect; it takes out
 //                                                    Aere's own entry and skills only (`AgentConnectFlow.disconnect`)
 //    `aere.settings.agents.connectMessage`           the result of the last action ("Codex is connected.", or what failed)
-//    `aere.settings.agents.tools.<target>`           (PR MCP servers & skills) "Tools & skills" on Claude Code, Codex, OpenCode
-//                                                    and Antigravity when they are on this Mac: their MCP servers and skills
-//                                                    (`AgentToolsSheetController`); also "Tools & Skills…" in the row's menu,
+//    `aere.settings.agents.tools.<target>`           "Plugins & skills" on Claude Code, Codex, OpenCode and Antigravity
+//                                                    when they are on this Mac: opens their page in Settings
+//                                                    (`AgentPluginsPage`); also "Plugins & Skills…" in the row's menu,
 //                                                    and Return on a row with no other button
 //
 //  (Settings redesign) There is no "Install skill" button and no preview card any more: a connected agent that takes a
@@ -81,7 +81,7 @@ final class AgentsConnectSection: AgentsSectionView {
     private var logos: [AereAgent: AgentBrandLogoView] = [:]
     private var rowViews: [AereAgent: KeyedItemView] = [:]
     private var moreButtons: [AereAgent: ScribbleMenuButton] = [:]
-    /// (PR MCP servers & skills) "Tools & skills" on an agent that is on this Mac (`aere.settings.agents.tools.<agent>`).
+    /// "Plugins & skills" on an agent that is on this Mac (`aere.settings.agents.tools.<agent>`).
     private var toolsButtons: [AereAgent: ScribbleNSButton] = [:]
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.agentFocusMark")
     /// Looks for the agents again (what "Agent programs on this Mac" did).
@@ -157,7 +157,7 @@ final class AgentsConnectSection: AgentsSectionView {
             let connect = ScribbleNSButton.flat("Connect", identifier: "aere.settings.agents.connect.\(raw)", target: self,
                                                 action: #selector(connectPressed(_:)))
             connect.tag = Self.index(of: agent)
-            let tools = ScribbleNSButton.flat("Tools & skills", identifier: "aere.settings.agents.tools.\(raw)", target: self,
+            let tools = ScribbleNSButton.flat("Plugins & skills", identifier: "aere.settings.agents.tools.\(raw)", target: self,
                                               action: #selector(toolsPressed(_:)))
             tools.tag = Self.index(of: agent)
             tools.setAccessibilityLabel("\(agent.displayName) tools and skills")
@@ -381,7 +381,7 @@ final class AgentsConnectSection: AgentsSectionView {
 
     // MARK: Actions
 
-    /// (PR MCP servers & skills) The agent's MCP servers and skills (`AgentToolsSheetController`).
+    /// The agent's page in Settings ▸ Plugins & Skills.
     @objc private func toolsPressed(_ sender: NSButton) {
         if let agent = Self.agent(at: sender.tag) { openTools(agent) }
     }
@@ -393,8 +393,9 @@ final class AgentsConnectSection: AgentsSectionView {
     }
 
     func openTools(_ agent: AereAgent) {
-        guard agentsOn, let window, hasTools(agent) else { return }
-        AgentToolsSheetController.present(agent.paneKind, in: window)
+        guard agentsOn, hasTools(agent) else { return }
+        AgentPluginsBoard.shared.agent = agent.paneKind
+        enclosing(AereSettingsTabsView.self)?.select("plugins")
     }
 
     @objc private func connectPressed(_ sender: NSButton) {
@@ -490,7 +491,7 @@ final class AgentsConnectSection: AgentsSectionView {
         }
         if let action { menu.own.append(.action(.init(action, "aere.menu.agent.connect") { [weak self] in self?.press(agent) })) }
         if hasTools(agent) {
-            menu.own.append(.action(.init("Tools & Skills…", "aere.menu.agent.tools") { [weak self] in self?.openTools(agent) }))
+            menu.own.append(.action(.init("Plugins & Skills…", "aere.menu.agent.tools") { [weak self] in self?.openTools(agent) }))
         }
         if canUpdate(agent) {
             menu.own.append(.action(.init("Update \(agent.displayName)", "aere.menu.agent.update") { [weak self] in self?.update(agent) }))

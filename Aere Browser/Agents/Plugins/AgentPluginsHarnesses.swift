@@ -323,7 +323,36 @@ nonisolated struct OpenCodePluginsHarness: AgentPluginsHarness {
         kept.write(all.filter { Self.object($0.entry).flatMap(Self.module) != plugin.id })
     }
 
+    /// `entry` with another version, and whatever else is in it.
+    static func renamed(_ entry: Any, to module: String) -> Any {
+        if var object = entry as? [String: Any] {
+            object["package"] = module
+            return object
+        }
+        if let list = entry as? [Any] { return [module] + list.dropFirst() }
+        return module
+    }
+
     func update(_ plugin: AgentPlugin, to pick: AgentPluginPick) async throws {
+        // (Its settings name the version: OpenCode fetches another one when they name that.)
+        if pick.id != plugin.id {
+            let kept = kept
+            kept.write(kept.read().map { off in
+                guard let entry = Self.object(off.entry), Self.module(entry) == plugin.id,
+                      let data = try? JSONSerialization.data(withJSONObject: Self.renamed(entry, to: pick.id), options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes]) else { return off }
+                return .init(file: off.file, list: off.list, entry: String(decoding: data, as: UTF8.self))
+            })
+            for file in files {
+                for list in Self.lists {
+                    try await AgentPluginFiles.change(file, makes: false) { data in
+                        let entries = (AgentToolsFiles.jsonObject(from: data)?[list] as? [Any] ?? []).filter { Self.module($0) == plugin.id }
+                        guard let entry = entries.last, let without = try AgentToolsConfigEdit.removing(fromListAt: [list], in: data, where: { Self.module($0) == plugin.id }) else { return nil }
+                        return try AgentToolsConfigEdit.appending(Self.renamed(entry, to: pick.id), toListAt: [list], in: without)
+                    }
+                }
+            }
+            return
+        }
         try await run(try await isNew() ? ["update", plugin.id] : [plugin.id, "--global", "--force"], "update \(plugin.name)")
     }
 

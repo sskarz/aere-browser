@@ -311,7 +311,85 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
         XCTAssertTrue(try read(file).contains("// my own settings"))
     }
 
+    func testANewerOpenCodePluginTakesTheOldOnesPlace() async throws {
+        let home = try scratch(), file = home.appendingPathComponent(".config/opencode/opencode.jsonc"), shelf = Shelf()
+        try write(Self.openCode.replacingOccurrences(of: #"["scope","#, with: #"["scope@1.0.0","#), file)
+        let harness = OpenCodePluginsHarness(tools: OpenCodeToolsHarness(program: program(home), run: Recorder().runner), kept: shelf.kept)
+        var setup = try await harness.setup(skills: [])
+        try await harness.update(setup.plugins[1], to: .init(id: "scope@1.1.0"))
+        setup = try await harness.setup(skills: [])
+        XCTAssertEqual(setup.plugins.map(\.id), ["quota@1.2.0", "scope@1.1.0"])
+        let list = try XCTUnwrap(AgentToolsFiles.jsonObject(at: file)?["plugin"] as? [Any])
+        XCTAssertEqual((list.last as? [Any])?.last as? [String: Int], ["level": 2], "with its options")
+        XCTAssertTrue(try read(file).contains("// my own settings"))
+        // One that is off stays off, and comes back as the newer one.
+        try await harness.turn(false, plugin: setup.plugins[0])
+        setup = try await harness.setup(skills: [])
+        let quota = try XCTUnwrap(setup.plugins.first { !$0.isOn })
+        try await harness.update(quota, to: .init(id: "quota@2.0.0"))
+        setup = try await harness.setup(skills: [])
+        XCTAssertEqual(setup.plugins.first { !$0.isOn }?.id, "quota@2.0.0")
+    }
+
+    // MARK: npm
+
+    func testWhatNpmSaysOfAPackage() throws {
+        let one = try XCTUnwrap(AgentNpmPackage(Data(#"{"name":"@me/plug","version":"1.2.0","description":"Shows\n limits","author":"Ann <ann@example.test> (https://example.test)"}"#.utf8)))
+        XCTAssertEqual([one.name, one.version, one.summary, one.maker], ["@me/plug", "1.2.0", "Shows limits", "Ann"], "an address of its maker's isn't shown")
+        let other = try XCTUnwrap(AgentNpmPackage(Data(#"{"name":"plug","version":"1.0.0","_npmUser":{"name":"bob"}}"#.utf8)))
+        XCTAssertEqual([other.summary, other.maker], ["", "bob"])
+        XCTAssertNil(AgentNpmPackage(Data(#""Not Found""#.utf8)))
+        XCTAssertEqual(AgentNpmPackage.address("@me/plug@1.0.0")?.absoluteString, "https://registry.npmjs.org/@me%2Fplug/latest")
+        XCTAssertNil(AgentNpmPackage.address("../-/all"))
+    }
+
+    func testOnlyAPinnedModuleHasANewerOne() async throws {
+        AgentNpmPackages.shared.resetForTests()
+        addTeardownBlock { MainActor.assumeIsolated { AgentNpmPackages.shared.resetForTests() } }
+        var asked = 0
+        AgentNpmPackages.testAnswer = { _ in
+            asked += 1
+            return Data(#"{"name":"quota","version":"1.10.0"}"#.utf8)
+        }
+        let isNew = await AgentNpmPackages.shared.check(["quota"]), again = await AgentNpmPackages.shared.check(["quota"])
+        XCTAssertEqual([isNew, again], [true, false])
+        XCTAssertEqual(asked, 1, "once an hour")
+        let board = AgentPluginsBoard(plugins: { _ in nil }, tools: { _ in nil })
+        func module(_ version: String?) -> AgentPlugin {
+            var plugin = AgentPlugin(id: "quota" + (version.map { "@" + $0 } ?? ""), version: version)
+            (plugin.slug, plugin.marketplace) = ("quota", "npm")
+            return plugin
+        }
+        XCTAssertEqual(board.newerModule(module("1.2.0"), in: .opencode), "1.10.0")
+        XCTAssertNil(board.newerModule(module("1.10.0"), in: .opencode))
+        XCTAssertNil(board.newerModule(module(nil), in: .opencode), "one without a version is always the newest")
+        XCTAssertNil(board.newerModule(module("latest"), in: .opencode))
+        XCTAssertNil(board.newerModule(module("1.2.0"), in: .claude))
+    }
+
+    // MARK: Words
+
+    func testARowSaysItInOneSentence() {
+        XCTAssertEqual(AgentPluginRowWords.firstSentence("Tidies pull requests. Use when\n the person asks."), "Tidies pull requests")
+        XCTAssertEqual(AgentPluginRowWords.firstSentence("Reads  v1.2 files\n"), "Reads v1.2 files")
+        XCTAssertEqual(AgentPluginRowWords.firstSentence("Your designs."), "Your designs")
+        XCTAssertEqual(AgentPluginRowWords.firstSentence(""), "")
+    }
+
     // MARK: Rules
+
+    func testAMarketplaceShowsWhatThisAgentCanAdd() {
+        func card(_ id: String, _ market: ProjectMarket) -> ProjectPluginListing {
+            var offer = ProjectPluginListing.Offer(market: market, source: ProjectPluginSource(repo: "a/b"))
+            offer.slug = id
+            return ProjectPluginListing(id: id, name: id, summary: "", offers: [offer])
+        }
+        let cards = [card("docs", .claude), card("figma", .codex), card("stitch", .antigravity), card("odd", .directory), card("theirs", .repo("x/y"))]
+        XCTAssertEqual(AgentPluginMarketPage.found(cards, typed: "", for: .claude).map(\.id), ["docs"], "the wider directory only when something is typed")
+        XCTAssertEqual(AgentPluginMarketPage.found(cards, typed: "odd", for: .claude).map(\.id), ["odd"])
+        XCTAssertEqual(AgentPluginMarketPage.found(cards, typed: "", for: .codex).map(\.id), ["figma"])
+        XCTAssertEqual(AgentPluginMarketPage.found(cards, typed: "theirs", for: .claude), [], "a project's own marketplace isn't the agent's")
+    }
 
     func testWhatCountsAsAnUpdateAndAsAName() {
         var offer = ProjectPluginListing.Offer(market: .claude, source: ProjectPluginSource(repo: "a/b"))

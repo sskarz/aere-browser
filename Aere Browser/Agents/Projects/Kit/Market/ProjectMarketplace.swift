@@ -122,6 +122,16 @@ final class ProjectMarketplace {
         return readAt[ask.key].map { now().timeIntervalSince($0) > Self.keptFor } ?? true
     }
 
+    /// Asks for the agents' own lists now: one of them has another marketplace.
+    func reload() {
+        ["claude-list", "codex-own"].forEach { readAt[$0] = nil }
+        guard let task, isLoading else { return load() }
+        Task { @MainActor [weak self] in
+            await task.value
+            self?.load()
+        }
+    }
+
     /// Asks for the lists that are due.
     func load() {
         if let lists = Self.testLists {

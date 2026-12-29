@@ -66,6 +66,11 @@ nonisolated enum ProjectPluginWords {
 
     /// When its scripts run by themselves: "Each time a chat starts and before a tool is used."
     static func scripts(_ contents: ProjectPluginContents) -> String? {
+        times(contents).map { "In Claude Code chats of this project, \($0)." }
+    }
+
+    /// "when a chat starts and before the agent does something"
+    static func times(_ contents: ProjectPluginContents) -> String? {
         guard !contents.hooks.isEmpty else { return nil }
         let known = ["SessionStart": "when a chat starts", "SessionEnd": "when a chat ends", "UserPromptSubmit": "when you send a message",
                      "PreToolUse": "before the agent does something", "PostToolUse": "after the agent does something", "Stop": "when the agent finishes",
@@ -79,7 +84,7 @@ nonisolated enum ProjectPluginWords {
             let time = known[hook.event] ?? "at other times"
             if !times.contains(time) { times.append(time) }
         }
-        return "In Claude Code chats of this project, \(list(times))."
+        return list(times)
     }
 
     /// All of it, a line each: "SessionStart: node start.js".
