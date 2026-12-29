@@ -4,7 +4,7 @@ The person reads, writes to and answers the agents that work in Aere on their Ma
 line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home
 and on a Wi-Fi that keeps devices apart.
 
-**State:** on TestFlight for Sanskar, and sent to Apple's beta review for a public link (2026-12-26). Alerts reached a real iPhone from a Dev Mac (2026-12-29), and are off in released apps until iCloud's Production side knows them. Not there yet: an iPad layout.
+**State:** on TestFlight for Sanskar, and sent to Apple's beta review for a public link (2026-12-26). Alerts reached a real iPhone from a Dev Mac (2026-12-29), not yet from a released Aere. Not there yet: an iPad layout.
 
 ## Two apps
 
@@ -262,9 +262,9 @@ Compared feature by feature on 2026-12-26.
   couldn't. Allow never does: it opens the app, which shows all of it and asks for Face ID, unless that is turned off.
 - **Both must use the same Apple Account.** They compare a word made from it before alerts are turned on, since otherwise none would
   ever arrive.
-- **On**: "Notifications" in Settings on the phone, for each Mac, with "Try It". The phone gets its address from Apple first, and the first try goes out 45 seconds
+- **On**: "Notifications" in Settings on the phone, for each Mac, with "Try It"; the Mac says so under Settings, Your Machines. The phone gets its address from Apple first, and the first try goes out 45 seconds
   after they were turned on: on a real iPhone (2026-12-29) one sent after 24 got lost.
-  A question that waits in that first minute may get lost the same way. The Mac lists it under Settings, Your Machines.
+  A question that waits in that first minute may get lost the same way.
 - The keys for alerts are in a keychain group of their own. The extension can read those, not the keys to the Macs.
 
 It uses Sync's iCloud container (`iCloud.com.sanskarthapa.Aere-Browser`, a zone `Alerts`), because that one is set up and its entitlement is
@@ -282,7 +282,7 @@ Before a release:
    also if the console lists no changes: the [subscriptions](https://developer.apple.com/forums/thread/853177) go with it. It can't be taken back. This is a deploy of its own after Sync's
    first one: each deploy adds what is new in Development.
 
-Until step 4 is done a released app doesn't offer alerts (`Alerts.areOut`): turning them on would fail each time. Debug builds do. A phone that already had them from a Debug build can still turn them off. `areOut` goes with step 4.
+All four are done (2026-12-29: `AereAlert` with `sealed` is in Production). A new field or record type needs another deploy, and the owner's yes.
 
 Development and Production share nothing: from step 4 on, a TestFlight phone gets alerts only from a released Aere, one built from Xcode only from a Dev one.
 Apple promises neither that a push arrives nor when, and iOS 26.4.0 is reported to lose this kind. If that is too poor in use, a small

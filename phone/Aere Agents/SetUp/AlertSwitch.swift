@@ -77,7 +77,7 @@ struct AlertOffer: View {
     @AppStorage(AlertOffer.key) private var wasOffered = false
 
     var body: some View {
-        if Alerts.areOut, !wasOffered, app.demo == nil, app.macs.links.contains(where: { $0.canAlert == true }), !app.macs.links.contains(where: \.hasAlerts) {
+        if !wasOffered, app.demo == nil, app.macs.links.contains(where: { $0.canAlert == true }), !app.macs.links.contains(where: \.hasAlerts) {
             HStack(spacing: 11) {
                 PenMark(.bell, side: 26)
                 Button { wasOffered = true; app.sheet = .settings } label: { Text("Hear from your agents").bold().multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect) }.buttonStyle(.pressRow)

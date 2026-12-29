@@ -35,7 +35,7 @@ struct SettingsScreen: View {
 
     private var links: [PhoneLink] { app.shown.links }
     /// Those whose alerts can be turned on, or are on.
-    private var alerting: [PhoneLink] { links.filter { $0.hasAlerts || (Alerts.areOut && $0.canAlert != nil) } }
+    private var alerting: [PhoneLink] { links.filter { $0.hasAlerts || $0.canAlert != nil } }
 
     var body: some View {
         NavigationStack(path: $pages) {
@@ -43,7 +43,6 @@ struct SettingsScreen: View {
                 SettingsGroup(title: "This iPhone") {
                     OwnerSwitch().padding(.vertical, 10)
                     if links.count == 1 { ForEach(alerting) { AlertSwitch(link: $0).padding(.vertical, 10) } }
-                    if alerting.isEmpty, !Alerts.areOut { Text("Notifications aren\u{2019}t in this test version yet.").font(.subheadline).soft().padding(.vertical, 12) }
                 }
                 if links.count > 1, !alerting.isEmpty {
                     SettingsGroup(title: "Notifications") { ForEach(alerting) { AlertSwitch(link: $0, isNamed: true).padding(.vertical, 10) } }
