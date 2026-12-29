@@ -2326,6 +2326,21 @@ final class AgentPaneChat {
         ProjectCoordinator.persist(self)
     }
 
+    /// The same version of an artifact, saved once more in this turn: its card says what is new. False: it has none here.
+    func refreshArtifactCard(_ card: ArtifactCard) -> Bool {
+        for entry in entries.reversed().prefix(Self.earlierToolSearch) {
+            if Self.startsTurn(entry) { return false }
+            guard case .card(let row) = entry.kind, case .artifact(let shown) = row.kind, shown.artifact == card.artifact, shown.version == card.version,
+                  shown.state != .refused else { continue }
+            var card = card
+            card.state = shown.state
+            if shown.state == .saved { card.note = "" }
+            updateCard(row.id) { $0.kind = .artifact(card) }
+            return true
+        }
+        return false
+    }
+
     /// The step of this turn that fits `call` best (nil: the agent hasn't told of it).
     private func artifactStep(for call: ArtifactToolCall, onlyRunning: Bool) -> (entry: Int, tool: Int)? {
         var best: (entry: Int, tool: Int)?

@@ -92,6 +92,10 @@ extension BrowserWindowController {
     func artifactViewerEscape() -> Bool {
         guard let viewer = artifactViewer else { return false }
         if viewer.comments.escape() { return true }
+        if viewer.playing != nil {
+            viewer.endPlay()
+            return true
+        }
         if viewer.isRenaming { viewer.endRename(commit: false) } else { closeArtifactViewer() }
         return true
     }

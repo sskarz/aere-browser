@@ -256,11 +256,12 @@ const canvas = (() => {
 
   // MARK: Steps, undo, and telling the app
 
-  let toSend = new Set(), steps = 0, timer = 0;
+  let toSend = new Set(), steps = 0, isUntold = false, timer = 0;
   const flush = () => {
     clearTimeout(timer);
     timer = 0;
-    if (!steps) return;
+    if (!isUntold) return;
+    isUntold = false;
     const files = {};
     for (const file of toSend) files[file] = it.files[file] ?? null;
     send({ changed: { design: Design.write(it.design), files, steps } });
@@ -271,6 +272,7 @@ const canvas = (() => {
   const tell = (files, by = 1) => {
     for (const file of files) toSend.add(file);
     steps += by;
+    isUntold = true;
     clearTimeout(timer);
     timer = setTimeout(flush, 450);
   };
@@ -326,7 +328,7 @@ const canvas = (() => {
     if (!step) return;
     to.push(step);
     restore(step[side]);
-    tell(step.files);
+    tell(step.files, side === 'before' ? -1 : 1);
     send({ undo: { canUndo: it.past.length > 0, canRedo: it.next.length > 0 } });
   };
   it.undo = () => travel(it.past, it.next, 'before');
@@ -478,7 +480,7 @@ const canvas = (() => {
     // What the person is in the middle of goes first: the app gives the new state again once it was told.
     if (wasTyping) wasTyping.end();
     if (it.step) it.commit();
-    if (steps && !state.isTheirs) flush();
+    if (isUntold && !state.isTheirs) flush();
     it.isLoaded = true;
     if (state.isPhone !== undefined) { it.isPhone = !!state.isPhone; document.documentElement.classList.toggle('phone', it.isPhone); }
     // Only to be looked at, without a tool in sight: a small picture, a file that is saved.

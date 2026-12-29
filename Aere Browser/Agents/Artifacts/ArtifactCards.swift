@@ -89,7 +89,8 @@ struct ArtifactCardTicket {
         if card.state == .making { chat.showArtifactCard(card, for: call) }
     }
 
-    func saved(_ artifact: AereArtifact, version: Int, isUpdate: Bool, note: String) {
+    /// `joins`: it went into a version that has its card in this turn already, which says so now.
+    func saved(_ artifact: AereArtifact, version: Int, isUpdate: Bool, note: String, joins: Bool = false) {
         var card = card
         card.state = isUpdate ? .updated : .saved
         card.artifact = artifact.id
@@ -98,6 +99,7 @@ struct ArtifactCardTicket {
         card.kind = artifact.kind
         card.version = version
         card.note = isUpdate ? note : ""
+        if joins, chat.refreshArtifactCard(card) { return }
         chat.showArtifactCard(card, for: call)
         ArtifactCards.tellCoordinator(chat, card)
     }
@@ -215,10 +217,12 @@ enum ArtifactCards {
 
     /// `open: true` shows the viewer only when the person is looking at this chat and it fills the window. Beside a page,
     /// or with another tab, chat or app in front, opening it would take them away from that: the card has Open.
-    static func open(_ id: UUID, from chat: AgentPaneChat) -> Bool {
+    /// `byItself` (a new design; nobody asked for it to open): not over an artifact that is open already.
+    static func open(_ id: UUID, from chat: AgentPaneChat, byItself: Bool = false) -> Bool {
         guard chat.isOnScreen(), isWindowInFront(chat), let window = chat.homeWindow, window.isShowingAgentChat else { return false }
         // (2026-12-16, review) A thread is open in the project's panel: the viewer would take its place, mid-sentence.
         guard window.agentPaneController.threadPane?.isChatInView != true else { return false }
+        if byItself, window.artifactViewer != nil { return false }
         window.openArtifact(id)
         return true
     }

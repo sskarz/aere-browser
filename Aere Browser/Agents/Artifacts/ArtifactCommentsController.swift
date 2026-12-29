@@ -113,7 +113,11 @@ final class ArtifactCommentsController: NSObject {
 
     var isCommenting: Bool { overlay.isCommenting }
 
-    @objc private func commentPressed() { setCommenting(!isCommenting) }
+    @objc private func commentPressed() {
+        // A design's canvas has the tool itself.
+        if let canvas = viewer?.surface.canvas { return canvas.call("aereCanvas.tool('comment')") }
+        setCommenting(!isCommenting)
+    }
 
     func setCommenting(_ on: Bool) {
         guard on != isCommenting, !on || artifactID != nil else { return }
@@ -164,7 +168,7 @@ final class ArtifactCommentsController: NSObject {
             clearedToast?.removeFromSuperview()
             if let shown { ArtifactComments.load(shown) } else { setCommenting(false) }
         }
-        guard let artifactID, let artifact = viewer?.artifact else {
+        guard let artifactID, let artifact = viewer?.artifact, artifact.kind != .design else {
             tray.show(.init())
             overlay.setPins([]) { _ in }
             return

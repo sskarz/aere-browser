@@ -16,8 +16,10 @@ import Foundation
 enum AgentPaneChipKind: String, CaseIterable {
     /// Text picked on a page with the selection popup's agent button.
     case selection
+    /// What is picked on a design's canvas beside the chat (docs/features/designs.md).
+    case part
 
-    var title: String { "Selection" }
+    var title: String { self == .part ? "Design" : "Selection" }
 
     var identifier: String { "aere.agentPane.chip.\(rawValue)" }
 }
@@ -30,6 +32,40 @@ struct AgentPanePickedSelection: Equatable {
     var title: String
 }
 
+/// What is picked on a design's canvas: a frame, a note, or one thing on a frame.
+struct AgentPanePickedPart: Equatable {
+    var artifactID: UUID
+    /// "a7".
+    var handle: String
+    /// "Button on Checkout", as the chip and the chat show it.
+    var name: String
+    var frame: String?
+    var file: String?
+    var kind: String?
+    var words: String?
+    var selector: String?
+
+    /// `picked` as the canvas tells it (`it.described` in canvas.js).
+    init?(_ picked: Any?, of artifact: AereArtifact) {
+        guard let picked = picked as? [String: Any], let name = picked["name"] as? String else { return nil }
+        func text(_ key: String, _ most: Int = 200) -> String? {
+            (picked[key] as? String).map { AgentAttentionCaption.singleLine($0, limit: most) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        artifactID = artifact.id
+        handle = artifact.handle
+        self.name = AgentAttentionCaption.singleLine(name, limit: 80)
+        (frame, file, kind, words, selector) = (text("frameName", 80), text("file"), text("kind", 40), text("words"), text("selector", 400))
+    }
+
+    /// The line the agent gets with the message.
+    var line: String {
+        guard let file else { return "What I picked in \(handle): the note “\(words ?? "")”" }
+        let at = "in \(file)" + (frame.map { " (the frame “\($0)”)" } ?? "")
+        guard let kind else { return "What I picked in \(handle): the frame “\(frame ?? name)”, \(file)" }
+        return "What I picked in \(handle): \(kind.lowercased())" + (words.map { " “\($0)”" } ?? "") + (selector.map { ", \($0)," } ?? "") + " \(at)"
+    }
+}
+
 /// What gathering produced: the blocks to send and what the audit row says.
 struct AgentPaneGatheredContext {
     var blocks: [AgentChatContent] = []
@@ -37,10 +73,12 @@ struct AgentPaneGatheredContext {
     var bytes: [(AgentPaneChipKind, Int)] = []
     /// The page's origin (the audit row's), nil for a non-web page.
     var origin: String?
+    /// What was picked on a design, as the chat says it.
+    var partName: String?
 
     var names: String? {
         var sent: [String] = []
-        for title in bytes.map(\.0.title) where !sent.contains(title) { sent.append(title) }
+        for title in bytes.map({ $0.0 == .part ? partName ?? $0.0.title : $0.0.title }) where !sent.contains(title) { sent.append(title) }
         return sent.isEmpty ? nil : sent.joined(separator: ", ")
     }
 }
@@ -70,10 +108,14 @@ enum AgentPaneContext {
 
     // MARK: Gathering
 
-    /// The person's picked selection as a block for the next message. A private window gives nothing.
-    static func gather(selection picked: AgentPanePickedSelection?, from browser: BrowserWindowController,
+    /// The person's picked selection, and what they picked on a design, as blocks for the next message. A private window gives nothing.
+    static func gather(selection picked: AgentPanePickedSelection?, part: AgentPanePickedPart? = nil, from browser: BrowserWindowController,
                        embedded: Bool) -> AgentPaneGatheredContext {
         var out = AgentPaneGatheredContext()
+        if !browser.isIncognito, let part {
+            out.partName = part.name
+            add(.part, .text(part.line), text: part.line, to: &out)
+        }
         guard !browser.isIncognito, let picked, !picked.text.isEmpty else { return out }
         out.origin = URL(string: picked.url).flatMap(AgentOrigin.string(of:))
         let text = String(picked.text.prefix(maxSelectionCharacters))

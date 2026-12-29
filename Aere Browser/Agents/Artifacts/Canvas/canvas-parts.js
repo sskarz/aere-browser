@@ -211,8 +211,15 @@
   };
   const styleSlider = (id, label, low, high, value, unit, write, step = 1) => slider(id, label, low, high, step, value, unit, (now) => { write(now); it.draw(); }, () => it.begin([it.pick.frame]), () => it.commit());
 
-  const goesTo = (el) => { const link = el.closest('a[href]'), to = el.getAttribute('data-goes-to') ?? link?.getAttribute('href') ?? ''; return it.design.frames.find((frame) => frame.file === to.replace(/^\.\//, '')) ?? null; };
-  const setGoesTo = (el, frame) => { const link = el.closest('a[href]'); if (link) { link.setAttribute('href', frame ? frame.file : '#'); link.removeAttribute('data-goes-to'); } else if (frame) el.setAttribute('data-goes-to', frame.file); else el.removeAttribute('data-goes-to'); };
+  // As a page writes a link: from where its own file is.
+  const fileAt = (address, from) => { try { return decodeURIComponent(new URL(address, `http://design/${encodeURI(from)}`).pathname.slice(1)); } catch { return ''; } };
+  const goesTo = (el, from) => { const to = el.getAttribute('data-goes-to') ?? el.closest('a[href]')?.getAttribute('href') ?? ''; return to ? it.design.frames.find((frame) => frame !== from && frame.file === fileAt(to, from.file)) ?? null : null; };
+  const setGoesTo = (el, from, frame) => {
+    const link = el.closest('a[href]'), to = frame && '../'.repeat(from.file.split('/').length - 1) + encodeURI(frame.file);
+    if (link) { link.setAttribute('href', to ?? '#'); link.removeAttribute('data-goes-to'); }
+    else if (to) el.setAttribute('data-goes-to', to);
+    else el.removeAttribute('data-goes-to');
+  };
 
   const drawThing = (pick) => {
     const { el, frame } = pick, style = it.styleOf(el), hasWords = Page.hasWords(el), isControl = Page.isControl(el), colours = palette(frame);
@@ -241,9 +248,9 @@
     if (!isDrawing(el) || el.localName !== 'svg') parts.push(styleSlider('corners', 'Corners', 0, 60, Math.min(60, Math.round(parseFloat(style.borderTopLeftRadius) || 0)), '', (now) => it.setStyle(el, { 'border-radius': `${now}px` })));
     if (hasWords || isControl) parts.push(...colourRow('colour', 'Colour', 'color', pick, colours));
     if (!isDrawing(el)) parts.push(...colourRow('fill', 'Behind it', 'background-color', pick, colours));
-    const to = goesTo(el), others = it.design.frames.filter((item) => item !== frame);
+    const to = goesTo(el, frame), others = it.design.frames.filter((item) => item !== frame);
     if (others.length || to) {
-      const pop = button('goesTo', 'Goes to', [make('span', '', {}, to?.name ?? 'Nowhere'), icon('down', 13, 1.8)], () => under(pop, [{ id: 'goesTo.none', name: 'Nowhere', isOn: !to, act: () => it.change([frame], () => setGoesTo(el, null)) }, '-', ...others.map((item) => ({ id: `goesTo.${item.id}`, name: item.name, isOn: item === to, act: () => it.change([frame], () => setGoesTo(el, item)) }))]), 'pp wide');
+      const pop = button('goesTo', 'Goes to', [make('span', '', {}, to?.name ?? 'Nowhere'), icon('down', 13, 1.8)], () => under(pop, [{ id: 'goesTo.none', name: 'Nowhere', isOn: !to, act: () => it.change([frame], () => setGoesTo(el, frame, null)) }, '-', ...others.map((item) => ({ id: `goesTo.${item.id}`, name: item.name, isOn: item === to, act: () => it.change([frame], () => setGoesTo(el, frame, item)) }))]), 'pp wide');
       parts.push(make('div', 'lb', {}, 'Goes to'), pop);
     }
     return parts;
@@ -461,5 +468,5 @@
   }).observe(root);
   const first = document.getElementById('aere-state');
   if (first) it.load(JSON.parse(first.textContent));
-  send({ ready: true });
+  send({ ready: true, design: Design.write(it.design) });
 })();

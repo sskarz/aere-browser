@@ -4,12 +4,13 @@
 //
 //  (Agent experience PR C) An artifact's bytes on disk: `<storage>/Artifacts/<artifact-id>/v<version>/<files>`
 //  (folders 0700, files 0600). A version is written to a temporary folder first and renamed into place, so it is either
-//  whole or absent; a version's folder is never changed after it is written. Everything here runs off the main thread.
+//  whole or absent; a version's folder is never changed after it is written, only replaced as a whole (a sitting at a design). Everything here runs off the main thread.
 //
 //  It also checks what an agent hands over: `content` text, or a `path` that must stay inside the calling chat's own
 //  folders (symlinks resolved), within the limits in `ArtifactLimits`.
 //
 
+import AereAgentKit
 import CryptoKit
 import Darwin
 import Foundation
@@ -19,9 +20,9 @@ import UniformTypeIdentifiers
 
 /// What an artifact is (the `kind` argument and column).
 nonisolated enum ArtifactKind: String, CaseIterable, Sendable, Codable {
-    case page, doc, diagram, image
+    case page, design, doc, diagram, image
 
-    /// "Page", "Doc", "Diagram", "Image".
+    /// "Page", "Design", "Doc", "Diagram", "Image".
     var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 }
 
@@ -38,6 +39,8 @@ nonisolated enum ArtifactLimits {
     /// Artifacts one chat may make in a minute (a runaway agent; the person's own copies don't count).
     static let createsPerMinute = 20
     static let versionsPerMinute = 10
+    /// Saves into the version an agent is at (`AereArtifacts.updateNow`, `into`).
+    static let joinsPerMinute = 60
     static let profileBytes: Int64 = 2 * 1_024 * 1_024 * 1_024
     static let titleCharacters = 80
     static let summaryCharacters = 200
@@ -98,6 +101,11 @@ nonisolated enum ArtifactFiles {
         let data = Data(content.utf8)
         switch kind {
         case .page: return ArtifactPayload(files: ["index.html": data], entry: "index.html")
+        case .design:
+            guard content.drop(while: \.isWhitespace).first == "<" else {
+                throw ArtifactRefusal("A design's content is one frame's HTML page. For several frames pass path: a folder with the pages and a design.json.")
+            }
+            return try settled(design: ArtifactDesign.files(page: data))
         case .doc: return ArtifactPayload(files: ["doc.md": data], entry: "doc.md")
         case .diagram:
             if looksLikeSVG(content) {
@@ -200,6 +208,9 @@ nonisolated enum ArtifactFiles {
         case .page:
             guard ["html", "htm"].contains(ext) else { throw ArtifactRefusal("A page needs an .html file, or a folder with index.html.") }
             return ArtifactPayload(files: ["index.html": data], entry: "index.html")
+        case .design:
+            guard ["html", "htm"].contains(ext) else { throw ArtifactRefusal("A design needs an .html file (one frame), or a folder with the pages and a design.json.") }
+            return try settled(design: ArtifactDesign.files(page: data))
         case .doc:
             guard ["md", "markdown", "txt"].contains(ext) else { throw ArtifactRefusal("A doc needs a Markdown (.md) file, or a folder with doc.md.") }
             return ArtifactPayload(files: ["doc.md": data], entry: "doc.md")
@@ -212,6 +223,21 @@ nonisolated enum ArtifactFiles {
             let name = "image.\(found)"
             return ArtifactPayload(files: [name: data], entry: name)
         }
+    }
+
+    /// A design as it is stored: its design.json as the canvas writes it (what can't be drawn left out), every frame with its page. Pages an agent
+    /// gave without a design.json are its frames, side by side. `missing`: a frame may wait for its page (the agent draws them one by one).
+    static func settled(design files: [String: Data], missing: Bool = false) throws -> ArtifactPayload {
+        var files = files
+        var design = ArtifactDesign(reading: files[ArtifactDesign.file])
+        if files[ArtifactDesign.file] == nil { files.keys.filter { !$0.contains("/") }.sorted().forEach { design.add($0) } }
+        guard !design.frames.isEmpty else {
+            throw ArtifactRefusal(files[ArtifactDesign.file] == nil ? "No page in that folder: a design needs one .html file for each frame."
+                : "design.json has no frames Aere can read. It needs {\"frames\": [{\"name\": \"Page\", \"file\": \"page.html\", \"width\": 1280, \"x\": 0, \"y\": 0}]}.")
+        }
+        if !missing, let gone = design.frames.first(where: { files[$0.file] == nil }) { throw ArtifactRefusal("design.json names \(gone.file), which isn't in the folder.") }
+        files[ArtifactDesign.file] = design.data
+        return ArtifactPayload(files: files, entry: ArtifactDesign.file)
     }
 
     /// The image's real type from its first bytes (not its name): png, jpg, webp or gif.
@@ -228,6 +254,7 @@ nonisolated enum ArtifactFiles {
         let entry: String
         switch kind {
         case .page: entry = "index.html"
+        case .design: entry = ArtifactDesign.file
         case .doc: entry = "doc.md"
         case .diagram, .image: throw ArtifactRefusal("A \(kind.rawValue) is one file: pass its path, not a folder.")
         }
@@ -267,7 +294,7 @@ nonisolated enum ArtifactFiles {
                 throw ArtifactRefusal("That folder is over 25 MB, the limit for one version.")
             }
         }
-        guard found.contains(where: { $0.relative == entry }) else { throw ArtifactRefusal("No \(entry) in that folder.") }
+        guard kind == .design || found.contains(where: { $0.relative == entry }) else { throw ArtifactRefusal("No \(entry) in that folder.") }
         var files: [String: Data] = [:]
         var left = ArtifactLimits.versionBytes
         for item in found {
@@ -277,7 +304,7 @@ nonisolated enum ArtifactFiles {
             guard left >= 0 else { throw ArtifactRefusal("That folder is over 25 MB, the limit for one version.") }
             files[item.relative] = data
         }
-        return ArtifactPayload(files: files, entry: entry)
+        return kind == .design ? try settled(design: files) : ArtifactPayload(files: files, entry: entry)
     }
 
     /// Checks the whole payload against the per-version limits.
@@ -332,8 +359,16 @@ nonisolated enum ArtifactFiles {
                 }
             }
             try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: owner)
-            if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }  // a version that never got its row
-            try manager.moveItem(at: temporary, to: destination)
+            // There already: a version that never got its row, or one written again (`AereArtifacts.updateNow`, `into`). The two change places in
+            // one step, so a view that reads it meanwhile finds the one or the other, whole.
+            if manager.fileExists(atPath: destination.path) {
+                guard renamex_np(temporary.path, destination.path, UInt32(RENAME_SWAP)) == 0 else {
+                    throw ArtifactRefusal("Aere couldn't save it: \(String(cString: strerror(errno))).")
+                }
+                try? manager.removeItem(at: temporary)
+            } else {
+                try manager.moveItem(at: temporary, to: destination)
+            }
         } catch {
             try? manager.removeItem(at: temporary)
             throw error
@@ -380,6 +415,15 @@ nonisolated enum ArtifactFiles {
         }
         guard files[entry] != nil else { throw ArtifactRefusal("That version's files are missing.") }
         return ArtifactPayload(files: files, entry: entry)
+    }
+
+    /// A design's design.json and pages (without its pictures: those are asked for one by one).
+    static func design(of artifactID: UUID, version: Int, storage: URL) -> [String: Data] {
+        var files: [String: Data] = [:]
+        for item in list(artifactID, version: version, storage: storage) where item.path == ArtifactDesign.file || ArtifactDesign.isFile(item.path) {
+            files[item.path] = data(artifactID, version: version, file: item.path, storage: storage)
+        }
+        return files
     }
 
     static func removeVersion(_ artifactID: UUID, version: Int, storage: URL) {

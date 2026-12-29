@@ -102,7 +102,7 @@ enum RemoteHostArtifacts {
 
     private static func give(_ part: RemoteArtifactAsk.Part, of artifact: AereArtifact) async -> RemoteArtifact {
         guard part.file.utf8.count <= 1_024, part.from >= 0, let version = AereArtifacts.version(part.version, of: artifact.id) else { return RemoteArtifact(.missing) }
-        let key = "\(artifact.id)|\(part.version)|\(part.file)" as NSString
+        let key = "\(artifact.id)|\(version.sha256)|\(part.file)" as NSString  // (a design's version may be written again)
         var file = files.object(forKey: key)
         if file == nil {
             let (id, number, kind, entry, name, storage) = (artifact.id, version.version, artifact.kind, version.entry, part.file, AereArtifacts.storage)

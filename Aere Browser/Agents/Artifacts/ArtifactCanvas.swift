@@ -1,0 +1,161 @@
+//
+//  ArtifactCanvas.swift
+//  Aere Browser
+//
+//  One design's canvas on screen (docs/features/designs.md): the page in Canvas/, what the person changes there, saved one after the other
+//  (`ArtifactDesignEdits`), and what is stored now, shown in it. The canvas is Aere's own page and no script of a design's runs in it, so
+//  its messages come from the person; they are read as strictly as if they didn't.
+//
+
+import AereAgentKit
+import WebKit
+
+@MainActor
+final class ArtifactCanvas {
+    let artifactID: UUID
+    let view: WKWebView
+    /// The version its address names: the design's pictures come from there.
+    let served: Int
+    /// Whether the canvas began and hears calls.
+    private(set) var isReady = false
+    /// Everything it says but changes, which are saved here.
+    var heard: (([String: Any]) -> Void)?
+    /// Why a change couldn't be saved. It goes with the next one.
+    var onProblem: ((String) -> Void)?
+
+    /// The sha of the stored version it shows, and its design.json.
+    private(set) var known: String
+    private var base: Data?
+    /// How often it was given another state.
+    private var loads = 0
+    private var shows = 0
+
+    private struct Waiting {
+        var change: ArtifactDesign.Change
+        var steps: Int
+        var base: Data?
+        var load: Int
+    }
+
+    private var waiting: Waiting?
+    private var isSaving = false
+
+    init(_ row: AereArtifactVersion, view: WKWebView) {
+        artifactID = row.artifactID
+        served = row.version
+        known = row.sha256
+        self.view = view
+    }
+
+    // MARK: From the canvas
+
+    func hear(_ message: [String: Any]) {
+        if let changed = message["changed"] as? [String: Any] { return take(changed) }
+        if message["ready"] != nil {
+            isReady = true
+            base = (message["design"] as? String).map { Data($0.utf8) }
+        }
+        heard?(message)
+    }
+
+    private func take(_ changed: [String: Any]) {
+        guard let text = changed["design"] as? String, let told = changed["files"] as? [String: Any] else { return }
+        var files: [String: Data?] = [:]
+        for (file, page) in told where ArtifactDesign.isFile(file) {
+            if let page = page as? String { files.updateValue(Data(page.utf8), forKey: file) } else if page is NSNull { files.updateValue(nil, forKey: file) }
+        }
+        let next = Waiting(change: .init(design: Data(text.utf8), files: files), steps: (changed["steps"] as? NSNumber)?.intValue ?? 1, base: base, load: loads)
+        base = next.change.design
+        waiting = waiting.map { Self.join($0, next) } ?? next
+        save()
+    }
+
+    /// Two changes, one after the other, as one.
+    private static func join(_ first: Waiting, _ next: Waiting) -> Waiting {
+        var both = next
+        both.change.files = first.change.files.merging(next.change.files) { $1 }
+        both.steps += first.steps
+        both.base = first.base
+        // (Made on what was shown before: it isn't what the canvas shows now.)
+        both.load = min(first.load, next.load)
+        return both
+    }
+
+    /// One at a time. (The canvas stays until all is saved, also when it is closed meanwhile.)
+    private func save() {
+        guard !isSaving, let next = waiting else { return }
+        waiting = nil
+        isSaving = true
+        Task { @MainActor in
+            var goesOn = true
+            do {
+                let isShown = next.load == loads
+                let (row, isAlone) = try await ArtifactDesignEdits.save(artifactID, next.change, steps: next.steps, base: next.base, known: isShown ? known : "", from: self)
+                if isAlone, next.load == loads { known = row.sha256 }
+            } catch {
+                goesOn = waiting != nil
+                waiting = waiting.map { Self.join(next, $0) } ?? next
+                onProblem?((error as? ArtifactRefusal)?.text ?? error.localizedDescription)
+            }
+            isSaving = false
+            if goesOn { save() }
+        }
+    }
+
+    // MARK: To the canvas
+
+    /// Runs `script` in the canvas with `arguments`; `then` hears what came of it, or nil after `limit`.
+    func call(_ script: String, _ arguments: [String: Any] = [:], limit: Duration = .seconds(1), then: ((Any?) -> Void)? = nil) {
+        guard let then else {
+            return view.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page, completionHandler: nil)
+        }
+        var isDone = false
+        let finish: (Any?) -> Void = { found in
+            guard !isDone else { return }
+            isDone = true
+            then(found)
+        }
+        view.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { finish(try? $0.get()) }
+        Task { @MainActor in
+            try? await Task.sleep(for: limit)
+            finish(nil)
+        }
+    }
+
+    /// What was changed here is stored now, as `row`, and nothing else is.
+    func adopt(_ row: AereArtifactVersion) { known = row.sha256 }
+
+    /// Shows what is stored now under the number it shows already: nothing flashes, and what is picked stays picked.
+    func show(_ row: AereArtifactVersion) {
+        shows += 1
+        guard row.sha256 != known else { return }
+        let mine = shows
+        let (id, storage) = (artifactID, AereArtifacts.storage)
+        Task { @MainActor in
+            let files = await Task.detached(priority: .userInitiated) { ArtifactFiles.design(of: id, version: row.version, storage: storage) }.value
+            guard mine == shows, !files.isEmpty else { return }
+            let state = ArtifactRender.CanvasState(files)
+            // (A change the person is in the middle of is told first, and saved on top of this.)
+            call("aereCanvas.load({ files, design })", ["files": state.files, "design": state.design], limit: .seconds(5)) { [self] _ in
+                loads += 1
+                base = files[ArtifactDesign.file]
+                known = row.sha256
+            }
+        }
+    }
+
+    /// Runs `then` once all that was changed is stored (or can't be).
+    func saved(_ then: @escaping () -> Void) {
+        call("aereCanvas.flush()") { [self] _ in
+            Task { @MainActor in
+                for _ in 0..<100 where isSaving { try? await Task.sleep(for: .milliseconds(30)) }
+                then()
+            }
+        }
+    }
+
+    /// It goes: `then` runs once it has told what was changed last.
+    func leave(_ then: @escaping () -> Void) {
+        call("aereCanvas.flush()") { _ in then() }
+    }
+}

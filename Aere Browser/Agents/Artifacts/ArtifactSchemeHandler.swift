@@ -36,13 +36,16 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     let storage: URL
     let kind: ArtifactKind
     let entry: String
+    /// The frame of a design that is played (its file), instead of the canvas.
+    let page: String?
     private var stopped = Set<ObjectIdentifier>()
 
-    init(artifactID: UUID, version: Int, kind: ArtifactKind = .page, entry: String = "index.html", storage: URL? = nil) {
+    init(artifactID: UUID, version: Int, kind: ArtifactKind = .page, entry: String = "index.html", page: String? = nil, storage: URL? = nil) {
         self.artifactID = artifactID
         self.version = version
         self.kind = kind
         self.entry = entry
+        self.page = page
         self.storage = storage ?? AereArtifacts.storage
     }
 
@@ -55,7 +58,13 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     /// The one address this view may load.
-    var viewURL: URL { ArtifactRender.viewURL(artifactID, version: version, kind: kind, entry: entry) }
+    var viewURL: URL { page.map { Self.url(artifactID, version: version, entry: $0) } ?? ArtifactRender.viewURL(artifactID, version: version, kind: kind, entry: entry) }
+
+    /// The design's own page at `url`, while one is played: from one frame to the next.
+    func played(_ url: URL?) -> String? {
+        guard page != nil, let url, let file = Self.file(for: url, artifactID: artifactID, version: version), ArtifactDesign.isFile(file) else { return nil }
+        return file
+    }
 
     /// Which file a request asks for (nil: not one this view may load).
     nonisolated static func file(for url: URL, artifactID: UUID, version: Int) -> String? {
@@ -93,12 +102,22 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         switch file {
         case ArtifactRender.scriptFile: return (Data(ArtifactRender.script.utf8), mime)
         case ArtifactRender.mermaidFile: return ArtifactRender.mermaidSource.map { ($0, mime) }
+        case ArtifactRender.canvasFile: return ArtifactRender.canvasSource.map { ($0, mime) }
+        case ArtifactRender.canvasStyleFile: return ArtifactRender.canvasStyle.map { ($0, mime) }
+        case ArtifactRender.viewFile where kind == .design:
+            let files = ArtifactFiles.design(of: artifactID, version: version, storage: storage)
+            guard files[entry] != nil else { return nil }
+            return (withCSPMeta(Data(ArtifactRender.canvasHTML(files).utf8)), mime)
         case ArtifactRender.viewFile:
             guard kind != .page, let data = ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage) else { return nil }
             return (withCSPMeta(Data(ArtifactRender.viewHTML(kind: kind, entry: entry, data: data).utf8)), mime)
         default:
             guard let data = ArtifactFiles.data(artifactID, version: version, file: file, storage: storage) else { return nil }
-            if mime == "text/html" { return isWideText(data) ? (data, "text/plain") : (withCSPMeta(data), mime) }
+            if mime == "text/html" {
+                // (A frame of a design, played: as its dials stand.)
+                let dials = kind == .design ? ArtifactDesign(reading: ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage)).dialledHTML : ""
+                return isWideText(data) ? (data, "text/plain") : (withCSPMeta(data, then: dials), mime)
+            }
             return (mime == "image/svg+xml" ? strippedSVG(data) : data, mime)
         }
     }
@@ -155,12 +174,17 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     /// head for a leading <meta> by itself.
     /// Whatever the encoding: the bytes of the <meta> read the same in all that a page can be shown in (the header says
     /// UTF-8, which only a UTF-16 or UTF-32 mark overrules: such a file is served as plain text).
-    nonisolated static func withCSPMeta(_ data: Data) -> Data {
+    /// `then`: HTML of Aere's own that goes right after it.
+    nonisolated static func withCSPMeta(_ data: Data, then more: String = "") -> Data {
+        inserting("<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">" + more, in: data)
+    }
+
+    /// HTML of Aere's own at the very start of a page, after its doctype.
+    nonisolated static func inserting(_ more: String, in data: Data) -> Data {
         guard !isWideText(data) else { return data }
         var html = [UInt8](data)
         if html.starts(with: [0xEF, 0xBB, 0xBF]) { html.removeFirst(3) }  // a byte order mark: the charset is in the header
-        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
-        html.insert(contentsOf: Array(meta.utf8), at: doctypeEnd(html))
+        html.insert(contentsOf: Array(more.utf8), at: doctypeEnd(html))
         return Data(html)
     }
 
@@ -306,7 +330,7 @@ enum ArtifactWebView {
     /// Everything else (a link click) is opened by the caller in a normal tab after showing its address.
     static func allows(_ action: WKNavigationAction, handler: ArtifactSchemeHandler) -> Bool {
         guard let url = action.request.url, action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload else { return false }
-        return url.absoluteString.prefix { $0 != "#" } == handler.viewURL.absoluteString
+        return url.absoluteString.prefix { $0 != "#" } == handler.viewURL.absoluteString || handler.played(url) != nil
     }
 
     /// The links that may leave the sandbox (in a normal tab, or the mail app).

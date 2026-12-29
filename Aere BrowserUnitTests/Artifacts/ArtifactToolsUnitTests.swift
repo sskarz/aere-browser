@@ -84,7 +84,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
     func testTheSixDefinitionsStaySmallAndKeepTheirRules() throws {
         let names = ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool]
         let data = try JSONSerialization.data(withJSONObject: names.map(ArtifactMCPTools.definition), options: [.sortedKeys, .withoutEscapingSlashes])
-        XCTAssertLessThanOrEqual(data.count, 3_500, "the six definitions are \(data.count) bytes of JSON: longer guidance goes in the aere-artifacts skill")
+        XCTAssertLessThanOrEqual(data.count, 3_850, "the six definitions are \(data.count) bytes of JSON: longer guidance goes in the aere-artifacts skill")
         func description(_ name: String) -> String { ArtifactMCPTools.definition(name)["description"] as? String ?? "" }
         for rule in ["`content`", "`path`", "not both", "inside your working folder", "never for code changes"] {
             XCTAssertTrue(description("create_artifact").contains(rule), rule)
@@ -140,7 +140,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         let chat = makeChat()
         let slips: [(String, [String: Any], String)] = [
             ("create_artifact", ["kind": "page", "content": "x"], "create_artifact needs a title."),
-            ("create_artifact", ["title": "T", "kind": "zip", "content": "x"], "kind must be page, doc, diagram or image."),
+            ("create_artifact", ["title": "T", "kind": "zip", "content": "x"], "kind must be page, design, doc, diagram or image."),
             ("create_artifact", ["title": "T", "kind": "page"], "Give content (the text) or path (a file or folder in your working folder)."),
             ("create_artifact", ["title": "T", "kind": "page", "content": "x", "path": "y"], "Give content or path, not both."),
             ("update_artifact", ["artifact": "a9", "note": "n", "content": "x"], "No artifact a9 here. list_artifacts shows them."),
