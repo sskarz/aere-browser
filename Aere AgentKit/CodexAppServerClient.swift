@@ -876,10 +876,38 @@ public actor CodexAppServerClient: AgentChatClient {
             fullAccessSent = true
         } else if fullAccessSent {
             if let closedBy {
-                do { _ = try await call("thread/settings/update", ["threadId": threadID, "permissions": closedBy], timeout: Self.requestTimeout) }
-                catch let error as AgentRPCError { throw error.chatError }
+                do {
+                    do { try await putIn(closedBy) } catch let error as AgentRPCError {
+                        // The person may have given it another name since, or taken it out.
+                        guard let config = await readConfig(sessionCwd) else { throw error }
+                        await readProfiles()
+                        let now = ownProfiles.first { $0.id == config["default_permissions"] as? String }?.id
+                        guard now != closedBy else { throw error }
+                        if let now { try await putIn(now) }
+                        if configProfile == closedBy { configProfile = now }
+                        self.closedBy = now
+                    }
+                } catch let error as AgentRPCError { throw error.chatError }
             }
             fullAccessSent = false
+        }
+        func putIn(_ profile: String) async throws {
+            _ = try await call("thread/settings/update", ["threadId": threadID, "permissions": profile], timeout: Self.requestTimeout)
+        }
+    }
+
+    /// A call that may carry a mode. Where the person's organization doesn't allow the network or the further folders of their settings,
+    /// it goes without those, now and from then on; what the settings close beside stays.
+    private func callInMode(_ method: String, _ params: [String: Any], timeout: TimeInterval?) async throws -> AgentJSON? {
+        do {
+            return try await call(method, params, timeout: timeout)
+        } catch let error as AgentRPCError where error.message.contains("sandboxPolicy") {
+            guard var policy = params["sandboxPolicy"] as? [String: Any], policy["type"] as? String == PermissionPreset.folder,
+                  policy["networkAccess"] != nil || policy["writableRoots"] != nil else { throw error }
+            policy["networkAccess"] = nil
+            policy["writableRoots"] = nil
+            workspacePolicy = policy
+            return try await call(method, params.merging(["sandboxPolicy": policy]) { _, new in new }, timeout: timeout)
         }
     }
 
@@ -888,11 +916,10 @@ public actor CodexAppServerClient: AgentChatClient {
         try await closeAgain(threadID)
         let params = permissionParams()
         guard !params.isEmpty else { return }
-        // An older Codex can't be told now: the next message tells it.
-        do { _ = try await call("thread/settings/update", params.merging(["threadId": threadID]) { _, new in new }, timeout: Self.requestTimeout) }
-        catch {
-            // A profile that is gone from the config: not on in the mode before, which may allow more.
-            if params["permissions"] != nil { throw (error as? AgentRPCError)?.chatError ?? error }
+        do { _ = try await callInMode("thread/settings/update", params.merging(["threadId": threadID]) { _, new in new }, timeout: Self.requestTimeout) }
+        catch let error as AgentRPCError {
+            // An older Codex can't be told now: the next message tells it. Refused, it doesn't go on in the mode before, which may allow more.
+            guard error.code == -32601 || error.message.contains("unknown variant") else { throw error.chatError }
         }
     }
 
@@ -914,7 +941,7 @@ public actor CodexAppServerClient: AgentChatClient {
         }
         let answer: AgentJSON?
         do {
-            answer = try await call(method, params, timeout: nil)
+            answer = try await callInMode(method, params, timeout: nil)
         } catch let error as AgentRPCError {
             if AgentChatText.looksSignedOut(error.message) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
             throw error.chatError

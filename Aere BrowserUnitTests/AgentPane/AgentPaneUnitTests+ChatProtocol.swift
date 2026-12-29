@@ -373,11 +373,37 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(isThere)
         await client.close()
         XCTAssertEqual(said().map { $0.contains("put in mine first; ") }, [false, true, false, false], "once, after Full access")
+        // They gave it another name while the thread had Full access: it is closed again under that one.
+        let other = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--reviews", "--sessions", store, "--profiles", "--was-free", "--renames"], scratch: scratch))
+        let otherLog = AgentChatLog(other)
+        _ = try await other.start()
+        _ = try await other.loadSession(thread, cwd: nil, options: AgentChatSessionOptions(mcpServer: mcp))
+        for mode in ["full-access", "auto"] {
+            _ = try await other.setConfigOption(CodexAppServerClient.permissionOptionID, value: mode)
+            try await ask(other, "settings")
+        }
+        let isRenamed = await waitUntil { otherLog.text.contains("put in new first; settings: {") }
+        XCTAssertTrue(isRenamed, otherLog.text)
+        await other.close()
         // The profile it was in has another name now, or the config has none.
         let renamed = try await reopen(["--profiles", "--profile-gone"], picking: "auto")
         XCTAssertTrue(renamed.said.contains(#""type": "workspaceWrite""#), renamed.said)
         let gone = try await reopen(["--profile-gone"], picking: "read-only").said
         XCTAssertTrue(gone.contains(#""type": "readOnly""#), gone)
+    }
+
+    /// Their organization doesn't allow the network their settings ask for: the message goes without it, and so do those after it.
+    func testCodexGoesWithoutTheNetworkAnOrganizationRefuses() async throws {
+        let (client, log, _) = try await startFake(codex: true, ["--reviews", "--network", "--network-refused"], scratch: try makeScratch())
+        _ = await waitOptions(log)
+        _ = try await client.setConfigOption(CodexAppServerClient.permissionOptionID, value: "auto")
+        for count in 1...2 {
+            try await ask(client, "settings")
+            let isThere = await waitUntil { log.text.components(separatedBy: #""type": "workspaceWrite""#).count == count + 1 }
+            XCTAssertTrue(isThere, log.text)
+        }
+        XCTAssertFalse(log.text.contains("networkAccess"), log.text)
+        await client.close()
     }
 
     /// The person's settings for work in a folder go along whole, those Codex gets later too.

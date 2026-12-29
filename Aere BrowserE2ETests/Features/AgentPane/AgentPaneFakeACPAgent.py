@@ -175,6 +175,7 @@ DEV_INSTRUCTIONS = arg_value("--dev-instructions")
 REVIEWS = "--reviews" in args
 # --profiles: it lists its permission modes (0.180), two pages of them, with one of the person's own, their default; the organization rules
 # out Full access. --was-free: a thread it opens again was in Full access; --profile-gone: in a profile that is gone.
+# --renames: the person gives theirs another name once the thread had Full access; --network-refused: the organization doesn't allow it.
 PROFILES = "--profiles" in args
 REVIEWER = {"approvalsReviewer": "user"} if REVIEWS else {}
 NO_CONFIG_READ = "--no-config-read" in args
@@ -981,6 +982,8 @@ def cx_prompt(msg):
     turn_id = "turn-%d" % state["turn"]
     text = " ".join(i.get("text", "") for i in msg["params"]["input"] if i.get("type") == "text")
     state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "approvalsReviewer", "sandboxPolicy", "permissions")}
+    if "--renames" in args and (state["turn_params"].get("sandboxPolicy") or {}).get("type") == "dangerFullAccess":
+        state["renamed"] = "new"
     cancelled.clear()
     send({"id": msg["id"], "result": {"turn": {"id": turn_id, "status": "inProgress", "items": []}}})
     cx_notify("turn/started", {"threadId": thread, "turn": {"id": turn_id, "status": "inProgress", "items": []}})
@@ -1326,7 +1329,7 @@ def codex_main():
         elif method == "config/read" and not NO_CONFIG_READ:
             state["config_read"] = msg.get("params") or {}
             send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "sandbox_workspace_write": {"network_access": True} if "--network" in args else None, "developer_instructions": DEV_INSTRUCTIONS,
-                                                         **({"default_permissions": "mine", "approval_policy": "untrusted"} if PROFILES else {}),
+                                                         **({"default_permissions": state.get("renamed", "mine"), "approval_policy": "untrusted"} if PROFILES else {}),
                                                          "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS}},
                                               "origins": {}}})
         elif method == "thread/start":
@@ -1345,13 +1348,17 @@ def codex_main():
             send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": params.get("cwd", "/"),
                                               "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER,
                                               **({"activePermissionProfile": {"id": "mine", "extends": ":read-only"}} if PROFILES else {})}})
+        elif method in ("turn/start", "thread/settings/update") and "--network-refused" in args and (msg["params"].get("sandboxPolicy") or {}).get("networkAccess"):
+            send({"id": msg["id"], "error": {"code": -32600, "message": "sandboxPolicy exceeds the built-in permissions. Select an allowed permission profile."}})
+        elif method == "thread/settings/update" and state.get("renamed") and msg["params"].get("permissions") == "mine":
+            send({"id": msg["id"], "error": {"code": -32600, "message": "failed to load configuration: default_permissions refers to undefined profile `mine`"}})
         elif method == "thread/settings/update" and PROFILES:
             state["put_in"] = msg["params"].get("permissions")
             send({"id": msg["id"], "result": {}})
         elif method == "permissionProfile/list" and PROFILES:
             first = not (msg.get("params") or {}).get("cursor")
             named = [(":read-only", None, True), (":workspace", None, True), (":danger-full-access", None, "--was-free" in args)] if first else [
-                ("mine", "Keeps the secrets out", True), ("auto-free", None, True), (":newer", None, True)]
+                (state.get("renamed", "mine"), "Keeps the secrets out", True), ("auto-free", None, True), (":newer", None, True)]
             send({"id": msg["id"], "result": {"data": [{"id": i, "description": d, "allowed": a} for i, d, a in named], "nextCursor": "2" if first else None}})
         elif method == "configRequirements/read" and REVIEWS:
             send({"id": msg["id"], "result": {"requirements": {"allowedApprovalsReviewers": ["user"]} if "--no-own-reviewer" in args else None}})
