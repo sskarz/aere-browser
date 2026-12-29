@@ -7168,3 +7168,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The chat remembers that it goes along with its end, until somebody moves it up, by the place the scroll view really has. Whatever leads to the end asks that first, and if iOS has let go, the chat goes back there softly, never under a finger.
 - **Verification:** In a simulated iPhone 17 Pro with a log of every frame. Many tiny pulls in one answer: the end lost for good in 2 of 2 runs before, in none of 3 after. A line that breaks and a question while reading further up: pulled to the end before, not after. Not seen on a real iPhone, so it isn't certain that this is all of what Sanskar saw.
 - **Lesson:** "Is it at the end" can't be asked of one moment in a page that grows. Keep what the reader wants, and change it only by what the reader does.
+
+### 2487. A PDF from Google Docs was never saved (2026-12-29)
+- **Area:** Aere Browser, downloads
+- **Symptom:** Sanskar: File ▸ Download ▸ PDF in Google Docs does nothing, no file and no word.
+- **Root Cause:** The site sends the file into a hidden frame. Aere took `Content-Disposition: attachment` as a download only for the main frame, so a PDF, which WebKit can show, was shown in that frame, where nobody sees it. A Word file from the same menu was saved: WebKit can't show it. The iPhone app asks every frame's answer and never had this.
+- **Files / Symbols:** `WebKitTab.becomesDownload`.
+- **Fix / Mitigation:** An attachment is a download in any frame. One nobody pressed for is asked about first, as before (`PageDownloadStarts`), and an agent's tab asks its gate.
+- **Verification:** `testAFileSentIntoAHiddenFrameIsSaved`, `testAFileAFrameSendsByItselfAsksFirst`.
+- **Lesson:** Try a download with a type the browser can show itself, and from a frame: a zip hides the fault.
