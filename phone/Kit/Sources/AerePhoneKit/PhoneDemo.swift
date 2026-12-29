@@ -85,9 +85,11 @@ public final class PhoneDemo: @unchecked Sendable {
 
     // MARK: What is on it
 
+    private static let maxPlan = AgentPay(.plan, "Max plan"), plusPlan = AgentPay(.plan, "Plus plan")
     private static let claude = [
         RemoteOption(id: "model", name: "Model", kind: "model", value: "opus", choices: [
-            .init(value: "fable", name: "Fable 5.2"), .init(value: "opus", name: "Opus 5.6"), .init(value: "sonnet", name: "Sonnet 5.6"), .init(value: "haiku", name: "Haiku 5.5"),
+            .init(value: "fable", name: "Fable 5.2", pay: maxPlan), .init(value: "opus", name: "Opus 5.6", pay: maxPlan), .init(value: "sonnet", name: "Sonnet 5.6", pay: maxPlan),
+            .init(value: "haiku", name: "Haiku 5.5", pay: maxPlan),
         ]),
         RemoteOption(id: "mode", name: "Mode", kind: "mode", value: "auto", choices: [
             .init(value: "auto", name: "Auto", line: "Works on its own, asks only when something is risky"), .init(value: "default", name: "Manual", line: "Asks before it changes or runs anything"),
@@ -98,7 +100,9 @@ public final class PhoneDemo: @unchecked Sendable {
         ]),
     ]
     private static let codex = [
-        RemoteOption(id: "model", name: "Model", kind: "model", value: "standard", choices: [.init(value: "standard", name: "GPT-6"), .init(value: "small", name: "GPT-6 Luna")]),
+        RemoteOption(id: "model", name: "Model", kind: "model", value: "standard", choices: [
+            .init(value: "standard", name: "GPT-6", pay: plusPlan), .init(value: "small", name: "GPT-6 Luna", pay: plusPlan),
+        ]),
         RemoteOption(id: "mode", name: "Permissions", kind: "mode", value: "auto", choices: [
             .init(value: "read-only", name: "Read only", line: "Asks before any change"), .init(value: "ask", name: "Ask for approval", line: "Works in its folder, asks you for the rest"),
             .init(value: "auto", name: "Auto", line: "Works in its folder, Codex checks the rest"), .init(value: "full-access", name: "Full access", line: "Everything on this computer, never asks", onlyThere: true),

@@ -284,7 +284,7 @@ nonisolated public enum AgentChatUsageParsing {
         return nil
     }
 
-    private static func line(_ value: Any?, limit: Int = 80) -> String? {
+    static func line(_ value: Any?, limit: Int = 80) -> String? {
         guard let string = value as? String else { return nil }
         let text = AgentChatText.line(string)
         guard !text.isEmpty else { return nil }
@@ -378,13 +378,17 @@ nonisolated public enum AgentChatUsageParsing {
     /// ACP `auth/status` {state, accounts:[{label, active, _meta:{claudeCode:{kind}}}]}: the active account's label and
     /// whether it's a subscription (Claude Code says `kind` "account" for a plan, "api_key" for a key).
     public static func account(_ value: Any?) -> (label: String?, isSubscription: Bool?) {
-        guard let object = value as? [String: Any], let accounts = object["accounts"] as? [[String: Any]] else { return (nil, nil) }
-        // The active account; a lone account that doesn't say either way counts as active. Never an inactive one.
-        let lone = accounts.count == 1 && accounts[0]["active"] == nil ? accounts.first : nil
-        guard let account = accounts.first(where: { ($0["active"] as? Bool) == true }) ?? lone else { return (nil, nil) }
+        guard let account = activeAccount(value) else { return (nil, nil) }
         let kind = ((account["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any])?["kind"] as? String
         let subscription: Bool? = switch kind { case "account": true; case "api_key": false; default: nil }
         return (line(account["label"], limit: 40), subscription)
+    }
+
+    /// The active account; a lone account that doesn't say either way counts as active. Never an inactive one.
+    static func activeAccount(_ value: Any?) -> [String: Any]? {
+        guard let accounts = (value as? [String: Any])?["accounts"] as? [[String: Any]] else { return nil }
+        let lone = accounts.count == 1 && accounts[0]["active"] == nil ? accounts.first : nil
+        return accounts.first { ($0["active"] as? Bool) == true } ?? lone
     }
 
     static func isoDate(_ value: Any?) -> Date? {

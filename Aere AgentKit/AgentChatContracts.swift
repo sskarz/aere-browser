@@ -42,16 +42,22 @@ nonisolated public struct AgentChatLaunch: Sendable, Equatable, CustomStringConv
     /// API-key method: a key the person keeps in their own environment is theirs and the agent uses it (or not) as it
     /// would in Terminal.
     public var deliveredKeyVariable: String?
+    /// The variables that hold a key saved in Aere: the others are the person's own (`AgentPay`).
+    public var savedKeyVariables: Set<String>
 
     public init(protocolKind: AgentChatProtocolKind, executable: URL, arguments: [String], environment: [String: String],
-                workingDirectory: URL?, deliveredKeyVariable: String? = nil) {
+                workingDirectory: URL?, deliveredKeyVariable: String? = nil, savedKeyVariables: Set<String> = []) {
         self.protocolKind = protocolKind
         self.executable = executable
         self.arguments = arguments
         self.environment = environment
         self.workingDirectory = workingDirectory
         self.deliveredKeyVariable = deliveredKeyVariable
+        self.savedKeyVariables = savedKeyVariables
     }
+
+    /// Those that say something. Never what.
+    var setVariables: Set<String> { Set(environment.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.keys) }
 
     /// (#1722) Never prints the environment values (a delivered API key lives there): a test failure, a `print` or a log line
     /// that shows a launch shows the variable names only.
@@ -286,12 +292,15 @@ nonisolated public struct AgentChatConfigOption: Sendable, Equatable, Identifiab
         public var description: String?
         /// A heading the agent grouped this choice under (ACP option groups), or nil.
         public var group: String?
+        /// A model: what pays for it, where that is known.
+        public var pay: AgentPay?
         public var id: String { value }
-        public init(value: String, name: String, description: String? = nil, group: String? = nil) {
+        public init(value: String, name: String, description: String? = nil, group: String? = nil, pay: AgentPay? = nil) {
             self.value = value
             self.name = name
             self.description = description
             self.group = group
+            self.pay = pay
         }
     }
 
@@ -432,6 +441,14 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var input: String?
     /// (iPhone) Part of what it would do is in none of these: a longer input, more files, a longer change.
     public var isInputCut = false, areChangesCut = false
+    /// (One line for every step) When Aere heard of it, and that it ended. Nil: nobody knows, as for a step of an old chat.
+    public var began: Date?, ended: Date?
+    /// The turn ended before it did: no failure.
+    public var wasStopped = false
+    /// It is a helper: an agent that this agent sent (Claude Code's "Agent").
+    public var isHelper = false
+    /// The call of the helper whose step this is.
+    public var helper: String?
     /// It hasn't said that it ended.
     public var isOpen: Bool { status == .pending || status == .inProgress }
     public var waitsForPermission: Bool { permission == .waiting && isOpen }
@@ -473,6 +490,33 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
         self.output = output
         self.diffs = diffs
         self.paths = paths
+    }
+}
+
+nonisolated extension AgentChatToolCall: AgentStepSaid {
+    public var said: String? { nil }
+    public var stepPaths: [String] { paths.isEmpty ? diffs.map(\.path) : paths }
+    public var tense: AgentStepWords.Tense {
+        // (Whether a plan was approved is the answer's business.)
+        if plan == nil, waitsForPermission { return .waits }
+        if plan == nil, wasRefused { return .refused }
+        return switch status {
+        case .pending, .inProgress: .runs
+        case .completed: .done
+        case .failed: wasStopped ? .stopped : .failed
+        }
+    }
+
+    /// It says that it failed, but only since the person pressed Stop.
+    public func wasCutOff(by stop: Date?) -> Bool {
+        guard let stop, let ended, status == .failed, !wasStopped, permission == nil else { return false }
+        return ended >= stop
+    }
+
+    /// Takes the times of the same step as it was before: when it began, and now that it ended if it just did.
+    public mutating func keepTime(of before: AgentChatToolCall?, now: Date = Date()) {
+        began = before?.began ?? began
+        ended = isOpen ? nil : before?.ended ?? (began == nil ? nil : now)
     }
 }
 

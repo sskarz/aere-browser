@@ -48,6 +48,7 @@ extension AgentPaneE2ETests {
         // The step's picture is in the step.
         let row = try XCTUnwrap(pane.transcript.rows.compactMap { $0 as? AgentPaneActivityRow }.first)
         if !row.isExpanded { paneClick(row.toggle, in: window) }
+        window.layoutIfNeeded()
         let step = try XCTUnwrap(row.steps.first)
         step.scrollToVisible(step.bounds)
         paneClick(step.header, in: window)
