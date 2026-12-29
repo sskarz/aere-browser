@@ -207,7 +207,6 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         XCTAssertTrue(slowMode)
     }
 
-    /// A private window's answer isn't stored; navigating from a dark site to a normal one restores the light page.
     /// User story: apple.com asks to stay light, and does in a dark Aere, where its switch says so. Switched on for that
     /// site, it turns dark all the same, live, and is dark from its first load the next time. Off: as before, no answer kept.
     func testAPageThatAsksToStayLightTurnsOnlyWhenChosen() async throws {
@@ -230,7 +229,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         let url = fixtureURL("/sm/only-light")
         let opened = try await openTabAndWait(url), tab = try XCTUnwrap(opened as? WebKitTab)
         _ = await waitUntil { tab.webView?.window != nil }
-        let known = await waitUntil { PageLook.state(of: tab).keeps == .light }
+        let known = await waitUntil { PageLook.state(of: tab).keeps?.look == .light }
         XCTAssertTrue(known, "The page said that it stays light")
         let left = await isDark(tab)
         XCTAssertFalse(left, "A dark Aere leaves it alone")
@@ -259,6 +258,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         XCTAssertEqual(after, token, "Not loaded again")
     }
 
+    /// A private window's answer isn't stored; navigating from a dark site to a normal one restores the light page.
     func testPrivateAnswerIsNotStoredAndLeavingTheSiteRestoresTheLook() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         registerPages()

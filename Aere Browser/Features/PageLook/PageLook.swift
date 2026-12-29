@@ -71,8 +71,9 @@ enum PageLook {
         var bake = false
         /// Whether that is the person's own answer for the site.
         var isChosen = false
-        /// The page on screen asks to be in this look only ("only light"), and is until the person chooses the other.
-        var keeps: Look?
+        /// The page on screen asks to be in this look only ("only light"), and is until the person chooses the other. With its
+        /// site: the tab's address may be the next page's already.
+        var keeps: (look: Look, site: String)?
         /// Counts navigation decisions (a cancelled one only restores the look if no newer decision came).
         var generation = 0
         /// A back / forward navigation: the page may come from the history cache with the script state it had when it
@@ -177,7 +178,12 @@ enum PageLook {
     /// history), with the script `on` or not.
     static func heard(_ news: [String: Any], in frame: WKFrameInfo, of tab: WebKitTab) {
         if let keeps = news["keeps"] as? String {
-            if frame.isMainFrame { state(of: tab).keeps = Look(rawValue: keeps) }
+            guard frame.isMainFrame else { return }
+            var page = URLComponents()
+            (page.scheme, page.host) = (frame.securityOrigin.protocol, frame.securityOrigin.host)
+            if frame.securityOrigin.port != 0 { page.port = frame.securityOrigin.port }
+            let site = PrivacySiteSettings.siteKey(for: page.url)
+            state(of: tab).keeps = Look(rawValue: keeps).flatMap { look in site.map { (look: look, site: $0) } }
         } else if let on = news["on"] as? Bool {
             frameSaidHello(tab, frame: frame, on: on, isChosen: news["chosen"] as? Bool ?? false)
         }
@@ -289,30 +295,36 @@ enum PageLook {
 
     /// Whether the selected tab's site is shown dark (nil: no web page selected, the menu item is disabled).
     static func isDark(in window: BrowserWindowController) -> Bool? {
-        tab(in: window).map { isDark($0) }
+        tab(in: window).map { isDark($0, url: address(of: $0)) }
     }
 
-    /// Whether its page is shown dark: by the site's answer, else by what the page itself insists on, else as Aere is.
-    static func isDark(_ tab: WebKitTab) -> Bool {
-        let url = tab.webView?.url ?? tab.state.url
-        return (answer(tab, url: url) ?? state(of: tab).keeps ?? standard(for: url)) == .dark
+    private static func address(of tab: WebKitTab) -> URL? { tab.webView?.url ?? tab.state.url }
+
+    /// What the tab's page at `url` insists on.
+    private static func keeps(_ tab: WebKitTab, url: URL?) -> Look? {
+        state(of: tab).keeps.flatMap { $0.site == PrivacySiteSettings.siteKey(for: url) ? $0.look : nil }
     }
 
-    /// The person's answer for the site of the tab's page. What the page has without one isn't kept as an answer.
-    static func choose(dark: Bool, for tab: WebKitTab) {
+    /// Whether `url` is shown dark in the tab: by the site's answer, else by what the page itself insists on, else as Aere is.
+    static func isDark(_ tab: WebKitTab, url: URL?) -> Bool {
+        (answer(tab, url: url) ?? keeps(tab, url: url) ?? standard(for: url)) == .dark
+    }
+
+    /// The person's answer for the site of `url`. What the tab's page has without one isn't kept as an answer.
+    static func choose(dark: Bool, for tab: WebKitTab, url: URL?) {
         guard let settings = PrivacySiteSettings.current else { return }
-        let url = tab.webView?.url ?? tab.state.url
-        guard let keeps = state(of: tab).keeps, let site = PrivacySiteSettings.siteKey(for: url) else {
+        guard let look = keeps(tab, url: url), let site = PrivacySiteSettings.siteKey(for: url) else {
             return settings.setFlag(dark, .forceDark, profile: tab.profile, url: url)
         }
-        settings.set(dark == (keeps == .dark) ? nil : .flag(dark), .forceDark, profileID: tab.profile.id, site: site, isIncognito: tab.profile.isIncognito)
+        settings.set(dark == (look == .dark) ? nil : .flag(dark), .forceDark, profileID: tab.profile.id, site: site, isIncognito: tab.profile.isIncognito)
     }
 
     /// Turns the selected tab's site to the other look; false when no web page is selected.
     @discardableResult
     static func toggle(in window: BrowserWindowController) -> Bool {
         guard let tab = tab(in: window), PrivacySiteSettings.current != nil else { return false }
-        choose(dark: !isDark(tab), for: tab)
+        let url = address(of: tab)
+        choose(dark: !isDark(tab, url: url), for: tab, url: url)
         return true
     }
 }

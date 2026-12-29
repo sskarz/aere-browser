@@ -137,9 +137,14 @@ nonisolated enum PageLookScript {
         const meta = document.querySelector('meta[name="color-scheme" i]');
         const words = own && own !== 'normal' ? own : (meta && meta.content) || '';
         const [only, light, dark] = ['only', 'light', 'dark'].map((word) => new RegExp('\\b' + word + '\\b', 'i').test(words));
-        const its = only && light !== dark ? (light ? 'light' : 'dark') : '';
-        // (With a sheet of ours on, these are its words.)
-        if (!sheet && its !== onlyLook) { onlyLook = its; tellOnlyLook(); }
+        // (With a sheet of ours on that says it too, these are its words.)
+        if (!sheet || (mode === 'lifted' && !onlyLook)) {
+          let its = only && light !== dark ? (light ? 'light' : 'dark') : '';
+          const c = its && pageGround();
+          // It says one thing and is painted another.
+          if (c && (lightness(c) > 0.5 ? 'light' : 'dark') !== its) { its = ''; }
+          if (its !== onlyLook) { onlyLook = its; tellOnlyLook(); }
+        }
         return (target === 'dark' ? dark : light) || (only && !chosen);
       };
       /// The blocks in `el` that hold content, through wrappers without a box of their own (`display: contents`).
@@ -619,8 +624,12 @@ nonisolated enum PageLookScript {
       /// (WebKit leaves a page alone that says "only light". Chosen all the same: it is a plain light one.)
       const PLAIN = '@media screen{:root{color-scheme:light!important}}';
       const help = (why) => {
+        const before = onlyLook;
         if (declares() || pageFits()) { clear(); mode = 'native'; return; }
-        if (mode !== 'lifted') { mode = 'lifted'; sheet = make(onlyLook ? PLAIN + LIFT : LIFT); } else if (why < 2 || !isTime(why)) { return; }
+        if (mode !== 'lifted') { mode = 'lifted'; sheet = make(onlyLook ? PLAIN + LIFT : LIFT); }
+        // (It said so only now.)
+        else if (onlyLook !== before) { sheet.replaceSync(PLAIN + LIFT); }
+        else if (why < 2 || !isTime(why)) { return; }
         queue.add(document.body);
         plan();
       };

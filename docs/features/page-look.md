@@ -66,7 +66,7 @@ are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides wh
 
 `color-scheme: only light`, in a style or in `<meta name="color-scheme">` (apple.com), and `only dark`:
 
-- Without an answer for the site they are left alone, whatever Aere's look is (`declares`). The page's script tells the app (`keeps`), so the switch in Site Settings says what is on the screen, and a press on it asks for the other look, not for the one the page has already (`PageLook.isDark`, `choose`).
+- Without an answer for the site they are left alone, whatever Aere's look is (`declares`). The page's script tells the app (`keeps`), unless it is painted in the other look all the same, so the switch in Site Settings says what is on the screen, and a press on it asks for the other look, not for the one the page has already (`PageLook.isDark`, `choose`).
 - With an answer they turn like any other page: the script gets `CHOSEN` beside `ON`. Under Adaptive Dark Mode, which leaves such pages alone too, the root says `color-scheme: light` for as long, without the "only" (`PLAIN`).
 - On the iPhone the same: Look ▸ Dark in "…" turns them, System leaves them.
 
@@ -79,6 +79,7 @@ are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides wh
 ## Known limits
 
 - A page that says `color-scheme: only light` (apple.com) stays light while Aere is dark: its makers asked for that. Its controls and frames can turn all the same. An answer for the site wins over it.
+- The answer is for a whole site. Where only some of its pages say "only light", switching Dark on and off on one of those forgets an earlier Light for the others too.
 - Aere's script leaves some things alone on purpose: pages whose background is only a picture, players in a frame, and what is inside a text editor (its marks would be saved with the text), so a dark code block there turns light.
 - A block that holds a whole page and has a picture of its own (Discord's home page) stays as made, with everything in it.
 - Violet links right on the page's ground stay a bit dark under Adaptive Dark Mode: only blues are helped.

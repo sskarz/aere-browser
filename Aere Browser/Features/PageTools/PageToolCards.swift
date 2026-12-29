@@ -151,7 +151,7 @@ final class SitePermissionsCard: OverlayCardView {
     func refreshPrivacyControls() {
         guard let settings = PrivacySiteSettings.current, let profile = privacyProfile else { return }
         for entry in privacyToggles {
-            entry.toggle.isOn = if entry.column == .forceDark, let privacyTab { PageLook.isDark(privacyTab) } else { settings.effectiveFlag(entry.column, profile: profile, url: privacyURL) }
+            entry.toggle.isOn = if entry.column == .forceDark, let privacyTab { PageLook.isDark(privacyTab, url: privacyURL) } else { settings.effectiveFlag(entry.column, profile: profile, url: privacyURL) }
         }
         let policy = settings.effectiveAutoplay(profile: profile, url: privacyURL)
         autoplayPicker?.title = policy.label
@@ -164,7 +164,7 @@ final class SitePermissionsCard: OverlayCardView {
         guard let entry = privacyToggles.first(where: { $0.toggle === sender }), let profile = privacyProfile,
               let settings = PrivacySiteSettings.current else { return }
         if entry.column == .forceDark, let privacyTab {
-            PageLook.choose(dark: sender.isOn, for: privacyTab)
+            PageLook.choose(dark: sender.isOn, for: privacyTab, url: privacyURL)
         } else {
             settings.setFlag(sender.isOn, entry.column, profile: profile, url: privacyURL)
         }
