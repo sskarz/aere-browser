@@ -29,6 +29,9 @@ final class HardwareKeyboard {
     }
 }
 
+/// Of two that may come.
+private final class FirstAnswer { var isThere = false }
+
 extension BrowserModel {
     /// The keys are for the browser, and not for a sheet, a box or the first run in front of it.
     var takesKeys: Bool { !hasBox && asked == nil && firstRun?.run == nil }
@@ -151,20 +154,43 @@ extension BrowserModel {
     func putAway() {
         if isOnTabs {
             if picked != nil, page == nil { picked = nil } else { leaveTabs() }
-        } else if ![.page, .tabs].contains(screen) { leaveSearch() } else if let page, page.isFinding { page.web.findInteraction?.dismissFindNavigator() } else if let page, page.isHiding || page.asking != nil || page.marking != nil { page.putDown() } else if let page, page.reader != nil { page.closeReader() } else if isFolded, let page { leaveWords(of: page) }
+        } else if ![.page, .tabs].contains(screen) { leaveSearch() } else if let page, page.isFinding { page.web.findInteraction?.dismissFindNavigator() } else if let page, page.isHiding || page.asking != nil || page.marking != nil {
+            // (A field that leaves with the focus takes it back.)
+            Keyboard.putAway()
+            page.putDown()
+        } else if let page, page.reader != nil { page.closeReader() } else if isFolded, let page { leaveWords(of: page) }
     }
 
     /// A page over a pinned tab closes, as on the Mac. While something is written in it, that ends first: it would be lost.
     private func leaveWords(of page: TabPage) {
+        // (Some pages take the words back at once: the next Esc closes them anyway.)
+        if let last = wordsLeft, last.page == page.id, last.at.timeIntervalSinceNow > -4 {
+            wordsLeft = nil
+            return closeFold()
+        }
+        let first = FirstAnswer()
+        func end(wrote: Bool) {
+            guard !first.isThere else { return }
+            first.isThere = true
+            if wrote { wordsLeft = (page.id, Date()) } else if self.page === page, isFolded { closeFold() }
+        }
         Task {
+            // (`focus`: a frame that was touched would count as written in for ever.)
             let wrote = try? await page.web.callAsyncJavaScript("""
             let at = document.activeElement;
             while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
-            if (!at || !(at.isContentEditable || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(at.tagName))) return false;
+            const isField = at?.tagName === "INPUT" ? !/^(button|checkbox|color|file|image|radio|range|reset|submit)$/.test(at.type) : at && (at.isContentEditable || /^(TEXTAREA|SELECT|IFRAME)$/.test(at.tagName));
+            if (!isField) return false;
             at.blur();
+            window.focus();
             return true;
             """, in: nil, contentWorld: .corner) as? Bool
-            if wrote != true, self.page === page, isFolded { closeFold() }
+            end(wrote: wrote == true)
+        }
+        // A page that hangs says nothing.
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            end(wrote: false)
         }
     }
 
@@ -200,7 +226,8 @@ extension BrowserModel {
             for wait in [50, 450] {
                 try? await Task.sleep(for: .milliseconds(wait))
                 guard let self, let new, pageForKeys == new, let web = pages[new]?.web, web.window != nil, !Self.isPresenting, !isFinding else { continue }
-                if web.becomeFirstResponder() { return }
+                // (Twice: a field on its way out may have taken it.)
+                web.becomeFirstResponder()
             }
         }
     }
@@ -274,7 +301,7 @@ struct SheetKeys: View {
 }
 
 extension View {
-    /// On a sheet's own question to the person: Esc is for that one.
+    /// What iOS has over a sheet, a question or a file: Esc is for that one.
     func asksInSheet(_ isAsking: Bool) -> some View { modifier(AsksInSheet(isAsking: isAsking)) }
 }
 
@@ -295,7 +322,11 @@ struct SettingsKey: Commands {
 
 /// Reader has no web page to move: the same keys as there.
 struct ReaderKeys: View {
-    final class Scroll { weak var view: UIScrollView? }
+    final class Scroll {
+        weak var view: UIScrollView?
+        /// Where it is on its way to, and since when: the next press goes on from there.
+        fileprivate var goal: (place: CGFloat, at: Date)?
+    }
 
     let page: TabPage
     let scroll: Scroll
@@ -318,6 +349,19 @@ struct ReaderKeys: View {
         .modifier(OnlyKeys())
     }
 
+    private func reachEnd(of view: UIScrollView) {
+        Task {
+            for _ in 0..<4 {
+                let at = scroll.goal?.at
+                try? await Task.sleep(for: .milliseconds(400))
+                let last = max(-view.adjustedContentInset.top, view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height)
+                guard scroll.goal?.at == at, !view.isTracking, abs(last - view.contentOffset.y) > 1 else { return }
+                scroll.goal = (last, Date())
+                view.setContentOffset(CGPoint(x: view.contentOffset.x, y: last), animated: !isCalm)
+            }
+        }
+    }
+
     /// Two lines stay, to read on from.
     private var screenful: CGFloat { max(60, (scroll.view?.bounds.height ?? 0) - clear.top - clear.bottom - 60) }
 
@@ -325,7 +369,11 @@ struct ReaderKeys: View {
         Button(name) {
             guard let view = scroll.view, !BrowserModel.isPresenting else { return }
             let first = -view.adjustedContentInset.top, last = max(first, view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height)
-            view.setContentOffset(CGPoint(x: view.contentOffset.x, y: min(last, max(first, place(view.contentOffset.y)))), animated: !isCalm)
+            let from = scroll.goal.flatMap { $0.at.timeIntervalSinceNow > -0.35 && !view.isTracking ? $0.place : nil } ?? view.contentOffset.y, goal = min(last, max(first, place(from)))
+            scroll.goal = (goal, Date())
+            view.setContentOffset(CGPoint(x: view.contentOffset.x, y: goal), animated: !isCalm)
+            // The text is only measured as it comes: its end is further down, or nearer, than it seemed.
+            if place(0) == .infinity { reachEnd(of: view) }
         }
         .keyboardShortcut(key, modifiers: held)
     }

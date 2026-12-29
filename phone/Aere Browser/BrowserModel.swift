@@ -65,6 +65,8 @@ final class BrowserModel {
     }
     /// In the list of tabs, where the arrows of a keyboard are (`HardwareKeys.swift`). Nil: at the tab on screen.
     var picked: UUID?
+    /// The page over a pinned tab whose writing Esc ended last (`leaveWords`).
+    @ObservationIgnored var wordsLeft: (page: UUID, at: Date)?
     /// What the search or the menu is over, and goes back to.
     private var under = Screen.page
     /// During a search only the list beside it opens Settings: the search is over then.
