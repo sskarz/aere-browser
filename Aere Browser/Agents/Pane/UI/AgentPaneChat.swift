@@ -5950,18 +5950,18 @@ final class AgentPaneChat {
     }
 
     /// (Project skills and instructions, 2026-12-22) What this chat's project has of its own beside its tools, made ready before
-    /// the agent starts: skills, instructions, and the servers of the agent's own settings it goes without. Empty outside a
+    /// the agent starts: skills, instructions, and what the agent has for every chat that it goes without. Empty outside a
     /// project. What goes wrong is said once and never stops the chat.
     private func projectKit() async -> ProjectChatKit {
         guard let project = projectSpaceID else { return ProjectChatKit() }
         var kit = ProjectChatKit()
         let hasSkills = ProjectSkills.hasSkills(in: project), words = ProjectInstructions.text(in: project)
-        kit.hiddenServers = ProjectSharedTools.off(for: choice.kind, in: project)
-        guard hasSkills || !words.isEmpty || !kit.hiddenServers.isEmpty else { return kit }
+        kit.leftOut = ProjectSharedTools.leftOut(for: choice.kind, in: project)
+        guard hasSkills || !words.isEmpty || !kit.leftOut.isEmpty else { return kit }
         if let problem = AgentPaneServices.launcher?.projectKitProblem(choice.kind) {
-            let on = kit.hiddenServers.isEmpty ? "" : " The tools you turned off in this project are on in it."
+            let on = kit.leftOut.isEmpty ? "" : " What you turned off in this project is on in it."
             sayAboutKit(hasSkills || !words.isEmpty ? "\(problem) This chat goes on without them.\(on)"
-                : "\(choice.displayName) can't turn its own tools off for one project here, so they are on in this chat.")
+                : "\(choice.displayName) can't leave out what you turned off in this project, so it is on in this chat.")
             return ProjectChatKit()
         }
         if !words.isEmpty {
@@ -5990,7 +5990,7 @@ final class AgentPaneChat {
     }
 
     private func give(_ kit: ProjectChatKit, to options: inout AgentChatSessionOptions, agent: AgentChatAgentInfo) {
-        options.hiddenServers = kit.hiddenServers
+        options.leftOut = kit.leftOut
         // (OpenCode reads its file: it was named when the agent was started.)
         if let words = kit.instructions, choice.kind != .opencode {
             options.projectInstructions = words

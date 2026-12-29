@@ -2,190 +2,13 @@
 //  ProjectSharedToolViews.swift
 //  Aere Browser
 //
-//  (Project tools, 2026-12-22, part 3) The MCP servers the person's agents have everywhere, as a project shows them:
-//
-//    - `ProjectSharedToolsBox`, "From your agents" under "Tools and skills" in the project's settings, with a switch for each (the
-//      agents' settings are read when that page opens). Off: only this project's chats go without it.
-//    - `ProjectAddToolCard`, what "Your Own Tool…" opens: the ones already on this Mac, each with Move Here, and "Set up a tool" for a
-//      new one (`ProjectToolCard`).
+//  (Project tools, 2026-12-22, part 3) What "Your Own Tool…" opens (`ProjectAddToolCard`): the MCP servers already on this Mac,
+//  each with Move Here, and "Set up a tool" for a new one (`ProjectToolCard`). What the agents have everywhere and a project can
+//  go without is `ProjectAgentItemViews`'.
 //
 
 import AppKit
 import Foundation
-
-/// One server of the agents' own in the project's settings: "GitHub", "Claude Code and Codex", and its switch for this project.
-final class ProjectSharedToolRowView: FlippedDrawnView {
-    let tool: ProjectSharedTool
-    let toggle: ScribbleToggle?
-    private let picture = ProjectItemPictureView(.glyph(.plug))
-    private let nameLabel: NSTextField
-    let lineLabel = ScribbleLabels.body("", size: 13)
-
-    init(_ tool: ProjectSharedTool, index: Int) {
-        self.tool = tool
-        nameLabel = ScribbleLabels.body(tool.name, size: 15, swatch: .ink, weight: .medium)
-        toggle = tool.agents.contains(where: ProjectSharedTools.canTurnOff)
-            ? ScribbleToggle(identifier: "aere.context.shared.\(index).switch", label: "\(tool.name) in this project") : nil
-        super.init(frame: .zero)
-        ScribbleLabels.identify(self, "aere.context.shared.\(index)", label: tool.name)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        toggle?.look = .onOff
-        for label in [nameLabel, lineLabel] {
-            label.lineBreakMode = .byTruncatingTail
-            label.setAccessibilityElement(false)
-            addSubview(label)
-        }
-        addSubview(picture)
-        if let toggle { addSubview(toggle) }
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    func show(off: [String: [String]]) {
-        let isOn = ProjectSharedTools.isOn(tool, off: off), without = ProjectSharedTools.agentsWithout(tool, off: off)
-        toggle?.isOn = isOn
-        picture.isDim = !isOn
-        let agents = ProjectSharedTools.names(tool.agents), stay = tool.agents.filter { !ProjectSharedTools.canTurnOff($0) }
-        lineLabel.stringValue = if toggle == nil { "\(agents) · can’t be turned off for one project" }
-            else if isOn { without.isEmpty ? agents : "\(agents) · Off here for \(ProjectSharedTools.names(without)) only" }
-            else if stay.isEmpty { "\(agents) · Off in this project" }
-            else { "Off in this project, but \(ProjectSharedTools.names(stay)) can’t leave it out" }
-        lineLabel.toolTip = lineLabel.stringValue
-        setAccessibilityValue(lineLabel.stringValue)
-    }
-
-    static let height: CGFloat = 56
-
-    override func layout() {
-        super.layout()
-        picture.place(NSRect(x: 14, y: (bounds.height - 36) / 2, width: 36, height: 36))
-        let size = toggle?.intrinsicContentSize ?? .zero, right = bounds.width - SettingsMetrics.rowInset
-        toggle?.frame = NSRect(x: right - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
-        let width = max(0, right - 62 - (toggle == nil ? 0 : size.width + 10))
-        nameLabel.frame = NSRect(x: 62, y: 8, width: width, height: 21)
-        lineLabel.frame = NSRect(x: 62, y: 29, width: width, height: 18)
-    }
-}
-
-/// "From your agents": what they have everywhere, with a switch for each. The agents' settings are read when the page that
-/// shows it opens, never before.
-final class ProjectSharedToolsBox: FlippedDrawnView, SettingsMeasured {
-    private enum State: Equatable { case closed, loading, open(ProjectSharedTools.Found) }
-
-    private let note = SettingsText.note("")
-    private(set) var rows: [ProjectSharedToolRowView] = []
-    private var state = State.closed
-    private var project: UUID?
-    private var off: [String: [String]] = [:]
-    /// What is on this Mac is wanted (`show`).
-    var onOpen: (() -> Void)?
-    var onSwitch: ((ProjectSharedTool, Bool) -> Void)?
-
-    init() {
-        super.init(frame: .zero)
-        ScribbleLabels.identify(self, "aere.context.shared", label: "From your agents")
-        setAccessibilityElement(false)
-        ScribbleLabels.identify(note, "aere.context.shared.note")
-        addSubview(note)
-        update()
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    var isOpen: Bool { state != .closed }
-    var noteLine: String { note.stringValue }
-
-    /// Its page is on screen.
-    func open() {
-        guard state == .closed else { return }
-        set(.loading)
-        onOpen?()
-    }
-
-    func apply(project: UUID?, off: [String: [String]]) {
-        self.off = off
-        if project != self.project {
-            self.project = project
-            set(.closed)
-        } else {
-            update()
-        }
-    }
-
-    /// What was found for `project`; nothing when another one is shown by now.
-    func show(_ found: ProjectSharedTools.Found, for project: UUID) {
-        if project == self.project, state != .closed { set(.open(found)) }
-    }
-
-    private func set(_ state: State) {
-        self.state = state
-        rows.forEach { $0.removeFromSuperview() }
-        rows = []
-        if case .open(let found) = state {
-            rows = found.tools.enumerated().map { index, tool in
-                let row = ProjectSharedToolRowView(tool, index: index)
-                row.toggle?.target = self
-                row.toggle?.action = #selector(switched(_:))
-                addSubview(row)
-                return row
-            }
-        }
-        update()
-        guard window != nil, !rows.isEmpty, let run = InkSettle(in: self) else { return }
-        rows.forEach { run.fadeIn($0) }
-        run.start()
-    }
-
-    @objc private func switched(_ sender: ScribbleToggle) {
-        guard let row = rows.first(where: { $0.toggle === sender }) else { return }
-        onSwitch?(row.tool, sender.isOn)
-    }
-
-    private func update() {
-        rows.forEach { $0.show(off: off) }
-        note.stringValue = switch state {
-        case .closed: ""
-        case .loading: "Looking at what your agents have…"
-        case .open(let found):
-            [found.tools.isEmpty ? "None." : "",
-             found.unread.isEmpty ? "" : "Aere couldn’t read \(ProjectSharedTools.names(found.unread))’s settings."].filter { !$0.isEmpty }.joined(separator: " ")
-        }
-        note.setAccessibilityLabel(note.stringValue)
-        needsLayout = true
-        needsDisplay = true
-        settingsHeightChanged()
-    }
-
-    private func noteHeight(_ width: CGFloat) -> CGFloat {
-        let height = SettingsText.height(note, width - 2 * SettingsMetrics.rowInset)
-        return height == 0 ? 0 : max(SettingsMetrics.rowMinimum, height + 2 * SettingsMetrics.rowPadding)
-    }
-
-    func height(forWidth width: CGFloat) -> CGFloat { CGFloat(rows.count) * ProjectSharedToolRowView.height + noteHeight(width) }
-
-    override func layout() {
-        super.layout()
-        var y: CGFloat = 0
-        for row in rows {
-            row.frame = NSRect(x: 0, y: y, width: bounds.width, height: ProjectSharedToolRowView.height)
-            y += ProjectSharedToolRowView.height
-        }
-        let height = noteHeight(bounds.width), text = SettingsText.height(note, bounds.width - 2 * SettingsMetrics.rowInset)
-        note.frame = NSRect(x: SettingsMetrics.rowInset, y: y + (height - text) / 2, width: bounds.width - 2 * SettingsMetrics.rowInset, height: text)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.setFillColor(AereTheme.Swatch.settingsLine.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
-        for row in (rows as [NSView] + (noteLine.isEmpty ? [] : [note])).dropFirst() {
-            let top = row === note ? CGFloat(rows.count) * ProjectSharedToolRowView.height : row.frame.minY
-            ctx.fill(CGRect(x: 0, y: top - SettingsMetrics.separator / 2, width: bounds.width, height: SettingsMetrics.separator))
-        }
-    }
-}
-
-// MARK: - + Add
 
 /// One server of the agents' own in the "Add a tool" card, with Move Here.
 final class ProjectMovableToolRowView: FlippedDrawnView {
@@ -382,24 +205,6 @@ final class ProjectAddToolCard: OverlayCardView {
 
 extension BrowserWindowController {
     func wireProjectSharedTools(_ context: ProjectContextActions) {
-        context.onOpenShared = { [weak self] box in
-            guard let project = self?.openProjectID else { return }
-            Task { @MainActor [weak self, weak box] in
-                let found = await ProjectSharedTools.find()
-                ProjectSharedTools.tidy(found, in: project)
-                self?.refreshProjectDesk()
-                box?.show(found, for: project)
-            }
-        }
-        context.onSwitchShared = { [weak self] tool, isOn, box in
-            guard let self, let project = self.openProjectID else { return }
-            let isSaved = ProjectSharedTools.turn(isOn, tool, in: project)
-            if isSaved { return self.projectKitChanged(in: project) }
-            self.refreshProjectDesk()
-            // (Nothing changed, so the switch goes back.)
-            box.apply(project: project, off: ProjectSharedTools.off(in: project))
-            self.rootView.pageNotice.show(ProjectKit.saveFailure, kind: .problem)
-        }
         context.onMoveBackTool = { [weak self] id in self?.moveProjectToolBack(id) }
         context.onAddOwnTool = { [weak self] in self?.addProjectTool() }
     }
@@ -417,7 +222,7 @@ extension BrowserWindowController {
                 guard let self else { return nil }
                 if let card, self.rootView.overlay?.card === card { self.dismissOverlay() }
                 self.projectKitChanged(in: id, says: false)
-                self.refreshSharedTools(in: id)
+                AgentPluginsBoard.shared.glance(tool.agents, after: 0)
                 self.didMoveProjectTool(moved, left: left, to: id)
                 return nil
             } catch {
@@ -456,13 +261,7 @@ extension BrowserWindowController {
                 self?.rootView.pageNotice.show("\(tool.name) stays here. \(error.localizedDescription)", kind: .problem)
             }
             self?.refreshProjectDesk()
-            self?.refreshSharedTools(in: project)
+            AgentPluginsBoard.shared.glance(origin.agents, after: 0)
         }
-    }
-
-    /// The open list, after something moved.
-    private func refreshSharedTools(in project: UUID) {
-        guard let box = projectSettingsCard?.sharedTools, box.isOpen else { return }
-        Task { @MainActor [weak box] in box?.show(await ProjectSharedTools.find(), for: project) }
     }
 }

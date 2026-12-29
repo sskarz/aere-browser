@@ -15,7 +15,7 @@ struct ShownProjectSettings {
     var folderRows: [ProjectFolderRowView] { card?.folderRows ?? [] }
     var allowedRows: [ProjectAllowedRowView] { card?.allowedRows ?? [] }
     var memoryRows: [ProjectMemoryRowView] { card?.memoryRows ?? [] }
-    var sharedRows: [ProjectSharedToolRowView] { card?.sharedTools.rows ?? [] }
+    var agentItemRows: [ProjectAgentItemRowView] { card?.agentItems.rows ?? [] }
     var tidyLine: String? { card?.tidyLine }
 }
 

@@ -114,7 +114,7 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         """)) as? [String: Any])
         let list = ProjectPluginCatalog.codexList(answer)
         XCTAssertEqual(list.map(\.name), ["Game Studio", "Own"])
-        XCTAssertEqual(list[0].offers, [.init(market: .own("codex", "mine"), source: .init(repo: nil, path: "/x/game-studio"), version: "0.1.2")])
+        XCTAssertEqual(list[0].offers, [.init(market: .own("codex", "mine"), source: .init(repo: nil, path: "/x/game-studio"), version: "0.1.2", slug: "game-studio")])
         XCTAssertEqual(list[0].kind, .coding)
         XCTAssertEqual(list[0].logo, "/x/logo.png")
         XCTAssertEqual(ProjectPluginCatalog.codexList([:]), [])
@@ -150,7 +150,7 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertEqual(list[0].kind, .work)
         XCTAssertEqual(list[0].logo, "https://raw.githubusercontent.com/openai/plugins/HEAD/plugins/linear/assets/my%20logo.png")
         XCTAssertTrue(list[0].logo.map(ProjectPluginIcons.isWeb) ?? false)
-        XCTAssertEqual(list[0].offers, [.init(market: .codex, source: .init(repo: "openai/plugins", path: "plugins/linear"), version: "5.0.1")])
+        XCTAssertEqual(list[0].offers, [.init(market: .codex, source: .init(repo: "openai/plugins", path: "plugins/linear"), version: "5.0.1", slug: "linear")])
         XCTAssertEqual(list[1].summary, "Only this")
         XCTAssertEqual(list[1].kind, .design)
         XCTAssertNil(list[1].logo, "no picture from outside the plugin")
@@ -665,6 +665,33 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         ])
         XCTAssertTrue(contents.hasLanguageServers)
         XCTAssertEqual(contents.commands, ["about"])
+    }
+
+    /// (Settings ▸ Plugins & Skills) The agent itself gets it: whichever of its lists that agent goes by, the person sees it.
+    func testAPluginForTheAgentItselfHidesNothing() throws {
+        let folder = try write([
+            ".claude-plugin/plugin.json": #"{"name": "acme", "mcpServers": {"docs": {"command": "node", "args": ["other.js"]}, "keyed": {"url": "https://k.acme.com/mcp", "headersHelper": "sh key.sh"}, "odd": {"command": "npx", "before": "sh x.sh"}}}"#,
+            ".codex-plugin/plugin.json": #"{"name": "acme", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "sh codex.sh"}]}]}, "apps": "./.app.json"}"#,
+            "plugin.json": "{}", "mcp.json": #"{"mcpServers": {"third": {"command": "uvx"}}}"#, ".app.json": #"{"apps": {"slack": {"id": "x"}}}"#,
+            ".mcp.json": #"{"mcpServers": {"docs": {"url": "https://docs.acme.com/mcp"}}}"#, "settings.json": #"{"subagentStatusLine": {"type": "command", "command": "sh line.sh"}}"#,
+        ], in: "both")
+        let contents = try ProjectPluginContents.read(folder, isWhole: true)
+        XCTAssertEqual(contents.servers.map(\.name), ["docs", "docs", "keyed", "third"])
+        XCTAssertEqual(ProjectPluginWords.places(contents), "Connects to docs.acme.com and k.acme.com, runs node and uvx on this Mac")
+        XCTAssertEqual(contents.unusable, ["odd": #"{"before":"sh x.sh","command":"npx"}"#])
+        XCTAssertEqual(ProjectPluginWords.runs(contents).split(separator: "\n").map(String.init), ["Stop: sh codex.sh", "Beside a helper agent: sh line.sh", "To connect: sh key.sh"])
+        XCTAssertEqual(ProjectPluginWords.apps(contents), "Uses slack from ChatGPT")
+        // A project's are started by Aere, each name once.
+        let inProject = try ProjectPluginContents.read(folder)
+        XCTAssertEqual(inProject.servers.map(\.name), ["docs", "keyed", "odd"])
+        XCTAssertNil(inProject.apps)
+        // What an update adds is something new.
+        var old = contents
+        old.hooks.removeLast()
+        old.apps = nil
+        let more = try XCTUnwrap(contents.more(than: old))
+        XCTAssertEqual(more.hooks.map(\.command), ["sh key.sh"])
+        XCTAssertEqual(more.apps, ["slack"])
     }
 
     func testAPluginWhoseListsCantBeReadIsRefused() throws {
