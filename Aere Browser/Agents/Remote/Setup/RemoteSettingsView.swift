@@ -14,6 +14,8 @@
 //    `aere.settings.machines.looking`                         nothing found yet, or why nothing can be
 //    `aere.settings.machines.notThere`                        "It Doesn't Show Up…": what to check; `.tailscale`, `.address`, `.phone`
 //    `aere.settings.machines.device.<n>`, `.remove.<n>`       a device that only opens this Mac: an iPhone, or one connected over SSH
+//    `aere.settings.machines.grant.<n>`, `….<n>.terminal.On`  what each device may do here besides the projects
+//    `aere.settings.machines.asks`                            Touch ID before another Mac's terminal opens here
 //
 
 import AereAgentKit
@@ -42,6 +44,11 @@ final class RemoteSettingsView: SettingsFormView {
     private var machines: [String] = []
     private var found: [RemoteNearbyFinder.Found] = []
     private var devices: [String] = []
+    private let grantsGroup = SettingsGroupView("Terminal of this Mac", [])
+    private(set) var grantRows: [SettingsRowView] = []
+    /// Whose rows these are. Nil: not made yet.
+    private var granted: [String]?
+    private var asksRow: SettingsRowView!
     private var observers: [NSObjectProtocol] = []
     private var windowObservers: [NSObjectProtocol] = []
 
@@ -63,7 +70,8 @@ final class RemoteSettingsView: SettingsFormView {
         helpGroup = SettingsGroupView("If another device doesn\u{2019}t show up", helpRows())
         helpGroup.isHidden = true
         problemGroup.isHidden = true
-        setGroups([thisMacGroup, pairingGroup, problemGroup, machinesGroup, foundGroup, helpGroup, devicesGroup])
+        asksRow = rowSet.row(SettingsRowSpec(label: "Touch ID to open another Mac\u{2019}s terminal", control: .toggle(identifier: "aere.settings.machines.asks", isOn: { RemoteUnlock.isOn }, set: { RemoteUnlock.set($0) })))
+        setGroups([thisMacGroup, pairingGroup, problemGroup, machinesGroup, foundGroup, helpGroup, devicesGroup, grantsGroup])
         let center = NotificationCenter.default
         for name in [RemoteMachines.didChange, RemoteHost.didChange, RemotePairing.didChange, RemoteNearbyFinder.didChange, AereSettings.agentsEnabledDidChange] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -161,6 +169,7 @@ final class RemoteSettingsView: SettingsFormView {
         refreshMachines()
         refreshFound()
         refreshDevices()
+        refreshGrants()
         settingsHeightChanged()
         // The question comes up softly, and in sight.
         if !wasAsking, !pairingGroup.isHidden, window != nil {
@@ -477,6 +486,49 @@ final class RemoteSettingsView: SettingsFormView {
             })
         }
         return rows
+    }
+
+    // MARK: What devices may do here
+
+    private static func use(_ device: RemoteAllowedDevice) -> String {
+        guard !RemoteHost.shared.isUsing(device.id) else { return "In use now." }
+        guard let last = device.lastUsed else { return "" }
+        return "Last used \(last.formatted(date: Calendar.current.isDateInToday(last) ? .omitted : .abbreviated, time: .shortened))."
+    }
+
+    private func refreshGrants() {
+        let waiting = RemoteHost.shared.unconfirmed?.device
+        let list = AereSettings.shared.agentsEnabled ? RemoteHost.shared.devices.filter { $0.isUnconfirmed != true && $0.id != waiting } : []
+        // Another Mac's terminal can be opened from here only once there is another Mac.
+        asksRow.isHidden = !RemoteMachines.shared.list.contains { $0.isLinux != true }
+        grantsGroup.isHidden = list.isEmpty && asksRow.isHidden
+        if RemoteMac.loadedIdentity == nil, list.contains(where: { $0.grants != nil }) {
+            // Without this Mac's key it isn't known yet what is right (`RemoteHostGrants.grants(of:)`).
+            Task { @MainActor [weak self] in if await RemoteMac.identity() != nil { self?.refresh() } }
+        }
+        if list.map(\.id) != granted {
+            granted = list.map(\.id)
+            grantRows = list.enumerated().map { index, device in
+                let id = "aere.settings.machines.grant.\(index)"
+                let pickers = RemoteGrantPicker.shown.filter(RemoteHostGrants.offers.contains).map { kind in
+                    let picker = RemoteGrantPicker(kind, id: id)
+                    picker.setAccessibilityLabel("\(RemoteGrantPicker.title(kind)), \(device.name)")
+                    picker.onPick = { choice in RemoteHostGrants.shared.set(choice(RemoteHostGrants.shared.grants(of: device.id)), for: device.id) }
+                    return picker
+                }
+                return SettingsRowView(rowID: id, label: device.name, notes: [SettingsText.note("")], controls: pickers,
+                                       leading: RemoteMachineIconView(device.isPhone ? .phone : RemoteMachineKind(named: device.name)))
+            }
+            grantsGroup.setBlocks(grantRows + [asksRow])
+        }
+        for (row, device) in zip(grantRows, list) {
+            row.label.stringValue = device.name
+            row.notes.first?.stringValue = Self.use(device)
+            row.notes.first?.isHidden = Self.use(device).isEmpty
+            let grants = RemoteHostGrants.shared.grants(of: device.id)
+            row.controls.forEach { ($0 as? RemoteGrantPicker)?.show(grants) }
+            row.needsLayout = true
+        }
     }
 
     // MARK: Devices that only open this Mac

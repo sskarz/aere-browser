@@ -110,6 +110,8 @@ enum RemoteMac {
     }
 
     private static var loaded: RemoteIdentity?
+    /// Nil until `identity()` has read it once.
+    static var loadedIdentity: RemoteIdentity? { loaded }
     private static var loading: Task<RemoteIdentity?, Never>?
 
     /// Made the first time it is needed. Nil: the keychain can't be read now (never a new key then: the person's other

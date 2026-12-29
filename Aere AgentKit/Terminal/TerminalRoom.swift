@@ -184,6 +184,11 @@ public final class TerminalRoom {
         for session in sessions.values where session.owner == owner { session.shell.close() }
     }
 
+    /// No device may come in any more.
+    public func closeAllOfDevices() {
+        for session in sessions.values where session.owner != nil { session.shell.close() }
+    }
+
     /// Aere quits.
     public func closeAll() { sessions.values.forEach { $0.shell.close() } }
 }

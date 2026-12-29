@@ -76,6 +76,21 @@ final class RemoteHostConnection {
     private var siteOpenedAt: TimeInterval?
     private lazy var ports = RemoteHostPorts { [weak self] stream, message in self?.send(.port(stream: stream, message)) }
 
+    /// The terminals and the screen it has open here.
+    private lazy var bytes: RemoteBytesDesk = {
+        let desk = RemoteBytesDesk { [weak self] stream, message in self?.send(.stream(stream, message)) }
+        desk.mayUse = { [weak self] kind in self?.device.map { RemoteHostGrants.shared.grants(of: $0).allows(kind) } ?? false }
+        desk.onOpen = { [weak self] end, what in
+            guard let self, let device else { return .refused }
+            return open(end, what, for: device)
+        }
+        return desk
+    }()
+    /// How many of them.
+    var streams: Int { bytes.count }
+    private var saidGrants: RemoteGrantState?
+    private var saidTerminals: [RemoteTerminal]?
+
     init(host: RemoteHost, line: RemoteDirectLine? = nil, send: @escaping (Data) -> Void, close: @escaping () -> Void) {
         self.host = host
         self.line = line
@@ -218,6 +233,14 @@ final class RemoteHostConnection {
             guard !isPhone, let device, let host, host.isStillAllowed(device) else { return }
             if case .open = message { siteOpenedAt = ProcessInfo.processInfo.systemUptime }
             ports.hear(message, on: stream)
+        case .stream(let stream, let message): bytes.hearOpener(message, on: stream)
+        case .askGrant(let id, let ask):
+            // Nor behind a message: the person waits for the question.
+            guard id.count <= 100, let device, let host else { return }
+            if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
+            let problem = RemoteHostGrants.shared.ask(ask, from: device)
+            host.presses[device, default: RemotePresses()].note(id, problem: problem)
+            send(.done(id: id, problem: problem))
         case .offersBrowser(let offers):
             // The app on a phone has no browser for the agents here.
             guard !isPhone else { return }
@@ -304,6 +327,8 @@ final class RemoteHostConnection {
         if let line { RemoteDirectCenter.shared.isKnown(line, as: device) }
         sendLine(RemoteWire.line(RemoteGreeting.welcome(app: RemoteMac.appVersion)))
         show(RemoteHostChats.projects())
+        RemoteHostGrants.shared.isBack(device)
+        followGrants()
         if isPhone {
             offerAlerts()
             sayWhereThisMacIs()
@@ -327,6 +352,40 @@ final class RemoteHostConnection {
         }
     }
 
+    // MARK: The terminal and the screen
+
+    private func open(_ end: RemoteBytesEnd, _ what: String, for device: String) -> RemoteBytesProblem? {
+        switch end.kind {
+        case .terminal:
+            guard let opening = RemoteWire.read(RemoteTerminalOpening.self, from: Data(what.utf8)) else { return .refused }
+            if let problem = MacTerminals.shared.open(opening, on: end, for: device) { return problem }
+        case .screen: return .refused
+        }
+        // After this message is done with: it writes the list of devices.
+        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.host?.isUsed(by: device) } }
+        return nil
+    }
+
+    /// What it may was changed, or the question about it: it is told, and what it may not any more is over.
+    func followGrants() {
+        guard let device, !isEnded else { return }
+        let now = RemoteHostGrants.shared.state(for: device)
+        for kind in RemoteBytesKind.allCases where !now.grants.allows(kind) { bytes.endAll(kind, .notAllowed) }
+        if now != saidGrants {
+            saidGrants = now
+            send(.grants(now))
+        }
+        sayTerminals()
+    }
+
+    func sayTerminals() {
+        guard let device, !isEnded else { return }
+        let now = RemoteHostGrants.shared.grants(of: device).terminal ? MacTerminals.shared.list : []
+        guard now != saidTerminals ?? [] else { return }
+        saidTerminals = now
+        send(.terminals(now))
+    }
+
     /// Whether this phone gets alerts, and what it opens them with.
     func offerAlerts() {
         guard isPhone, let device else { return }
@@ -345,6 +404,7 @@ final class RemoteHostConnection {
         guard device != nil else { return refuse(why == .sharingOff ? .sharingOff : .notOpen) }
         send(.ended(why))
         isEnded = true
+        streamsEnded()
         ports.endAll()
         offersBrowser = false
         RemoteHostBrowsers.shared.ended(self)
@@ -354,10 +414,18 @@ final class RemoteHostConnection {
     /// The socket is gone.
     func closed() {
         isEnded = true
+        streamsEnded()
         ports.endAll()
         offersBrowser = false
         RemoteHostBrowsers.shared.ended(self)
         host?.closed(self)
+    }
+
+    /// The terminals go on; it takes them up again when it is back.
+    private func streamsEnded() {
+        guard let device, streams > 0 else { return }
+        bytes.lineEnded()
+        DispatchQueue.main.async { [weak host] in MainActor.assumeIsolated { host?.isUsed(by: device) } }
     }
 
     func send(_ event: RemoteEvent) {
