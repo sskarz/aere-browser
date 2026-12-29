@@ -12,8 +12,8 @@ each agent's OWN sign-in, unmodified, out of sight:
 | Codex | `codex app-server` `account/login/start {type: chatgpt}` (as the "ChatGPT plan" line) | `~/.codex` |
 | OpenCode | `opencode serve --hostname 127.0.0.1 --port 0` with a random `OPENCODE_SERVER_PASSWORD`; `/api/integration/{id}/connect/oauth` per provider | OpenCode's own files |
 
-Stages (the sheet's accessibility value): `asking` → `choose` (one button per way the agent offers; API-key methods left
-out, "Sign in with a code instead" last) → `waiting` ("Finish in your browser", the one-time code when the program
+Stages (the sheet's accessibility value): `asking` → `choose` (one button per way the agent offers; the agent's own
+API-key methods left out; "Use an API key" is Aere's, and last: [your own API keys](own-api-keys.md)) → `waiting` ("Finish in your browser", the one-time code when the program
 printed one, "Open the sign-in page", a box for a code the page gives) → `done` (the account from ACP `auth/status`) or
 `failed` (the agent's own words + Try again). Cancel / Esc ends what the sheet started (the agent, its login program,
 OpenCode's server). Only a finished sign-in clears the row's "Signed out".
