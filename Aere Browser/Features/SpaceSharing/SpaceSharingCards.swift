@@ -9,7 +9,7 @@
 
 import AppKit
 
-/// Save as Web Page / Save as Markdown / Copy Links for one Space, folder or Split View.
+/// Copy Links / Save as Web Page / Save as Markdown for one Space, folder or Split View, as rows.
 final class ShareSpaceCard: OverlayCardView {
     enum Action { case webPage, markdown, links }
 
@@ -17,7 +17,7 @@ final class ShareSpaceCard: OverlayCardView {
     private(set) var webPageButton: ScribbleNSButton!
     private(set) var markdownButton: ScribbleNSButton!
     private(set) var linksButton: ScribbleNSButton!
-    private(set) var cancelButton: ScribbleNSButton!
+    let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.shareSpace.cancel", label: "Close")
     var onAction: ((Action) -> Void)?
 
     init(title: String, summary: String) {
@@ -26,13 +26,14 @@ final class ShareSpaceCard: OverlayCardView {
         summaryLabel.lineBreakMode = .byWordWrapping
         summaryLabel.maximumNumberOfLines = 3
         ScribbleLabels.identify(summaryLabel, "aere.shareSpace.summary")
-        webPageButton = .make("Save as Web Page…", identifier: "aere.shareSpace.saveHTML", style: .primary, target: self,
-                              action: #selector(webPageClicked))
-        markdownButton = .make("Save as Markdown…", identifier: "aere.shareSpace.saveMarkdown", target: self,
-                               action: #selector(markdownClicked))
-        linksButton = .make("Copy Links", identifier: "aere.shareSpace.copyLinks", target: self, action: #selector(linksClicked))
-        cancelButton = .make("Cancel", identifier: "aere.shareSpace.cancel", target: self, action: #selector(cancelClicked))
-        [summaryLabel, webPageButton, markdownButton, linksButton, cancelButton].forEach(addSubview)
+        webPageButton = .row("Save as Web Page…", icon: .globe, identifier: "aere.shareSpace.saveHTML", target: self,
+                             action: #selector(webPageClicked))
+        markdownButton = .row("Save as Markdown…", icon: .text, identifier: "aere.shareSpace.saveMarkdown", target: self,
+                              action: #selector(markdownClicked))
+        linksButton = .row("Copy Links", icon: .link, identifier: "aere.shareSpace.copyLinks", target: self, action: #selector(linksClicked))
+        closeButton.target = self
+        closeButton.action = #selector(closeClicked)
+        [summaryLabel, webPageButton, markdownButton, linksButton, closeButton].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -40,28 +41,28 @@ final class ShareSpaceCard: OverlayCardView {
     @objc private func webPageClicked() { onAction?(.webPage) }
     @objc private func markdownClicked() { onAction?(.markdown) }
     @objc private func linksClicked() { onAction?(.links) }
-    @objc private func cancelClicked() { onCancel?() }
+    @objc private func closeClicked() { onCancel?() }
 
     private let width: CGFloat = 340
 
+    private var rows: [ScribbleNSButton] { [linksButton, webPageButton, markdownButton] }
+
+    private func summaryHeight(width: CGFloat) -> CGFloat { min(48, fittedHeight(of: summaryLabel, width: width)) }
+
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let buttons = [webPageButton!, markdownButton!, linksButton!, cancelButton!].reduce(CGFloat(0)) {
-            $0 + $1.intrinsicContentSize.height + 8
-        }
-        return NSSize(width: min(width, maxWidth),
-                      height: 16 + titleLabel.fittingSize.height + 14 + 48 + 12 + buttons + Self.padding + AereTheme.shadowOffset)
+        let cardWidth = min(width, maxWidth), inner = cardWidth - 2 * Self.padding - AereTheme.shadowOffset - 2
+        return NSSize(width: cardWidth, height: headHeight + summaryHeight(width: inner) + 10 + CGFloat(rows.count) * ScribbleNSButton.solidHeight
+            + 12 + AereTheme.shadowOffset + 2)
     }
 
     override func layout() {
         super.layout()
-        let r = contentRect
-        summaryLabel.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: 48)
-        var y = r.minY + 48 + 12
-        for button in [webPageButton!, markdownButton!, linksButton!, cancelButton!] {
-            let size = button.intrinsicContentSize
-            button.frame = NSRect(x: r.minX, y: y, width: r.width, height: size.height)
-            y += size.height + 8
-        }
+        let r = contentRect, side: CGFloat = 28
+        closeButton.frame = NSRect(x: faceRect.maxX - side - 10, y: (titleLabel.frame.midY - side / 2).rounded(), width: side, height: side)
+        titleLabel.frame.size.width = closeButton.frame.minX - 6 - titleLabel.frame.minX
+        let summary = summaryHeight(width: r.width)
+        summaryLabel.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: summary)
+        ScribbleButtonRow.stack(rows, x: r.minX, width: r.width, top: r.minY + summary + 10)
     }
 }
 
@@ -240,12 +241,10 @@ final class SharedSpaceOfferView: ScribbleDrawnView {
         let off = AereTheme.compactShadowOffset
         let faceHeight = bounds.height - off
         let dismiss = dismissButton.intrinsicContentSize, add = addButton.intrinsicContentSize
-        dismissButton.frame = NSRect(x: bounds.width - off - 14 - dismiss.width, y: (faceHeight - dismiss.height) / 2,
-                                     width: dismiss.width, height: dismiss.height)
-        addButton.frame = NSRect(x: dismissButton.frame.minX - 8 - add.width, y: (faceHeight - add.height) / 2, width: add.width,
-                                 height: add.height)
+        addButton.frame = NSRect(x: bounds.width - off - 9 - add.width, y: (faceHeight - add.height) / 2 + 1, width: add.width, height: add.height)
+        dismissButton.frame = NSRect(x: addButton.frame.minX - 6 - dismiss.width, y: addButton.frame.minY, width: dismiss.width, height: dismiss.height)
         let height = label.fittingSize.height
-        label.frame = NSRect(x: 16, y: (faceHeight - height) / 2, width: max(0, addButton.frame.minX - 24), height: height)
+        label.frame = NSRect(x: 16, y: (faceHeight - height) / 2, width: max(0, dismissButton.frame.minX - 24), height: height)
         motor.layoutDidFinish()
     }
 

@@ -100,8 +100,7 @@ extension AgentMonitorE2ETests {
         _ = await waitUntil { webView.superview === self.monitor.lensView }
         await monitorViewWaitForPresses(panel)
 
-        // Real clicks (left, right), a scroll and a key over the page area.
-        monitorViewClick(viewport, in: panel)
+        // A real right click, a scroll and a key over the page area.
         let center = viewport.convert(NSPoint(x: viewport.bounds.midX, y: viewport.bounds.midY), to: nil)
         let uptime = ProcessInfo.processInfo.systemUptime
         for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
@@ -132,12 +131,20 @@ extension AgentMonitorE2ETests {
         XCTAssertEqual(tab.state.agentControl?.isPaused, false, "a click on the monitor doesn't take over")
         XCTAssertTrue(webView.superview === monitor.lensView)
 
-        // Control: a press delivered to the web view itself does reach the page (the counters work).
+        // A left click on the page opens the agent's tab; the page itself gets nothing of it.
+        var opened: [AgentMonitorExpandRequest] = []
+        AgentMonitorController.expandHandler = { opened.append($0) }
+        monitorViewClick(viewport, in: panel)
+        XCTAssertEqual(opened, [AgentMonitorExpandRequest(sessionID: session.id, tabID: tab.id, fromTakeOver: false)])
+        XCTAssertEqual(tab.state.agentControl?.isPaused, false)
+
+        // Control: a press delivered to the web view itself does reach the page (the counters work). A page gets its presses in
+        // order, so once this one is there, the one that opened the tab would be too.
         let inWindow = webView.convert(NSPoint(x: webView.bounds.midX, y: webView.bounds.midY), to: nil)
         driver.clickDirectly(webView, at: inWindow)
         _ = await waitUntilAsync(timeout: 3) { ((try? await self.monitorViewCounters(tab))?["down"] ?? 0) > 0 }
         let after = try await monitorViewCounters(tab)
-        XCTAssertGreaterThan(after["down"] ?? 0, 0, "the page counts presses that do reach it")
+        XCTAssertEqual(after["down"], 1, "the page counts the press that does reach it, and the one that opened the tab stayed with the card: \(after)")
     }
 
     func testMonitorViewDrawsTheAgentCursorAtTheMappedPoint() async throws {
@@ -216,6 +223,8 @@ extension AgentMonitorE2ETests {
         XCTAssertTrue(webView.superview === monitor.lensView)
         XCTAssertFalse(monitor.isHiddenWhileViewed)
         XCTAssertTrue(panel.isVisible, "the monitor is back")
+        XCTAssertFalse(panel.card.resumeButton.isHidden)
+        XCTAssertEqual(panel.card.resumeButton.title, "Give back", "the person has the tab")
         let face = try XCTUnwrap(driver.findView(identifier: "aere.agentMonitor.face", in: panel) as? NSTextField)
         XCTAssertTrue(face.isHidden)
         let tokenAfter = try await loadToken(of: tab)
@@ -234,7 +243,8 @@ extension AgentMonitorE2ETests {
         _ = await waitUntil { webView.superview === self.monitor.lensView }
         await monitorViewWaitForPresses(panel)
         let pause = try XCTUnwrap(driver.findView(identifier: "aere.agentMonitor.pause", in: panel) as? NSButton)
-        XCTAssertEqual(pause.title, "Pause")
+        let card = panel.card
+        XCTAssertEqual(pause.accessibilityLabel(), "Pause the agent")
 
         // Pause: the agent waits, nothing comes in front, the lens keeps (or takes back) the page.
         monitorViewClick(pause, in: panel)
@@ -242,20 +252,30 @@ extension AgentMonitorE2ETests {
         XCTAssertEqual(tab.state.agentControl?.isPaused, true)
         XCTAssertTrue(expanded.isEmpty, "Pause doesn't bring the tab in front")
         AgentMonitorCenter.shared.update(session.id) { $0.isPaused = true }
-        _ = await waitUntil { pause.title == "Resume" && webView.superview === self.monitor.lensView }
-        XCTAssertEqual(pause.title, "Resume")
+        _ = await waitUntil { !card.resumeButton.isHidden && webView.superview === self.monitor.lensView }
+        XCTAssertEqual(card.resumeButton.title, "Resume")
+        XCTAssertTrue(pause.isHidden)
+        XCTAssertEqual(card.captionLabel.stringValue, "Paused")
+        card.setPointing(false)
+        XCTAssertTrue(card.dock.isShown, "Resume stays there without the pointer")
         XCTAssertTrue(webView.superview === monitor.lensView, "the page stays in the monitor while paused")
         await monitorViewSnapshot(panel, "paused")
 
-        // Resume.
-        monitorViewClick(pause, in: panel)
+        // Resume (the buttons changed: the press guard ran again).
+        await monitorViewWaitForPresses(panel)
+        monitorViewClick(card.resumeButton, in: panel)
         _ = await waitUntil { tab.state.agentControl?.isPaused == false }
         XCTAssertEqual(tab.state.agentControl?.isPaused, false, "Resume gives control back")
         AgentMonitorCenter.shared.update(session.id) { $0.isPaused = false }
-        _ = await waitUntil { pause.title == "Pause" }
-        XCTAssertEqual(pause.title, "Pause")
+        _ = await waitUntil { !pause.isHidden }
+        XCTAssertFalse(pause.isHidden)
+        XCTAssertTrue(card.resumeButton.isHidden)
+        card.setPointing(false)
+        XCTAssertFalse(card.dock.isShown, "while the agent works the buttons come with the pointer")
+        await monitorViewWaitForPresses(panel)
 
         // Expand: the tab comes in front, the agent keeps working.
+        card.setPointing(false)
         let expand = try monitorViewButton("aere.agentMonitor.expand", in: panel)
         _ = await waitUntil { webView.superview === self.monitor.lensView }
         monitorViewClick(expand, in: panel)
@@ -472,16 +492,25 @@ extension AgentMonitorE2ETests {
         let card = AgentMonitorCardView()
         card.layout(aspect: 0.6, thumbnailCount: 0)
         let fold = card.foldButton.frame
-        XCTAssertFalse(card.nameLabel.frame.intersects(AgentMonitorLayout.headerMarkFrame(size: AgentMonitorLayout.headerMarkMaxSize)))
+        let stop = card.stopButton.frame
+        XCTAssertFalse(stop.intersects(fold), "Stop beside Fold: \(stop) \(fold)")
+        let widest = AgentMonitorLayout.headerMarkFrame(size: AgentMonitorLayout.headerMarkMaxSize, hasStop: true)
+        XCTAssertFalse(card.nameLabel.frame.intersects(widest))
+        XCTAssertFalse(card.captionLabel.frame.intersects(widest))
         for size: CGFloat in [20, 22, AgentMonitorLayout.headerMarkMaxSize] {
-            let mark = AgentMonitorLayout.headerMarkFrame(size: size)
-            XCTAssertFalse(mark.intersects(fold.insetBy(dx: 2, dy: 2)), "mark \(size) clear of Fold's face: \(mark) \(fold)")
+            let mark = AgentMonitorLayout.headerMarkFrame(size: size, hasStop: true)
+            XCTAssertFalse(mark.intersects(stop), "mark \(size) clear of Stop: \(mark) \(stop)")
+            XCTAssertFalse(AgentMonitorLayout.headerMarkFrame(size: size, hasStop: false).intersects(fold), "clear of Fold")
             XCTAssertGreaterThanOrEqual(mark.minY, 0)
             XCTAssertLessThanOrEqual(mark.maxY, AgentMonitorLayout.headerHeight + 2, "inside the header")
             XCTAssertEqual(mark.midY, fold.midY, accuracy: 1, "on the header line")
         }
         let pill = AgentMonitorPillView()
-        let markLeft = AgentMonitorLayout.pillSize.width - AgentMonitorLayout.pillMarkInset - AgentMonitorLayout.pillMarkSize
-        XCTAssertLessThan(pill.label.frame.maxX, markLeft, "the pill's caption stops before its mark")
+        for hasStop in [false, true] {
+            pill.setHasStop(hasStop)
+            let mark = AgentMonitorLayout.pillMarkFrame(size: AgentMonitorLayout.pillMarkSize, hasStop: hasStop)
+            XCTAssertLessThan(pill.label.frame.maxX, mark.minX, "the pill's caption stops before its mark")
+            XCTAssertTrue(pill.stopButton.isHidden || mark.maxX < pill.stopButton.frame.minX, "and the mark before Stop")
+        }
     }
 }

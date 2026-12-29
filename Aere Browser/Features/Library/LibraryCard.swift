@@ -28,8 +28,8 @@
 //  - Reading List: the pages kept to read later, newest first (unread ones say so). Highlights: those of every page,
 //    newest first; a click opens the page and scrolls to the words.
 //  - Notes: cards (bold title, first line, "Space · date"); Sketchbooks: two columns of tiles with the drawing;
-//    Captures: three columns of thumbnails with the detail pane's Copy, Add to Sketchbook, Show in Finder, Open Page,
-//    Delete.
+//    Captures: three columns of thumbnails, and the chosen one larger with Add to Sketchbook, ⋯ (its right-click menu) and
+//    Copy on it.
 //  - Artifacts (agent experience PR C): what agents made, by project (the chats outside projects last); a click opens
 //    the artifact's tab; right-click: Open, Open in Tab, Rename…, Delete Artifact (with Undo)
 //  Incognito windows list Downloads only (their own).
@@ -204,9 +204,9 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
     private let detailInfo = ScribbleLabels.body("", size: 11)
     private(set) var copyButton: ScribbleNSButton!
     private(set) var easelButton: ScribbleNSButton!
-    private(set) var revealButton: ScribbleNSButton!
-    private(set) var pageButton: ScribbleNSButton!
-    private(set) var deleteButton: ScribbleNSButton!
+    /// Everything else a capture can do: its right-click menu.
+    let moreButton = ScribbleMenuButton(identifier: "aere.libraryCaptureMoreButton", title: "")
+    let detailDock = ScribbleDockView()
     private let detailBox = FlippedView()
 
     /// The sections this drawer shows (an incognito window's has only Downloads).
@@ -264,7 +264,10 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
     static let leastWidth: CGFloat = 340
     /// Above and below the pane's card, like the page's.
     static let inset: CGFloat = 8
-    static let detailHeight: CGFloat = 148
+    /// The chosen capture: its picture, as wide as the pane, with its buttons on it (docs/design/cards-and-buttons.md), and two
+    /// lines about it.
+    static let detailPictureHeight: CGFloat = 172
+    static let detailHeight: CGFloat = 4 + detailPictureHeight + 8 + 18 + 1 + 16
 
     init(isPrivate: Bool, section: LibrarySection) {
         self.isPrivate = isPrivate
@@ -309,21 +312,26 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
         ScribbleLabels.identify(detailTitle, "aere.libraryCaptureTitle")
         ScribbleLabels.identify(detailInfo, "aere.libraryCaptureInfo")
         ScribbleLabels.identify(detailBox, "aere.libraryCaptureDetail")
-        detailInfo.lineBreakMode = .byWordWrapping
-        detailInfo.maximumNumberOfLines = 2
         detailBox.setAccessibilityElement(true)
         detailBox.setAccessibilityRole(.group)
         detailBox.isHidden = true
-        copyButton = .make("Copy", identifier: "aere.libraryCaptureCopyButton", target: self, action: #selector(copyPressed))
-        easelButton = .make("Add to Sketchbook", identifier: "aere.libraryCaptureEaselButton", target: self, action: #selector(easelPressed))
-        revealButton = .make("Show in Finder", identifier: "aere.libraryCaptureRevealButton", target: self, action: #selector(revealPressed))
-        pageButton = .make("Open Page", identifier: "aere.libraryCapturePageButton", target: self, action: #selector(pagePressed))
-        deleteButton = .make("Delete", identifier: "aere.libraryCaptureDeleteButton", target: self, action: #selector(deletePressed))
-        deleteButton.removesAtOnce = true
-        for button in [copyButton!, easelButton!, revealButton!, pageButton!, deleteButton!] { button.titleSize = 11.5 }
+        copyButton = .make("Copy", identifier: "aere.libraryCaptureCopyButton", style: .primary, target: self, action: #selector(copyPressed))
+        copyButton.doneTitle = "Copied"
+        easelButton = .icon(.sketchbook, label: "Add to Sketchbook", identifier: "aere.libraryCaptureEaselButton", target: self,
+                            action: #selector(easelPressed))
+        moreButton.button.look = .bare
+        moreButton.button.icon = .more
+        moreButton.button.setAccessibilityLabel("More")
+        moreButton.button.toolTip = "More"
+        moreButton.menuProvider = { [weak self] in
+            guard let self, let id = selectedCapture?.id, let entry = shown.captures.first(where: { $0.id == id }) else { return NSMenu() }
+            return menu(for: .capture(entry)) ?? NSMenu()
+        }
+        ScribbleLabels.identify(detailDock, "aere.libraryCaptureDock")
+        detailDock.setButtons([easelButton, moreButton, copyButton])
         createButton = .make("", identifier: "aere.library.new", target: self, action: #selector(createPressed))
         createButton.titleSize = 11.5
-        [detailPicture, detailTitle, detailInfo, copyButton, easelButton, revealButton, pageButton, deleteButton].forEach(detailBox.addSubview)
+        [detailPicture, detailDock, detailTitle, detailInfo].forEach(detailBox.addSubview)
         [rail, wave, historyFilter, searchBox, list, emptyLabel, detailBox, noticeLabel, openFolderLink,
          clearDownloadsLink, clearArchiveLink, createButton].forEach(addSubview)
         tabs[self.section]?.isChosen = true
@@ -991,12 +999,11 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
         detailTitle.stringValue = record.title.isEmpty ? "Capture" : record.title
         detailTitle.toolTip = detailTitle.stringValue
         let host = record.sourceURL.flatMap(URL.init(string:))?.host() ?? ""
-        detailInfo.stringValue = "\(record.pixelWidth) × \(record.pixelHeight) px · \(record.kind == .page ? "Whole page" : "Region") · "
-            + "\(LibraryFormat.size(Int64(record.byteCount))) · \(LibraryFormat.date(record.date))\(host.isEmpty ? "" : " · \(host)")"
+        detailInfo.stringValue = "\(LibraryFormat.date(record.date)) · \(record.pixelWidth) × \(record.pixelHeight)"
+            + "\(host.isEmpty ? "" : " · \(host)") · \(LibraryFormat.size(Int64(record.byteCount)))"
         detailInfo.toolTip = detailInfo.stringValue
         detailInfo.setAccessibilityValue(detailInfo.stringValue)
         detailBox.setAccessibilityValue(record.id.uuidString)
-        pageButton.isEnabled = record.sourceURL.flatMap(URL.init(string:)) != nil
         easelButton.isEnabled = !isPrivate
         let file = actions.captureFile(record)
         detailPicture.image = thumbnails.picture(at: file, maxPixel: LibraryThumbnails.detailPixels) { [weak self] image in
@@ -1008,9 +1015,6 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
 
     @objc private func copyPressed() { if let record = selectedCapture { actions.copyCapture(record) } }
     @objc private func easelPressed() { if let record = selectedCapture { actions.addCaptureToEasel(record) } }
-    @objc private func revealPressed() { if let record = selectedCapture { actions.revealCapture(record) } }
-    @objc private func pagePressed() { if let record = selectedCapture { actions.openCapturePage(record) } }
-    @objc private func deletePressed() { if let record = selectedCapture { actions.deleteCapture(record) } }
 
     // MARK: Layout
 
@@ -1107,7 +1111,7 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
             laidCreate = nil
             return nil
         }
-        let hasWords = !onTitleRow || createButton.size(titled: createWords).width <= room
+        let hasWords = !onTitleRow || createButton.solidSize(titled: createWords).width <= room
         let title = hasWords ? createWords : "＋"
         let changes = onTitleRow && laidCreate.map { $0.section == section && $0.hasWords != hasWords } == true && motionPlan != nil
         laidCreate = onTitleRow ? (section, hasWords) : nil
@@ -1122,23 +1126,10 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
 
     private func layoutDetail() {
         let w = detailBox.bounds.width
-        detailPicture.frame = NSRect(x: 0, y: 4, width: 96, height: 72)
-        let left: CGFloat = 96 + 12
-        let textWidth = max(0, w - left)
-        detailTitle.frame = NSRect(x: left, y: 4, width: textWidth, height: 18)
-        detailInfo.frame = NSRect(x: left, y: 24, width: textWidth, height: 30)
-        let buttons = [copyButton!, easelButton!, revealButton!, pageButton!, deleteButton!]
-        var x: CGFloat = 0
-        var y: CGFloat = 82
-        for button in buttons {
-            let size = button.intrinsicContentSize
-            if x + size.width > w, x > 0 {
-                x = 0
-                y += min(size.height, 30) + 2
-            }
-            button.frame = NSRect(x: x, y: y, width: size.width, height: min(size.height, 30))
-            x += size.width + 4
-        }
+        detailPicture.frame = NSRect(x: 0, y: 4, width: w, height: Self.detailPictureHeight)
+        detailDock.place(on: detailPicture.frame)
+        detailTitle.frame = NSRect(x: 0, y: detailPicture.frame.maxY + 8, width: w, height: 18)
+        detailInfo.frame = NSRect(x: 0, y: detailTitle.frame.maxY + 1, width: w, height: 16)
     }
 
     /// The title's short red ink wave.

@@ -1383,7 +1383,7 @@ final class LibraryThumbnails {
     private var previews: [String: EaselPreview] = [:]
     static let previewLimit = 400
     static let thumbnailPixels = 220
-    static let detailPixels = 440
+    static let detailPixels = 720
 
     init() {
         pictures.countLimit = 160

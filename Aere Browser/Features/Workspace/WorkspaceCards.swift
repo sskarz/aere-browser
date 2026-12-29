@@ -33,6 +33,7 @@ final class ChipRowView: NSView {
         chips = items.enumerated().map { index, item in
             let chip = ScribbleNSButton.make(item.title, identifier: item.identifier, target: self,
                                              action: #selector(chipClicked(_:)))
+            chip.look = .card
             chip.tag = index
             chip.faceSwatch = item.face
             chip.labelSwatch = item.label
@@ -637,27 +638,28 @@ final class NewMenuCard: OverlayCardView {
     var onShowArchive: (() -> Void)?
     var onShowDownloads: (() -> Void)?
     var onSwitchProfile: (() -> Void)?
-    /// The buttons top to bottom, with the gap above each (a wider one starts the second group).
-    private var stack: [(button: ScribbleNSButton, gapAbove: CGFloat)] = []
+    /// The rows top to bottom, in two groups with a line between them.
+    private var groups: [[ScribbleNSButton]] = []
+    private static let groupGap: CGFloat = 13
 
     init() {
         super.init(identifier: "aere.newMenuCard", title: "Spaces & More")
-        spaceButton = .make("New Space", identifier: "aere.menu.newSpace", target: self, action: #selector(spaceClicked))
-        profileButton = .make("New Profile…", identifier: "aere.menu.newProfile", target: self,
+        spaceButton = .row("New Space", icon: .plus, identifier: "aere.menu.newSpace", target: self, action: #selector(spaceClicked))
+        profileButton = .row("New Profile…", icon: .person, identifier: "aere.menu.newProfile", target: self,
                               action: #selector(profileClicked))
-        sharedButton = .make("Open Shared Space…", identifier: "aere.menu.openSharedSpace", target: self,
+        sharedButton = .row("Open Shared Space…", icon: .link, identifier: "aere.menu.openSharedSpace", target: self,
                              action: #selector(sharedClicked))
-        projectButton = .make("New Project…", identifier: "aere.menu.newProject", target: self,
+        projectButton = .row("New Project…", icon: .folder, identifier: "aere.menu.newProject", target: self,
                               action: #selector(projectClicked))
-        archiveButton = .make("Archived Tabs", identifier: "aere.menu.archivedTabs", target: self,
+        archiveButton = .row("Archived Tabs", icon: .archive, identifier: "aere.menu.archivedTabs", target: self,
                               action: #selector(archiveClicked))
-        downloadsButton = .make("Downloads", identifier: "aere.menu.downloads", target: self,
+        downloadsButton = .row("Downloads", icon: .download, identifier: "aere.menu.downloads", target: self,
                                 action: #selector(downloadsClicked))
-        switchProfileButton = .make("Switch Profile…", identifier: "aere.menu.switchProfile", target: self,
+        switchProfileButton = .row("Switch Profile…", icon: .person, identifier: "aere.menu.switchProfile", target: self,
                                     action: #selector(switchProfileClicked))
-        stack = [(spaceButton, 0), (projectButton, 8), (profileButton, 8), (sharedButton, 8), (archiveButton, 16), (downloadsButton, 8),
-                 (switchProfileButton, 8)]
-        stack.forEach { addSubview($0.button) }
+        groups = [[spaceButton, projectButton, profileButton, sharedButton], [archiveButton, downloadsButton, switchProfileButton]]
+        groups.joined().forEach(addSubview)
+        showsTitle = false
         focus(self)
     }
 
@@ -679,24 +681,31 @@ final class NewMenuCard: OverlayCardView {
     @objc private func downloadsClicked() { onShowDownloads?() }
     @objc private func switchProfileClicked() { onSwitchProfile?() }
 
-    private let width: CGFloat = 250
+    private static let width: CGFloat = 236
+    private static let pad: CGFloat = 8
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let buttons = stack.reduce(CGFloat(0)) { $0 + $1.gapAbove + $1.button.intrinsicContentSize.height }
-        let h = 16 + titleLabel.fittingSize.height + 14 + buttons + Self.padding + AereTheme.shadowOffset + 2
-        return NSSize(width: min(width, maxWidth), height: h)
+        let rows = CGFloat(groups.joined().count) * ScribbleNSButton.solidHeight
+        return NSSize(width: min(Self.width, maxWidth), height: 2 * Self.pad + rows + Self.groupGap + AereTheme.shadowOffset + 2)
     }
+
+    /// Where the line between the groups is.
+    private var lineY: CGFloat { faceRect.minY + Self.pad + CGFloat(groups[0].count) * ScribbleNSButton.solidHeight + Self.groupGap / 2 }
 
     override func layout() {
         super.layout()
-        let r = contentRect
-        var y = r.minY
-        for (button, gap) in stack {
-            y += gap
-            let size = button.intrinsicContentSize
-            button.frame = NSRect(x: r.minX, y: y, width: r.width, height: size.height)
-            y += size.height
-        }
+        let face = faceRect, x = face.minX + Self.pad + 9, width = face.width - 2 * Self.pad - 18
+        ScribbleButtonRow.stack(groups[0], x: x, width: width, top: face.minY + Self.pad)
+        ScribbleButtonRow.stack(groups[1], x: x, width: width, top: lineY + Self.groupGap / 2)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let line = CGMutablePath()
+        ScribblePen.stroke(line, CGPoint(x: faceRect.minX + 17, y: lineY), CGPoint(x: faceRect.maxX - 17, y: lineY),
+                           seed: AereTheme.seed(for: "aere.newMenuCard.line"), wobble: 0.3)
+        ScribbleFlat.stroke(ctx, line, .rule, width: AereTheme.hairline, dark: AereTheme.Swatch.isDark(effectiveAppearance))
     }
 }
 

@@ -284,10 +284,10 @@ extension PictureKit {
                     card(114, 48, 148, 68, 9)
                     text(126, 67, "Visit kettles.com?")
                     text(126, 81, "Your agent is asking.", .small)
-                    button(126, 90, 50, 17, "Allow", filled: true)
-                    button(182, 90, 52, 17, "Not now")
+                    button(142, 90, 52, 17, "Not now")
+                    button(200, 90, 50, 17, "Allow", filled: true)
                 }
-                pointer([.init(0, 26, .at(250, 150)), .init(42, .at(156, 98)), .init(46, .at(156, 98, scale: 0.8)), .init(50, 58, .at(156, 98)), .init(66, 100, .at(262, 156))])
+                pointer([.init(0, 26, .at(250, 150)), .init(42, .at(228, 98)), .init(46, .at(228, 98, scale: 0.8)), .init(50, 58, .at(228, 98)), .init(66, 100, .at(262, 156))])
                 nib(still: .at(200, 80), [.init(0, 60, .at(110, 140, opacity: 0)), .init(66, 76, .at(120, 80)), .init(86, .at(182, 74)), .init(94, 100, .at(238, 80))])
                 drawing("M163 118c14 3 28 2 40 0", [.init(0, 84, .drawn(0)), .init(92, 100, .home)])
             }
@@ -307,14 +307,20 @@ extension PictureKit {
             box(166, 29, 136, 100, .card, 10)
             group([.init(0, 60, .home), .init(64, 100, .opacity(0.25))]) { dot(179, 42, 4, .red) }
             text(188, 46, "Comparing kettles", size: 9.5)
-            box(176, 54, 116, 44, .area, 5)
+            dot(289, 42, 6, .redLine)
+            box(287, 40, 4, 4, .ink, 1)
+            box(176, 54, 116, 67, .area, 5)
             nib(still: .at(230, 66), [.init(0, .at(186, 60)), .init(24, .at(262, 64)), .init(44, .at(206, 74)), .init(62, 100, .at(240, 68))])
-            box(176, 105, 52, 17, .card, 6)
-            group(still: .gone, working) { text(202, 117, "Pause", align: .center) }
-            group(paused) { text(202, 117, "Resume", align: .center) }
-            box(234, 105, 42, 17, .card, 6)
-            text(255, 117, "Stop", align: .center)
-            pointer([.init(0, 30, .at(280, 160)), .init(54, .at(206, 113)), .init(58, .at(206, 113, scale: 0.8)), .init(62, 100, .at(206, 113))])
+            group(still: .gone, working) {
+                box(189, 95, 90, 21, .card, 8)
+                pen("M199 101v9m4-9v9")
+                button(212, 97, 64, 17, "Take over", filled: true)
+            }
+            group(paused) {
+                box(204, 95, 60, 21, .card, 8)
+                button(206, 97, 56, 17, "Resume", filled: true)
+            }
+            pointer([.init(0, 30, .at(280, 160)), .init(54, .at(201, 106)), .init(58, .at(201, 106, scale: 0.8)), .init(62, 100, .at(201, 106))])
         }
     }
 }

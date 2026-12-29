@@ -86,7 +86,8 @@ final class AskCardView: NSView {
         noteLabel.lineBreakMode = .byWordWrapping
         noteLabel.maximumNumberOfLines = 3
         ScribbleLabels.identify(aiLabel, "aere.aiLabel", label: "On-device AI, may be wrong")
-        stopButton = .make("Stop", identifier: "aere.aiStop", target: self, action: #selector(stopClicked))
+        stopButton = .icon(.stop, label: "Stop", identifier: "aere.aiStop", target: self, action: #selector(stopClicked))
+        stopButton.look = .stop
         closeButton.target = self
         closeButton.action = #selector(closeClicked)
         for index in 0..<Self.maxQuotes {
