@@ -350,7 +350,8 @@ final class AgentStepLineUnitTests: XCTestCase {
     func testWhereACommandsOutputGoesIsNoPartOfIt() {
         for (command, words) in [
             ("cat heron.txt swift.txt wren.txt", "Reading 3 files"), ("tail +5 log.txt", "Reading log.txt"), ("bat -l rust a.rs", "Reading a.rs"),
-            ("touch a.txt b.txt", "Creating 2 files"),
+            ("touch a.txt b.txt", "Creating 2 files"), ("touch -t 2026 a.txt", "Creating a.txt"), ("head --lines 5 a.rs", "Reading a.rs"),
+            ("cat -n a.rs b.rs", "Reading 2 files"),
             ("cat src/a.rs 2>/dev/null", "Reading a.rs"), ("tail -n 50 log.txt 2>&1", "Reading log.txt"), ("cat a.rs > /dev/null", "Reading a.rs"),
             ("cat a.rs 2>errors.txt", "Reading a.rs"), ("cat a.rs 1> b.rs", "Writing b.rs"), ("rm -f a.txt &>/dev/null", "Deleting a.txt"),
             ("touch a.txt >&2", "Creating a.txt"), ("cat < a.txt", "Reading a file"), ("echo a 2>/dev/null >>c\\ d.txt", "Writing c d.txt"),

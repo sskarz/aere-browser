@@ -423,6 +423,7 @@ final class HostChat {
             isWorkingAlone = inTurn
             if !inTurn, turnStartedAt == nil {
                 closeRunningRow()
+                if stopAskedAt != nil { settleRows(failed: true) }
                 idleSince = Date()
                 if !center.isWatched(key) { record.isUnseen = true }
                 center.save(self)
@@ -584,12 +585,14 @@ final class HostChat {
 
     /// The turn is over: no row of steps runs any more, and a step that never said it ended did, as the turn did.
     private func settleRows(failed: Bool) {
+        let stop = stopAskedAt
+        stopAskedAt = nil
         for index in record.entries.indices {
             guard var row = record.entries[index].activity else { continue }
             // After Stop some agents say that the step failed, and then end the turn. (Its times are to a tenth.)
             let cutOff = row.tools.indices.filter { at in
-                guard let stopAskedAt, let ended = row.tools[at].endedAt else { return false }
-                return row.tools[at].tense == .failed && row.tools[at].permission == nil && ended + 0.1 >= stopAskedAt.timeIntervalSince1970
+                guard let stop, let ended = row.tools[at].endedAt else { return false }
+                return row.tools[at].tense == .failed && row.tools[at].permission == nil && ended + 0.1 >= stop.timeIntervalSince1970
             }
             guard row.isRunning || Self.hasOpenStep(row) || !cutOff.isEmpty else { continue }
             for tool in cutOff { row.tools[tool].stopped = true }

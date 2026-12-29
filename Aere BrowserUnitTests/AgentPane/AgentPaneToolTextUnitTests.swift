@@ -260,13 +260,16 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
 
     /// What it says and for how long is `AgentStepLineUnitTests`'; here is what the view does with it.
     func testTheWorkingLineWritesAPhraseThenNamesTheStep() {
-        let working = AgentPaneWorkingView(frame: NSRect(x: 0, y: 0, width: 600, height: 28)), now = Date()
+        let frame = NSRect(x: 0, y: 0, width: 600, height: 28), now = Date()
+        var working = AgentPaneWorkingView(frame: frame)
         working.show(.init(began: now.addingTimeInterval(-12)), phrase: "thinking")
         XCTAssertEqual(working.playfulPhrase, working.words)
         XCTAssertEqual(working.elapsed.stringValue, "12 s")
         XCTAssertEqual(working.accessibilityValue() as? String, "thinking", "VoiceOver doesn't hear the playful words")
 
         let step = AgentPaneToolText.lineStep(call("Search: best pens", "fetch", .inProgress))
+        // (The playful words would stay a moment.)
+        working = AgentPaneWorkingView(frame: frame)
         working.show(.init(steps: [step], began: now.addingTimeInterval(-12)), phrase: "looking on the web")
         XCTAssertEqual(working.words, "Searching the web for “best pens”")
         XCTAssertNil(working.playfulPhrase)

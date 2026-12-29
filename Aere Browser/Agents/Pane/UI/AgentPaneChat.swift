@@ -4921,6 +4921,9 @@ final class AgentPaneChat {
     /// turn that ended normally, as failed after one that stopped or failed.
     private func settleTurnTools(failed: Bool) {
         settleArtifactCards()
+        // (Not for a turn that the agent begins itself later.)
+        let stop = stopAskedAt
+        stopAskedAt = nil
         var index = entries.count - 1
         while index >= 0 {
             defer { index -= 1 }
@@ -4930,7 +4933,7 @@ final class AgentPaneChat {
                 // (Play-test 2026-12-16) The row itself stops too: one with a card under it ("Started t1") isn't the last
                 // row, so `finishActivity` never reached it and it read "Working · 2 steps" for good.
                 // (Real agents, 2026-12-29) After Stop, Claude Code, OpenCode and Antigravity say that the step failed, and then end the turn.
-                let cutOff = activity.tools.indices.filter { activity.tools[$0].wasCutOff(by: stopAskedAt) }
+                let cutOff = activity.tools.indices.filter { activity.tools[$0].wasCutOff(by: stop) }
                 guard activity.isRunning || activity.hasOpenStep || !cutOff.isEmpty else { continue }
                 for tool in cutOff { activity.tools[tool].wasStopped = true }
                 if activity.isRunning { activity.stop() }
