@@ -455,7 +455,7 @@ enum HostOut {
 
     /// In the Mac's own words (`ProjectThreadsModel`).
     static func line(_ chat: HostChat) -> String {
-        if let ask = chat.asks.first { return "Needs you · " + HostText.line(ask.question?.text ?? ask.toolCall.title, limit: 160) }
+        if let ask = chat.asks.first { return "Needs you · " + (ask.isHeld ? "Held back: " : "") + HostText.line(ask.question?.text ?? ask.toolCall.title, limit: 160) }
         if let failure = chat.failure { return HostText.line(failure, limit: 160) }
         if chat.record.isResolved { return chat.record.resolvedNote ?? "Resolved" }
         if chat.waitsForMemory { return "Waiting for memory to free up" }

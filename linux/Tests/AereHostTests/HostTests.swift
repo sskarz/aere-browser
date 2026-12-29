@@ -347,7 +347,7 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(ask.tool.title, "git push")
         XCTAssertEqual(ask.tool.detail, "Nobody asked for it.")
         XCTAssertEqual(ask.options.map(\.kind), ["reject_once", "allow_once"])
-        XCTAssertTrue(mac.until { mac.first?.needsYou == 1 })
+        XCTAssertTrue(mac.until { mac.first?.needsYou == 1 && mac.first?.coordinator?.line == "Needs you · Held back: git push" })
 
         XCTAssertNil(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: "accept", words: nil) })
         XCTAssertTrue(mac.until { mac.texts(chat).last?.hasPrefix("approved: {") == true })
@@ -369,6 +369,18 @@ final class HostTests: XCTestCase {
         XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask == nil })
         mac.until(1) { false }
         XCTAssertEqual(mac.texts(chat).count, count)
+    }
+
+    /// A Codex that lists its modes: its own Auto, and not the profile called "auto-free".
+    func testAChatStartsInTheAgentsOwnAuto() throws {
+        machine = try Machine()
+        try machine.addCodex("--reviews", "--profiles")
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, "settings", agent: "codex")
+        XCTAssertTrue(mac.until { mac.texts(chat).last?.hasPrefix("settings: {") == true })
+        let said = try XCTUnwrap(mac.texts(chat).last)
+        for part in [#""approvalPolicy": "on-request""#, #""approvalsReviewer": "auto_review""#, #""type": "workspaceWrite""#] { XCTAssertTrue(said.contains(part), said) }
+        XCTAssertFalse(said.contains("permissions"), said)
     }
 
     private func allowBoth(_ mac: Mac, _ chat: UUID) {
