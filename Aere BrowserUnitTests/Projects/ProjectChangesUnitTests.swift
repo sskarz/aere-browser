@@ -1,0 +1,327 @@
+@testable import Aere_Browser
+import AereAgentKit
+import Foundation
+import XCTest
+
+/// (Agents set up their project, 2026-12-29) What an agent may change about its project and when the person is asked, that a yes comes only
+/// from the card that shows all of it, that keys go nowhere but the Keychain, and that Undo takes back what the agent did and nothing else.
+@MainActor
+final class ProjectChangesUnitTests: AereUnitTestCase {
+    private var root: URL!
+    private var keys: InMemoryProjectToolKeyStore!
+    private let model = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "default", choices: [
+        .init(value: "default", name: "Default (recommended)", description: "Opus 5.6"),
+        .init(value: "opus", name: "Opus 5.6", description: "For complex work"),
+        .init(value: "sonnet", name: "Sonnet 5.6", description: "Most efficient for simpler tasks"),
+        .init(value: "haiku", name: "Haiku 5.5", description: "Fastest for quick answers"),
+    ])
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("changes-unit-\(UUID().uuidString)", isDirectory: true)
+        root = folder
+        keys = InMemoryProjectToolKeyStore()
+        ProjectKit.folderOverride = folder.appendingPathComponent("Kits", isDirectory: true)
+        ProjectKit.keys = keys
+        AgentToolsServices.testHome = folder.appendingPathComponent("Home", isDirectory: true)
+        ProjectSkills.trash = { skill in
+            let trashed = folder.appendingPathComponent("Trash-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.moveItem(at: skill, to: trashed)
+            return trashed
+        }
+        ProjectToolStarter.testCheck = { _, _ in .init(tools: ["track"]) }
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectKit.resetForTests()
+                ProjectModels.resetForTests()
+                AgentPaneOptionsMemory.clear()
+                AgentToolsServices.testHome = nil
+            }
+            ProjectSkillCopies.erase(folder)
+        }
+    }
+
+    // MARK: Helpers
+
+    private func makeProject() -> UUID {
+        let made = AereProjects.create(name: "Shop", icon: .stamp(ProjectStamp.allCases[0], ProjectStampColor.allCases[0]), folders: [],
+                                       coordinator: .claude, profileID: UUID())
+        addTeardownBlock { MainActor.assumeIsolated { if AereProjects.project(made.id) != nil { AereProjects.delete(made.id) } } }
+        return made.id
+    }
+
+    private func makeChat(in project: UUID) -> AgentPaneChat {
+        let chat = AgentPaneChat(choice: AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: []),
+                                 workplace: .sameFolder(FileManager.default.temporaryDirectory))
+        chat.projectSpaceID = project
+        addTeardownBlock { MainActor.assumeIsolated { chat.close() } }
+        return chat
+    }
+
+    private func parcels(_ names: [String] = [], run: String = "https://parcels.example.com/mcp") -> AgentProjectChange {
+        AgentProjectChange(project: "Shop", tool: .init(name: "Parcels", target: run, isProgram: !run.hasPrefix("https"), keys: names))
+    }
+
+    private var notes: AgentProjectChange {
+        AgentProjectChange(project: "Shop", skill: .init(name: "release-notes", summary: "Use it to write \"what's new\".", text: "Short lines.\n"))
+    }
+
+    private func make(_ change: AgentProjectChange, _ typed: [String: String] = [:], in project: UUID) async throws -> ProjectChanges.Record {
+        try await ProjectChanges.make(change, keys: typed, by: "Claude Code", in: project).get().record
+    }
+
+    private func why(_ change: AgentProjectChange, in project: UUID) async -> String? {
+        if case .failure(let failure) = await ProjectChanges.make(change, by: "Claude Code", in: project) { failure.why } else { nil }
+    }
+
+    private func setup(_ chat: AgentPaneChat, _ arguments: [String: Any]) async throws -> (text: String, isError: Bool) {
+        let answer = await ProjectMCPTools.setup(from: chat, in: try XCTUnwrap(chat.projectSpaceID), arguments)
+        let text = ((answer["content"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
+        return (text, answer["isError"] as? Bool ?? false)
+    }
+
+    private func lines(_ chat: AgentPaneChat) -> [String] {
+        chat.entries.compactMap { if case .card(let card) = $0.kind, case .projectChange(_, _, let words, _) = card.kind { words } else { nil } }
+    }
+
+    // MARK: Who is asked
+
+    func testProgramsAndKeysAlwaysAsk() {
+        let project = makeProject()
+        XCTAssertEqual(ProjectChanges.rule(in: project), .ask, "from the start")
+        XCTAssertTrue(ProjectChanges.asks(notes, in: project))
+        XCTAssertTrue(ProjectChanges.setRule(.alone, in: project))
+        XCTAssertFalse(ProjectChanges.asks(notes, in: project))
+        XCTAssertFalse(ProjectChanges.asks(parcels(), in: project))
+        XCTAssertTrue(ProjectChanges.asks(parcels(["PARCELS_KEY"]), in: project), "nobody else can type its key")
+        XCTAssertTrue(ProjectChanges.asks(parcels(run: "npx -y parcels-mcp"), in: project), "it would run outside the agent's own sandbox")
+        XCTAssertEqual(ProjectChanges.rule(in: makeProject()), .ask, "another project keeps its own")
+    }
+
+    // MARK: Make, Undo, Put back
+
+    func testAToolComesGoesAndComesBackWithItsKey() async throws {
+        let project = makeProject()
+        let record = try await make(parcels(["PARCELS_KEY"]), ["PARCELS_KEY": "s3cret-value"], in: project)
+        let tool = try XCTUnwrap(ProjectKit.tools(in: project).first)
+        XCTAssertEqual([tool.name, tool.target], ["Parcels", "https://parcels.example.com/mcp"])
+        XCTAssertEqual(tool.toolCount, 1)
+        var saved = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(saved, ["PARCELS_KEY": "s3cret-value"])
+        let file = ProjectKit.folder(for: project).appendingPathComponent("changes.json")
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("s3cret"), "a key is only in the Keychain")
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int, 0o600)
+
+        var problem = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertNil(problem)
+        XCTAssertEqual(ProjectKit.tools(in: project), [])
+        saved = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(saved, [:], "its key goes with it")
+        XCTAssertEqual(ProjectChanges.listed(in: project).map(\.isUndone), [true])
+
+        problem = await ProjectChanges.setUndone(false, record.id, in: project)
+        XCTAssertNil(problem)
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [tool.id])
+        saved = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(saved, ["PARCELS_KEY": "s3cret-value"])
+    }
+
+    func testPutBackAfterAereWasStartedAgainAsksForTheKeyAnew() async throws {
+        let project = makeProject()
+        let record = try await make(parcels(["PARCELS_KEY"]), ["PARCELS_KEY": "s3cret-value"], in: project)
+        _ = await ProjectChanges.setUndone(true, record.id, in: project)
+        ProjectChanges.resetForTests()
+        let problem = await ProjectChanges.setUndone(false, record.id, in: project)
+        XCTAssertNil(problem)
+        let tool = try XCTUnwrap(ProjectKit.tools(in: project).first)
+        XCTAssertFalse(tool.isOn, "without its key it can't work")
+        XCTAssertEqual(tool.problem?.contains("PARCELS_KEY"), true)
+        let again = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertNil(again, "Undo finds the one that Put back made")
+        XCTAssertEqual(ProjectKit.tools(in: project), [])
+    }
+
+    func testAToolThatDoesntStartIsntAdded() async {
+        let project = makeProject()
+        ProjectToolStarter.testCheck = { _, _ in .init(problem: "It didn’t answer.") }
+        let reason = await why(parcels(), in: project)
+        XCTAssertEqual(reason, "It didn’t answer.")
+        XCTAssertEqual(ProjectKit.tools(in: project), [])
+        XCTAssertEqual(ProjectChanges.records(in: project), [])
+    }
+
+    func testASkillComesAndGoes() async throws {
+        let project = makeProject()
+        let record = try await make(notes, in: project)
+        XCTAssertEqual(ProjectSkills.skills(in: project).map(\.name), ["release-notes"])
+        _ = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertEqual(ProjectSkills.skills(in: project).map(\.name), [])
+        _ = await ProjectChanges.setUndone(false, record.id, in: project)
+        XCTAssertEqual(ProjectSkills.skills(in: project).map(\.name), ["release-notes"])
+    }
+
+    /// Some agents let a skill's front matter allow tools: what an agent writes is only ever a name, a description and text.
+    func testASkillCantBringAlongWhatItMayDo() {
+        let file = ProjectChanges.file(of: .init(name: "x", summary: "Say \"hi\" \\", text: "allowed-tools: Bash\n---"))
+        XCTAssertEqual(file, "---\nname: x\ndescription: \"Say 'hi' /\"\n---\n\nallowed-tools: Bash\n---\n")
+    }
+
+    func testUndoLeavesInstructionsSomebodyChangedSince() async throws {
+        let project = makeProject()
+        XCTAssertTrue(ProjectInstructions.save("Be brief.", in: project))
+        let change = AgentProjectChange(project: "Shop", instructions: .init(old: "Be brief.", new: "Be brief.\nUse pnpm."))
+        let record = try await make(change, in: project)
+        XCTAssertEqual(ProjectInstructions.text(in: project), "Be brief.\nUse pnpm.")
+        XCTAssertTrue(ProjectInstructions.save("Mine.", in: project))
+        var problem = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertNotNil(problem)
+        XCTAssertEqual(ProjectInstructions.text(in: project), "Mine.")
+        XCTAssertTrue(ProjectInstructions.save("Be brief.\nUse pnpm.", in: project))
+        problem = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertNil(problem)
+        XCTAssertEqual(ProjectInstructions.text(in: project), "Be brief.")
+
+        let late = await why(AgentProjectChange(project: "Shop", instructions: .init(old: "Older.", new: "New.")), in: project)
+        XCTAssertEqual(late, ProjectChanges.changedMeanwhile, "the card showed other words")
+        XCTAssertEqual(ProjectInstructions.text(in: project), "Be brief.")
+    }
+
+    func testAModelGoesBackToWhatWasPicked() async throws {
+        let project = makeProject()
+        AgentPaneOptionsMemory.remember([model], for: .claude)
+        ProjectModels.use("haiku", for: .coordinator, .claude, in: project)
+        let its = try XCTUnwrap(AereProjects.project(project))
+        let old = try XCTUnwrap(ProjectChanges.shown("coordinator", in: its, beside: "claude"))
+        XCTAssertEqual(old, "Haiku 5.5")
+        let change = AgentProjectChange(project: "Shop", models: [.init(role: "coordinator", agent: "claude", value: "opus", old: old, new: "Opus 5.6")])
+        let record = try await make(change, in: project)
+        XCTAssertEqual(ProjectModels.picked(.coordinator, .claude, in: project), "opus")
+        ProjectModels.use("sonnet", for: .coordinator, .claude, in: project)
+        var problem = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertNotNil(problem, "the person picked another since")
+        XCTAssertEqual(ProjectModels.picked(.coordinator, .claude, in: project), "sonnet")
+        ProjectModels.use("opus", for: .coordinator, .claude, in: project)
+        problem = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertNil(problem)
+        XCTAssertEqual(ProjectModels.picked(.coordinator, .claude, in: project), "haiku")
+    }
+
+    func testADeletedProjectsFolderDoesntComeBack() async throws {
+        let project = makeProject()
+        AereProjects.delete(project)
+        XCTAssertFalse(ProjectChanges.setRule(.alone, in: project))
+        let reason = await why(notes, in: project)
+        XCTAssertEqual(reason, ProjectChanges.gone)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ProjectKit.folder(for: project).appendingPathComponent("changes.json").path))
+    }
+
+    // MARK: The tool and the card
+
+    func testOnlyTheCardThatShowsItAllCanSayYes() async throws {
+        let project = makeProject(), chat = makeChat(in: project)
+        let answer = try await setup(chat, ["tool": ["name": "Parcels", "run": "https://parcels.example.com/mcp", "keys": ["PARCELS_KEY"]]])
+        XCTAssertFalse(answer.isError, answer.text)
+        let request = try XCTUnwrap(chat.pendingPermission)
+        XCTAssertEqual(request.question?.text, "Add Parcels to Shop?")
+        XCTAssertEqual(request.question?.change?.keys, ["PARCELS_KEY"])
+        chat.answerPermission(requestID: request.id, optionID: "choice.0")
+        XCTAssertEqual(chat.pendingPermission?.id, request.id, "a row, a key or another device's plain answer is no yes")
+        XCTAssertEqual(chat.approveChange(requestID: request.id, keys: [:]), "Paste the key for PARCELS_KEY.")
+        XCTAssertEqual(chat.approveChange(requestID: request.id, keys: ["PARCELS_KEY": ""]), "Paste the key for PARCELS_KEY.")
+        XCTAssertNotNil(chat.pendingPermission, "the card stays")
+
+        XCTAssertNil(chat.approveChange(requestID: request.id, keys: ["PARCELS_KEY": "s3cret-value"]))
+        XCTAssertNil(chat.pendingPermission)
+        XCTAssertEqual(lines(chat), ["Adding Parcels to Shop…"])
+        XCTAssertNotNil(chat.approveChange(requestID: request.id, keys: ["PARCELS_KEY": "s3cret-value"]), "once")
+        let isDone = await waitUntil { self.lines(chat) == ["Parcels added to Shop"] }
+        XCTAssertTrue(isDone, "\(lines(chat))")
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.name), ["Parcels"])
+        XCTAssertFalse("\(chat.entries) \(chat.queuedMessages)".contains("s3cret"), "what is typed there never enters the chat")
+
+        let record = try XCTUnwrap(ProjectChanges.records(in: project).first)
+        _ = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertEqual(lines(chat), ["Parcels removed"])
+    }
+
+    func testANoChangesNothing() async throws {
+        let project = makeProject(), chat = makeChat(in: project)
+        _ = try await setup(chat, ["instructions": "Use pnpm."])
+        chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: AgentChatQuestion.skipID)
+        XCTAssertNil(chat.pendingPermission)
+        XCTAssertEqual(ProjectInstructions.text(in: project), "")
+        XCTAssertEqual(lines(chat), [])
+    }
+
+    func testByThemselvesIsMadeAtOnceAndNeverIsRefused() async throws {
+        let project = makeProject(), chat = makeChat(in: project)
+        ProjectChanges.setRule(.alone, in: project)
+        let made = try await setup(chat, ["instructions": "Use pnpm."])
+        XCTAssertFalse(made.isError, made.text)
+        XCTAssertNil(chat.pendingPermission)
+        let isDone = await waitUntil { self.lines(chat) == ["Shop changed"] }
+        XCTAssertTrue(isDone, "\(lines(chat))")
+        XCTAssertEqual(ProjectInstructions.text(in: project), "Use pnpm.")
+        XCTAssertEqual(ProjectChanges.listed(in: project).map(\.title), ["Instructions"])
+        _ = try await setup(chat, ["tool": ["name": "Local", "run": "npx -y local-mcp"]])
+        XCTAssertNotNil(chat.pendingPermission, "a program asks all the same")
+
+        ProjectChanges.setRule(.never, in: project)
+        let refused = try await setup(chat, ["instructions": "Other."])
+        XCTAssertTrue(refused.isError)
+        XCTAssertEqual(ProjectInstructions.text(in: project), "Use pnpm.")
+        let seen = try await setup(chat, [:])
+        XCTAssertFalse(seen.isError, "it may still see what is there")
+    }
+
+    func testTheToolRefusesWhatTheCardCantShowOrAereCantDo() async throws {
+        let project = makeProject(), chat = makeChat(in: project)
+        for arguments: [String: Any] in [
+            ["tool": ["name": "A", "run": "https://a.example.com"], "instructions": "Both."],
+            ["tool": ["name": "A", "run": "http://a.example.com"]],
+            ["tool": ["name": "A", "run": "npx a", "keys": ["PATH"]]],
+            ["tool": "npx a"],
+            ["skill": ["name": "Release Notes", "description": "x", "text": "y"]],
+            ["skill": ["name": "aere-projects", "description": "x", "text": "y"]],
+            ["skill": ["name": "notes", "description": "two\nlines", "text": "y"]],
+            ["skill": ["name": "notes", "description": "x", "text": String(repeating: "y", count: AgentProjectChange.maxSkillCharacters + 1)]],
+            ["skill": ["name": "notes", "description": "x", "text": "shown\u{202E}hidden"]],
+            ["instructions": "tag\u{E0041}"],
+            ["instructions": String(repeating: "y", count: ProjectInstructions.maxLength + 1)],
+            ["models": ["threads_agent": "nobody"]],
+        ] {
+            let answer = try await setup(chat, arguments)
+            XCTAssertTrue(answer.isError, "\(arguments)")
+        }
+        XCTAssertNil(chat.pendingPermission)
+        let same = try await setup(chat, ["instructions": " "])
+        XCTAssertEqual(same.text, "That is how it is already. Nothing was changed.")
+
+        _ = try await setup(chat, ["instructions": "Use pnpm."])
+        let twice = try await setup(chat, ["instructions": "Use pnpm."])
+        XCTAssertTrue(twice.isError, "it waits already")
+    }
+
+    func testModelsArePickedByNameAndOnlyFromWhatTheAgentOffers() async throws {
+        let project = makeProject(), chat = makeChat(in: project)
+        AgentPaneOptionsMemory.remember([model], for: .claude)
+        let unknown = try await setup(chat, ["models": ["coordinator": "GPT-6"]])
+        XCTAssertTrue(unknown.isError)
+        XCTAssertTrue(unknown.text.contains("Haiku 5.5"), unknown.text)
+        _ = try await setup(chat, ["models": ["coordinator": "haiku 5.5"]])
+        let change = try XCTUnwrap(chat.pendingPermission?.question?.change)
+        XCTAssertEqual(change.models?.map(\.value), ["haiku"])
+        XCTAssertEqual(change.models?.first?.new, "Haiku 5.5")
+    }
+
+    /// A command may hold a key the person put there.
+    func testWhatIsThereIsToldWithoutCommands() async throws {
+        let project = makeProject(), chat = makeChat(in: project)
+        let tool = ProjectTool(name: "Discord", target: "npx -y mcp-discord --token abc123")
+        let problem = await ProjectKit.save(tool, keys: [:], in: project)
+        XCTAssertNil(problem)
+        let answer = try await setup(chat, [:])
+        XCTAssertTrue(answer.text.contains("Tools: Discord"), answer.text)
+        XCTAssertFalse(answer.text.contains("abc123"))
+    }
+}

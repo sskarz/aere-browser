@@ -51,7 +51,7 @@ What this doesn't do: being read-only stops a slip, not an agent that sets out t
 
 ## Rules
 
-- Only the person adds, turns off or removes a skill. No agent can: no MCP tool or command reaches `ProjectSkills`.
+- Only the person turns off or removes a skill. An agent can write a new one (2026-12-29, [agents set up their own project](project-changes.md)): the person reads all of it and says yes, or lets agents of that project do it by themselves.
 - A folder's `.git` and `.DS_Store` stay behind. One with a link to something outside it is refused: the copy would lead agents there.
 - Aere's own names (`aere`, `aere-…`) are refused.
 - 20 skills in a project, 500 files and 20 MB in a skill.

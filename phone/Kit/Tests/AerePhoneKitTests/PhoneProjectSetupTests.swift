@@ -52,6 +52,26 @@ final class PhoneProjectSetupTests: XCTestCase {
         XCTAssertEqual(problems.compactMap { $0 }, [])
     }
 
+    /// What agents may change, and Undo and Put Back for what they did.
+    @MainActor func testAgentsChangesAreAllowedAndUndoneFromThePhone() async throws {
+        let macs = PhoneDemo.macs(), link = macs.links[0]
+        macs.wake()
+        await wait("on") { link.isFresh }
+        let project = try XCTUnwrap(link.projects.first { $0.name == "Field Notes" }).id
+        let first = await link.settings(of: project), change = try XCTUnwrap(first?.changes?.first)
+        XCTAssertEqual(first?.agentsMay, "ask")
+        XCTAssertFalse(change.isUndone)
+        let problems = [await link.change(agentsMay: .alone, of: project), await link.change(agentChange: change.id, of: project, isUndone: true)]
+        XCTAssertEqual(problems.compactMap { $0 }, [])
+        let second = await link.settings(of: project)
+        XCTAssertEqual(second?.agentsMay, "alone")
+        XCTAssertEqual(second?.changes?.map(\.isUndone), [true])
+        let back = await link.change(agentChange: change.id, of: project, isUndone: false)
+        XCTAssertNil(back)
+        let third = await link.settings(of: project)
+        XCTAssertEqual(third?.changes?.map(\.isUndone), [false])
+    }
+
     @MainActor func testArchivedOnesComeBackAndGo() async throws {
         let macs = PhoneDemo.macs(), link = macs.links[0]
         macs.wake()

@@ -111,6 +111,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [a project's own tools (MCP servers only its chats load)](features/project-tools.md) ·
 [a project's own skills](features/project-skills.md) ·
 [a project's instructions](features/project-instructions.md) ·
+[agents set up their own project](features/project-changes.md) ·
 [the marketplace for a project's tools and skills](features/project-marketplace.md) ·
 [signing in to a project's tool (OAuth)](features/project-sign-in.md) ·
 [projects of another Mac, and the guide that sets it up](features/your-machines.md) ·

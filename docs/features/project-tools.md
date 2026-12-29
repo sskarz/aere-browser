@@ -65,7 +65,7 @@ The command and the address are saved as typed. A key typed inside one is in tha
 
 ## Rules
 
-- Only the person adds, changes or removes a tool. No agent can: no MCP tool or command reaches `ProjectKit`.
+- Only the person changes or removes a tool. An agent can ask for a new one (2026-12-29, [agents set up their own project](project-changes.md)): the person sees what it runs and says yes. Only web tools without a key can come without a question, once the person lets agents of that project do it by themselves.
 - A key is never written to a file, a log, a command line (but for the moment of Move Back), an accessibility value or an error sentence (`ProjectToolCheck.line` takes it out of what a crashed program printed).
 - A web address is `https`, or on this Mac or the home network. A redirect within its site is followed, one to another site is not.
 - A program is a whole path or a name on the login PATH, never a path relative to a folder.

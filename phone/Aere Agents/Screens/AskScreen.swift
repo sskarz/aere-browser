@@ -93,7 +93,9 @@ struct AskScreen: View {
         if let shown {
             let isOff = isOver || !isReady || phase != .asking
             Group {
-                if let question = shown.question {
+                if let change = shown.question?.change {
+                    ChangeAskView(change: change, isOff: isOff, phase: phase, fits: fits, yes: approve, no: { answer(AgentChatQuestion.skipID, nil, as: AgentChatQuestion.skipID) })
+                } else if let question = shown.question {
                     QuestionView(question: question, options: shown.options, isOff: isOff, phase: phase, fits: fits,
                                  kept: link.answer(to: shown, in: chat), keep: { link.setAnswer(.init(picked: $0, words: $1), to: shown, in: chat) },
                                  answer: { option, words in answer(option, words, as: option == AgentChatQuestion.skipID ? AgentChatQuestion.skipID : "send") },
@@ -129,6 +131,23 @@ struct AskScreen: View {
         }
     }
 
+    /// A change to its project, with the keys it needs.
+    private func approve(_ keys: [String: String]) {
+        let asked = shown?.id
+        func send() {
+            guard let shown, shown.id == asked else { return }
+            self.send(as: ChangeAskView.yes) { .approve(id: $0, chat: chat, request: shown.id, keys: keys) }
+        }
+        Task {
+            switch await Owner.confirm("Allow this on \(link.name)") {
+            case .yes: if !isOver { send() }
+            case .no: break
+            case .noPasscode where app.demo != nil: send()
+            case .noPasscode: problem = "This iPhone has no passcode, so anyone holding it could allow this. Set one in Settings first."
+            }
+        }
+    }
+
     private func answer(_ option: String?, _ words: [String]?, as button: String) {
         guard let shown else { return }
         send(as: button) { .answer(id: $0, chat: chat, request: shown.id, option: option, words: words) }
@@ -138,7 +157,7 @@ struct AskScreen: View {
         guard phase == .asking, !isOver else { return }
         phase = .sending(button)
         problem = nil
-        let isNo = shown?.question == nil && !(shown.map { PhoneAsk($0).allow.contains { $0.id == button } } ?? false)
+        let isNo = shown?.question?.change != nil ? button == AgentChatQuestion.skipID : shown?.question == nil && !(shown.map { PhoneAsk($0).allow.contains { $0.id == button } } ?? false)
         let asked = shown?.id, given = isGiven ? shown : nil
         app.deck.hold(chat)
         Task {
@@ -178,7 +197,7 @@ extension View {
 }
 
 /// What a button says, or how far its press is.
-private struct AskButton: View {
+struct AskButton: View {
     let key: String
     let words: String
     var icon: PenIcon?
@@ -408,7 +427,7 @@ private struct QuestionView: View {
 }
 
 /// Its buttons, at the bottom of the card.
-private struct AskBar<Content: View>: View {
+struct AskBar<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(\.verticalSizeClass) private var height
 

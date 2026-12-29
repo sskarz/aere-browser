@@ -39,6 +39,7 @@ struct CardView: View {
             .paperCard()
         case .artifact(let artifact): ArtifactRow(card: artifact, words: words, link: link, project: project, chat: chat)
         case .away(let summary): AwayLine(summary: summary)
+        case .change(let words, let state): ChangeLine(words: words, state: state, link: link, chat: chat, card: card.id)
         // (What goes between the coordinator and its threads is a `NoteLine`.)
         case .started, .report, .wrote, .reportedBack, .other: NoticeView(text: words)
         }

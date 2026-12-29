@@ -45,6 +45,9 @@ final class RemoteCardUnitTests: XCTestCase {
         }
         XCTAssertEqual(try read(.asked(thread: thread, name: "t3 \u{00B7} Photos", text: "Make them small")), .wrote(thread: thread, name: "t3 \u{00B7} Photos", text: "Make them small"))
         XCTAssertEqual(try read(.forwarded(thread: thread, name: "t3 \u{00B7} Photos")), .wrote(thread: thread, name: "t3 \u{00B7} Photos", text: nil))
+        for record in [nil, UUID()] {
+            XCTAssertEqual(try read(.projectChange(project: thread, record: record, words: "Parcels added to Shop", state: .done)), .change(words: "Parcels added to Shop", state: .done))
+        }
         let told = Date(timeIntervalSinceReferenceDate: 820_000_000.5)
         XCTAssertEqual(try read(.reportedBack(at: told)), .reportedBack(at: told))
         let away = AwaySummary(parts: [.init(thread: thread, label: "t3", title: "Photos", phrase: "making the photos small", state: .finished), .init(thread: UUID(), label: "t4", title: "Text", state: .working)], away: "2 h")

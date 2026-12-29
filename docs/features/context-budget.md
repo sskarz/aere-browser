@@ -9,7 +9,7 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | What | When it is in the prompt | Size (estimated) | Cache-safe because |
 |---|---|---|---|
 | Browser tools (`AgentMCPTools`, 21) | every request of every Aere chat | ≈ 1,800 tokens | fixed text; sorted JSON keys; one list per connection |
-| Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,600 (2026-12-18: `resolve_thread`; 2026-12-24: `message_thread`'s `project`), thread ≤ 850 (+ ask_person ≤ 300 for agents without their own question tool) | as above; the set depends only on the chat's role |
+| Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,900 (2026-12-18: `resolve_thread`; 2026-12-24: `message_thread`'s `project`; 2026-12-29: [`project_setup`](project-changes.md), ≈ 299), thread ≤ 1,150 (+ ask_person ≤ 300 for agents without their own question tool) | as above; the set depends only on the chat's role |
 | Project `memory` tool ([project-memory.md](project-memory.md)) | every request of a project chat | ≤ 300 | as above |
 | `memory` for chats outside projects ([earlier-chat-and-memory.md](earlier-chat-and-memory.md)) | every request of a chat outside projects, while "Remember across chats" is on | tool ≤ 300, its line in the instructions ≤ 65 | settled when the chat connects; the line changes once, with the first note |
 | `earlier_chat` | every request of a chat that carries on from another | tool ≤ 200, its line ≤ 65 | only those chats have it, from their first connection on |

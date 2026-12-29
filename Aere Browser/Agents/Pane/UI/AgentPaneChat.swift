@@ -1007,7 +1007,8 @@ final class AgentPaneChat {
     /// Tells the agent how the change it asked for went. The chat's own line says it to the person, so this is no message in the
     /// transcript. `startsAgain`: the agent's program closes first, when nothing runs in it, and comes back with what is new.
     func hearAboutChange(_ said: String, startsAgain: Bool) {
-        if startsAgain { wantsNewStart = true }
+        // (An agent that rests starts anew anyway.)
+        if startsAgain, phase != .resting { wantsNewStart = true }
         // (Through the queue, so that a chat that is ready starts again first.)
         guard startsAgain, phase == .ready, !holdsMessages, queuedMessages.isEmpty, contentAfterWake == nil else {
             if !deliver(said, from: Self.codexAnswerSource, raw: Self.changeNote + said) { wantsNewStart = false }
@@ -1018,7 +1019,7 @@ final class AgentPaneChat {
     }
 
     /// What Aere says before it. (Its words are Aere's: an agent's own are never repeated as the person's.)
-    static let changeNote = "From Aere (about the change you asked for with setup, not a message the person typed):\n"
+    static let changeNote = "From Aere (about the change you asked for with project_setup, not a message the person typed):\n"
 
     private func startAgainThenSend() {
         wantsNewStart = false
@@ -1026,8 +1027,12 @@ final class AgentPaneChat {
             guard let self else { return }
             // (A program left running would end with it: then what is new waits for the agent's next start.)
             let isBusy = await self.hasCommandsRunning()
-            // (Meanwhile the person may have written: the turn's end sends what waits.)
-            guard self.phase == .ready, self.client != nil, !self.holdsMessages, self.contentAfterWake == nil else { return }
+            // (Meanwhile it may have been put to rest, which is as good, or the person may have written: the turn's end comes back here.)
+            if self.phase == .resting, !self.holdsMessages, self.contentAfterWake == nil { return self.sendOldestQueued() }
+            guard self.phase == .ready, self.client != nil, !self.holdsMessages, self.contentAfterWake == nil else {
+                self.wantsNewStart = true
+                return
+            }
             if !isBusy, !self.worksInBackground, self.changingOption == nil, !self.isNaming, self.forkedTo == nil, !self.isSetAside { _ = self.rest() }
             self.sendOldestQueued()
         }

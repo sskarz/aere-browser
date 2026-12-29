@@ -21,10 +21,10 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         // 1,350 for `resolve_thread` (≈ 185): Sanskar asked for the coordinator to resolve threads, as in Claude Projects.
         // (2026-12-24) Raised from 1,550 for `message_thread`'s `project` (≈ 40): coordinators write to each other, as in
         // Claude Projects, without a tool of its own. Threads' list is unchanged, byte for byte.
-        // (2026-12-29) Both raised by 290 for `project_setup` (≈ 285): Sanskar asked for agents to set up their own project. One
+        // (2026-12-29) Both raised by 300 for `project_setup` (≈ 299): Sanskar asked for agents to set up their own project. One
         // tool for tools, skills, instructions and models.
-        static let coordinatorTools = 1_890
-        static let threadTools = 1_140
+        static let coordinatorTools = 1_900
+        static let threadTools = 1_150
         static let askTool = 300
         /// (Project memory, 2026-12-17) Raised from 250: the role now has one fixed sentence asking for `view /memories`
         /// (the index comes as a tool result instead of being put into a prompt). Raised to 310 after the Claude Code

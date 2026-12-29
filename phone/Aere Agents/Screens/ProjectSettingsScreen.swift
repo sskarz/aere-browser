@@ -93,6 +93,7 @@ struct ProjectSettingsScreen: View {
             }
         }
         if link.setsUpProjects, link.keepsNotes { MemoryRow(link: link, project: project).padding(.top, 20) }
+        if settings.agentsMay != nil { AgentsMay(link: link, project: project, settings: settings) { change($0, $1) }.disabled(!isThere).padding(.top, 26).transition(.opacity) }
         if let allowed = settings.allowed, !allowed.isEmpty {
             heading("Allowed without asking").padding(.top, 26)
             ForEach(allowed) { allow($0) }.disabled(!isThere).transition(.opacity)
