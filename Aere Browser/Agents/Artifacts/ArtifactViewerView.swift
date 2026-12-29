@@ -309,6 +309,11 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
                 shownHash = row.sha256
                 surface.adopt(row)
                 canvas.show(row)
+            } else if let canvas = surface.canvas, canvas.isReady {
+                canvas.whenFree { [weak self, weak canvas] in
+                    guard let self, surface.canvas === canvas, let row = shownVersion, row.sha256 != shownHash else { return }
+                    present(row.version, keepingScroll: true)
+                }
             } else {
                 present(row.version, keepingScroll: true)
             }

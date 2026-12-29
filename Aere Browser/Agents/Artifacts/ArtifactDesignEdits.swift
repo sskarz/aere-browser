@@ -157,7 +157,7 @@ enum ArtifactDesignEdits {
         let had = seen["\(artifact.id)|\(chat)"] ?? [:]
         let new = known.files.filter { (had[$0.key] ?? 0) < $0.value && (file ?? $0.key) == $0.key && !(isPage && file == nil && $0.key == ArtifactDesign.file) }.keys.sorted()
         guard !new.isEmpty else { return nil }
-        return "The person changed \(new.prefix(12).joined(separator: ", ")) in \(artifact.handle) themself. Read \(new.count == 1 ? "it" : "each of them") again with "
-            + "read_artifact and file (design.json says which pages are gone), then change it so that theirs stays."
+        return "The person changed \(new.prefix(12).joined(separator: ", ")) in \(artifact.handle). Read \(new.count == 1 ? "it" : "each of them") again with "
+            + "read_artifact and file (design.json says which pages are gone)."
     }
 }

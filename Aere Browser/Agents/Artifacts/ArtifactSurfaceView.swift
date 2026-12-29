@@ -184,6 +184,8 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
             webView.evaluateJavaScript("scrollTo({left: \(at.x), top: \(at.y), behavior: 'instant'})", in: nil, in: ArtifactPageWatcher.world, completionHandler: nil)
         }
         scroll = nil
+        // (Who was typing in it goes on typing.)
+        if let previous, let webView, let window, (window.firstResponder as? NSView)?.isDescendant(of: previous) == true { window.makeFirstResponder(webView) }
         dropPrevious()
     }
 

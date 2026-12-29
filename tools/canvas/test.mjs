@@ -530,6 +530,7 @@ test('a note, a name and the panel keep what is typed when the app says somethin
   await lab.key('Control+a');
   await lab.page.keyboard.type('Take ');
   await lab.js(() => aereCanvas.flush());
+  await lab.settle();
   await lab.page.keyboard.type('this one');
   await words.blur();
   assert.match((await lab.told('changed')).at(-1).files['page.html'], /class="cta"[^>]*>Take this one</);

@@ -320,9 +320,13 @@
     inside.scrollTop = top;
   });
   let version = 0, seen = null;
+  /// The app takes what there is while the person writes in a field: it counts so far, and the field stays under their hands.
+  let held = null;
+  const flush = () => { const el = it.field && document.activeElement; it.finish(); it.flush(); held = el && root.contains(el) ? { el, undone: it.next.length } : null; };
+  root.addEventListener('focusout', (event) => { if (held?.el === event.target) { held = null; it.draw(); } });
   const versionOf = () => {
     const isUsed = panel.contains(document.activeElement) && ['TEXTAREA', 'INPUT'].includes(document.activeElement.tagName) && it.step;
-    if (isUsed || it.step) return version;
+    if (isUsed || it.step || (held && held.el === document.activeElement && held.undone === it.next.length)) return version;
     const now = [it.loads, it.pick?.el ?? it.pick?.frame ?? it.pick?.note, it.past.length, it.next.length, it.past.at(-1), it.pages.size, [...it.pages.values()].map((part) => part.shown?.length).join()];
     if (!seen || now.some((value, k) => value !== seen[k])) { seen = now; version++; }
     return version;
@@ -516,7 +520,7 @@
   });
 
   window.aereCanvas = {
-    load: it.load, undo: it.undo, redo: it.redo, fit: () => it.fit(), view: it.view, flush: () => { it.finish(); it.flush(); }, waits: it.waits,
+    load: it.load, undo: it.undo, redo: it.redo, fit: () => it.fit(), view: it.view, flush, waits: it.waits,
     tool: (name) => it.setTool(name), panel: (name) => it.openPanel(name), dropPick: it.dropPick, say: it.say, change: () => it.pick && it.described(),
     comments: (list) => { it.comments = list; it.draw(); }, openComment: (id) => { it.openComment = id; it.draw(); },
     zoom: (by) => it.zoomAt(by),
