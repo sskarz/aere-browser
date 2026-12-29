@@ -44,6 +44,10 @@ struct MacsScreen: View {
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                if link.isOn, link.hasTerminal {
+                                    Button { app.openTerminal(on: link.id) } label: { PenMark(.terminal, side: 22).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }
+                                        .buttonStyle(.press).accessibilityLabel("Terminal on \(link.name)").transition(.opacity)
+                                }
                                 Button("Remove") { removing = link }.buttonStyle(.inkSmall)
                             }
                             if let trouble = link.troubleText { TroubleHelp(link: link, text: trouble) }
@@ -55,10 +59,12 @@ struct MacsScreen: View {
                         .padding(14)
                         .onInk()
                         .motion(value: link.trouble == nil)
+                        .motion(value: link.isOn && link.hasTerminal)
                         .motion(value: link.hasUpdateToShow)
                         // (An older Aere there would never answer.)
                         .task(id: link.isOn && link.update != nil && !link.isUpdating) { link.lookForUpdate() }
                     }
+                    if links.contains(where: \.hasTerminal) { TerminalGuard().padding(14).onInk() }
                     Text("Lost this iPhone? Take it off in Aere on each Mac: Settings, Your Machines.").font(.subheadline).soft().padding(.top, 6)
                     Text("Aere Agents \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))").font(.caption).soft()
                 }

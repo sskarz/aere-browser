@@ -109,11 +109,12 @@ struct Shell: View {
             .animation(Feel.page.moving(isCalm), value: app.isSideOut)
             .animation(Feel.page.moving(isCalm) ?? .fade, value: hasSide)
             .animation(Feel.page.moving(isCalm) ?? .fade, value: panel == nil)
+            .animation(Feel.page.moving(isCalm) ?? .fade, value: app.fillsPage)
             // Folded or opened.
             .animation(Feel.page.moving(isCalm), value: isWide)
             .onChange(of: width == .regular && space.size.width >= Panes.leastWidth && !app.shown.links.isEmpty, initial: true) { _, isWide in
                 // The threads go to the other side, or over the page: made anew there. (Their search doesn't go along.)
-                let moves = app.isWide != isWide && app.path.contains(where: \.isThreads)
+                let moves = app.isWide != isWide && app.path.contains(where: \.isBeside)
                 if moves {
                     Keyboard.putAway()
                     app.searchesPage = false
@@ -140,7 +141,7 @@ struct Shell: View {
     private var edge: some View { Color.ink.frame(width: Ink.line).ignoresSafeArea().accessibilityHidden(true) }
 
     /// In a row below the page. With iOS's strip they are always in there, in the same place closed and open, and on a wide phone without it the sidebar has the same.
-    private var hasTabs: Bool { strip == nil && !app.hasSide }
+    private var hasTabs: Bool { strip == nil && !app.hasSide && !app.fillsPage }
 
     /// What `ShellMarks` puts over each of them, and the clock.
     private func buttons(ofPanel: Bool, on width: CGFloat, _ lead: ShellAct?, _ acts: [ShellAct]) -> RowButtons {
@@ -258,6 +259,7 @@ private struct PageView: View {
             case .artifacts: ArtifactsScreen()
             case .newProject: NewProjectScreen()
             case .projectSettings(_, let project): ProjectSettingsScreen(link: link, project: project)
+            case .terminal: TerminalPage(link: link, page: page)
             case .artifact(_, let project, let chat, let artifact): ArtifactScreen(link: link, project: project, chat: chat, artifact: artifact, picked: app.pickedVersions[page])
             }
         } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
@@ -267,7 +269,7 @@ private struct PageView: View {
 // MARK: - The buttons over them
 
 struct ShellAct: Identifiable, Equatable {
-    enum Kind { case side, back, macs, search, new, threads, newThread, newProject, find, pulls, share, versions }
+    enum Kind { case side, back, macs, search, new, threads, newThread, newProject, find, pulls, share, versions, terminal, newTerminal }
     let id: Kind
     let icon: PenIcon
     let name: String
@@ -287,6 +289,8 @@ extension AppModel {
         let new = ShellAct(id: .new, icon: .write, name: "New Chat"), beside = panel == nil ? [] : [ShellAct(id: .threads, icon: .threads, name: "Close Threads")]
         /// Where that Mac can start one.
         func thread(on mac: UUID) -> [ShellAct] { shown[mac]?.startsThreads == true ? [ShellAct(id: .newThread, icon: .plus, name: "New Thread")] : [] }
+        /// Where that Mac has one to offer.
+        func terminal(on mac: UUID) -> [ShellAct] { shown[mac]?.hasTerminal == true ? [ShellAct(id: .terminal, icon: .terminal, name: "Terminal")] : [] }
         guard let page = path.last else {
             return switch tab {
             case .chats: [ShellAct(id: .macs, icon: .mac, name: "Your Macs")]
@@ -298,16 +302,22 @@ extension AppModel {
         case .project(let mac, let id):
             guard let threads = shown[mac]?.project(id)?.threads else { return [] }
             // The first one.
-            if threads.isEmpty, shown[mac]?.artifacts(of: id).isEmpty != false { return thread(on: mac) }
-            return [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
+            if threads.isEmpty, shown[mac]?.artifacts(of: id).isEmpty != false { return terminal(on: mac) + thread(on: mac) }
+            return terminal(on: mac) + [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
         case .usage, .newThread, .newProject, .projectSettings: return beside
         case .artifacts: return [ShellAct(id: .find, icon: .search, name: "Search")]
         case .artifact: return beside + (versions[page] == nil ? [] : [ShellAct(id: .versions, icon: .clock, name: "Versions")]) + (shares[page]?.isEmpty == false ? [ShellAct(id: .share, icon: .share, name: "Share")] : [])
         case .threads(let mac, _): return beside + [ShellAct(id: .find, icon: .search, name: "Search")] + thread(on: mac)
-        case .chat(_, RemoteWire.noProject, _): return [new]
+        case .terminal:
+            // Beside its chat the button that opened it closes it.
+            let more = terminals[page].map { $0.obstacle == nil } == true ? [ShellAct(id: .newTerminal, icon: .plus, name: "New Terminal")] : []
+            return (panel?.first == page ? [ShellAct(id: .terminal, icon: .terminal, name: "Close Terminal")] : beside) + more
+        case .chat(let mac, RemoteWire.noProject, let chat):
+            // One without a folder has no place for it.
+            return (shown[mac]?.chats[chat]?.state.folder == nil ? [] : terminal(on: mac)) + [new]
         case .chat(let mac, _, let chat):
             let pulls = (shown[mac]?.thread(chat)?.requests ?? []).map(\.url)
-            return beside + (pulls.isEmpty ? [] : [ShellAct(id: .pulls, icon: .twig, name: "Pull Requests", links: pulls)])
+            return beside + terminal(on: mac) + (pulls.isEmpty ? [] : [ShellAct(id: .pulls, icon: .twig, name: "Pull Requests", links: pulls)])
         }
     }
 
@@ -323,6 +333,8 @@ extension AppModel {
         case .newProject: newProject()
         case .find: searchesPage.toggle()
         case .pulls, .versions: break
+        case .terminal: toggleTerminal()
+        case .newTerminal: path.last.flatMap { terminals[$0] }?.openNew()
         case .share: path.last.flatMap { shares[$0]?.first }?.run()
         }
     }
@@ -344,6 +356,7 @@ private struct ShellMarks: View {
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockCorner) private var corner
     @Environment(\.stripBar) private var bar
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
@@ -361,7 +374,7 @@ private struct ShellMarks: View {
                         Pill(acts: lead.map { [$0] } ?? [])
                         // A press beside a card closes it, here too: iOS's own bar would keep it.
                         Color.clear.frame(height: 52).contentShape(.rect).onTapGesture { app.setup = nil }.allowsHitTesting(app.setup != nil).accessibilityHidden(true)
-                        Pill(acts: acts, isTrailing: true)
+                        Pill(acts: acts, isTrailing: true).environment(\.colorScheme, isOverTerminal ? .dark : scheme)
                     }
                     .modifier(InRow())
                     .padding(.leading, plan.page.x + 14 + (app.isWide && !app.hasSide ? 46 + 9 : 0) + clock(isLeading: true))
@@ -382,7 +395,12 @@ private struct ShellMarks: View {
         }
         // What is written is above them.
         .ignoresSafeArea(.keyboard)
+        // On a page that is dark in both looks.
+        .environment(\.colorScheme, app.fillsPage ? .dark : scheme)
     }
+
+    /// The buttons at the end lie over a terminal beside its chat.
+    private var isOverTerminal: Bool { if case .terminal? = app.path.last { true } else { false } }
 
     /// Of the row at the top.
     private func clock(isLeading: Bool) -> CGFloat {

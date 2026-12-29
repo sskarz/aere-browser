@@ -58,6 +58,8 @@ struct TopLine: View {
     var isAtRest: Bool?
     /// Its name is typed over.
     var rename: ((String) -> Void)?
+    /// What a press on it offers.
+    var menu: AnyView?
     /// What pressing and holding it offers.
     var acts: () -> [HoldAct] = { [] }
     /// It has a row of its own (`RowButtons.isFull`), also until the page is as wide as it gets: between the buttons it was cut for a moment.
@@ -70,24 +72,24 @@ struct TopLine: View {
 
     var body: some View {
         let isBelow = isBelow ?? buttons.isFull, isAway = isAtRest == true, isOver = isAtRest != nil && (buttons.isEmpty || isBelow)
-        HStack(spacing: 9) {
-            mark
-            Group {
-                if let rename { NameField(name: title, done: rename) } else { Text(verbatim: title).lineLimit(1).contentTransition(isMoving ? .identity : .opacity) }
+        Named(title: title, menu: menu, isRenamed: rename != nil) {
+            HStack(spacing: 9) {
+                mark
+                Group {
+                    if let rename { NameField(name: title, done: rename) } else { Text(verbatim: title).lineLimit(1).contentTransition(isMoving ? .identity : .opacity) }
+                }
+                .font(.system(.callout, design: .rounded, weight: .heavy))
+                if menu != nil { PenMark(.down, side: 12, weight: 3) }
             }
-            .font(.system(.callout, design: .rounded, weight: .heavy))
+            .padding(.leading, mark == .none ? 15 : 7)
+            .padding(.trailing, 15)
+            .frame(height: 40)
+            .onInk(corner: 16, shadow: 3)
         }
-        .padding(.leading, mark == .none ? 15 : 7)
-        .padding(.trailing, 15)
-        .frame(height: 40)
-        .onInk(corner: 16, shadow: 3)
         .opacity(isAway ? 0 : 1)
         .offset(y: isAway && !isCalm ? -12 : 0)
         .animation(isCalm ? .fade : Feel.quiet.animation, value: isAway)
         .animation(isCalm ? .fade : Feel.quiet.animation, value: rename != nil)
-        .accessibilityElement(children: rename == nil ? .ignore : .contain)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(.isHeader)
         .holds(acts)
         .accessibilityHidden(isAway)
         .frame(maxWidth: 420)
@@ -116,9 +118,26 @@ struct TopLine: View {
     }
 }
 
+/// The small card with the name is a header, or a button with a menu.
+private struct Named<Card: View>: View {
+    let title: String
+    let menu: AnyView?
+    let isRenamed: Bool
+    @ViewBuilder let card: Card
+
+    var body: some View {
+        if let menu {
+            Menu { menu } label: { card }.buttonStyle(.press).foregroundStyle(Color.ink).accessibilityLabel(title)
+        } else {
+            card.accessibilityElement(children: isRenamed ? .contain : .ignore).accessibilityLabel(title).accessibilityAddTraits(.isHeader)
+        }
+    }
+}
+
 /// What a page or a row is about.
 enum PageMark: Equatable, View {
     case none
+    case pen(PenIcon)
     case project(String?)
     case agent(String)
     /// `RemoteThread.group`.
@@ -127,6 +146,7 @@ enum PageMark: Equatable, View {
     var body: some View {
         switch self {
         case .none: EmptyView()
+        case .pen(let icon): PenMark(icon, side: 20).frame(width: 26)
         case .project(let icon): ProjectMark(stored: icon, side: 27)
         case .agent(let kind): AgentMark(kind: kind).frame(width: 26)
         case .thread(let group): ThreadMark(group: group, isStill: true).frame(width: 26)

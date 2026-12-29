@@ -293,6 +293,15 @@ public final class PhoneLink: Identifiable {
     /// A chat outside projects can go on there with another agent (`startChat`).
     public private(set) var switchesAgents = false
 
+    /// (PhoneTerminals.swift) What the person allowed this phone there besides its projects. Nil: that Mac hasn't said yet, or its Aere can't.
+    public private(set) var grants: RemoteGrantState?
+    /// Its terminals, the oldest first, as it last said.
+    public private(set) var terminals: [RemoteTerminal] = []
+    /// It has terminals to offer: there is something to press for them. (As it last said, so that nothing moves when the line comes.)
+    public var hasTerminal: Bool { mac.hasTerminal == true }
+    /// Plain bytes between here and there, for terminals.
+    @ObservationIgnored private(set) lazy var bytes = RemoteBytesDesk { [weak self] stream, message in self?.ask(.stream(stream, message)) }
+
     @ObservationIgnored private let world: PhoneWorld
     /// How long a second of waiting takes.
     /// While it is being set up: the link's ten-minute key, and the lasting one that Mac is asked to take.
@@ -718,6 +727,9 @@ public final class PhoneLink: Identifiable {
         endLookings()
         endReadings()
         updateWasCut()
+        // (What runs in a terminal there goes on.)
+        grants = nil
+        bytes.lineEnded()
         guard isFresh else { return }
         isFresh = false
         heardOf = []
@@ -970,8 +982,15 @@ public final class PhoneLink: Identifiable {
             artifacts.changed(in: project, from: had, to: items)
             onKeep?()
         // For Macs only.
-        case .stream(let stream, let message): break
-        case .grants, .terminals: break
+        case .stream(let stream, let message): bytes.hear(message, on: stream)
+        case .grants(let state):
+            grants = state
+            if !state.grants.terminal { terminals = [] }
+            if hasTerminal != state.offers(.terminal) {
+                mac.hasTerminal = state.offers(.terminal)
+                onKeep?()
+            }
+        case .terminals(let list): terminals = list
         case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
         case .ended(let why): if meeting?.isLeaving == true { comeBack() } else { stop(.init(why)) }
         }
