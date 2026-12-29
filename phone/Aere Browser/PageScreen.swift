@@ -393,7 +393,7 @@ private struct Questions: ViewModifier {
             Color.clear.alert(shown?.title ?? "", isPresented: Binding { shown != nil } set: { if !$0 { page.dismissed(shown?.id) } }, presenting: shown) { question in
                 if question.canSilence { Button("Stop Asking") { page.silence(question.id) } }
                 switch question.kind {
-                case .alert: Button("OK") { page.answer("", to: question.id) }
+                case .alert: Button("OK", role: .cancel) { page.answer("", to: question.id) }
                 case .confirm:
                     Button("OK") { page.answer("", to: question.id) }
                     Button("Cancel", role: .cancel) { page.answer(nil, to: question.id) }

@@ -166,9 +166,10 @@ private struct Rests: ViewModifier {
         content
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, new in now.offset = new }
-            .onScrollPhaseChange { _, phase in
+            .onScrollPhaseChange { old, phase in
                 now.isHeld = [.tracking, .interacting, .decelerating].contains(phase)
-                if now.isHeld { (now.isNew, now.isMoved) = (false, true) } else if phase == .idle { settle(.rows) }
+                // (Arrows that came fast: iOS leaves out a way that began during another one.)
+                if now.isHeld { (now.isNew, now.isMoved) = (false, true) } else if phase == .idle { if old == .animating, model.picked != nil { follow() } else { settle(.rows) } }
             }
             .onChange(of: spot, initial: true) { if model.picked == nil { settle(.rows) } else { follow() } }
             .onChange(of: height) { settle(.height) }

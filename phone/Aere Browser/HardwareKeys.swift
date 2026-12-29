@@ -57,7 +57,11 @@ extension BrowserModel {
         case .closeTab:
             // What is in front goes first.
             if screen == .search || screen == .menu || screen == .space { leaveSearch() } else if isOnTabs { closePicked() } else if isFolded { closeFold() } else if let page { close(page.id) }
-        case .reopenTab: if let last = sidebar.closed.first { reopen(last.id) }
+        case .reopenTab:
+            guard let last = sidebar.closed.first else { return }
+            // (It says "Undo", for the same tab.)
+            dismissNote()
+            reopen(last.id)
         case .nextTab: step(1)
         case .previousTab: step(-1)
         case .lastUsedTab: if let last = sidebar.lastUsedTab(before: shownRow, in: sidebar.current, without: foldIDs) { show(last) }
@@ -218,16 +222,18 @@ extension BrowserModel {
     fileprivate func isReading(_ page: TabPage) -> Bool { screen == .page && takesKeys && !isCovered && self.page === page && page.reader != nil && page.asking == nil && page.marking == nil && !page.isFinding }
 
     fileprivate func giveKeys(to new: UUID?, from old: UUID?) {
-        // (Behind a sheet or a box it keeps the field that is written in: iOS goes back to it.)
-        if let old, old != new, new != nil || screen != .page || isCovered { pages[old]?.web.resignFirstResponder() }
+        // (Behind a sheet or a box too: neither would hear Return or Esc.)
+        if let old, old != new, new != nil || screen != .page || isCovered || !takesKeys { pages[old]?.web.resignFirstResponder() }
         guard new != nil else { return }
         Task { [weak self] in
             // (What was in front holds on to them until it is gone.)
-            for wait in [50, 450] {
+            var given = 0
+            for wait in [50, 450, 200, 300, 500, 1000] where given < 2 {
                 try? await Task.sleep(for: .milliseconds(wait))
                 guard let self, let new, pageForKeys == new, let web = pages[new]?.web, web.window != nil, !Self.isPresenting, !isFinding else { continue }
                 // (Twice: a field on its way out may have taken it.)
                 web.becomeFirstResponder()
+                given += 1
             }
         }
     }
