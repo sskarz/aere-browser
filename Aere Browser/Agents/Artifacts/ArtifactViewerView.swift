@@ -345,7 +345,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             self?.pick(before)
         }
         layoutSubtreeIfNeeded()
-        toast.present(Self.updatedMessage(latest), seconds: 8, in: self, anchor: surface.frame)
+        toast.present(Self.updatedMessage(latest), seconds: 8, in: self, anchor: toastPlace)
         self.toast = toast
     }
 

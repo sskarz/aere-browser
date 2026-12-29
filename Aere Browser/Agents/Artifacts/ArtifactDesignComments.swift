@@ -68,7 +68,10 @@ enum ArtifactDesignComments {
     private static var waiting: [UUID: [UUID: (artifact: UUID, text: String, before: Int)]] = [:]
     static let answerCharacters = 600
 
-    static func resetForTests() { waiting = [:] }
+    /// The highest number given on an artifact, also to comments that are resolved: the chat still has those.
+    private static var highest: [UUID: Int] = [:]
+
+    static func resetForTests() { (waiting, highest) = ([:], [:]) }
 
     /// Nil: there are too many, or it says nothing.
     static func add(_ place: ArtifactDesignPlace, _ text: String, to artifact: AereArtifact, version: Int) -> ArtifactComment? {
@@ -76,8 +79,11 @@ enum ArtifactDesignComments {
         guard open.count < ArtifactComments.most else { return nil }
         var anchor = ArtifactCommentAnchor()
         anchor.design = place
-        anchor.number = (open.compactMap(\.anchor.number).max() ?? 0) + 1
-        return ArtifactComments.add(anchor, body: text, to: artifact.id, version: version)
+        let number = max(highest[artifact.id] ?? 0, open.compactMap(\.anchor.number).max() ?? 0) + 1
+        anchor.number = number
+        let comment = ArtifactComments.add(anchor, body: text, to: artifact.id, version: version)
+        if comment != nil { highest[artifact.id] = number }
+        return comment
     }
 
     /// As `it.comments` in canvas.js takes them.

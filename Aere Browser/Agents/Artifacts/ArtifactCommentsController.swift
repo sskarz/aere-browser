@@ -549,7 +549,7 @@ final class ArtifactCommentsController: NSObject {
         }
         guard let viewer else { return }
         viewer.layoutSubtreeIfNeeded()
-        toast.offer(gone.count == 1 ? "\(verb) 1 comment" : "\(verb) \(gone.count) comments", in: viewer, anchor: viewer.surface.frame)
+        toast.offer(gone.count == 1 ? "\(verb) 1 comment" : "\(verb) \(gone.count) comments", in: viewer, anchor: viewer.toastPlace)
         clearedToast = toast
     }
 

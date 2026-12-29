@@ -169,7 +169,14 @@
   // MARK: At what is picked
 
   const ask = () => { send({ ask: it.described() }); };
-  const palette = (frame) => { const all = []; for (const colour of [...it.colours, ...(it.pageOf(frame)?.colours() ?? [])]) if (!all.some((item) => isNear(item, colour))) all.push(colour); return all; };
+  /// The project's colours and the page's. While one thing stays picked they keep their places, whatever it is coloured.
+  let offered = { of: null, all: [] };
+  const palette = (frame) => {
+    const of = it.pick?.el ?? it.pick?.frame ?? frame, all = offered.of === of && offered.its === it.colours ? offered.all.slice() : [];
+    for (const colour of [...it.colours, ...(it.pageOf(frame)?.colours() ?? [])]) if (!all.some((item) => isNear(item, colour))) all.push(colour);
+    offered = { of, its: it.colours, all };
+    return all;
+  };
   /// Which colour of it a person means: a button's and a box's face, anything else's words.
   const faceOf = (el) => { const style = it.styleOf(el), clear = 'rgba(0, 0, 0, 0)'; return !Page.hasWords(el) && !Page.isControl(el) || (Page.isControl(el) && style.backgroundColor !== clear) ? 'background-color' : 'color'; };
   const sizeOf = (el) => Math.round(parseFloat(it.styleOf(el).fontSize) * 10) / 10;
@@ -468,7 +475,10 @@
     percent.textContent = `${Math.round(it.zoom * 100)}%`;
     for (const [name] of [['select'], ['text'], ['frame'], ['note'], ['pen']]) { const el = toolbar.querySelector(`[data-id="tool.${name}"]`); el.classList.toggle('on', it.tool === name); el.setAttribute('aria-pressed', String(it.tool === name)); el.hidden = !it.canEdit && name !== 'select'; }
     toolbar.hidden = it.isPhone;
-    toolbar.style.left = `${(box.width - it.inset) / 2}px`;
+    // (Where the panel leaves too little room beside it, it ends above the tools.)
+    const isNarrow = !!it.inset && box.width - it.inset < 420;
+    root.classList.toggle('narrow', isNarrow);
+    toolbar.style.left = `${(box.width - (isNarrow ? 0 : it.inset)) / 2}px`;
     fit(mark, r, pick?.kind === 'thing' ? 4 : 1);
     mark.classList.toggle('bare', pick?.kind === 'line' || !!typing);
     fit(hover, it.hover && it.rectOfPick(it.hover), 3);
@@ -486,7 +496,7 @@
     } else if (words.firstChild) words.replaceChildren();
 
     // The bar at what is picked.
-    const isQuick = pick?.kind === 'thing' && r && !typing && !isTool && it.canEdit && !it.isPhone && !it.step && !it.openComment;
+    const isQuick = pick?.kind === 'thing' && r && !typing && !isTool && it.canEdit && !it.isPhone && !it.step && !it.openComment && !isNarrow;
     if (isQuick) {
       drawQuick(pick, palette(pick.frame));
       if (!quick.parentElement) over.append(quick);

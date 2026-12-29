@@ -84,6 +84,8 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
             if ready as? String == "1" { break }
         }
         guard !(handler.kind == .design && handler.page == nil) else { return }
+        // (Where scroll bars always show, one would make a tall page narrower than its frame.)
+        _ = try? await view.evaluateJavaScript(Self.noBars, in: nil, contentWorld: ArtifactPageWatcher.world)
         if let found = try? await view.evaluateJavaScript(Self.look, in: nil, contentWorld: ArtifactPageWatcher.world) as? [String] {
             problems += found.map { AgentAttentionCaption.singleLine($0, limit: 200) }.prefix(20)
         }
@@ -132,6 +134,15 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { finish(false) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { finish(false) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish(false) }
+
+    static let noBars = #"""
+    (() => {
+      const style = document.createElement('style');
+      style.textContent = 'html::-webkit-scrollbar, body::-webkit-scrollbar { display: none }';
+      document.documentElement.append(style);
+      return true;
+    })()
+    """#
 
     // MARK: What is plainly wrong
 

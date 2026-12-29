@@ -517,7 +517,7 @@ final class AgentPaneTokenView: FlippedDrawnView {
         kind == .part ? "What you picked goes with the next message" : "Sends the text you picked on the page with the next message"
     }
 
-    var preferredWidth: CGFloat { ceil(text.attributedStringValue.size().width) + 44 }
+    var preferredWidth: CGFloat { ceil(text.attributedStringValue.size().width) + 47 }
 
     @objc private func removePressed() { onRemove?(kind) }
 

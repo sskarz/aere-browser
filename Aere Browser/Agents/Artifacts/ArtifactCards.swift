@@ -217,12 +217,12 @@ enum ArtifactCards {
 
     /// `open: true` shows the viewer only when the person is looking at this chat and it fills the window. Beside a page,
     /// or with another tab, chat or app in front, opening it would take them away from that: the card has Open.
-    /// `byItself` (a new design; nobody asked for it to open): not over an artifact that is open already.
+    /// `byItself` (a new design; nobody asked for it to open): only beside the chat, and not over an artifact that is open already.
     static func open(_ id: UUID, from chat: AgentPaneChat, byItself: Bool = false) -> Bool {
         guard chat.isOnScreen(), isWindowInFront(chat), let window = chat.homeWindow, window.isShowingAgentChat else { return false }
         // (2026-12-16, review) A thread is open in the project's panel: the viewer would take its place, mid-sentence.
         guard window.agentPaneController.threadPane?.isChatInView != true else { return false }
-        if byItself, window.artifactViewer != nil { return false }
+        if byItself, !window.showsArtifactsBesideChat || window.artifactViewer != nil { return false }
         window.openArtifact(id)
         return true
     }

@@ -548,6 +548,35 @@ test('the panel shows a dial as it is after a new state', async (lab) => {
   assert.equal(await lab.page.locator(`[data-id="dial.${dial.id}"]`).inputValue(), String(dial.max));
 });
 
+test('a colour keeps its place when it is picked, a frame just drawn is only empty, a copy comes into view', async (lab) => {
+  await lab.click('page', '.cta');
+  await lab.press('panel');
+  const row = () => lab.js(() => [...document.querySelectorAll('.panel [data-id="fill"] .sw[data-colour]')].map((el) => el.dataset.colour));
+  const before = await row();
+  await lab.page.locator('.panel [data-id="fill"] .sw[data-colour]').nth(2).click();
+  await lab.settle();
+  assert.deepEqual((await row()).slice(0, before.length), before);
+  await lab.js(() => { const frame = canvas.addFrame(3000, 0, 390, 844); return frame.id; });
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.pages.get(canvas.pick.frame.id).state), '');
+  await lab.js(() => { canvas.setPick({ kind: 'frame', frame: canvas.frame('page') }); canvas.setView(-200, 40, 0.8); canvas.duplicate(); });
+  await lab.settle();
+  const [r, wide] = await lab.js(() => [canvas.rectOfPick(), document.querySelector('.cv').clientWidth - canvas.inset]);
+  assert.ok(r.left >= 23 && r.left < wide, `${r.left} of ${wide}`);
+});
+
+test('in a narrow window the panel leaves the tools their room', async (lab) => {
+  await lab.page.setViewportSize({ width: 500, height: 640 });
+  await lab.click('page', '.cta');
+  await lab.js(() => aereCanvas.panel('look'));
+  await lab.settle();
+  const [tools, panel, wide] = await lab.js(() => [...['.tools', '.panel'].map((name) => { const r = document.querySelector(name).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; }), innerWidth]);
+  assert.ok(tools[0] >= 0 && tools[1] <= wide, `${tools}`);
+  assert.ok(panel[3] <= tools[2], `${panel} over ${tools}`);
+  assert.equal(await lab.page.locator('.quick').count(), 0);
+  await lab.shot('narrow');
+});
+
 test('words nobody sees are not part of what is picked', async (lab) => {
   const page = `<!doctype html><body style="background:#fff"><p id="p">Pay now<span style="display:none"> one</span><span style="opacity:0"> two</span><span style="font-size:1px"> three</span><span style="color:#fff"> four</span><span style="position:absolute;left:-900px"> five</span><span style="color:transparent"> six</span> <b>today</b></p></body>`;
   await lab.js(([files, design]) => aereCanvas.load({ files, design }), [{ ...files, 'page.html': page }, design]);

@@ -281,6 +281,8 @@ const Page = (() => {
     }
 
     /// Nothing that shows: an empty page, or one that its scripts would have to draw.
+    /// There is nothing at all in it yet: a frame the person just drew.
+    get isEmpty() { return !!this.body && !this.body.children.length && !this.body.textContent.trim(); }
     get isBlank() {
       const body = this.body;
       if (!body) return true;

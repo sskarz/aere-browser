@@ -115,7 +115,7 @@ const canvas = (() => {
 
   const over1 = (part, frame) => {
     const isMissing = typeof it.files[frame.file] !== 'string', problem = it.problems[frame.file];
-    const state = isMissing ? (it.isWorking ? 'wet' : 'broken') : problem || part.isBlank ? (it.isWorking && !problem ? 'wet' : 'broken') : '';
+    const state = isMissing ? (it.isWorking ? 'wet' : 'broken') : problem || part.isBlank ? (it.isWorking && !problem ? 'wet' : !problem && part.page.isEmpty ? '' : 'broken') : '';
     if (part.state === state) return;
     part.state = state;
     part.cover?.remove();
@@ -417,6 +417,17 @@ const canvas = (() => {
     return frame;
   };
 
+  /// What is picked comes into view, if it isn't.
+  it.reveal = () => {
+    if (it.isPhone) return;
+    if (it.isFitted) return it.fit();
+    const r = it.rectOfPick(), b = box();
+    if (!r) return;
+    const by = (from, long, low, high) => from < low || long > high - low ? low - from : from + long > high ? high - long - from : 0;
+    const x = by(r.left, r.width, 24, b.width - it.inset - 24), y = by(r.top, r.height, 24, b.height - 88);
+    if (x || y) it.setView(it.x + x, it.y + y, it.zoom);
+  };
+
   it.duplicate = () => {
     const pick = it.pick;
     if (!pick || !it.canEdit) return;
@@ -432,10 +443,12 @@ const canvas = (() => {
     } else if (pick.kind === 'frame') {
       const { frame } = pick;
       it.addFrame(frame.x + frame.width + Design.gap, frame.y, frame.width, frame.height, it.files[frame.file] ?? null, frame.name);
+      it.reveal();
     } else if (pick.kind === 'note' && it.design.notes.length < Design.most.notes) {
       const note = { ...pick.note, id: it.freeID('note'), x: pick.note.x + 30, y: pick.note.y + 30 };
       it.change([], () => it.design.notes.push(note));
       it.setPick({ kind: 'note', note });
+      it.reveal();
     }
   };
 

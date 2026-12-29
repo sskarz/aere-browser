@@ -15,6 +15,20 @@ extension ArtifactViewerView {
     /// An older version is only looked at; so is one that isn't there yet.
     private var canChange: Bool { followsLatest && artifact != nil }
 
+    /// The strip at the bottom where the canvas has its tools.
+    var toolsPlace: NSRect? {
+        guard surface.canvas != nil else { return nil }
+        let place = surface.frame
+        return NSRect(x: place.minX, y: place.maxY - 64, width: place.width, height: 64)
+    }
+
+    /// What a toast stands at the bottom of: above the canvas's tools.
+    var toastPlace: NSRect {
+        var place = surface.frame
+        if let tools = toolsPlace { place.size.height -= tools.height }
+        return place
+    }
+
     func wireCanvas() {
         surface.onCanvas = { [weak self] canvas, message in self?.hear(canvas, message) }
         surface.onCanvasProblem = { [weak self] in self?.browser?.rootView.pageNotice.show($0, kind: .problem) }
@@ -26,7 +40,10 @@ extension ArtifactViewerView {
     }
 
     private func hear(_ canvas: ArtifactCanvas, _ message: [String: Any]) {
-        if message["ready"] != nil { return tellCanvas(canvas, isNew: true) }
+        if message["ready"] != nil {
+            commentButtonIsOn = false  // (a new canvas has no tool in hand)
+            return tellCanvas(canvas, isNew: true)
+        }
         if message.keys.contains("picked"), let artifact {
             let part = AgentPanePickedPart(message["picked"], of: artifact)
             pickedFrame = part?.file.map { ($0, part?.frame ?? $0) }
