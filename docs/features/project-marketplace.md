@@ -1,6 +1,6 @@
 # The marketplace for a project's tools and skills
 
-(2026-12-22, part 4 of 5, after [a project's own tools](project-tools.md), [skills](project-skills.md) and [instructions](project-instructions.md). Sanskar's pick: "Add once, for every agent".) Claude Code, Codex and Antigravity each have a marketplace of plugins: tools (MCP servers), skills and more in one folder. Aere shows them as one. A person picks a plugin once, and every agent in that project has what it can use of it. Other projects, and chats of none, never load it.
+(2026-12-22, part 4 of 5, after [a project's own tools](project-tools.md), [skills](project-skills.md) and [instructions](project-instructions.md). Sanskar's pick: "Add once, for every agent".) Claude Code, Codex and Antigravity each have a marketplace of plugins: tools (MCP servers), skills and more in one folder. Aere shows them as one. A person picks a plugin once, and every agent in that project has what it can use of it. Other projects, and chats of none, never load it. What an agent has for all of its chats is in [Settings ▸ Plugins & Skills](agent-plugins.md).
 
 A service that needs a sign-in gets a **Sign In** button on the plugin's row ([how](project-sign-in.md)).
 

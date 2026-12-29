@@ -214,6 +214,8 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
 - **Tools and skills**: a tile each, with the picture its marketplace shows. One that is off is faint; one that needs the person
   (a sign-in, a problem) has a red mark and leads to its row in the settings. The last tile is **Marketplace**
   (`aere.context.marketplace`), always there.
+- **From your agents** (`aere.context.fromAgents`, 2026-12-29): a tile for each plugin, tool and skill the agents have for all of their chats, with
+  their marks. A click has a switch for each agent, for this project only ([agent-plugins.md](agent-plugins.md)).
 - **Folders and notes**: one list, by **Name** or by when they were **Edited** (`aere.context.sort.name`, `.edited`). A click opens
   one; the right-click menu and ⌫ do what they do everywhere.
 - **Dropping a folder** on the tab adds it.
@@ -228,7 +230,7 @@ project's menu. Pages down the side, like Aere's own settings:
   and Delete….
 - **Memory** (`docs/features/project-memory.md`): the notes, New Note, Tidy by itself with Tidy Now and Undo, and Forget….
 - **Tools and skills**: Marketplace, a row for each plugin (`aere.context.plugins.N`), tool (`aere.context.tools.N`) and skill
-  (`aere.context.skills.N`) with its switch, and a switch for each tool the agents have everywhere (`aere.context.shared`). Agents'
+  (`aere.context.skills.N`) with its switch, and under "From your agents" a switch for each plugin, tool and skill they have everywhere (`aere.context.shared`). Agents'
   settings are read when this page opens, never before.
 - **Folders**: a row each (`aere.context.folder.N`) with "Own copy per thread" or "Threads share this folder"
   (`docs/features/thread-safety.md`), Locate… for one that is missing, and Add Folder….

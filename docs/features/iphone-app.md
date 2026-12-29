@@ -84,6 +84,7 @@ The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHo
 - It sends files with a message, which only that message's chat gets ([limits](chat-media.md#from-the-iphone)). It can't say where on the Mac they go.
 - It renames, resolves, reopens and deletes a project's threads, and renames, closes and deletes chats outside projects (`RemoteHostEdits`). A project's own chat goes with its project, or starts over.
 - It renames, mutes, archives, brings back and deletes projects, and sets them up (`RemoteHostProjectSettings`): icon, instructions, models, folders, which of its tools, skills and plugins are on or gone, and it takes back what its threads may do without asking. It can add only a folder that the Mac's own list shows it.
+- It switches, updates and removes what each agent has for all of its chats, and leaves one out of a project (`RemoteHostPlugins`). It adds nothing. An update that would run something new is done only once the person was told what ([more](agent-plugins.md#on-the-iphone)).
 - It reads, writes, deletes and puts back the notes chats outside projects share, and turns them on and off ([more](earlier-chat-and-memory.md#aere-agents-on-iphone)), and those of each open project.
 - It says when a newer Aere that the Mac found itself goes in, and updates that Mac's Codex and OpenCode with their own updaters. It may start an update, not choose one ([more](update-from-iphone.md)).
 - "Always allow", a rule for a whole project, tools an agent didn't have, a mode that isn't known to ask (`RemoteOption.Choice.onlyThere`), any other option of an agent's, a new tool, skill or plugin, making folders and letting devices in: only at the Mac.
@@ -164,7 +165,7 @@ And in the app:
 - **A project's menu** (press and hold it, or its name over its chat): Rename, Mute, Settings, Archive, Delete (`RemoteProjectChange`, `RemoteHostProjectSettings`). Deleting is
   asked on the phone, never touches the project's folders, and always keeps copies with work nobody committed. Archived projects stand folded below the others (`RemoteProjects.archived`), with
   Bring Back.
-- **A project's Settings** have what a project's settings have on the Mac (`RemoteProjectSettings`): icon, instructions, models, folders, plugins, tools, skills, memory (`MemorySheet`), what is
+- **A project's Settings** have what a project's settings have on the Mac (`RemoteProjectSettings`): icon, instructions, models, folders, plugins and skills with what the agents bring (`ProjectKitScreen`), memory (`MemorySheet`), what is
   allowed without asking, and a new coordinator chat. A change shows at once and goes back if the Mac refuses. The Mac says each change to the project a phone looked at last, whoever made it
   (`RemoteEvent.projectSetup`). Instructions that were changed on the Mac meanwhile aren't written over: the phone says so, and a second Save does it. An Aere without
   `RemoteProjects.setsUpProjects` is offered instructions and models only.
@@ -205,7 +206,7 @@ And in the app:
 Compared feature by feature on 2026-12-26.
 
 - **Lasting permission**: "Always allow", and modes that never ask. A phone allows one thing at a time, and can take back what was always allowed.
-- **New tools, skills and plugins**, with the marketplace, their keys and sign-ins: they put programs and secrets on the Mac. Switching and removing a project's works from the phone. Servers from an agent's own settings aren't listed there.
+- **New tools, skills and plugins**, with the marketplace, their keys and sign-ins: they put programs and secrets on the Mac. Switching and removing works from the phone, a project's and an agent's own.
 - **Tabs**: lending one to an agent, watching one work in the browser and taking over. The phone app shows no pages of the Mac.
 - **Comments pinned to an artifact**: they need the page's own elements under a pointer. On the phone the chat that made it takes the words ("Open Its Chat").
 - **Folders**: making one, one outside the home folder, "Locate…" for one that moved, Show in Finder.
