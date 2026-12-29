@@ -44,9 +44,15 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         private var told: [String] = []
         private var yeses: [CheckedContinuation<Void, Never>] = []
         var holdsYeses = false
+        var refuses: Set<String> = []
         func allowHeld(_ approval: Data) async throws {
-            let holds = lock.withLock { told.append("yes " + String(decoding: approval, as: UTF8.self)); return holdsYeses }
-            if holds { await withCheckedContinuation { next in lock.withLock { yeses.append(next) } } }
+            let id = String(decoding: approval, as: UTF8.self)
+            if lock.withLock({ holdsYeses }) {
+                await withCheckedContinuation { next in lock.withLock { yeses.append(next); told.append("yes " + id) } }
+            } else {
+                lock.withLock { told.append("yes " + id) }
+            }
+            if refuses.contains(id) { throw Boom() }
         }
         func takeYeses() {
             let waiting = lock.withLock { defer { (yeses, holdsYeses) = ([], false) }; return yeses }
@@ -588,11 +594,47 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         let went = await until { agent.prompts.count == 2 }
         XCTAssertTrue(went)
         XCTAssertEqual(agent.heard, ["First", "yes 1", "yes 2", AgentChatHeld.goAhead])
+        XCTAssertFalse(chat.hasMessageWaiting, "one message for both")
         agent.end(.success(.endTurn))
         let rests = await until { chat.phase == .ready }
         XCTAssertTrue(rests)
+    }
+
+    /// Two in one turn, the second while the agent still takes the first: one message, after both.
+    func testWhatIsAllowedInATurnIsToldOnce() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        agent.holdsYeses = true
+        await allow(["1", "2"], in: chat, agent)
+        let asked = await until { agent.heard.last == "yes 1" }
+        XCTAssertTrue(asked)
+        agent.takeYeses()
+        let steered = await until { !agent.steers.isEmpty }
+        XCTAssertTrue(steered)
         await settle()
-        XCTAssertEqual(agent.prompts.count, 2, "one message for both")
+        XCTAssertEqual(agent.heard, ["First", "yes 1", "yes 2", AgentChatHeld.goAhead])
+        XCTAssertFalse(chat.hasMessageWaiting)
+    }
+
+    /// Stopped while the agent takes a yes, and then another one is allowed that it refuses: there is nothing to go ahead with.
+    func testAYesTheAgentRefusesIsNotSpokenOf() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .none, agent: agent)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        agent.holdsYeses = true
+        agent.refuses = ["2"]
+        await allow(["1"], in: chat, agent)
+        let asked = await until { agent.heard.last == "yes 1" }
+        XCTAssertTrue(asked)
+        chat.cancel()
+        await allow(["2"], in: chat, agent)
+        agent.takeYeses()
+        let refused = await until { agent.heard.last == "yes 2" && chat.phase == .ready && !chat.hasMessageWaiting }
+        XCTAssertTrue(refused, "\(agent.heard)")
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"])
     }
 
     /// Stopped before the agent took the message: it isn't sent again after the stop.
@@ -608,28 +650,41 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         let ready = await until { chat.phase == .ready }
         XCTAssertTrue(ready)
         agent.answerHeldSteers(.noTurnRunning)
+        // (Its row goes once the answer is there.)
+        let isBack = await until { !chat.entries.contains { $0.from == AgentPaneChat.codexAnswerSource } }
+        XCTAssertTrue(isBack)
         await settle()
         XCTAssertEqual(chat.phase, .ready)
         XCTAssertEqual(agent.prompts, ["First"])
     }
 
-    /// Another agent takes over, or the chat is deleted: what this one hasn't heard goes nowhere.
+    /// Another agent takes over, or the chat is deleted, at the very end of the turn: what this one hasn't heard goes nowhere.
     func testWhatWasAllowedStaysWithItsAgent() async {
-        for isDeleted in [false, true] {
-            let agent = FakeAgent()
-            // Its program takes nothing into a running turn: the yes waits in line.
-            let chat = await runningChat(.codex, steering: .none, agent: agent)
-            await allow(["1"], in: chat, agent)
-            XCTAssertTrue(chat.hasMessageWaiting)
-            if isDeleted {
-                chat.setAside()
-                XCTAssertFalse(chat.hasMessageWaiting)
-            } else {
-                XCTAssertTrue(chat.stopForNext().isEmpty)
-            }
-            await settle()
-            XCTAssertEqual(agent.heard, ["First"])
-        }
+        let agent = FakeAgent()
+        // Its program takes nothing into a running turn: the yes waits in line.
+        let next = await runningChat(.codex, steering: .none, agent: agent)
+        await allow(["1"], in: next, agent)
+        XCTAssertTrue(next.hasMessageWaiting)
+        XCTAssertTrue(next.stopForNext().isEmpty)
+        await settle()
+        XCTAssertEqual(agent.heard, ["First"])
+
+        let slow = FakeAgent()
+        let deleted = await runningChat(.codex, steering: .codexTurnSteer, agent: slow)
+        slow.holdsYeses = true
+        await allow(["1"], in: deleted, slow)
+        let asked = await until { slow.heard.last == "yes 1" }
+        XCTAssertTrue(asked)
+        slow.end(.success(.endTurn))
+        let ready = await until { deleted.phase == .ready }
+        XCTAssertTrue(ready)
+        deleted.setAside()
+        deleted.takeBack()
+        slow.takeYeses()
+        await settle()
+        XCTAssertFalse(deleted.hasMessageWaiting)
+        XCTAssertEqual(slow.heard, ["First", "yes 1"])
+        XCTAssertEqual(notices(deleted).filter { $0.contains("couldn't be sent") }, [])
     }
 
     override func setUpWithError() throws {

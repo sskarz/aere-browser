@@ -207,10 +207,9 @@ final class HostChat {
             if owesPlan { throw HostAgents.Failure.because("\(kind.name) didn't go back to its Plan mode, so your message wasn't sent. Write again to try once more.") }
             guard !stopAsked else { return endTurn("Stopped") }
             guard let client else { throw AgentChatError.closed }
-            let text = ([summary].compactMap { $0 } + messages.map(Self.forAgent)).joined(separator: "\n\n")
-            var isTold = allowedHeld.isEmpty
-            // With its own message only, not with one of the person's that came before it.
-            while messages.contains(where: Self.goesAhead), !allowedHeld.isEmpty {
+            var isTold = false
+            // With its own message only, not with one of the person's that came before it. (After a Stop, what is allowed is for the next.)
+            while messages.contains(where: Self.goesAhead), !stopAsked, !allowedHeld.isEmpty {
                 do {
                     try await client.allowHeld(allowedHeld.removeFirst())
                     isTold = true
@@ -221,8 +220,12 @@ final class HostChat {
             guard !stopAsked else { return endTurn("Stopped") }
             // This one speaks for all that was allowed by now.
             if messages.contains(where: Self.goesAhead) { record.waiting.removeAll(where: Self.goesAhead) }
-            // It took none: there is nothing to go ahead with.
-            guard isTold || !messages.allSatisfy(Self.goesAhead) else { return endTurn("Stopped") }
+            // Said once. It took none: there is nothing to go ahead with.
+            let said = messages.enumerated().filter { at, message in
+                !Self.goesAhead(message) || isTold && !messages[..<at].contains(where: Self.goesAhead)
+            }.map(\.element)
+            guard !said.isEmpty else { return endTurn("Stopped") }
+            let text = ([summary].compactMap { $0 } + said.map(Self.forAgent)).joined(separator: "\n\n")
             let before = turnEnds
             let stop = try await client.prompt([.text(text)])
             // Its last words may still be on their way.
