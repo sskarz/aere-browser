@@ -49,15 +49,33 @@ extension BrowserModel {
     /// A page from another device.
     func continues(_ activity: NSUserActivity) { if let url = activity.webpageURL { arrives(url) } }
 
-    /// A link from another app (Aere is the iPhone's browser then) or a page from another device: exactly that address, at once. In a tab of its own, where a
+    /// A link from another app (Aere is the iPhone's browser then) or a page from another device: at once, in a tab of its own, where a
     /// Flight Path says, and never among private ones.
     func arrives(_ url: URL) {
         guard PhonePageRules.isFromOutside(url) else { return }
         cameForLink = true
-        if let firstRun, !firstRun.stepAside(for: url) { return }
+        // (Nothing private is wanted now.)
+        asksOnReturn = false
+        // Started before the phone was unlocked: what the person has comes first, or it would take the page's place a moment later.
+        if browser.store.isBroken { browser.wake() }
+        arriving.append(url)
+        showArrived()
+    }
+
+    func showArrived() {
+        guard !arriving.isEmpty, !isMakingRoom, firstRun?.holdsLinks != true else { return }
+        firstRun?.stepAside()
+        // They didn't say no to their Spaces.
+        if sheet == .join { offerSpacesAgain() }
+        dismissSystemSheets()
+        isMakingRoom = true
         clearFront { [self] in
+            isMakingRoom = false
+            let links = arriving
+            arriving = []
             if sidebar.isPrivate { go(to: sidebar.keptSpace.id) }
-            browser.change { _ = $0.open(url, in: $0.path(for: url)?.id) }
+            // The one that was pressed last is on screen.
+            browser.change { for url in links { _ = $0.open(url, in: $0.path(for: url)?.id) } }
             showSelected()
             screen = .page
         }

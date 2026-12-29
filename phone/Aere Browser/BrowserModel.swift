@@ -348,6 +348,11 @@ final class BrowserModel {
 
     /// Until the app is left: the person is reading what they pressed in another app.
     @ObservationIgnored var cameForLink = false
+    /// Links from other apps that aren't open yet, and whether what is in front of them is just going (`PageHandoff.swift`).
+    @ObservationIgnored var arriving: [URL] = []
+    @ObservationIgnored var isMakingRoom = false
+
+    func offerSpacesAgain() { UserDefaults.standard.removeObject(forKey: Self.askedKey) }
 
     /// A Mac put Spaces into iCloud after the first run: offer them, once.
     private func lookForMacOnce() {
@@ -961,6 +966,17 @@ final class BrowserModel {
         sheet.popoverPresentationController?.sourceView = root.view
         sheet.popoverPresentationController?.sourceRect = CGRect(x: root.view.bounds.midX, y: root.view.bounds.maxY - 60, width: 1, height: 1)
         root.present(sheet, animated: true)
+    }
+
+    /// That one, and the one for printing.
+    func dismissSystemSheets() {
+        guard Self.isPresenting else { return }
+        UIPrintInteractionController.shared.dismiss(animated: false)
+        for scene in UIApplication.shared.connectedScenes {
+            for window in (scene as? UIWindowScene)?.windows ?? [] {
+                if let sheet = window.rootViewController?.presentedViewController as? UIActivityViewController { sheet.dismiss(animated: false) }
+            }
+        }
     }
 
     static var isPresenting: Bool {
