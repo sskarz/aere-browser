@@ -650,16 +650,38 @@ extension LibraryE2ETests {
             AereMotion.durationOverride = nil
             AereMotion.holdsClock = false
         }
-        for (size, isWide) in [(NSSize(width: 1100, height: 720), true), (NSSize(width: 560, height: 420), false)] {
-            window.setContentSize(size)
-            window.layoutIfNeeded()
-            XCTAssertEqual(try checkTitleRow(.easels, "\(size)"), isWide)
-            XCTAssertNotNil(card.createSettle, "The words fade")
-            XCTAssertEqual(card.subviews.filter { $0 is InkGhostView }.count, 1)
+        /// The words just came or went: one fade, and no old pill over the title.
+        func checkFade(ghosts: Int, _ size: String) {
+            XCTAssertNotNil(card.createSettle, "\(size): the words fade")
+            let left = card.subviews.filter { $0 is InkGhostView }
+            XCTAssertEqual(left.count, ghosts, size)
+            let titleEnd = card.titleLabel.frame.minX + ceil(card.titleLabel.attributedStringValue.size().width)
+            for ghost in left { XCTAssertGreaterThanOrEqual(ghost.frame.minX, titleEnd, "\(size): clear of the title") }
             AereMotion.finishAll()
             XCTAssertNil(card.createSettle)
             XCTAssertFalse(card.subviews.contains { $0 is InkGhostView })
         }
+        func resize(_ width: CGFloat, _ height: CGFloat) {
+            window.setContentSize(NSSize(width: width, height: height))
+            window.layoutIfNeeded()
+        }
+        resize(1100, 720)
+        XCTAssertTrue(try checkTitleRow(.easels, "wide"))
+        checkFade(ghosts: 1, "wide")
+        // Narrower bit by bit, as by hand: the old pill fades beside the title.
+        var width: CGFloat = 1100
+        while card.createButton.title != "＋", width > 560 {
+            width -= 10
+            resize(width, 720)
+        }
+        XCTAssertFalse(try checkTitleRow(.easels, "just too narrow"))
+        checkFade(ghosts: 1, "just too narrow")
+        // In one jump the old pill would lie over the title: it goes at once, and the plus sign fades in.
+        resize(1100, 720)
+        AereMotion.finishAll()
+        resize(560, 420)
+        XCTAssertFalse(try checkTitleRow(.easels, "narrow in one jump"))
+        checkFade(ghosts: 0, "narrow in one jump")
         window.setContentSize(NSSize(width: 1100, height: 720))
         window.layoutIfNeeded()
         AereMotion.finishAll()

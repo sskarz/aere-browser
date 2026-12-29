@@ -163,12 +163,14 @@ extension LibraryCard: OverlayChoreography {
     }
 
     /// The create pill's words came or went (the window got wider or narrower): the one pill fades into the other, their right
-    /// edges together.
+    /// edges together. (A window that got narrower in one jump: the old pill would cover the title, so it goes at once.)
     func playCreate(from ghost: InkGhostView) {
         guard let settle = InkSettle(in: self) else { return }
         ghost.frame.origin = NSPoint(x: createButton.frame.maxX - ghost.frame.width, y: createButton.frame.minY)
-        addSubview(ghost, positioned: .above, relativeTo: createButton)
-        settle.leave(ghost)
+        if ghost.frame.minX >= titleLabel.frame.minX + ceil(titleLabel.attributedStringValue.size().width) {
+            addSubview(ghost, positioned: .above, relativeTo: createButton)
+            settle.leave(ghost)
+        }
         settle.fadeIn(createButton)
         createSettle = settle
         settle.then { [weak self, weak settle] in if self?.createSettle === settle { self?.createSettle = nil } }
