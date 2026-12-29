@@ -787,6 +787,30 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(told().count, 5, "\(told())")
         XCTAssertTrue(told().last?.hasPrefix("4 thread updates.") == true, "what waited goes with them: \(told())")
         XCTAssertEqual(waiting(), 0)
+
+        // A routine note doesn't wait for the other thread for long either.
+        XCTAssertEqual(ProjectInbox.maxHold, 20, "as the app has it")
+        ProjectInbox.tellCoordinator(about: second, what: "reported", text: "The second piece is done.")
+        _ = await waitUntil(timeout: 0.8) { waiting() == 0 }
+        XCTAssertEqual(waiting(), 1, "held for the first thread")
+        ProjectInbox.maxHold = 1
+        let counted = ProjectInbox.countedNotes(in: space.id)
+        _ = await waitUntil(timeout: 5) { told().count == 6 && coordinator.phase == .ready }
+        XCTAssertEqual(told().count, 6, "\(told())")
+        XCTAssertTrue(thread.isBusy, "it still works")
+        XCTAssertEqual(ProjectInbox.countedNotes(in: space.id), counted + 1)
+
+        // What the thread at work beside it says soon after belongs to the same round: the loop guard counts it once.
+        ProjectInbox.maxSettle = 0.5
+        for (n, more) in [(7, 1), (8, 2)] {
+            // (Its report has the others' branches looked at: a line about one of those isn't that thread speaking.)
+            ProjectInbox.tellCoordinator(about: second, what: ProjectInbox.branchChecked("aere/second"),
+                                          text: "Merges cleanly into main.", isBranch: true)
+            ProjectInbox.tellCoordinator(about: thread, what: "reported", text: "The first piece is done, too.")
+            _ = await waitUntil(timeout: 5) { told().count == n && coordinator.phase == .ready }
+            XCTAssertEqual(told().count, n, "\(told())")
+            XCTAssertEqual(ProjectInbox.countedNotes(in: space.id), counted + more, "only the first time")
+        }
         thread.cancel()
         _ = await waitUntil(timeout: 5) { !thread.isBusy }
     }
