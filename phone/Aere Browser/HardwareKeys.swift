@@ -12,6 +12,7 @@ import GameController
 import Observation
 import SwiftUI
 import UIKit
+import WebKit
 
 /// Whether there is one. (Only for what is of no use without it: the keys themselves don't ask.)
 @Observable
@@ -26,6 +27,11 @@ final class HardwareKeyboard {
             }
         }
     }
+
+    /// What is written in: a field, or a note. (Not a web page's.)
+    static var field: UIView? { UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.compactMap { KeyboardFinger.written(in: $0) }.first }
+    /// Something is being put together there, in Japanese for one: the arrows and Return are for that.
+    static var isComposing: Bool { (field as? any UITextInput)?.markedTextRange != nil }
 }
 
 extension BrowserModel {
@@ -143,14 +149,28 @@ extension BrowserModel {
         switch screen {
         case .search, .menu, .space: return true
         case .tabs where !isWide: return page != nil || picked != nil
-        case .page, .tabs: return page.map { $0.isHiding || $0.asking != nil || $0.marking != nil || $0.reader != nil } == true || isFolded
+        case .page, .tabs: return page.map { $0.isHiding || $0.asking != nil || $0.marking != nil || $0.reader != nil || $0.isFinding } == true || isFolded
         }
     }
 
     func putAway() {
         if isOnTabs {
             if picked != nil, page == nil { picked = nil } else { leaveTabs() }
-        } else if ![.page, .tabs].contains(screen) { leaveSearch() } else if let page, page.isHiding || page.asking != nil || page.marking != nil { page.putDown() } else if let page, page.reader != nil { page.closeReader() } else if isFolded { closeFold() }
+        } else if ![.page, .tabs].contains(screen) { leaveSearch() } else if let page, page.isFinding { page.web.findInteraction?.dismissFindNavigator() } else if let page, page.isHiding || page.asking != nil || page.marking != nil { page.putDown() } else if let page, page.reader != nil { page.closeReader() } else if isFolded, let page { leaveWords(of: page) }
+    }
+
+    /// A page over a pinned tab closes, as on the Mac. While something is written in it, that ends first: it would be lost.
+    private func leaveWords(of page: TabPage) {
+        Task {
+            let wrote = try? await page.web.callAsyncJavaScript("""
+            let at = document.activeElement;
+            while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+            if (!at || !(at.isContentEditable || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(at.tagName))) return false;
+            at.blur();
+            return true;
+            """, in: nil, contentWorld: .corner) as? Bool
+            if wrote != true, self.page === page, isFolded { closeFold() }
+        }
     }
 
     /// The tabs are all there is on screen: the arrows are for them.
@@ -169,9 +189,12 @@ extension BrowserModel {
 
     /// The page that Space and the arrows move: it is on screen with nothing before it. (Without a keyboard nobody needs it, and iOS keeps its own order.)
     fileprivate var pageForKeys: UUID? {
-        guard HardwareKeyboard.shared.isThere, screen == .page, takesKeys, !isCovered, let page, page.problem == nil, page.reader == nil, page.asking == nil, page.marking == nil else { return nil }
+        guard HardwareKeyboard.shared.isThere, screen == .page, takesKeys, !isCovered, let page, page.problem == nil, page.reader == nil, page.asking == nil, page.marking == nil, !page.isFinding else { return nil }
         return page.id
     }
+
+    /// Over the page, and nothing over it.
+    fileprivate func isReading(_ page: TabPage) -> Bool { screen == .page && takesKeys && !isCovered && self.page === page && page.reader != nil && page.asking == nil && page.marking == nil && !page.isFinding }
 
     fileprivate func giveKeys(to new: UUID?, from old: UUID?) {
         // (Behind a sheet or a box it keeps the field that is written in: iOS goes back to it.)
@@ -241,7 +264,8 @@ struct SheetKeys: View {
 
     var body: some View {
         ZStack {
-            Button("Close", action: close).keyboardShortcut(.escape, modifiers: [])
+            // (What is written in a form is only kept with its button: the first Esc ends the writing.)
+            Button("Close") { if HardwareKeyboard.field != nil { Keyboard.putAway() } else { close() } }.keyboardShortcut(.escape, modifiers: [])
             Button("Close", action: close).keyboardShortcut("w", modifiers: .command)
         }
         .modifier(OnlyKeys())
@@ -250,6 +274,44 @@ struct SheetKeys: View {
     private func close() {
         let root = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.first
         if root?.presentedViewController?.presentedViewController == nil { model.sheet = nil }
+    }
+}
+
+/// Reader has no web page to move: the same keys as there.
+struct ReaderKeys: View {
+    final class Scroll { weak var view: UIScrollView? }
+
+    let page: TabPage
+    let scroll: Scroll
+    /// What is in front of the text.
+    let clear: EdgeInsets
+    @Environment(BrowserModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        ZStack {
+            if model.isReading(page) {
+                key("Down", .downArrow) { $0 + 60 }
+                key("Up", .upArrow) { $0 - 60 }
+                key("Page Down", .space) { $0 + screenful }
+                key("Page Up", .space, .shift) { $0 - screenful }
+                key("To the End", .downArrow, .command) { _ in .infinity }
+                key("To the Beginning", .upArrow, .command) { _ in -.infinity }
+            }
+        }
+        .modifier(OnlyKeys())
+    }
+
+    /// Two lines stay, to read on from.
+    private var screenful: CGFloat { max(60, (scroll.view?.bounds.height ?? 0) - clear.top - clear.bottom - 60) }
+
+    private func key(_ name: String, _ key: KeyEquivalent, _ held: EventModifiers = [], to place: @escaping (CGFloat) -> CGFloat) -> some View {
+        Button(name) {
+            guard let view = scroll.view, !BrowserModel.isPresenting else { return }
+            let first = -view.adjustedContentInset.top, last = max(first, view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height)
+            view.setContentOffset(CGPoint(x: view.contentOffset.x, y: min(last, max(first, place(view.contentOffset.y)))), animated: !isCalm)
+        }
+        .keyboardShortcut(key, modifiers: held)
     }
 }
 

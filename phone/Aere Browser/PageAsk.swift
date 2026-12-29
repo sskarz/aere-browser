@@ -265,6 +265,8 @@ struct AskFace: View {
                     text = ""
                 }
                 .frame(minHeight: 56)
+                // (Without a keyboard of its own the page stays in sight until the field is touched.)
+                .onAppear { if HardwareKeyboard.shared.isThere { isWriting = true } }
             Button {
                 isWriting = false
                 // (The address has its "…" there.)

@@ -207,8 +207,14 @@ final class MarkMessages: NSObject, WKScriptMessageHandlerWithReply {
 final class PageWeb: WKWebView {
     weak var page: TabPage?
 
-    /// ⌘F, wherever it was pressed: the app has to know that iOS's box is there.
-    override func find(_ sender: Any?) { if let page { page.find() } else { super.find(sender) } }
+    /// ⌘F in the page, and "Find Selection": the app has to know that iOS's box is there.
+    override func find(_ sender: Any?) {
+        super.find(sender)
+        Task { [weak page] in
+            try? await Task.sleep(for: .milliseconds(100))
+            page?.watchFinding()
+        }
+    }
 
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)

@@ -100,7 +100,7 @@ private struct SpaceList: View {
             }
             .overlay { if space.id == sidebar.current { DropMark().transition(.opacity) } }
             .environment(\.rowShown, shown)
-            .environment(\.rowBeside, space.id == sidebar.current ? shown.flatMap { model.pair?.other(than: $0) } : nil)
+            .environment(\.rowBeside, space.id == sidebar.current ? model.row(of: space).flatMap { model.pair?.other(than: $0) } : nil)
             .animation(Feel.panel.moving(isCalm), value: Rows(items: sidebar.items.filter { $0.space == space.id }))
             .animation(Feel.panel.moving(isCalm), value: shown)
             .animation(Feel.panel.moving(isCalm), value: notes)

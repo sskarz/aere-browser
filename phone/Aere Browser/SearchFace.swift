@@ -69,7 +69,7 @@ struct SearchFace: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.never)
-            .onChange(of: pick) { if let id = pick.id { withAnimation(Feel.quiet.moving(isCalm)) { reader.scrollTo(id) } } }
+            .onChange(of: pick) { if let id = pick.id ?? rows.first?.id { withAnimation(Feel.quiet.moving(isCalm)) { reader.scrollTo(id) } } }
         }
     }
 
@@ -102,7 +102,7 @@ struct SearchFace: View {
     /// ↑ goes away from the field, ↓ back to it. Tab goes on like ↑, or into the site whose word is written, as on the Mac.
     private func pressed(_ press: KeyPress) -> KeyPress.Result {
         // (With one of these the arrows move the caret, or are a shortcut.)
-        guard press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+        guard press.modifiers.isDisjoint(with: [.command, .option, .control]), !HardwareKeyboard.isComposing else { return .ignored }
         let isBack = press.modifiers.contains(.shift)
         if press.key == .tab, !isBack, site == nil, let found = model.browser.site(for: text), text.lowercased() == found.keyword { choose(found) } else {
             guard press.key == .tab || !isBack else { return .ignored }
