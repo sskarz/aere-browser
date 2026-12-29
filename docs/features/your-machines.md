@@ -107,7 +107,7 @@ Settings ▸ Your Machines ▸ **Stay reachable** (`KeepWorking`). Off at first,
   `leaveScreen`, `returnToScreen`). It doesn't count as open: use `openBrowserControllers` for the windows the person has, and
   `browserControllers` for all of them. Its pages are unloaded as when the last window closes (they may ask first), except a page an
   agent works on. Whatever asks for the window (`makeKeyAndOrderFront`) brings it back as it was.
-- **Three minutes**, because a project's coordinator reads its threads' reports up to two minutes later (`ProjectInbox.maxHold`).
+- **Three minutes**, so a project isn't cut off between two of its steps: its coordinator reads its threads' reports a little later (`ProjectInbox.maxHold`, 20 s), then may start the next one.
 - **These quit for real:** the Dock's Quit, logging out, a restart, an update (each asks with an Apple event), Quit and Stop Agents,
   and the move to Applications.
 - **After a restart of the Mac** macOS opens Aere when the person logs in (`OpensAtLogin`, a login item Aere asks for once while

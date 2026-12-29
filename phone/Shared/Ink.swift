@@ -365,13 +365,15 @@ struct InkLine: View {
     var line: CGFloat = 2.6
     /// Fades in at its start, as if it came out of the paper.
     var isSoft = true
+    /// Something waits for the person: the ink rests where it is.
+    var isStill = false
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: isCalm ? 1 / 10 : 1 / 60)) { time in
+        TimelineView(.animation(minimumInterval: isCalm ? 1 / 10 : 1 / 60, paused: isStill)) { time in
             let seconds = time.date.timeIntervalSinceReferenceDate
             Squiggle(run: isCalm ? 0 : (seconds / 0.62).truncatingRemainder(dividingBy: 1)).stroke(color, style: .init(lineWidth: line, lineCap: .round, lineJoin: .round))
-                .opacity(isCalm ? 0.65 + 0.35 * cos(seconds * .pi) : 1)
+                .opacity(isCalm && !isStill ? 0.65 + 0.35 * cos(seconds * .pi) : 1)
         }
         .clipped()
         .mask { if isSoft { LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: UnitPoint(x: 0.6, y: 0.5)) } else { Rectangle() } }

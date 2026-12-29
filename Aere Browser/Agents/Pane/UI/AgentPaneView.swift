@@ -556,7 +556,7 @@ final class AgentPaneView: ScribbleDrawnView {
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
         cue.pen = { [weak self] in
             guard let self, !self.transcript.working.isHidden else { return nil }
-            return self.cue.convert(AgentPaneWorkingView.penPoint, from: self.transcript.working)
+            return self.cue.convert(self.transcript.working.penPoint, from: self.transcript.working)
         }
         cue.caret = { [weak self] in self.flatMap { $0.composer.caret(in: $0.cue) } }
         cue.standsOver(transcript)
