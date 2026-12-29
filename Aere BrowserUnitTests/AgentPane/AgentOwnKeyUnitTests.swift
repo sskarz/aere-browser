@@ -76,9 +76,10 @@ extension AgentPaneUnitTests {
     func testOnlyAnAgentsOwnKeyIsReadWithoutAQuestion() async throws {
         let store = InMemoryAgentCredentialStore(authorizer: NoToEverything())
         let profile = UUID()
-        await store.save(AgentCredential(secret: Self.key, metadata: [:]), provider: .anthropic, account: "default", profileID: profile)
-        await store.save(AgentCredential(secret: Self.key, metadata: [:]), provider: .anthropic,
+        let savedService = await store.save(AgentCredential(secret: Self.key, metadata: [:]), provider: .anthropic, account: "default", profileID: profile)
+        let savedOwn = await store.save(AgentCredential(secret: Self.key, metadata: [:]), provider: .anthropic,
                          account: AgentAccountCatalog.account(ofAgent: "claude"), profileID: AgentAccountCatalog.thisMac)
+        XCTAssertTrue(savedService && savedOwn)
         let service = await store.credential(provider: .anthropic, account: "default", profileID: profile)
         XCTAssertNil(service)
         let own = await store.credential(provider: .anthropic, account: AgentAccountCatalog.account(ofAgent: "claude"), profileID: AgentAccountCatalog.thisMac)
