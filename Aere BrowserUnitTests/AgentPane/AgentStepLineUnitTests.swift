@@ -453,6 +453,16 @@ final class AgentStepLineUnitTests: XCTestCase {
             ("awk -F: '{print $1}' a.txt", "Reading a.txt"),
             ("open -a Foo --args --password secret", "Opening Foo"),
             ("git 'https://a.com/x?key=SECRET'", "Running git"),
+            ("names=($(rm -v a)); ls", "Listing files and deleting a"),
+            ("names=(\n a # don't\n rm\n)\nrm c", "Deleting c"),
+            ("y=$((1<<3\n)); rm b", "Deleting b"),
+            ("echo $(ls # don't\n); rm b", "Printing a message and deleting b"),
+            ("sed -i.bak -Ee 's/A/secret/' -e 's/B/x/'", "Editing a file"),
+            ("sed --expression 's/A/secret/' a.txt", "Reading a.txt"),
+            ("find . -exec grep -x rm {} \\;", "Finding files"),
+            ("if [[ $a =~ ^(rm|ls)$ ]]; then ls; fi", "Listing files"),
+            ("bash -euo pipefail <<'EOF'\nrm -rf build\nEOF", "Deleting build"),
+            ("bash -s a <<EOF\nrm b\nEOF", "Deleting b"),
         ] {
             XCTAssertEqual(says(run("1", command)), words, command)
         }
@@ -480,6 +490,7 @@ final class AgentStepLineUnitTests: XCTestCase {
         XCTAssertTrue(AgentStepWords.inputRepeats("ls", detail: #"{"command":"ls","CommandLine":"ls"}"#))
         XCTAssertFalse(AgentStepWords.inputRepeats("ls", detail: #"{"command":"ls","CommandLine":"rm -rf ~"}"#))
         XCTAssertFalse(AgentStepWords.inputRepeats("ls", detail: #"{"command":"ls","CommandLine":["rm"]}"#))
+        XCTAssertFalse(AgentStepWords.inputRepeats("ls", detail: #"{"command":"ls","cmd":"rm a"}"#))
     }
 
     func testAnAddressEndsWhereItEnds() {

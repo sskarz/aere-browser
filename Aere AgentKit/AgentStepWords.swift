@@ -492,7 +492,7 @@ nonisolated public enum AgentStepWords {
         guard let detail, let input = jsonObject(in: detail),
               let command = (input["command"] as? String) ?? (input["CommandLine"] as? String),
               // (Two that say different things: one of them isn't on show.)
-              ["command", "CommandLine"].allSatisfy({ input[$0] == nil || input[$0] as? String == command }) else { return false }
+              ["command", "CommandLine", "cmd", "command_line"].allSatisfy({ input[$0] == nil || input[$0] as? String == command }) else { return false }
         let lineBreaks = CharacterSet.newlines.union(.controlCharacters)
         guard command.trimmingCharacters(in: .whitespacesAndNewlines).rangeOfCharacter(from: lineBreaks) == nil else { return false }
         let line = oneLine(command)

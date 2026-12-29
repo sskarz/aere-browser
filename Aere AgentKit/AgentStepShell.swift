@@ -52,7 +52,10 @@ nonisolated extension AgentStepWords {
         var writes: String?
 
         /// A shell that reads what it runs.
-        var isBareShell: Bool { shells.contains(name) && args.allSatisfy { $0.hasPrefix("-") } }
+        var isBareShell: Bool {
+            let (flags, rest) = shellFlags(args[...])
+            return shells.contains(name) && (rest.isEmpty || flags.contains("s"))
+        }
 
         /// The names it deletes: none when only the program knows them. Nil: it deletes nothing.
         var deletes: [String]? {
@@ -104,8 +107,11 @@ nonisolated extension AgentStepWords {
         case "find", "fd":
             let runs = ["-exec", "-execdir", "-ok", "-okdir", "-x", "-X", "--exec", "--exec-batch"]
             if depth > 0 {
-                inner = args.split(omittingEmptySubsequences: false, whereSeparator: runs.contains).dropFirst().flatMap { command in
-                    programs(of: command.prefix { $0 != ";" && $0 != "+" }, writes: nil, depth: depth - 1)
+                var rest = args
+                while let at = rest.firstIndex(where: runs.contains) {
+                    let command = rest[(at + 1)...].prefix { $0 != ";" && $0 != "+" }
+                    inner += programs(of: command, writes: nil, depth: depth - 1)
+                    rest = rest[command.endIndex...]
                 }
             }
         default: break
@@ -114,15 +120,21 @@ nonisolated extension AgentStepWords {
     }
 
     /// The code that a shell is given to run: `-lc 'ls -la'`, `-euo pipefail -c ls`.
-    private static func code(in all: ArraySlice<String>) -> String? {
-        var args = all, hasCode = false
+    private static func code(in args: ArraySlice<String>) -> String? {
+        let (flags, rest) = shellFlags(args)
+        return flags.contains("c") ? rest.first : nil
+    }
+
+    /// The letters of a shell's flags, and what follows those.
+    private static func shellFlags(_ all: ArraySlice<String>) -> (flags: String, rest: ArraySlice<String>) {
+        var args = all, flags = ""
         while let flag = args.first, flag.hasPrefix("-") || flag.hasPrefix("+") {
             args = args.dropFirst()
             if flag.hasPrefix("--") { continue }
-            hasCode = hasCode || flag.contains("c")
+            flags += flag.dropFirst()
             if flag.hasSuffix("o") || flag.hasSuffix("O") { args = args.dropFirst() }
         }
-        return hasCode ? args.first : nil
+        return (flags, args)
     }
 
     /// `words` from the program on: without `sudo -u me`, `A=1`, `then`.
@@ -176,7 +188,6 @@ nonisolated extension AgentStepWords {
         case "git": valued = ["-C", "-c"]
         case "rg", "grep", "egrep", "fgrep", "ag", "ack": valued = ["-t", "-T", "-g", "--type", "--glob", "-m", "-A", "-B", "-C"]
         case "head", "tail": valued = ["-n", "-c"]
-        case "sed": valued = ["-e", "-ne", "-ie", "-f", "-nf"]
         case "awk": valued = ["-f", "-v", "-F", "-i"]
         default: valued = []
         }
@@ -184,7 +195,7 @@ nonisolated extension AgentStepWords {
         var skipNext = false
         for arg in args {
             if skipNext { skipNext = false; continue }
-            if arg.hasPrefix("-") { skipNext = valued.contains(arg); continue }
+            if arg.hasPrefix("-") { skipNext = valued.contains(arg) || program == "sed" && takesScript(arg); continue }
             if !arg.isEmpty { plain.append(arg) }
         }
         let sub = plain.first ?? ""
@@ -261,12 +272,18 @@ nonisolated extension AgentStepWords {
         case "jq": return Phrase(verb: verb("read"), rest: "JSON")
         case "sed", "awk":
             // What it does isn't said, it can be anything: its first word, if no flag has it.
-            let hasOwn = args.contains { $0 == "-f" || program == "sed" && valued.contains($0) }
+            let hasOwn = args.contains { $0 == "-f" || program == "sed" && takesScript($0) }
             let file = plain.dropFirst(hasOwn ? 0 : 1).last.map(lastPart)
             let isEdit = args.contains { $0 == "-i" || program == "sed" && $0.hasPrefix("-i") }
             return Phrase(verb: verb(isEdit ? "edit" : "read"), rest: file ?? (isEdit ? "a file" : "text"))
         default: return Phrase(verb: verb("run"), rest: "a command")
         }
+    }
+
+    /// Whether the word after this flag of sed's is what it does, or a file with that: `-e`, `-Ee`.
+    private static func takesScript(_ flag: String) -> Bool {
+        if flag.hasPrefix("--") { return ["--expression", "--file"].contains(flag) }
+        return flag.hasPrefix("-") && !flag.hasPrefix("-i.") && (flag.hasSuffix("e") || flag.hasSuffix("f"))
     }
 
     /// Whether the word after this flag is code: `-c`, `-uc`, `--eval`.
@@ -310,6 +327,8 @@ nonisolated private struct ShellSplit {
     private var commands: [Command] = []
     private var word: String?
     private var arrow: Arrow?
+    /// Within a list, `names=(rm ls)`: its words are no command.
+    private var isInList = false
     /// The texts that follow this line: whose they are, and what ends them.
     private var texts: [(whose: Int, end: String)] = []
 
@@ -321,6 +340,7 @@ nonisolated private struct ShellSplit {
     private mutating func endWord() {
         guard let done = word else { return }
         word = nil
+        guard !isInList else { return }
         if commands.isEmpty { commands.append(Command()) }
         let last = commands.count - 1
         switch arrow {
@@ -335,7 +355,7 @@ nonisolated private struct ShellSplit {
     /// `[[ $a =~ ^(rm|ls)$ ]]`: until its end, brackets and arrows are words.
     private var isInTest: Bool {
         guard let words = commands.last?.words else { return false }
-        return words.first == "[[" && words.last != "]]" && word != "]]"
+        return words.first { !["if", "elif", "while", "until", "!"].contains($0) } == "[[" && words.last != "]]" && word != "]]"
     }
 
     private mutating func endCommand() {
@@ -399,8 +419,13 @@ nonisolated private struct ShellSplit {
             case _ where isQuoted: split.add(c)
             case "#" where split.word == nil: at = lineEnd(letters, at)
             case _ where split.isInTest && "()<>&|".unicodeScalars.contains(c): split.add(c)
-            // A list: `names=(rm ls)`.
-            case "(" where split.word?.unicodeScalars.last == "=": at = min(letters.count, (closing(letters, start) ?? letters.count) + 1)
+            case ")" where split.isInList:
+                split.word = nil
+                split.isInList = false
+            case _ where split.isInList && "(<>&|;\n".unicodeScalars.contains(c): split.endWord()
+            case "(" where split.word?.unicodeScalars.last == "=":
+                split.endWord()
+                split.isInList = true
             // A sum: `((a << 2))`.
             case "(" where next == "(" && isSum(letters, start): at = (closing(letters, start) ?? start) + 1
             case _ where c == "<" || c == ">" || c == "&" && next == ">":
@@ -458,6 +483,7 @@ nonisolated private struct ShellSplit {
     private static func closing(_ letters: [Letter], _ open: Int) -> Int? {
         // `texts`: the ends of the texts that follow this line. A commit's message in `$(cat <<'EOF' …)` has quotes and brackets of its own.
         var depth = 0, quote: Letter?, texts: [String] = [], at = open
+        let isSum = open + 1 < letters.count && letters[open + 1] == "("
         while at < letters.count {
             let c = letters[at], next = at + 1 < letters.count ? letters[at + 1] : nil
             at += 1
@@ -470,7 +496,8 @@ nonisolated private struct ShellSplit {
             case (")", nil):
                 if depth == 1 { return at - 1 }
                 depth -= 1
-            case ("<", nil) where next == "<":
+            case ("#", nil) where at > 1 && (letters[at - 2].properties.isWhitespace || ";&|()".unicodeScalars.contains(letters[at - 2])): at = lineEnd(letters, at)
+            case ("<", nil) where next == "<" && !isSum:
                 let arrow = letters[at...].prefix { $0 == "<" }.count
                 at += arrow
                 guard arrow == 1 else { break }
