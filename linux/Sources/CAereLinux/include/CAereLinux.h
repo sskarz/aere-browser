@@ -20,4 +20,9 @@ void aere_big_stacks(void);
 /// (`posix_spawn` can't close what it doesn't know, and Foundation's `Process` waits for all who got a copy of its files.)
 pid_t aere_spawn(const char *program, char *const arguments[], char *const environment[], const char *folder, const int ends[3], int *problem);
 
+/// A new terminal: the end Aere holds in `ends[0]`, the programs' in `ends[1]`.
+int aere_terminal(int ends[2]);
+/// Starts `program` in a session of its own on `terminal`, with nothing else open. Its pid, or -1.
+pid_t aere_spawn_on(int terminal, const char *program, char *const arguments[], char *const environment[], const char *folder);
+
 #endif

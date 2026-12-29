@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -106,5 +107,40 @@ pid_t aere_spawn(const char *program, char *const arguments[], char *const envir
         *problem = why;
         return -1;
     }
+    return child;
+}
+
+int aere_terminal(int ends[2]) {
+    int own = -1;
+    char name[128];
+    int ours = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (ours < 0) return -1;
+    if (grantpt(ours) != 0 || unlockpt(ours) != 0 || ptsname_r(ours, name, sizeof name) != 0 || (own = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC)) < 0) {
+        close(ours);
+        return -1;
+    }
+    ends[0] = ours;
+    ends[1] = own;
+    return 0;
+}
+
+pid_t aere_spawn_on(int terminal, const char *program, char *const arguments[], char *const environment[], const char *folder) {
+    sigset_t all, before;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &before);
+    pid_t child = fork();
+    if (child == 0) {
+        setsid();
+        for (int number = 1; number < 65; number++) signal(number, SIG_DFL);
+        for (int i = 0; i < 3; i++) if (dup2(terminal, i) < 0) _exit(127);
+        close_from(3);
+        if (chdir(folder) != 0) _exit(127);
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, 0);
+        execve(program, arguments, environment);
+        _exit(127);
+    }
+    pthread_sigmask(SIG_SETMASK, &before, 0);
     return child;
 }

@@ -970,6 +970,8 @@ public final class PhoneLink: Identifiable {
             artifacts.changed(in: project, from: had, to: items)
             onKeep?()
         // For Macs only.
+        case .stream(let stream, let message): break
+        case .grants, .terminals: break
         case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
         case .ended(let why): if meeting?.isLeaving == true { comeBack() } else { stop(.init(why)) }
         }

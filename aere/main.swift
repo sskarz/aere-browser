@@ -92,6 +92,10 @@ if arguments.first == "script" {
 if arguments == ["attach"] {
     HelperAttach.run(socketPath: socketPath)
 }
+// (Screen and terminal) Only Aere itself runs this one; not in the usage.
+if arguments.first == TerminalStart.mode, arguments.count == 2 {
+    exit(TerminalStart.run(arguments[1]))
+}
 if arguments.first == "devices" {
     HelperDevices.run(argv: Array(arguments.dropFirst()), socketPath: socketPath)
 }
