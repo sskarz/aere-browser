@@ -106,8 +106,8 @@ public enum PhoneText {
         let ours = handedOn(tool)
         // (It doesn't know every agent's name for its own tools.)
         if let line = tool.line.map({ RemoteNames.oneLine(visible($0)) }), !line.isEmpty, ours == nil || line.hasPrefix(aere) { return line }
-        let what = ours?.what ?? step(tool)
-        return (ours == nil ? "" : aere) + (tool.waitsForPermission ? "Waiting for you: \(what)" : tool.wasRefused && tool.plan == nil ? "Didn\u{2019}t run: \(what)" : what)
+        guard let ours else { return AgentStepWords.sentence(tool) }
+        return aere + (tool.waitsForPermission ? "Waiting for you: \(ours.what)" : tool.wasRefused && tool.plan == nil ? "Didn\u{2019}t run: \(ours.what)" : ours.what)
     }
     private static let aere = "Aere: "
 
@@ -136,7 +136,8 @@ public enum PhoneText {
         }
         let call = visible(tool.title.trimmingCharacters(in: .whitespacesAndNewlines)), short = RemoteNames.oneLine(call)
         // All of a command, or it stands there: the line can be the agent's own words for it.
-        let isSaid = call.isEmpty || line == short || line.hasSuffix(" " + short) || tool.kind != "execute" && tool.line?.hasPrefix(aere) == true && ownName(call) != nil
+        // (A helper's title is what it is for, and the line says that: "Looking for covers". A long one is cut there.)
+        let isSaid = call.isEmpty || line == short || line.hasSuffix(" " + short) || tool.isHelper && short.count < 120 && tool.summary.map({ RemoteNames.oneLine(visible($0)) }) == short || tool.kind != "execute" && tool.line?.hasPrefix(aere) == true && ownName(call) != nil
         return Opened(line: line, call: isSaid ? nil : call, output: output(tool))
     }
 
@@ -285,8 +286,8 @@ public enum PhoneText {
 }
 
 extension RemoteTool {
-    /// It failed, for the person to see: a plan that they sent back, and what they didn't allow, only failed for the agent.
-    public var isFailure: Bool { status == "failed" && plan == nil && !wasRefused }
+    /// It failed, for the person to see: a plan that they sent back, and what they didn't allow or stopped, only failed for the agent.
+    public var isFailure: Bool { status == "failed" && plan == nil && !wasRefused && stopped != true }
 }
 
 extension RemoteNames {

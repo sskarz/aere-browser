@@ -7123,3 +7123,21 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** What pays belongs to each model choice and is shown on the model, on the Mac and the iPhone.
 - **Verification:** `AgentPayUnitTests`.
 - **Lesson:** What is cut off a name to make room may be the part that costs money. Give it a place of its own before shortening.
+
+### 2482. OpenCode's steps read "Websearch" and "Execute" (2026-12-27)
+- **Area:** Agent chats, Mac, iPhone and Linux
+- **Symptom:** A long list of rows that all said "Websearch", "Ran a script" or "Execute", while other agents' steps read "Searched the web for …".
+- **Root Cause:** OpenCode sends the search words in the step's input, but with the kind "other", and only steps of the kinds "search" and "fetch" were read. Its "Execute" comes with an empty input first, so the bare name showed until the code arrived. The Linux host had no words at all, only a count.
+- **Files / Symbols:** `AgentStepWords.phrase(of:)`, `isWeb`, `script`, `HostChat`.
+- **Fix / Mitigation:** The words are in one place, shared by all, and go by what the step holds before its kind. A step without a name yet isn't said at once.
+- **Verification:** `AgentStepLineUnitTests`, `AgentPaneToolTextUnitTests`. Found in OpenCode's own program, not in a live chat.
+- **Lesson:** A harness's "kind" is a hint. Read what the step carries.
+
+### 2483. After Stop, a step read as a failure (2026-12-29)
+- **Area:** Agent chats, Mac, iPhone and Linux
+- **Symptom:** "Couldn't wait 30 seconds" after the person pressed Stop, with Claude Code, OpenCode and Antigravity.
+- **Root Cause:** Only steps still open at the turn's end were marked as stopped. These agents report the step as failed first and end the turn right after.
+- **Files / Symbols:** `AgentPaneChat.settleTurnTools`, `AgentChatToolCall.wasCutOff(by:)`, `HostChat.settleRows`.
+- **Fix / Mitigation:** The time of the Stop is kept for its turn: what failed since then was stopped.
+- **Verification:** `testStopIsNoFailureOfTheStepItEnds`, `testStepsAboveACardRunOnlyAsLongAsTheyDo`, and the four real agents on the Mac mini.
+- **Lesson:** A stand-in agent ends a turn the way its writer imagined. Try Stop with each real one.

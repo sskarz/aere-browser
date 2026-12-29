@@ -112,7 +112,7 @@ struct AgentPaneAfar: Equatable {
     }
 }
 
-/// A run of thoughts and tool calls ("Ran 2 commands, read a file · thought 6 s"), expandable to every tool's title, input and output.
+/// A run of thoughts and tool calls ("Ran 2 commands, read a file · 1:12"), expandable to every tool's title, input and output.
 struct AgentPaneActivity: Equatable {
     /// The newest `AgentPaneChat.maxToolsPerActivity` tool calls (older ones are only counted in `droppedTools`).
     var tools: [AgentChatToolCall] = []
@@ -143,20 +143,10 @@ struct AgentPaneActivity: Equatable {
     }
 
     /// The condensed line.
-    /// (Friendly steps) What the tools did in plain words: "Ran 2 commands, read a file · thought 6 s".
+    /// (Friendly steps) What the tools did in plain words: "Ran 2 commands, read a file · 1 failed · 1:12".
     var summary: String {
-        var parts: [String] = []
-        let count = tools.count + droppedTools
-        // What the person didn't allow isn't among what was done. (Alone, its sentence says so.)
-        let refused = count > 1 ? tools.count(where: \.wasRefused) : 0
-        if let done = AgentPaneToolText.summary(of: refused > 0 ? tools.filter { !$0.wasRefused } : tools, dropped: droppedTools) { parts.append(done) }
-        if let seconds = thoughtSeconds { parts.append("thought \(seconds) s") }
-        if parts.isEmpty, refused == 0 { return isRunning ? "Working…" : "Worked" }
-        let failed = tools.filter(\.isFailure).count
-        // One step that failed already says so ("Couldn't run the tests").
-        if failed > 0, count > 1 { parts.append("\(failed) failed") }
-        if refused > 0 { parts.append(refused == count ? "\(refused) steps didn't run" : "\(refused) didn't run") }
-        return AgentPaneToolText.capitalized(parts.joined(separator: " · "))
+        let line = AgentPaneToolText.summary(of: tools, dropped: droppedTools, thought: thoughtSeconds)
+        return line.isEmpty ? isRunning ? "Working…" : "Worked" : line
     }
 }
 
@@ -740,7 +730,8 @@ final class AgentPaneChat {
     /// (Tests) The last turn that ended was a quiet command turn.
     private(set) var lastEndedTurnWasQuietCommand = false
     /// (Review) The person pressed Stop this turn (a cancel the agent reports on its own isn't theirs).
-    private var stopAskedThisTurn = false
+    private var stopAskedThisTurn = false { didSet { stopAskedAt = stopAskedThisTurn ? stopAskedAt ?? Date() : nil } }
+    private var stopAskedAt: Date?
     // (2026-12-15) Background work: a thread that leaves a command running ends its turn at once, and Claude Code starts
     // a turn of its own when the command ends. Such a thread isn't finished: its project hears about it only then.
 
@@ -4654,28 +4645,33 @@ final class AgentPaneChat {
         }
     }
 
+    /// What the turn is at, for the one line under the chat (`AgentStepLine`).
+    var stepsUnderWay: [AgentLineStep] { phase == .running ? Self.stepsUnderWay(entries) : [] }
+
+    static func stepsUnderWay(_ entries: [AgentPaneEntry]) -> [AgentLineStep] {
+        var steps: [AgentLineStep] = []
+        for entry in entries.reversed() {
+            if startsTurn(entry) { break }
+            switch entry.kind {
+            case .activity(let activity) where activity.isRunning || activity.hasOpenStep:
+                AgentLineStep.add(AgentLineStep.of(activity.tools, AgentPaneToolText.lineStep), isRunning: activity.isRunning, above: &steps)
+            case .card(let card):
+                guard case .artifact(let artifact) = card.kind, artifact.state == .making else { continue }
+                AgentLineStep.add([AgentLineStep(id: "artifact \(card.id)", verb: "Making", rest: "an artifact", group: .artifacts, isOpen: true)], isRunning: true, above: &steps)
+            default: continue
+            }
+        }
+        return steps
+    }
+
     /// How many tools run now. (Claude Code calls a tool pending until its answer is there.)
     var runningTools: Int {
         guard phase == .running, case .activity(let activity)? = entries.last?.kind else { return 0 }
         return activity.tools.count(where: \.runs)
     }
 
-    /// (2026-12-14) A shell step that runs Aere's own command line (`aere read`, `~/bin/aere click 3`): the agent is
-    /// using the browser, not "running a command".
-    static func isAereCommand(_ title: String) -> Bool {
-        // Each command of the line (split at ;, &&, ||, |), its first word (after `env` / assignments): `aere` or a path
-        // ending in /aere, then a command (not mcp or help).
-        let commands = title.lowercased().replacingOccurrences(of: "`", with: " ")
-            .components(separatedBy: CharacterSet(charactersIn: ";&|\n"))
-        for command in commands {
-            var words = command.split(separator: " ").map(String.init)
-            while let first = words.first, first == "env" || first.contains("=") || first == "$" || first.hasSuffix(":")
-                    || ["run", "running", "ran", "command"].contains(first) { words.removeFirst() }
-            guard let first = words.first, first == "aere" || first.hasSuffix("/aere"), words.count > 1 else { continue }
-            if !["mcp", "--help", "-h", "help", "--version"].contains(words[1]) { return true }
-        }
-        return false
-    }
+    /// A shell step that runs Aere's own command line: the agent is using the browser, not "running a command".
+    static func isAereCommand(_ title: String) -> Bool { AgentStepWords.isAereCommand(title) }
 
     static func workingPhrase(for call: AgentChatToolCall) -> String {
         let title = call.title.lowercased()
@@ -4818,14 +4814,19 @@ final class AgentPaneChat {
             defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call); media.stepEnded(raw) }
             // (2026-12-14) The same step sent again after the agent wrote more: updated where it is, not copied.
             if updateEarlierTool(call) { return }
+            // (What a reopened session says again has no times.)
+            let replaying = isReplayingHistory
             updateActivity { activity in
                 activity.thoughtEnded = activity.thoughtEnded ?? (activity.thoughtStarted == nil ? nil : Date())
                 if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {
-                    let permission = activity.tools[index].permission
+                    let before = activity.tools[index]
                     activity.tools[index] = call
-                    if call.permission == nil { activity.tools[index].permission = permission }
+                    if call.permission == nil { activity.tools[index].permission = before.permission }
+                    if call.helper == nil { activity.tools[index].helper = before.helper }
+                    activity.tools[index].isHelper = call.isHelper || before.isHelper
+                    activity.tools[index].keepTime(of: before)
                 } else {
-                    Self.appendTool(call, to: &activity)
+                    Self.appendTool(call, to: &activity, began: replaying ? nil : Date())
                 }
             }
         case .toolCallUpdate(let raw):
@@ -4838,11 +4839,12 @@ final class AgentPaneChat {
             // is, in its own row: it used to start a new row with a copy of the step, and its first copy spun forever.
             // A command left running ends in a later turn.
             if updateEarlierTool(call, inThisTurn: false) { return }
+            let replaying = isReplayingHistory
             updateActivity { activity in
                 if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {
                     Self.merge(call, into: &activity.tools[index])
                 } else if activity.droppedTools == 0 {
-                    Self.appendTool(call, to: &activity)
+                    Self.appendTool(call, to: &activity, began: replaying ? nil : Date())
                 }
                 // else: an update of a call no longer kept (counted already).
             }
@@ -5041,7 +5043,11 @@ final class AgentPaneChat {
 
     /// Folds a tool call update into the call it updates.
     static func merge(_ call: AgentChatToolCall, into merged: inout AgentChatToolCall) {
+        let before = merged
+        defer { merged.keepTime(of: before) }
         merged.status = call.status
+        if call.isHelper { merged.isHelper = true }
+        if call.helper != nil { merged.helper = call.helper }
         if call.permission != nil { merged.permission = call.permission }
         if !call.title.isEmpty { merged.title = call.title }
         if call.detail != nil { merged.detail = call.detail }
@@ -5096,6 +5102,8 @@ final class AgentPaneChat {
             guard case .activity(var activity) = entries[index].kind,
                   let at = activity.tools.lastIndex(where: { $0.id == request.toolCall.id }) else { continue }
             guard activity.tools[at].permission != permission else { return }
+            // It begins once the person says yes.
+            if permission == nil, activity.tools[at].began != nil { activity.tools[at].began = Date() }
             activity.tools[at].permission = permission
             entries[index].kind = .activity(activity)
             markDirty(index)
@@ -5117,6 +5125,9 @@ final class AgentPaneChat {
     /// turn that ended normally, as failed after one that stopped or failed.
     private func settleTurnTools(failed: Bool) {
         settleArtifactCards()
+        // (Not for a turn that the agent begins itself later.)
+        let stop = stopAskedAt
+        stopAskedAt = nil
         var index = entries.count - 1
         while index >= 0 {
             defer { index -= 1 }
@@ -5125,12 +5136,18 @@ final class AgentPaneChat {
             case .activity(var activity):
                 // (Play-test 2026-12-16) The row itself stops too: one with a card under it ("Started t1") isn't the last
                 // row, so `finishActivity` never reached it and it read "Working · 2 steps" for good.
-                guard activity.isRunning || activity.hasOpenStep else { continue }
+                // (Real agents, 2026-12-29) After Stop, Claude Code, OpenCode and Antigravity say that the step failed, and then end the turn.
+                let cutOff = activity.tools.indices.filter { activity.tools[$0].wasCutOff(by: stop) }
+                guard activity.isRunning || activity.hasOpenStep || !cutOff.isEmpty else { continue }
+                for tool in cutOff { activity.tools[tool].wasStopped = true }
                 if activity.isRunning { activity.stop() }
                 for tool in activity.tools.indices where activity.tools[tool].status == .pending || activity.tools[tool].status == .inProgress {
                     // What the person hadn't allowed didn't run.
                     let asked = activity.tools[tool].permission != nil
+                    let before = activity.tools[tool]
                     activity.tools[tool].status = failed || asked ? .failed : .completed
+                    activity.tools[tool].wasStopped = failed && !asked
+                    activity.tools[tool].keepTime(of: before)
                     if asked { activity.tools[tool].permission = activity.tools[tool].plan == nil ? .refused : nil }
                 }
                 entries[index].kind = .activity(activity)
@@ -5285,12 +5302,15 @@ final class AgentPaneChat {
         return out
     }
 
-    private static func appendTool(_ call: AgentChatToolCall, to activity: inout AgentPaneActivity) {
+    private static func appendTool(_ call: AgentChatToolCall, to activity: inout AgentPaneActivity, began: Date?) {
+        var call = call
+        call.began = began
+        call.keepTime(of: nil)
         activity.tools.append(call)
         if activity.tools.count > maxToolsPerActivity {
-            let extra = activity.tools.count - maxToolsPerActivity
-            activity.tools.removeFirst(extra)
-            activity.droppedTools += extra
+            // (Not one that still runs: a helper is the oldest of its own steps.)
+            activity.tools.remove(at: activity.tools.firstIndex { !$0.isOpen } ?? 0)
+            activity.droppedTools += 1
         }
     }
 
