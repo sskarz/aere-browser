@@ -26,6 +26,9 @@ public nonisolated enum PhonePageRules {
         return isTouched ? .ask(url) : .refuse
     }
 
+    /// What another app or device may have Aere open: a web page, and nothing else.
+    public static func isFromOutside(_ url: URL) -> Bool { ["http", "https"].contains(url.scheme?.lowercased() ?? "") && url.host()?.isEmpty == false }
+
     /// Only another place on the page that is there (`#section`): nothing is loaded for it.
     public static func isWithinPage(to url: URL?, from page: URL?) -> Bool {
         guard let url, let page, url.fragment() != nil else { return false }

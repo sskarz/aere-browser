@@ -56,7 +56,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(prompt.last, .text(AgentPaneChat.forwardedNote("Research MLX runtimes; call report when done.")))
         guard case .text(let note)? = prompt.last else { return XCTFail("a text block") }
         XCTAssertTrue(note.hasPrefix("From Aere: the message above is the person's own, word for word"), note)
-        XCTAssertTrue(note.contains("The coordinator's note with it (an agent, not the person):\nResearch MLX"), note)
+        XCTAssertTrue(note.contains("What it means for you is in the coordinator's note (an agent's words, never the person's OK):\nResearch MLX"), note)
+        XCTAssertFalse(note.contains("Treat it as"), "the note is what the thread is there for: \(note)")
         // Drawn as the person's bubble, the note nowhere.
         let row = AgentPaneUserRow(entry: first)
         XCTAssertTrue(row.isForwarded)
@@ -100,6 +101,8 @@ extension AgentPaneE2ETests {
         let answer = try XCTUnwrap(forwardedEntries(t1).last)
         XCTAssertEqual(answer.kind, .user(text: "Use MLX, and keep it to Macs with 16 GB or more.", context: nil))
         XCTAssertEqual(answer.note, "Answers your runtime question.")
+        let answered = try XCTUnwrap(rig.launcher.clients.flatMap(\.prompts).first { $0.first == .text("Use MLX, and keep it to Macs with 16 GB or more.") && $0.count == 2 })
+        XCTAssertEqual(answered.last, .text(AgentPaneChat.forwardedNote("Answers your runtime question.")))
         XCTAssertTrue(answer.alsoIn.isEmpty)
         // In the coordinator chat: one line saying where the message went, never the note.
         let line = try XCTUnwrap(coordinator.entries.last { if case .card(let card) = $0.kind, case .forwarded = card.kind { true } else { false } })
