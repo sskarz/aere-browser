@@ -1378,7 +1378,7 @@ extension AgentPaneE2ETests {
 
     /// (iPhone) What the app on a phone says and hears, without the app.
     private final class Phone {
-        let identity = RemoteIdentity()
+        let identity: RemoteIdentity
         private(set) var events: [RemoteEvent] = []
         private(set) var code: String?
         private(set) var isIn = false
@@ -1388,6 +1388,8 @@ extension AgentPaneE2ETests {
         private(set) var numbersSeen = 0
         private var handshake: RemoteDeviceHandshake?
         private var connection: RemoteHostConnection?
+
+        init(_ identity: RemoteIdentity = RemoteIdentity()) { self.identity = identity }
 
         func connect(as kind: RemoteDeviceKind = .phone) {
             connection?.closed()
@@ -1414,6 +1416,7 @@ extension AgentPaneE2ETests {
             }
         }
         func leave() { connection?.closed() }
+        var hasEnded: RemoteEnding? { events.lazy.compactMap { if case .ended(let why) = $0 { why } else { nil } }.first }
         func ask(_ request: RemoteRequest) { connection?.receive(RemoteWire.line(request)) }
         func answer(to id: String) -> String?? { events.lazy.compactMap { if case .done(id, let problem) = $0 { problem as String?? } else { nil } }.first }
         var chat: RemoteChat? { events.lazy.compactMap { if case .chat(let chat) = $0 { chat } else { nil } }.last }
@@ -1499,6 +1502,51 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { phone.answer(to: "after") != nil }
         XCTAssertFalse(RemoteHost.shared.connections.contains { $0.offersBrowser })
         XCTAssertEqual(RemoteHostBrowsers.shared.macs, [])
+    }
+
+    /// The yes was to one kind of device: another kind is asked about like a new one.
+    func testAnotherKindOfDeviceIsAskedAboutAgain() async throws {
+        _ = try await machinesRig()
+        let mac = Phone(), again = Phone(mac.identity)
+        mac.connect(as: .mac)
+        _ = await waitUntil(timeout: 5) { mac.code != nil }
+        XCTAssertNil(RemoteHost.shared.answer(allow: true, code: try XCTUnwrap(mac.code)))
+        _ = await waitUntil(timeout: 5) { mac.isIn }
+        XCTAssertTrue(mac.isIn)
+
+        again.connect(as: .phone)
+        _ = await waitUntil(timeout: 5) { again.code != nil }
+        XCTAssertEqual(RemoteHost.shared.asking?.isPhone, true, "the card says what a phone may do")
+        XCTAssertFalse(again.isIn)
+        // Nothing came of it: it is the Mac it was, and comes in as one.
+        again.leave()
+        XCTAssertNil(RemoteHost.shared.asking)
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.isPhone), [false])
+        XCTAssertNil(mac.hasEnded)
+        again.connect(as: .mac)
+        _ = await waitUntil(timeout: 5) { again.isIn }
+        XCTAssertTrue(again.isIn, "no second question")
+        XCTAssertNil(RemoteHost.shared.asking)
+
+        // The person says yes: a phone from now on, and no Mac any more. What it asked for as one and still waits isn't done.
+        let (earlier, goesOn) = AsyncStream<Void>.makeStream()
+        let device = mac.identity.id
+        RemoteHost.shared.work[device] = Task { for await _ in earlier {} }
+        mac.ask(.card(id: "late", chat: UUID(), card: UUID(), action: "allowAlways", words: nil))
+        let late = try XCTUnwrap(RemoteHost.shared.work[device])
+        again.connect(as: .phone)
+        _ = await waitUntil(timeout: 5) { again.code != nil }
+        XCTAssertNil(RemoteHost.shared.answer(allow: true, code: try XCTUnwrap(again.code)))
+        _ = await waitUntil(timeout: 5) { again.isIn && mac.hasEnded != nil }
+        XCTAssertTrue(again.isIn)
+        XCTAssertEqual(mac.hasEnded, .removed)
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.id), [mac.identity.id])
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.isPhone), [true])
+        XCTAssertNil(again.hasEnded)
+        goesOn.finish()
+        await late.value
+        XCTAssertNil(RemoteHost.shared.presses[device]?.answer(to: "late"))
+        XCTAssertNil(again.answer(to: "late"))
     }
 
     /// Only so many new devices may begin within a while. One that is allowed isn't counted, and an Allow clears the count.
@@ -2658,6 +2706,115 @@ extension AgentPaneE2ETests {
         _ = (rig, controller)
     }
 
+    /// (Plugins & Skills, 2026-12-29) An agent's page from a phone: switched, updated once the person knows what the new version runs, removed;
+    /// and what the agent brings to a project, off in that one.
+    func testThePhoneChangesAnAgentsPlugins() async throws {
+        let home = URL(fileURLWithPath: "/tmp/aere-phone-plugins-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
+        let installed = home.appendingPathComponent("installed/docs", isDirectory: true)
+        try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: true)
+        let id = "docs@claude-plugins-official", notes = "notes@claude-plugins-official"
+        // (Not by where anything is on this Mac.)
+        func key(_ id: String) -> String { RemoteHostPlugins.key(of: .plugin(.init(id: id))) }
+        let item = key(id)
+        let plugins = FakePluginsHarness(kind: .claude, AgentPluginSetup(plugins: [.init(id: id, version: "1.0.0", folder: installed), .init(id: notes, version: "1.0.0")]))
+        var offer = ProjectPluginListing.Offer(market: .claude, source: ProjectPluginSource(repo: "a/b"), version: "1.1.0")
+        offer.slug = "docs"
+        ProjectMarketplace.testLists = [[ProjectPluginListing(id: "docs", name: "Docs", summary: "What docs does", maker: "Example", offers: [offer])]]
+        AgentPluginInside.testFetch = { asked in
+            var contents = ProjectPluginContents()
+            if asked.source.repo == "a/b" { contents.hooks = [.init(event: "SessionStart", command: "node start.js")] }
+            return ProjectPluginDownload(folder: home.appendingPathComponent("fetched-\(UUID().uuidString)", isDirectory: true), source: asked.source, contents: contents)
+        }
+        AgentPluginsServices.testHarness = { $0 == .claude ? plugins : nil }
+        let tools = FakeToolsHarness(kind: .claude, servers: [])
+        AgentToolsServices.testHarness = { $0 == .claude ? tools : nil }
+        AgentToolsServices.testHome = home
+        AgentPluginsBoard.shared.resetForTests()
+        ProjectKit.folderOverride = home.appendingPathComponent("Kits", isDirectory: true)
+        addTeardownBlock { @MainActor in
+            AgentPluginsServices.testHarness = nil
+            AgentToolsServices.testHarness = nil
+            AgentToolsServices.testHome = nil
+            AgentPluginInside.testFetch = nil
+            ProjectMarketplace.shared.resetForTests()
+            AgentPluginsBoard.shared.resetForTests()
+            ProjectKit.resetForTests()
+            try? FileManager.default.removeItem(at: home)
+        }
+        let (_, _, _, space, _, _) = try await machinesRig()
+        let phone = try await allowedPhone()
+        XCTAssertEqual(phone.projects.last?.pluginAgents?.map(\.kind), ["claude", "codex", "antigravity", "opencode"])
+        func look() -> RemotePlugins? { phone.events.lazy.compactMap { if case .plugins(let look) = $0 { look } else { nil } }.last }
+        func row(_ id: String) -> RemotePlugins.Item? { look()?.items.first { $0.id == id } }
+        func change(_ press: String, _ item: String, _ change: RemotePluginChange) async -> String? {
+            phone.ask(.changePlugin(id: press, agent: "claude", item: item, change))
+            _ = await waitUntil(timeout: 10) { phone.answer(to: press) != nil }
+            return phone.answer(to: press) ?? "no answer"
+        }
+        XCTAssertNil(look(), "only when it asks")
+        phone.ask(.plugins(agent: "claude"))
+        _ = await waitUntil(timeout: 10) { row(item)?.newer == "1.1.0" }
+        XCTAssertEqual(row(item)?.newer, "1.1.0")
+        XCTAssertEqual(row(item)?.isOn, true)
+
+        let off = await change("p1", item, .turn(on: false))
+        XCTAssertNil(off)
+        XCTAssertEqual(plugins.log, ["off \(id)"])
+        _ = await waitUntil(timeout: 5) { row(item)?.isOn == false }
+        XCTAssertEqual(row(item)?.isOn, false)
+        let on = await change("p2", item, .turn(on: true))
+        XCTAssertNil(on)
+
+        // The new version runs something of its own: nothing happens until the person was told so.
+        let asks = await change("p3", item, .update(to: "1.1.0")), words = try XCTUnwrap(RemotePluginChange.asked(in: asks))
+        XCTAssertEqual(words, "Runs a script by itself when a chat starts")
+        XCTAssertFalse(plugins.log.contains("update \(id)"))
+        let wrong = await change("p4", item, .update(to: "1.1.0", knows: "Nothing"))
+        XCTAssertNotNil(RemotePluginChange.asked(in: wrong))
+        XCTAssertFalse(plugins.log.contains("update \(id)"))
+        let updated = await change("p5", item, .update(to: "1.1.0", knows: words))
+        XCTAssertNil(updated)
+        XCTAssertEqual(plugins.log.last, "update \(id)")
+        _ = await waitUntil(timeout: 5) { row(item) != nil && row(item)?.newer == nil }
+        XCTAssertNil(row(item)?.newer)
+
+        // In a project: off there, and the agent's own setting is as it was.
+        func brought() -> RemoteProjectSettings.AgentItem? {
+            phone.events.lazy.compactMap {
+                switch $0 {
+                case .projectSettings(_, let settings): settings
+                case .projectSetup(space, let settings): settings
+                default: nil
+                }
+            }.last?.agentItems?.first { $0.id == "plugin/docs" }
+        }
+        phone.ask(.projectSettings(id: "s1", project: space))
+        _ = await waitUntil(timeout: 10) { brought() != nil }
+        XCTAssertEqual(brought()?.isOn, true)
+        XCTAssertEqual(brought()?.agents, ["claude"])
+        let calls = plugins.log
+        phone.ask(.project(id: "p6", .agentItem(project: space, item: "plugin/docs", on: false)))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "p6") != nil && brought()?.isOn == false }
+        XCTAssertEqual(phone.answer(to: "p6"), .some(nil))
+        XCTAssertEqual(brought()?.isOn, false)
+        XCTAssertEqual(ProjectSharedTools.leftOut(for: .claude, in: space), .init(plugins: [id]))
+        XCTAssertEqual(plugins.log, calls)
+
+        let gone = await change("p7", item, .remove), again = await change("p8", item, .remove), late = await change("p9", item, .turn(on: true))
+        XCTAssertNil(gone)
+        XCTAssertNil(again, "that is what was asked")
+        XCTAssertNotNil(late)
+        _ = await waitUntil(timeout: 5) { row(item) == nil }
+        XCTAssertNil(row(item))
+
+        // The page is closed: nothing more is said.
+        phone.ask(.plugins(agent: nil))
+        let said = phone.events.count { if case .plugins = $0 { true } else { false } }
+        let other = await change("p10", key(notes), .turn(on: false))
+        XCTAssertNil(other)
+        XCTAssertEqual(phone.events.count { if case .plugins = $0 { true } else { false } }, said)
+    }
+
     /// (iPhone, 2026-12-26) What its Context tab has, from a phone, and what is changed here shows there.
     func testThePhoneSetsAProjectUp() async throws {
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("aere-phone-setup-\(UUID().uuidString)")
@@ -3275,6 +3432,18 @@ extension AgentPaneE2ETests {
         rig.launcher.usageOnStartByKind = [.claude: usage(31, account: "Claude Max")]
         rig.launcher.signedOut = [.codex]
         rig.launcher.claudeKeepsSessions()
+        // OpenCode is asked through its own local service.
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-opencode-\(UUID().uuidString)"), program = home.appendingPathComponent("opencode")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        let script = try XCTUnwrap(Bundle(for: AgentPaneE2ETests.self).url(forResource: "AgentSignInFakeAgent", withExtension: "py"))
+        try "#!/bin/sh\nexec /usr/bin/python3 '\(script.path)' --opencode \"$@\"\n".write(to: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        try #"{"opencode-go": [{"type": "credential", "id": "cred_1", "method": "key", "label": "Sam"}]}"#.write(to: home.appendingPathComponent("accounts.json"), atomically: true, encoding: .utf8)
+        try #"{"workspace": {"id": "org_1", "name": "Sam"}, "go": {"rolling": {"percent": 12, "limited": false}, "weekly": {"percent": 85, "limited": false}, "monthly": {"percent": 100, "limited": true}}, "budgets": []}"#
+            .write(to: home.appendingPathComponent("limits.json"), atomically: true, encoding: .utf8)
+        let environment = ["PATH": "/usr/bin:/bin", "HOME": home.path, "OPENCODE_FAKE_OWN": "1"]
+        rig.launcher.signInRoutes[.opencode] = .openCode(program: program, environment: environment, workingDirectory: home)
         RemoteHostUsage.asksInTests = true
         AgentPaneLastAgent.save(.codex)
         addTeardownBlock { @MainActor in AgentPaneSignInMemory.set(.codex, needsSignIn: false) }
@@ -3286,16 +3455,28 @@ extension AgentPaneE2ETests {
         XCTAssertNil(said("claude"), "nobody looks at it, so nobody is asked")
         phone.ask(.usage)
         _ = await waitUntil(timeout: 5) { said("claude")?.isComing == true }
-        _ = await waitUntil(timeout: 8) { ["claude", "codex", "opencode"].allSatisfy { said($0) != nil && said($0)?.isComing == nil } }
+        _ = await waitUntil(timeout: 15) { ["claude", "codex", "opencode"].allSatisfy { said($0) != nil && said($0)?.isComing == nil } }
         XCTAssertEqual(said("claude"), RemoteUsage(agent: "claude", plan: "Claude Max", limits: [.init(id: "plan", name: "Plan usage", meters: [.init(id: "week", name: "Weekly limit", used: 0.31)])]))
         XCTAssertEqual(said("codex"), RemoteUsage(agent: "codex", needsSignIn: true))
-        XCTAssertEqual(said("opencode"), RemoteUsage(agent: "opencode"))
-        XCTAssertEqual(rig.launcher.clients.dropFirst(before).map(\.kind.rawValue).sorted(), ["claude", "codex"], "OpenCode has none to say, and its key would ask for Touch ID here")
+        XCTAssertEqual(said("opencode"), RemoteUsage(agent: "opencode", needsSignIn: true), "of Go with a key alone it can't say them")
+        XCTAssertEqual(rig.launcher.clients.dropFirst(before).map(\.kind.rawValue).sorted(), ["claude", "codex"], "OpenCode is asked without a chat: its saved keys would ask for Touch ID here")
         XCTAssertTrue(rig.launcher.clients.dropFirst(before).allSatisfy { $0.closed && $0.prompts.isEmpty })
         XCTAssertEqual(panes.chats.count, chats)
         XCTAssertEqual(AgentPaneLastAgent.load(), .codex, "nobody used Claude Code")
         XCTAssertEqual(rig.launcher.folders.suffix(2).map { $0?.path }, [AgentChatFolders.unseen.path, AgentChatFolders.unseen.path])
         XCTAssertTrue(FileManager.default.fileExists(atPath: AgentChatFolders.unseen.path), "both have closed, and it stays")
+        // Its person signs in on this Mac: it is asked again by itself.
+        let service = OpenCodeSignInServer(program: program, environment: environment, workingDirectory: home)
+        try await service.start()
+        let account = try await service.integrations().first { $0.id == OpenCodeIntegration.ownID }?.choices.first
+        let attempt = try await service.begin(try XCTUnwrap(account))
+        // (The stand-in's second answer says that it is done.)
+        var asked = 0
+        while asked < 20, try await service.status(attempt) == .pending { asked += 1 }
+        await service.close()
+        _ = await waitUntil(timeout: 15) { said("opencode")?.limits.isEmpty == false && said("opencode")?.isComing == nil }
+        XCTAssertEqual(said("opencode"), RemoteUsage(agent: "opencode", limits: [.init(id: "opencode-go", name: "Go plan", meters: [
+            .init(id: "rolling", name: "5-hour limit", used: 0.12), .init(id: "weekly", name: "Weekly limit", used: 0.85), .init(id: "monthly", name: "Monthly limit", used: 1, isReached: true)])]))
         // Looked at again at once: what is known is enough.
         phone.ask(.usage)
         phone.ask(.folders(id: "after", path: nil))

@@ -31,6 +31,7 @@ extension AereSettingsTabsView {
         pane(.websites, .web, .globe),
         Page(id: "ai", title: "On-Device AI", group: .smartHelp, icon: .sparkle) { AISettingsPageView(frame: .zero) },
         Page(id: "agents", title: "AI Agents", group: .smartHelp, icon: .terminal) { AgentsSettingsPage.makeView() },
+        Page(id: "plugins", title: "Plugins & Skills", group: .smartHelp, icon: .puzzle) { AgentPluginsPage(frame: .zero) },
         Page(id: "machines", title: "Your Machines", group: .smartHelp, icon: .machines) { RemoteSettingsView(frame: .zero) },
     ]
 
@@ -38,6 +39,9 @@ extension AereSettingsTabsView {
     static let subpages: [Page] = [
         // (Managing things) What each website may do, and the data it keeps.
         Page(id: "websiteList", title: "All Websites", group: .web, icon: .globe, parent: "websites") { WebsitesSettingsView(frame: .zero) },
+        // (Plugins & Skills) What an agent's marketplace has, and one plugin.
+        Page(id: "pluginMarket", title: "Marketplace", group: .smartHelp, icon: .puzzle, parent: "plugins", isSearched: false) { AgentPluginMarketPage(frame: .zero) },
+        Page(id: "plugin", title: "Plugin", group: .smartHelp, icon: .puzzle, parent: "plugins", isSearched: false) { AgentPluginPage(frame: .zero) },
     ]
 
     private static func pane(_ group: AereSettingsPaneView.Group, _ section: SettingsSectionGroup, _ icon: SettingsIcon?) -> Page {

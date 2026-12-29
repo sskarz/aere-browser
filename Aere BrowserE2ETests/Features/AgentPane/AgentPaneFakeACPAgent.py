@@ -183,6 +183,9 @@ NO_CONFIG_READ = "--no-config-read" in args
 # codex: the names of the servers in the person's own config, comma separated. A thread that names another without saying
 # how to reach it is refused, as the real one does.
 OWN_SERVERS = [n for n in (arg_value("--own-servers") or "").split(",") if n]
+# codex: the plugins in the person's own config, comma separated, and the SKILL.md of a skill that is off there.
+OWN_PLUGINS = [n for n in (arg_value("--own-plugins") or "").split(",") if n]
+OWN_SKILL_OFF = arg_value("--own-skill-off")
 NO_EXTRA_ROOTS = "--no-extra-roots" in args
 FAKE_AUTH_QUERY = ("response_type=code&client_id=app_fakeCodexClient&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
                    "&scope=openid+profile+email+offline_access&code_challenge=fakeChallenge-123_abc&code_challenge_method=S256"
@@ -1333,7 +1336,9 @@ def codex_main():
             state["config_read"] = msg.get("params") or {}
             send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "sandbox_workspace_write": {"network_access": True} if "--network" in args else None, "developer_instructions": DEV_INSTRUCTIONS,
                                                          **({"default_permissions": "mine" if "--renames-only" in args else state.get("renamed", "mine"), "approval_policy": "untrusted"} if PROFILES else {}),
-                                                         "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS}},
+                                                         "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS},
+                                                         "plugins": {n: {"enabled": True} for n in OWN_PLUGINS},
+                                                         "skills": {"config": [{"path": OWN_SKILL_OFF, "enabled": False}] if OWN_SKILL_OFF else []}},
                                               "origins": {}}})
         elif method == "thread/start":
             params = msg["params"]

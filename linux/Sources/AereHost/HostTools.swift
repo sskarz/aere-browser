@@ -32,7 +32,7 @@ enum HostTools {
         + "working at the same time) with start_thread, one per independent part, all in the same turn, then combine "
         + "their reports for the person. Yourself, do only a quick answer, a few lookups in the project's files or one small edit. Parts are, for example, a mockup and a "
         + "build; work whose steps depend on each other goes to one thread. Tell the person what you "
-        + "started, then end your turn: reports come to you as messages. You decide how many threads the work needs: there is no limit. "
+        + "started. Reports come to you as messages. "
         + "Give a finished thread its next part with message_thread. The person isn't at this machine: they "
         + "read your chat from their Mac."
     static let threadRole = "You are a thread of an Aere project: another agent (the coordinator) or the person gave you one piece of the work. Do "
@@ -87,7 +87,7 @@ enum HostTools {
              ["question": ["type": "string", "description": "One clear question."]], ["question"], false)
         case askTool:
             ("Ask the person a question with a few choices: Aere shows it as a card in your chat, and the person picks one (or writes their own answer, or "
-                + "skips). Use it only for a decision that is the person's to make. It returns at once: end your turn, and Aere sends the person's pick as your next message.",
+                + "skips). Use it only for a decision that is the person's to make. It returns at once, and the person's pick comes as your next message, once this turn has ended.",
              ["question": ["type": "string", "description": "One clear question."],
               "options": ["type": "array", "maxItems": 6, "items": string, "description": "2 to 6 short choices, the one you recommend first. Leave out for an open question."],
               "header": ["type": "string", "description": "A short title (1-3 words)."],
@@ -212,14 +212,14 @@ enum HostTools {
             guard !question.isEmpty, question.count <= maxMessageCharacters else { return ("ask_coordinator needs a question.", true) }
             guard maySend(chat) else { return tooOften }
             if let problem = center.tellCoordinator("(a question) \(question)", about: chat) { return ("Not asked: \(problem)", true) }
-            return ("Asked. The answer comes to you as a message: end your turn if you can't go on without it.", false)
+            return ("Asked. The answer comes to you as a message, once this turn has ended.", false)
         case askTool:
             let choices = (arguments["options"] as? [String] ?? []).map { HostText.line($0, limit: 120) }.filter { !$0.isEmpty }
             let question = AgentChatQuestion(header: HostText.line(text("header"), limit: 40), text: String(text("question").prefix(2_000)),
                                              options: choices.prefix(6).map { .init(label: $0) }, multiSelect: arguments["multi_select"] as? Bool ?? false, allowsOther: true)
             guard !question.text.isEmpty else { return ("ask_person needs a question.", true) }
             guard chat.askPerson(question) else { return ("Not asked: three questions wait for the person already.", true) }
-            return ("Asked. End your turn; the person's answer comes as your next message.", false)
+            return ("Asked. The person's answer comes as your next message, once this turn has ended.", false)
         default:
             let words = text("text")
             guard !words.isEmpty, words.count <= maxMessageCharacters else { return ("report needs text.", true) }
@@ -232,7 +232,7 @@ enum HostTools {
             if let problem = center.report(words, from: chat, isDone: isDone) { return ("Not reported: \(problem)", true) }
             guard isDone, turn == chat.turnStartedAt else { return ("Reported. The person and the coordinator see it.", false) }
             chat.resolvesWhenTurnEnds = true
-            return ("Reported. The person and the coordinator see it. Your thread is resolved when this turn ends; end it now.", false)
+            return ("Reported. The person and the coordinator see it. Your thread is resolved when this turn ends.", false)
         }
     }
 

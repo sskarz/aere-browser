@@ -47,7 +47,7 @@ struct MacScreen: View {
                 .onInk()
                 .transition(.opacity)
             }
-            if !agents.isEmpty {
+            if !agents.isEmpty || hasPlugins {
                 SettingsGroup(title: "Agents") {
                     ForEach(agents) { agent in
                         NavigationLink(value: SettingsPage.agent(mac: link.id, agent.kind)) {
@@ -55,6 +55,7 @@ struct MacScreen: View {
                         }
                         .buttonStyle(.pressRow)
                     }
+                    if hasPlugins { NavigationLink(value: SettingsPage.plugins(mac: link.id)) { SettingsLine(name: "Plugins & Skills") { PenMark(.plug, side: 20) } }.buttonStyle(.pressRow) }
                 }
                 .transition(.opacity)
             }
@@ -83,6 +84,7 @@ struct MacScreen: View {
         .motion(value: trouble == nil)
         .motion(value: link.hasUpdateToShow)
         .motion(value: agents.map(\.id))
+        .motion(value: hasPlugins)
         .motion(value: settings == nil)
         .motion(value: link.isWaiting)
         .motion(value: link.update == nil)
@@ -107,6 +109,8 @@ struct MacScreen: View {
 
     /// Of an older Aere only those that have to be signed in: it says nothing more about them.
     private var agents: [RemoteAgent] { link.agentsInSettings.filter { link.takesSettings || link.needsSignIn($0.kind) } }
+
+    private var hasPlugins: Bool { link.pluginAgents?.isEmpty == false }
 
     private func change(_ change: RemoteSettingChange) { Task { if let why = await link.change(change) { problem = why } } }
 

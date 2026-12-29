@@ -6,7 +6,7 @@ Code: `Features/PageLook/PageLook.swift` (which look, when) and `PageLookScript.
 
 ## Which look a page gets
 
-1. The site's own answer: `site_settings.force_dark`, 1 dark, 0 light. An answer that equals what the site gets anyway is stored as nil, so the site follows Aere again.
+1. The site's own answer: `site_settings.force_dark`, 1 dark, 0 light. An answer that equals what the site gets anyway is stored as nil, so the site follows Aere again. It is the person's own word, so it wins over the page's, too (below).
 2. Aere's look, while "Websites match" is on.
 3. As its makers drew it. Also for sites on this Mac (`localhost`, `*.localhost`, `127.*`, `0.0.0.0`, `::1`) without an answer: whoever builds a page wants to see its real colours.
 
@@ -50,6 +50,7 @@ are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides wh
 - The page tells the app that it is turned, and what color it stands on, before it is drawn. Around a page that will be dark it is dark from the start.
 - What lies outside of the root's filter, measured on iOS 27.3: the areas behind the clock and the app's bar, where WebKit goes on in the `background-color` of a fixed or sticky bar at the edge. So such a bar's color is the one that is seen, and the one to be drawn lies over it as a gradient (`barFor`; the app's other scripts ask `__aereDrawn`). A page without any ground gets one. Open dialogs and popovers of the browser's own kind (`showModal()`, `popover`) get the filter themselves.
 - With a filter on the root WebKit also draws bars that a site keeps right outside of the page's edges. They are clipped until they come in (`edges`, `data-aere-look-away`).
+- WebKit keeps the color it read from a clear bar at the page's lower edge for as long as the bar is there, also when the page turns live. So such a bar is hidden for two frames, 0.6 s after the change (`blink`; bankofamerica.com's offer).
 - A shade behind a dialog stays dark, a plain black button on a white page turns so that it stands out, thin boxes that make a cross or a menu's lines are ink, a logo with dark ink and a color turns with its hue kept. What the page moves still moves: only fades of colors go (`motion`).
 - Before the first page the web view is see-through on a dark ground: WebKit draws its first, empty page in white.
 - Paper stays paper: a PDF is made of the page as its makers drew it, and the rules are for the screen only, so printing isn't touched.
@@ -62,6 +63,15 @@ are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides wh
 | `filter: invert()` on the root (Aere before) | A second picture of the whole page, poorer text, `position: fixed` breaks, frames stayed light |
 | On the iPhone: SwiftUI's `.colorInvert()` on the web view | Fixed bars and the edges come out right by themselves, but in a swipe back WebKit's picture of the other page gets the wrong look: white in the dark, and the other way round |
 
+## Pages that ask to stay as they are
+
+`color-scheme: only light`, in a style or in `<meta name="color-scheme">` (apple.com), and `only dark`:
+
+- Without an answer for the site they are left alone, whatever Aere's look is (`declares`). The page's script tells the app (`keeps`), unless it is painted in the other look all the same, so the switch in Site Settings says what is on the screen, and a press on it asks for the other look, not for the one the page has already (`PageLook.isDark`, `choose`).
+- With an answer they turn like any other page: the script gets `CHOSEN` beside `ON`. Under Adaptive Dark Mode, which leaves such pages alone too, the root says `color-scheme: light` for as long, without the "only" (`PLAIN`).
+- Adaptive Dark Mode is off for such a page while it stays light (`wantsAdaptive`). Measured on macOS 27.3: "only light" keeps WebKit from changing the page's own colours, but not from using dark ones where the page has none. A page that paints itself white and gives its words no colour had white words on white, and one that paints nothing (bankofamerica.com) was dark further down. The page stays as it is until the next one is there, and the next page of the same site is expected to ask for the same until its script has told.
+- On the iPhone the same: Look ▸ Dark in "…" turns them, System leaves them.
+
 ## Three traps
 
 - A tab that a page opens gets its opener's configuration with the very same `WKPreferences`, so it gets a copy (`separatePreferences`).
@@ -70,7 +80,9 @@ are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides wh
 
 ## Known limits
 
-- A page that says `color-scheme: only light` (apple.com) stays light in Dark: its makers asked for that. Its controls and frames can turn all the same.
+- A page that says `color-scheme: only light` (apple.com) stays light while Aere is dark: its makers asked for that. Frames of other sites in it stay light too where Adaptive Dark Mode makes the dark look, and turn where Aere's script does. An answer for the site wins over it.
+- The answer is for a whole site. Where only some of its pages say "only light", switching Dark on and off on one of those forgets an earlier Light for the others too.
+- On the iPhone, bankofamerica.com turned back to light far down the page keeps a black strip behind the app's bar. Seen in the simulator, cause not found.
 - Aere's script leaves some things alone on purpose: pages whose background is only a picture, players in a frame, and what is inside a text editor (its marks would be saved with the text), so a dark code block there turns light.
 - A block that holds a whole page and has a picture of its own (Discord's home page) stays as made, with everything in it.
 - Violet links right on the page's ground stay a bit dark under Adaptive Dark Mode: only blues are helped.

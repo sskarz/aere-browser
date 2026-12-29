@@ -413,6 +413,20 @@ final class SettingsGroupView: FlippedDrawnView, SettingsMeasured {
 /// A page of groups.
 class SettingsFormView: FlippedDrawnView, AereSettingsPage {
     private(set) var groups: [SettingsGroupView] = []
+    /// What stands above the groups, without a box (a row of tabs, a field to search in).
+    private(set) var top: [any SettingsMeasured] = []
+    /// (Here, not only in the protocol's extension, so that a page can have its own.)
+    var headerControls: [NSView] { [] }
+    var pageTitle: String? { nil }
+
+    func setTop(_ new: [any SettingsMeasured]) {
+        for old in top where !new.contains(where: { $0 === old }) { old.removeFromSuperview() }
+        top = new
+        for view in new where view.superview !== self { addSubview(view) }
+        settingsHeightChanged()
+    }
+
+    private var blocks: [any SettingsMeasured] { (top + groups).filter { !$0.isHidden } }
 
     func setGroups(_ new: [SettingsGroupView]) {
         for old in groups where !new.contains(where: { $0 === old }) { old.removeFromSuperview() }
@@ -424,7 +438,7 @@ class SettingsFormView: FlippedDrawnView, AereSettingsPage {
     func refresh() {}
 
     func pageHeight(forWidth width: CGFloat) -> CGFloat? {
-        let heights = groups.filter { !$0.isHidden }.map { $0.height(forWidth: width - 2 * SettingsMetrics.inset) }.filter { $0 > 0 }
+        let heights = blocks.map { $0.height(forWidth: width - 2 * SettingsMetrics.inset) }.filter { $0 > 0 }
         return heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * SettingsMetrics.groupGap + SettingsMetrics.pageBottom
     }
 
@@ -432,9 +446,9 @@ class SettingsFormView: FlippedDrawnView, AereSettingsPage {
         super.layout()
         let width = bounds.width - 2 * SettingsMetrics.inset
         var y: CGFloat = 0
-        for group in groups where !group.isHidden {
-            let height = group.height(forWidth: width)
-            group.frame = NSRect(x: SettingsMetrics.inset, y: y, width: width, height: height)
+        for block in blocks {
+            let height = block.height(forWidth: width)
+            block.frame = NSRect(x: SettingsMetrics.inset, y: y, width: width, height: height)
             if height > 0 { y += height + SettingsMetrics.groupGap }
         }
     }
@@ -455,9 +469,16 @@ protocol AereSettingsPage: NSView {
     func pageHeight(forWidth width: CGFloat) -> CGFloat?
     /// Its settings, top to bottom (search lists them, and their pictures show on top).
     var settingsRows: [any SettingsFindable] { get }
+    /// What stands at the end of the line with the page's name, left to right.
+    var headerControls: [NSView] { get }
+    /// Its name when it isn't always the same; nil: its section's (`AereSettingsTabsView.Page.title`).
+    var pageTitle: String? { get }
 }
 
 extension AereSettingsPage {
+    var headerControls: [NSView] { [] }
+    var pageTitle: String? { nil }
+
     func pageHeight(forWidth width: CGFloat) -> CGFloat? { nil }
 
     var settingsRows: [any SettingsFindable] {

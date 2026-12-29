@@ -41,13 +41,39 @@ nonisolated public struct RemoteProjectSettings: Codable, Equatable, Sendable {
         public var line: String
         public var isOn: Bool
         public var isProblem: Bool?
-        public init(id: String, kind: String, name: String, line: String, isOn: Bool = true, isProblem: Bool? = nil) {
+        /// Nil: an Aere from before it said that.
+        public var picture: RemoteKitPicture?
+        public init(id: String, kind: String, name: String, line: String, isOn: Bool = true, isProblem: Bool? = nil, picture: RemoteKitPicture? = nil) {
+            self.picture = picture
             self.id = id
             self.kind = kind
             self.name = name
             self.line = line
             self.isOn = isOn
             self.isProblem = isProblem
+        }
+    }
+
+    /// Something its agents have for every chat ("From your agents"), once for all that have it.
+    public struct AgentItem: Codable, Equatable, Sendable, Identifiable {
+        public var id: String
+        public var group: RemoteKitGroup
+        public var name: String
+        public var picture: RemoteKitPicture
+        /// `RemoteAgent.kind` of each that has it.
+        public var agents: [String]
+        /// Of these, the ones that go without it in this project.
+        public var without: [String]
+        /// Nil: none of them can leave it out of one project.
+        public var isOn: Bool?
+        public init(id: String, group: RemoteKitGroup, name: String, picture: RemoteKitPicture, agents: [String], without: [String] = [], isOn: Bool? = true) {
+            self.id = id
+            self.group = group
+            self.name = name
+            self.picture = picture
+            self.agents = agents
+            self.without = without
+            self.isOn = isOn
         }
     }
 
@@ -106,7 +132,12 @@ nonisolated public struct RemoteProjectSettings: Codable, Equatable, Sendable {
     public var agentsMay: String?
     /// The newest first.
     public var changes: [AgentChange]?
-    public init(instructions: String = "", most: Int, models: [RemoteOption] = [], folders: [Folder]? = nil, parts: [Part]? = nil, allowed: [Allowed]? = nil) {
+    /// Nil: an Aere from before it said them.
+    public var agentItems: [AgentItem]?
+    /// Some of its agents are still being asked, so there may be more.
+    public var isReadingAgentItems: Bool?
+    public init(instructions: String = "", most: Int, models: [RemoteOption] = [], folders: [Folder]? = nil, parts: [Part]? = nil, allowed: [Allowed]? = nil, agentItems: [AgentItem]? = nil) {
+        self.agentItems = agentItems
         self.instructions = instructions
         self.most = most
         self.models = models

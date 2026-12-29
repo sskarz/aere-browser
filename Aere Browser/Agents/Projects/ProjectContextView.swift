@@ -11,6 +11,9 @@
 //    - `aere.context.instructions`: the person's own words for every chat, a sheet that looks out of its box. Pressed: settings.
 //    - `aere.context.tile.N`: a picture for each plugin, tool and skill the project has (a plugin's is its marketplace's), dim
 //      when it is off, with a red mark when it needs the person. The last one is the Marketplace (`aere.context.marketplace`).
+//    - `aere.context.agentTile.N`, "From your agents" (2026-12-29): a picture for each plugin, tool and skill that the person's
+//      agents have for every chat, with the agents' logos under it. Pressed: a switch for each agent, for this project only
+//      (`ProjectAgentItemPopover`). The heading (`aere.context.fromAgents`) opens Settings ▸ Plugins & Skills.
 //    - `aere.context.list.N`: the folders and the memory's notes, by name or by when they changed. A folder dropped anywhere on
 //      the tab is added.
 //
@@ -36,8 +39,9 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
         var plugins: [PluginItem] = []
         /// (Project tools) The project's own MCP servers.
         var tools: [ToolItem] = []
-        /// (Project tools, part 3) The agents' own servers that are off here: their names, by agent.
-        var sharedOff: [String: [String]] = [:]
+        /// (From your agents) What the person's agents have for every chat, and what of it is off here, by agent.
+        var agents = ProjectAgentItems.Look()
+        var leftOut: [String: AgentChatLeftOut] = [:]
         /// (Project skills)
         var skills: [ProjectOwnSkill] = []
         var folders: [AereProject.Folder] = []
@@ -114,9 +118,16 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
     private let scroll = NSScrollView()
     private let document = FlippedView()
     let instructions = ProjectInstructionsSheetView()
-    private let kitHeading = ScribbleLabels.body("Tools and skills", size: 13, weight: .medium)
+    private let kitHeading = ScribbleLabels.body("Only in this project", size: 13, weight: .medium)
     private(set) var tiles: [ProjectContextTileView] = []
     let marketTile = ProjectContextTileView.market()
+    let agentsHeading = ProjectTextLinkButton(title: "From your agents ›", identifier: "aere.context.fromAgents", size: 13, isQuiet: true)
+    private(set) var agentTiles: [ProjectContextTileView] = []
+    /// "Show 14 more": a long list of skills would push the folders and notes far down.
+    let moreButton = ProjectTextLinkButton(title: "", identifier: "aere.context.agentTiles.more", size: 13, isQuiet: true)
+    private var showsAllAgentItems = false
+    /// The switches of one of them.
+    private(set) var agentPopover: ProjectAgentItemPopover?
     private(set) var listRows: [ProjectContextListRowView] = []
     let nameButton = ProjectTextLinkButton(title: "Name", identifier: "aere.context.sort.name", size: 13, isQuiet: true)
     let editedButton = ProjectTextLinkButton(title: "Edited", identifier: "aere.context.sort.edited", size: 13, isQuiet: true)
@@ -149,6 +160,12 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
         instructions.onOpen = { [weak self] in self?.actions.onOpenInstructions?() }
         instructions.onDelete = { [weak self] in self?.actions.onDeleteInstructions?() }
         marketTile.onOpen = { [weak self] in self?.actions.onOpenMarket?() }
+        agentsHeading.setAccessibilityLabel("From your agents, open in Settings")
+        agentsHeading.onPress = { [weak self] in self?.actions.onOpenAgentSettings?(nil) }
+        moreButton.onPress = { [weak self] in
+            self?.showsAllAgentItems = true
+            self?.showList()
+        }
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -156,7 +173,7 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
         scroll.documentView = document
         let bar: [NSView] = [titleLabel, addButton, searchButton, filterButton, searchBox, scroll]
         bar.forEach(addSubview)
-        let parts: [NSView] = [instructions, kitHeading, marketTile, nameButton, editedButton, emptyLabel]
+        let parts: [NSView] = [instructions, kitHeading, marketTile, agentsHeading, moreButton, nameButton, editedButton, emptyLabel]
         parts.forEach(document.addSubview)
         registerForDraggedTypes([.fileURL])
         showList(settles: false)
@@ -177,10 +194,16 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
         self.model = model
         if !isSameProject {
             filter = .everything
+            showsAllAgentItems = false
+            agentPopover?.close()
             endSearch()
         }
         rows.show(model)
         showList(settles: isSameProject)
+        if let popover = agentPopover {
+            if let item = model.agents.items.first(where: { $0.id == popover.view.item.id }) { popover.view.show(item, off: model.leftOut) } else { popover.close() }
+        }
+        if !isSameProject, !isHiddenOrHasHiddenAncestor { actions.onLookAtAgents?() }
     }
 
     private func showTimes() { listRows.forEach { $0.showTime() } }
@@ -188,14 +211,16 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
     override func viewDidUnhide() {
         super.viewDidUnhide()
         showTimes()
+        if model.project != nil { actions.onLookAtAgents?() }
     }
 
     private var typed: String { searchBox.isHidden ? "" : searchBox.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// The tiles and the lines for what is typed and picked. `settles`: what stays goes to its new place, what is new blends in.
     private func showList(settles: Bool = true) {
-        var shown: [NSView] = [marketTile, nameButton, editedButton]
+        var shown: [NSView] = [marketTile, agentsHeading, moreButton, nameButton, editedButton]
         shown += tiles
+        shown += agentTiles
         shown += listRows
         let old = shown.map { ($0, InkSettle.place(of: $0)) }
         let typed = typed
@@ -207,6 +232,10 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
             kit += rows.tools.filter { matches($0.item.name) }
         }
         if showsSkills { kit += rows.skills.filter { matches($0.skill.name, $0.skill.summary) } }
+        let fromAgents = model.agents.items.filter { ($0.group == .skill ? showsSkills : showsTools) && matches($0.name) }
+        let most = showsAllAgentItems || !typed.isEmpty ? fromAgents.count : Self.mostAgentItems
+        // (Never "Show 1 more".)
+        let shownItems = fromAgents.count <= most + 1 ? fromAgents : Array(fromAgents.prefix(most))
         var lines: [ProjectContextListRowView.Item] = []
         if filter == .everything || filter == .folders {
             lines += rows.folders.filter { matches($0.folder.name) }.map { row -> ProjectContextListRowView.Item in
@@ -242,6 +271,19 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
             }
             for tile in tiles where !kept.contains(where: { $0 === tile }) { tile.removeFromSuperview() }
             tiles = kept
+            let agentTilesBefore = Dictionary(agentTiles.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+            let keptAgentTiles = shownItems.enumerated().map { index, item -> ProjectContextTileView in
+                let tile = agentTilesBefore["agentItem:" + item.id] ?? ProjectContextTileView(itemID: item.id, kind: "agentItem")
+                if tile.superview == nil {
+                    document.addSubview(tile)
+                    isNew.append(tile)
+                }
+                tile.show(item, off: model.leftOut, at: index) { [weak self, weak tile] in if let tile { self?.open(item.id, at: tile) } }
+                tile.itemMenu = { [weak self] in self?.menu(of: item.id) ?? ItemMenu() }
+                return tile
+            }
+            for tile in agentTiles where !keptAgentTiles.contains(where: { $0 === tile }) { tile.removeFromSuperview() }
+            agentTiles = keptAgentTiles
             let linesBefore = Dictionary(listRows.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
             let keptLines = lines.enumerated().map { index, item -> ProjectContextListRowView in
                 let key = "\(item.row.itemKind):\(item.row.itemID)"
@@ -258,26 +300,29 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
             var items: [KeyedItemView] = instructions.isHidden ? [] : [instructions]
             items += tiles
             if !marketTile.isHidden { items.append(marketTile) }
+            items += agentTiles
             items += listRows
             return items
         }
         kitHeading.isHidden = tiles.isEmpty && marketTile.isHidden
-        kitHeading.stringValue = filter == .tools ? "Tools" : filter == .skills ? "Skills" : "Tools and skills"
+        agentsHeading.isHidden = agentTiles.isEmpty
+        moreButton.isHidden = shownItems.count == fromAgents.count
+        moreButton.title = "Show \(fromAgents.count - shownItems.count) more"
         nameButton.isHidden = listRows.isEmpty
         editedButton.isHidden = listRows.isEmpty
         nameButton.title = order == .name ? "Name ↑" : "Name"
         editedButton.title = order == .edited ? "Edited ↓" : "Edited"
         addButton.isHidden = model.isArchived
         filterButton.isOn = filter != .everything
-        emptyLabel.stringValue = if !typed.isEmpty { tiles.isEmpty && listRows.isEmpty ? "Nothing here by that name." : "" }
+        emptyLabel.stringValue = if !typed.isEmpty { tiles.isEmpty && agentTiles.isEmpty && listRows.isEmpty ? "Nothing here by that name." : "" }
             else if !listRows.isEmpty { "" }
             else {
                 switch filter {
                 case .everything: "No folders or notes yet."
                 case .folders: "No folders yet."
                 case .notes: "No notes yet."
-                case .tools: tiles.isEmpty && marketTile.isHidden ? "No tools." : ""
-                case .skills: tiles.isEmpty && marketTile.isHidden ? "No skills." : ""
+                case .tools: tiles.isEmpty && agentTiles.isEmpty && marketTile.isHidden ? "No tools." : ""
+                case .skills: tiles.isEmpty && agentTiles.isEmpty && marketTile.isHidden ? "No skills." : ""
                 }
             }
         emptyLabel.setAccessibilityLabel(emptyLabel.stringValue)
@@ -290,6 +335,48 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
         isNew.forEach { run.fadeIn($0) }
         settling = run
         run.start()
+    }
+
+    // MARK: From your agents
+
+    /// Three rows of six.
+    static let mostAgentItems = 18
+
+    private func item(_ id: String) -> ProjectAgentItem? { model.agents.items.first { $0.id == id } }
+
+    private func open(_ id: String, at tile: ProjectContextTileView) {
+        guard let item = item(id) else { return }
+        agentPopover?.close()
+        let popover = ProjectAgentItemPopover(item, off: model.leftOut)
+        popover.view.onSwitch = { [weak self, weak popover] kind, isOn in
+            guard let self, let popover, let item = self.item(id) else { return }
+            // (Nothing changed, so the switch goes back.)
+            if self.actions.onSwitchAgentItem?(item, kind, isOn) != true { popover.view.show(item, off: self.model.leftOut) }
+        }
+        popover.view.settingsButton.onPress = { [weak self, weak popover] in
+            popover?.close()
+            self?.actions.onOpenAgentSettings?(item.agents.first)
+        }
+        popover.onClose = { [weak self, weak popover] in if self?.agentPopover === popover { self?.agentPopover = nil } }
+        agentPopover = popover
+        popover.show(at: tile)
+    }
+
+    func menu(of id: String) -> ItemMenu {
+        var menu = ItemMenu()
+        guard let item = item(id) else { return menu }
+        for owner in item.owners {
+            let kind = owner.kind, name = AereAgent(kind: kind).displayName, isOn = item.isOn(for: kind, model.leftOut)
+            menu.own.append(.action(.init(owner.leftOut == nil ? "\(name) (Always On)" : name, "aere.context.agentItem.menu.\(kind.rawValue)",
+                                          isEnabled: owner.leftOut != nil, isOn: isOn) { [weak self] in
+                _ = self?.actions.onSwitchAgentItem?(item, kind, !isOn)
+            }))
+        }
+        menu.own.append(.separator)
+        menu.own.append(.action(.init("Open in Settings", "aere.context.agentItem.menu.settings") { [weak self] in
+            self?.actions.onOpenAgentSettings?(item.agents.first)
+        }))
+        return menu
     }
 
     /// (Tests) The line that says there is nothing.
@@ -398,6 +485,8 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
 
     private static let barHeight: CGFloat = 48
 
+    private static func columns(_ width: CGFloat) -> Int { min(6, max(2, Int((width + 8) / 92))) }
+
     override func layout() {
         super.layout()
         let pad = Self.padding, middle = Self.barHeight / 2 + 4
@@ -419,11 +508,25 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
         if !grid.isEmpty {
             kitHeading.frame = NSRect(x: pad, y: y, width: inner, height: 18)
             y += 26
-            let columns = min(6, max(2, Int((inner + 8) / 92))), side = (inner + 12) / CGFloat(columns), height = ProjectContextTileView.height
+            let columns = Self.columns(inner), side = (inner + 12) / CGFloat(columns), height = ProjectContextTileView.height
             for (index, tile) in grid.enumerated() {
                 tile.frame = NSRect(x: (pad - 6 + CGFloat(index % columns) * side).rounded(), y: y + CGFloat(index / columns) * height, width: side.rounded(.down), height: height)
             }
             y += CGFloat((grid.count + columns - 1) / columns) * height + 20
+        }
+        if !agentTiles.isEmpty {
+            agentsHeading.frame = NSRect(x: pad - 4, y: y - 2, width: agentsHeading.preferredWidth, height: 22)
+            y += 26
+            let columns = Self.columns(inner), side = (inner + 12) / CGFloat(columns), height = ProjectContextTileView.agentHeight
+            for (index, tile) in agentTiles.enumerated() {
+                tile.frame = NSRect(x: (pad - 6 + CGFloat(index % columns) * side).rounded(), y: y + CGFloat(index / columns) * height, width: side.rounded(.down), height: height)
+            }
+            y += CGFloat((agentTiles.count + columns - 1) / columns) * height
+            if !moreButton.isHidden {
+                moreButton.frame = NSRect(x: pad - 4, y: y + 4, width: moreButton.preferredWidth, height: 22)
+                y += 28
+            }
+            y += 20
         }
         if !listRows.isEmpty {
             nameButton.frame = NSRect(x: pad - 4, y: y, width: nameButton.preferredWidth, height: 22)

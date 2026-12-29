@@ -29,8 +29,8 @@ nonisolated struct ProjectChatKit: Equatable, Sendable {
     var instructions: String?
     /// The same words in a file, for an agent that reads them from one (OpenCode).
     var instructionsFile: URL?
-    /// Servers of the agent's own settings that are off in this project (`ProjectSharedTools`).
-    var hiddenServers: [String] = []
+    /// What the agent has for every chat and this project goes without (`ProjectSharedTools`).
+    var leftOut = AgentChatLeftOut()
 }
 
 @MainActor

@@ -49,7 +49,7 @@ extension TabPage {
     }
 
     /// For each page from its start, in all of its frames.
-    var lookScript: WKUserScript { WKUserScript(source: PhoneLookScript.source(on: turning.next.isTurned), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner) }
+    var lookScript: WKUserScript { WKUserScript(source: PhoneLookScript.source(for: turning.next), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner) }
 
     private func isDark(_ look: SiteLook) -> Bool { look.isDark(app: model?.isDark == true) }
     private var here: URL? { web.backForwardList.currentItem?.url ?? url }
@@ -113,10 +113,10 @@ extension TabPage {
         turning.frames = []
         // (It may have been chosen while the page was on its way.)
         wearHere()
-        let isBaked = turning.next.isTurned
+        let isBaked = turning.next.isLike(turning.look)
         guard turning.look.isTurned, !isFile else {
             turning.isDue = false
-            if isBaked || turning.isBack { runLook() }
+            if !isBaked || turning.isBack { runLook() }
             return show(nil, behind: nil)
         }
         turning.isDue = true
@@ -164,14 +164,14 @@ extension TabPage {
     func followLook() {
         let old = turning.look
         wearHere()
-        guard old.isTurned != turning.look.isTurned else { return }
+        guard !old.isLike(turning.look) else { return }
         runLook()
         if !turning.look.isTurned { show(nil, behind: nil) }
     }
 
     /// `andAsks`: the page says once more how it is drawn.
     private func runLook(andAsks: Bool = false) {
-        let source = PhoneLookScript.source(on: turning.look.isTurned)
+        let source = PhoneLookScript.source(for: turning.look)
         web.callAsyncJavaScript(source + (andAsks ? "\nwindow.__aereLookTell?.();" : ""), in: nil, in: .corner)
         for frame in turning.frames { run(source, in: frame) }
     }
@@ -186,11 +186,11 @@ extension TabPage {
     fileprivate func heardLook(_ news: [String: Any], in frame: WKFrameInfo) {
         switch news["kind"] as? String {
         case "look":
-            guard !frame.isMainFrame, let on = news["on"] as? Bool else { return }
+            guard !frame.isMainFrame, let on = news["on"] as? Bool, let isChosen = news["chosen"] as? Bool else { return }
             // (One that loads again and again is here each time: the oldest go first.)
             if turning.frames.count >= 300 { turning.frames.removeFirst() }
             turning.frames.append(frame)
-            if on != turning.look.isTurned { run(PhoneLookScript.source(on: turning.look.isTurned), in: frame) }
+            if on != turning.look.isTurned || isChosen != turning.look.isChosen { run(PhoneLookScript.source(for: turning.look), in: frame) }
         case "paint":
             guard frame.isMainFrame, turning.look.isTurned, !turning.isOff else { return }
             turning.isDue = false
@@ -211,8 +211,9 @@ extension TabPage {
             web.superview?.insertSubview(picture, aboveSubview: web)
         }
         turning.isOff = true
-        web.callAsyncJavaScript(PhoneLookScript.source(on: false), in: nil, in: .corner)
-        for frame in turning.frames { run(PhoneLookScript.source(on: false), in: frame) }
+        let off = PhoneLookScript.source(for: SiteLook())
+        web.callAsyncJavaScript(off, in: nil, in: .corner)
+        for frame in turning.frames { run(off, in: frame) }
         return { [weak self] in
             self?.turning.isOff = false
             self?.runLook()

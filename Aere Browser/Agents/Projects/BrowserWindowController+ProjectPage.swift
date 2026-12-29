@@ -109,6 +109,7 @@ extension BrowserWindowController {
         wireProjectInstructions(context)
         wireProjectSharedTools(context)
         wireProjectChanges(context)
+        wireProjectAgentItems(context)
         context.onAddFolder = { [weak self] in self?.pickProjectFolders { urls in self?.addProjectFolders(urls) } }
         context.onAddFolders = { [weak self] urls in self?.addProjectFolders(urls) }
         context.onRemoveFolder = { [weak self] index in self?.removeProjectFolder(at: index) }
@@ -248,7 +249,7 @@ extension BrowserWindowController {
                      plugins: ProjectPlugins.plugins(in: project.id).map { ProjectContextView.PluginItem($0, in: project.id) },
                      // (A plugin's tools are in its row.)
                      tools: ProjectKit.tools(in: project.id).filter { $0.plugin == nil }.map { ProjectContextView.ToolItem($0) },
-                     sharedOff: ProjectSharedTools.off(in: project.id),
+                     agents: project.isArchived ? .init() : ProjectAgentItems.look(), leftOut: ProjectSharedTools.leftOut(in: project.id),
                      skills: ProjectSkills.skills(in: project.id), folders: project.folders,
                      missing: missing,
                      folderDates: ProjectFolderPresence.dates.filter { date in project.folders.contains { $0.path == date.key } },

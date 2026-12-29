@@ -48,6 +48,12 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
         static let inUse = "InUse"
         /// Programs an agent's commands find before the Mac's own of that name (`bin`).
         static let programs = "Programs"
+        /// Programs that Antigravity fetches and signs in by itself (`binaries.json`).
+        static let fetched = "Fetched"
+        /// A command that makes what a server asks for when it is connected to (Claude Code's `headersHelper`).
+        static let connecting = "Connecting"
+        /// What draws the line under a helper agent (`subagentStatusLine` in the plugin's `settings.json`).
+        static let statusLine = "SubagentStatusLine"
         var command: String
     }
 
@@ -63,6 +69,8 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
     var agents: [String] = []
     var hooks: [Hook] = []
     var hasLanguageServers = false
+    /// The ChatGPT apps it uses (Codex, and only where the agent itself gets the plugin).
+    var apps: [String]?
 
     var isEmpty: Bool { skills.isEmpty && servers.isEmpty && commands.isEmpty && agents.isEmpty && hooks.isEmpty && !hasLanguageServers }
 
@@ -70,6 +78,17 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
     var keyNames: [String] {
         var seen: Set<String> = []
         return servers.flatMap(\.recipe.keyNames).filter { seen.insert($0).inserted }
+    }
+
+    /// What it runs or reaches by itself and `old` doesn't (all of it without an `old`); nil: nothing. Both read in the same way.
+    func more(than old: ProjectPluginContents?) -> ProjectPluginContents? {
+        var more = ProjectPluginContents()
+        more.servers = servers.filter { server in old?.servers.contains { $0.recipe == server.recipe } != true }
+        more.unusable = unusable.filter { old?.unusable[$0.key] != $0.value }
+        more.hooks = hooks.filter { old?.hooks.contains($0) != true }
+        let new = (apps ?? []).filter { old?.apps?.contains($0) != true }
+        more.apps = new.isEmpty ? nil : new
+        return more == ProjectPluginContents() ? nil : more
     }
 
     /// Whether the servers that are at what was typed for `name` have an address with it.
@@ -88,26 +107,41 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
     /// read: the person is to see all that would run before they add it. Each list is written again as Aere understood it, so
     /// that an agent can't read another meaning in it (a name that is there twice, say).
     /// `isAntigravity`: from its marketplace, whose plugins have files of their own that mean something to it only.
-    static func read(_ folder: URL, isAntigravity: Bool = false) throws -> ProjectPluginContents {
-        let reader = Reader(root: folder, isAntigravity: isAntigravity)
+    /// `isWhole`: the agent itself gets the plugin, not a project. Then what only the agent can use is in it too: `unusable` has
+    /// the servers Aere can't start, each as it is written. An agent has its own order of the plugin's manifests, and of two servers
+    /// with one name: what any of them says is in it.
+    static func read(_ folder: URL, isAntigravity: Bool = false, isWhole: Bool = false) throws -> ProjectPluginContents {
+        let reader = Reader(root: folder, isAntigravity: isAntigravity, isWhole: isWhole)
         // (Google's own for its services: Antigravity fetches their programs and signs them in.)
-        if isAntigravity, reader.list("binaries.json") != nil {
+        let fetched = isAntigravity ? reader.list("binaries.json") : nil
+        if fetched != nil, !isWhole {
             throw AgentToolsFailure("It works only in Antigravity, which has programs and a sign-in of its own for it.")
         }
-        let manifest = manifests.lazy.compactMap { reader.object($0) }.first ?? [:]
+        let said = isWhole ? manifests.compactMap { reader.object($0) } : Array(manifests.lazy.compactMap { reader.object($0) }.prefix(1))
+        let manifest = said.first ?? [:]
+        func all(_ find: ([String: Any]) -> Any?) -> [Any] { said.compactMap(find).flatMap { $0 as? [Any] ?? [$0] } }
+        func paths(_ key: String) -> [String] { all { $0[key] }.compactMap { $0 as? String } }
         var contents = ProjectPluginContents()
         contents.name = (manifest["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         contents.version = (manifest["version"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        contents.skills = reader.skills(["skills"] + words(manifest["skills"]))
-        contents.commands = reader.texts(["commands"] + words(manifest["commands"]))
-        contents.commands += (manifest["commands"] as? [String: Any] ?? [:]).keys.sorted().filter { !contents.commands.contains($0) }
-        contents.agents = reader.texts(["agents"] + words(manifest["agents"]))
-        let experimental = manifest["experimental"] as? [String: Any] ?? [:]
-        let languages = reader.languageServers(manifest["lspServers"])
-        contents.hooks = reader.hooks(manifest["hooks"]) + reader.monitors(experimental["monitors"] ?? manifest["monitors"]) + languages
-            + reader.ownScripts() + reader.programs()
+        contents.skills = reader.skills(["skills"] + paths("skills"))
+        contents.commands = reader.texts(["commands"] + paths("commands"))
+        for one in said {
+            for name in (one["commands"] as? [String: Any] ?? [:]).keys.sorted() where !contents.commands.contains(name) { contents.commands.append(name) }
+        }
+        contents.agents = reader.texts(["agents"] + paths("agents"))
+        let languages = reader.languageServers(all { $0["lspServers"] })
+        let monitors = all { ($0["experimental"] as? [String: Any])?["monitors"] ?? $0["monitors"] }
+        contents.hooks = reader.hooks(all { $0["hooks"] })
+        contents.hooks += reader.monitors(monitors)
+        contents.hooks += languages
+        contents.hooks += reader.ownScripts()
+        contents.hooks += reader.programs()
+        contents.hooks += reader.statusLine()
+        if let fetched { contents.hooks.append(Hook(event: Hook.fetched, command: Reader.text(fetched))) }
         contents.hasLanguageServers = !languages.isEmpty
-        reader.servers(manifest["mcpServers"], into: &contents)
+        reader.servers(all { $0["mcpServers"] }, into: &contents)
+        if isWhole { contents.apps = reader.apps(all { $0["apps"] }) }
         if let name = reader.unreadable.first {
             throw AgentToolsFailure("Aere can’t read \(name) in it, so it can’t show you everything it would run. It wasn’t added.")
         }
@@ -118,19 +152,25 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
     static let manifests = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugin.json"]
 
     /// "a" or ["a", "b"].
-    private static func words(_ value: Any?) -> [String] { (value as? String).map { [$0] } ?? value as? [String] ?? [] }
+    fileprivate static func words(_ value: Any?) -> [String] { (value as? String).map { [$0] } ?? value as? [String] ?? [] }
 
     private final class Reader {
         let root: URL
-        let isAntigravity: Bool
+        let isAntigravity: Bool, isWhole: Bool
         private var manager: FileManager { .default }
         /// Lists that are there and can't be read.
         private(set) var unreadable: [String] = []
         private var lists: [URL: Any] = [:]
 
-        init(root: URL, isAntigravity: Bool) {
+        init(root: URL, isAntigravity: Bool, isWhole: Bool) {
             self.root = root
             self.isAntigravity = isAntigravity
+            self.isWhole = isWhole
+        }
+
+        /// As it is written, on one line.
+        static func text(_ value: Any) -> String {
+            (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed])).map { String(decoding: $0, as: UTF8.self) } ?? "?"
         }
 
         /// A place in the plugin; nil for one outside it.
@@ -158,10 +198,10 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
             }
         }
 
-        /// The objects of `value` (one, a list of them, or files with one), after those in `files`.
-        private func objects(_ files: [String], _ value: Any?) -> [[String: Any]] {
+        /// The objects in `values` (themselves, or files with one), after those in `files`.
+        private func objects(_ files: [String], _ values: [Any]) -> [[String: Any]] {
             var found = files.compactMap(object)
-            for value in value as? [Any] ?? [value as Any] {
+            for value in values {
                 if let path = value as? String { object(path).map { found.append($0) } }
                 if let object = value as? [String: Any] { found.append(object) }
             }
@@ -218,7 +258,7 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
 
         // MARK: Hooks
 
-        func hooks(_ manifest: Any?) -> [Hook] {
+        func hooks(_ manifest: [Any]) -> [Hook] {
             var found: [Hook] = []
             func add(_ hook: Hook) { if !found.contains(hook) { found.append(hook) } }
             // (Antigravity has its own at the top, which only it runs.)
@@ -231,21 +271,49 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
                     }
                 }
             }
+            if isAntigravity, isWhole, let own = list("hooks.json") { named(own, event: "Hook").forEach(add) }
             return found
+        }
+
+        /// Antigravity's own: groups with a name of their maker's, and in each what runs at which event. What is in a shape Aere
+        /// doesn't know is as it is written, also beside what it knows.
+        private func named(_ value: Any, event: String) -> [Hook] {
+            if let list = value as? [Any] {
+                return list.flatMap { one in one is [Any] || one is [String: Any] ? named(one, event: event) : [Hook(event: event, command: one as? String ?? Self.text(one))] }
+            }
+            guard let object = value as? [String: Any], !object.isEmpty else { return [] }
+            if object["command"] != nil || object["prompt"] != nil || object["url"] != nil { return [Hook(event: event, command: line(object))] }
+            let inside = object.sorted { $0.key < $1.key }.filter { $0.value is [Any] || $0.value is [String: Any] }
+            // (One with nothing but words: "matcher", or something of its own.)
+            guard !inside.isEmpty else { return [Hook(event: event, command: Self.text(object))] }
+            return inside.flatMap { key, value in named(value, event: key == "hooks" ? event : key) }
+        }
+
+        /// Claude Code takes one thing that runs from a plugin's own settings.
+        func statusLine() -> [Hook] {
+            // (Any program may have a file of that name: one that isn't a list of settings is nothing to Claude Code either.)
+            guard let file = place("settings.json"), let data = try? Data(contentsOf: file), let settings = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let line = settings["subagentStatusLine"] else { return [] }
+            lists[file] = settings
+            return [Hook(event: Hook.statusLine, command: (line as? [String: Any]).map(self.line) ?? Self.text(line))]
+        }
+
+        /// The names of the ChatGPT apps in Codex's `.app.json`.
+        func apps(_ manifest: [Any]) -> [String]? {
+            let names = Set(objects([".app.json"], manifest).flatMap { (($0["apps"] as? [String: Any]) ?? $0).keys })
+            return names.isEmpty ? nil : names.sorted()
         }
 
         /// What it runs, as in Terminal; one Aere has no words for, as it is written.
         private func line(_ hook: [String: Any]) -> String {
-            guard let runs = (hook["command"] ?? hook["prompt"] ?? hook["url"]) as? String else {
-                return (try? JSONSerialization.data(withJSONObject: hook, options: [.sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) } ?? "?"
-            }
+            guard let runs = (hook["command"] ?? hook["prompt"] ?? hook["url"]) as? String else { return Self.text(hook) }
             return ([runs] + (hook["args"] as? [Any] ?? []).map { AgentToolsDraft.shellQuoted("\($0)") }).joined(separator: " ")
         }
 
         /// Programs that run beside every chat.
-        func monitors(_ manifest: Any?) -> [Hook] {
+        func monitors(_ manifest: [Any]) -> [Hook] {
             var entries = list("monitors/monitors.json") as? [Any] ?? []
-            for value in manifest as? [Any] ?? [manifest as Any] {
+            for value in manifest {
                 if let path = value as? String { entries += list(path) as? [Any] ?? [] } else { entries.append(value) }
             }
             var found: [Hook] = []
@@ -256,11 +324,16 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
             return found
         }
 
-        func languageServers(_ manifest: Any?) -> [Hook] {
-            objects([".lsp.json"], manifest).flatMap { source in
-                ((source["lspServers"] as? [String: Any]) ?? source).sorted { $0.key < $1.key }.compactMap { $0.value as? [String: Any] }
-                    .map { Hook(event: Hook.languageServer, command: line($0)) }
+        func languageServers(_ manifest: [Any]) -> [Hook] {
+            var found: [Hook] = []
+            for source in objects([".lsp.json"], manifest) {
+                for (_, entry) in ((source["lspServers"] as? [String: Any]) ?? source).sorted(by: { $0.key < $1.key }) {
+                    guard let entry = entry as? [String: Any] else { continue }
+                    let hook = Hook(event: Hook.languageServer, command: line(entry))
+                    if !found.contains(hook) { found.append(hook) }
+                }
             }
+            return found
         }
 
         /// Skills, commands and helper agents that say, above their text, that scripts run while they are used.
@@ -283,25 +356,55 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
 
         // MARK: Servers
 
-        func servers(_ manifest: Any?, into contents: inout ProjectPluginContents) {
-            let bundles = (manifest as? [Any] ?? [manifest as Any]).compactMap { $0 as? String }.filter { !$0.lowercased().hasSuffix(".json") }
-            for bundle in bundles { contents.unusable[(bundle as NSString).lastPathComponent] = "It’s a bundle, which Aere can’t open." }
-            let others = (manifest as? [Any])?.filter { ($0 as? String).map { !bundles.contains($0) } ?? true } ?? (bundles.isEmpty ? manifest : nil)
+        /// Words of an entry that Aere shows, or that change nothing about what runs or where it goes.
+        private static let known: Set<String> = [
+            "type", "url", "serverUrl", "httpUrl", "command", "args", "env", "cwd", "headers", "http_headers", "bearer_token_env_var", "authProviderType", "headersHelper",
+            "variables", "name", "title", "description", "note", "timeout", "startup_timeout_sec", "tool_timeout_sec", "enabled", "disabled", "required", "oauth", "scopes",
+            "enabled_tools", "disabled_tools", "alwaysLoad",
+        ]
+
+        /// Whether all that `entry` says is in its recipe.
+        private static func isKnown(_ entry: [String: Any]) -> Bool {
+            entry.keys.allSatisfy(known.contains) && (entry["args"] == nil || entry["args"] is [String])
+        }
+
+        func servers(_ manifest: [Any], into contents: inout ProjectPluginContents) {
+            let bundles = manifest.compactMap { $0 as? String }.filter { !$0.lowercased().hasSuffix(".json") }
+            for bundle in bundles { contents.unusable[(bundle as NSString).lastPathComponent] = isWhole ? bundle : "It’s a bundle, which Aere can’t open." }
+            let others = manifest.filter { ($0 as? String).map { !bundles.contains($0) } ?? true }
             var sources = objects([".mcp.json", "mcp_config.json"], others)
-            // (Another name for it, which Antigravity takes too.)
-            if isAntigravity, sources.isEmpty { sources = objects(["mcp.json"], nil) }
+            // (Another name for it, which Antigravity takes too, and Codex beside a `plugin.json` at the top.)
+            if isAntigravity ? sources.isEmpty : isWhole && object("plugin.json") != nil { sources += objects(["mcp.json"], []) }
+            func leaveOut(_ name: String, _ entry: [String: Any]) {
+                let text = Self.text(entry)
+                var free = name, count = 1
+                while let there = contents.unusable[free], there != text {
+                    count += 1
+                    free = "\(name) (\(count))"
+                }
+                contents.unusable[free] = text
+            }
             for source in sources {
                 for (name, entry) in ((source["mcpServers"] as? [String: Any]) ?? source).sorted(by: { $0.key < $1.key }) {
-                    guard let entry = entry as? [String: Any], !contents.servers.contains(where: { $0.name == name }) else { continue }
-                    guard contents.servers.count < ProjectPluginContents.maxServers else {
+                    // (Agents don't agree on which of two with one name counts: whole, both are there.)
+                    guard let entry = entry as? [String: Any], isWhole || !contents.servers.contains(where: { $0.name == name }) else { continue }
+                    guard isWhole || contents.servers.count < ProjectPluginContents.maxServers else {
                         contents.unusable[name] = "It has more than \(ProjectPluginContents.maxServers) servers."
+                        continue
+                    }
+                    if isWhole, let helper = entry["headersHelper"] {
+                        let hook = Hook(event: Hook.connecting, command: helper as? String ?? Self.text(helper))
+                        if !contents.hooks.contains(hook) { contents.hooks.append(hook) }
+                    }
+                    if isWhole, !Self.isKnown(entry) {
+                        leaveOut(name, entry)
                         continue
                     }
                     switch recipe(entry) {
                     case .success(var recipe):
                         var asks = asks(entry)
                         if isAntigravity, let why = signIn(of: name, in: &recipe, asks: &asks) {
-                            contents.unusable[name] = why
+                            if isWhole { leaveOut(name, entry) } else { contents.unusable[name] = why }
                             continue
                         }
                         // "Log level (default: info)."
@@ -310,9 +413,10 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
                                 && recipe.uses(of: ask.key) == ProjectToolRecipe(environment: recipe.environment).uses(of: ask.key)
                         }.keys.sorted()
                         if !optional.isEmpty { recipe.optional = optional }
+                        guard !contents.servers.contains(where: { $0.name == name && $0.recipe == recipe }) else { continue }
                         contents.servers.append(Server(name: name, recipe: recipe))
                         if !asks.isEmpty { contents.asks = (contents.asks ?? [:]).merging(asks) { first, _ in first } }
-                    case .failure(let why): contents.unusable[name] = why.message
+                    case .failure(let why): if isWhole { leaveOut(name, entry) } else { contents.unusable[name] = why.message }
                     }
                 }
             }

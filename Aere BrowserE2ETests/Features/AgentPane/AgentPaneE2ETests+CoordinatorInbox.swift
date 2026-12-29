@@ -919,6 +919,36 @@ extension AgentPaneE2ETests {
         XCTAssertNil(ProjectInbox.owedSince[space.id], "now they know")
     }
 
+    /// (2026-12-29) What it wrote last unfolds, also when it wrote nothing about a note after that: what it writes next isn't folded either.
+    func testWhatUnfoldsLeavesNothingFoldedAfterIt() async throws {
+        _ = paneRig()
+        let (controller, _, space) = try inboxProject("unfold-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let one = try await startPersonThread(controller, space.id, task: "First piece")
+        let two = try await startPersonThread(controller, space.id, task: "Second piece")
+        _ = await waitUntil(timeout: 8) { one.phase == .ready && two.phase == .ready && ProjectInbox.waitingNotes(in: space.id).count == 2 }
+        func told() -> Int { coordinator.entries.filter { $0.from == AgentPaneChat.aereNoteSource }.count }
+        func deliver(_ count: Int) async {
+            XCTAssertTrue(ProjectInbox.deliverNotes(space.id))
+            _ = await waitUntil(timeout: 8) { told() == count && coordinator.phase == .ready }
+            XCTAssertEqual(told(), count)
+        }
+        await deliver(1)
+        XCTAssertTrue(one.send("[slow] go on", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 8) { one.phase == .running }
+        ProjectSpaces.addReport(from: two, text: "The second piece is done.")
+        await deliver(2)
+        ProjectSpaces.addReport(from: two, text: "[silent]")
+        await deliver(3)
+        XCTAssertEqual(coordinator.entries.filter(\.foldsAnswer).count, 2)
+        one.cancel()
+        _ = await waitUntil(timeout: 5) { !one.isBusy }
+        ProjectInbox.tellWhatIsOwed(space.id)
+        XCTAssertNil(ProjectInbox.owedSince[space.id])
+        XCTAssertEqual(coordinator.entries.filter(\.foldsAnswer).count, 0)
+        XCTAssertEqual(told(), 3, "it needed no turn for that")
+    }
+
     /// (2026-12-29) A thread that can't go on says so with its report: the person hears of it at once, also away.
     func testAStuckThreadIsToldAtOnce() async throws {
         _ = paneRig()
@@ -951,6 +981,9 @@ extension AgentPaneE2ETests {
         guard case .user(let text, _)? = told?.kind else { return XCTFail("no note") }
         XCTAssertTrue(text.contains("t1 still works. The person sees what you write now."), text)
         XCTAssertEqual(told?.foldsAnswer, false, "the person reads this one")
+        // One notification until they are back, however often it says so.
+        ProjectSpaces.addReport(from: two, text: "The key is still missing.", isStuck: true)
+        XCTAssertEqual(recording.notes.filter { $0.identifier == note.identifier }.map(\.body), ["The key is missing."])
         ProjectInbox.isAppActive = { true }
         ProjectInbox.cameBack()
         XCTAssertFalse(recording.currentNotes.contains(note.identifier))
@@ -1332,7 +1365,7 @@ extension AgentPaneE2ETests {
         let asked = await projectCall(mcp, ProjectMCPTools.askTool, ["question": "Which database?", "options": ["Postgres", "SQLite"],
                                                                      "header": "Database"])
         XCTAssertFalse(asked.isError, asked.text)
-        XCTAssertTrue(asked.text.contains("End your turn now"), asked.text)
+        XCTAssertTrue(asked.text.contains("comes as your next message"), asked.text)
         XCTAssertEqual(thread.localQuestions.count, 1)
         XCTAssertEqual(thread.pendingPermission?.question?.text, "Which database?")
 

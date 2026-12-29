@@ -125,8 +125,8 @@ enum ProjectMCPTools {
         + "working at the same time) with start_thread, one per independent part, all in the same turn, then combine "
         + "their reports for the person. Yourself, do only a quick answer, a few lookups in the project's files or "
         + "one small edit. First read the aere-projects skill. Parts are, for example, a mockup and a build, or several "
-        + "sites; work whose steps depend on each other goes to one thread. Tell the person what you started. You decide "
-        + "how many threads the work needs: there is no limit. Give a finished thread its next part with message_thread. Another "
+        + "sites; work whose steps depend on each other goes to one thread. Tell the person what you started. Give "
+        + "a finished thread its next part with message_thread. Another "
         + "project's coordinator is in Aere too: write to it with message_thread's project, not with your own tools for "
         + "other sessions. Only when the person asks to decide first, propose them with propose_threads instead. " + memoryRole
     }
@@ -269,8 +269,8 @@ enum ProjectMCPTools {
         case askTool:
             ("Ask the person a question with a few choices: Aere shows it as a card in your chat and in the project's "
                 + "Needs you list, and the person picks one (or writes their own answer, or skips). Use it only for a "
-                + "decision that is the person's to make. It returns at once: end your turn, and Aere sends the person's pick "
-                + "as your next message. At most \(AgentPaneChat.maxLocalQuestions) waiting at once.",
+                + "decision that is the person's to make. It returns at once, and the person's pick comes as your next message, once this turn has ended. "
+                + "At most \(AgentPaneChat.maxLocalQuestions) waiting at once.",
              ["question": ["type": "string", "description": "One clear question."],
               "options": ["type": "array", "maxItems": maxAskChoices, "items": ["type": "string"],
                           "description": "2 to \(maxAskChoices) short choices, the one you recommend first. Leave out for an open question."],
@@ -340,7 +340,7 @@ enum ProjectMCPTools {
                 if isDone {
                     if let refusal = await ProjectThreadSafety.doneRefusal(for: chat) { return text(refusal) }
                     chat.resolvesWhenTurnEnds = true
-                    return text("Dropped the repeated report. Your thread is resolved when this turn ends; end it now.")
+                    return text("Dropped the repeated report. Your thread is resolved when this turn ends.")
                 }
                 return text("Dropped: you just reported that.")
             case .tooMany(let why): return error("Not reported: \(why). Put it in one report, or wait a minute.")
@@ -359,7 +359,7 @@ enum ProjectMCPTools {
                 // (2026-12-18, thread safety) Done means committed: a copy with uncommitted changes is asked to commit first, once.
                 if let refusal = await ProjectThreadSafety.doneRefusal(for: chat) { return text(refusal) }
                 chat.resolvesWhenTurnEnds = true
-                return text("Reported. The person and the coordinator see it. Your thread is resolved when this turn ends; end it now.")
+                return text("Reported. The person and the coordinator see it. Your thread is resolved when this turn ends.")
             }
             return text("Reported. The person and the coordinator see it.")
         }
@@ -587,7 +587,7 @@ enum ProjectMCPTools {
     }
 
     /// (2026-12-29) How many threads there are is the coordinator's choice, so it hears when the Mac can't take more at the moment.
-    static let shortOnMemory = "This Mac is short on memory: the thread starts when memory frees up or no other agent works, so don't wait for it in this turn."
+    static let shortOnMemory = "This Mac is short on memory: the thread starts when memory frees up or no other agent works."
 
     /// A thread by id: a running one, or one asleep since Aere restarted (its record; `wake` reopens it).
     enum Target {
@@ -813,9 +813,9 @@ enum ProjectMCPTools {
         let asked = AgentChatQuestion(header: header, text: question, options: options.map { .init(label: $0) },
                                       multiSelect: arguments["multi_select"] as? Bool ?? false, allowsOther: true)
         guard chat.askPerson(asked) else {
-            return error("\(AgentPaneChat.maxLocalQuestions) questions already wait for the person. Wait for their answers.")
+            return error("\(AgentPaneChat.maxLocalQuestions) questions already wait for the person.")
         }
-        return text("Asked. The person sees it as a card. End your turn now; Aere sends their pick as your next message.")
+        return text("Asked. The person sees it as a card; their pick comes as your next message, once this turn has ended.")
     }
 
     private static func readReports(in space: UUID, _ arguments: [String: Any]) -> [String: Any] {

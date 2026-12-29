@@ -564,6 +564,8 @@ Cards are entries that the person sees; none of them is sent to the agent.
     asked. It also holds only while the thread's latest message is the person's (not one from the coordinator or
     another thread). A command rule answers that exact command in that folder. The notice in the thread says which
     rule answered.
+    A command rule holds only where Aere knows that the command runs in the thread's folder (`ProjectShellPlace`), and rules for
+    changes and commands don't hold in a thread that only reads or plans. Where Aere can't tell, the person is asked.
     The coordinator's own questions are always asked.
   - These standing answers are listed, and can be taken back, under the project menu's "Things threads may do
     without asking…" (`aere.menu.project.allowed`); since 2026-12-26 in the project's settings

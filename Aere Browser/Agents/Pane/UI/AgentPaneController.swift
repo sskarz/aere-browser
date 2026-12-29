@@ -3047,7 +3047,7 @@ final class AgentPaneController {
     private func usageMenuItems() -> [AgentPaneMenuItem] {
         guard let chat else { return [] }
         return AgentInkwell.items(chat.usage, agent: chat.choice.displayName, details: usageDetails, span: usageSpan,
-                                  offersContextCommand: Self.canRunContextCommand(chat), tooOldForLimits: Self.tooOldForLimits(chat),
+                                  offersContextCommand: Self.canRunContextCommand(chat), tooOldForLimits: Self.tooOldForLimits(chat), notesMissingLimits: chat.choice.kind != .opencode,
                                   updateNote: Self.updateNote(chat))
     }
 

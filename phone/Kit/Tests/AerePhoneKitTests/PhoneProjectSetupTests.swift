@@ -22,6 +22,7 @@ final class PhoneProjectSetupTests: XCTestCase {
             return try XCTUnwrap(settings)
         }
         XCTAssertTrue(link.setsUpProjects)
+        link.beginSettings(of: project.id)
         let first = try await now(), folder = try XCTUnwrap(first.folders?.first)
         XCTAssertEqual(first.folders?.map(\.line), ["~/code"])
         XCTAssertEqual(folder.ownCopy, true)
@@ -42,6 +43,9 @@ final class PhoneProjectSetupTests: XCTestCase {
         let third = try await now()
         XCTAssertEqual(third.folders?.map(\.name), ["Letters"])
         link.endSettings(of: project.id)
+        XCTAssertNil(link.setups[project.id])
+        // Asked once more after its page is gone (the answer to a press on it): it isn't followed again.
+        _ = try await now()
         XCTAssertNil(link.setups[project.id])
         macs.sleep()
         macs.wake()

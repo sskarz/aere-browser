@@ -218,13 +218,29 @@ nonisolated struct CodexToolsHarness: AgentToolsHarness {
         let projectConfig = await AgentToolsFiles.offMain {
             project.flatMap { try? String(contentsOf: $0.appendingPathComponent(".codex/config.toml"), encoding: .utf8) }
         }
+        let settings = await settings()
         return Self.parseList(result.output).map { server in
             var server = server
             if let projectConfig, Self.declares(server.name, in: projectConfig) {
                 server.scope = .projectShared
                 server.managedElsewhere = "It's in this project's .codex/config.toml: remove it there."
+            } else if let settings, settings[server.name] == nil {
+                // (Codex lists its plugins' servers as if they were the person's, and doesn't say whose they are.)
+                server.scope = .plugin
+                server.managedElsewhere = "It comes with one of Codex's plugins: remove the plugin in Settings ▸ Plugins & Skills."
             }
             return server
+        }
+    }
+
+    /// The servers config.toml names, with their settings: none without such a file, nil when it can't be read.
+    private func settings() async -> [String: Set<String>]? {
+        let folder = program.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? program.home.appendingPathComponent(".codex", isDirectory: true)
+        let file = folder.appendingPathComponent("config.toml")
+        return await AgentToolsFiles.offMain {
+            guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
+            return (try? String(contentsOf: file, encoding: .utf8)).flatMap(AgentToolsOwnServers.codexSettings)
         }
     }
 
@@ -258,12 +274,9 @@ nonisolated struct CodexToolsHarness: AgentToolsHarness {
     func ownServers() async throws -> [AgentToolsOwnServer] {
         let result = await run(program, ["mcp", "list", "--json"], program.workFolder, AgentToolsCLI.listTimeout)
         guard result.succeeded else { throw AgentToolsFailure("Codex couldn't list its servers: \(result.reason).") }
-        let folder = program.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? program.home.appendingPathComponent(".codex", isDirectory: true)
-        let settings = await AgentToolsFiles.offMain {
-            (try? String(contentsOf: folder.appendingPathComponent("config.toml"), encoding: .utf8)).flatMap(AgentToolsOwnServers.codexSettings)
-        }
-        return try AgentToolsOwnServers.codex(result.output, settings: settings)
+        let settings = await settings()
+        // (One that isn't in its settings is a plugin's.)
+        return try AgentToolsOwnServers.codex(result.output, settings: settings).filter { settings?[$0.name] != nil || settings == nil }
     }
 
     func add(_ draft: AgentToolsDraft, project: URL?) async throws {
@@ -514,102 +527,5 @@ nonisolated struct OpenCodeToolsHarness: AgentToolsHarness {
 
     func signInHelp(_ server: AgentToolsServer) -> String {
         "OpenCode signs in to a server in Terminal: opencode mcp auth \(server.name)"
-    }
-}
-
-// MARK: - Editing a JSON(C) config file in place
-
-nonisolated enum AgentToolsConfigEdit {
-    /// `data` without the member at `path` (its key, value and one comma; comments, order and everything else as they
-    /// were). Nil when there is no such member.
-    static func removing(_ path: [String], from data: Data) throws -> Data? {
-        guard !path.isEmpty else { return nil }
-        let scan = try AgentConnectJSON.scan(data)
-        var object = scan.root
-        guard var open = scan.clean.firstIndex(of: UInt8(ascii: "{")) else { return nil }
-        for (depth, key) in path.enumerated() {
-            guard let index = object.members.lastIndex(where: { $0.key == key }) else { return nil }
-            let member = object.members[index]
-            if depth == path.count - 1 { return Data(removing(index, of: object, open: open, in: scan)) }
-            guard let nested = try? AgentConnectJSON.object(at: member.valueRange.lowerBound, in: scan) else { return nil }
-            open = member.valueRange.lowerBound
-            object = nested
-        }
-        return nil
-    }
-
-    private static let space = UInt8(ascii: " "), tab = UInt8(ascii: "\t"), newline = UInt8(ascii: "\n"), cr = UInt8(ascii: "\r")
-    private static let comma = UInt8(ascii: ","), slash = UInt8(ascii: "/"), star = UInt8(ascii: "*")
-
-    private static func isWhite(_ byte: UInt8) -> Bool { byte == space || byte == tab || byte == newline || byte == cr }
-
-    /// The first byte from `start` (before `limit`) that is neither white space nor inside a comment.
-    private static func skipTrivia(_ b: [UInt8], from start: Int, to limit: Int) -> Int {
-        var i = start
-        while i < limit {
-            if isWhite(b[i]) {
-                i += 1
-            } else if b[i] == slash, i + 1 < limit, b[i + 1] == slash {
-                while i < limit, b[i] != newline, b[i] != cr { i += 1 }
-            } else if b[i] == slash, i + 1 < limit, b[i + 1] == star {
-                i += 2
-                while i + 1 < limit, !(b[i] == star && b[i + 1] == slash) { i += 1 }
-                i = min(limit, i + 2)
-            } else {
-                break
-            }
-        }
-        return i
-    }
-
-    /// The object's bytes without member `index`: its key and value, its comma (the one after it, a trailing one
-    /// included; for the last member without one, the comma before it) and, when it had its line to itself, that line.
-    /// A comment before, after or beside it stays. Nothing else left: the object reads "{}".
-    private static func removing(_ index: Int, of object: AgentConnectJSON.ObjectInfo, open: Int,
-                                 in scan: AgentConnectJSON.Scan) -> [UInt8] {
-        let b = scan.bytes
-        let member = object.members[index]
-        let limit = index + 1 < object.members.count ? object.members[index + 1].keyRange.lowerBound : object.close
-        let afterValue = skipTrivia(b, from: member.valueRange.upperBound, to: limit)
-        let commaAfter: Int? = afterValue < limit && b[afterValue] == comma ? afterValue : nil
-        var commaBefore: Int?
-        if commaAfter == nil, index > 0 {
-            let before = skipTrivia(b, from: object.members[index - 1].valueRange.upperBound, to: member.keyRange.lowerBound)
-            if before < member.keyRange.lowerBound, b[before] == comma { commaBefore = before }
-        }
-        // A comment between the value and its comma stays: only up to the value then.
-        let ownEnd = commaAfter.map { gap in
-            (member.valueRange.upperBound..<gap).allSatisfy { isWhite(b[$0]) } ? gap + 1 : member.valueRange.upperBound
-        } ?? member.valueRange.upperBound
-        var start = member.keyRange.lowerBound
-        var lineStart = start
-        while lineStart > open + 1, b[lineStart - 1] == space || b[lineStart - 1] == tab { lineStart -= 1 }
-        var lineEnd = ownEnd
-        while lineEnd < limit, b[lineEnd] == space || b[lineEnd] == tab { lineEnd += 1 }
-        let startsLine = b[lineStart - 1] == newline || b[lineStart - 1] == cr
-        var end: Int
-        if startsLine, lineEnd < b.count, b[lineEnd] == newline || b[lineEnd] == cr {
-            // Its own line: the whole line goes (no blank line left).
-            start = lineStart
-            end = lineEnd + (b[lineEnd] == cr && lineEnd + 1 < b.count && b[lineEnd + 1] == newline ? 2 : 1)
-        } else {
-            // It shares its line (with a comment, the brace or another member): only it, its comma and the blanks after
-            // (or, when the comma before it goes, the blanks between that comma and it).
-            end = lineEnd
-            if let commaBefore, lineStart == commaBefore + 1 { start = lineStart }
-        }
-        // A comma kept by the comment rule above (after a comment): it goes on its own.
-        let strayComma = ownEnd == member.valueRange.upperBound ? commaAfter : nil
-        let removed: (Int) -> Bool = { ($0 >= start && $0 < end) || $0 == commaBefore || $0 == strayComma }
-        // Nothing but white space left between the braces: "{}".
-        if ((open + 1)..<object.close).allSatisfy({ removed($0) || isWhite(b[$0]) }) {
-            start = open + 1
-            end = object.close
-            commaBefore = nil
-        }
-        var drop = Set(start..<end)
-        if let commaBefore { drop.insert(commaBefore) }
-        if let strayComma { drop.insert(strayComma) }
-        return b.indices.filter { !drop.contains($0) }.map { b[$0] }
     }
 }

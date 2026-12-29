@@ -44,9 +44,12 @@ final class ProjectContextActions {
     var onSignInPlugin: ((String) -> Void)?
     var onSignOutPlugin: ((String) -> Void)?
     // (Project tools)
-    /// The agents' own servers are wanted; what was found goes to the box (`show`).
-    var onOpenShared: ((ProjectSharedToolsBox) -> Void)?
-    var onSwitchShared: ((ProjectSharedTool, Bool, ProjectSharedToolsBox) -> Void)?
+    /// (From your agents) They are on screen now: what each agent has is read, and what is found comes with the next model.
+    var onLookAtAgents: (() -> Void)?
+    /// On or off here for one agent, or (nil) for every agent that can leave it out. False when it couldn't be saved.
+    var onSwitchAgentItem: ((ProjectAgentItem, AgentPaneAgentKind?, Bool) -> Bool)?
+    /// Settings ▸ Plugins & Skills, at an agent's page.
+    var onOpenAgentSettings: ((AgentPaneAgentKind?) -> Void)?
     /// "Your own tool…" and "Skill folder…", without the marketplace.
     var onAddOwnTool: (() -> Void)?
     var onAddOwnSkill: (() -> Void)?
