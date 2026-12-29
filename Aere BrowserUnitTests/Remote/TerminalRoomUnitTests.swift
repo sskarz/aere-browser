@@ -14,7 +14,8 @@ final class TerminalRoomUnitTests: XCTestCase {
     @MainActor
     private final class World {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-terminal-\(UUID().uuidString)")
-        lazy var room = TerminalRoom(nameOf: { Self.name($0) }) { [home] folder, size in
+        var knowsNames = true
+        lazy var room = TerminalRoom(nameOf: { [unowned self] in knowsNames ? Self.name($0) : nil }) { [home] folder, size in
             TerminalShell.Launch(helper: TerminalRoomUnitTests.helper, shell: "/bin/sh", folder: folder,
                                  environment: ["HOME": home.path, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "PS1": "$ "], size: size)
         }
@@ -271,6 +272,22 @@ final class TerminalRoomUnitTests: XCTestCase {
         screen.reader.type(paste)
         await wait("all of it") { screen.text.contains("end=2") }
         XCTAssertTrue(screen.text.contains(" 300000"), screen.text)
+    }
+
+    /// "echo x | sleep 30": the program that gives the group its number is gone, and nobody can say what runs.
+    @MainActor func testWhatHasNoNameIsBusyToo() async throws {
+        let world = try World()
+        defer { world.end() }
+        let screen = Screen()
+        screen.open(in: world)
+        await wait("it is there") { world.room.terminals.first?.name.isEmpty == false && !screen.text.isEmpty }
+        let name = world.room.terminals.first?.name
+        world.knowsNames = false
+        screen.type("true | sleep 100\n")
+        await wait("it is busy") { world.room.terminals.first?.isBusy == true }
+        XCTAssertEqual(world.room.terminals.first?.name, name, "it keeps the last one it had")
+        screen.type("\u{3}")
+        await wait("it isn't any more") { world.room.terminals.first?.isBusy == false }
     }
 
     @MainActor func testExitAndClose() async throws {

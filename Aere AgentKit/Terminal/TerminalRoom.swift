@@ -181,8 +181,9 @@ public final class TerminalRoom {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { [weak self, weak session] in
             guard let self, let session else { return }
             session.looksAgain = false
-            guard session.end == nil, let front = session.shell.front, let name = nameOf(front) else { return }
-            let isBusy = front != session.shell.process
+            guard session.end == nil, let front = session.shell.front else { return }
+            // Of a pipeline whose first program is done the rest still runs, and nobody can say its name.
+            let isBusy = front != session.shell.process, name = nameOf(front) ?? session.terminal.name
             guard name != session.terminal.name || isBusy != session.terminal.isBusy else { return }
             session.terminal.name = name
             session.terminal.isBusy = isBusy

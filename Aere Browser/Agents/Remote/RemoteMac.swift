@@ -139,18 +139,39 @@ enum RemoteMac {
     private static var savingStamp: Task<Void, Never>?
     /// From now on only words signed with this one count.
     static func newGrantStamp() -> String {
-        let stamp = UUID().uuidString, keys = keys, before = savingStamp
+        let stamp = UUID().uuidString, keys = keys, before = savingStamp, first = stampRetry
         loadedGrantStamp = stamp
-        savingStamp = Task {
+        // (The one before may be waiting for its next try: this one takes its place.)
+        before?.cancel()
+        savingStamp = Task.detached(priority: .userInitiated) {
             await before?.value
-            _ = await keys.save(Data(stamp.utf8), as: RemoteKeyName.grants)
+            var pause = first
+            // The keychain may be locked for a while.
+            while !Task.isCancelled, await !keys.save(Data(stamp.utf8), as: RemoteKeyName.grants) {
+                try? await Task.sleep(for: .seconds(pause))
+                pause = min(60, pause * 2)
+            }
         }
         return stamp
+    }
+    static var stampRetry: TimeInterval = 1
+
+    /// Aere quits: the last one gets a moment to be kept.
+    static func finishSavingStamp() {
+        guard let savingStamp else { return }
+        let isDone = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) {
+            await savingStamp.value
+            isDone.signal()
+        }
+        _ = isDone.wait(timeout: .now() + 1)
     }
 
     static func resetForTests() {
         loadedGrantStamp = nil
+        savingStamp?.cancel()
         savingStamp = nil
+        stampRetry = 1
         nameOverride = nil
         kindOverride = nil
         tailscaleOverride = nil

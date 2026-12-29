@@ -73,6 +73,28 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertNil(RemoteIn.row(odd, isSelected: false).branch)
     }
 
+    /// A keychain that is locked when what a device may changes gets it once it opens, and only the last one.
+    @MainActor
+    func testWhatCountsForTheDevicesIsSavedInTheEnd() async throws {
+        let keys = try XCTUnwrap(RemoteMac.keys as? InMemoryRemoteKeyStore)
+        RemoteMac.resetForTests()
+        RemoteMac.stampRetry = 0.05
+        keys.fails.withLock { $0 = true }
+        addTeardownBlock { @MainActor in
+            keys.fails.withLock { $0 = false }
+            RemoteMac.resetForTests()
+            await keys.remove(RemoteKeyName.grants)
+        }
+        _ = RemoteMac.newGrantStamp()
+        let last = RemoteMac.newGrantStamp()
+        XCTAssertEqual(RemoteMac.loadedGrantStamp, last, "it counts at once")
+        try await Task.sleep(for: .milliseconds(150))
+        keys.fails.withLock { $0 = false }
+        RemoteMac.finishSavingStamp()
+        let kept = await keys.secret(RemoteKeyName.grants)
+        XCTAssertEqual(kept, .success(Data(last.utf8)))
+    }
+
     func testAMacSetUpWithALinkIsConnectedAgain() {
         XCTAssertEqual(RemoteTroubleText(.removed, name: "mini", usesOwnKey: true).help, .connect)
         XCTAssertEqual(RemoteTroubleText(.removed, name: "mini", usesOwnKey: false).help, .tryAgain, "the person's own key still gets there: it asks again")
