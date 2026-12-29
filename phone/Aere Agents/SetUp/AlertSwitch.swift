@@ -12,7 +12,7 @@ import UIKit
 
 struct AlertSwitch: View {
     let link: PhoneLink
-    /// With several Macs: which one.
+    /// Under the heading "Notifications", with several Macs: its name alone.
     var isNamed = false
     @State private var isBusy = false
     @State private var outcome: Alerts.Outcome?
@@ -23,10 +23,10 @@ struct AlertSwitch: View {
 
     var body: some View {
         if link.canAlert == false {
-            Text("Alerts need a newer Aere on \(link.name).").font(.subheadline).soft()
+            Text("Notifications need a newer Aere on \(link.name).").font(.subheadline).soft()
         } else if link.canAlert == true || link.hasAlerts {
             VStack(alignment: .leading, spacing: 10) {
-                Toggle(isNamed ? "Tell me when an agent on \(link.name) needs me" : "Tell me when an agent needs me", isOn: Binding { link.hasAlerts } set: { set($0) })
+                Toggle(isNamed ? link.name : "Notifications", isOn: Binding { link.hasAlerts } set: { set($0) })
                     .disabled(isBusy || !link.isFresh)
                 switch outcome {
                 case .notAllowed:
@@ -35,9 +35,9 @@ struct AlertSwitch: View {
                 case .problem(let words): Text(words).font(.subheadline)
                 case .done, nil:
                     if isOtherAccount, link.hasAlerts {
-                        Text("This iPhone\u{2019}s Apple Account changed, so alerts don\u{2019}t get here. Turn them off and on again.").font(.subheadline)
+                        Text("This iPhone\u{2019}s Apple Account changed, so notifications don\u{2019}t get here. Turn them off and on again.").font(.subheadline)
                     } else if isTrying {
-                        Text("Lock your iPhone now. An alert comes in about ten seconds.").font(.subheadline)
+                        Text("Lock your iPhone now. A notification comes within a minute.").font(.subheadline)
                     } else if link.hasAlerts {
                         Button("Try It") { tryIt() }.buttonStyle(.inkSmall).disabled(isBusy || !link.isFresh)
                     }

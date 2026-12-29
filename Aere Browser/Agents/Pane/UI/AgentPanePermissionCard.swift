@@ -565,6 +565,9 @@ enum AgentPanePermissionText {
         return (what, shown.detail.components(separatedBy: "\n").first ?? "")
     }
 
+    /// What an Aere tool call wants, for a notification: "open a page", without the address or what it says. Nil for anything else.
+    static func aereAsk(_ call: AgentChatToolCall) -> String? { step(call)?.what }
+
     /// (Coordinator chat's Needs you card) An Aere tool call in words ("Wants to ask you something: “Ship it?”"), nil
     /// for anything else.
     static func aereSummary(_ call: AgentChatToolCall) -> String? {

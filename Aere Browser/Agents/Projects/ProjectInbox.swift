@@ -810,8 +810,8 @@ enum ProjectInbox {
     }
 
     /// A thread's question waits for the person: while Aere is in the background, a notification right away.
-    static func questionWaiting(_ thread: AgentPaneChat, requestID: String, what: String) {
-        let key = "\(thread.projectKey.uuidString)|\(requestID)"
+    static func questionWaiting(_ thread: AgentPaneChat, _ request: AgentChatPermissionRequest) {
+        let key = "\(thread.projectKey.uuidString)|\(request.id)", words = RemoteHostAlerts.words(request, in: thread)
         guard !notified.contains(key), let project = thread.projectSpaceID else { return }
         notified.insert(key)
         guard !isAppActive() || KeepWorking.shared.hides(thread) else { return }
@@ -819,8 +819,8 @@ enum ProjectInbox {
         if awaySince != nil { AwaySummaries.prepare(thread) }
         guard !ProjectSpaces.isMuted(project) else { return }
         AgentAttentionSignals.system.postNote(identifier: "aere.project.question.\(key)",
-                                              title: AgentAttentionCaption.singleLine("\(ProjectCoordinator.threadLabel(thread)) needs you", limit: 60),
-                                              body: AgentAttentionCaption.singleLine(what, limit: 100))
+                                              title: AgentAttentionCaption.singleLine(words.title, limit: 60),
+                                              body: AgentAttentionCaption.singleLine(words.line, limit: 160))
     }
 
     /// "<thread key>|<request id>" of the thread's questions that notified.

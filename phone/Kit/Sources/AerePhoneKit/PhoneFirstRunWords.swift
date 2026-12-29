@@ -49,9 +49,9 @@ extension PhoneFirstRun {
             return PhoneFirstRunWords(title: "You\u{2019}re connected", button: hasContinue ? "Continue" : nil, picture: "A straight line between the phone and \(name), with a tick")
         case .alerts:
             if let alertProblem {
-                return PhoneFirstRunWords(title: "Alerts aren\u{2019}t on yet", detail: alertProblem, button: "Continue", picture: "A phone with an alert")
+                return PhoneFirstRunWords(title: "Notifications aren\u{2019}t on yet", detail: alertProblem, button: "Continue", picture: "A phone with an alert")
             }
-            return PhoneFirstRunWords(title: "Hear from your agents", detail: "Only when one needs you.", button: "Turn On Alerts", other: "Not Now",
+            return PhoneFirstRunWords(title: "Hear from your agents", detail: "Only when one needs you.", button: "Turn On Notifications", other: "Not Now",
                                       picture: "A phone with an alert: An agent needs you")
         case .help:
             return PhoneFirstRunWords(title: "Can\u{2019}t see your Mac?", checks: ["Aere is on it, from aere.\u{200B}sanskar\u{200B}.dev", "AI agents are on in its Settings", "Same Wi-Fi, or Tailscale on both"],

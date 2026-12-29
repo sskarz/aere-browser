@@ -32,7 +32,7 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 | A project (`ProjectScreen`, `ThreadsScreen`) | Its coordinator's chat, and its threads in the Mac's groups. + starts a new one (`NewThreadScreen`), beside the project's chat where there is room |
 | A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box that takes photos and files. Stop asks first |
 | A question (`AskStage`, `AskScreen`) | Over the page it was opened from: the exact command or change, where and why. Allow Once needs Face ID or the passcode, unless that is turned off in Settings. "Always allow" comes with a warning (`FreeMode`) |
-| Settings (`SettingsScreen`, `MacScreen`, `AgentSettingsScreen`) | Face ID and alerts on this iPhone, and each Mac: projects that answer each other, and for each agent what its new chats begin with, its account and the person's keys |
+| Settings (`SettingsScreen`, `MacScreen`, `AgentSettingsScreen`) | Face ID and notifications on this iPhone, and each Mac: projects that answer each other, and for each agent what its new chats begin with, its account and the person's keys |
 | An alert (`Alerts`, `AlertService`) | On the locked phone: which thread, and what it wants or asks. Don't Allow is there too; a tap opens the question |
 | The first run, and another Mac (`AgentsFirstRunView`, `SetUpScreen`) | The Mac shows up by itself; the same six digits on both; Allow on the Mac. Or its code ([more](iphone-first-run.md)) |
 
@@ -248,7 +248,8 @@ Compared feature by feature on 2026-12-26.
 - **What travels** (`RemoteAlert`): the thread, what it wants, the ids to answer it with. It is sealed for each phone with a key that phone got
   over its own line (`RemoteAlertKey`). iCloud holds sealed bytes, and sees from their labels which
   alerts come from the same Mac and how many phones each is for. The push itself only says "An agent needs you"; the
-  extension puts the words in, and without them those stay. A command is shown itself; a title is in quotes, since an agent writes it.
+  extension puts the words in, and without them those stay. They say who and roughly what for ("Codex needs your approval", "It wants to run a
+  command in “New grid”."), the Mac's own notifications too; the command itself stands on the card a tap opens. Only a question is shown itself.
 - **Several iPhones**: iCloud's subscriptions belong to the person, and it pushes to all their devices. So a question is one record for all phones
   that want alerts (`RemoteAlertPost`), and there is one pair of subscriptions for all of them. A record per phone would ring every phone once for each.
   A phone that a record isn't for (alerts on for another Mac only) puts it into the list without a sound.
@@ -260,7 +261,8 @@ Compared feature by feature on 2026-12-26.
   couldn't. Allow never does: it opens the app, which shows all of it and asks for Face ID, unless that is turned off.
 - **Both must use the same Apple Account.** They compare a word made from it before alerts are turned on, since otherwise none would
   ever arrive.
-- **On**: per Mac in Settings on the phone, with "Try It". The Mac lists it under Settings, Your Machines.
+- **On**: "Notifications" in Settings on the phone, for each Mac, with "Try It". The phone gets its address from Apple first, and the first try goes out 45 seconds
+  after they were turned on: on a real iPhone (2026-12-29) one sent after 24 got lost. The Mac lists it under Settings, Your Machines.
 - The keys for alerts are in a keychain group of their own. The extension can read those, not the keys to the Macs.
 
 It uses Sync's iCloud container (`iCloud.com.sanskarthapa.Aere-Browser`, a zone `Alerts`), because that one is set up and its entitlement is

@@ -40,8 +40,11 @@ struct SettingsScreen: View {
             SettingsPaper(title: "Settings") {
                 SettingsGroup(title: "This iPhone") {
                     OwnerSwitch().padding(.vertical, 10)
-                    ForEach(alerting) { AlertSwitch(link: $0, isNamed: links.count > 1).padding(.vertical, 10) }
-                    if alerting.isEmpty, !Alerts.areOut { Text("Alerts aren\u{2019}t in this test version yet.").font(.subheadline).soft().padding(.vertical, 12) }
+                    if links.count == 1 { ForEach(alerting) { AlertSwitch(link: $0).padding(.vertical, 10) } }
+                    if alerting.isEmpty, !Alerts.areOut { Text("Notifications aren\u{2019}t in this test version yet.").font(.subheadline).soft().padding(.vertical, 12) }
+                }
+                if links.count > 1, !alerting.isEmpty {
+                    SettingsGroup(title: "Notifications") { ForEach(alerting) { AlertSwitch(link: $0, isNamed: true).padding(.vertical, 10) } }
                 }
                 SettingsGroup(title: "Your Macs") {
                     ForEach(links) { link in

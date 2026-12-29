@@ -3688,7 +3688,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(alert.project, space)
         XCTAssertEqual(alert.chat, coordinator.projectKey)
         XCTAssertEqual(alert.ask, coordinator.pendingPermission?.id)
-        XCTAssertTrue(alert.line.hasPrefix("Wants to "), alert.line)
+        XCTAssertEqual(alert.title, "Claude Code needs your approval")
+        XCTAssertTrue(alert.line.hasPrefix("It wants to "), alert.line)
 
         phone.ask(.answer(id: "no", chat: coordinator.projectKey, request: try XCTUnwrap(alert.ask), option: try XCTUnwrap(alert.deny), words: nil))
         _ = await waitUntil(timeout: 5) { coordinator.pendingPermission == nil && !carrier.taken.isEmpty }

@@ -985,7 +985,8 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(one.send("[ask] may I?", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { one.pendingPermission != nil }
         let asked = try XCTUnwrap(recording.notes.last { $0.identifier.hasPrefix("aere.project.question.") })
-        XCTAssertEqual(asked.title, "t1 · Piece one needs you")
+        XCTAssertEqual(asked.title, "Claude Code needs your approval")
+        XCTAssertTrue(asked.body.hasSuffix(" in \u{201C}Piece one\u{201D}."), asked.body)
         XCTAssertTrue(recording.currentNotes.contains(asked.identifier))
         one.answerPermission(requestID: one.pendingPermission?.id, optionID: "allow")
         _ = await waitUntil(timeout: 5) { !recording.currentNotes.contains(asked.identifier) }

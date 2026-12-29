@@ -68,7 +68,7 @@ final class Alerts: NSObject {
             let container = CKContainer(identifier: RemoteAlertAccount.container)
             switch try await container.accountStatus() {
             case .available: return .success(RemoteAlertAccount.word(for: try await container.userRecordID().recordName))
-            case .noAccount: return .failure(Trouble(words: "This iPhone isn\u{2019}t signed in to iCloud. Alerts travel through your own iCloud."))
+            case .noAccount: return .failure(Trouble(words: "This iPhone isn\u{2019}t signed in to iCloud. Notifications travel through your own iCloud."))
             case .restricted: return .failure(Trouble(words: "iCloud isn\u{2019}t allowed on this iPhone."))
             default: return .failure(.notAnswering)
             }
@@ -101,6 +101,11 @@ final class Alerts: NSObject {
         case .success(let word): account = word
         case .failure(let trouble): return .problem(trouble.words)
         }
+        // First of all: what goes out before Apple knows this phone gets lost (seen on a real one, 2026-12-29: the first "Try It").
+        guard await register() else {
+            if !AppModel.shared.macs.links.contains(where: \.hasAlerts) { UIApplication.shared.unregisterForRemoteNotifications() }
+            return .problem("Apple\u{2019}s notifications aren\u{2019}t answering. Try again in a moment.")
+        }
         if let problem = await link.setAlerts(true, account: account) { return .problem(problem) }
         // The Mac's answer came with the key its alerts open with.
         guard link.mac.alertKey != nil else { return .problem("This iPhone\u{2019}s keychain couldn\u{2019}t be written to. Unlock the phone and try again.") }
@@ -111,8 +116,19 @@ final class Alerts: NSObject {
             _ = await link.setAlerts(false, account: nil)
             return .problem(Trouble.notAnswering.words)
         }
-        UIApplication.shared.registerForRemoteNotifications()
         return .done
+    }
+
+    /// Whether Apple gave this phone its address since the app started. (iCloud finds out by itself.)
+    private var isRegistered = false
+    func registered(_ isRegistered: Bool) { self.isRegistered = isRegistered }
+
+    private func register() async -> Bool {
+        // Also when it has one: they may have been turned off here since.
+        isRegistered = false
+        UIApplication.shared.registerForRemoteNotifications()
+        for _ in 0..<100 where !isRegistered { try? await Task.sleep(for: .milliseconds(100)) }
+        return isRegistered
     }
 
     func turnOff(for link: PhoneLink) async -> Outcome {
@@ -266,6 +282,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Alerts.shared.start()
         return true
     }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) { Alerts.shared.registered(true) }
 
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         await Alerts.shared.takenBack(userInfo) ? .newData : .noData
