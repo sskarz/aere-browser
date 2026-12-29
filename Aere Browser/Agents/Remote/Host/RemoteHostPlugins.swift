@@ -30,7 +30,7 @@ enum RemoteHostPlugins {
         readMarkets()
         guard kind == .opencode, !AereLaunchOptions.current.isXCTestHost || AgentNpmPackages.testAnswer != nil else { return }
         Task {
-            await board.settled(kind)
+            await board.ready(kind)
             let modules = board.look(kind).setup.plugins.filter { $0.marketplace == "npm" && $0.version != nil }.map(\.slug)
             if await AgentNpmPackages.shared.check(modules) { changed() }
         }
@@ -62,7 +62,7 @@ enum RemoteHostPlugins {
 
     private static func row(_ item: AgentPluginItem, in kind: AgentPaneAgentKind, _ group: RemoteKitGroup) -> RemotePlugins.Item {
         let look = AgentPluginRowWords.look(item, in: kind, board)
-        var row = RemotePlugins.Item(id: item.id, group: group, name: look.name, line: AgentAttentionCaption.singleLine(look.line, limit: 160), picture: picture(look.picture), isOn: look.isOn)
+        var row = RemotePlugins.Item(id: key(of: item), group: group, name: look.name, line: AgentAttentionCaption.singleLine(look.line, limit: 160), picture: picture(look.picture), isOn: look.isOn)
         if look.isProblem { row.isProblem = true }
         if look.isBusy { row.isBusy = true }
         if look.action == .signIn { row.needsSignIn = true }
@@ -73,6 +73,10 @@ enum RemoteHostPlugins {
         }
         return row
     }
+
+    /// What a phone knows a row by. (Some items go by where they are on this Mac, which is nobody else's business.)
+    static func key(of item: AgentPluginItem) -> String { short(item.id) }
+    private static func short(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() }
 
     private static func newer(_ plugin: AgentPlugin, in kind: AgentPaneAgentKind) -> String? {
         board.update(for: plugin, in: kind)?.version ?? board.newerModule(plugin, in: kind)
@@ -96,7 +100,7 @@ enum RemoteHostPlugins {
     static func picture(_ drawing: RemoteKitPicture.Drawing, logo: String?) -> RemoteKitPicture {
         guard let logo else { return .init(drawing) }
         if let known = keys[logo] { return .init(drawing, key: known) }
-        let key = SHA256.hash(data: Data(logo.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let key = short(logo)
         (keys[logo], logos[key]) = (key, logo)
         return .init(drawing, key: key)
     }
@@ -115,9 +119,9 @@ enum RemoteHostPlugins {
         guard mayRead, let kind = kind(agent) else { return "That can\u{2019}t be changed right now." }
         // (Aere there was started again since the phone read it.)
         if board.look(kind).phase == .idle { board.load(kind) }
-        if board.look(kind).phase == .loading { await board.settled(kind) }
+        if board.look(kind).phase == .loading { await board.ready(kind) }
         let name = AereAgent(kind: kind).displayName
-        guard let item = (board.pluginItems(kind) + board.skillItems(kind) + board.helperItems(kind)).first(where: { $0.id == id }) else {
+        guard let item = (board.pluginItems(kind) + board.skillItems(kind) + board.helperItems(kind)).first(where: { key(of: $0) == id }) else {
             // (Removed already is what was asked.)
             return change == .remove && board.look(kind).phase == .ready ? nil : "\(name) doesn\u{2019}t have that any more."
         }
@@ -130,18 +134,20 @@ enum RemoteHostPlugins {
             guard case .plugin(let plugin) = item, let newer = newer(plugin, in: kind) else { return nil }
             guard newer == version else { return "There is another version by now. Try again." }
             // (An npm module isn't read here either: it updates at once.)
-            if let offer = board.update(for: plugin, in: kind) {
-                do {
-                    if let more = try await whatIsMore(in: offer, than: plugin, of: kind), more != knows { return RemotePluginChange.asks(more) }
-                } catch { return error.localizedDescription }
-            }
-            return await problem { board.update(plugin, in: kind, onProblem: $0) }
+            guard let offer = board.update(for: plugin, in: kind) else { return await problem { board.update(plugin, in: kind, onProblem: $0) } }
+            do {
+                // (The very files the person is told about are the ones that go in.)
+                let new = try await AgentPluginInside.fetch(offer)
+                defer { new.erase() }
+                if let more = await more(in: new, than: plugin, of: kind), more != knows { return RemotePluginChange.asks(more) }
+                return await problem { board.update(plugin, in: kind, to: new, onProblem: $0) }
+            } catch { return error.localizedDescription }
         case .remove:
             guard board.canRemove(item) else { return "Remove that on the Mac itself." }
             guard AgentPluginsBoard.files(of: item) != nil else { return await problem { board.remove(item, from: kind, onProblem: $0) } }
             do { _ = try board.trash(item, of: kind) } catch { return "It couldn\u{2019}t be moved to the Trash: \(error.localizedDescription)" }
             // (Until then the phone would see it again.)
-            await board.settled(kind)
+            await board.ready(kind)
             return nil
         }
     }
@@ -153,24 +159,19 @@ enum RemoteHostPlugins {
         return problem
     }
 
-    /// What the version of `offer` does by itself and the one that is here doesn't.
-    private static func whatIsMore(in offer: ProjectPluginListing.Offer, than plugin: AgentPlugin, of kind: AgentPaneAgentKind) async throws -> String? {
-        let new = try await AgentPluginInside.fetch(offer)
-        defer { new.erase() }
+    /// What the version in `new` does by itself and the one that is here doesn't.
+    private static func more(in new: ProjectPluginDownload, than plugin: AgentPlugin, of kind: AgentPaneAgentKind) async -> String? {
         // (Its files here are only looked at, in a copy. Where they can't be read, all of it is said.)
-        guard let folder = plugin.folder, let old = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: kind)) else { return more(in: new.contents, than: nil) }
+        guard let folder = plugin.folder, !plugin.isMarketplaceFolder,
+              let old = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: kind, manifest: new.manifest)) else { return more(in: new.contents, than: nil) }
         defer { old.erase() }
         return more(in: new.contents, than: old.contents)
     }
 
     static func more(in new: ProjectPluginContents, than old: ProjectPluginContents?) -> String? {
-        var said: [String] = []
-        let places = ProjectPluginWords.places(new)
-        if !places.isEmpty, places != old.map(ProjectPluginWords.places) { said.append(places) }
-        var scripts = ProjectPluginContents()
-        scripts.hooks = new.hooks.filter { old?.hooks.contains($0) != true }
-        if let times = ProjectPluginWords.times(scripts) { said.append("Runs a script by itself \(times)") }
-        return said.isEmpty ? nil : said.joined(separator: "\n")
+        guard let more = new.more(than: old) else { return nil }
+        let places = ProjectPluginWords.places(more, on: "the Mac")
+        return [places.isEmpty ? nil : places, ProjectPluginWords.others(more), ProjectPluginWords.times(more).map { "Runs a script by itself \($0)" }].compactMap { $0 }.joined(separator: "\n")
     }
 
     // MARK: In a project
@@ -184,6 +185,9 @@ enum RemoteHostPlugins {
                   without: item.agentsWithout(off).map(\.rawValue), isOn: item.owners.contains { $0.leftOut != nil } ? item.isOn(off) : nil)
         }
     }
+
+    /// There may be more of them in a moment.
+    static var isReadingItems: Bool { mayRead && ProjectAgentItems.look().isLoading }
 
     /// For every agent that can leave it out.
     static func turn(_ isOn: Bool, _ id: String, in project: UUID) -> String? {

@@ -71,7 +71,10 @@ nonisolated struct ClaudePluginsHarness: AgentPluginsHarness {
     }
 
     func update(_ plugin: AgentPlugin, to pick: AgentPluginPick) async throws {
-        _ = try await run(["update", "--scope", "user", try AgentPluginRules.checked(plugin.id)], "update \(plugin.name)")
+        let id = try AgentPluginRules.checked(plugin.id)
+        // (Its own copy of the marketplace first: it says which version is the newest.)
+        if let market = plugin.marketplace { _ = try? await run(["marketplace", "update", try AgentPluginRules.checked(market)], "read the marketplace again") }
+        _ = try await run(["update", "--scope", "user", id], "update \(plugin.name)")
     }
 
     func remove(_ plugin: AgentPlugin) async throws {
@@ -193,18 +196,36 @@ nonisolated struct OpenCodePluginsHarness: AgentPluginsHarness {
         var entry: String
     }
 
-    /// Where the ones that are off are kept.
+    /// Where the ones that are off are kept: a file for the person alone, as an entry may have a key in it. Never in what a
+    /// backup of Aere's takes along.
     struct Kept: Sendable {
         var read: @Sendable () -> [Off]
-        var write: @Sendable ([Off]) -> Void
+        /// Throws when it can't be kept: then nothing is taken out.
+        var write: @Sendable ([Off]) throws -> Void
 
-        static let key = "aere.agents.openCodePluginsOff"
-        static let shared = Kept(read: { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Off].self, from: $0) } ?? [] },
-                                 write: { UserDefaults.standard.set(try? JSONEncoder().encode($0), forKey: key) })
+        static func file(_ file: URL) -> Kept {
+            Kept(read: { (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Off].self, from: $0) } ?? [] },
+                 write: { all in
+                     let manager = FileManager.default
+                     guard !all.isEmpty else {
+                         if manager.fileExists(atPath: file.path) { try manager.removeItem(at: file) }
+                         return
+                     }
+                     let new = file.appendingPathExtension("new")
+                     try? manager.removeItem(at: new)
+                     try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                     guard manager.createFile(atPath: new.path, contents: try JSONEncoder().encode(all), attributes: [.posixPermissions: 0o600]) else {
+                         throw AgentToolsFailure("Aere couldn’t keep what is off, so it’s still on.")
+                     }
+                     guard rename(new.path, file.path) == 0 else { throw AgentToolsFailure("Aere couldn’t keep what is off, so it’s still on.") }
+                 })
+        }
+
+        @MainActor static var shared: Kept { file(AereLaunchOptions.current.isolatedStorageRoot.appendingPathComponent("Agent Plugins/opencode-off.json")) }
     }
 
     let tools: OpenCodeToolsHarness
-    var kept = Kept.shared
+    let kept: Kept
     var kind: AgentPaneAgentKind { .opencode }
 
     private var files: [URL] { tools.files(for: .everywhere, project: nil) }
@@ -293,7 +314,7 @@ nonisolated struct OpenCodePluginsHarness: AgentPluginsHarness {
 
     private func takeOut(_ plugin: AgentPlugin, keeps: Bool) async throws {
         let kept = kept
-        kept.write(kept.read().filter { Self.object($0.entry).flatMap(Self.module) != plugin.id })
+        try kept.write(kept.read().filter { Self.object($0.entry).flatMap(Self.module) != plugin.id })
         for file in files {
             for list in Self.lists {
                 try await AgentPluginFiles.change(file, makes: false) { data in
@@ -303,7 +324,7 @@ nonisolated struct OpenCodePluginsHarness: AgentPluginsHarness {
                     let words = try JSONSerialization.data(withJSONObject: entry, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes])
                     // (Before the file is written: it is never in neither place.)
                     if keeps {
-                        kept.write(kept.read() + [.init(file: file.path, list: list, entry: String(decoding: words, as: UTF8.self))])
+                        try kept.write(kept.read() + [.init(file: file.path, list: list, entry: String(decoding: words, as: UTF8.self))])
                     }
                     return edited
                 }
@@ -320,7 +341,7 @@ nonisolated struct OpenCodePluginsHarness: AgentPluginsHarness {
                 return isThere ? nil : try AgentToolsConfigEdit.appending(entry, toListAt: [off.list], in: data)
             }
         }
-        kept.write(all.filter { Self.object($0.entry).flatMap(Self.module) != plugin.id })
+        try kept.write(all.filter { Self.object($0.entry).flatMap(Self.module) != plugin.id })
     }
 
     /// `entry` with another version, and whatever else is in it.
@@ -337,7 +358,7 @@ nonisolated struct OpenCodePluginsHarness: AgentPluginsHarness {
         // (Its settings name the version: OpenCode fetches another one when they name that.)
         if pick.id != plugin.id {
             let kept = kept
-            kept.write(kept.read().map { off in
+            try kept.write(kept.read().map { off in
                 guard let entry = Self.object(off.entry), Self.module(entry) == plugin.id,
                       let data = try? JSONSerialization.data(withJSONObject: Self.renamed(entry, to: pick.id), options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes]) else { return off }
                 return .init(file: off.file, list: off.list, entry: String(decoding: data, as: UTF8.self))

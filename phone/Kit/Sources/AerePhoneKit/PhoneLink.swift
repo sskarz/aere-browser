@@ -1367,8 +1367,7 @@ public final class PhoneLink: Identifiable {
     public func settings(of project: UUID) async -> RemoteProjectSettings? {
         guard isOn, mayChange(project: project) else { return nil }
         let id = UUID().uuidString, seconds = 10 * world.second
-        followedSetup = project
-        return await withCheckedContinuation { continuation in
+        let answer = await withCheckedContinuation { continuation in
             settingsAsks[id] = (project, continuation)
             ask(.projectSettings(id: id, project: project))
             Task { [weak self] in
@@ -1376,6 +1375,9 @@ public final class PhoneLink: Identifiable {
                 self?.settingsAsks.removeValue(forKey: id)?.answer.resume(returning: nil)
             }
         }
+        // (Whoever is asked goes on saying what changes: only the project whose page is open is to be heard of.)
+        if settingsPages[project] == nil, isOn, setsUpProjects { ask(.projectSettings(id: "", project: followedSetup ?? RemoteWire.noProject)) }
+        return answer
     }
     /// Its page is gone: that Mac needn't say its changes any more.
     public func endSettings(of project: UUID) {
@@ -1387,7 +1389,10 @@ public final class PhoneLink: Identifiable {
     }
     private var followedSetup: UUID?
     /// One of the pages about it comes on screen, and `endSettings` when it goes: one opens over another.
-    public func beginSettings(of project: UUID) { settingsPages[project, default: 0] += 1 }
+    public func beginSettings(of project: UUID) {
+        settingsPages[project, default: 0] += 1
+        followedSetup = project
+    }
     @ObservationIgnored private var settingsPages: [UUID: Int] = [:]
 
     /// `before`: what was there when it was opened here.

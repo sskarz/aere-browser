@@ -122,6 +122,7 @@ struct PluginsScreen: View {
         .animation(.fade, value: item.newer)
         .contextMenu { if item.removal != nil { Button("Remove", systemImage: "trash", role: .destructive) { removing = item } } }
         .accessibilityElement(children: .contain)
+        .accessibilityActions { if item.removal != nil { Button("Remove") { removing = item } } }
     }
 
     private func goes(_ item: RemotePlugins.Item) -> String {

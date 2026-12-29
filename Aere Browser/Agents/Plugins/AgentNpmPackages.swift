@@ -14,8 +14,13 @@ nonisolated struct AgentNpmPackage: Equatable, Sendable {
     var version: String
     var summary = ""
     var maker: String?
+    /// The version the person asked for; without one OpenCode always takes the newest.
+    var asked: String?
 
-    /// npm's answer to `/<name>/latest`.
+    /// What OpenCode is to add. A version by another name ("next") is the one npm said that is now, as it was shown.
+    var id: String { asked == nil ? name : "\(name)@\(version)" }
+
+    /// npm's answer to `/<name>/<version>`.
     init?(_ data: Data) {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let name = object["name"] as? String, let version = object["version"] as? String, !name.isEmpty, !version.isEmpty else { return nil }
@@ -31,10 +36,16 @@ nonisolated struct AgentNpmPackage: Equatable, Sendable {
         maker = author ?? line((object["_npmUser"] as? [String: Any])?["name"])
     }
 
+    /// "1.2.0" of "@scope/name@1.2.0".
+    static func version(of typed: String) -> String? {
+        let name = AgentPluginRules.npmName(typed)
+        return name == typed ? nil : String(typed.dropFirst(name.count + 1))
+    }
+
     static func address(_ name: String) -> URL? {
         // ("@scope/name" is one part of the address.)
         guard AgentPluginRules.problem(npm: name) == nil else { return nil }
-        return URL(string: "https://registry.npmjs.org/\(AgentPluginRules.npmName(name).replacingOccurrences(of: "/", with: "%2F"))/latest")
+        return URL(string: "https://registry.npmjs.org/\(AgentPluginRules.npmName(name).replacingOccurrences(of: "/", with: "%2F"))/\(version(of: name) ?? "latest")")
     }
 }
 
@@ -50,17 +61,20 @@ final class AgentNpmPackages {
     static let keptFor: TimeInterval = 3600, most = 30
 
     func find(_ typed: String) async throws -> AgentNpmPackage {
+        guard AereSettings.shared.agentsEnabled else { throw AgentToolsFailure(AgentPluginsBoard.areOff) }
         guard let url = AgentNpmPackage.address(typed) else { throw AgentToolsFailure(AgentPluginRules.problem(npm: typed) ?? "That name can’t be used.") }
         let data: Data
         do {
             if let answer = Self.testAnswer { data = try await answer(url) } else { data = try await ProjectPluginDownload.get(url, limit: 2_097_152, staysOnHost: true, tries: 2) }
         } catch ProjectPluginDownload.Failure.notThere {
-            throw AgentToolsFailure("npm has nothing called \(AgentPluginRules.npmName(typed)).")
+            throw AgentToolsFailure("npm has nothing called \(typed).")
         } catch {
             throw AgentToolsFailure("Aere couldn’t reach npm. Try again in a moment.")
         }
-        guard let found = AgentNpmPackage(data) else { throw AgentToolsFailure("Aere can’t read npm’s answer.") }
-        known[found.name] = found
+        guard var found = AgentNpmPackage(data) else { throw AgentToolsFailure("Aere can’t read npm’s answer.") }
+        found.asked = AgentNpmPackage.version(of: typed)
+        // (Only the newest says whether there is a newer one.)
+        if found.asked == nil { known[found.name] = found }
         return found
     }
 

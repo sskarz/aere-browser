@@ -12,7 +12,7 @@ The agents stand across the top: Claude Code, Codex, Antigravity, OpenCode. Unde
 
 A row has a switch where the agent has one, **Update** when its marketplace has a newer version, **Sign In** when a service needs it, and Remove (··· menu, right-click, ⌫). A skill or a file goes to the Trash with Undo; what is gone only from the agent's settings asks first.
 
-**Marketplace** shows what *this agent's* marketplaces have. A card opens the plugin's page: a switch for each agent that can have it, what is in it, and **what it runs by itself**. Aere fetches the files to say that, and it can't be added before they were read. OpenCode has no marketplace, only npm packages: the person types a name, and the page has what npm says of it.
+**Marketplace** shows what *this agent's* marketplaces have. A card opens the plugin's page: a switch for each agent that can have it, what is in it, and **what it runs by itself**. Aere fetches the files to say that, and it can't be added before they were read. Hooks, servers and programs that only the agent itself can use are named too. OpenCode has no marketplace, only npm packages: the person types a name (a version may follow it), and the page has what npm says of it.
 
 **+** is for the person's own: a tool by its address or command, a skill's folder, another marketplace (a repository on GitHub), OpenCode's plugin folder, and for Antigravity bringing over Claude Code's plugins.
 
@@ -24,7 +24,7 @@ The Context tab and the project's settings have **From your agents**: everything
 
 Each Mac on the page **Macs** has **Plugins & Skills**: the same agents and lists. It switches, updates and removes. It adds nothing, and a sign-in is done at the Mac ([what a phone may do](iphone-app.md#what-a-phone-may-do)). A project's settings have **Plugins and skills**: "Only in this project" and "From your agents".
 
-An update that would run something the installed version doesn't (a script, a program, another server) says so on the phone and is done only after a second press. The Mac makes that comparison and holds the phone to it: the second request has to name exactly what the person was told (`RemoteHostPlugins.more(in:than:)`). For OpenCode's npm packages there is nothing to compare, on either.
+An update that would run something the installed version doesn't (a script, a program, another server) says so on the phone and is done only after a second press. The Mac makes that comparison and holds the phone to it: the second request has to name exactly what the person was told (`ProjectPluginContents.more(than:)`), and what goes in is what was compared. For OpenCode's npm packages there is nothing to compare, on either.
 
 ## How each agent does it
 
@@ -38,14 +38,15 @@ Aere has no list of its own. It asks the agent and changes things the way the ag
 | OpenCode | npm packages in its settings; OpenCode 2 `plugin add`, `remove`, `update` | `disabled` in its settings | `permissions` | its inline config: servers and skills |
 
 - **Settings files** are only changed where the agent has no command for it: one line, with comments and everything else byte for byte as it was (`AgentToolsConfigEdit`). Aere never prints or logs one; they can hold keys.
-- **OpenCode has no "off" for a plugin.** Aere takes its entry out and remembers it, options and all, and puts it back as it was.
+- **OpenCode has no "off" for a plugin.** Aere takes its entry out and remembers it, options and all, and puts it back as it was. It is in a file for the person alone (`Agent Plugins/opencode-off.json` in Aere's folder), not in a backup: an entry may have a key in it.
 - **Antigravity installs from a folder only**, so Aere fetches the very files the person was shown, checks them and hands it that folder.
-- **One change at a time for each agent**: two of its commands at once could write the same file. A switch moves at once and goes back, with the reason, when the agent says no.
+- **Claude Code and Codex fetch a plugin themselves**, a moment after the person saw what is in it. Aere then reads the copy the agent runs (Codex's is in `plugins/cache` of its folder): one that does more by itself than its page said, or that can't be read, is turned off, and the person is told. An "Only in a Project" that would bring another version than the one here is refused for the same reason.
+- **One change at a time for each agent**: two of its commands at once could write the same file. A switch moves at once and goes back, with the reason, when the agent says no. A sign-in, which takes as long as the person does, and asking the servers how they are hold nothing up.
 - **What a plugin runs by itself** is read by the marketplace's own reader (`ProjectPluginContents`), always from a copy: it writes its lists beside what it reads, and an installed plugin's folder is the agent's.
 
-**Reading.** An agent is read when its page (or a project that shows its things) is looked at, never before, and not at all while Agents are off. Plugins and switches come first, then the state of its servers, for which some agents start each one. For a project what was read in the last minute counts.
+**Reading.** An agent is read when its page (or a project that shows its things) is looked at, never before, and not at all while Agents are off; nothing is changed then either. Plugins and switches come first, then the state of its servers, for which some agents start each one. For a project what was read in the last minute counts.
 
-**What is sent.** Claude Code's, Codex's and Antigravity's lists come from where [the marketplace](project-marketplace.md#where-the-lists-come-from) has them. npm is asked about a package only when it is in OpenCode's settings or the person typed it, and is told nothing but its name.
+**What is sent.** Claude Code's, Codex's and Antigravity's lists come from where [the marketplace](project-marketplace.md#where-the-lists-come-from) has them. npm is asked about a package only when it is in OpenCode's settings or the person typed it, and is told nothing but its name and the version, if one was typed.
 
 ## The code
 
@@ -58,7 +59,7 @@ Aere has no list of its own. It asks the agent and changes things the way the ag
 | `Aere AgentKit/Remote/RemotePlugins.swift`, `Agents/Remote/Host/RemoteHostPlugins.swift` | the wire, and the Mac's side of the phone |
 | `phone/`: `PhonePlugins.swift`, `PluginsScreen.swift`, `ProjectKitScreen.swift`, `KitRows.swift` | the phone's |
 
-A phone gets a picture once for each connection, by a key made from its address, and only of what it was shown (`RemoteEvent.kitPicture`).
+A phone knows a row by a short sum of its ID, because some IDs are places on the Mac. It gets a picture once for each connection, by a key made from its address, and only of what it was shown (`RemoteEvent.kitPicture`).
 
 ## Limits
 

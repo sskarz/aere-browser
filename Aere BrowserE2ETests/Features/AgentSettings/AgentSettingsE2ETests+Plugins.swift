@@ -20,7 +20,7 @@ final class FakePluginsHarness: AgentPluginsHarness, @unchecked Sendable {
     private func act(_ what: String, _ edit: (inout AgentPluginSetup) -> Void) { lock.withLock { _log.append(what); edit(&setupNow) } }
 
     func setup(skills: [AgentToolsSkill]) async throws -> AgentPluginSetup { lock.withLock { setupNow } }
-    func install(_ pick: AgentPluginPick) async throws { act("install \(pick.id)") { $0.plugins.append(.init(id: pick.id, version: "1.0.0")) } }
+    func install(_ pick: AgentPluginPick) async throws { act("install \(pick.id)") { $0.plugins.append(.init(id: pick.id, version: "1.0.0", folder: URL(fileURLWithPath: "/tmp/aere-installed", isDirectory: true))) } }
     func turn(_ isOn: Bool, plugin: AgentPlugin) async throws {
         act("\(isOn ? "on" : "off") \(plugin.id)") { setup in
             for index in setup.plugins.indices where setup.plugins[index].id == plugin.id { setup.plugins[index].isOn = isOn }

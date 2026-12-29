@@ -23,9 +23,11 @@ enum RemoteHostProjectSettings {
     }
 
     static func settings(of project: AereProject) -> RemoteProjectSettings {
-        RemoteProjectSettings(instructions: ProjectInstructions.text(in: project.id), most: ProjectInstructions.maxLength, models: models(of: project),
+        var settings = RemoteProjectSettings(instructions: ProjectInstructions.text(in: project.id), most: ProjectInstructions.maxLength, models: models(of: project),
                               folders: project.folders.map(folder), parts: parts(of: project.id),
                               allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(id: $0, name: ProjectCoordinator.kindName($0).replacing("`", with: "")) }, agentItems: RemoteHostPlugins.items(in: project.id))
+        if RemoteHostPlugins.isReadingItems { settings.isReadingAgentItems = true }
+        return settings
     }
 
     static func change(_ change: RemoteProjectChange) async -> String? {

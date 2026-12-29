@@ -2388,8 +2388,11 @@ extension AgentPaneE2ETests {
         let home = URL(fileURLWithPath: "/tmp/aere-phone-plugins-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
         let installed = home.appendingPathComponent("installed/docs", isDirectory: true)
         try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: true)
-        let id = "docs@claude-plugins-official", item = "plugin/docs@claude-plugins-official"
-        let plugins = FakePluginsHarness(kind: .claude, AgentPluginSetup(plugins: [.init(id: id, version: "1.0.0", folder: installed), .init(id: "notes@claude-plugins-official", version: "1.0.0")]))
+        let id = "docs@claude-plugins-official", notes = "notes@claude-plugins-official"
+        // (Not by where anything is on this Mac.)
+        func key(_ id: String) -> String { RemoteHostPlugins.key(of: .plugin(.init(id: id))) }
+        let item = key(id)
+        let plugins = FakePluginsHarness(kind: .claude, AgentPluginSetup(plugins: [.init(id: id, version: "1.0.0", folder: installed), .init(id: notes, version: "1.0.0")]))
         var offer = ProjectPluginListing.Offer(market: .claude, source: ProjectPluginSource(repo: "a/b"), version: "1.1.0")
         offer.slug = "docs"
         ProjectMarketplace.testLists = [[ProjectPluginListing(id: "docs", name: "Docs", summary: "What docs does", maker: "Example", offers: [offer])]]
@@ -2483,7 +2486,7 @@ extension AgentPaneE2ETests {
         // The page is closed: nothing more is said.
         phone.ask(.plugins(agent: nil))
         let said = phone.events.count { if case .plugins = $0 { true } else { false } }
-        let other = await change("p10", "plugin/notes@claude-plugins-official", .turn(on: false))
+        let other = await change("p10", key(notes), .turn(on: false))
         XCTAssertNil(other)
         XCTAssertEqual(phone.events.count { if case .plugins = $0 { true } else { false } }, said)
     }

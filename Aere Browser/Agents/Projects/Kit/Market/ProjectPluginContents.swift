@@ -48,6 +48,8 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
         static let inUse = "InUse"
         /// Programs an agent's commands find before the Mac's own of that name (`bin`).
         static let programs = "Programs"
+        /// Programs that Antigravity fetches and signs in by itself (`binaries.json`).
+        static let fetched = "Fetched"
         var command: String
     }
 
@@ -72,6 +74,15 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
         return servers.flatMap(\.recipe.keyNames).filter { seen.insert($0).inserted }
     }
 
+    /// What it runs or reaches by itself and `old` doesn't (all of it without an `old`); nil: nothing. Both read in the same way.
+    func more(than old: ProjectPluginContents?) -> ProjectPluginContents? {
+        var more = ProjectPluginContents()
+        more.servers = servers.filter { server in old?.servers.contains { $0.recipe == server.recipe } != true }
+        more.unusable = unusable.filter { old?.unusable[$0.key] != $0.value }
+        more.hooks = hooks.filter { old?.hooks.contains($0) != true }
+        return more == ProjectPluginContents() ? nil : more
+    }
+
     /// Whether the servers that are at what was typed for `name` have an address with it.
     func isAddress(filledWith keys: [String: String], for name: String) -> Bool {
         servers.filter { $0.recipe.addressName == name }.allSatisfy { server in
@@ -88,10 +99,13 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
     /// read: the person is to see all that would run before they add it. Each list is written again as Aere understood it, so
     /// that an agent can't read another meaning in it (a name that is there twice, say).
     /// `isAntigravity`: from its marketplace, whose plugins have files of their own that mean something to it only.
-    static func read(_ folder: URL, isAntigravity: Bool = false) throws -> ProjectPluginContents {
-        let reader = Reader(root: folder, isAntigravity: isAntigravity)
+    /// `isWhole`: the agent itself gets the plugin, not a project. Then what only the agent can use is in it too: `unusable` has
+    /// the servers Aere can't start, each as it is written.
+    static func read(_ folder: URL, isAntigravity: Bool = false, isWhole: Bool = false) throws -> ProjectPluginContents {
+        let reader = Reader(root: folder, isAntigravity: isAntigravity, isWhole: isWhole)
         // (Google's own for its services: Antigravity fetches their programs and signs them in.)
-        if isAntigravity, reader.list("binaries.json") != nil {
+        let fetched = isAntigravity ? reader.list("binaries.json") : nil
+        if fetched != nil, !isWhole {
             throw AgentToolsFailure("It works only in Antigravity, which has programs and a sign-in of its own for it.")
         }
         let manifest = manifests.lazy.compactMap { reader.object($0) }.first ?? [:]
@@ -105,7 +119,7 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
         let experimental = manifest["experimental"] as? [String: Any] ?? [:]
         let languages = reader.languageServers(manifest["lspServers"])
         contents.hooks = reader.hooks(manifest["hooks"]) + reader.monitors(experimental["monitors"] ?? manifest["monitors"]) + languages
-            + reader.ownScripts() + reader.programs()
+            + reader.ownScripts() + reader.programs() + (fetched.map { [Hook(event: Hook.fetched, command: Reader.text($0))] } ?? [])
         contents.hasLanguageServers = !languages.isEmpty
         reader.servers(manifest["mcpServers"], into: &contents)
         if let name = reader.unreadable.first {
@@ -122,15 +136,21 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
 
     private final class Reader {
         let root: URL
-        let isAntigravity: Bool
+        let isAntigravity: Bool, isWhole: Bool
         private var manager: FileManager { .default }
         /// Lists that are there and can't be read.
         private(set) var unreadable: [String] = []
         private var lists: [URL: Any] = [:]
 
-        init(root: URL, isAntigravity: Bool) {
+        init(root: URL, isAntigravity: Bool, isWhole: Bool) {
             self.root = root
             self.isAntigravity = isAntigravity
+            self.isWhole = isWhole
+        }
+
+        /// As it is written, on one line.
+        static func text(_ value: Any) -> String {
+            (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed])).map { String(decoding: $0, as: UTF8.self) } ?? "?"
         }
 
         /// A place in the plugin; nil for one outside it.
@@ -231,14 +251,26 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
                     }
                 }
             }
+            if isAntigravity, isWhole, let own = list("hooks.json") {
+                let hooks = named(own, event: "Hook")
+                hooks.forEach(add)
+                // (Something is there, in a shape of its own.)
+                if hooks.isEmpty, Self.text(own).count > 2 { add(Hook(event: "Hook", command: Self.text(own))) }
+            }
             return found
+        }
+
+        /// Antigravity's own: groups with a name of their maker's, and in each what runs at which event.
+        private func named(_ value: Any, event: String) -> [Hook] {
+            if let list = value as? [Any] { return list.flatMap { named($0, event: event) } }
+            guard let object = value as? [String: Any] else { return [] }
+            if object["command"] is String || object["prompt"] is String || object["url"] is String { return [Hook(event: event, command: line(object))] }
+            return object.sorted { $0.key < $1.key }.flatMap { key, value in named(value, event: key == "hooks" ? event : key) }
         }
 
         /// What it runs, as in Terminal; one Aere has no words for, as it is written.
         private func line(_ hook: [String: Any]) -> String {
-            guard let runs = (hook["command"] ?? hook["prompt"] ?? hook["url"]) as? String else {
-                return (try? JSONSerialization.data(withJSONObject: hook, options: [.sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) } ?? "?"
-            }
+            guard let runs = (hook["command"] ?? hook["prompt"] ?? hook["url"]) as? String else { return Self.text(hook) }
             return ([runs] + (hook["args"] as? [Any] ?? []).map { AgentToolsDraft.shellQuoted("\($0)") }).joined(separator: " ")
         }
 
@@ -285,7 +317,7 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
 
         func servers(_ manifest: Any?, into contents: inout ProjectPluginContents) {
             let bundles = (manifest as? [Any] ?? [manifest as Any]).compactMap { $0 as? String }.filter { !$0.lowercased().hasSuffix(".json") }
-            for bundle in bundles { contents.unusable[(bundle as NSString).lastPathComponent] = "It’s a bundle, which Aere can’t open." }
+            for bundle in bundles { contents.unusable[(bundle as NSString).lastPathComponent] = isWhole ? bundle : "It’s a bundle, which Aere can’t open." }
             let others = (manifest as? [Any])?.filter { ($0 as? String).map { !bundles.contains($0) } ?? true } ?? (bundles.isEmpty ? manifest : nil)
             var sources = objects([".mcp.json", "mcp_config.json"], others)
             // (Another name for it, which Antigravity takes too.)
@@ -293,7 +325,7 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
             for source in sources {
                 for (name, entry) in ((source["mcpServers"] as? [String: Any]) ?? source).sorted(by: { $0.key < $1.key }) {
                     guard let entry = entry as? [String: Any], !contents.servers.contains(where: { $0.name == name }) else { continue }
-                    guard contents.servers.count < ProjectPluginContents.maxServers else {
+                    guard isWhole || contents.servers.count < ProjectPluginContents.maxServers else {
                         contents.unusable[name] = "It has more than \(ProjectPluginContents.maxServers) servers."
                         continue
                     }
@@ -301,7 +333,7 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
                     case .success(var recipe):
                         var asks = asks(entry)
                         if isAntigravity, let why = signIn(of: name, in: &recipe, asks: &asks) {
-                            contents.unusable[name] = why
+                            contents.unusable[name] = isWhole ? Self.text(entry) : why
                             continue
                         }
                         // "Log level (default: info)."
@@ -312,7 +344,7 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
                         if !optional.isEmpty { recipe.optional = optional }
                         contents.servers.append(Server(name: name, recipe: recipe))
                         if !asks.isEmpty { contents.asks = (contents.asks ?? [:]).merging(asks) { first, _ in first } }
-                    case .failure(let why): contents.unusable[name] = why.message
+                    case .failure(let why): contents.unusable[name] = isWhole ? Self.text(entry) : why.message
                     }
                 }
             }

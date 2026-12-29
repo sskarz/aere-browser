@@ -290,8 +290,10 @@ final class AgentPluginsPage: SettingsFormView {
             menu.open = [.init("Details…", "\(id).open") { [weak self] in self?.open(plugin) }]
         case .server(let server):
             own("Check Again", "check") { board.load(kind) }
+            if let page = accountPage(of: item) { own("Open \(page.name)…", "account") { AgentPluginLinks.open(page.url) } }
             if board.signIn(item, in: kind) == nil, server.isRemote, server.status == .connected { own("Sign In Again…", "signIn") { [weak self] in self?.signIn(item, server) } }
         case .skill, .extra:
+            if let page = accountPage(of: item) { own("Open \(page.name)…", "account") { AgentPluginLinks.open(page.url) } }
             if let files = AgentPluginsBoard.files(of: item) {
                 if case .extra(let extra) = item, extra.kind == .instructions { menu.open = [.init("Open", "\(id).open") { [weak self] in self?.edit(extra) }] }
                 own("Show in Finder", "finder") { AgentPluginLinks.show(files) }
@@ -309,6 +311,15 @@ final class AgentPluginsPage: SettingsFormView {
             menu.delete = [.init(asks ? "Remove…" : "Move to Trash", "\(id).remove") { [weak self, weak row] in if let row { self?.remove(item, at: row) } }]
         }
         return menu
+    }
+
+    /// Where the person connects and disconnects what is in the agent's account, and not on this Mac.
+    private func accountPage(of item: AgentPluginItem) -> (name: String, url: URL)? {
+        switch item {
+        case .server(let server) where server.scope == .account && kind == .claude: ("claude.ai", URL(string: "https://claude.ai/customize/connectors")!)
+        case .extra(let extra) where extra.kind == .app: ("ChatGPT", URL(string: "https://chatgpt.com/apps")!)
+        default: nil
+        }
     }
 
     private func open(_ plugin: AgentPlugin) {
@@ -330,10 +341,7 @@ final class AgentPluginsPage: SettingsFormView {
     private func signIn(_ item: AgentPluginItem) { board.signIn(item, in: kind).map { signIn(item, $0) } }
 
     private func signIn(_ item: AgentPluginItem, _ server: AgentToolsServer) {
-        board.perform(kind, on: item.id, onProblem: { [weak self] in self?.say($0) }) { _, tools in
-            guard tools.signInCommand(server, project: nil) != nil else { throw AgentToolsFailure(tools.signInHelp(server)) }
-            try await tools.signIn(server, project: nil)
-        }
+        board.signIn(item, to: server, in: kind) { [weak self] in self?.say($0) }
     }
 
     private func remove(_ item: AgentPluginItem, at row: AgentPluginRowView) {

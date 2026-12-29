@@ -287,13 +287,16 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         let done = home.appendingPathComponent("change-done")
         let waiting = shell("exec sleep 30", home: home)
         let change = shell("sleep 1; echo done > '\(done.path)'", home: home)
-        let list = Task { await AgentToolsCLI.run(waiting, ["mcp", "list"], home, 30) }
-        let signIn = Task { await AgentToolsCLI.run(waiting, ["mcp", "login", "x"], home, AgentToolsCLI.signInTimeout) }
+        let sheet = UUID()
+        let list = Task { await AgentToolsCLI.$owner.withValue(sheet) { await AgentToolsCLI.run(waiting, ["mcp", "list"], home, 30) } }
+        let signIn = Task { await AgentToolsCLI.$owner.withValue(sheet) { await AgentToolsCLI.run(waiting, ["mcp", "login", "x"], home, AgentToolsCLI.signInTimeout) } }
         let edit = Task { await AgentToolsCLI.run(change, ["mcp", "add", "x"], home, 30) }
         addTeardownBlock { AgentToolsCLI.stopAll() }
         let started = await waitUntil(timeout: 5) { AgentToolsCLI.runningKinds.count == 3 }
         XCTAssertTrue(started, "\(AgentToolsCLI.runningKinds)")
-        AgentToolsCLI.stopOnClose()
+        AgentToolsCLI.stopOnClose(of: UUID())
+        XCTAssertEqual(AgentToolsCLI.runningKinds.count, 3, "another sheet's, or Settings', go on")
+        AgentToolsCLI.stopOnClose(of: sheet)
         XCTAssertEqual(AgentToolsCLI.runningKinds, [.change])
         let listed = await list.value
         let signedIn = await signIn.value

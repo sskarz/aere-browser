@@ -7,7 +7,8 @@
 //  start each one to say how it is). Nothing is read or started while Agents are off, and nothing before the page is looked at.
 //
 //  A switch moves at once and goes back when the agent says no. An agent's changes run one after another: two of its commands
-//  at once could write the same settings file.
+//  at once could write the same settings file. Nothing waits for the state of the servers, nor for a sign-in, which takes as long
+//  as the person does.
 //
 
 import AppKit
@@ -60,6 +61,8 @@ final class AgentPluginsBoard {
         var servers: [AgentToolsServer] = []
         /// Its settings could be read, so a server that isn't in `servers` isn't there.
         var knowsServers = false
+        /// The names in its settings, when they were last read.
+        var ownServers: Set<String> = []
         /// The names of servers that came with a plugin, with what each says ("plugin:github:github").
         var pluginServers: [AgentToolsServer] = []
         var skills: [AgentToolsSkill] = []
@@ -90,6 +93,10 @@ final class AgentPluginsBoard {
     private let tools: @MainActor (AgentPaneAgentKind) async -> (any AgentToolsHarness)?
     private var loads: [AgentPaneAgentKind: Task<Void, Never>] = [:]
     private var changes: [AgentPaneAgentKind: Task<Void, Never>] = [:]
+    private var signIns: [AgentPaneAgentKind: Task<Void, Never>] = [:]
+    /// Asking the servers how they are: once at a time, and once more when something changed meanwhile.
+    private var asks: [AgentPaneAgentKind: Task<Void, Never>] = [:]
+    private var asksAgain: Set<AgentPaneAgentKind> = []
     /// When each agent's plugins, skills and switches were last read.
     private var readAt: [AgentPaneAgentKind: Date] = [:]
     private var watchers: [(owner: () -> AnyObject?, changed: () -> Void)] = []
@@ -126,8 +133,9 @@ final class AgentPluginsBoard {
     }
 
     func resetForTests() {
-        (Array(loads.values) + Array(changes.values)).forEach { $0.cancel() }
-        (looks, loads, changes, readAt, watchers, detail, agent) = ([:], [:], [:], [:], [], nil, .claude)
+        [loads, changes, signIns, asks].flatMap(\.values).forEach { $0.cancel() }
+        (looks, loads, changes, signIns, asks, asksAgain) = ([:], [:], [:], [:], [:], [])
+        (readAt, watchers, detail, agent) = ([:], [], nil, .claude)
         revision += 1
     }
 
@@ -140,7 +148,9 @@ final class AgentPluginsBoard {
         guard AereSettings.shared.agentsEnabled else { return }
         loads[kind]?.cancel()
         change(kind) { if $0.phase != .ready { $0.phase = .loading } }
-        loads[kind] = Task { @MainActor [weak self] in await self?.read(kind, asksServers: asksServers) }
+        loads[kind] = Task { @MainActor [weak self] in
+            if await self?.read(kind) == true, asksServers { self?.askServers(kind) }
+        }
     }
 
     /// Where what the agents have is one thing among others (a project's page): reads each that wasn't read in the last
@@ -158,17 +168,26 @@ final class AgentPluginsBoard {
         if look(kind).phase == .idle { load(kind) }
     }
 
-    /// (Tests) Waits for what is being read and changed.
-    func settled(_ kind: AgentPaneAgentKind) async {
+    /// Waits for what is being read and changed.
+    func ready(_ kind: AgentPaneAgentKind) async {
         await changes[kind]?.value
         await loads[kind]?.value
     }
 
-    private func read(_ kind: AgentPaneAgentKind, asksServers: Bool = true) async {
+    /// (Tests) The person's sign-ins and the servers' answers too.
+    func settled(_ kind: AgentPaneAgentKind) async {
+        await signIns[kind]?.value
+        await ready(kind)
+        await asks[kind]?.value
+    }
+
+    /// Whether it is there, and could be read.
+    private func read(_ kind: AgentPaneAgentKind) async -> Bool {
         defer { if !Task.isCancelled { readAt[kind] = Date() } }
         guard let harness = await plugins(kind), let tools = await tools(kind) else {
-            guard !Task.isCancelled else { return }
-            return change(kind) { $0 = Look(phase: .missing, busy: $0.busy) }
+            guard !Task.isCancelled else { return false }
+            change(kind) { $0 = Look(phase: .missing, busy: $0.busy) }
+            return false
         }
         let home = AgentToolsServices.home, claudeDir = await AgentToolsServices.claudeDir()
         let skills = await AgentToolsFiles.offMain { AgentToolsSkills.list(kind, home: home, project: nil, claudeDir: claudeDir) }.filter { !$0.isAeres }
@@ -177,23 +196,48 @@ final class AgentPluginsBoard {
             let setup = try await harness.setup(skills: skills)
             // (Its file can't be read: then the agent's own list, below, says what there is.)
             let known = (try? await own)?.map(\.server), servers = known ?? []
-            guard !Task.isCancelled else { return }
-            readAt[kind] = Date()
+            guard !Task.isCancelled else { return false }
             change(kind) { look in
+                // (What it said before is still so, but not of one that was in its settings and isn't any more.)
+                let names = Set(servers.map(\.name)), gone = known == nil ? [] : look.ownServers.subtracting(names)
                 look.phase = .ready
                 look.knowsServers = known != nil
+                if known != nil { look.ownServers = names }
                 look.setup = setup
                 look.skills = skills
-                look.servers = Self.servers(servers, said: look.servers, off: setup.serversOff)
+                look.servers = Self.servers(servers, said: look.servers.filter { $0.scope != .everywhere || !gone.contains($0.name) }, off: setup.serversOff)
             }
+            return true
         } catch {
-            guard !Task.isCancelled else { return }
-            return change(kind) { look in look.phase = .failed(error.localizedDescription) }
+            guard !Task.isCancelled else { return false }
+            change(kind) { look in look.phase = .failed(error.localizedDescription) }
+            return false
         }
-        guard asksServers, let said = try? await tools.servers(project: nil), !Task.isCancelled else { return }
+    }
+
+    private func askServers(_ kind: AgentPaneAgentKind) {
+        guard asks[kind] == nil else {
+            asksAgain.insert(kind)
+            return
+        }
+        asks[kind] = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled {
+                self.asksAgain.remove(kind)
+                let tools = await self.tools(kind), said = try? await tools?.servers(project: nil)
+                guard !Task.isCancelled else { return }
+                // (Something was changed meanwhile: what it said may be from before.)
+                if self.asksAgain.contains(kind), AereSettings.shared.agentsEnabled { continue }
+                self.asks[kind] = nil
+                if let said { self.take(said, kind) }
+                return
+            }
+        }
+    }
+
+    private func take(_ said: [AgentToolsServer], _ kind: AgentPaneAgentKind) {
         change(kind) { look in
             look.pluginServers = said.filter { $0.scope == .plugin }
-            let own = look.servers.filter { $0.scope == .everywhere }
+            let own = look.servers.filter { $0.scope == .everywhere && (!look.knowsServers || look.ownServers.contains($0.name)) }
             look.servers = Self.servers(own, said: said, off: look.setup.serversOff)
         }
     }
@@ -257,14 +301,26 @@ final class AgentPluginsBoard {
 
     /// Runs `work` after whatever else is being changed for the agent, then reads the agent again. What goes wrong is said by
     /// `onProblem`, once the page shows how it really is.
+    /// `wants`: where its switch was put. Nothing is changed while Agents are off.
     @discardableResult
-    func perform(_ kind: AgentPaneAgentKind, on id: String, onProblem: @escaping (String) -> Void, then done: (() -> Void)? = nil,
+    func perform(_ kind: AgentPaneAgentKind, on id: String, wants: Bool? = nil, onProblem: @escaping (String) -> Void, then done: (() -> Void)? = nil,
                  _ work: @escaping @MainActor (_ plugins: any AgentPluginsHarness, _ tools: any AgentToolsHarness) async throws -> Void) -> Task<Void, Never> {
+        guard AereSettings.shared.agentsEnabled else {
+            onProblem(Self.areOff)
+            return Task {}
+        }
         let before = changes[kind]
-        change(kind) { $0.busy[id, default: 0] += 1 }
+        change(kind) {
+            $0.busy[id, default: 0] += 1
+            if let wants { $0.wanted[id] = wants }
+        }
         let task = Task { @MainActor [weak self] in
             await before?.value
             guard let self else { return }
+            guard AereSettings.shared.agentsEnabled else {
+                self.isDone(id, kind)
+                return onProblem(Self.areOff)
+            }
             var problem: String?
             if let harness = await self.plugins(kind), let tools = await self.tools(kind) {
                 do { try await work(harness, tools) } catch { problem = error.localizedDescription }
@@ -273,21 +329,52 @@ final class AgentPluginsBoard {
             }
             // (What is read now is from before the next change, which reads it again.)
             self.loads[kind]?.cancel()
-            await self.read(kind)
-            self.change(kind) { look in
-                look.busy[id] = look.busy[id].flatMap { $0 > 1 ? $0 - 1 : nil }
-                if look.busy[id] == nil { look.wanted[id] = nil }
-            }
+            if await self.read(kind) { self.askServers(kind) }
+            self.isDone(id, kind)
             if let problem { onProblem(problem) } else { done?() }
         }
         changes[kind] = task
         return task
     }
 
+    nonisolated static let areOff = "Agents are off."
+
+    private func isDone(_ id: String, _ kind: AgentPaneAgentKind) {
+        change(kind) { look in
+            look.busy[id] = look.busy[id].flatMap { $0 > 1 ? $0 - 1 : nil }
+            if look.busy[id] == nil { look.wanted[id] = nil }
+        }
+    }
+
+    /// Lets the person sign in to `server` in their browser. Other changes don't wait for it.
+    func signIn(_ item: AgentPluginItem, to server: AgentToolsServer, in kind: AgentPaneAgentKind, onProblem: @escaping (String) -> Void) {
+        guard AereSettings.shared.agentsEnabled else { return onProblem(Self.areOff) }
+        guard look(kind).busy[item.id] == nil else { return }
+        let before = changes[kind], other = signIns[kind]
+        change(kind) { $0.busy[item.id, default: 0] += 1 }
+        signIns[kind] = Task { @MainActor [weak self] in
+            await before?.value
+            guard let self else { return }
+            var problem: String?
+            if AereSettings.shared.agentsEnabled, let tools = await self.tools(kind) {
+                do {
+                    guard tools.signInCommand(server, project: nil) != nil else { throw AgentToolsFailure(tools.signInHelp(server)) }
+                    try await tools.signIn(server, project: nil)
+                } catch { problem = error.localizedDescription }
+            }
+            // (Busy until the server has said so itself.)
+            self.load(kind)
+            await self.loads[kind]?.value
+            await self.asks[kind]?.value
+            self.isDone(item.id, kind)
+            if let problem { onProblem(problem) }
+            await other?.value
+        }
+    }
+
     @discardableResult
     func turn(_ isOn: Bool, _ item: AgentPluginItem, in kind: AgentPaneAgentKind, onProblem: @escaping (String) -> Void) -> Task<Void, Never> {
-        change(kind) { $0.wanted[item.id] = isOn }
-        return perform(kind, on: item.id, onProblem: onProblem) { harness, _ in
+        perform(kind, on: item.id, wants: isOn, onProblem: onProblem) { harness, _ in
             switch item {
             case .plugin(let plugin): try await harness.turn(isOn, plugin: plugin)
             case .server(let server): try await harness.turn(isOn, server: server)

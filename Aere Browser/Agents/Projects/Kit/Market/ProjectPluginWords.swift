@@ -45,7 +45,7 @@ nonisolated enum ProjectPluginWords {
     }
 
     /// Where its tools are: "Connects to mcp.notion.com", "Runs npx on this Mac".
-    static func places(_ contents: ProjectPluginContents) -> String {
+    static func places(_ contents: ProjectPluginContents, on mac: String = "this Mac") -> String {
         var hosts: [String] = [], programs: [String] = []
         for server in contents.servers {
             if server.recipe.isWeb {
@@ -59,9 +59,14 @@ nonisolated enum ProjectPluginWords {
         }
         var parts: [String] = []
         if !hosts.isEmpty { parts.append("connects to \(list(hosts))") }
-        if !programs.isEmpty { parts.append("runs \(list(programs)) on this Mac") }
+        if !programs.isEmpty { parts.append("runs \(list(programs)) on \(mac)") }
         let words = parts.joined(separator: ", ")
         return words.prefix(1).uppercased() + words.dropFirst()
+    }
+
+    /// The servers only the agent itself can start: "Also starts maps and search."
+    static func others(_ contents: ProjectPluginContents) -> String? {
+        contents.unusable.isEmpty ? nil : "Also starts \(list(contents.unusable.keys.sorted()))"
     }
 
     /// When its scripts run by themselves: "Each time a chat starts and before a tool is used."
@@ -78,7 +83,8 @@ nonisolated enum ProjectPluginWords {
                      ProjectPluginContents.Hook.monitor: "all the time a chat is open", ProjectPluginContents.Hook.module: "all the time a chat is open",
                      ProjectPluginContents.Hook.languageServer: "when the agent works on code",
                      ProjectPluginContents.Hook.inUse: "while one of its skills or helper agents is used",
-                     ProjectPluginContents.Hook.programs: "when the agent runs a command by one of its names"]
+                     ProjectPluginContents.Hook.programs: "when the agent runs a command by one of its names",
+                     ProjectPluginContents.Hook.fetched: "when Antigravity fetches programs for it"]
         var times: [String] = []
         for hook in contents.hooks {
             let time = known[hook.event] ?? "at other times"
@@ -96,6 +102,7 @@ nonisolated enum ProjectPluginWords {
             case ProjectPluginContents.Hook.languageServer: "Code checking"
             case ProjectPluginContents.Hook.inUse: "Scripts of its own, in"
             case ProjectPluginContents.Hook.programs: "A command called"
+            case ProjectPluginContents.Hook.fetched: "Programs Antigravity fetches"
             default: hook.event
             }
             return "\(when): \(hook.command)"

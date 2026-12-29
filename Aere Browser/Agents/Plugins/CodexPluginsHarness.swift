@@ -66,8 +66,9 @@ nonisolated struct CodexPluginsHarness: AgentPluginsHarness {
 
     func setup(skills: [AgentToolsSkill]) async throws -> AgentPluginSetup {
         let folder = program.workFolder.path
-        let instructions = (program.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? program.home.appendingPathComponent(".codex", isDirectory: true)).appendingPathComponent("AGENTS.md")
+        let home = program.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? program.home.appendingPathComponent(".codex", isDirectory: true)
+        let instructions = home.appendingPathComponent("AGENTS.md")
         return try await with("list its plugins") { line in
             // (Without "local" Codex asks OpenAI's server for its own marketplace, which can take minutes.)
             async let plugins = line.ask("plugin/list", AgentJSON(["marketplaceKinds": ["local"]]), 30)
@@ -76,7 +77,7 @@ nonisolated struct CodexPluginsHarness: AgentPluginsHarness {
             // (Only with a ChatGPT account, and not in every Codex: the page does without them.)
             async let apps = try? line.ask("app/list", AgentJSON([String: Any]()), 20)
             let settings = try await config?.object?["config"] as? [String: Any] ?? [:]
-            var setup = AgentPluginSetup(plugins: Self.plugins(try await plugins?.object ?? [:], settings: settings))
+            var setup = AgentPluginSetup(plugins: Self.plugins(try await plugins?.object ?? [:], settings: settings).map { Self.placed($0, home: home) })
             let servers = settings["mcp_servers"] as? [String: Any] ?? [:]
             setup.serversOff = Set(servers.filter { ($0.value as? [String: Any]).map(AgentToolsOwnServers.isOff) == true }.keys)
             setup.skillsOff = Self.skillsOff(try await owned?.object ?? [:], skills)
@@ -100,6 +101,7 @@ nonisolated struct CodexPluginsHarness: AgentPluginsHarness {
             plugin.summary = words(look["shortDescription"]) ?? ""
             if let place = item["source"] as? [String: Any], place["type"] as? String == "local", let path = place["path"] as? String {
                 plugin.folder = URL(fileURLWithPath: path, isDirectory: true)
+                plugin.isMarketplaceFolder = true
                 if plugin.summary.isEmpty { plugin.summary = AgentPluginFiles.summary(in: plugin.folder) }
             }
             found.append(plugin)
@@ -108,6 +110,19 @@ nonisolated struct CodexPluginsHarness: AgentPluginsHarness {
             found.append(AgentPlugin(id: id, isOn: (entry as? [String: Any])?["enabled"] as? Bool ?? true))
         }
         return found
+    }
+
+    /// With the files Codex runs: it keeps a copy of its own of each plugin (`plugins/cache/<marketplace>/<name>/<version>`).
+    static func placed(_ plugin: AgentPlugin, home: URL) -> AgentPlugin {
+        guard let market = plugin.marketplace, ![market, plugin.slug].contains(where: { $0.contains("/") || $0.hasPrefix(".") }) else { return plugin }
+        let place = home.appendingPathComponent("plugins/cache/\(market)/\(plugin.slug)", isDirectory: true)
+        let versions = ((try? FileManager.default.contentsOfDirectory(atPath: place.path)) ?? []).filter { !$0.hasPrefix(".") }
+        // (Of several, only the one it says it has.)
+        guard let version = versions.count == 1 ? versions.first : versions.first(where: { $0 == plugin.version }) else { return plugin }
+        var plugin = plugin
+        plugin.folder = place.appendingPathComponent(version, isDirectory: true)
+        plugin.isMarketplaceFolder = false
+        return plugin
     }
 
     static func skillsOff(_ answer: [String: Any], _ skills: [AgentToolsSkill]) -> Set<String> {

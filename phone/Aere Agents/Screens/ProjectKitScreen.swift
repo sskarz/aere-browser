@@ -61,7 +61,8 @@ struct ProjectKitScreen: View {
                         let parts = (settings.parts ?? []).filter { !isRemoved($0.id) }, items = settings.agentItems ?? []
                         KitGroup(title: "Only in this project", items: parts, row: part).disabled(!isThere)
                         KitGroup(title: "From your agents", items: items, row: agentItem).disabled(!isThere)
-                        if parts.isEmpty, items.isEmpty { Text("Nothing yet").soft().frame(maxWidth: .infinity, minHeight: 200).transition(.opacity) }
+                        if settings.isReadingAgentItems == true { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92).accessibilityLabel("Loading").transition(.opacity) }
+                        else if parts.isEmpty, items.isEmpty { Text("Nothing yet").soft().frame(maxWidth: .infinity, minHeight: 200).transition(.opacity) }
                     } else if isSilent, isThere {
                         Button("Try Again") { Task { await look() } }.buttonStyle(.inkSmall).frame(maxWidth: .infinity, minHeight: 92).transition(.opacity)
                     } else if link.isOn || link.trouble == nil {
@@ -70,6 +71,7 @@ struct ProjectKitScreen: View {
                 }
                 .animation(.fade, value: settings == nil)
                 .animation(.fade, value: isSilent)
+                .animation(.fade, value: settings?.isReadingAgentItems)
                 .animation(Feel.quiet.moving(isCalm) ?? .fade, value: "\(settings?.parts?.map(\.id) ?? []) \(settings?.agentItems?.map(\.id) ?? []) \(wanted.filter { $0.value == nil }.keys.sorted())")
             }
             .onAppear { link.beginSettings(of: project) }

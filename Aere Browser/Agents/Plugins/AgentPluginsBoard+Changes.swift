@@ -24,6 +24,10 @@ final class AgentPluginInside {
     /// The agents whose newer version it is about.
     let updates: Set<AgentPaneAgentKind>
     private(set) var states: [AgentPaneAgentKind: State] = [:]
+    /// Where each agent's own copy was when it was last looked at.
+    private var places: [AgentPaneAgentKind: URL] = [:]
+    /// Every copy that was made: they go together.
+    private var copies: [ProjectPluginDownload] = []
     var onChange: (() -> Void)?
     private var tasks: [Task<Void, Never>] = []
     private var isGone = false
@@ -39,37 +43,60 @@ final class AgentPluginInside {
         self.updates = updates
         var kinds: [ProjectPluginListing.Offer: [AgentPaneAgentKind]] = [:]
         for kind in AgentPluginsBoard.kinds {
-            let folder = updates.contains(kind) ? nil : has[kind]?.folder
-            let own = folder.map { Self.own($0, of: kind) }
-            guard let offer = own ?? AgentPluginRules.offer(detail.listing, for: kind) else { continue }
+            places[kind] = has[kind]?.folder
+            guard let offer = offer(for: kind, has: updates.contains(kind) ? nil : has[kind]) else { continue }
             kinds[offer, default: []].append(kind)
         }
         for (offer, kinds) in kinds {
             kinds.forEach { states[$0] = .loading }
-            tasks.append(Task { @MainActor [weak self] in
-                let state: State
-                do {
-                    let found = try await Self.fetch(offer)
-                    guard let self, !self.isGone else { return found.erase() }
-                    state = .ready(found)
-                } catch {
-                    state = .failed(error.localizedDescription)
-                }
-                guard let self, !self.isGone else { return }
-                kinds.forEach { self.states[$0] = state }
-                self.onChange?()
-            })
+            look(at: offer, for: kinds)
         }
     }
 
-    /// The files an agent has already, as if a marketplace offered them.
-    static func own(_ folder: URL, of kind: AgentPaneAgentKind) -> ProjectPluginListing.Offer {
-        .init(market: kind == .antigravity ? .antigravity : .own(kind.rawValue, ""), source: .init(path: folder.path))
+    /// The agent's own copy, or what its marketplace has.
+    private func offer(for kind: AgentPaneAgentKind, has plugin: AgentPlugin?) -> ProjectPluginListing.Offer? {
+        let offered = AgentPluginRules.offer(detail.listing, for: kind)
+        return plugin?.folder.map { Self.own($0, of: kind, manifest: offered?.manifest) } ?? offered
     }
 
+    private func look(at offer: ProjectPluginListing.Offer, for kinds: [AgentPaneAgentKind]) {
+        let asked = places
+        tasks.append(Task { @MainActor [weak self] in
+            let state: State
+            do {
+                let found = try await Self.fetch(offer)
+                guard let self, !self.isGone else { return found.erase() }
+                self.copies.append(found)
+                state = .ready(found)
+            } catch {
+                state = .failed(error.localizedDescription)
+            }
+            guard let self, !self.isGone else { return }
+            for kind in kinds where self.places[kind] == asked[kind] { self.states[kind] = state }
+            self.onChange?()
+        })
+    }
+
+    /// The agent got the plugin, another version of it, or lost it: what it has now counts. The old words stay until it is read.
+    func look(again kind: AgentPaneAgentKind, has plugin: AgentPlugin?) {
+        guard places[kind] != plugin?.folder else { return }
+        places[kind] = plugin?.folder
+        // (What is there to be added is only what was looked at.)
+        if plugin == nil { states[kind] = .loading }
+        if let offer = offer(for: kind, has: plugin) { look(at: offer, for: [kind]) } else { states[kind] = nil }
+    }
+
+    /// The files an agent has already, as if a marketplace offered them. `manifest`: what the marketplace says of them.
+    static func own(_ folder: URL, of kind: AgentPaneAgentKind, manifest: String? = nil) -> ProjectPluginListing.Offer {
+        var offer = ProjectPluginListing.Offer(market: kind == .antigravity ? .antigravity : .own(kind.rawValue, ""), source: .init(path: folder.path))
+        offer.manifest = manifest
+        return offer
+    }
+
+    /// All that the agent would run is in it, what only the agent can use too.
     static func fetch(_ offer: ProjectPluginListing.Offer) async throws -> ProjectPluginDownload {
         if let testFetch { return try await testFetch(offer) }
-        return try await ProjectPluginDownload.fetch(offer)
+        return try await ProjectPluginDownload.fetch(offer, isWhole: true)
     }
 
     var isLoading: Bool { states.values.contains(.loading) }
@@ -89,14 +116,14 @@ final class AgentPluginInside {
         return nil
     }
 
-    /// The files stay for as long as `work` needs them, even when the page is left.
-    func using<T>(_ work: () async throws -> T) async rethrows -> T {
+    /// The files stay until `task` is done, even when the page is left.
+    func hold(for task: Task<Void, Never>) {
         users += 1
-        defer {
-            users -= 1
-            if isGone, users == 0 { erase() }
+        Task { @MainActor in
+            await task.value
+            self.users -= 1
+            if self.isGone, self.users == 0 { self.erase() }
         }
-        return try await work()
     }
 
     /// The page shows another plugin, or none.
@@ -109,8 +136,8 @@ final class AgentPluginInside {
     }
 
     private func erase() {
-        for case .ready(let download) in states.values { download.erase() }
-        states = [:]
+        copies.forEach { $0.erase() }
+        (copies, states) = ([], [:])
     }
 }
 
@@ -139,24 +166,38 @@ extension AgentPluginsBoard {
         let listing = inside.detail.listing
         guard let offer = AgentPluginRules.offer(listing, for: kind), let id = AgentPluginRules.id(of: offer, in: kind),
               let download = inside.download(for: kind), !isAdding(listing, to: kind) else { return }
-        perform(kind, on: Self.adding(listing), onProblem: onProblem) { harness, _ in
-            try await inside.using { try await harness.install(.init(id: id, folder: download.folder)) }
+        inside.hold(for: perform(kind, on: Self.adding(listing), onProblem: onProblem) { harness, _ in
+            try await harness.install(.init(id: id, folder: download.folder))
+            try await Self.check(id, is: download, in: harness)
+        })
+    }
+
+    /// The newer version of an npm module, or of a plugin whose files the person was shown (`shown`; they stay until it is done).
+    /// An agent that installs from a folder is given those; the others fetch them themselves.
+    @discardableResult
+    func update(_ plugin: AgentPlugin, in kind: AgentPaneAgentKind, to shown: ProjectPluginDownload? = nil, onProblem: @escaping (String) -> Void) -> Task<Void, Never>? {
+        let newer = newerModule(plugin, in: kind)
+        guard shown != nil || newer != nil else { return nil }
+        return perform(kind, on: AgentPluginItem.plugin(plugin).id, onProblem: onProblem) { harness, _ in
+            guard let shown else { return try await harness.update(plugin, to: .init(id: newer.map { "\(plugin.slug)@\($0)" } ?? plugin.id)) }
+            try await harness.update(plugin, to: .init(id: plugin.id, folder: shown.folder))
+            try await Self.check(plugin.id, is: shown, in: harness)
         }
     }
 
-    /// Its marketplace's newer version. An agent that installs from a folder is given the files; the others fetch them themselves.
-    @discardableResult
-    func update(_ plugin: AgentPlugin, in kind: AgentPaneAgentKind, onProblem: @escaping (String) -> Void) -> Task<Void, Never>? {
-        let offer = update(for: plugin, in: kind), newer = newerModule(plugin, in: kind)
-        guard offer != nil || newer != nil else { return nil }
-        return perform(kind, on: AgentPluginItem.plugin(plugin).id, onProblem: onProblem) { harness, _ in
-            guard kind == .antigravity, let offer else {
-                return try await harness.update(plugin, to: .init(id: newer.map { "\(plugin.slug)@\($0)" } ?? plugin.id))
-            }
-            let download = try await ProjectPluginDownload.fetch(offer)
-            defer { download.erase() }
-            try await harness.update(plugin, to: .init(id: plugin.id, folder: download.folder))
+    /// Claude Code and Codex fetch a plugin themselves, a moment after the person was shown what is in it. One that does more by
+    /// itself than that is turned off again, and so is one that can't be looked at.
+    private static func check(_ id: String, is shown: ProjectPluginDownload, in harness: any AgentPluginsHarness) async throws {
+        // (Antigravity was given the very files.)
+        guard harness.kind != .antigravity, let plugin = try await harness.setup(skills: []).plugins.first(where: { $0.id == id }), plugin.isOn else { return }
+        var why = "Aere can’t see what is in it"
+        if let folder = plugin.folder, let has = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: harness.kind, manifest: shown.manifest)) {
+            defer { has.erase() }
+            if has.contents.more(than: shown.contents) == nil { return }
+            why = "it does more by itself than its page said"
         }
+        try await harness.turn(false, plugin: plugin)
+        throw AgentToolsFailure("\(plugin.name) is off: \(why).")
     }
 
     func hasUpdate(_ plugin: AgentPlugin, in kind: AgentPaneAgentKind) -> Bool { update(for: plugin, in: kind) != nil || newerModule(plugin, in: kind) != nil }
@@ -171,7 +212,7 @@ extension AgentPluginsBoard {
     }
 
     func add(npm module: AgentNpmPackage, onProblem: @escaping (String) -> Void, then done: @escaping () -> Void) {
-        perform(.opencode, on: "add/" + module.name, onProblem: onProblem, then: done) { harness, _ in try await harness.install(.init(id: module.name)) }
+        perform(.opencode, on: "add/" + module.name, onProblem: onProblem, then: done) { harness, _ in try await harness.install(.init(id: module.id)) }
     }
 
     // MARK: Removing
@@ -258,6 +299,18 @@ extension AgentPluginsBoard {
         }
     }
 
+    /// Whether the copy here does everything by itself that `download` would do.
+    private static func isKnown(_ download: ProjectPluginDownload, from plugin: AgentPlugin, of kind: AgentPaneAgentKind) async -> Bool {
+        var new = download.contents
+        // (Nothing starts those in a project.)
+        new.unusable = [:]
+        guard new.more(than: nil) != nil else { return true }
+        guard let folder = plugin.folder, !plugin.isMarketplaceFolder,
+              let has = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: kind, manifest: download.manifest)) else { return false }
+        defer { has.erase() }
+        return new.more(than: has.contents) == nil
+    }
+
     /// `project` gets it, and then `kind` goes without: it is never in neither place. `then` may have a sentence about an agent
     /// that still has it.
     func move(_ item: AgentPluginItem, of kind: AgentPaneAgentKind, to project: UUID, onProblem: @escaping (String) -> Void, then done: @escaping (String?) -> Void) {
@@ -270,6 +323,11 @@ extension AgentPluginsBoard {
             case .plugin(let plugin):
                 guard let offer else { throw AgentToolsFailure("Its marketplace doesn’t have it any more.") }
                 let download = try await ProjectPluginDownload.fetch(offer.offer)
+                // (A project gets what the marketplace has now, which may not be what is here.)
+                guard await Self.isKnown(download, from: plugin, of: kind) else {
+                    download.erase()
+                    throw AgentToolsFailure("Its marketplace has another version by now. Add it from the project’s Context tab, then remove it here.")
+                }
                 if let key = download.contents.keyNames.first(where: { !ProjectPluginWords.isOptional($0, in: download.contents) }) {
                     download.erase()
                     throw AgentToolsFailure("It needs \(ProjectPluginWords.ask(key, in: download.contents)). Add it from the project’s Context tab, then remove it here.")

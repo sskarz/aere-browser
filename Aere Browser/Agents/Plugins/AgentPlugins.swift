@@ -35,6 +35,8 @@ nonisolated struct AgentPlugin: Sendable, Equatable, Identifiable {
     var title: String?
     /// Its files on this Mac.
     var folder: URL?
+    /// `folder` is its marketplace's, which may have another version by now.
+    var isMarketplaceFolder = false
 
     init(id: String, version: String? = nil, isOn: Bool = true, folder: URL? = nil) {
         self.id = id
@@ -182,12 +184,12 @@ enum AgentPluginsServices {
         return make(kind, tools: AgentToolsServices.makeHarness(kind, program: program))
     }
 
-    nonisolated static func make(_ kind: AgentPaneAgentKind, tools: (any AgentToolsHarness)?) -> (any AgentPluginsHarness)? {
+    static func make(_ kind: AgentPaneAgentKind, tools: (any AgentToolsHarness)?) -> (any AgentPluginsHarness)? {
         switch tools {
         case let tools as ClaudeToolsHarness: ClaudePluginsHarness(tools: tools)
         case let tools as CodexToolsHarness: CodexPluginsHarness(program: tools.program, connect: CodexSettingsLine.open)
         case let tools as AntigravityToolsHarness: AntigravityPluginsHarness(program: tools.program, run: tools.run)
-        case let tools as OpenCodeToolsHarness: OpenCodePluginsHarness(tools: tools)
+        case let tools as OpenCodeToolsHarness: OpenCodePluginsHarness(tools: tools, kept: .shared)
         default: nil
         }
     }

@@ -306,6 +306,25 @@ final class ProjectAntigravityMarketUnitTests: AereUnitTestCase {
         XCTAssertEqual(contents.servers.map(\.recipe.folder), ["", nil].reversed())
     }
 
+    /// (Settings ▸ Plugins & Skills) Antigravity itself gets the whole plugin, so all that it would run is in what the person sees.
+    func testAPluginForAntigravityItselfIsReadWhole() throws {
+        let folder = root.appendingPathComponent("whole")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, text) in ["binaries.json": #"{"tool": "1.0"}"#, "hooks.json": #"{"guard": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "sh check.sh"}]}]}, "log": {"Stop": [{"command": "sh log.sh"}]}}"#,
+                             "mcp_config.json": #"{"mcpServers": {"viewer": {"command": "agy-node", "args": ["x.js"]}, "old": {"type": "sse", "url": "https://a.com/sse"}, "fs": {"command": "npx"}}}"#] {
+            try Data(text.utf8).write(to: folder.appendingPathComponent(name))
+        }
+        let contents = try ProjectPluginContents.read(folder, isAntigravity: true, isWhole: true)
+        XCTAssertEqual(contents.hooks.map(\.event), ["PreToolUse", "Stop", ProjectPluginContents.Hook.fetched])
+        XCTAssertEqual(contents.hooks.map(\.command), ["sh check.sh", "sh log.sh", #"{"tool":"1.0"}"#])
+        XCTAssertEqual(contents.servers.map(\.name), ["fs"])
+        XCTAssertEqual(ProjectPluginWords.others(contents), "Also starts old and viewer")
+        XCTAssertEqual(contents.unusable["old"], #"{"type":"sse","url":"https://a.com/sse"}"#, "as it is written, so that another address is something new")
+        // Hooks in a shape Aere doesn't know are shown as they are.
+        try Data(#"{"later": ["sh x.sh"]}"#.utf8).write(to: folder.appendingPathComponent("hooks.json"))
+        XCTAssertEqual(try ProjectPluginContents.read(folder, isAntigravity: true, isWhole: true).hooks.first?.command, #"{"later":["sh x.sh"]}"#)
+    }
+
     func testWhatWorksOnlyInAntigravityIsLeftOut() async throws {
         let contents = try await servers(#"{"google": {"serverUrl": "https://a.googleapis.com/mcp", "authProviderType": "google_credentials"}, "viewer": {"command": "agy-node", "args": ["x.js"]}}"#,
                                          ["skills/notes/SKILL.md": skill])

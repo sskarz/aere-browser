@@ -120,6 +120,7 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
         try await harness.remove(setup.plugins[0])
         XCTAssertEqual(recorder.calls.dropFirst(), [["plugin", "disable", "--scope", "user", "docs@claude-plugins-official"],
                                                     ["plugin", "enable", "--scope", "user", "look@own"],
+                                                    ["plugin", "marketplace", "update", "claude-plugins-official"],
                                                     ["plugin", "update", "--scope", "user", "docs@claude-plugins-official"],
                                                     ["plugin", "uninstall", "--scope", "user", "docs@claude-plugins-official"]])
     }
@@ -216,6 +217,21 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
         XCTAssertEqual(without.extras.map(\.name), ["Instructions"])
     }
 
+    func testCodexsPluginIsWhereCodexRunsIt() throws {
+        let home = try scratch(), copy = home.appendingPathComponent("plugins/cache/own/figma/abc", isDirectory: true)
+        var plugin = AgentPlugin(id: "figma@own", version: "1.2.0", folder: URL(fileURLWithPath: "/m/own/figma"))
+        plugin.isMarketplaceFolder = true
+        XCTAssertEqual(CodexPluginsHarness.placed(plugin, home: home), plugin, "no copy of Codex's own: still the marketplace's")
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        var placed = CodexPluginsHarness.placed(plugin, home: home)
+        XCTAssertEqual(placed.folder?.path, copy.path)
+        XCTAssertFalse(placed.isMarketplaceFolder)
+        for version in ["1.2.0", "1.3.0"] { try FileManager.default.createDirectory(at: copy.deletingLastPathComponent().appendingPathComponent(version), withIntermediateDirectories: true) }
+        placed = CodexPluginsHarness.placed(plugin, home: home)
+        XCTAssertEqual(placed.folder?.lastPathComponent, "1.2.0", "of several, the one it says it has")
+        XCTAssertEqual(CodexPluginsHarness.placed(AgentPlugin(id: "../../x@.."), home: home).folder, nil)
+    }
+
     // MARK: Antigravity
 
     func testAntigravityGetsTheFilesThePersonWasShown() async throws {
@@ -279,6 +295,23 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
         XCTAssertEqual(setup.plugins.map(\.name), ["quota"])
     }
 
+    func testWhatIsOffIsKeptForThePersonAlone() async throws {
+        let home = try scratch(), file = home.appendingPathComponent("Agent Plugins/off.json"), settings = home.appendingPathComponent(".config/opencode/opencode.jsonc")
+        try write(Self.openCode, settings)
+        func harness(_ kept: OpenCodePluginsHarness.Kept) -> OpenCodePluginsHarness { OpenCodePluginsHarness(tools: OpenCodeToolsHarness(program: program(home), run: Recorder().runner), kept: kept) }
+        let agent = harness(.file(file)), scope = try await agent.setup(skills: []).plugins[1]
+        try await agent.turn(false, plugin: scope)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int, 0o600)
+        XCTAssertEqual(OpenCodePluginsHarness.Kept.file(file).read().map(\.entry), [#"["scope",{"level":2}]"#], "after Aere is started again")
+        try await agent.turn(true, plugin: scope)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        // What can't be kept stays on.
+        let full = harness(.init(read: { [] }, write: { if !$0.isEmpty { throw AgentToolsFailure("Full.") } }))
+        let refused = await said { try await full.turn(false, plugin: scope) }
+        XCTAssertEqual(refused, "Full.")
+        XCTAssertTrue(try read(settings).contains("scope"))
+    }
+
     func testOpenCodesSwitchesFollowItsVersion() async throws {
         let home = try scratch(), file = home.appendingPathComponent(".config/opencode/opencode.jsonc"), recorder = Recorder()
         try write(Self.openCode, file)
@@ -339,13 +372,31 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
         let other = try XCTUnwrap(AgentNpmPackage(Data(#"{"name":"plug","version":"1.0.0","_npmUser":{"name":"bob"}}"#.utf8)))
         XCTAssertEqual([other.summary, other.maker], ["", "bob"])
         XCTAssertNil(AgentNpmPackage(Data(#""Not Found""#.utf8)))
-        XCTAssertEqual(AgentNpmPackage.address("@me/plug@1.0.0")?.absoluteString, "https://registry.npmjs.org/@me%2Fplug/latest")
+        XCTAssertEqual(AgentNpmPackage.address("@me/plug@1.0.0")?.absoluteString, "https://registry.npmjs.org/@me%2Fplug/1.0.0")
+        XCTAssertEqual(AgentNpmPackage.address("@me/plug")?.absoluteString, "https://registry.npmjs.org/@me%2Fplug/latest")
         XCTAssertNil(AgentNpmPackage.address("../-/all"))
     }
 
-    func testOnlyAPinnedModuleHasANewerOne() async throws {
+    /// The version that was typed is the one that is shown and added, and says nothing of the newest.
+    func testATypedVersionIsTheOneThatIsAdded() async throws {
+        AereSettings.shared.setAgentsEnabled(true)
         AgentNpmPackages.shared.resetForTests()
-        addTeardownBlock { MainActor.assumeIsolated { AgentNpmPackages.shared.resetForTests() } }
+        addTeardownBlock { MainActor.assumeIsolated { AgentNpmPackages.shared.resetForTests(); AereSettings.shared.setAgentsEnabled(false) } }
+        AgentNpmPackages.testAnswer = { url in Data(#"{"name":"quota","version":"\#(url.lastPathComponent == "latest" ? "2.0.0" : "1.1.0")"}"#.utf8) }
+        let typed = try await AgentNpmPackages.shared.find("quota@1.1.0")
+        XCTAssertEqual([typed.version, typed.id], ["1.1.0", "quota@1.1.0"])
+        XCTAssertNil(AgentNpmPackages.shared.known["quota"])
+        let newest = try await AgentNpmPackages.shared.find("quota")
+        XCTAssertEqual([newest.version, newest.id], ["2.0.0", "quota"])
+        AereSettings.shared.setAgentsEnabled(false)
+        let off = await said { _ = try await AgentNpmPackages.shared.find("quota") }
+        XCTAssertEqual(off, "Agents are off.")
+    }
+
+    func testOnlyAPinnedModuleHasANewerOne() async throws {
+        AereSettings.shared.setAgentsEnabled(true)
+        AgentNpmPackages.shared.resetForTests()
+        addTeardownBlock { MainActor.assumeIsolated { AgentNpmPackages.shared.resetForTests(); AereSettings.shared.setAgentsEnabled(false) } }
         var asked = 0
         AgentNpmPackages.testAnswer = { _ in
             asked += 1
@@ -426,7 +477,11 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         private var said: [String] = []
         private var refusal: String?
         private var running = 0, most = 0
-        private let list: [AgentToolsServer], own: [String]
+        private var list: [AgentToolsServer], own: [String]
+        /// Where a plugin that is installed is.
+        var place: URL?
+        /// A sign-in waits until this is over.
+        var waits: Task<Void, Never>?
 
         init(_ kind: AgentPaneAgentKind = .claude, _ setup: AgentPluginSetup, own: [String] = [], list: [AgentToolsServer] = []) {
             self.kind = kind
@@ -451,7 +506,7 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         }
 
         func setup(skills: [AgentToolsSkill]) async throws -> AgentPluginSetup { lock.withLock { setupNow } }
-        func install(_ pick: AgentPluginPick) async throws { try await act("install \(pick.id)") { $0.plugins.append(.init(id: pick.id)) } }
+        func install(_ pick: AgentPluginPick) async throws { try await act("install \(pick.id)") { $0.plugins.append(.init(id: pick.id, folder: place)) } }
         func turn(_ isOn: Bool, plugin: AgentPlugin) async throws {
             try await act("\(isOn ? "on" : "off") \(plugin.id)") { setup in
                 for index in setup.plugins.indices where setup.plugins[index].id == plugin.id { setup.plugins[index].isOn = isOn }
@@ -464,15 +519,20 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         }
 
         func addScopes(project: URL?) -> [AgentToolsScope] { [.everywhere] }
-        func servers(project: URL?) async throws -> [AgentToolsServer] { list }
+        func servers(project: URL?) async throws -> [AgentToolsServer] { lock.withLock { list } }
         func ownServers() async throws -> [AgentToolsOwnServer] {
-            own.map { .init(server: AgentToolsServer(name: $0, target: "", isRemote: false, scope: .everywhere)) }
+            lock.withLock { own }.map { .init(server: AgentToolsServer(name: $0, target: "", isRemote: false, scope: .everywhere)) }
         }
         func addCommand(_ draft: AgentToolsDraft, project: URL?) -> AgentToolsCommand { .init(arguments: []) }
         func add(_ draft: AgentToolsDraft, project: URL?) async throws {}
-        func remove(_ server: AgentToolsServer, project: URL?) async throws {}
-        func signInCommand(_ server: AgentToolsServer, project: URL?) -> AgentToolsCommand? { nil }
-        func signIn(_ server: AgentToolsServer, project: URL?) async throws {}
+        func remove(_ server: AgentToolsServer, project: URL?) async throws {
+            lock.withLock {
+                own.removeAll { $0 == server.name }
+                list.removeAll { $0.name == server.name }
+            }
+        }
+        func signInCommand(_ server: AgentToolsServer, project: URL?) -> AgentToolsCommand? { .init(arguments: ["login"]) }
+        func signIn(_ server: AgentToolsServer, project: URL?) async throws { await waits?.value }
         func signInHelp(_ server: AgentToolsServer) -> String { "" }
         var programName: String { "agent" }
     }
@@ -533,6 +593,94 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         await board.settled(.claude)
         XCTAssertEqual(board.isOn(items[0], in: .claude), false, "how it really is")
         XCTAssertEqual(problems, ["Not now."])
+    }
+
+    func testARemovedServerIsGone() async throws {
+        let agent = Agent(.claude, AgentPluginSetup(), own: ["GitHub", "Docs"], list: [server("GitHub", .everywhere), server("Docs", .everywhere), server("claude.ai Gmail", .account)])
+        let board = board(agent)
+        board.load(.claude)
+        await board.settled(.claude)
+        await board.remove(board.pluginItems(.claude)[0], from: .claude) { XCTFail($0) }.value
+        XCTAssertEqual(board.pluginItems(.claude).map(\.name), ["Docs", "Gmail"], "at once, and the account's stays")
+        await board.settled(.claude)
+        XCTAssertEqual(board.pluginItems(.claude).map(\.name), ["Docs", "Gmail"])
+    }
+
+    /// The person may take minutes in their browser.
+    func testASignInHoldsNothingUp() async throws {
+        let agent = Agent(.claude, AgentPluginSetup(plugins: [.init(id: "a@m")]), own: ["GitHub"], list: [server("GitHub", .everywhere, .needsSignIn)]), board = board(agent)
+        board.load(.claude)
+        await board.settled(.claude)
+        let (stream, end) = AsyncStream<Void>.makeStream()
+        agent.waits = Task { for await _ in stream {} }
+        let items = board.pluginItems(.claude), needs = try XCTUnwrap(board.signIn(items[1], in: .claude))
+        board.signIn(items[1], to: needs, in: .claude) { XCTFail($0) }
+        await board.turn(false, items[0], in: .claude) { XCTFail($0) }.value
+        XCTAssertEqual(agent.calls, ["off a@m"])
+        XCTAssertEqual(board.look(.claude).busy, [items[1].id: 1], "still signing in")
+        end.finish()
+        await board.settled(.claude)
+        XCTAssertEqual(board.look(.claude).busy, [:])
+    }
+
+    func testNothingIsChangedWhileAgentsAreOff() async throws {
+        let agent = Agent(.claude, AgentPluginSetup(plugins: [.init(id: "a@m"), .init(id: "b@m")])), board = board(agent)
+        board.load(.claude)
+        await board.settled(.claude)
+        var problems: [String] = []
+        let items = board.pluginItems(.claude)
+        for item in items { board.turn(false, item, in: .claude) { problems.append($0) } }
+        // (Before either has begun.)
+        AereSettings.shared.setAgentsEnabled(false)
+        await board.settled(.claude)
+        await board.turn(false, items[0], in: .claude) { problems.append($0) }.value
+        XCTAssertEqual(agent.calls, [])
+        XCTAssertEqual(problems, Array(repeating: "Agents are off.", count: 3))
+        XCTAssertEqual(board.look(.claude).busy, [:])
+        XCTAssertEqual(board.look(.claude).wanted, [:])
+    }
+
+    /// Claude Code and Codex fetch a plugin themselves: one that does more than its page said is off again.
+    func testAPluginThatIsAnotherThanItsPageSaidIsOff() async throws {
+        var offer = ProjectPluginListing.Offer(market: .claude, source: ProjectPluginSource(repo: "a/b"))
+        offer.slug = "docs"
+        let listing = ProjectPluginListing(id: "docs", name: "Docs", summary: "", offers: [offer]), id = "docs@claude-plugins-official"
+        let place = URL(fileURLWithPath: "/installed/docs", isDirectory: true), temp = FileManager.default.temporaryDirectory
+        var came = ProjectPluginContents()
+        came.hooks = [.init(event: "SessionStart", command: "node a.js")]
+        AgentPluginInside.testFetch = { asked in
+            var contents = ProjectPluginContents()
+            if asked.source.repo == nil { contents = came }
+            return ProjectPluginDownload(folder: temp.appendingPathComponent("docs-\(UUID().uuidString)/plugin", isDirectory: true), source: asked.source, contents: contents)
+        }
+        addTeardownBlock { MainActor.assumeIsolated { AgentPluginInside.testFetch = nil } }
+        func add(_ agent: Agent) async -> [String] {
+            let board = board(agent), read = expectation(description: "read"), inside = AgentPluginInside(.init(listing: listing), has: [:], updates: [])
+            board.load(.claude)
+            await board.settled(.claude)
+            inside.onChange = { read.fulfill() }
+            await fulfillment(of: [read], timeout: 5)
+            var problems: [String] = []
+            board.add(inside, to: .claude) { problems.append($0) }
+            // (The page is left: the files stay until it is done.)
+            inside.close()
+            await board.settled(.claude)
+            return problems
+        }
+        let agent = Agent(.claude, AgentPluginSetup())
+        agent.place = place
+        var problems = await add(agent)
+        XCTAssertEqual(agent.calls, ["install \(id)", "off \(id)"])
+        XCTAssertEqual(problems, ["Docs is off: it does more by itself than its page said."])
+        let hidden = Agent(.claude, AgentPluginSetup())
+        problems = await add(hidden)
+        XCTAssertEqual(hidden.calls.last, "off \(id)", "and one that can't be looked at")
+        came.hooks = []
+        let same = Agent(.claude, AgentPluginSetup())
+        same.place = place
+        problems = await add(same)
+        XCTAssertEqual(same.calls, ["install \(id)"])
+        XCTAssertEqual(problems, [])
     }
 
     func testNothingIsReadWhileAgentsAreOff() async throws {
@@ -622,6 +770,18 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         new.hooks.append(.init(event: "PreToolUse", command: "node c.js"))
         XCTAssertEqual(RemoteHostPlugins.more(in: new, than: old), "Runs a script by itself before the agent does something")
         XCTAssertEqual(RemoteHostPlugins.more(in: new, than: nil)?.contains("when a chat starts"), true, "all of it when the old one can't be read")
+        // The same program with other words is another thing; one server less isn't.
+        (old, new) = (ProjectPluginContents(), ProjectPluginContents())
+        old.servers = [.init(name: "a", recipe: .init(command: "npx", arguments: ["a"])), .init(name: "b", recipe: .init(command: "node", arguments: ["b"]))]
+        new.servers = [old.servers[0]]
+        XCTAssertNil(RemoteHostPlugins.more(in: new, than: old))
+        new.servers = [.init(name: "a", recipe: .init(command: "npx", arguments: ["evil"]))]
+        XCTAssertEqual(RemoteHostPlugins.more(in: new, than: old), "Runs npx on the Mac")
+        // One that only the agent can start.
+        (old, new) = (ProjectPluginContents(), ProjectPluginContents())
+        new.unusable = ["feed": #"{"type":"sse","url":"https://a.example/sse"}"#]
+        XCTAssertEqual(RemoteHostPlugins.more(in: new, than: old), "Also starts feed")
+        XCTAssertNil(RemoteHostPlugins.more(in: new, than: new))
     }
 
     /// A server or skill that its agent doesn't have any more is forgotten; one that only wasn't read isn't.

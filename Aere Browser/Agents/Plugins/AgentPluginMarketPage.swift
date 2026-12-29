@@ -159,7 +159,7 @@ final class AgentPluginMarketPage: SettingsFormView {
     }
 
     @objc private func addPackage(_ sender: ScribbleNSButton) {
-        guard let package, sender.isEnabled else { return }
+        guard let package, sender.isEnabled, AereSettings.shared.agentsEnabled else { return }
         sender.isEnabled = false
         sender.title = "Adding…"
         sender.superview?.needsLayout = true
@@ -195,6 +195,7 @@ extension AgentPluginMarketPage: NSTextFieldDelegate {
 
 final class AgentPluginPage: SettingsFormView {
     let board: AgentPluginsBoard
+    private let market = ProjectMarketplace.shared
     private let head = AgentPluginHeadView()
     private let useGroup = SettingsGroupView("Use it in every chat of", [])
     private let insideGroup = SettingsGroupView("What’s in it", [])
@@ -219,11 +220,24 @@ final class AgentPluginPage: SettingsFormView {
         setTop([head])
         setGroups([useGroup, insideGroup])
         board.watch(self) { [weak self] in self?.show() }
+        observer = NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.wasOn != AereSettings.shared.agentsEnabled else { return }
+                self.wasOn.toggle()
+                if self.wasOn { self.refresh() } else { self.clear() }
+            }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    isolated deinit { inside?.close() }
+    isolated deinit {
+        inside?.close()
+        observer.map(NotificationCenter.default.removeObserver)
+    }
+
+    private var observer: NSObjectProtocol?
+    private var wasOn = AereSettings.shared.agentsEnabled
 
     override var pageTitle: String? { board.detail?.listing.name }
 
@@ -235,9 +249,22 @@ final class AgentPluginPage: SettingsFormView {
         shown = nil
     }
 
+    /// Agents are off: nothing is read, and nothing here can be pressed.
+    private func clear() {
+        inside?.close()
+        inside = nil
+        shown = nil
+        for group in [useGroup, insideGroup] {
+            group.setBlocks([])
+            group.isHidden = true
+        }
+    }
+
     override func refresh() {
-        guard window != nil, AereSettings.shared.agentsEnabled else { return }
+        guard window != nil else { return }
+        guard AereSettings.shared.agentsEnabled else { return clear() }
         AgentPluginsBoard.kinds.forEach(board.loadOnce)
+        market.watch(self) { [weak self] in self?.show() }
         show()
     }
 
@@ -245,7 +272,14 @@ final class AgentPluginPage: SettingsFormView {
     private var isRead: Bool { AgentPluginsBoard.kinds.allSatisfy { ![.idle, .loading].contains(board.look($0).phase) } }
 
     private func show() {
-        guard window != nil, let detail = board.detail else { return }
+        guard window != nil, AereSettings.shared.agentsEnabled, var detail = board.detail else { return }
+        // (The page was opened before the marketplaces were read.)
+        if detail.listing.offers.isEmpty, let own = detail.own, let plugin = board.plugin(of: detail, in: own), let listing = board.listing(of: plugin, in: own) {
+            detail.listing = listing
+            // (Which shows it.)
+            board.detail = detail
+            return
+        }
         if inside?.detail != detail {
             inside?.close()
             inside = nil
@@ -259,6 +293,9 @@ final class AgentPluginPage: SettingsFormView {
         if let old = inside, !updates.isSubset(of: old.updates) {
             old.close()
             inside = nil
+        }
+        if let inside {
+            for kind in AgentPluginsBoard.kinds where !updates.contains(kind) && board.look(kind).phase == .ready { inside.look(again: kind, has: has[kind]) }
         }
         if inside == nil, isRead {
             let new = AgentPluginInside(detail, has: has, updates: updates)
@@ -347,7 +384,9 @@ final class AgentPluginPage: SettingsFormView {
         case .off?: controls = [toggle(false)]
         case .add?: controls = [button("Add", #selector(addPressed(_:)))]
         case .adding?: controls = [button("Adding…", #selector(addPressed(_:)), isEnabled: false)]
-        case .loading?: controls = [button("Looking inside…", #selector(addPressed(_:)), isEnabled: false)]
+        case .loading?:
+            controls = [button("Looking inside…", #selector(addPressed(_:)), isEnabled: false)]
+            if board.plugin(of: detail, in: kind) != nil { controls.append(toggle(isOn)) }
         case .update?: controls = [button("Update", #selector(updatePressed(_:))), toggle(isOn)]
         case .updating?: controls = [button("Updating…", #selector(updatePressed(_:)), isEnabled: false), toggle(isOn)]
         case .blocked(let why)?:
@@ -368,7 +407,9 @@ final class AgentPluginPage: SettingsFormView {
         contents.flatMap { found, kinds -> [SettingsRowView] in
             let id = "aere.plugins.inside.\(kinds[0].rawValue)", names = kinds.map { AereAgent(kind: $0).displayName }.formatted(.list(type: .and))
             func notes(_ lines: [String]) -> [NSTextField] { ((contents.count > 1 ? ["For \(names)"] : []) + lines).filter { !$0.isEmpty }.map { SettingsText.note($0) } }
-            var rows = [SettingsRowView(rowID: id + ".brings", label: ProjectPluginWords.brings(found), notes: notes([ProjectPluginWords.places(found)]))]
+            let brings = ProjectPluginWords.brings(found)
+            var rows = [SettingsRowView(rowID: id + ".brings", label: brings.isEmpty ? "Tools" : brings, notes: notes([ProjectPluginWords.places(found)]))]
+            if let others = ProjectPluginWords.others(found) { rows.append(SettingsRowView(rowID: id + ".others", label: others, notes: notes([]))) }
             let keys = found.keyNames.map { ProjectPluginWords.ask($0, in: found) }
             if !keys.isEmpty { rows.append(SettingsRowView(rowID: id + ".keys", label: "Needs \(keys.formatted(.list(type: .and)))", notes: notes([]))) }
             if let times = ProjectPluginWords.times(found) {
@@ -399,7 +440,8 @@ final class AgentPluginPage: SettingsFormView {
     @objc private func updatePressed(_ sender: ScribbleNSButton) {
         let kind = kind(sender)
         guard let detail = board.detail, let plugin = board.plugin(of: detail, in: kind) else { return }
-        board.update(plugin, in: kind) { [weak self] in self?.problem($0) }
+        let task = board.update(plugin, in: kind, to: kind == .opencode ? nil : inside?.download(for: kind)) { [weak self] in self?.problem($0) }
+        if let task { inside?.hold(for: task) }
     }
 
     @objc private func seePressed(_ sender: ScribbleNSButton) {
