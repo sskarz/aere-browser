@@ -42,6 +42,8 @@ nonisolated public struct RemoteHostCard: Encodable, Equatable, Sendable {
     public static let planKind = "plan"
     /// Of a card about something the thread's agent held back by itself (`AgentChatHeld`).
     public static let heldKind = RemoteCard.heldKind
+    /// `AgentChatPermissionRequest.machine`.
+    public static let machineKind = "machine"
 
     public var id: UUID
     public var kind: Kind

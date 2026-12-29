@@ -18,6 +18,7 @@ an app of its own and less it may do: [iphone-app.md](iphone-app.md). Not there 
 | New Project | **Where**: a tile for each machine. On another one the person picks one of its folders (below) |
 | A project's page | "On Mac mini", its coordinator chat, its threads beside it (`RemoteProjectView`). ⌘W closes it, Esc and ⌘[ go back from a thread |
 | The terminal button beside a machine's name | Its terminals, once the person at that Mac allowed it ([terminal.md](terminal.md)) |
+| **Agents may work on** | Whether agents may use a Mac by `ssh`: this one, and each other ([agents-on-other-machines.md](agents-on-other-machines.md)) |
 | While that Mac can't be reached | Everything stays readable under a line that says how old it is. Nothing can be sent, and what was typed stays |
 
 Every machine has a picture of its kind (`RemoteMachineKind`: MacBook, Mac mini, iMac, Studio, Pro, Linux, iPhone), read from the hardware there.
@@ -320,6 +321,7 @@ projects can't be renamed or deleted from afar; a project has its folders on one
 | The direct line, finding, connecting | `Aere Browser/Agents/Remote/Direct/` |
 | Settings page, the guides over SSH and for the iPhone | `Aere Browser/Agents/Remote/Setup/` |
 | Terminals | `Aere Browser/Agents/Terminal/`, `Aere AgentKit/Remote/Terminal*.swift` ([terminal.md](terminal.md)) |
+| Agents on another Mac | `Aere Browser/Agents/Remote/Work/`, `Aere AgentKit/Remote/RemoteWork*.swift` ([agents-on-other-machines.md](agents-on-other-machines.md)) |
 | Working with Aere closed | `Aere Browser/Agents/Background/` |
 | The program for a machine with Linux | `linux/` |
 

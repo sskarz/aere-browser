@@ -97,6 +97,8 @@ final class HostConnection {
         // For phones, which it doesn't let in.
         case .usage, .notes, .note, .plugins, .settings: break
         case .artifactEdit(let id, _, _, _): send(.done(id: id, problem: "That machine keeps no artifacts."))
+        // (Its agents are reached by the person's own `ssh`, and use that themselves.)
+        case .stopWork(let id, _, _): send(.done(id: id, problem: nil))
         case .update(let id, _): send(.done(id: id, problem: "Aere on that machine is updated there."))
         case .changeNote(let id, _): send(.done(id: id, problem: "That machine keeps no notes."))
         case .changeSetting(let id, _): send(.done(id: id, problem: "That machine can't do that."))
@@ -155,7 +157,7 @@ final class HostConnection {
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")
         case .edit, .queue, .alerts, .tryAlert, .signIn, .approve: return .init("That machine can't do that.")
-        case .watch, .unwatch, .seen, .stop, .folders, .chatFolder, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .changeNote, .plugins, .changePlugin, .settings, .changeSetting, .changeKey, .artifactEdit, .newChat, .option, .port, .stream, .askGrant, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping, .update: return nil
+        case .watch, .unwatch, .seen, .stop, .stopWork, .folders, .chatFolder, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .changeNote, .plugins, .changePlugin, .settings, .changeSetting, .changeKey, .artifactEdit, .newChat, .option, .port, .stream, .askGrant, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping, .update: return nil
         }
     }
 

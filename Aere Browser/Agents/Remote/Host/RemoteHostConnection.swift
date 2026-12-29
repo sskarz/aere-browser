@@ -90,13 +90,16 @@ final class RemoteHostConnection {
     /// The terminals and the screen it has open here.
     private lazy var bytes: RemoteBytesDesk = {
         let desk = RemoteBytesDesk { [weak self] stream, message in self?.send(.stream(stream, message)) }
-        desk.mayUse = { [weak self] kind in self?.device.map { RemoteHostGrants.shared.grants(of: $0).allows(kind) } ?? false }
+        desk.mayUse = { [weak self] kind in self?.device.map { Self.may($0, kind) } ?? false }
         desk.onOpen = { [weak self] end, what in
             guard let self, let device else { return .refused }
             return open(end, what, for: device)
         }
         return desk
     }()
+    private static func may(_ device: String, _ kind: RemoteBytesKind) -> Bool {
+        kind == .ssh ? RemoteHostWork.shared.mayWork(device) : RemoteHostGrants.shared.grants(of: device).allows(kind)
+    }
     /// How many of them.
     var streams: Int { bytes.count }
     private var saidGrants: RemoteGrantState?
@@ -402,6 +405,9 @@ final class RemoteHostConnection {
             guard let opening = RemoteWire.read(RemoteTerminalOpening.self, from: Data(what.utf8)) else { return .refused }
             if let problem = MacTerminals.shared.open(opening, on: end, for: device) { return problem }
         case .screen: return .refused
+        case .ssh:
+            guard let opening = RemoteWire.read(RemoteWorkOpening.self, from: Data(what.utf8)) else { return .refused }
+            return RemoteHostWork.shared.open(opening, on: end, for: device)
         }
         // After this message is done with: it writes the list of devices.
         DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.host?.isUsed(by: device) } }
@@ -412,7 +418,7 @@ final class RemoteHostConnection {
     func followGrants() {
         guard let device, !isEnded else { return }
         let now = RemoteHostGrants.shared.state(for: device)
-        for kind in RemoteBytesKind.allCases where !now.grants.allows(kind) { bytes.endAll(kind, .notAllowed) }
+        for kind in RemoteBytesKind.allCases where !Self.may(device, kind) { bytes.endAll(kind, .notAllowed) }
         // The list first: a device that may from now on knows which ones there are, and doesn't start one more.
         sayTerminals()
         guard now != saidGrants else { return }

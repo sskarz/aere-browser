@@ -37,7 +37,7 @@ nonisolated enum HelperAttach {
         exit(0)
     }
 
-    private static func pass(from: Int32, to: Int32) {
+    static func pass(from: Int32, to: Int32) {
         var chunk = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
             let count = chunk.withUnsafeMutableBytes { Darwin.read(from, $0.baseAddress, $0.count) }
@@ -50,6 +50,30 @@ nonisolated enum HelperAttach {
     private static func refuse(_ why: RemoteRefusal) -> Never {
         _ = HelperSocket.write(STDOUT_FILENO, RemoteWire.line(RemoteGreeting.refused(why)) + Data([0x0A]))
         exit(3)
+    }
+}
+
+/// (Agents on other machines, 2026-12-29) `aere machine <id>`: what `ssh` reaches one of the person's other Macs through
+/// (docs/features/agents-on-other-machines.md). Aere asks the person, opens the way and passes the bytes on; why it didn't is said in `ssh`'s
+/// own place for that, where the agent reads it.
+nonisolated enum HelperMachine {
+    static func run(id: String, socketPath: String) -> Never {
+        guard case .success(let fd) = HelperSocket.connect(socketPath), HelperHello.send(fd, mode: "machine", argv: [id]) else {
+            HelperText.fail("Aere isn't open on this Mac.", code: 3)
+        }
+        let reader = HelperLineReader(fd: fd)
+        if let refusal = HelperHello.answer(reader) { HelperText.fail(refusal.message, code: refusal.code == "notAllowed" ? 2 : 3) }
+        let early = reader.takeRemainder()
+        if !early.isEmpty { _ = HelperSocket.write(STDOUT_FILENO, early) }
+        Thread.detachNewThread {
+            HelperAttach.pass(from: fd, to: STDOUT_FILENO)
+            exit(0)
+        }
+        HelperAttach.pass(from: STDIN_FILENO, to: fd)
+        // `ssh` is gone.
+        shutdown(fd, SHUT_WR)
+        Thread.sleep(forTimeInterval: 1)
+        exit(0)
     }
 }
 

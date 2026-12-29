@@ -3823,7 +3823,7 @@ final class AgentPaneChat {
     /// The message goes to the agent as any other and is the answer by itself (`ask_person`: its answers are messages anyway, and this one
     /// needn't wait for the turn's end). The others are answered with `answerQuestion`: the agent waits for the answer in its own form.
     func isAnsweredByMessage(_ request: AgentChatPermissionRequest) -> Bool {
-        localQuestions.contains(request.id) && request.form == nil && !request.isHeld
+        localQuestions.contains(request.id) && request.form == nil && !request.isHeld && request.machine == nil
     }
 
     /// What Aere tells the agent with that message. `beside`: what the person had ticked or typed on the card.
@@ -3869,7 +3869,7 @@ final class AgentPaneChat {
         var said: String? = nil
         if case .selected(let optionID) = answer { kind = request.options.first { $0.id == optionID }?.kind }
         // (What the agent's reviewer held back didn't run, whatever the person says to it now.)
-        if !request.isHeld { notePermission(request, answer == .cancelled || kind?.hasPrefix("reject") == true ? .refused : nil) }
+        if !request.isHeld, request.machine == nil { notePermission(request, answer == .cancelled || kind?.hasPrefix("reject") == true ? .refused : nil) }
         if request.toolCall.plan != nil {
             var steps = 0
             if case .activity(let activity)? = entries.last?.kind { steps = activity.tools.count + activity.droppedTools }
@@ -3896,6 +3896,7 @@ final class AgentPaneChat {
                 if kind == "allow_once" { allow(held) }
                 return
             }
+            if let machine = machineAsks.removeValue(forKey: request.id) { return machine(kind ?? "reject_once") }
             guard let question = request.question else { return }
             if let change = question.change {
                 // (The person's yes shows as the change's own line.)
@@ -3953,6 +3954,36 @@ final class AgentPaneChat {
             text = "They skipped the question without answering."
         }
         if !deliver(text, from: Self.aereAnswerSource) { appendEntry(.notice(text: "Your answer couldn't be sent: this chat stopped.", isProblem: true)) }
+    }
+
+    // MARK: Work on another machine of the person's (`AgentMachineWork`, 2026-12-29)
+
+    /// By request id: who hears the kind of the option that was picked. Nil: nobody will answer any more. They wait like `ask_person`'s
+    /// questions (`localQuestions` has them too), as the command that waits may be gone before the person answers.
+    private var machineAsks: [String: (String?) -> Void] = [:]
+
+    /// The request's id. Nil: too much waits for the person already.
+    func askAboutMachine(_ name: String, command: String?, done: @escaping (String?) -> Void) -> String? {
+        guard permissionQueue.count < Self.maxQueuedPermissions, phase != .closed, !hasFailed else { return nil }
+        let id = "machine-\(UUID().uuidString.prefix(8).lowercased())"
+        machineAsks[id] = done
+        localQuestions.insert(id)
+        permissionQueue.append(.working(on: name, command: command, id: id))
+        if permissionQueue.count == 1 { onChange?(.permission) }
+        ProjectCoordinator.permissionsChanged(self)
+        ProjectSpaces.changed()
+        return id
+    }
+
+    private func endMachineAsks() {
+        let ended = machineAsks.values
+        machineAsks = [:]
+        for done in ended { done(nil) }
+    }
+
+    /// The answer came after the command had stopped waiting for it.
+    func hearAboutMachine(_ said: String) {
+        _ = deliver(said, from: Self.codexAnswerSource, raw: "From Aere, not a message the person typed: " + said)
     }
 
     // MARK: What the agent's own reviewer held back (Codex in Auto, 2026-12-27)
@@ -5167,6 +5198,7 @@ final class AgentPaneChat {
                 let waiting = permissionQueue
                 permissionQueue = []
                 (localQuestions, heldBack) = ([], [:])
+                endMachineAsks()
                 onChange?(.permission)
                 for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
                 ProjectCoordinator.permissionsChanged(self)
@@ -6618,6 +6650,8 @@ final class AgentPaneChat {
         let waiting = permissionQueue
         permissionQueue = []
         (localQuestions, heldBack) = ([], [:])
+        endMachineAsks()
+        AgentMachineWork.shared.chatEnded(projectKey)
         forgetAllowed()
         dropOpenForms()
         forgetForms()

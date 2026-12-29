@@ -92,6 +92,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             showHeld(agentName: agentName, cwd: cwd)
             return
         }
+        if let machine = request.machine { return showMachine(machine) }
         // (2026-12-14) Aere's own tools (ask_person, start_thread…) and JSON arguments read as words, not raw JSON.
         let shown = AgentPanePermissionText.present(request.toolCall, agentName: agentName, cwd: cwd)
         let title = shown.title
@@ -155,6 +156,34 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         }
         heldWords = words
         detailLabel.toolTip = [whole, why.map { AgentAttentionCaption.singleLine($0) }].compactMap { $0 }.joined(separator: "\n\n")
+        [titleLabel, detailLabel].forEach(addSubview)
+        addButtons()
+    }
+
+    /// (Agents on other machines, 2026-12-29) Aere's own question: a yes is to a whole shell there, which the card says; the command is only
+    /// the first of them.
+    private func showMachine(_ name: String) {
+        let title = "Let this chat work on \(name)?", line = "Commands there run as you, without asking."
+        ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
+        setAccessibilityValue(name)
+        titleLabel.stringValue = title
+        titleLabel.font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
+        titleLabel.textColor = AereTheme.Swatch.ink.nsColor
+        titleLabel.maximumNumberOfLines = Self.mostLines
+        let words = NSMutableAttributedString(string: line, attributes: [
+            .font: AereTheme.nsBodyFont(size: 13.5), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+        ])
+        if let command = request.toolCall.detail, !command.isEmpty {
+            let apart = NSMutableParagraphStyle()
+            apart.paragraphSpacingBefore = 6
+            words.append(NSAttributedString(string: "\n" + AgentAttentionCaption.singleLine(RemoteAskText.visible(command), limit: 600), attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: AereTheme.Swatch.ink.nsColor, .paragraphStyle: apart,
+            ]))
+        }
+        detailLabel.attributedStringValue = words
+        detailLabel.maximumNumberOfLines = Self.mostLines
+        detailLabel.cell?.truncatesLastVisibleLine = true
+        detailLabel.toolTip = request.toolCall.detail.map { AgentAttentionCaption.singleLine(RemoteAskText.visible($0)) }
         [titleLabel, detailLabel].forEach(addSubview)
         addButtons()
     }

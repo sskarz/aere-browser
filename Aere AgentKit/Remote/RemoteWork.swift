@@ -82,6 +82,38 @@ nonisolated public enum RemoteWork {
         return alias.isEmpty ? "mac" : alias
     }
 
+    /// A command that runs on another machine with Aere's `ssh`, taken apart again for the chat's steps: "~/.aere/ssh mac-mini 'npm test'" is
+    /// (`mac-mini`, `npm test`). Nil: any other command. (Only words on the screen depend on it.)
+    public static func place(in command: String) -> (alias: String, command: String)? {
+        var rest = command.trimmingCharacters(in: .whitespacesAndNewlines)[...]
+        func word() -> String? {
+            rest = rest.drop(while: \.isWhitespace)
+            guard let first = rest.first else { return nil }
+            if first == "\"" || first == "'", let end = rest.dropFirst().firstIndex(of: first) {
+                let word = String(rest[rest.index(after: rest.startIndex)..<end])
+                rest = rest[rest.index(after: end)...]
+                return word
+            }
+            let word = rest.prefix { !$0.isWhitespace }
+            rest = rest[word.endIndex...]
+            return String(word)
+        }
+        guard let program = word()?.split(separator: "/", omittingEmptySubsequences: false), program.count >= 2, program.last == "ssh",
+              program[program.count - 2].hasPrefix(".aere") || program[program.count - 2] == "aere-ssh" else { return nil }
+        var name = word()
+        while let option = name, option.hasPrefix("-") {
+            // The ones that take a word of their own.
+            if option.count == 2, "bcDEeFIiJLlmOopQRSWw".contains(option.last!) { _ = word() }
+            name = word()
+        }
+        guard let alias = name?.split(separator: "@").last.map(String.init), alias == Self.alias(alias) else { return nil }
+        var asked = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let quote = asked.first, quote == "\"" || quote == "'", asked.count > 1, asked.dropFirst().firstIndex(of: quote) == asked.index(before: asked.endIndex) {
+            asked = String(asked.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return (alias, asked)
+    }
+
     // MARK: On the Mac the agent runs on
 
     public struct Machine: Equatable, Sendable {

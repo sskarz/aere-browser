@@ -260,6 +260,28 @@ final class RemoteWorkTests: XCTestCase {
         XCTAssertEqual(ids.map { names[$0] }, ["mac-mini", "sams-macbook-pro", "mac-mini-2", "mac", "oproxycommand-x", "buro-2"])
     }
 
+    func testAStepSaysWhereItRuns() {
+        func place(_ command: String) -> String? { RemoteWork.place(in: command).map { "\($0.alias)|\($0.command)" } }
+        XCTAssertEqual(place("~/.aere/ssh mac-mini \"npm test\""), "mac-mini|npm test")
+        XCTAssertEqual(place("/Users/ada/.aere-dev-two/ssh -tt -o LogLevel=ERROR ada@studio 'cd app && ls'"), "studio|cd app && ls")
+        XCTAssertEqual(place("'/tmp/x y/aere-ssh/ssh' mac-mini uname -a"), "mac-mini|uname -a")
+        XCTAssertEqual(place("~/.aere/ssh mac-mini"), "mac-mini|")
+        XCTAssertEqual(place("~/.aere/ssh mac-mini 'a' 'b'"), "mac-mini|'a' 'b'")
+        XCTAssertNil(place("ssh mac-mini ls"))
+        XCTAssertNil(place("cat ~/.aere/ssh"))
+        XCTAssertNil(place("~/.aere/ssh"))
+    }
+
+    func testOnlyAereAsksAboutAMachine() throws {
+        let request = AgentChatPermissionRequest.working(on: "Mac mini", command: "npm test", id: "m1")
+        XCTAssertEqual(request.machine, "Mac mini")
+        XCTAssertEqual(request.options.map(\.kind), ["reject_once", "allow_always", "allow_once"])
+        XCTAssertTrue(request.refuses("deny"))
+        XCTAssertFalse(request.refuses("chat"))
+        // What an agent sends never has it.
+        XCTAssertNil(AgentChatPermissionRequest(id: "a", toolCall: request.toolCall, options: request.options).machine)
+    }
+
     func testWhoMay() throws {
         XCTAssertEqual(RemoteWorkRule.both(.never, .always), .never)
         XCTAssertEqual(RemoteWorkRule.both(.always, .never), .never)

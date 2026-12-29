@@ -32,6 +32,7 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
     let logo = AgentBrandLogoView(logo: nil, size: 18)
     let titleLabel = NSTextField(labelWithString: "")
     let usageButton = AgentInkwellButton(identifier: "aere.thread.header.usage")
+    let machineChip = AgentMachineChip(identifier: "aere.thread.header.machine")
     let menuButton = ScribbleIconButton(glyph: .more, identifier: "aere.thread.header.menu", label: "Thread menu")
     let renameField = NSTextField(string: "")
     private(set) var isRenaming = false
@@ -59,7 +60,7 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
         ScribbleLabels.identify(renameField, "aere.thread.header.rename", label: "Name")
         renameField.delegate = self
         renameField.isHidden = true
-        [backButton, logo, titleLabel, usageButton, menuButton, renameField].forEach(addSubview)
+        [backButton, logo, titleLabel, usageButton, machineChip, menuButton, renameField].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -144,6 +145,11 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
             usageButton.isCompact = true
             usageButton.frame = NSRect(x: right - AgentInkwellButton.compactWidth, y: mid - 12, width: AgentInkwellButton.compactWidth, height: 24)
             right = usageButton.frame.minX - 6
+        }
+        if machineChip.hasMachines {
+            machineChip.isCompact = true
+            machineChip.frame = NSRect(x: right - AgentMachineChip.compactWidth, y: mid - AgentMachineChip.height / 2, width: AgentMachineChip.compactWidth, height: AgentMachineChip.height)
+            right = machineChip.frame.minX - 6
         }
         logo.frame = NSRect(x: backButton.frame.maxX + 8, y: mid - 9, width: 18, height: 18)
         let x = logo.frame.maxX + 8

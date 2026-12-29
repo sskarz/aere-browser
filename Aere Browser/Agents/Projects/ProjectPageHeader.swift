@@ -39,6 +39,7 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
     /// (Inkwell) The chat's usage ring (set by the agent pane; hidden until its agent reports usage).
     let usageButton = AgentInkwellButton(identifier: "aere.project.header.usage")
     var onUsage: ((NSView) -> Void)?
+    let machineChip = AgentMachineChip(identifier: "aere.project.header.machine")
     let panelButton = ProjectPanelToggleButton()
     /// (Screen and terminal)
     let terminalButton = ScribbleIconButton(glyph: .terminal, identifier: "aere.project.header.terminal", label: "Terminal")
@@ -73,7 +74,7 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         ScribbleLabels.identify(renameField, "aere.project.header.rename", label: "Name")
         renameField.delegate = self
         renameField.isHidden = true
-        [stamp, nameButton, needsYouPill, usageButton, terminalButton, panelButton, renameField]
+        [stamp, nameButton, needsYouPill, usageButton, machineChip, terminalButton, panelButton, renameField]
             .forEach(addSubview)
         apply(model)
     }
@@ -149,6 +150,12 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
             let w = usageButton.preferredWidth
             usageButton.frame = NSRect(x: right - w, y: mid - 12, width: w, height: 24)
             right = usageButton.frame.minX - 10
+        }
+        if machineChip.hasMachines {
+            machineChip.isCompact = right - machineChip.preferredWidth - pad - 38 < 240
+            let w = machineChip.isCompact ? AgentMachineChip.compactWidth : machineChip.preferredWidth
+            machineChip.frame = NSRect(x: right - w, y: mid - AgentMachineChip.height / 2, width: w, height: AgentMachineChip.height)
+            right = machineChip.frame.minX - 10
         }
         if !needsYouPill.isHidden {
             let w = needsYouPill.preferredWidth
