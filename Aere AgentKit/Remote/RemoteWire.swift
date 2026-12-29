@@ -972,6 +972,8 @@ nonisolated public struct RemoteAsk: Codable, Equatable, Sendable, Identifiable 
     public var form: String?
     /// False: the agent works on while it waits, so the message box stays and nothing says "waiting for you".
     public var holdsTurn: Bool?
+    /// The agent's own reviewer refused it and the agent went on without it (`AgentChatHeld`).
+    public var isHeld: Bool?
 
     public init(id: String, tool: RemoteTool, options: [Option], question: AgentChatQuestion? = nil, form: String? = nil) {
         self.form = form

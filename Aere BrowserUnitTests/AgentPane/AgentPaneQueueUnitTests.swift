@@ -1,5 +1,5 @@
 @testable import Aere_Browser
-import AereAgentKit
+@testable import AereAgentKit
 import Foundation
 import XCTest
 
@@ -28,15 +28,35 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
         func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
             let text = Self.text(content)
-            return try await withCheckedThrowingContinuation { next in lock.withLock { sent.append(text); turn = next } }
+            return try await withCheckedThrowingContinuation { next in lock.withLock { sent.append(text); told.append(text); turn = next } }
         }
         func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome {
             let answer: AgentChatSteerOutcome? = lock.withLock {
                 steered.append(Self.text(content))
+                told.append(Self.text(content))
                 return holdsSteers ? nil : steerAnswer
             }
             if let answer { return answer }
             return await withCheckedContinuation { next in lock.withLock { heldSteers.append(next) } }
+        }
+        /// What was allowed, in one line with the prompts and steers after it ("yes 1", …). The answers wait for `takeYeses`.
+        var heard: [String] { lock.withLock { told } }
+        private var told: [String] = []
+        private var yeses: [CheckedContinuation<Void, Never>] = []
+        var holdsYeses = false
+        var refuses: Set<String> = []
+        func allowHeld(_ approval: Data) async throws {
+            let id = String(decoding: approval, as: UTF8.self)
+            if lock.withLock({ holdsYeses }) {
+                await withCheckedContinuation { next in lock.withLock { yeses.append(next); told.append("yes " + id) } }
+            } else {
+                lock.withLock { told.append("yes " + id) }
+            }
+            if refuses.contains(id) { throw Boom() }
+        }
+        func takeYeses() {
+            let waiting = lock.withLock { defer { (yeses, holdsYeses) = ([], false) }; return yeses }
+            waiting.forEach { $0.resume() }
         }
         func answerHeldSteers(_ outcome: AgentChatSteerOutcome) {
             let waiting = lock.withLock { defer { heldSteers = [] }; return heldSteers }
@@ -578,6 +598,141 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(chat.draftToRestore?.text, "A long answer")
     }
 
+    // MARK: What Codex's own reviewer held back (2026-12-27)
+
+    private func held(_ id: String) -> AgentChatHeld {
+        var held = AgentChatHeld(codexReview: [
+            "threadId": "t", "reviewId": id, "review": ["status": "denied"], "action": ["type": "command", "source": "shell", "command": "push \(id)", "cwd": "/"],
+        ], steps: [:])!
+        held.approval = Data(id.utf8)
+        return held
+    }
+
+    /// The person allows what is on the card, `ids` one after the other.
+    private func allow(_ ids: [String], in chat: AgentPaneChat, _ agent: FakeAgent) async {
+        for id in ids { agent.say(.held(held(id))) }
+        for id in ids {
+            let shown = await until { chat.pendingPermission?.toolCall.title == "push \(id)" }
+            XCTAssertTrue(shown, id)
+            chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: "accept")
+        }
+    }
+
+    /// Nothing runs: the yes goes first, then its message. A second one allowed meanwhile needs no message of its own.
+    func testWhatIsAllowedAtRestIsToldBeforeItsMessage() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .none, agent: agent)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        agent.holdsYeses = true
+        await allow(["1", "2"], in: chat, agent)
+        let asked = await until { agent.heard.last == "yes 1" }
+        XCTAssertTrue(asked, "\(agent.heard)")
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"], "it hasn't taken the yes yet")
+        agent.takeYeses()
+        let went = await until { agent.prompts.count == 2 }
+        XCTAssertTrue(went)
+        XCTAssertEqual(agent.heard, ["First", "yes 1", "yes 2", AgentChatHeld.goAhead])
+        XCTAssertFalse(chat.hasMessageWaiting, "one message for both")
+        agent.end(.success(.endTurn))
+        let rests = await until { chat.phase == .ready }
+        XCTAssertTrue(rests)
+    }
+
+    /// Two in one turn, the second while the agent still takes the first: one message, after both.
+    func testWhatIsAllowedInATurnIsToldOnce() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        agent.holdsYeses = true
+        await allow(["1", "2"], in: chat, agent)
+        let asked = await until { agent.heard.last == "yes 1" }
+        XCTAssertTrue(asked)
+        agent.takeYeses()
+        let steered = await until { !agent.steers.isEmpty }
+        XCTAssertTrue(steered)
+        await settle()
+        XCTAssertEqual(agent.heard, ["First", "yes 1", "yes 2", AgentChatHeld.goAhead])
+        XCTAssertFalse(chat.hasMessageWaiting)
+    }
+
+    /// Stopped while the agent takes a yes, and then another one is allowed that it refuses: there is nothing to go ahead with.
+    func testAYesTheAgentRefusesIsNotSpokenOf() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .none, agent: agent)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        agent.holdsYeses = true
+        agent.refuses = ["2"]
+        await allow(["1"], in: chat, agent)
+        let asked = await until { agent.heard.last == "yes 1" }
+        XCTAssertTrue(asked)
+        chat.cancel()
+        await allow(["2"], in: chat, agent)
+        agent.takeYeses()
+        let refused = await until { agent.heard.last == "yes 2" && chat.phase == .ready && !chat.hasMessageWaiting }
+        XCTAssertTrue(refused, "\(agent.heard)")
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"])
+        guard case .notice(_, isProblem: true)? = chat.entries.last?.kind else {
+            return XCTFail("nobody stopped it: \(chat.entries.suffix(2).map(\.kind))")
+        }
+    }
+
+    /// Stopped before the agent took the message: it isn't sent again after the stop.
+    func testStopTakesBackWhatWasAllowed() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        agent.holdsSteers = true
+        await allow(["1"], in: chat, agent)
+        let steered = await until { agent.steers == [AgentChatHeld.goAhead] }
+        XCTAssertTrue(steered)
+        XCTAssertEqual(agent.heard, ["First", "yes 1", AgentChatHeld.goAhead])
+        chat.cancel()
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        agent.answerHeldSteers(.noTurnRunning)
+        // (Its row goes once the answer is there.)
+        let isBack = await until { !chat.entries.contains { $0.from == AgentPaneChat.codexAnswerSource } }
+        XCTAssertTrue(isBack)
+        await settle()
+        XCTAssertEqual(chat.phase, .ready)
+        XCTAssertEqual(agent.prompts, ["First"])
+    }
+
+    /// Another agent takes over, or the chat is deleted, at the very end of the turn: what this one hasn't heard goes nowhere.
+    func testWhatWasAllowedStaysWithItsAgent() async {
+        let agent = FakeAgent()
+        // Its program takes nothing into a running turn: the yes waits in line.
+        let next = await runningChat(.codex, steering: .none, agent: agent)
+        await allow(["1"], in: next, agent)
+        XCTAssertTrue(next.hasMessageWaiting)
+        XCTAssertTrue(next.stopForNext().isEmpty)
+        await settle()
+        XCTAssertEqual(agent.heard, ["First"])
+        XCTAssertTrue(notices(next).contains { $0.hasPrefix("Taken back: ") }, "\(notices(next))")
+        XCTAssertFalse(notices(next).contains { $0.hasPrefix("Allowed once: ") }, "\(notices(next))")
+
+        let slow = FakeAgent()
+        let deleted = await runningChat(.codex, steering: .codexTurnSteer, agent: slow)
+        slow.holdsYeses = true
+        await allow(["1"], in: deleted, slow)
+        let asked = await until { slow.heard.last == "yes 1" }
+        XCTAssertTrue(asked)
+        slow.end(.success(.endTurn))
+        let ready = await until { deleted.phase == .ready }
+        XCTAssertTrue(ready)
+        deleted.setAside()
+        deleted.takeBack()
+        slow.takeYeses()
+        await settle()
+        XCTAssertFalse(deleted.hasMessageWaiting)
+        XCTAssertEqual(slow.heard, ["First", "yes 1"])
+        XCTAssertEqual(notices(deleted).filter { $0.contains("couldn't be sent") }, [])
+    }
+
     override func setUpWithError() throws {
         try super.setUpWithError()
         AgentPaneQueueSettings.antigravityOverride = false
@@ -706,6 +861,16 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         await wrapper.close()
     }
 
+    /// (Play-test) The same for what the person allows: it never reached Codex in the real app.
+    func testTheDeferredClientPassesOnWhatIsAllowed() async throws {
+        let agent = SteeringAgent()
+        let wrapper = AgentPaneDeferredClient { .init(client: agent, cleanup: {}) }
+        _ = try await wrapper.start()
+        try await wrapper.allowHeld(Data("yes".utf8))
+        XCTAssertEqual(agent.allowed, [Data("yes".utf8)])
+        await wrapper.close()
+    }
+
     /// A saved key is read while the launch is worked out, inside the wrapper: whoever starts it still hears of macOS' question.
     func testAQuestionInsideTheDeferredClientReachesWhoeverStartsIt() async throws {
         actor Heard {
@@ -736,6 +901,10 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
         func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason { .endTurn }
         func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome { .joinedTurn }
+        private let lock = NSLock()
+        private var approvals: [Data] = []
+        var allowed: [Data] { lock.withLock { approvals } }
+        func allowHeld(_ approval: Data) async throws { lock.withLock { approvals.append(approval) } }
         func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
         func cancel() async {}
         func close() async { feed.finish() }

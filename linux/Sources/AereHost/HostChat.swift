@@ -136,6 +136,7 @@ final class HostChat {
         }
         if isThePersons {
             turnsAlone = 0
+            dropHeld(asks.filter(\.isHeld))
             saidItStopped = false
             if record.isCoordinator { threadsAsked = center.threads(of: record.project).filter { !$0.record.isResolved }.count }
         }
@@ -230,7 +231,26 @@ final class HostChat {
             if owesPlan { throw HostAgents.Failure.because("\(kind.name) didn't go back to its Plan mode, so your message wasn't sent. Write again to try once more.") }
             guard !stopAsked else { return endTurn("Stopped") }
             guard let client else { throw AgentChatError.closed }
-            let text = ([summary].compactMap { $0 } + messages.map(Self.forAgent)).joined(separator: "\n\n")
+            var isTold = false
+            // With its own message only, not with one of the person's that came before it. (After a Stop, what is allowed is for the next.)
+            while messages.contains(where: Self.goesAhead), !stopAsked, !allowedHeld.isEmpty {
+                do {
+                    try await client.allowHeld(allowedHeld.removeFirst().approval)
+                    isTold = true
+                } catch {
+                    say(problem: "\(kind.name) didn't take what you allowed. It may hold it back again.")
+                }
+            }
+            guard !stopAsked else { return endTurn("Stopped") }
+            // This one speaks for all that was allowed by now.
+            if messages.contains(where: Self.goesAhead) { record.waiting.removeAll(where: Self.goesAhead) }
+            // Said once. It took none: there is nothing to go ahead with.
+            let said = messages.enumerated().filter { at, message in
+                !Self.goesAhead(message) || isTold && !messages[..<at].contains(where: Self.goesAhead)
+            }.map(\.element)
+            // (Nobody stopped it: the line above says what went wrong.)
+            guard !said.isEmpty else { return endTurn("Finished", problem: record.entries.last.flatMap { $0.isProblem == true ? $0.text : nil }) }
+            let text = ([summary].compactMap { $0 } + said.map(Self.forAgent)).joined(separator: "\n\n")
             let before = turnEnds
             let stop = try await client.prompt([.text(text)])
             // Its last words may still be on their way.
@@ -271,9 +291,12 @@ final class HostChat {
         }
     }
 
-    private func endTurn(_ outcome: String) {
+    /// `problem`: all there is to tell of the turn.
+    private func endTurn(_ outcome: String, problem: String? = nil) {
         guard !center.isClosing else { return }
         record.isInTurn = nil
+        // Its message went with this turn, which may never have begun.
+        if !record.waiting.contains(where: Self.goesAhead) { forgetAllowed() }
         endReply()
         settleRows(failed: outcome != "Finished")
         dropAsks()
@@ -286,12 +309,12 @@ final class HostChat {
         if !record.isCoordinator, !record.isResolved {
             if resolvesWhenTurnEnds, outcome == "Finished", record.waiting.isEmpty {
                 center.resolve(self, note: "Marked done")
-            } else if coordinatorWaits, !hasReportedThisTurn, outcome == "Finished", !asks.isEmpty {
+            } else if coordinatorWaits, !hasReportedThisTurn, outcome == "Finished", asks.contains(where: { !$0.isHeld }) {
                 // Its question to the person stands there already: the turn that goes on with the answer tells the rest.
                 coordinatorHearsLater = true
                 center.tellCoordinator("(its turn ended; it waits for the person to answer a question) \(lastWords.prefix(4_000))", about: self, always: true)
             } else if coordinatorWaits, !hasReportedThisTurn {
-                center.threadEnded(self, outcome, lastWords)
+                center.threadEnded(self, problem == nil ? outcome : "Failed", problem ?? lastWords)
             }
         }
         resolvesWhenTurnEnds = false
@@ -304,6 +327,8 @@ final class HostChat {
     func stop() {
         guard isBusy else { return }
         stopAsked = true
+        forgetAllowed()
+        record.waiting.removeAll(where: Self.goesAhead)
         guard let client else { return }
         Task { await client.cancel() }
     }
@@ -311,7 +336,7 @@ final class HostChat {
     // MARK: The agent's program
 
     /// Whether it uses the machine now: not while it waits for memory, or for the person's answer.
-    var isAtWork: Bool { turnStartedAt != nil && !waitsForMemory && asks.isEmpty }
+    var isAtWork: Bool { turnStartedAt != nil && !waitsForMemory && !asks.contains(where: { !$0.isHeld }) }
 
     /// Until the machine can take one more agent at work, and one more program that starts (`HostRoom`).
     private func waitForRoom() async {
@@ -434,7 +459,7 @@ final class HostChat {
 
     /// While memory is short, nobody's program stays open for nothing.
     func napIfIdle(_ now: Date, isShortOfMemory: Bool = false) {
-        guard client != nil, running == nil, !isBusy, asks.isEmpty, backgroundTasks == 0,
+        guard client != nil, running == nil, !isBusy, !asks.contains(where: { !$0.isHeld }), backgroundTasks == 0,
               now.timeIntervalSince(idleSince) > (isShortOfMemory ? min(5, Self.napAfter) : Self.napAfter) else { return }
         letGo()
         changed()
@@ -461,6 +486,7 @@ final class HostChat {
             }
         case .toolCall(let call), .toolCallUpdate(let call): hearTool(call)
         case .permissionRequest(let request): ask(request)
+        case .held(let held): hold(held)
         case .asked(let asked):
             closeRunningRow()
             guard asks.count < Self.maxAsks, !asked.questions.isEmpty else { hearText(HostText.shown(asked.text)); replyIsWhole = true; break }
@@ -718,7 +744,7 @@ final class HostChat {
     // MARK: Questions
 
     /// The agent doesn't wait for this one.
-    func isOwnQuestion(_ request: AgentChatPermissionRequest) -> Bool { forms[request.form ?? ""] != nil }
+    func isOwnQuestion(_ request: AgentChatPermissionRequest) -> Bool { request.isHeld || forms[request.form ?? ""] != nil }
 
     /// Questions Aere puts to the person itself, one after another: the agent doesn't wait for them in its turn.
     private struct Form {
@@ -738,7 +764,7 @@ final class HostChat {
             return
         }
         // The agent waits for this one: before those it doesn't wait for.
-        asks.insert(request, at: asks.firstIndex { forms[$0.form ?? ""] != nil } ?? asks.endIndex)
+        asks.insert(request, at: asks.firstIndex(where: isOwnQuestion) ?? asks.endIndex)
         notePermission(request, .waiting)
         center.asksChanged(self)
     }
@@ -756,7 +782,48 @@ final class HostChat {
         }
     }
 
-    private func asksAbout(_ step: String) -> Bool { asks.contains { $0.question == nil && $0.toolCall.id == step } }
+    private func asksAbout(_ step: String) -> Bool { asks.contains { $0.question == nil && !$0.isHeld && $0.toolCall.id == step } }
+
+    /// What the agent's own reviewer held back, by request id: the agent works on without it (as `AgentPaneChat.hold` on a Mac).
+    private var held: [String: AgentChatHeld] = [:]
+    static let maxHeld = 5
+    /// Allowed by the person, for the agent to hear before the next message.
+    private var allowedHeld: [(approval: Data, row: Int, what: String)] = []
+
+    /// The agent never heard of these: nor does the chat say that they are allowed.
+    private func forgetAllowed() {
+        for yes in allowedHeld {
+            guard let index = record.entries.lastIndex(where: { $0.id == yes.row }) else { continue }
+            record.entries[index].text = "Taken back: \(yes.what)"
+        }
+        allowedHeld = []
+    }
+    /// The message that follows it.
+    private static func goesAhead(_ message: HostMessage) -> Bool { message.isHidden && message.text == AgentChatHeld.goAhead }
+
+    private func hold(_ new: AgentChatHeld) {
+        if new.isWholeStep { notePermission(new.request, .refused) }
+        if let same = held.first(where: { $0.value.isSame(as: new) }) {
+            held[same.key]?.approval = new.approval
+            return
+        }
+        if held.count >= Self.maxHeld { dropHeld(asks.first(where: \.isHeld).map { [$0] } ?? []) }
+        guard asks.count < Self.maxAsks else { return }
+        held[new.request.id] = new
+        asks.append(new.request)
+        center.asksChanged(self)
+    }
+
+    /// The person went on without them, or there are too many.
+    private func dropHeld(_ gone: [AgentChatPermissionRequest]) {
+        guard !gone.isEmpty else { return }
+        asks.removeAll { ask in gone.contains { $0.id == ask.id } }
+        for request in gone {
+            held[request.id] = nil
+            center.answered(self, request, "No longer asked")
+        }
+        center.asksChanged(self)
+    }
 
     /// Aere's own question tool, for agents whose own doesn't reach the person. False: too many wait already.
     func askPerson(_ question: AgentChatQuestion) -> Bool {
@@ -799,7 +866,7 @@ final class HostChat {
                     write(HostMessage(text: reply, isHidden: true), always: true)
                     turnsAlone = 0
                     go()
-                } else if coordinatorHearsLater, !isBusy, asks.isEmpty {
+                } else if coordinatorHearsLater, !isBusy, !asks.contains(where: { !$0.isHeld }) {
                     // Nothing to say, so no turn follows whose end would be told.
                     coordinatorHearsLater = false
                     center.threadEnded(self, "Finished", lastWords)
@@ -811,9 +878,20 @@ final class HostChat {
         } else {
             guard let choice else { return false }
             asks.removeFirst()
-            notePermission(request, choice.kind.hasPrefix("reject") ? .refused : nil)
+            if !request.isHeld { notePermission(request, choice.kind.hasPrefix("reject") ? .refused : nil) }
             center.answered(self, request, choice.kind.hasPrefix("reject") ? "Denied" : choice.kind == "allow_once" ? "Allowed once" : "Allowed")
-            if let client { Task { await client.respond(to: requestID, with: .selected(optionID: choice.id)) } }
+            if let held = held.removeValue(forKey: requestID) {
+                if choice.kind == "allow_once" {
+                    let what = HostText.line(request.toolCall.title, limit: 300)
+                    append(notice("Allowed once: \(what)"))
+                    if let row = record.entries.last?.id { allowedHeld.append((held.approval, row, what)) }
+                    write(HostMessage(text: AgentChatHeld.goAhead, isHidden: true), always: true)
+                    // Whoever waits for this turn's end waits for the next one's too.
+                    if coordinatorWaits { coordinatorHearsLater = true }
+                    turnsAlone = 0
+                    go()
+                }
+            } else if let client { Task { await client.respond(to: requestID, with: .selected(optionID: choice.id)) } }
         }
         center.asksChanged(self)
         changed()
@@ -852,7 +930,7 @@ final class HostChat {
 
     /// The turn is over: what the agent asked in it isn't asked any more. Aere's own questions stay.
     private func dropAsks() {
-        let gone = asks.filter { forms[$0.form ?? ""] == nil }
+        let gone = asks.filter { !isOwnQuestion($0) }
         guard !gone.isEmpty else { return }
         asks.removeAll { ask in gone.contains { $0.id == ask.id } }
         for request in gone { notePermission(request, .refused) }
@@ -874,6 +952,8 @@ final class HostChat {
         coordinatorHearsLater = false
         let open = asks
         forms = [:]
+        held = [:]
+        forgetAllowed()
         asks = []
         for request in open { center.answered(self, request, "No longer asked (the thread was resolved)") }
         letGo()
@@ -910,7 +990,8 @@ final class HostChat {
         let persons = record.waiting.filter { $0.from == nil && !$0.isHidden }
         for message in persons { say("Not sent, because Aere on this machine stopped first: \(message.text.prefix(4_000))") }
         // What other agents said waits for the next message: nothing starts to work by itself after a restart.
-        record.waiting.removeAll { $0.from == nil && !$0.isHidden }
+        // (What the person allowed isn't kept, so its message says nothing.)
+        record.waiting.removeAll { $0.from == nil && !$0.isHidden || Self.goesAhead($0) }
         guard record.isInTurn == true else { return }
         record.isInTurn = nil
         append(notice("Cut off here, because Aere on this machine stopped. Write to let it go on.", isProblem: true))

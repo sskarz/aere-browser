@@ -7106,7 +7106,16 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testAThreadWritesToAnotherProjectAndGetsTheAnswer`, `testAChatOutsideProjectsWritesToOneAndGetsTheAnswer` (now with the switch off too).
 - **Lesson:** A name for people is never written back as the value. And a test that turns a switch on needs the same step with it off: the one for chats outside projects passed because of the switch.
 
-### 2480. OpenCode's steps read "Websearch" and "Execute" (2026-12-27)
+### 2480. Codex's Auto asked for everything in one folder and nothing in another (2026-12-27)
+- **Area:** Agent chats, Codex
+- **Symptom:** Sanskar: Codex is stopped by its sandbox all the time, unlike the other agents. A commit failed, or a card came for each step, or a step just failed with no way to allow it.
+- **Root Cause:** Aere's Auto said when Codex should ask and what its sandbox allows, but not who answers (`approvalsReviewer`). Codex then took the person in a folder it doesn't trust and its own reviewer in one it does. What the reviewer refused came as `item/autoApprovalReview/completed`, which Aere didn't read. Auto also sent a sandbox without the person's own network and folder settings.
+- **Files / Symbols:** `CodexAppServerClient.presets`, `workspacePolicy`, `AgentChatHeld`, `AgentPaneChat.hold`, `HostChat.hold`.
+- **Fix / Mitigation:** Auto is always Codex's own "Approve for me", "Ask for approval" is a mode of its own, and a refusal is a card with Allow Once.
+- **Verification:** `testCodexsAutoHasItsOwnReviewerAndKeepsThePersonsNetwork`, `testWhatCodexHeldBackCanBeAllowed`, `testWhatTheAgentsReviewerHeldBackIsAllowedOnce` (Linux); with codex-cli 0.180.0 and a stand-in model through the Linux host: a commit and a file outside the folder, each refused, allowed, and then done.
+- **Lesson:** A setting left out isn't neutral: the agent fills it in from something the person doesn't see. And what a client can do has to go through `AgentPaneDeferredClient` too: Allow Once passed every test and never reached Codex in the app, as steering once did (`testTheDeferredClientPassesOnWhatIsAllowed`).
+
+### 2481. OpenCode's steps read "Websearch" and "Execute" (2026-12-27)
 - **Area:** Agent chats, Mac, iPhone and Linux
 - **Symptom:** A long list of rows that all said "Websearch", "Ran a script" or "Execute", while other agents' steps read "Searched the web for …".
 - **Root Cause:** OpenCode sends the search words in the step's input, but with the kind "other", and only steps of the kinds "search" and "fetch" were read. Its "Execute" comes with an empty input first, so the bare name showed until the code arrived. The Linux host had no words at all, only a count.
@@ -7115,7 +7124,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `AgentStepLineUnitTests`, `AgentPaneToolTextUnitTests`. Found in OpenCode's own program, not in a live chat.
 - **Lesson:** A harness's "kind" is a hint. Read what the step carries.
 
-### 2481. After Stop, a step read as a failure (2026-12-29)
+### 2482. After Stop, a step read as a failure (2026-12-29)
 - **Area:** Agent chats, Mac, iPhone and Linux
 - **Symptom:** "Couldn't wait 30 seconds" after the person pressed Stop, with Claude Code, OpenCode and Antigravity.
 - **Root Cause:** Only steps still open at the turn's end were marked as stopped. These agents report the step as failed first and end the turn right after.

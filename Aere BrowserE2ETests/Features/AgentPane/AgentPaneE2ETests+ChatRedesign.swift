@@ -21,11 +21,13 @@ extension AgentPaneE2ETests {
         // These tests pick modes themselves; the Settings default (Auto) has its own test.
         AgentPanePermissionDefault.current = .agentDefault
         for kind in AgentPaneAgentKind.allCases {
+            AereSettings.shared.defaults.removeObject(forKey: AgentPanePermissionDefault.usualKey(kind))
             for option in options { AereSettings.shared.defaults.removeObject(forKey: AgentPaneChat.rememberedKey(kind, option.id)) }
         }
         addTeardownBlock {
             MainActor.assumeIsolated {
                 for kind in AgentPaneAgentKind.allCases {
+                    AereSettings.shared.defaults.removeObject(forKey: AgentPanePermissionDefault.usualKey(kind))
                     for option in options { AereSettings.shared.defaults.removeObject(forKey: AgentPaneChat.rememberedKey(kind, option.id)) }
                 }
                 AgentPaneController.testFilePanelResult = nil
@@ -659,7 +661,26 @@ extension AgentPaneE2ETests {
             XCTAssertEqual(card.permissionButton.title, "Plan", "changed for this chat")
             XCTAssertNil(AereSettings.shared.defaults.string(forKey: AgentPaneChat.rememberedKey(kind, "mode")),
                          "a per-chat pick doesn't change what new chats start in")
+            XCTAssertNil(AereSettings.shared.defaults.string(forKey: AgentPanePermissionDefault.usualKey(kind)))
+            // The menu stays for the button beside the picked mode.
+            let isThere = await waitUntil(timeout: 2) { self.driver.findView(identifier: "aere.agentPane.option.mode.1.use", in: window) != nil }
+            XCTAssertTrue(isThere)
+            try paneView(controller).closeMenu()
         }
+        // The button makes it the usual mode of this agent alone.
+        _ = try await paneStart(.codex, rig: rig, controller: controller, window: window)
+        _ = await waitUntil(timeout: 3) { controller.agentPaneController.chat?.permissionOption?.currentValue == "acceptEdits" }
+        _ = try paneOpenMenu("permissions", in: window)
+        paneClick(try paneFind("aere.agentPane.option.mode.1", in: window), in: window)
+        _ = await waitUntil(timeout: 2) { self.driver.findView(identifier: "aere.agentPane.option.mode.1.use", in: window) != nil }
+        paneClick(try paneFind("aere.agentPane.option.mode.1.use", in: window), in: window)
+        let isUsual = await waitUntil(timeout: 2) { AereSettings.shared.defaults.string(forKey: AgentPanePermissionDefault.usualKey(.codex)) == "plan" }
+        XCTAssertTrue(isUsual)
+        XCTAssertNil(AereSettings.shared.defaults.string(forKey: AgentPanePermissionDefault.usualKey(.claude)))
+        try paneView(controller).closeMenu()
+        let planned = try await paneStart(.codex, rig: rig, controller: controller, window: window)
+        _ = await waitUntil(timeout: 3) { !planned.optionChanges.isEmpty }
+        XCTAssertEqual(planned.optionChanges.map { "\($0.id)=\($0.value)" }, ["mode=plan"], "its next chat starts in it")
         // An agent with a real Auto mode gets it; the agent's own default leaves it alone.
         var withAuto = FakePaneChatClient.sampleOptions
         withAuto[1].choices.append(.init(value: "auto", name: "Auto"))
