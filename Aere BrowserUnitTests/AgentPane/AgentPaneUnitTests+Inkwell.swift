@@ -185,7 +185,11 @@ extension AgentPaneUnitTests {
         before.pools = [.init(id: "opencode-go", label: "Go plan", meters: [.init(id: "monthly", label: "Monthly limit", usedPercent: 100, status: "exceeded")])]
         XCTAssertEqual(first.filled(from: before).pools, before.pools)
         XCTAssertEqual(before.dropping(whatIsIn: first).pools, before.pools)
+        first.isSubscription = nil
+        before.isSubscription = true
         first.hasNoPools = true
+        XCTAssertNil(first.filled(from: before).isSubscription, "a plan doesn't pay for this one")
+        XCTAssertNil(before.dropping(whatIsIn: first).isSubscription)
         XCTAssertEqual(first.filled(from: before).pools, [])
         XCTAssertEqual(before.dropping(whatIsIn: first).pools, [])
         XCTAssertFalse(AgentInkwell.items(first, agent: "OpenCode", details: false, offersContextCommand: false, notesMissingLimits: false).contains { $0.title.contains("doesn't report plan limits") })

@@ -64,6 +64,8 @@ chat keeps showing what it knew (`AgentChatUsage.filled(from:)`) until the new p
     its limits." and the phone "Sign in on your Mac". A key that is only in the environment may be for other models: then only a chat on Go says it.
   - A chat shows them only while it is on a Go model: they don't count for the others (`hasNoPools`, so that a woken chat drops them too). The phone shows
     them for OpenCode as a whole.
+  - Its `cost` is every token at the model's list price, also on Go, where nobody pays that. So on a Go model it is "This chat at API rates" under Tokens,
+    not "Spent", as on the other agents' plans. It is one sum for the chat: after a change to a model that is paid per use it still holds what Go did.
   - `budgets` (what a company lets a member spend) aren't shown.
 - A turn without the model (Claude Code's `/context`) answers with all zeros: the last real reply stays under Tokens.
 - A chat reopened from an earlier one may have no context count until its next message; the ring says "Usage" until then. Its

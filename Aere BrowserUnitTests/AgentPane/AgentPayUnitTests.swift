@@ -199,12 +199,14 @@ final class AgentPayUnitTests: AereUnitTestCase {
         let program = try openCode(in: scratch), environment = ["PATH": "/usr/bin:/bin", "HOME": scratch.folder.path, "OPENCODE_FAKE_OWN": "1"]
         let client = ACPClient(launch: AgentChatLaunch(protocolKind: .acp, executable: program, arguments: ["acp"], environment: environment, workingDirectory: scratch.folder), projectFolder: nil)
         let heard = AgentChatLog(client)
-        func pools() -> [AgentChatUsage.Pool]? { heard.events.compactMap { if case .usage(let usage) = $0 { usage.pools } else { nil } }.last }
+        func said() -> AgentChatUsage? { heard.events.compactMap { if case .usage(let usage) = $0 { usage } else { nil } }.last }
+        func pools() -> [AgentChatUsage.Pool]? { said()?.pools }
         _ = try await client.start()
         _ = try await client.newSession(AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]), projectFolder: nil))
         // With a key alone OpenCode doesn't say them.
         _ = await waitUntil(timeout: 15) { pools()?.isEmpty == false }
         XCTAssertEqual(pools()?.map(\.label), ["Go plan"])
+        XCTAssertEqual(said()?.isSubscription, true, "its cost isn't spent")
         XCTAssertEqual(pools()?.first?.meters, [])
         XCTAssertEqual(pools()?.first?.description, "Sign in to OpenCode to see its limits.")
 
@@ -217,6 +219,7 @@ final class AgentPayUnitTests: AereUnitTestCase {
         _ = try await client.setConfigOption("model", value: "opencode/big")
         _ = await waitUntil(timeout: 5) { pools()?.isEmpty == true }
         XCTAssertEqual(pools(), [], "Go doesn't pay for this one")
+        XCTAssertNil(said()?.isSubscription)
         _ = try await client.setConfigOption("model", value: "opencode-go/glm")
         _ = await waitUntil(timeout: 15) { pools()?.isEmpty == false }
         XCTAssertEqual(pools()?.first?.meters.map(\.usedPercent), [31, 40, 100])

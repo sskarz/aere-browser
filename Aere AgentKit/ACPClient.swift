@@ -1005,7 +1005,9 @@ public actor ACPClient: AgentChatClient {
     /// How much of OpenCode's Go plan is used (`OpenCodeGoLook`), in a chat on one of its models: with another one its limits don't count.
     private func askGoPlan() {
         guard info?.name == "OpenCode", launch.arguments.first == "acp", !closed else { return }
-        guard isOnGo else { return changeUsage { ($0.pools, $0.hasNoPools) = ([], true) } }
+        guard isOnGo else { return changeUsage { ($0.pools, $0.hasNoPools, $0.isSubscription) = ([], true, nil) } }
+        // (The cost it says is each token at its list price, which nobody pays here.)
+        changeUsage { $0.isSubscription = true }
         guard !isAskingGoPlan else { return }
         isAskingGoPlan = true
         let launch = launch, since = goFailedAt

@@ -227,7 +227,7 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
         if merged.days.isEmpty { merged.days = earlier.days }
         if merged.pools.isEmpty, !merged.hasNoPools { merged.pools = earlier.pools }
         if merged.accountLabel == nil { merged.accountLabel = earlier.accountLabel }
-        if merged.isSubscription == nil { merged.isSubscription = earlier.isSubscription }
+        if merged.isSubscription == nil, !merged.hasNoPools { merged.isSubscription = earlier.isSubscription }
         return merged
     }
 
@@ -252,7 +252,7 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
         if !reported.days.isEmpty { left.days = [] }
         if !reported.pools.isEmpty || reported.hasNoPools { left.pools = [] }
         if reported.accountLabel != nil { left.accountLabel = nil }
-        if reported.isSubscription != nil { left.isSubscription = nil }
+        if reported.isSubscription != nil || reported.hasNoPools { left.isSubscription = nil }
         return left
     }
 }

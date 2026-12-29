@@ -193,7 +193,7 @@ enum AgentInkwell {
         report.whole = tokens(usage.chatTotal, models: usage.chatTotalModels)
         // On a plan it is only what the same work would cost with an API key.
         let price = usage.cost.map { money($0, currency: usage.costCurrency) }
-        if usage.isSubscription == true { report.atRates = price } else { report.spent = price }
+        if usage.isSubscription == true { report.atRates = usage.cost == 0 ? nil : price } else { report.spent = price }
         report.days = usage.days.isEmpty ? nil : usage.days.map { .init(date: $0.date, tokens: $0.tokens) }
         return report
     }
