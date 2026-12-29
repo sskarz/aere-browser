@@ -206,13 +206,14 @@ enum ProjectMCPTools {
                 + "(its part, where, how to check, call report when done). "
                 + "The person answers its permission questions; you can't. At most "
                 + "\(ProjectSpaces.maxThreadsForCoordinator) threads at once. Returns the thread's id.",
-             ["agent": ["type": "string", "enum": agents],
+             ["agent": ["type": "string", "enum": agents,
+                        "description": "Leave out for the project's own, the person's pick. Set it only if they ask for another."],
               "title": ["type": "string", "maxLength": maxTitleCharacters, "description": "A short name (default: from the task)."],
               "task": string,
               "pass_on": passOnProperty,
               "workplace": ["type": "string", "enum": ["own_copy", "project_folder"],
                             "description": "own_copy (a copy of each git folder) or project_folder (right in the folders). Default: each folder's own setting."]],
-             ["agent"], false)
+             [], false)
         case "message_thread":
             ("Message one thread; the person doesn't see it. A busy thread gets it when its turn ends; an "
                 + "asleep one wakes. Use it only if needed (a thread: only if your work needs it). Coordinator "
@@ -235,11 +236,11 @@ enum ProjectMCPTools {
                 + "request; at most \(maxProposals) at once.",
              ["threads": ["type": "array", "maxItems": maxProposals, "items": [
                  "type": "object",
-                 "properties": ["agent": ["type": "string", "enum": agents],
-                                "title": ["type": "string", "description": "A short name for the thread."],
+                 "properties": ["agent": ["type": "string", "enum": agents, "description": "As in start_thread."],
+                                "title": string,
                                 "task": ["type": "string", "maxLength": maxPlanTaskCharacters,
                                          "description": "Its first message (at most \(maxPlanTaskCharacters) characters)."]],
-                 "required": ["agent", "task"]] as [String: Any]]],
+                 "required": ["task"]] as [String: Any]]],
              ["threads"], false)
         case "resolve_thread":
             // (2026-12-18, Sanskar: "claude projects coordinator can resolve and close threads upon request")
@@ -303,7 +304,7 @@ enum ProjectMCPTools {
         case "start_thread": return await startThreadTool(from: chat, in: space, arguments)
         case "message_thread": return await messageThread(from: chat, in: space, arguments)
         case "read_reports": return readReports(in: space, arguments)
-        case "propose_threads": return proposeThreads(from: chat, arguments)
+        case "propose_threads": return proposeThreads(from: chat, in: space, arguments)
         case "resolve_thread": return resolveThreadTool(from: chat, in: space, arguments)
         case "ask_coordinator": return await askCoordinator(from: chat, in: space, arguments)
         case ProjectMemoryTool.name: return await ProjectMemoryTool.call(arguments, chat: chat, space: space)
@@ -414,9 +415,8 @@ enum ProjectMCPTools {
     }
 
     private static func startThreadTool(from coordinator: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) async -> [String: Any] {
-        guard let raw = arguments["agent"] as? String, let kind = agentKind(raw) else {
-            return error("start_thread needs agent: one of \(AgentPaneAgentKind.allCases.map(\.rawValue).joined(separator: ", ")).")
-        }
+        let isNamed = (arguments["agent"] as? String)?.isEmpty == false
+        guard let kind = threadAgent(arguments["agent"], in: space) else { return error("agent is \(agentNames). Leave it out for the project's own.") }
         let task = (arguments["task"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let title = AgentAttentionCaption.singleLine(arguments["title"] as? String ?? "", limit: maxTitleCharacters)
         guard !hidesText(title) else { return error("The title has characters that don't show. Write it in plain text.") }
@@ -433,6 +433,8 @@ enum ProjectMCPTools {
         }
         guard forwarding || !task.isEmpty else { return error("start_thread needs task, or pass_on \"latest\" to forward the person's message.") }
         switch await startThread(kind, title: title, task: task, in: space, ownCopy: ownCopy, byCoordinator: coordinator, forwarding: forwarding) {
+        case .failure where !isNamed && ProjectSpaces.availableKinds?.contains(kind) == false:
+            return error("\(AereAgent(kind: kind).displayName) is this project's agent for threads, and it isn't set up on this Mac. Don't use another one: ask the person.")
         case .failure(let why): return error(why.text)
         case .success(let started):
             let first = started.forwarded
@@ -453,6 +455,16 @@ enum ProjectMCPTools {
         case "none": return .success(false)
         default: return .failure(Refusal(text: "pass_on is \"latest\" (forward the person's latest message) or \"none\"."))
         }
+    }
+
+    private static var agentNames: String { "one of " + AgentPaneAgentKind.allCases.map(\.rawValue).joined(separator: ", ") }
+
+    /// The agent a coordinator named, or without a name the one the person picked for the project's threads. Nil: there is
+    /// no such agent.
+    static func threadAgent(_ raw: Any?, in space: UUID) -> AgentPaneAgentKind? {
+        let name = (raw as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+        guard raw == nil || raw is NSNull || raw is String else { return nil }
+        return name.isEmpty ? AereProjects.project(space).flatMap { ProjectModels.threadAgent(of: $0) } : agentKind(name)
     }
 
     static func agentKind(_ raw: String) -> AgentPaneAgentKind? {
@@ -800,15 +812,13 @@ enum ProjectMCPTools {
         return text("\(reports.count) report\(reports.count == 1 ? "" : "s"), newest last:\n" + AgentBridgeFormat.untrusted(lines.joined(separator: "\n")))
     }
 
-    private static func proposeThreads(from coordinator: AgentPaneChat, _ arguments: [String: Any]) -> [String: Any] {
+    private static func proposeThreads(from coordinator: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) -> [String: Any] {
         let list = arguments["threads"] as? [[String: Any]] ?? []
-        guard !list.isEmpty else { return error("propose_threads needs threads: a list of {agent, title, task}.") }
+        guard !list.isEmpty else { return error("propose_threads needs threads: a list of {title, task}.") }
         guard list.count <= maxProposals else { return error("At most \(maxProposals) threads in one plan.") }
         var items: [AgentPaneCard.PlanItem] = []
         for entry in list {
-            guard let raw = entry["agent"] as? String, let kind = agentKind(raw) else {
-                return error("Each thread needs agent: one of \(AgentPaneAgentKind.allCases.map(\.rawValue).joined(separator: ", ")).")
-            }
+            guard let kind = threadAgent(entry["agent"], in: space) else { return error("A thread's agent is \(agentNames). Leave it out for the project's own.") }
             let task = (entry["task"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             // (Nightly SEC-C4) The card shows a planned task whole, so the person sees all that Start sends.
             guard !ProjectMCPTools.hidesText(task) else { return error("A task has characters that don't show on the plan card. Write it in plain text.") }

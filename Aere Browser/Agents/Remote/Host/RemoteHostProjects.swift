@@ -195,7 +195,8 @@ enum RemoteHostProjects {
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         let ready = pane.readyChoices
         guard let first = AgentPaneAgentPicking.defaultChoice(ready, last: AgentPaneLastAgent.load()) else { return "No agent is ready on that Mac. Set one up there first." }
-        // Never another one than the person picked.
+        // Never another one than the person picked, for this thread or for its project's.
+        let agent = agent ?? AereProjects.project(project).flatMap { ProjectModels.threadAgent(of: $0) }?.rawValue
         guard let choice = agent == nil ? first : ready.first(where: { $0.kind.rawValue == agent }) else {
             return missing(agent.flatMap(AgentPaneAgentKind.init(rawValue:)))
         }

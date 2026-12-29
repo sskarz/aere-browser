@@ -75,7 +75,8 @@ enum RemoteHostProjectSettings {
             guard let (role, kind) = part(option), let offered = models(of: project).first(where: { $0.id == option }), offered.takes(value) else {
                 return "That model isn\u{2019}t offered any more."
             }
-            if offered.value != value { ProjectModels.use(value.isEmpty ? nil : value, for: role, kind, in: id) }
+            // (A model of another agent than the threads have now is a change of agent, also when it was picked there before.)
+            if offered.value != value || role == .thread && ProjectModels.threadAgent(of: project) != kind { ProjectModels.use(value.isEmpty ? nil : value, for: role, kind, in: id) }
         default: return RemotePhoneLimits.onlyOnTheMac
         }
         return nil
@@ -199,26 +200,37 @@ enum RemoteHostProjectSettings {
 
     // MARK: Models
 
-    /// The coordinator's, and one for the threads of each agent that is ready here: that of the project's own agent first.
+    /// The coordinator's, and one for the threads of each agent that is ready here: "Threads", first, is that of the agent they use.
     private static func models(of project: AereProject) -> [RemoteOption] {
         let ready = RemoteHostProjects.ready.map(\.kind)
         guard let main = ProjectModels.agent(of: project) ?? ready.first else { return [] }
-        return ([(ProjectModelRole.coordinator, main), (.thread, main)] + ready.filter { $0 != main }.map { (.thread, $0) }).compactMap { role, kind in
-            option(role, kind, in: project.id, name: role == .coordinator || kind == main ? role.title : "\(AereAgent(kind: kind).displayName) threads")
+        let used = ProjectModels.pickedThreadAgent(in: project.id) ?? main
+        return ([(ProjectModelRole.coordinator, main), (.thread, used)] + ready.filter { $0 != used }.map { (.thread, $0) }).compactMap { role, kind in
+            option(role, kind, in: project.id, name: role == .coordinator || kind == used ? role.title : "\(AereAgent(kind: kind).displayName) threads")
         }
     }
 
     /// Nil: its agent hasn't said yet which models it has.
     private static func option(_ role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID, name: String) -> RemoteOption? {
-        guard let option = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel) else { return nil }
+        guard let option = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel) else {
+            // (The one picked for threads all the same: that it is theirs is to be seen.)
+            guard role == .thread, ProjectModels.pickedThreadAgent(in: project) == kind else { return nil }
+            return RemoteOption(id: "\(role.rawValue).\(kind.rawValue)", name: name, kind: "model", value: "", choices: [itsOwn(kind, now: nil)])
+        }
         let itself = ProjectModels.automatic(role, kind, from: option).map { ProjectModels.name(of: $0, in: option) }
-        let first = RemoteOption.Choice(value: "", name: ProjectModels.hasAutomatic(kind) ? "Automatic" + (itself.map { " (\($0))" } ?? "") : "Same as other \(AereAgent(kind: kind).displayName) chats")
+        let first = itsOwn(kind, now: itself)
         let pick = ProjectModels.picked(role, kind, in: project).flatMap { AgentPaneOptionsMemory.isValid($0, for: option) ? $0 : nil }
         var choices = option.choices.prefix(RemoteOption.maxChoices).map { choice in
             RemoteOption.Choice(value: choice.value, name: choice.name, line: choice.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }, group: choice.group)
         }
         if let pick, !choices.contains(where: { $0.value == pick }) { choices.append(.init(value: pick, name: ProjectModels.name(of: pick, in: option))) }
         return RemoteOption(id: "\(role.rawValue).\(kind.rawValue)", name: name, kind: "model", value: pick ?? "", choices: [first] + choices)
+    }
+
+    /// No pick.
+    private static func itsOwn(_ kind: AgentPaneAgentKind, now: String?) -> RemoteOption.Choice {
+        let agent = AereAgent(kind: kind).displayName
+        return .init(value: "", name: ProjectModels.hasAutomatic(kind) ? "Automatic" + (now.map { " (\($0))" } ?? "") : "Same as other \(agent) chats")
     }
 
     private static func part(_ option: String) -> (ProjectModelRole, AgentPaneAgentKind)? {

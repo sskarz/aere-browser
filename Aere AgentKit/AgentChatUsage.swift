@@ -16,7 +16,8 @@
 //    `agentCapabilities.quota`; `auth/status` {accounts:[{label, active, _meta.claudeCode.kind}]} names the account.
 //  - Codex app-server `thread/tokenUsage/updated` {tokenUsage:{total, last, modelContextWindow}} and
 //    `account/rateLimits/read` / `account/rateLimits/updated` {rateLimits:{limitId, limitName, primary/secondary:
-//    {usedPercent, windowDurationMins, resetsAt}, credits, planType}}.
+//    {usedPercent, windowDurationMins, resetsAt}, credits, planType}}. The last reply is how much `total` grew in its
+//    turn. `account/usage/read` {dailyUsageBuckets:[{startDate, tokens}]}: the account's tokens, day by day.
 //
 //  Token fields differ between agents: some count cached input inside `inputTokens` (ACP, OpenAI), others beside it
 //  (Anthropic), and OpenCode counts thinking beside the output. `Tokens.shape` works out which from the total, and
@@ -87,12 +88,33 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
             let allInput = shape == .cacheInsideInput ? input : input + read + (cacheWrite ?? 0)
             return allInput > 0 ? min(1, Double(read) / Double(allInput)) : nil
         }
+
+        /// What a running total gained since it was `earlier`. Nil: nothing, or a count went back (it isn't the same total).
+        public func gained(since earlier: Tokens) -> Tokens? {
+            guard total > earlier.total else { return nil }
+            var gained = Tokens(total: total - earlier.total)
+            for part in [\Tokens.input, \.output, \.thought, \.cacheRead, \.cacheWrite] {
+                guard let now = self[keyPath: part] else { continue }
+                let was = earlier[keyPath: part] ?? 0
+                guard now >= was else { return nil }
+                gained[keyPath: part] = now - was
+            }
+            return gained
+        }
     }
 
     public struct ModelTokens: Sendable, Equatable {
         public var model: String
         public var tokens: Tokens
         public init(model: String, tokens: Tokens) { self.model = model; self.tokens = tokens }
+    }
+
+    /// One day of the account, in all its chats.
+    public struct Day: Sendable, Equatable {
+        /// "2026-12-25", as the agent says it.
+        public var date: String
+        public var tokens: Int
+        public init(date: String, tokens: Int) { self.date = date; self.tokens = tokens }
     }
 
     /// One limit of a plan (a 5-hour window, a weekly window, a spend cap).
@@ -156,6 +178,9 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
     public var lastTurnModels: [ModelTokens] = []
     /// The whole chat's tokens, only when the agent keeps that total (ACP `cumulativeUsage`, Codex `total`).
     public var chatTotal: Tokens?
+    public var chatTotalModels: [ModelTokens] = []
+    /// The account's last days, the oldest first.
+    public var days: [Day] = []
     /// The account's limits (in the agent's order).
     public var pools: [Pool] = []
     /// The account the agent uses ("Claude Max", "Anthropic API key").
@@ -193,11 +218,21 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
         if merged.contextSize == nil { merged.contextSize = earlier.contextSize }
         if merged.cost == nil { merged.cost = earlier.cost; merged.costCurrency = earlier.costCurrency }
         if merged.lastTurn == nil { merged.lastTurn = earlier.lastTurn; merged.lastTurnModels = earlier.lastTurnModels }
-        if merged.chatTotal == nil { merged.chatTotal = earlier.chatTotal }
+        if merged.chatTotal == nil { merged.chatTotal = earlier.chatTotal; merged.chatTotalModels = earlier.chatTotalModels }
+        if merged.days.isEmpty { merged.days = earlier.days }
         if merged.pools.isEmpty { merged.pools = earlier.pools }
         if merged.accountLabel == nil { merged.accountLabel = earlier.accountLabel }
         if merged.isSubscription == nil { merged.isSubscription = earlier.isSubscription }
         return merged
+    }
+
+    /// What is kept from before the agent woke (`filled`), now that it ended a turn. When the chat's total grew and the agent didn't say
+    /// by how much in that turn, the reply from before is not the last one any more.
+    public func afterTurn(total: Tokens?, was: Tokens?) -> AgentChatUsage {
+        guard lastTurn != nil, let total, total != was else { return self }
+        var left = self
+        (left.lastTurn, left.lastTurnModels) = (nil, [])
+        return left
     }
 
     /// `self` (what a chat knew before its agent restarted) less every part `reported` covers: once the new agent has
@@ -208,7 +243,8 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
         if reported.contextSize != nil { left.contextSize = nil }
         if reported.cost != nil { left.cost = nil; left.costCurrency = nil }
         if reported.lastTurn != nil { left.lastTurn = nil; left.lastTurnModels = [] }
-        if reported.chatTotal != nil { left.chatTotal = nil }
+        if reported.chatTotal != nil { left.chatTotal = nil; left.chatTotalModels = [] }
+        if !reported.days.isEmpty { left.days = [] }
         if !reported.pools.isEmpty { left.pools = [] }
         if reported.accountLabel != nil { left.accountLabel = nil }
         if reported.isSubscription != nil { left.isSubscription = nil }
@@ -222,6 +258,7 @@ nonisolated public enum AgentChatUsageParsing {
     static let maxPools = 12
     static let maxMeters = 12
     static let maxModels = 8
+    static let maxDays = 14
 
     /// A JSON true/false (`value is Bool` also matches a decoded 0 or 1, which would drop real counts).
     private static func isBool(_ number: NSNumber) -> Bool {
@@ -292,7 +329,13 @@ nonisolated public enum AgentChatUsageParsing {
             }
         }
         if update.keys.contains("cumulativeUsage") {
-            usage.chatTotal = acpTokens(update["cumulativeUsage"])
+            let total = acpTokens(update["cumulativeUsage"])
+            usage.chatTotal = total.flatMap { $0.total > 0 ? $0 : nil }
+            let rows = (update["cumulativeUsage"] as? [String: Any])?["models"] as? [[String: Any]] ?? []
+            usage.chatTotalModels = usage.chatTotal == nil ? [] : largestFirst(rows.compactMap { row in
+                guard let model = line(row["model"], limit: 60), let tokens = acpTokens(row["usage"]), tokens.total > 0 else { return nil }
+                return AgentChatUsage.ModelTokens(model: model, tokens: tokens)
+            })
         }
     }
 
@@ -303,10 +346,15 @@ nonisolated public enum AgentChatUsageParsing {
         guard let turn = acpTokens(answer["usage"]), turn.total > 0 else { return }
         usage.lastTurn = turn
         let rows = ((answer["_meta"] as? [String: Any])?["quota"] as? [String: Any])?["model_usage"] as? [[String: Any]] ?? []
-        usage.lastTurnModels = rows.prefix(maxModels).compactMap { row in
+        usage.lastTurnModels = largestFirst(rows.compactMap { row in
             guard let model = line(row["model"], limit: 60), let tokens = codexTokens(row["token_count"]), tokens.total > 0 else { return nil }
             return AgentChatUsage.ModelTokens(model: model, tokens: tokens)
-        }
+        })
+    }
+
+    /// The model that did most of the work first: Claude Code names the small one that only wrote the chat's title first.
+    private static func largestFirst(_ models: [AgentChatUsage.ModelTokens]) -> [AgentChatUsage.ModelTokens] {
+        Array(models.sorted { ($0.tokens.total, $1.model) > ($1.tokens.total, $0.model) }.prefix(maxModels))
     }
 
     /// ACP `QuotaStatusResponse` / `quota/status_update` {pools:[…]}: replaces the pools.
@@ -462,6 +510,26 @@ nonisolated public enum AgentChatUsageParsing {
         if let last = codexTokens(tokenUsage["last"]) { usage.contextUsed = last.total }
         if let window = int(tokenUsage["modelContextWindow"]), window > 0 { usage.contextSize = window }
         if let total = codexTokens(tokenUsage["total"]) { usage.chatTotal = total }
+    }
+
+    /// `account/usage/read`'s answer: the last `maxDays` days up to today, or to yesterday while it has said nothing of today. Codex leaves out the days without use (seen live: six weeks in 14
+    /// buckets), so those come as 0. None before the first day it has.
+    public static func codexDays(_ answer: [String: Any], now: Date = Date(), timeZone: TimeZone = .current) -> [AgentChatUsage.Day] {
+        // (The days are only counted through here, in a time zone where each has 24 hours.)
+        let style = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day(), day: TimeInterval = 86_400
+        var known: [String: Int] = [:]
+        for bucket in answer["dailyUsageBuckets"] as? [[String: Any]] ?? [] {
+            guard let date = line(bucket["startDate"], limit: 10), date.split(separator: "-").map(\.count) == [4, 2, 2], (try? style.parse(date)) != nil, let tokens = int(bucket["tokens"]) else { continue }
+            known[date] = tokens
+        }
+        let today = now.formatted(Date.ISO8601FormatStyle(timeZone: timeZone).year().month().day())
+        guard let start = try? style.parse(today) else { return [] }
+        // (It may count in another time zone, where tomorrow has begun, or today hasn't. Later than that is no day of use.)
+        let tomorrow = start.addingTimeInterval(day).formatted(style), yesterday = start.addingTimeInterval(-day).formatted(style)
+        known = known.filter { $0.key <= tomorrow }
+        guard let first = known.keys.min(), let last = known.keys.max().map({ max($0, yesterday) }), let end = try? style.parse(last) else { return [] }
+        let days = (0..<maxDays).reversed().map { end.addingTimeInterval(-Double($0) * day).formatted(style) }.filter { $0 >= first }.map { AgentChatUsage.Day(date: $0, tokens: known[$0] ?? 0) }
+        return days.contains { $0.tokens > 0 } ? days : []
     }
 
     /// Codex's plan names (`planType`), in words.

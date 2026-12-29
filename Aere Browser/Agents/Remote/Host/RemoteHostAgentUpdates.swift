@@ -67,14 +67,20 @@ final class RemoteHostAgentUpdates {
         (all[place].isUpdating, all[place].problem) = (true, nil)
         let name = all[place].name, was = all[place].version
         Task {
-            var problem: String?
-            do { try await run(kind, name) } catch { problem = error.localizedDescription }
+            var problem: String?, isBroken = false
+            do { try await run(kind, name) } catch {
+                problem = error.localizedDescription
+                if case .doesNotStart = error as? AgentUpdater.Failure { isBroken = true }
+            }
             let now = await installed(kind) ?? was
             guard let place = all.firstIndex(where: { $0.id == id }) else { return }
             all[place].isUpdating = nil
             all[place].version = now
             // Its updater may know of a newer one than was asked for here.
-            if AgentAntigravityRuntime.isOlder(now, than: newest) == false || now != was { all[place].newer = nil }
+            if AgentAntigravityRuntime.isOlder(now, than: newest) == false || now != was {
+                all[place].newer = nil
+                if isBroken { all[place].problem = problem }
+            }
             else if let problem { all[place].problem = problem }
             else {
                 outOfReach[id] = newest

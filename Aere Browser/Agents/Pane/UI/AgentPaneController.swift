@@ -1223,7 +1223,7 @@ final class AgentPaneController {
         refreshFolderLine()
         refreshTitle()
         let name = chat?.choice.displayName ?? "the agent"
-        switch chat?.phase {
+        switch chat?.isTakingNewVersion == true ? .ready : chat?.phase {
         case nil where chatOnItsWay != nil:
             pane.status = "starting…"
         case nil:
@@ -1298,7 +1298,7 @@ final class AgentPaneController {
     /// The status as one word (tests): off, choose, starting, ready, running, failed, ended.
     var statusValue: String {
         guard AereSettings.shared.agentsEnabled else { return "off" }
-        switch chat?.phase {
+        switch chat?.isTakingNewVersion == true ? .ready : chat?.phase {
         case nil: return "choose"
         case .idle, .starting: return "starting"
         case .ready: return "ready"
@@ -2401,7 +2401,7 @@ final class AgentPaneController {
             refreshTitle()
         case .permission:
             showPermissionCard()
-            refreshWorking()
+            refreshPhase()
         case .queue:
             refreshQueue()
         }
@@ -2427,7 +2427,7 @@ final class AgentPaneController {
             || !(chat?.attachments.pending.isEmpty ?? true)
         pane.composerCard.offersSendWhileRunning = (chat?.isBusy ?? false) && hasDraft
         let steers = chat.map { $0.queueStyle.returnDelivers == .intoTurn && $0.canSteer && !$0.queueStyle.waitsForAStep } ?? false
-        pane.sendButton.toolTip = chat?.isBusy == true ? (steers ? "Steer (return)" : "Queue (return)") : "Send"
+        pane.sendButton.toolTip = chat?.questionForMessage != nil ? "Answer (return)" : chat?.isBusy == true ? (steers ? "Steer (return)" : "Queue (return)") : "Send"
     }
 
     /// Messages queued from this pane (tests).
@@ -2473,7 +2473,7 @@ final class AgentPaneController {
         }
         // Send what is queued now (Claude Code's ⌃Return): the draft is queued behind them first.
         if key == style.sendNowKey, chat.isBusy || !chat.personQueue.isEmpty {
-            if !typed.isEmpty || !chat.attachments.pending.isEmpty, chat.acceptsQueuedMessage { sendFromComposer(.returnKey) }
+            if !typed.isEmpty || !chat.attachments.pending.isEmpty, chat.acceptsQueuedMessage { sendFromComposer(.returnKey, stopsTurn: true) }
             chat.sendQueuedNow()
             return true
         }
@@ -2691,7 +2691,8 @@ final class AgentPaneController {
     @objc private func stopPressed() { cancelTurn() }
 
     /// Return in the composer / Send.
-    func sendFromComposer(_ key: AgentPaneQueueKey = .returnKey) {
+    /// `stopsTurn`: what is queued goes right after this, instead of what runs (`sendNowKey`).
+    func sendFromComposer(_ key: AgentPaneQueueKey = .returnKey, stopsTurn: Bool = false) {
         // (Agent experience PR A) An archived project's composer is off.
         guard view?.composerCard.isArchivedOff != true else { return }
         guard let pane = view, let chat, let browser, !isSending else { return }
@@ -2731,6 +2732,20 @@ final class AgentPaneController {
             chat.showNote("Codex's /\(slash.name) takes only typed words. The files and selection stay here for your next message.")
             return
         }
+        // (2026-12-27) A question is on screen: what is written under it is the answer to it, not one more message beside it.
+        var asked = AgentChatQuestion.canBeAnswer(text) ? questionForMessage(in: chat) : nil
+        if let card = asked, !chat.isAnsweredByMessage(card.request) {
+            asked = nil
+            // The harness's other keys (queue it for later, stop and send) mean just that.
+            if key == .returnKey, !stopsTurn, !text.isEmpty || hasFiles {
+                answer(card, saying: text, in: chat, of: pane)
+                guard !chat.attachments.pending.isEmpty || chipsOn.contains(.selection) && pickedSelection != nil else { return }
+                text = AgentPaneChat.withAnswer
+            }
+        }
+        let beside = asked?.wordsBesideMessage ?? [], files = chat.attachments.pending.filter { $0.pastedLines == nil }.count
+        let said = beside + [!text.isEmpty ? text : files > 0 ? AgentPaneChat.filesOnlyText(files) : "Pasted text"]
+        let note = asked == nil ? [] : [AgentChatContent.text(chat.answerNote(beside: beside))]
         // (2026-12-17) While the agent works (or starts), the message is queued the way its harness does it.
         if chat.acceptsQueuedMessage {
             guard !text.isEmpty || hasFiles else { return }
@@ -2742,10 +2757,11 @@ final class AgentPaneController {
             let picked = chipsOn.contains(.selection) ? pickedSelection : nil
             let gathered = AgentPaneContext.gather(selection: picked, from: browser,
                                                    embedded: chat.agentInfo?.acceptsEmbeddedContext ?? false)
-            guard chat.queue(text, context: gathered.blocks, contextNames: gathered.names, delivery: delivery) else {
+            guard chat.queue(text, context: gathered.blocks + note, contextNames: gathered.names, delivery: delivery, answers: asked?.question) else {
                 NSSound.beep()
                 return
             }
+            if let asked { chat.closeQuestion(asked.request.id, saidInMessage: said) }
             queuedMessages += 1
             pane.cue.sent()
             chat.usedInSpace = browser.currentSpaceID
@@ -2778,13 +2794,14 @@ final class AgentPaneController {
         pane.composer.string = ""
         pane.composer.needsDisplay = true
         pane.composerDidChange()
-        guard chat.sendFromPerson(text, context: gathered.blocks, contextNames: gathered.names) else {
+        guard chat.sendFromPerson(text, context: gathered.blocks + note, contextNames: gathered.names) else {
             if pane.composer.string.isEmpty {
                 pane.composer.string = typed
                 pane.composerDidChange()
             }
             return
         }
+        if let asked { chat.closeQuestion(asked.request.id, saidInMessage: said) }
         sentMessages += 1
         pane.cue.sent()
         chat.usedInSpace = browser.currentSpaceID
@@ -2795,6 +2812,30 @@ final class AgentPaneController {
         refreshSendWhileRunning()
         chipsOn = []
         if picked != nil { pickedSelection = nil }
+        refreshChips()
+    }
+
+    /// The card on screen, when a message sent now answers it (`AgentPaneChat.questionForMessage`).
+    private func questionForMessage(in chat: AgentPaneChat) -> AgentPaneQuestionCard? {
+        guard let request = chat.questionForMessage, let card = view?.questionCard, card.request.id == request.id, !card.isSettled, card.isOldEnough
+        else { return nil }
+        return card
+    }
+
+    /// The box's words are the answer on `card`. Files and a picked selection stay in the box.
+    private func answer(_ card: AgentPaneQuestionCard, saying text: String, in chat: AgentPaneChat, of pane: AgentPaneView) {
+        let inlined = AgentPastedText.inline(text, files: chat.attachments.takePending())
+        chat.attachments.putBack(inlined.files)
+        let said = inlined.text.isEmpty ? AgentPaneChat.filesOnlyText(inlined.files.count) : inlined.text
+        let words = card.wordsBesideMessage + [said]
+        pane.closeMenu()
+        // First: the form's next question takes the place of an empty box.
+        pane.composer.string = ""
+        pane.composer.needsDisplay = true
+        pane.composerDidChange()
+        pane.cue.answered(yes: true)
+        chat.answerQuestion(requestID: card.request.id, words: words, message: inlined.text.isEmpty ? nil : AgentPaneAfar(said))
+        refreshSendWhileRunning()
         refreshChips()
     }
 
@@ -2956,8 +2997,9 @@ final class AgentPaneController {
 
     // MARK: Inkwell (the usage meter)
 
-    /// Details open in the Inkwell menu (kept while the window lives).
+    /// "Tokens" is unfolded in the Inkwell menu, and whose are shown there (kept while the window lives).
     private var usageDetails = false
+    private var usageSpan = RemoteUsage.Span.reply
     /// The ring the open Inkwell menu came from (the pane's, or the project page header's).
     private weak var usageAnchor: NSView?
 
@@ -2971,7 +3013,7 @@ final class AgentPaneController {
 
     private func usageMenuItems() -> [AgentPaneMenuItem] {
         guard let chat else { return [] }
-        return AgentInkwell.items(chat.usage, agent: chat.choice.displayName, details: usageDetails,
+        return AgentInkwell.items(chat.usage, agent: chat.choice.displayName, details: usageDetails, span: usageSpan,
                                   offersContextCommand: Self.canRunContextCommand(chat), tooOldForLimits: Self.tooOldForLimits(chat),
                                   updateNote: Self.updateNote(chat))
     }
@@ -2989,14 +3031,33 @@ final class AgentPaneController {
     }
 
     /// What the usage menu says in place of "Update Antigravity": "Updating Antigravity…" while an update of it runs
-    /// (from any pane or Settings, `AgentUpdates.running`), else how this chat's own update went (the running chat keeps
-    /// its older agent, so it would offer the update again). Other chats, and new ones, still offer it.
+    /// (from any pane or Settings, `AgentUpdates.running`), else how the one started in this chat went, for a while.
     static func updateNote(_ chat: AgentPaneChat) -> String? {
-        AgentUpdates.running.contains(chat.choice.kind) ? "Updating \(chat.choice.displayName)…" : chat.agentUpdateNote
+        if AgentUpdates.running.contains(chat.choice.kind) { return "Updating \(chat.choice.displayName)…" }
+        guard let note = chat.agentUpdateNote, Date().timeIntervalSince(chat.agentUpdateNotedAt) < 600 else { return nil }
+        // (2026-12-27) An open chat takes the new version by itself (`AgentNewVersions`): said only when that isn't at once.
+        guard chat.runsOlderVersion else { return note }
+        return !chat.canBeReopened ? "\(note) New chats use it." : chat.isAtWork ? "\(note) This chat moves to it when it's done." : note
+    }
+
+    /// (2026-12-27) `kind` was updated: a new chat that nobody wrote in yet has nothing to come back to, so its box starts again, as
+    /// it was set. (The thread pane shows chats of the page's, which alone starts them: a thread's box moves on after its first turn.)
+    func startNewChatAgain(with kind: AgentPaneAgentKind) {
+        guard !isThreadPane, let chat, chat.choice.kind == kind, chat.isNewBox else { return }
+        let menu = openMenuName
+        restartNewChatAsSet()
+        if let menu, self.chat !== chat { reopenMenu(menu) }
+    }
+
+    /// The chat an update was started in, or the box that took its place (`startNewChatAgain`), says how it went.
+    private func noteUpdate(_ line: String, in chat: AgentPaneChat?, wasNew: Bool) -> AgentPaneChat? {
+        let chat = wasNew && chat.map { $0.phase == .closed } ?? true ? self.chat : chat
+        chat?.agentUpdateNote = line
+        return chat
     }
 
     /// "Update Antigravity": the agent's own updater (or a fresh copy of Aere's own), then a line in the chat saying how
-    /// it went. The running chat keeps its agent; the next one starts the new version.
+    /// it went.
     private func updateAgentForLimits() {
         guard let chat else { return }
         let kind = chat.choice.kind
@@ -3004,18 +3065,18 @@ final class AgentPaneController {
         // Counts as running from here, before the update's Task starts, so a menu reopened meanwhile says "Updating…"
         // instead of offering it again; the Task clears it however the update ends.
         guard kind == .antigravity, let update = AgentUpdates.start(kind, name: name) else { return }
+        let wasNew = chat.isNewBox
         chat.agentUpdateNote = nil
         chat.appendAereNotice("Updating \(name)…")
         Task { @MainActor [weak self, weak chat] in
             defer { if self?.openMenuName == "usage" { self?.reopenMenu("usage") } }
-            let line: String
             do {
-                line = "\(try await update.value) Start a new \(name) chat to see your plan limits here."
-                chat?.agentUpdateNote = line
+                let line = try await update.value
+                let chat = self?.noteUpdate(line, in: chat, wasNew: wasNew) ?? chat
+                chat?.appendAereNotice(chat.flatMap(Self.updateNote) ?? line)
             } catch {
-                line = "Aere couldn't update \(name). \(error.localizedDescription)"
+                chat?.appendAereNotice("Aere couldn't update \(name). \(error.localizedDescription)")
             }
-            chat?.appendAereNotice(line)
         }
     }
 
@@ -3093,6 +3154,10 @@ final class AgentPaneController {
         let menu = AgentPaneMenuView(name: name, items: items)
         menu.onPick = { [weak self] item in self?.menuPicked(item) }
         menu.rowMenu = { [weak self] row in self?.historyRowMenu(row) }
+        menu.onSpan = { [weak self] span in
+            self?.usageSpan = span
+            self?.reopenMenu("usage")
+        }
         nameAsThreadPane(menu)
         if name == "workIn" {
             menu.addSearch("aere.agentPane.workIn.search", placeholder: "Search folders") { [weak self] in self?.searchFolders($0) }
@@ -3152,21 +3217,14 @@ final class AgentPaneController {
         return items
     }
 
-    /// The agent's own updater, from the model menu. A new chat starts again with what it lists now; one that has begun keeps its agent.
+    /// The agent's own updater, from the model menu.
     private func updateAgentForModels() {
         guard let chat, let update = AgentUpdates.start(chat.choice.kind, name: chat.choice.displayName) else { return }
+        let wasNew = chat.isNewBox
         reopenMenu("model")
         Task { @MainActor [weak self, weak chat] in
             do {
-                let line = try await update.value
-                chat?.agentUpdateNote = "\(line)\(line.last?.isPunctuation == true ? "" : ".") New chats use it."
-                // The thread pane shows chats of the page's, which alone starts them.
-                if let self, let chat, chat === self.chat, !self.isThreadPane, chat.isNewChat || chat.isNewCoordinatorBox {
-                    let showsMenu = self.openMenuName == "model"
-                    self.restartNewChatAsSet()
-                    if self.chat !== chat { self.chat?.agentUpdateNote = line }
-                    if showsMenu { self.reopenMenu("model") }
-                }
+                _ = self?.noteUpdate(try await update.value, in: chat, wasNew: wasNew)
             } catch {
                 chat?.appendAereNotice("Aere couldn't update \(chat?.choice.displayName ?? "the agent"). \(error.localizedDescription)")
             }

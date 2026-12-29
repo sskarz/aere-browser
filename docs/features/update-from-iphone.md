@@ -24,6 +24,7 @@ feed and checks the signature, as after a press at the Mac. Only a phone that wa
 (`RemoteHostActions`). An Aere that can't update itself (a Dev build) says nothing about updates, and the card shows none.
 
 For an agent it names only which one. That agent's own updater runs, with nothing added (`AgentUpdates`, the same as Update at the Mac).
+Its open chats go on with the new version by themselves; one that doesn't start is said in the row, and they keep the one before.
 
 ## How it works
 
@@ -47,8 +48,7 @@ For an agent it names only which one. That agent's own updater runs, with nothin
 - **Agents** (`RemoteHostAgentUpdates`): the person's own Codex and OpenCode. The others keep themselves up to date, and the copies Aere
   installed move with Aere. The newest version comes from npm (Codex) or GitHub's releases (OpenCode), asked once an hour at most, only
   while a phone looks at the card, and not with automatic checks off. It decides only whether Update is offered. When the updater ends
-  and the version is the same (Homebrew may have it days later), the row says so and that version isn't offered again. A chat that is
-  open goes on with the version it began with.
+  and the version is the same (Homebrew may have it days later), the row says so and that version isn't offered again.
 
 ## Not possible
 

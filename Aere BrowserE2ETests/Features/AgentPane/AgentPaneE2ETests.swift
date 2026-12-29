@@ -13,6 +13,8 @@ final class AgentPaneE2ETests: AereE2ETestCase {
     override func tearDownWithError() throws {
         AgentPaneServices.resetForTests()
         AgentSessionsFeature.resetForTests()
+        // What a chat's agent said about its plan is kept for the phones: the next test would find it known already.
+        RemoteHostUsage.resetForTests()
         let left = AgentMCPServer.liveServers.count
         try super.tearDownWithError()  // before the check: a failure stops the test there
         // Bug class: a connection one test leaves open fails a later test that counts them. This names the one that did it.

@@ -15,14 +15,13 @@ import UIKit
 @main
 struct AereAgentsApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var app = AppModel.shared
+    private let app = AppModel.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .modifier(FindsStripRoom())
-                .environment(app)
                 .findsHomeRoom()
                 .findsClockCorner()
                 // An alert goes when its question was answered, here or anywhere else.
@@ -41,7 +40,7 @@ struct AereAgentsApp: App {
 }
 
 struct RootView: View {
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.stripRoom) private var stripRoom
 
@@ -98,7 +97,7 @@ private struct FindsStripRoom: ViewModifier {
 
 /// The first moves, tried in the app itself.
 private struct Lessons: View {
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.clockStrip) private var strip
 
     var body: some View {

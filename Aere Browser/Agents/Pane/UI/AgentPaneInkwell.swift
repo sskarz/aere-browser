@@ -4,9 +4,8 @@
 //
 //  (Inkwell, 2026-12-16) The chat's usage meter: a small ring in the chat's header (the pane's, or a project page's)
 //  that fills as the chat's context fills ("42%"). A press opens the Inkwell menu: the context, the account's plan
-//  limits (or what the chat cost), and under Details the last reply's tokens (cache reads and writes, new input, the
-//  answer, thinking), the whole chat's when the agent keeps that total, the tokens by model, and for an agent with a
-//  `/context` command a row that runs it.
+//  limits (or what the chat cost), "Tokens", which unfolds what they went to (`AgentUsageDetailsView`), and for an agent
+//  with a `/context` command a row that runs it.
 //
 //  Everything comes from the agent (`AgentChatUsage`, AereAgentKit): a part the agent doesn't report is left out, never
 //  estimated. The ring hides until the agent reports something.
@@ -131,23 +130,9 @@ enum AgentInkwell {
 
     static func percent(_ fraction: Double) -> String { RemoteUsageText.percent(fraction) }
 
-    /// 950 · 84k · 1.2M (tokens).
-    static func count(_ n: Int) -> String {
-        switch n {
-        case ..<1_000: return "\(n)"
-        case ..<10_000: return trimmed(Double(n) / 1_000, digits: 1) + "k"
-        case ..<1_000_000: return "\(Int((Double(n) / 1_000).rounded()))k"
-        case ..<10_000_000: return trimmed(Double(n) / 1_000_000, digits: 2) + "M"
-        default: return trimmed(Double(n) / 1_000_000, digits: 1) + "M"
-        }
-    }
+    static func count(_ n: Int) -> String { RemoteUsageText.count(n) }
 
-    private static func trimmed(_ value: Double, digits: Int) -> String {
-        var text = String(format: "%.\(digits)f", value)
-        while text.contains("."), text.hasSuffix("0") { text.removeLast() }
-        if text.hasSuffix(".") { text.removeLast() }
-        return text
-    }
+    private static func trimmed(_ value: Double, digits: Int) -> String { RemoteUsageText.short(value, digits: digits) }
 
     /// $3.12 (an ISO currency), "12.5 credits" (another unit), or the bare number when the agent named no unit (never a
     /// guessed currency).
@@ -190,36 +175,34 @@ enum AgentInkwell {
                       tone: tone(fraction ?? 0, exceeded: meter.status == "exceeded"))
     }
 
-    /// A token breakdown: cache reads, cache writes, new input, the answer (and its thinking), each with its share.
-    static func tokenItems(_ tokens: AgentChatUsage.Tokens, prefix: String, agent: String) -> [AgentPaneMenuItem] {
-        let total = max(1, tokens.total)
-        var items: [AgentPaneMenuItem] = []
-        func row(_ id: String, _ title: String, _ n: Int?) {
-            guard let n, n > 0 else { return }
-            let share = Double(n) / Double(total)
-            items.append(.meter("\(prefix).\(id)", title, value: "\(count(n)) · \(percent(share))", fraction: share, tone: .inkSecondary))
-        }
-        row("cacheRead", "Read from cache", tokens.cacheRead)
-        row("cacheWrite", "Written to cache", tokens.cacheWrite)
+    /// The tokens as they are shown: the thinking apart from the answer it is counted in, the new input apart from what came from the cache.
+    static func tokens(_ tokens: AgentChatUsage.Tokens?, models: [AgentChatUsage.ModelTokens]) -> RemoteUsage.Tokens? {
+        guard let tokens else { return nil }
+        let isInside = tokens.thoughtInsideOutput == true, thinking = tokens.thought ?? 0
+        let answer = tokens.output.map { isInside ? max(0, $0 - thinking) : $0 }
         // New input only when the counts add up in a known way; otherwise the agent's own input count, named as such.
-        if let fresh = tokens.newInput { row("newInput", "New input", fresh) } else { row("input", "Input", tokens.input) }
-        row("output", "Written by \(agent)", tokens.output)
-        if let thought = tokens.thought, thought > 0 {
-            switch tokens.thoughtInsideOutput {
-            case true?: items.append(.meter("\(prefix).thought", "of which thinking", value: count(thought), fraction: nil, tone: .inkSecondary))
-            case false?: row("thought", "Thinking", thought)
-            case nil: items.append(.meter("\(prefix).thought", "Thinking", value: count(thought), fraction: nil, tone: .inkSecondary))
-            }
-        }
-        if items.isEmpty { items.append(.meter("\(prefix).total", "Tokens", value: count(tokens.total), fraction: nil, tone: .inkSecondary)) }
-        return items
+        let fresh = tokens.newInput
+        return RemoteUsage.Tokens(total: tokens.total, cacheRead: tokens.cacheRead, cacheWrite: tokens.cacheWrite, newInput: fresh, input: fresh == nil ? tokens.input : nil,
+                                  answer: answer, thinking: tokens.thought, models: models.isEmpty ? nil : models.map { .init(name: $0.model, total: $0.tokens.total) })
     }
 
-    /// The Inkwell menu's rows. `details`: the advanced part is open. `offersContextCommand`: the agent lists `/context`.
+    /// What a chat's usage says besides its context and the plan's limits, for the menu and for the phone.
+    static func report(_ usage: AgentChatUsage, of agent: String, chat: UUID? = nil) -> RemoteUsage {
+        var report = RemoteUsage(agent: agent, chat: chat)
+        report.reply = tokens(usage.lastTurn, models: usage.lastTurnModels)
+        report.whole = tokens(usage.chatTotal, models: usage.chatTotalModels)
+        // On a plan it is only what the same work would cost with an API key.
+        let price = usage.cost.map { money($0, currency: usage.costCurrency) }
+        if usage.isSubscription == true { report.atRates = price } else { report.spent = price }
+        report.days = usage.days.isEmpty ? nil : usage.days.map { .init(date: $0.date, tokens: $0.tokens) }
+        return report
+    }
+
+    /// The Inkwell menu's rows. `details`: what is under "Tokens" is unfolded; `span`: whose tokens. `offersContextCommand`: the agent lists `/context`.
     /// `tooOldForLimits`: the agent's version (or "" when unknown) is too old to report plan limits a newer one does
     /// (Antigravity before 1.5.31): the menu says so and offers to update it instead of saying it reports none.
     /// `updateNote`: an update started from here runs or ran ("Updating Antigravity…"): said instead of the offer.
-    static func items(_ usage: AgentChatUsage, agent: String, details: Bool, offersContextCommand: Bool, tooOldForLimits: String? = nil,
+    static func items(_ usage: AgentChatUsage, agent: String, details: Bool, span: RemoteUsage.Span = .reply, offersContextCommand: Bool, tooOldForLimits: String? = nil,
                       updateNote: String? = nil, now: Date = Date()) -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = []
         if let used = usage.contextUsed, let size = usage.contextSize, let fraction = usage.contextFraction {
@@ -236,7 +219,7 @@ enum AgentInkwell {
             }
         }
         // Money: what the session cost when the account pays per token (or the agent didn't say); on a plan it's only
-        // the agent's own price at API rates, so it waits under Details with a note saying so.
+        // the agent's own price at API rates, so it waits under Tokens, named as such.
         if let cost = usage.cost, usage.isSubscription != true {
             items.append(.heading("Spent"))
             items.append(.meter("aere.agentPane.usage.cost", "This chat", value: money(cost, currency: usage.costCurrency), fraction: nil, tone: .ink))
@@ -252,41 +235,17 @@ enum AgentInkwell {
         } else if !usage.hasLimits {
             items.append(.note("\(agent) doesn't report plan limits."))
         }
-        let hasDetails = usage.lastTurn != nil || usage.chatTotal != nil || (usage.cost != nil && usage.isSubscription == true)
-            || offersContextCommand
-        guard hasDetails else { return items }
-        let hasTokens = usage.lastTurn != nil || usage.chatTotal != nil
-        let summary = hasTokens ? (usage.lastTurn?.cacheRead != nil || usage.chatTotal?.cacheRead != nil ? "Tokens and cache reads" : "Tokens")
-            : (usage.cost != nil && usage.isSubscription == true ? "Price at API rates" : "What fills the context")
-        items.append(AgentPaneMenuItem(kind: .action, id: detailsID, title: details ? "Hide details" : "Details",
-                                       detail: details ? nil : summary))
-        guard details else { return items }
-        if let turn = usage.lastTurn {
-            items.append(.heading("Last reply"))
-            items += tokenItems(turn, prefix: "aere.agentPane.usage.turn", agent: agent)
-            if let share = turn.cacheShare, share > 0 {
-                items.append(.note("\(percent(share)) read from the cache"))
-            }
-        }
-        if let total = usage.chatTotal {
-            items.append(.heading("Whole chat"))
-            items += tokenItems(total, prefix: "aere.agentPane.usage.total", agent: agent)
-        }
-        if !usage.lastTurnModels.isEmpty {
-            items.append(.heading("Last reply by model"))
-            for (index, row) in usage.lastTurnModels.enumerated() {
-                items.append(.meter("aere.agentPane.usage.model.\(index)", row.model, value: "\(count(row.tokens.total)) tokens", fraction: nil,
-                                    tone: .inkSecondary))
-            }
-        }
-        if let cost = usage.cost, usage.isSubscription == true {
-            items.append(.heading("Price at API rates"))
-            items.append(.meter("aere.agentPane.usage.cost", "This chat", value: money(cost, currency: usage.costCurrency), fraction: nil, tone: .ink))
-            items.append(.note("\(agent)'s own count. Your plan doesn't charge this; it's what the same work would cost with an API key."))
+        let said = report(usage, of: "")
+        let shown = said.span(span).flatMap { said.tokens($0) }
+        if (shown != nil || said.days != nil) && said.hasDetails {
+            items += AgentPaneMenuItem.fold(detailsID, "Tokens", value: shown.map { count($0.total) } ?? "", isOpen: details, usage: said, span: span)
+        } else {
+            if let shown { items.append(.meter("aere.agentPane.usage.total", "Tokens", value: count(shown.total), fraction: nil, tone: .ink)) }
+            if let price = said.atRates { items.append(.meter("aere.agentPane.usage.atRates", "This chat at API rates", value: price, fraction: nil, tone: .ink)) }
         }
         if offersContextCommand {
             items.append(AgentPaneMenuItem(kind: .action, id: contextCommandID, title: "See what fills the context",
-                                           detail: "Runs \(agent)'s own /context in this chat"))
+                                           help: "Runs \(agent)'s own /context in this chat", isApart: true))
         }
         return items
     }
