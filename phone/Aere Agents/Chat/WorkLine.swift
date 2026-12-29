@@ -91,7 +91,7 @@ private struct TurnLine: View {
                     if shown.more > 0 {
                         VStack(alignment: .leading, spacing: 0) {
                             Text(verbatim: [shown.verb, shown.rest].filter { !$0.isEmpty }.joined(separator: " ")).lineLimit(1)
-                            Text(shown.others(isShort: true)).lineLimit(1)
+                            Text(shown.others(isShort: true)).lineLimit(1).minimumScaleFactor(0.6)
                         }
                     } else {
                         Text(said).lineLimit(2).multilineTextAlignment(.leading).contentTransition(.opacity)
@@ -101,10 +101,10 @@ private struct TurnLine: View {
             } else {
                 // The start stays while only the name after it changes. Where there is little room "the web for" goes, and a long name is cut.
                 let start = [shown.verb, width == .regular ? shown.link : ""].filter { !$0.isEmpty }.joined(separator: " ")
-                if !start.isEmpty { Slot(text: start).fixedSize(horizontal: !shown.rest.isEmpty, vertical: false).layoutPriority(1) }
+                if !start.isEmpty { Slot(text: start).fixedSize(horizontal: !shown.rest.isEmpty && shown.more == 0, vertical: false).layoutPriority(1) }
                 if !shown.rest.isEmpty { Slot(text: shown.rest) }
                 // (How many more there are stays whole: the name is cut.)
-                if shown.more > 0 { Slot(text: shown.others(isShort: width != .regular)).fixedSize().layoutPriority(1).transition(.opacity) }
+                if shown.more > 0 { Slot(text: shown.others(isShort: width != .regular)).fixedSize().layoutPriority(2).transition(.opacity).animation(nil, value: shown.sentence) }
             }
         }
     }

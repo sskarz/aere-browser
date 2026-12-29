@@ -321,8 +321,10 @@ public enum PhoneWork: Equatable, Sendable {
 
     /// Nil: nothing works. `began`: when the turn did, by this phone's clock.
     public static func of(_ state: RemoteChatState, entries: [RemoteEntry], began: Date? = nil) -> PhoneWork? {
-        guard ["working", "starting", "waiting"].contains(state.status) else { return nil }
-        guard state.status == "working", state.turnSeconds != nil else { return .waits(state.line.isEmpty ? "Working" : state.line) }
+        // (Asked beside its work, it goes on with that: `RemoteAsk.holdsTurn`.)
+        let goesOn = state.ask?.holdsTurn == false && state.turnSeconds != nil
+        guard state.ask == nil || goesOn, goesOn || ["working", "starting", "waiting"].contains(state.status) else { return nil }
+        guard goesOn || state.status == "working", state.turnSeconds != nil else { return .waits(state.line.isEmpty ? "Working" : state.line) }
         if let last = entries.last, PhoneText.waitsForPermission(last) { return .turn(.init(waiting: "Waiting for you"), what: "waiting for you") }
         let ahead = began.flatMap { began in state.turnBegan.map { began.timeIntervalSince($0) } }
         let steps = steps(entries, ahead: ahead), reading = reading(entries)
@@ -330,8 +332,12 @@ public enum PhoneWork: Equatable, Sendable {
         return .turn(.init(steps: steps, began: began, instead: reading), what: what)
     }
 
-    /// The steps its agent is at, the last thing in the chat: the list behind the line at the end.
-    public static func live(_ entries: [RemoteEntry]) -> RemoteEntry? { entries.last.flatMap { $0.activity?.isRunning == true ? $0 : nil } }
+    /// The steps its agent is at, the last thing in the chat, where the line at the end says them, or what waits for the person there.
+    /// `isCurrent`: its Mac is there. (While it isn't, there is no such line.)
+    public static func live(_ state: RemoteChatState, entries: [RemoteEntry], isCurrent: Bool = true) -> RemoteEntry? {
+        let isSaid = if case .turn? = of(state, entries: entries) { isCurrent } else { state.ask.map { $0.holdsTurn != false } ?? (PhoneText.waitsAtTheMac(state) != nil) }
+        return isSaid ? entries.last.flatMap { $0.activity?.isRunning == true ? $0 : nil } : nil
+    }
 
     /// The coordinator's turn is about what its threads just said, and it hasn't written anything yet.
     private static func reading(_ entries: [RemoteEntry]) -> String? {

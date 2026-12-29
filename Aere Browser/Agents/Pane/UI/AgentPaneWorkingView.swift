@@ -257,13 +257,13 @@ final class AgentPaneWorkingView: FlippedView {
         let timeWidth = elapsed.stringValue.isEmpty ? 0 : ceil(digits.size().width) + 6
         let after = (timeWidth > 0 ? timeWidth + 4 : 0) + (chevron.isHidden ? 0 : 18)
         let room = max(40, bounds.width - left - after)
-        let verbWidth = min(verb.fullWidth, room)
+        let moreWidth = more.fullWidth > 0 ? more.fullWidth - 3 : 0
+        let verbWidth = min(verb.fullWidth, max(0, room - moreWidth))
         // (Tall enough for the hand font's g, y and p tails.)
         let isByHand = shown?.isByHand ?? true
         let y: CGFloat = isByHand ? 2 : 6, height = Self.height - y
         verb.frame = NSRect(x: left, y: y, width: verbWidth, height: height)
         let restX = verbWidth > 0 ? verb.frame.maxX - 3 : left
-        let moreWidth = more.fullWidth > 0 ? more.fullWidth - 3 : 0
         rest.frame = NSRect(x: restX, y: y, width: min(rest.fullWidth, max(0, left + room - restX - moreWidth)), height: height)
         var x = rest.frame.width > 0 ? rest.frame.maxX : verb.frame.maxX
         more.frame = NSRect(x: x - 3, y: y, width: min(more.fullWidth, max(0, left + room - x + 3)), height: height)

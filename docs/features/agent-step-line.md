@@ -18,7 +18,7 @@ While an agent works, the end of its chat is one line: the pen, a sentence ("Sea
 - The last step's sentence stays 1.3 s after its end, in the same words. Then come the playful ones, with the turn's time. No flicker between two steps.
 - Several of a kind at once are counted ("Reading 4 files"), and the count doesn't fall while they end one by one. Different ones: the one that has run longest, "and 2 more steps". The one that is named stays named until it ends.
 - A step without a name yet (OpenCode's code comes a moment after "Execute") isn't said for 1.3 s.
-- Waiting for the person, for memory, or for a second Esc is said at once, and the pen rests. There is nothing to open then: the question has its own card, and folded steps don't say it a second time.
+- Waiting for the person, for memory, or for a second Esc is said at once, and the pen rests. There is nothing to open then: the question has its own card, and folded steps don't say it a second time. A question that the agent asks beside its work (`holdsTurn` false) stops nothing: the line goes on above its card.
 - Text between two steps folds the steps above it. One that still runs goes on in the line, until something newer runs.
 - A step that the end of the turn cut off reads "Stopped …" and is no failure. So does one that says it failed after Stop was pressed: Claude Code, OpenCode and Antigravity report it so (`wasCutOff`), Codex doesn't. One the person didn't allow reads "Didn't …".
 - A helper is "A helper is …", its own steps stand under it in the list (Claude Code says whose they are: `_meta.claudeCode.parentToolUseId`).

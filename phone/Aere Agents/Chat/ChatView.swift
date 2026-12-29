@@ -385,17 +385,23 @@ struct ChatView: View {
             .transition(.opacity)
         }
         // (The one before has nothing to say any more.)
-        if there.id != chat { EmptyView() } else if let ask = there.state.ask {
-            AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: chat, place: "ask \(chat)"))
-        } else if let what = PhoneText.waitsAtTheMac(there.state) {
-            NeedNote(title: "Needs you on \(link.name)", line: what)
-        } else if let work {
+        if there.id == chat { ending(of: there) }
+    }
+
+    @ViewBuilder private func ending(of there: RemoteChat) -> some View {
+        // (Also above a question that it doesn't wait for.)
+        if let work {
             // (15 is the page's own space above it.)
             WorkLine(work: work, isOpen: live.flatMap { $0.activity?.tools.isEmpty == false ? openSteps.contains($0.id) : nil }) { [id = live?.id] in
                 // (No `unfolding`: the page holds its end, so what was pressed stays under the finger and the steps open above it.)
                 if let id { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { openSteps.formSymmetricDifference([id]) } }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tail = $0 + 15 + room }
+        }
+        if let ask = there.state.ask {
+            AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: chat, place: "ask \(chat)"))
+        } else if let what = PhoneText.waitsAtTheMac(there.state) {
+            NeedNote(title: "Needs you on \(link.name)", line: what)
         }
     }
 
@@ -407,16 +413,16 @@ struct ChatView: View {
         }
     }
 
-    /// What its agent does, as long as nothing waits for the person.
+    /// What its agent does, as long as it doesn't wait for the person.
     private var work: PhoneWork? {
-        guard let there, there.id == chat, there.state.ask == nil, PhoneText.waitsAtTheMac(there.state) == nil, link.isCurrent else { return nil }
+        guard let there, there.id == chat, PhoneText.waitsAtTheMac(there.state) == nil, link.isCurrent else { return nil }
         return PhoneWork.of(there.state, entries: entries, began: link.began[there.id]?.at)
     }
 
     /// The steps that the line at the end says, or what waits for the person there: folded, they aren't in the chat until they are over.
     private var live: RemoteEntry? {
-        if case .turn? = work { return PhoneWork.live(entries) }
-        return there.map { $0.id == chat && ($0.state.ask != nil || PhoneText.waitsAtTheMac($0.state) != nil) } == true ? PhoneWork.live(entries) : nil
+        guard let there, there.id == chat else { return nil }
+        return PhoneWork.live(there.state, entries: entries, isCurrent: link.isCurrent)
     }
 
     /// From the last of the chat to a message on its way, beside the page's own space: once it is there, nothing jumps.

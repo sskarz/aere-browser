@@ -197,9 +197,23 @@ final class PhoneChatRowsTests: XCTestCase {
         func rows(_ chat: [RemoteEntry], live: Int?, open: Set<Int> = []) -> [PhoneChatRow] {
             PhoneChatRow.rows(chat, inCoordinator: true, isWhole: true, live: live, open: open) { _ in nil }
         }
-        XCTAssertEqual(PhoneWork.live(chat)?.id, 2)
-        XCTAssertNil(PhoneWork.live([steps(2)]))
-        XCTAssertNil(PhoneWork.live([steps(2, running: true), answer(3)]))
+        var state = RemoteChatState(title: "t", agent: "a", agentName: "A", status: "working", turnSeconds: 3)
+        XCTAssertEqual(PhoneWork.live(state, entries: chat)?.id, 2)
+        XCTAssertNil(PhoneWork.live(state, entries: chat, isCurrent: false), "its Mac is away: no line says them")
+        XCTAssertNil(PhoneWork.live(state, entries: [steps(2)]))
+        XCTAssertNil(PhoneWork.live(state, entries: [steps(2, running: true), answer(3)]))
+        // The question's card says what waits.
+        state.status = "needsYou"
+        state.ask = RemoteAsk(id: "p", tool: RemoteTool(id: "1", title: "ls", kind: "execute", status: "pending"), options: [])
+        XCTAssertNil(PhoneWork.of(state, entries: chat))
+        XCTAssertEqual(PhoneWork.live(state, entries: chat)?.id, 2)
+        // Asked beside its work: the line goes on above the card.
+        state.ask?.holdsTurn = false
+        guard case .turn? = PhoneWork.of(state, entries: chat) else { return XCTFail("no line") }
+        XCTAssertEqual(PhoneWork.live(state, entries: chat)?.id, 2)
+        state.turnSeconds = nil
+        XCTAssertNil(PhoneWork.of(state, entries: chat), "asked, and the turn is over")
+        XCTAssertNil(PhoneWork.live(state, entries: chat))
         let folded = rows(chat, live: 2)
         XCTAssertEqual(read(folded), ["0", "1 Started Paint", "2"], "a note doesn't count them yet")
         XCTAssertEqual(folded.map(\.isLive), [false, false, true])
