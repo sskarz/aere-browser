@@ -647,6 +647,8 @@ final class AgentPaneChat {
     /// The mode this chat was in and the agent hasn't gone back to yet. No message goes in another one (`goBackToMode`), and
     /// the agent's own default isn't kept as the chat's.
     private var owedMode: String?
+    /// The one picked last, for `joinFolders`: also while the agent opens its session anew.
+    private var modePickedMeanwhile: String?
     /// Picked from afar before the agent said what it has (`mustStart`): the first message goes in this mode or not at all.
     private var modeToStartIn: String?
     /// (Instant agent switch) Picks not applied by the agent yet: made in the box before the agent listed its settings,
@@ -3381,6 +3383,7 @@ final class AgentPaneChat {
             var note: (text: String, from: String)?
             var replaced: (session: ProjectChatRecord.Session, by: AgentPaneLastChat, record: AgentPaneLastChat?)?
             var tookOver: TookOver?
+            var toldFolders: [AgentChatAttachment] = []
             do {
                 // (Instant agent switch) The chips may show picks the agent hasn't taken yet (the permission mode, a
                 // model picked while it started): the message waits for them, so it never runs on the agent's defaults.
@@ -3433,6 +3436,7 @@ final class AgentPaneChat {
                 chat.keepMode()
                 if let id = chat.agentSessionID { AgentChatProfiles.set(chat.profileID, of: id, kind: chat.choice.kind) }
                 chat.wereTold(newFolders)
+                toldFolders = newFolders
                 let reason = try await client.prompt(chat.withoutTakenBackAnswer(content) + newFolders.map { .attachment($0) })
                 await self?.drainEvents(expectTurnEnd: true, turnEndsBefore: turnEndsBefore)
                 self?.letGoOfBefore()
@@ -3449,6 +3453,7 @@ final class AgentPaneChat {
                     if let replaced { chat.forget(replaced.by, for: replaced.session, replaced.record) }
                     if let tookOver { chat.takesBack(tookOver) }
                 }
+                if let chat = self, chat.phase == .running, !chat.hasAnswerToLastMessage { chat.werentTold(toldFolders) }
                 self?.letGoOfBefore()
                 // Nor is it said with a later one.
                 if let chat = self, isGoAhead, !chat.queuedMessages.contains(where: Self.goesAhead) { chat.forgetAllowed() }
@@ -4524,7 +4529,7 @@ final class AgentPaneChat {
             AgentChatModes.set(value, of: session, kind: kind)
         }
         // Whichever mode the person picks, the chat no longer waits for the one it was in.
-        if id == permissionOption?.id { (owedMode, modeToStartIn) = (nil, nil) }
+        if id == permissionOption?.id { (owedMode, modeToStartIn, modePickedMeanwhile) = (nil, nil, value) }
         // (Instant agent switch) Picked from last time's list while the agent starts: kept, shown, and applied with the
         // remembered picks once the agent lists its settings.
         if beforeFirstList, changingOption == nil,
@@ -6066,9 +6071,10 @@ final class AgentPaneChat {
                     if folder.part.entry == nil, let copy = made.copy { _ = try? await AgentWorktrees.removeCopy(copy, discardChanges: false) }
                     continue
                 }
-                addedFolders[index].part = made.part
                 // (Changed while it was made: the copy isn't worked in, and ends with the chat.)
-                addedFolders[index].part.ownCopy = addedFolders[index].hasJoined || folder.part.ownCopy
+                let wants = addedFolders[index].part.ownCopy
+                addedFolders[index].part = made.part
+                addedFolders[index].part.ownCopy = wants
             } catch {
                 guard phase != .closed else { return }
                 addedFolders.removeAll { $0.url == folder.url }
@@ -6080,7 +6086,9 @@ final class AgentPaneChat {
 
     /// Its session was opened with `given`.
     private func foldersWereGiven(_ given: [URL], isReopened: Bool) {
-        guard !addedFolders.isEmpty else { return }
+        guard !addedFolders.isEmpty || !given.isEmpty else { return }
+        // (A new session knows none of them yet, whatever an earlier one had.)
+        if !isReopened { for index in addedFolders.indices { addedFolders[index].hasJoined = false } }
         guard agentInfo?.acceptsAdditionalDirectories == true || agentInfo?.changesFolders == true else { return }
         // (One taken out before the chat was closed: its agent may still have it, and is told with the next message.)
         givenFolders = given + (isReopened ? addedFolders.filter { $0.isOut && $0.hasJoined }.compactMap(\.place) : [])
@@ -6103,9 +6111,12 @@ final class AgentPaneChat {
         let wanted = foldersThere
         // (What it runs in the background goes on: opening the session anew could end that. The next message tries again.)
         if wanted != givenFolders, !agentInTurn, backgroundTasks == 0, !(await hasCommandsRunning()) {
-            let mode = owedMode ?? AgentPanePermissionDefault.option(in: configOptions)?.currentValue
-            if let change = try? await client.changeFolders(wanted) {
-                guard phase == .running else { return [] }
+            let modeBefore = owedMode ?? AgentPanePermissionDefault.option(in: configOptions)?.currentValue
+            modePickedMeanwhile = nil
+            let change = try? await client.changeFolders(wanted)
+            guard phase == .running else { return [] }
+            let mode = modePickedMeanwhile ?? modeBefore
+            if let change {
                 givenFolders = wanted
                 if let id = change.sessionID { sessionChanged(to: id) }
                 if !change.options.isEmpty { configOptions = change.options }
@@ -6115,6 +6126,9 @@ final class AgentPaneChat {
                 for index in addedFolders.indices where addedFolders[index].isOut { addedFolders[index].hasJoined = false }
                 joined(wanted)
                 foldersChanged()
+            } else if agentInfo?.changesFolders == true, let mode {
+                // (Its session may have been opened anew all the same, on a mode of its own.)
+                owedMode = mode
             }
         }
         return folders.filter { !$0.hasJoined }.compactMap { folder in folder.place.map { .folder($0, name: folder.name) } }
@@ -6133,6 +6147,16 @@ final class AgentPaneChat {
     private func wereTold(_ told: [AgentChatAttachment]) {
         guard !told.isEmpty else { return }
         joined(told.map(\.fileURL))
+    }
+
+    /// Its agent never took that message: they go with the next one.
+    private func werentTold(_ told: [AgentChatAttachment]) {
+        guard !told.isEmpty else { return }
+        let paths = Set(told.map(\.fileURL.standardizedFileURL.path))
+        for index in addedFolders.indices {
+            if let place = addedFolders[index].place, paths.contains(place.standardizedFileURL.path) { addedFolders[index].hasJoined = false }
+        }
+        foldersChanged()
     }
 
     /// (Project skills and instructions, 2026-12-22) What this chat's project has of its own beside its tools, made ready before

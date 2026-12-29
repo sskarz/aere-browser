@@ -47,6 +47,23 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    /// (Review) The mode picked while the agent opens its session anew goes before the one it had, whichever comes to it first.
+    func testAModePickedMeanwhileStays() async throws {
+        let scratch = try makeScratch(), one = try folder("one", in: scratch)
+        let (client, _, _) = try await startFake(["--changes-folders", "--config"], scratch: scratch, folder: scratch.folder)
+        _ = try await client.setConfigOption("mode", value: "acceptEdits")
+        try await ask(client, "Hello")
+        for (number, mode) in ["plan", "acceptEdits", "plan"].enumerated() {
+            async let change = client.changeFolders(number % 2 == 0 ? [one] : [])
+            try await Task.sleep(for: .milliseconds(number))
+            _ = try await client.setConfigOption("mode", value: mode)
+            _ = try await change
+            let now = try await client.setConfigOption("model", value: "haiku").first { $0.id == "mode" }?.currentValue
+            XCTAssertEqual(now, mode, "what the agent itself says")
+        }
+        await client.close()
+    }
+
     func testAnAgentThatCantIsNotAsked() async throws {
         let scratch = try makeScratch(), one = try folder("one", in: scratch)
         let (client, _, info) = try await startFake(["--additional-dirs"], scratch: scratch, folder: scratch.folder)

@@ -64,6 +64,8 @@ public actor ACPClient: AgentChatClient {
     private var isSessionWritten = false
     /// The agent's settings pass through its defaults meanwhile: nobody is told until they are the chat's again.
     private var isChangingFolders = false
+    /// What the person picked meanwhile: it goes before what the session had.
+    private var pickedMeanwhile: [String: String] = [:]
     private var started = false
     private var exitedEmitted = false
     private var closed = false
@@ -441,6 +443,7 @@ public actor ACPClient: AgentChatClient {
         if params["additionalDirectories"] == nil { params["additionalDirectories"] = [String]() }
         addExtras(options, to: &params)
         let before = configOptions
+        pickedMeanwhile = [:]
         isChangingFolders = true
         defer {
             isChangingFolders = false
@@ -464,9 +467,11 @@ public actor ACPClient: AgentChatClient {
         if !found.isEmpty { configOptions = found }
         // The model first: another one can have other choices for the rest.
         for old in before.filter(\.isModel) + before.filter({ !$0.isModel }) {
-            guard let now = configOptions.first(where: { $0.id == old.id }), now.currentValue != old.currentValue,
-                  now.isBoolean || now.choices.contains(where: { $0.value == old.currentValue }) else { continue }
-            _ = try? await setConfigOption(old.id, value: old.currentValue)
+            let value = pickedMeanwhile[old.id] ?? old.currentValue
+            // (An answer without settings doesn't say which it is on now.)
+            guard let now = configOptions.first(where: { $0.id == old.id }), found.isEmpty || now.currentValue != value,
+                  now.isBoolean || now.choices.contains(where: { $0.value == value }) else { continue }
+            _ = try? await set(old.id, to: value)
         }
         return AgentChatFolderChange(sessionID: newID, options: paidOptions)
     }
@@ -514,6 +519,11 @@ public actor ACPClient: AgentChatClient {
     }
 
     public func setConfigOption(_ configID: String, value: String) async throws -> [AgentChatConfigOption] {
+        if isChangingFolders { pickedMeanwhile[configID] = value }
+        return try await set(configID, to: value)
+    }
+
+    private func set(_ configID: String, to value: String) async throws -> [AgentChatConfigOption] {
         guard let sessionID else { throw AgentChatError.notReady("The chat hasn't started yet.") }
         guard let option = configOptions.first(where: { $0.id == configID }) else {
             throw AgentChatError.protocolError("The agent has no setting called \(configID).")

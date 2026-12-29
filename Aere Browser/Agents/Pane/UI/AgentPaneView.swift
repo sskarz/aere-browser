@@ -596,9 +596,9 @@ final class AgentPaneView: ScribbleDrawnView {
 
     /// Opens `newMenu` above `anchor` (a button in the pane), closing any other.
     func openMenu(_ newMenu: AgentPaneMenuView, from anchor: NSView) {
-        // (One that opens another in its place: the paper stays, and what is on it changes.)
-        let earlier = menuAnchor === anchor ? popUpMenu?.frame : nil
-        closeMenu(isReplaced: earlier != nil)
+        // (One that opens another in its place: it stands there at once, where the next press may already go, and only its ink comes.)
+        let replaces = popUpMenu != nil && menuAnchor === anchor
+        closeMenu(isReplaced: replaces)
         popUpMenu = newMenu
         menuAnchor = anchor
         menuShield.frame = bounds
@@ -612,12 +612,12 @@ final class AgentPaneView: ScribbleDrawnView {
             // Rises from its button.
             newMenu.alphaValue = 0
             let final = newMenu.frame
-            newMenu.frame = earlier ?? final.offsetBy(dx: 0, dy: 6)
+            if !replaces { newMenu.frame = final.offsetBy(dx: 0, dy: 6) }
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.14
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 newMenu.animator().alphaValue = 1
-                newMenu.animator().frame = final
+                if !replaces { newMenu.animator().frame = final }
             }
         }
     }

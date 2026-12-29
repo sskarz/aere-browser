@@ -762,8 +762,15 @@ public actor CodexAppServerClient: AgentChatClient {
         if let chosenEffort, !models.isEmpty { params["effort"] = chosenEffort }
         params.merge(permissionParams()) { _, new in new }
         params.merge(folderParams()) { _, new in new }
+        let owed = owesFolders
         owesFolders = false
-        return try await awaitTurn(turn, threadID: threadID, starting: "turn/start", params)
+        do {
+            return try await awaitTurn(turn, threadID: threadID, starting: "turn/start", params)
+        } catch {
+            // (It may not have come to it: said once more, it changes nothing.)
+            if owed { owesFolders = true }
+            throw error
+        }
     }
 
     /// The picked mode, as a turn takes it. Only when the person picked one; otherwise Codex keeps its own config.

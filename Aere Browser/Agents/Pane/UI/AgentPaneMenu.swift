@@ -213,7 +213,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
 
     private func sayFolder() {
         if item.kind == .tile {
-            if let badge = item.badge { setAccessibilityValue(badge) }
+            setAccessibilityValue(item.badge)
         } else {
             setAccessibilityValue(item.isWaiting ? "waiting" : item.isOn ? "on" : "off")
         }

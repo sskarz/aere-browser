@@ -1985,7 +1985,7 @@ final class AgentPaneController {
                 nextWorkplace = .none
                 nextFolderKind = nil
                 refreshChips()
-                if restartsNewChatForWorkplace, !isFolderMenuOpen {
+                if restartsNewChatForWorkplace, !menuHoldsNewChat {
                     restartsNewChatForWorkplace = false
                     restartNewChat()
                 }
@@ -2001,7 +2001,7 @@ final class AgentPaneController {
         }
         refreshChips()
         // (Not under an open folder menu, which would close: once it has.)
-        if restartsNewChatForWorkplace, !workplacePickerIsChecking, !isFolderMenuOpen {
+        if restartsNewChatForWorkplace, !workplacePickerIsChecking, !menuHoldsNewChat {
             restartsNewChatForWorkplace = false
             restartNewChat()
             if let key = sendWaitingForFolder {
@@ -2018,6 +2018,8 @@ final class AgentPaneController {
     private var restartsNewChatForWorkplace = false
 
     private var isFolderMenuOpen: Bool { openMenuName == "workIn" || openMenuName == "folder" }
+    /// Under these the new chat box doesn't start again: that would close them. (+ is a step back from the folders.)
+    private var menuHoldsNewChat: Bool { isFolderMenuOpen || openMenuName == "add" }
 
     /// An open menu with the chat's folders follows them: a git project gains "Own copy", one that waited has joined.
     private func refreshFolderMenus() {
@@ -2327,7 +2329,7 @@ final class AgentPaneController {
         AereProjects.edit(project.id) { project in
             let path = folder.url.standardizedFileURL.path
             guard !project.folders.contains(where: { $0.path == path }) else { return }
-            project.folders.append(.init(path: path, mode: folder.ownCopy == nil ? .inPlace : .ownCopy, isGit: folder.ownCopy != nil))
+            project.folders.append(.init(path: path, mode: folder.ownCopy == true ? .ownCopy : .inPlace, isGit: folder.ownCopy != nil))
         }
     }
 
@@ -4840,7 +4842,9 @@ enum AgentPaneFeature {
                 keeping.insert(folder.path)
             }
         }
-        if let cwd = AgentPaneLastChat.load()?.cwd { keeping.insert(cwd) }
+        if let last = AgentPaneLastChat.load() {
+            keeping.formUnion([last.cwd].compactMap { $0 } + (last.folders ?? []).compactMap(\.part.entry?.path))
+        }
         // (PR 3 review) A recent thread's workbench stays too: reopening it needs its folders.
         let benches = AgentWorkbench.root.standardizedFileURL.path + "/"
         for saved in AgentPaneRecentChats.load() {

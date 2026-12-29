@@ -240,10 +240,13 @@ enum RemoteHostProjects {
         let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind, mustAsk: true), of: choice.kind)
         if let problem = RemoteHostOptions.problem(with: picks, isSure: setup?.isSure == true, in: offered, agent: choice.displayName) { return problem }
         var more: [AgentChatFolder] = []
+        // (The one it begins in, and its project's: it works there anyway.)
+        let begins = folder.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: RemoteFolderLook.whole($0, home: home), isDirectory: true) }
+        let has = [begins].compactMap { $0 } + (AereProjects.project(project)?.folders.map(\.url) ?? [])
         for one in setup?.folders ?? [] {
             let (folder, problem) = await self.folder(at: one.path, ownCopy: one.ownCopy, isPhone: isPhone)
             guard let folder else { return problem }
-            more.append(folder)
+            if !has.contains(where: folder.isAt), !more.contains(where: { $0.isAt(folder.url) }) { more.append(folder) }
         }
         if let project {
             // As Start on the project's New thread card.
@@ -266,6 +269,7 @@ enum RemoteHostProjects {
                 return RemoteHostActions.cantTake
             }
             RemoteHostOptions.setUp(next, with: picks, from: offered)
+            more.forEach(next.addFolder)
             return nil
         }
         var place = AgentChatWorkplace.none
