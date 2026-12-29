@@ -246,7 +246,7 @@ made.
   machine in between could begin again and again until they are the ones the other Mac shows, or do so with both. So every beginning by a Mac that isn't known
   counts (`RemoteHost.mayTry`, on Linux `HostDevices.mayTry`): five in five minutes on direct lines, over all lines and keys, and five over SSH, counted by themselves. With both Macs that is 25 pairs each way, one chance in 40,000. Over SSH one that comes while nobody could be asked is told nothing and doesn't count: Macs try again by themselves. After that the answer is "can't be asked right now", also for the
   person's own new Mac. Known Macs aren't counted, and an Allow clears the count.
-- **What a device is stays.** A phone in the list stays one until it is removed: it can't be connected as a Mac (`RemoteHost.isPhone`). A Mac doesn't take itself for another one; one with the same key (set up from its backup)
+- **What a device is stays.** A phone in the list stays one until it is removed: it can't be connected as a Mac (`RemoteHost.isPhone`). An Allow is for one kind of device: another kind is asked about again. A Mac doesn't take itself for another one; one with the same key (set up from its backup)
   stays connected if it was before.
 - **A No counts, a Cancel doesn't.** Don't Allow for a device that asks and was allowed before takes it off the list; when nobody answers it stays. Cancel on the way to a Mac that is known here
   already leaves both as they were (`RemotePairing.leave`). So does a Connect that ends before the question is up: only a line whose person pressed Connect is
