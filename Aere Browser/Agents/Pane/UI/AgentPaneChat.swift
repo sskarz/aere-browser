@@ -4199,7 +4199,11 @@ final class AgentPaneChat {
             startBackgroundTimer()
         }
         let waitsForBackground = isWorkingInBackground
-        if !isOnScreen(), !waitsForBackground { hasUnseenFinish = true }
+        // (2026-12-29) What a coordinator writes while other threads still work is folded: nothing to look at yet.
+        let isFolded = isCoordinator && lastTurnWentWell && entries.last { switch $0.kind { case .agent, .user: true; default: false } }.map { last in
+            if case .user(let text, _) = last.kind { RemoteEntry.foldsAnswer(to: text, from: last.from) } else { ProjectNoteLine.foldedAnswers(entries).contains(last.id) }
+        } ?? false
+        if !isOnScreen(), !waitsForBackground, !isFolded { hasUnseenFinish = true }
         releaseSlot()
         cancelAllPermissions(client)
         // (2026-12-13) The chooser's "2 h ago" counts from the last turn, not the chat's start.

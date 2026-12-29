@@ -829,6 +829,13 @@ nonisolated public struct RemoteEntry: Codable, Equatable, Sendable, Identifiabl
     /// Aere's own notes to a coordinator about its threads, and what the person picked on a question card, as the agent gets them: not
     /// for people to read.
     public static let threadUpdates = "Aere \u{00B7} thread updates", cardAnswers = "Aere \u{00B7} answers on the question card"
+    /// (2026-12-29, one message when the work is done) Said in the first line of Aere's note to a coordinator while other threads of
+    /// the project still work: what it answers is folded into the note's line, for the person to open.
+    public static let foldsAnswerWords = "What you write now is folded away"
+    /// Whether what a coordinator answers to a message is folded. Only Aere's own line counts: the ones below it have threads' words.
+    public static func foldsAnswer(to text: String, from: String?) -> Bool {
+        from == threadUpdates && text.prefix { $0 != "\n" }.contains(foldsAnswerWords)
+    }
     /// `from` as people read it: without what is for Aere alone, the address an answer goes to and whether one is allowed
     /// ("thread t3 of “Website” (chat-1a2b3c4d) (answers allowed)").
     public static func senderName(_ from: String) -> String {

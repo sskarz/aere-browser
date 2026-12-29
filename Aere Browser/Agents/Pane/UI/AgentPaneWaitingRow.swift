@@ -22,8 +22,10 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
     private let isNote: Bool
     /// "Codex picks up".
     private let isPickUp: Bool
-    /// The steps are open.
+    /// The steps are open (or the answer a note opens).
     private let isOpen: Bool
+    /// An answer that is folded into a passing note.
+    private let isPartOfNote: Bool
     /// How high the row was at `width` when it was last there.
     private let known: Known?
 
@@ -33,7 +35,7 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
         var height: CGFloat
     }
 
-    init(entry: AgentPaneEntry, isNote: Bool, isHidden: Bool, isStart: Bool, isOpen: Bool, known: Known?) {
+    init(entry: AgentPaneEntry, isNote: Bool, isHidden: Bool, isStart: Bool, isOpen: Bool, isPartOfNote: Bool = false, known: Known?) {
         // (In the order the transcript's `makeRow` asks.)
         isPickUp = AgentPickUpRow.isPickUp(entry)
         let isNote = isNote && !isPickUp
@@ -42,8 +44,9 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
         self.isStart = hides && isStart
         isNothing = hides && !isStart
         self.isOpen = isOpen
+        self.isPartOfNote = isPartOfNote
         self.known = known
-        var shares = isNote || isNothing
+        var shares = isNote || isNothing || isPartOfNote
         switch entry.kind {
         case _ where hides: part = .divider
         case _ where isNote || isPickUp: part = .line
@@ -61,7 +64,7 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func height(forWidth width: CGFloat) -> CGFloat {
-        if isNothing { return 0 }
+        if isNothing || isPartOfNote && !isOpen { return 0 }
         if let known, known.style == style, abs(known.width - width) < 0.5 { return known.height }
         switch entry.kind {
         case _ where isStart: return AgentPaneRelayRow.lineHeight

@@ -17,6 +17,24 @@ The line also says when the thread is waiting for the person. Context engineerin
 - **Only when idle.** A note goes only while the coordinator is ready or resting, with nothing queued and no question waiting. Otherwise it waits for the coordinator's turn to end (`ProjectInbox.turnEnded` for the coordinator).
 - **Once its own thread is done** (2026-12-29). A report comes in the middle of a turn. Its line goes about a second after the end of that turn (and of a command it left in the background) and of what is looked at after a report (`ProjectInbox.checkStarted`: whether the open threads' branches merge, what a resolved thread left in its copy), so what those add is in the same message. It waits for each of them at most `maxSettle` (20 s). Before, every line waited 20 s, also when nothing more could come, and the person saw a coordinator that took 15 to 20 s to answer a finished thread.
 - **Held while other threads work** (2026-12-15, context budget). Each batch is one more coordinator turn, which re-reads its whole conversation. While another thread of the project is still working (a turn running, waiting for memory or about to start, not stopped on the person's answer), routine notes wait for it, re-checking every second and at most `maxHold` (20 s; 2 min before 2026-12-29) after the first one. The owner chose 20 s: the person hears of a finished thread soon also while others work, and it costs more turns only when threads finish between 20 s and 2 min apart. A note about a thread waiting for the person, or one that failed, waits for no thread: it goes, with all that waits, once no other of its kind came for 5 s (`urgentQuiet`; at most 20 s), since threads often fail together. Notes read back at launch go without waiting. See [context-budget.md](context-budget.md).
+- **What to do now is in the first line** (2026-12-29, `ProjectInbox.tellNow`), so that the person hears once, when the work is done. The coordinator hears of every thread as fast as before and can give out the next piece; what it writes meanwhile is folded away.
+
+  | The other threads | The first line says | The person sees |
+  |---|---|---|
+  | none works, and nothing was kept back | "If nothing needs doing, end your turn without replying." | what it writes, as before |
+  | some work | "t1 and t4 still work. What you write now is folded away: start what can go on, and tell the person in one message when all are done. …" | the thread's line; a press opens what the coordinator wrote |
+  | none works any more, and it was folded before (`owedSince`) | "No other thread is working: tell the person in one message what came of all of them." | that message |
+  | some still work 10 minutes later (`tellAfter`), and the person is there | "t4 still works. Tell the person in one message what is done so far." | that message; then the time starts again |
+  | one failed or is stuck | "… Help with what failed or is stuck if you can, and tell the person now." | that message, whoever works |
+
+  - **Folded** is worked out from the chat alone (`RemoteEntry.foldsAnswer`): what the coordinator writes after a note with those words in Aere's own first line, up to the next message of anyone. So the person's own question is always answered in the open, a saved chat and the iPhone show the same, and a thread's words, which are below the first line, can't fold anything.
+  - **When no note comes** (the person stopped the last thread, or was in it), Aere asks for the message itself about 2 s after the last turn ended (`tellWhatIsOwed`): "No new thread updates. No other thread is working: …". The same call says what is done so far. It comes at most once after a note that counted, so it can't loop. What is owed is kept over a restart.
+  - **A thread that reports in the middle of its turn** isn't named as still working in the note about it.
+  - **A thread stopped on the person's answer isn't done:** "t2 waits for the person's answer." stands beside those that still work.
+  - **Owed until it was said.** What is owed stays when the coordinator's turn fails. It isn't asked again right away (it would fail again), but with the next note, the end of a thread's turn, or when its chat starts again.
+  - **It asked the person in that turn:** what it writes after their answer isn't folded.
+  - A folded turn leaves no "ready to review" mark.
+- **Stuck** (2026-12-29). `report` takes `stuck: true` ("You can't go on without help"). The card is an `.ended` one with `how` "Stuck" ("t3 · … is stuck: why"), so that older iPhone apps draw it too, and the note goes as fast as one about a failure. It never counts as `done`.
 - **No loops.** After `maxNotesWithoutPerson` (6) notes with nothing from the person, or two for each thread they were about when that is more (threads the coordinator started while it answered notes add 40 at most: one that starts a new thread for every note would never stop), notes wait until the person writes, and the coordinator's chat says so once (`ProjectMessageGuard.personWrote` → `ProjectInbox.personWrote`). This stops "thread ends → note → coordinator messages the thread → thread ends → …" cycles. (2026-12-29) Threads that were at work when a counted note went, and say something within 2 minutes of it (`sameRound`), count with it, each once: with the shorter `maxHold` they go as messages of their own, and work given out side by side would otherwise stop after half as many rounds.
 - **Never short of a report.** Past 40 waiting lines those about branches and artifacts go (`list_threads` has them); reports, failures and questions only past 400. Of what a check says about a thread's branch only the newest line waits: when forty threads add to one file, each report changes it for all the others. A check runs one round over a project's threads at a time (`ProjectThreadMerge.recheckThreads`) and names at most six threads a branch clashes with.
 - **Known limit:** every `ask_coordinator` question is a turn of the coordinator's of its own, so with very many threads that ask at once the last one waits for all the others.
@@ -93,7 +111,7 @@ Most harnesses have a question tool. Aere now renders the harness's own question
 ## 5. Away mode
 
 While Aere isn't the active app (`NSApplication.didResignActive`), routine events (a thread started, reported, finished or failed) are collected per project:
-- **One notification** per project once none of its threads is working any more: "<Project>: N updates from its threads while you were away." It is replaced, not repeated, and removed on return. Muted projects get none.
+- **One notification** per project once none of its threads is working any more, with the start of what the coordinator tells the person about them (2026-12-29). Without a coordinator that says something: "N updates from its threads while you were away." It is replaced, not repeated, and removed on return. Muted projects get none.
 - **One line on return** (`.away(AwaySummary)`, a red wavy rule that says "New · you were away 2h" with the line under it, 2026-12-22) in each project's coordinator chat, after at least `minAway` (60 s) away: "**Finished** redrawing the toolbar icons. **Still** fixing the export button. +5 more". Cards in chats saved before then (`.catchUp`, a list of events) are still drawn.
   - **A coordinator nobody wrote to yet** shows it too: its box takes no other cards, but it shows the newest of these lines (`ProjectInbox.showAwayLine`). The line stays in the inbox, so a box that starts again with another agent shows it as well (not after a relaunch: by then it is old news), and the first message puts it in its place among the kept cards.
   - **How a thread stands is Aere's to say** (`AwaySummary.State`, from its status in the threads panel on return): Waiting for you, Ran into a problem, Finished (only when resolved), Reported back, Paused (its turn ended without a report), Still. Threads alike are said together, in that order. Threads at work or waiting are in the line even without news of their own.
@@ -101,6 +119,9 @@ While Aere isn't the active app (`NSApplication.didResignActive`), routine event
   - **Made ahead**, from 45 s away (`prepareAfter`): when a thread starts, gets something new to do, reports, ends or asks, and once for those at work. The card is whole when it appears and never changes; what isn't ready by then is dropped.
   - **Checked** (`AwayPhrase.accept`): one short phrase that starts with an "-ing" word, shares a word with the thread, has no number or name the thread didn't, and says nothing about how it stands. Otherwise, and without AI, the thread's title stands there: "**Finished:** Redraw the icons."
   - **Always one line** (`AwaySummaryRow`): as many threads as fit, then "+5 more", which opens the list of threads. Each phrase or title opens its thread. Only a chat too narrow for the first one wraps.
+- **A thread that failed or is stuck notifies at once** (2026-12-29, `aere.project.stuck.<thread>`): "t3 · … is stuck" and why. A click opens the thread; the notification goes on return.
+- **What is done so far** isn't told while the person is away: the line on return says how things stand, and the 10 minutes start again.
+- **Not on the iPhone yet:** its own alerts for these two wait until the iPhone's alerts are switched on.
 - **Questions still notify at once**, permissions and decisions alike: "t3 · … needs you". The notification goes away when the question is answered. This uses `AgentAttentionSystem.postNote/removeNote`.
 
 ## Tests
@@ -109,6 +130,7 @@ While Aere isn't the active app (`NSApplication.didResignActive`), routine event
   - cards wait for the coordinator, come before the first message, and are saved 0600;
   - the ended card and the note (labelled, fenced, never the person's word);
   - batching, held while busy, the limit without the person, switching it off;
+  - one message when the work is done (folded meanwhile, done so far, the last thread stopped), a stuck thread;
   - away mode (digest, question notification, the line with titles, with the model's phrases, short absence);
   - the inbox and reports surviving a restart, removed when the project is deleted;
   - question cards in the pane and the coordinator chat (choice, own words);

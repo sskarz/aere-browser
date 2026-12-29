@@ -351,7 +351,7 @@ enum ProjectSpaces {
     static let maxReportCharacters = 2_000
 
     /// A thread (or the coordinator) reports back to its project: the text goes to the inbox and to the coordinator.
-    static func addReport(from chat: AgentPaneChat, text: String) {
+    static func addReport(from chat: AgentPaneChat, text: String, isStuck: Bool = false) {
         guard let space = chat.projectSpaceID else { return }
         let clean = AgentAttentionCaption.singleLine(text, limit: maxReportCharacters)
         guard !clean.isEmpty else { return }
@@ -362,7 +362,7 @@ enum ProjectSpaces {
                            isRead: seen))
         reports[space] = shortened(list)
         chat.reportedThisTurn = true
-        ProjectCoordinator.reported(chat, text: clean)
+        ProjectCoordinator.reported(chat, text: clean, isStuck: isStuck)
         ProjectInbox.saveSoon(space)
         changed()
     }

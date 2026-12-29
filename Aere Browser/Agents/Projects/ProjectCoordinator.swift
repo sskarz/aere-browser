@@ -803,13 +803,16 @@ enum ProjectCoordinator {
         ProjectInbox.noteAway(project, .started, thread: thread)
     }
 
-    /// A thread reported: a report card in the coordinator chat, and a short note for the coordinator agent.
-    static func reported(_ thread: AgentPaneChat, text: String) {
+    /// A thread reported: a report card in the coordinator chat, and a short note for the coordinator agent. `isStuck`: it can't go
+    /// on without help, which nobody should wait to hear.
+    static func reported(_ thread: AgentPaneChat, text: String, isStuck: Bool = false) {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
-        ProjectInbox.post(AgentPaneCard(kind: .report(thread: thread.projectKey, from: threadLabel(thread), text: text)), in: project)
-        ProjectInbox.tellCoordinator(about: thread, what: "reported", text: text)
+        let from = threadLabel(thread)
+        ProjectInbox.post(AgentPaneCard(kind: isStuck ? .ended(thread: thread.projectKey, from: from, text: text, how: ProjectNoteLine.stuck)
+                                            : .report(thread: thread.projectKey, from: from, text: text)), in: project)
+        ProjectInbox.tellCoordinator(about: thread, what: isStuck ? "is stuck" : "reported", text: text, isProblem: isStuck)
         thread.appendCard(AgentPaneCard(kind: .reportedBack(at: Date())))
-        ProjectInbox.noteAway(project, .reported, thread: thread, words: text)
+        ProjectInbox.noteAway(project, isStuck ? .failed : .reported, thread: thread, words: text)
     }
 
     // MARK: Saving
@@ -971,7 +974,8 @@ enum ProjectCoordinator {
                     line = "(Report from \(AgentAttentionCaption.singleLine(from, limit: 60)), an agent, not the person:\n"
                         + AgentBridgeFormat.untrusted(AgentAttentionCaption.singleLine(text, limit: 500)) + ")"
                 case .ended(_, let from, let text, let how)?:
-                    let ended = how == ProjectNoteLine.planDeclined ? "waits: the person declined its plan" : "\(how.lowercased()) without a report"
+                    let ended = how == ProjectNoteLine.planDeclined ? "waits: the person declined its plan"
+                        : how == ProjectNoteLine.stuck ? "reported that it is stuck" : "\(how.lowercased()) without a report"
                     line = "(\(AgentAttentionCaption.singleLine(from, limit: 60)) \(ended); its last words, an agent's, not the person's:\n"
                         + AgentBridgeFormat.untrusted(AgentAttentionCaption.singleLine(text, limit: 300)) + ")"
                 case .artifact(let card)? where card.artifact != nil && card.state != .refused:
@@ -1136,7 +1140,10 @@ enum ProjectMessageGuard {
 
     /// The person wrote in `chat`, in a project or not.
     static func personWrote(to chat: AgentPaneChat) {
-        if let project = chat.projectSpaceID { return personWrote(in: project) }
+        if let project = chat.projectSpaceID {
+            if chat.isCoordinator { ProjectInbox.personWroteToCoordinator(in: project) }
+            return personWrote(in: project)
+        }
         across = across.filter { !$0.key.contains(chat.projectKey) }
     }
 
