@@ -692,6 +692,9 @@ def acp_answer(msg, text, blocks):
         acp_update({"sessionUpdate": "tool_call", "toolCallId": "h1", "title": "Prices: Search", "kind": "search", "status": "in_progress", "_meta": meta})
         acp_update({"sessionUpdate": "tool_call_update", "toolCallId": "h1", "status": "completed", "_meta": meta})
         acp_message("coupon code.")
+        # A second message of the agent's own.
+        for number, words in (("m1", " Found "), ("m1", "none."), ("m2", "All "), ("m2", "done.")):
+            acp_update({"sessionUpdate": "agent_message_chunk", "messageId": number, "content": {"type": "text", "text": words}})
     elif "stream" in text:
         for chunk in ["Hello", ", ", "world"]:
             acp_message(chunk)

@@ -10,7 +10,7 @@ What it does depends on the last line of the message:
   run <command>        runs it in its folder, and says what it printed
   helper <words>       answers with them, while a helper of its own writes, thinks and takes a step (as OpenCode 2.6.7 sends it)
   helped <words>       the same after a step of its own; the helper's step fails
-  later <words>        says "sent", ends its turn, and then says the words in pieces
+  later <words>        says "sent", ends its turn, and then says the words in pieces, and "And more." in a message of its own
   wait                 works until it is stopped
   die                  ends in the middle of its turn
 Anything else: says the whole message back.
@@ -66,8 +66,8 @@ def prompt(id, params):
         say(session, "sent")
         def later():
             time.sleep(0.5)
-            for piece in rest.split(" "):
-                update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": piece + " "}})
+            for piece in rest.split(" ") + ["And", "more."]:
+                update(session, {"sessionUpdate": "agent_message_chunk", "messageId": "m2" if piece in ("And", "more.") else "m1", "content": {"type": "text", "text": piece + " "}})
         threading.Thread(target=later, daemon=True).start()
     elif word in ("helper", "helped"):
         if word == "helped":

@@ -327,7 +327,10 @@ extension AgentPaneUnitTests {
             try await ask(client, "byhelper \(agent)")
             let ended = await waitUntil { log.turnEnds == [.endTurn] }
             XCTAssertTrue(ended, "\(agent): \(log.events)")
-            XCTAssertEqual(log.text, "No valid coupon code.", agent)
+            XCTAssertEqual(log.text, "No valid coupon code. Found none.All done.", agent)
+            let ends = log.events.indices.filter { log.events[$0] == .messageEnded }
+            XCTAssertEqual(ends.count, 1, "\(agent): one message ends where the next begins")
+            XCTAssertEqual(ends.first.map { log.events[$0 + 1] }, .messageChunk("All "), agent)
             XCTAssertEqual(log.thoughts, "", agent)
             XCTAssertEqual(log.plans.count, 0, agent)
             XCTAssertEqual((log.toolCalls + log.toolUpdates).map(\.id), ["h1", "h1"], agent)

@@ -1072,6 +1072,11 @@ public actor ACPClient: AgentChatClient {
         case "agent_message_chunk":
             if let text = Self.text(of: update["content"]), !text.isEmpty {
                 turnShown += 1
+                // Another message than the last words': two that follow each other would read as one sentence.
+                if let id = update["messageId"] as? String {
+                    if let before = writtenMessage, before != id { continuation.yield(.messageEnded) }
+                    writtenMessage = id
+                }
                 continuation.yield(.messageChunk(text))
             } else if let media = AgentChatMedia.block(update["content"]) {
                 turnShown += 1
@@ -1196,6 +1201,9 @@ public actor ACPClient: AgentChatClient {
         shownPlans[id] = nil
         planEdits.remove(id)
     }
+
+    /// The message the agent's last words belong to, where the agent says it (OpenCode and Claude Code do).
+    private var writtenMessage: String?
 
     /// OpenCode and Claude Code send what the agent's helpers do in the agent's own session, with their mark on it.
     private nonisolated static func isByHelper(_ update: [String: Any]) -> Bool {

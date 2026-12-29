@@ -177,8 +177,8 @@ final class HostTests: XCTestCase {
         machine = try Machine()
         let mac = try allowedMac()
         let (_, chat) = try start(mac, "later The helpers are done.")
-        XCTAssertTrue(mac.until { mac.texts(chat).last == "The helpers are done. " }, "\(mac.texts(chat))")
-        XCTAssertEqual(mac.texts(chat), ["sent", "The helpers are done. "])
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "And more. " }, "\(mac.texts(chat))")
+        XCTAssertEqual(mac.texts(chat), ["sent", "The helpers are done. ", "And more. "])
     }
 
     func testAnAgentWithoutItsOldSessionIsToldWhatWasSaid() throws {
