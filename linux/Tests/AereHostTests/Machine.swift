@@ -25,6 +25,14 @@ final class Machine {
         if keepsSessions { environment["STAND_IN_STORE"] = "yes" }
     }
 
+    /// The Mac tests' stand-in for Codex, which speaks its app-server's language.
+    func addCodex(_ arguments: String...) throws {
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../Aere BrowserE2ETests/Features/AgentPane/AgentPaneFakeACPAgent.py").standardizedFileURL.path
+        let program = home.appendingPathComponent("bin/codex")
+        try "#!/bin/sh\nexec python3 '\(script)' --codex \(arguments.joined(separator: " "))\n".write(to: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+    }
+
     /// The program ends and is there again.
     func restart(now: Bool = false) {
         _ = run(["stop"] + (now ? ["--now"] : []))

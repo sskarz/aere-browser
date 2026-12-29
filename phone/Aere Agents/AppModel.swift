@@ -779,6 +779,7 @@ final class AppModel {
         case "search": search()
         case "add": setup = .add
         case "who": setup = .who
+        case "mode": setup = .mode
         case "mac": setup = .mac
         case "folder": setup = .folder
         case "threads": show([.project(mac: link.id, project.id), .threads(mac: link.id, project.id)])

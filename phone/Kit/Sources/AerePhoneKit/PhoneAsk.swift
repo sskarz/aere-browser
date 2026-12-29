@@ -33,6 +33,8 @@ public struct PhoneAsk: Equatable, Sendable {
     public var deny: RemoteAsk.Option?
     /// Its answers say what comes after the plan ("Yes, manually approve edits"), so they keep the agent's words.
     public var isPlan: Bool { parts.contains { if case .plan = $0 { true } else { false } } }
+    /// The agent's own reviewer refused it, and the agent went on without it.
+    public var isHeld = false
     /// Something was left out of `allow`.
     public var hasMoreOnTheMac = false
 
@@ -60,6 +62,7 @@ public struct PhoneAsk: Equatable, Sendable {
         case "fetch": "open this"
         default: "do this"
         }
+        isHeld = ask.isHeld == true
         isCut = tool.isCut == true || !hasWholePlan
         if tool.plan != nil { verb = "go ahead with its plan" }
         why = (!reason.isEmpty ? reason : tool.summary ?? input?["description"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
