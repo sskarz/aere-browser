@@ -1943,6 +1943,7 @@ extension AgentPaneE2ETests {
         options[at].choices = [.init(value: "auto", name: "Auto"), .init(value: "plan", name: "Plan"), .init(value: "bypassPermissions", name: "Bypass Permissions")]
         options[at].currentValue = "auto"
         rig.launcher.optionsByKind[.codex] = options
+        rig.launcher.listsOptionsOnLoad = true  // (as the real ones: no message goes in a mode nobody knows)
         AgentPaneOptionsMemory.remember(options, for: .codex)
         addTeardownBlock { @MainActor in AgentPaneOptionsMemory.clear() }
         let phone = try await allowedPhone(), key = coordinator.projectKey
