@@ -36,7 +36,7 @@ final class RemoteFolderLookUnitTests: XCTestCase {
         XCTAssertTrue(isOffered(away, [away]), "used there already")
         XCTAssertFalse(isOffered(away + "/more", [away]))
         for path in ["~/new", "code/new", home + "/code/app/new", "empty/../new"] { XCTAssertTrue(RemoteFolderLook.mayMake(path, home: home), path) }
-        for path in ["~", "/", "/new", away + "/new", "../new", "~/.new", "~/.ssh/new", "code/keys/new", "Library/new", "code/new.app", "code/app/.git/new"] { XCTAssertFalse(RemoteFolderLook.mayMake(path, home: home), path) }
+        for path in ["~", "/", "/new", away + "/new", "../new", "~/.new", "~/.ssh/new", "code/keys/new", "Library/new", "code/new.app", "code/app/.git/new", "code/new\nfolder", "code/new\u{7}"] { XCTAssertFalse(RemoteFolderLook.mayMake(path, home: home), path) }
     }
 
     func testWhereToBegin() {

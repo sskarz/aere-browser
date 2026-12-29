@@ -1344,7 +1344,8 @@ final class PhoneLinkTests: XCTestCase {
         link.wake()
         await wait("it can") { link.mayGoOn(from: thread.id) }
         mac.send(.options(RemoteOptions(agent: "claude", chat: thread.id, options: [RemoteOption(id: "model", name: "Model", kind: "model", value: "a", choices: [.init(value: "a", name: "A")])])))
-        await wait("its options") { link.options(in: thread.id) != nil }
+        mac.send(.commands(RemoteAgentCommands(agent: "claude", chat: thread.id, commands: [RemoteAgentCommand(name: "compact")])))
+        await wait("its options") { link.options(in: thread.id) != nil && link.commands(in: thread.id).map(\.name) == ["compact"] }
 
         func sent() -> [String] { mac.requests.compactMap { if case .send(_, home.id, thread.id, let text, _, let next) = $0 { "\(next?.agent ?? "its own"): \(text)" } else { nil } } }
         mac[\.refusal] = "Not now."
@@ -1352,6 +1353,7 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(link.nextAgent(in: thread.id), codex)
         XCTAssertFalse(link.mayGoOn(from: thread.id), "on its way")
         XCTAssertNil(link.options(in: thread.id), "the other one's")
+        XCTAssertEqual(link.commands(in: thread.id).map(\.name), [], "and so were those")
         await wait("refused") { link.undelivered.count == 1 }
         XCTAssertNotNil(link.options(in: thread.id))
         XCTAssertNil(link.nextAgent(in: thread.id), "it is still the other one's")

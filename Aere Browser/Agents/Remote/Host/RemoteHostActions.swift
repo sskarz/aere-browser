@@ -130,8 +130,8 @@ enum RemoteHostActions {
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         guard let now = find() else { return gone }
         // It has the chat already: picked here meanwhile, or the message before this one brought it.
-        if let chat = now.live, chat.choice.kind.rawValue == next.agent { return write(message, to: chat) }
-        if let record = now.saved, record.kind.rawValue == next.agent { return await wake(record, for: message) }
+        if let chat = now.live, chat.choice.kind.rawValue == next.agent { return await write(message, to: chat, picks: next.picks) }
+        if let record = now.saved, record.kind.rawValue == next.agent { return await wake(record, for: message, picks: next.picks) }
         guard let choice = pane.readyChoices.first(where: { $0.kind.rawValue == next.agent }) else { return RemoteHostProjects.missing(AgentPaneAgentKind(rawValue: next.agent)) }
         if let problem = RemoteHostCommands.problem(with: message, for: choice.kind) { return problem }
         let offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind), of: choice.kind)
@@ -140,25 +140,41 @@ enum RemoteHostActions {
         if now.live.map({ !$0.isCoordinator && ProjectCoordinator.isResolved($0) }) ?? (now.saved?.role == .thread), let full = threadsAreFull(project) { return full }
         // Its own agent isn't started for that, and may be one that can't be: what was said is Aere's.
         guard let chat = now.live ?? now.saved.flatMap({ pane.reopenProjectChat($0, shows: false, rests: true) }) else { return couldNotStart }
-        guard !chat.isBusy, chat.pendingPermission == nil else { return RemoteHostProjects.isAtWork(chat) }
+        // (One that is just waking for a message would never answer it.)
+        guard !chat.isBusy, chat.pendingPermission == nil, !([.idle, .starting].contains(chat.phase) && chat.hasMessageWaiting) else { return RemoteHostProjects.isAtWork(chat) }
         guard let its = ProjectSpaces.controller(of: chat) else { return gone }
         if chat.isTakingOver, chat.before?.choice.kind == choice.kind {
             // Another one was picked here and got nothing yet: it is still this one's chat.
             await its.goBack(from: chat)
             guard let back = find()?.live else { return gone }
-            return write(message, to: back)
+            return await write(message, to: back, picks: next.picks)
+        }
+        /// One that was opened only for this.
+        func sleepsAgain() {
+            guard now.live == nil, case .live(let still)? = RemoteHostChats.find(key), still.wasOnlyRead, its.chat !== still else { return }
+            its.closeChat(still, ask: false, reselect: false)
         }
         guard let taken = await its.handOver(chat, to: choice, key: key) else {
-            // Opened only for this: it sleeps again.
-            if now.live == nil, case .live(let still)? = RemoteHostChats.find(key), still === chat, still.wasOnlyRead, its.chat !== still { its.closeChat(still, ask: false, reselect: false) }
+            sleepsAgain()
             return couldNotStart
         }
         guard taken.takeFromAfar(message) else {
             await its.goBack(from: taken)
+            sleepsAgain()
             return cantTake
         }
         RemoteHostOptions.setUp(taken, with: next.picks, from: offered)
         return nil
+    }
+
+    /// To an agent that has the chat already, in the mode that was picked with the message: in a freer one it could do more than they meant.
+    private static func write(_ message: AgentPaneAfar, to chat: AgentPaneChat, picks: [String: String]) async -> String? {
+        if let mode = RemoteHostOptions.wire(chat.shownOptions, of: chat.choice.kind).first(where: { $0.kind == "mode" }), let value = picks[mode.id], value != mode.value {
+            let key = chat.projectKey
+            if let problem = await RemoteHostOptions.pick(value, for: mode.id, in: chat) { return problem }
+            guard case .live(let still)? = RemoteHostChats.find(key), still === chat else { return gone }
+        }
+        return write(message, to: chat)
     }
 
     /// As the person's own Return in this chat's box.
@@ -214,14 +230,17 @@ enum RemoteHostActions {
         return "This project already has \(ProjectSpaces.maxThreadsForCoordinator) threads running. Wait for one to finish."
     }
 
-    static func wake(_ record: ProjectChatRecord, for message: AgentPaneAfar) async -> String? {
+    /// `picks`: what was picked with the message. Only the mode counts here.
+    static func wake(_ record: ProjectChatRecord, for message: AgentPaneAfar, picks: [String: String] = [:]) async -> String? {
         if record.role == .thread, let full = threadsAreFull(record.projectID) { return full }
         guard let pane = pane(for: record.projectID) else { return noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         // Someone woke it meanwhile.
-        if case .live(let chat) = RemoteHostChats.find(record.key) { return write(message, to: chat) }
+        if case .live(let chat) = RemoteHostChats.find(record.key) { return await write(message, to: chat, picks: picks) }
         if let problem = RemoteHostCommands.problem(with: message, for: record.kind) { return problem }
         let name = AereAgent(kind: record.kind).displayName
+        let offered = picks.isEmpty ? [] : RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: record.kind), of: record.kind).filter { $0.kind == "mode" }
+        if let problem = offered.isEmpty ? nil : RemoteHostOptions.problem(with: picks, in: offered, agent: name) { return problem }
         guard pane.canOpen(record.kind) else { return "\(name) isn't set up on that Mac any more." }
         guard let chat = pane.reopenProjectChat(record, shows: false) else { return couldNotStart }
         chat.wokenForMessage = true  // if its agent can't start, it goes back to sleep
@@ -229,6 +248,7 @@ enum RemoteHostActions {
             pane.closeChat(chat, ask: false, reselect: false)
             return cantTake
         }
+        RemoteHostOptions.setUp(chat, with: picks, from: offered)
         return nil
     }
 

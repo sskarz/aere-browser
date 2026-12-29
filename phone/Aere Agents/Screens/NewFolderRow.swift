@@ -25,8 +25,8 @@ struct NewFolderRow: View {
 
     /// Only in the person's own folder, where a phone may (`RemoteFolderLook.mayMake`). `home`: nil: not known (yet).
     static func isShown(in look: RemoteFolders, home: String?, on link: PhoneLink) -> Bool {
-        guard link.makesFolders, look.problem == nil, let home else { return false }
-        return look.path == home || look.path.hasPrefix(home + "/")
+        guard link.makesFolders, look.problem == nil, let home, let path = look.path else { return false }
+        return path == home || path.hasPrefix(home + "/")
     }
 
     private var isNameless: Bool { name.allSatisfy(\.isWhitespace) }
@@ -39,7 +39,8 @@ struct NewFolderRow: View {
                         PenMark(.folder, side: 21).frame(minWidth: 28)
                         TextField("Name", text: $name, prompt: Text("Name").foregroundStyle(Color.inkSoft)).bold().focused($hasKeyboard).submitLabel(.done).autocorrectionDisabled()
                             .onSubmit(make)
-                            .disabled(isMaking)
+                            // (Only once it is there: iOS gives the keyboard to nothing that isn't yet.)
+                            .onAppear { hasKeyboard = true }
                         if isMaking { LoopMark(side: 20).accessibilityLabel("Making it") } else { Button("Make", action: make).buttonStyle(.inkSmall).disabled(isNameless || !link.isOn) }
                     }
                     .frame(minHeight: 48)
@@ -47,7 +48,6 @@ struct NewFolderRow: View {
                 } else {
                     Button {
                         withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isNaming = true }
-                        hasKeyboard = true
                     } label: {
                         HStack(spacing: 12) {
                             PenMark(.plus, side: 21).frame(minWidth: 28)

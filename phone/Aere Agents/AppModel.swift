@@ -521,11 +521,11 @@ final class AppModel {
     /// Nil: its own agent.
     func nextAgent(of chat: UUID?) -> Addressee? { chat.flatMap { nextAgents[$0] } }
 
-    func hand(_ chat: UUID, to next: Addressee?) {
-        nextAgents[chat] = next
-        // What waits there for the earlier agent to be signed in is for this one now.
-        guard case .agent(let mac, _)? = next, let link = shown[mac] else { return }
-        for message in link.outgoing.reversed() where message.chat == chat && message.waits == true { link.edit(message.id) }
+    func hand(_ chat: UUID, to next: Addressee, isItsOwn: Bool = false) {
+        nextAgents[chat] = isItsOwn ? nil : next
+        // What waits there for another agent to be signed in is for this one now.
+        guard case .agent(let mac, _) = next else { return }
+        shown[mac]?.takeBackWaiting(in: chat, forAnother: isItsOwn)
     }
 
     /// The chats that went on with another agent here, with the ones before: the line that says so stays the same on the page.

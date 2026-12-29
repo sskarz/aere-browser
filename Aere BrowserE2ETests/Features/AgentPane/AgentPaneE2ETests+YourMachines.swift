@@ -1851,7 +1851,14 @@ extension AgentPaneE2ETests {
             _ = await waitUntil(timeout: 12) { phone.answer(to: id) != nil }
             return phone.answer(to: id) ?? "no answer"
         }
-        func isDone(_ key: UUID) async { _ = await waitUntil(timeout: 8) { live(key).map { !$0.isTakingOver && !$0.isBusy && $0.phase == .ready } == true } }
+        func isDone(_ key: UUID, line: UInt = #line) async {
+            let done = await waitUntil(timeout: 8) {
+                // (The note quotes the thread's slow task, and the fake goes by that.)
+                rig.launcher.clients.last?.endSlowTurn()
+                return live(key).map { !$0.isTakingOver && !$0.isBusy && $0.phase == .ready } == true
+            }
+            XCTAssertTrue(done, line: line)
+        }
         XCTAssertEqual(phone.projects.last?.switchesProjectAgents, true)
         let codex = RemoteNextAgent(agent: "codex", picks: [:]), claude = RemoteNextAgent(agent: "claude", picks: [:])
 
@@ -1924,6 +1931,64 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(note(in: its)?.contains("Shorter, please") == true, "what was said while another agent had it: \(note(in: its) ?? "no note")")
         XCTAssertEqual(rig.launcher.clients.filter { $0.kind == .codex }.count, before, "the agent it slept with isn't started for that")
         XCTAssertEqual(ProjectSpaces.threads(in: space).filter { $0.projectKey == its }.count, 1, "the same thread")
+    }
+
+    /// (iPhone, 2026-12-29) The mode picked with the next agent holds, also where that one has the chat already; one that never asks isn't
+    /// taken; and a chat that is just waking for a message keeps its agent.
+    func testTheModePickedWithTheNextAgentHolds() async throws {
+        let (rig, controller, _, space, coordinator, _) = try await machinesRig(hasCodex: true)
+        rig.launcher.historyByKind = [.claude: [], .codex: []]
+        var options = FakePaneChatClient.sampleOptions
+        let at = try XCTUnwrap(options.firstIndex { $0.category == "mode" })
+        options[at].choices = [.init(value: "auto", name: "Auto"), .init(value: "plan", name: "Plan"), .init(value: "bypassPermissions", name: "Bypass Permissions")]
+        options[at].currentValue = "auto"
+        rig.launcher.optionsByKind[.codex] = options
+        AgentPaneOptionsMemory.remember(options, for: .codex)
+        addTeardownBlock { @MainActor in AgentPaneOptionsMemory.clear() }
+        let phone = try await allowedPhone(), key = coordinator.projectKey
+        func live() -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == key && $0.phase != .closed } }
+        func send(_ id: String, mode: String) async -> String? {
+            phone.ask(.send(id: id, project: space, chat: key, text: "Go on", next: RemoteNextAgent(agent: "codex", picks: ["mode": mode])))
+            _ = await waitUntil(timeout: 12) { phone.answer(to: id) != nil }
+            return phone.answer(to: id) ?? "no answer"
+        }
+        func isIn(_ mode: String, line: UInt = #line) async {
+            let done = await waitUntil(timeout: 8) { live().map { $0.phase == .ready && !$0.isBusy && $0.configOptions.first { $0.category == "mode" }?.currentValue == mode } == true }
+            XCTAssertTrue(done, live()?.configOptions.first { $0.category == "mode" }?.currentValue ?? "no mode", line: line)
+        }
+        _ = await waitUntil(timeout: 8) { !coordinator.isBusy }
+        let never = await send("m1", mode: "bypassPermissions")
+        XCTAssertEqual(never, RemotePhoneLimits.onlyOnTheMac)
+        XCTAssertTrue(live() === coordinator)
+        let planned = await send("m2", mode: "plan")
+        XCTAssertNil(planned)
+        await isIn("plan")
+        XCTAssertEqual(live()?.choice.kind, .codex)
+
+        // It has the chat: the mode is set before the message goes, and still none that never asks.
+        let again = await send("m3", mode: "auto")
+        XCTAssertNil(again)
+        await isIn("auto")
+        let refused = await send("m4", mode: "bypassPermissions")
+        XCTAssertEqual(refused, RemotePhoneLimits.onlyOnTheMac)
+        await isIn("auto")
+
+        // Asleep, and its agent takes its time to come up for a message.
+        controller.agentPaneController.closeChat(try XCTUnwrap(live()), ask: false)
+        await ProjectChatStore.flush()
+        ProjectChatStore.loadNow()
+        rig.launcher.holdsStart = true
+        let woken = await send("m5", mode: "plan")
+        XCTAssertNil(woken)
+        let waking = try XCTUnwrap(live())
+        phone.ask(.send(id: "m6", project: space, chat: key, text: "No, you", next: RemoteNextAgent(agent: "claude", picks: [:])))
+        _ = await waitUntil(timeout: 12) { phone.answer(to: "m6") != nil }
+        XCTAssertEqual(phone.answer(to: "m6"), .some(RemoteHostProjects.isAtWork(waking)))
+        XCTAssertTrue(live() === waking)
+        rig.launcher.holdsStart = false
+        rig.launcher.clients.last?.releaseStart()
+        await isIn("plan")
+        XCTAssertEqual(live()?.entries.compactMap { if case .user(let text, _) = $0.kind, !EarlierChats.isNote(from: $0.from) { text } else { nil } }, ["Plan the site", "Go on", "Go on", "Go on"])
     }
 
     /// (iPhone, 2026-12-25) The earlier chat isn't open on the Mac any more: it is opened first, so nothing said in it is missing.

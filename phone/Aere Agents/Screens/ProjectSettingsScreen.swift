@@ -436,8 +436,8 @@ private struct FolderList: View {
                     if !recent.isEmpty { Text(verbatim: link.name).font(.system(.subheadline, design: .rounded, weight: .heavy)).soft().padding(.top, 18).padding(.bottom, 4).accessibilityAddTraits(.isHeader) }
                     ForEach(look.folders.filter { one in !recent.contains { $0.path == one.path } }) { row($0) }
                     if let problem = look.problem { Text(verbatim: problem).soft().frame(minHeight: 46) } else if look.folders.isEmpty { Text("No folders").soft().frame(minHeight: 46) }
-                    if NewFolderRow.isShown(in: look, home: home, on: link) {
-                        NewFolderRow(link: link, place: look.path) { new in
+                    if let place = look.path, NewFolderRow.isShown(in: look, home: home, on: link) {
+                        NewFolderRow(link: link, place: place) { new in
                             self.look = look.with(new)
                             open(new)
                         }

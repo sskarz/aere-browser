@@ -574,7 +574,7 @@ struct SetupCard: View {
     /// Without more to pick or to say that was all.
     private func choose(_ to: Addressee) {
         if let chat {
-            withAnimation(.fade) { app.hand(chat, to: to == ownAgent ? nil : to) }
+            withAnimation(.fade) { app.hand(chat, to: to, isItsOwn: to == ownAgent) }
         } else { withAnimation(.fade) { app.address(to, in: box) } }
         if box == .newProject || (app.options(of: to).isEmpty && !app.looksForOptions(of: to) && !app.isSignedOut(to)) { close() }
     }
@@ -666,8 +666,8 @@ struct SetupCard: View {
                             Button { go(.folder(path: folder.path, name: folder.name)) } label: { deeper(folder.name) { PenMark(.folder, side: 21) } }.buttonStyle(.pressRow)
                         }
                         if let problem = look.problem { nothing(problem) } else if all.isEmpty { nothing(look.folders.isEmpty ? "No folders" : "Nothing found") }
-                        if let link, wanted.isEmpty, NewFolderRow.isShown(in: look, home: (looks[""] ?? nil)?.path, on: link) {
-                            NewFolderRow(link: link, place: look.path, inset: 9) { new in
+                        if let link, wanted.isEmpty, let place = look.path, NewFolderRow.isShown(in: look, home: (looks[""] ?? nil)?.path, on: link) {
+                            NewFolderRow(link: link, place: place, inset: 9) { new in
                                 looks[path ?? ""] = look.with(new)
                                 // (There is nothing in it to ask that Mac for.)
                                 looks[new.path] = RemoteFolders(path: new.path, parent: look.path, folders: [])

@@ -56,7 +56,8 @@ nonisolated public enum RemoteFolderLook {
     /// Whether a phone may have a folder made there: in the home folder or one in it that it is shown, and one it would be shown itself.
     public static func mayMake(_ path: String, home: String) -> Bool {
         let place = whole(path, home: home) as NSString, parent = place.deletingLastPathComponent, name = place.lastPathComponent
-        guard !name.hasPrefix("."), !packages.contains((name as NSString).pathExtension.lowercased()) else { return false }
+        guard !name.hasPrefix("."), !packages.contains((name as NSString).pathExtension.lowercased()),
+              !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) }) else { return false }
         return parent == whole("~", home: home) || isOffered(parent, home: home, recent: [])
     }
 

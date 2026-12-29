@@ -196,7 +196,7 @@ public final class PhoneLink: Identifiable {
     /// Whose they are: another agent may have the chat by now.
     private var optionsAgents: [UUID: String] = [:]
     /// What "/" offers in the chats on screen.
-    private var chatCommands: [UUID: [RemoteAgentCommand]] = [:]
+    private var chatCommands: [UUID: RemoteAgentCommands] = [:]
     /// How full they are, and what their tokens went to.
     private var chatUsage: [UUID: RemoteUsage] = [:]
     /// Picked here, and that Mac hasn't said yet that it is so.
@@ -947,7 +947,7 @@ public final class PhoneLink: Identifiable {
                 onKeep?()
             }
         case .commands(let new):
-            if let chat = new.chat { if watching[chat] != nil { chatCommands[chat] = new.commands } } else {
+            if let chat = new.chat { if watching[chat] != nil { chatCommands[chat] = new } } else {
                 mac.commands = (mac.commands ?? [:]).merging([new.agent: new.commands]) { $1 }
                 onKeep?()
             }
@@ -1084,7 +1084,9 @@ public final class PhoneLink: Identifiable {
 
     /// What "/" offers there. Until that chat has said (it may be asleep): what its agent offers anywhere.
     public func commands(in chat: UUID) -> [RemoteAgentCommand] {
-        chatCommands[chat] ?? commands(for: chats[chat]?.state.agent ?? thread(chat)?.agent ?? "")
+        // (Another agent may be on its way there, or have it by now.)
+        let agent = nextAgent(in: chat)?.agent ?? chats[chat]?.state.agent ?? thread(chat)?.agent ?? ""
+        return chatCommands[chat].flatMap { $0.agent == agent ? $0.commands : nil } ?? commands(for: agent)
     }
     public func commands(for agent: String) -> [RemoteAgentCommand] { mac.commands?[agent] ?? [] }
 
@@ -1532,6 +1534,13 @@ public final class PhoneLink: Identifiable {
         guard let next = outgoing.last(where: { $0.chat == chat && $0.next != nil && $0.problem == nil })?.next, next.agent != chats[chat]?.state.agent else { return nil }
         return next
     }
+
+    /// What waits in this chat for an agent to be signed in goes back into its box: another one was picked. `forAnother`: only what was for one that
+    /// isn't the chat's own, which was picked again.
+    public func takeBackWaiting(in chat: UUID, forAnother: Bool) {
+        for message in outgoing.reversed() where message.chat == chat && message.waits == true && (!forAnother || message.next != nil) { edit(message.id) }
+    }
+
     private static func said(_ text: String, with files: [PhoneFile]) -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty && !files.isEmpty ? RemoteWire.filesOnly(files.count) : text

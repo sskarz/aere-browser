@@ -78,7 +78,7 @@ struct ChatView: View {
 
     /// Its agent has to be signed in first, or somebody does it right now. (Not where another one was picked to go on.)
     private var signsIn: String? {
-        guard let agent = chat.flatMap { link.nextAgent(in: $0)?.agent ?? link.agent(of: $0) } ?? link.project(project)?.coordinator?.agent, app.nextAgent(of: chat) == nil, shown?.state.closed == nil else { return nil }
+        guard let agent = chat.flatMap({ link.nextAgent(in: $0)?.agent ?? link.agent(of: $0) }) ?? link.project(project)?.coordinator?.agent, app.nextAgent(of: chat) == nil, shown?.state.closed == nil else { return nil }
         return link.needsSignIn(agent) || link.signIn(of: agent) != nil ? agent : nil
     }
 
