@@ -50,6 +50,21 @@ final class RemoteBytesUnitTests: XCTestCase {
         static func there<T: Codable>(_ value: T) -> T { RemoteWire.read([T].self, from: RemoteWire.line([value]))![0] }
     }
 
+    /// A device that takes nothing can't have this Mac keep words for it for ever.
+    @MainActor func testWordsForNobodyDontPileUp() async throws {
+        let pair = Pair(), (here, there) = try pair.open()
+        there.send(Data(count: RemoteBytesKind.terminal.window))
+        for number in 0..<RemoteBytes.maxWaitingWords { there.say(number) }
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertFalse(there.isOver)
+        there.say(0)
+        XCTAssertFalse(there.isOver, "not in the middle of saying it")
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertTrue(there.isOver)
+        pair.run()
+        XCTAssertTrue(here.isOver)
+    }
+
     @MainActor func testBytesAndWordsArriveInOrderBothWays() async throws {
         let pair = Pair()
         let (here, there) = try pair.open()

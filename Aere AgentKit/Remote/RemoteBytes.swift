@@ -67,6 +67,8 @@ nonisolated public enum RemoteBytes {
     /// What travels in one line, so that a chat's next words fit between two.
     public static let maxPiece = 32 * 1_024
     public static let maxWord = 16 * 1_024
+    /// Words that wait for room on one stream. More, and nobody is listening there.
+    public static let maxWaitingWords = 512
     /// For all streams of a connection together. One that has nothing under way may always send a piece.
     public static let lineWindow = 1_536 * 1_024
 }
@@ -124,6 +126,10 @@ public final class RemoteBytesEnd {
     public func say(_ word: some Encodable) {
         let text = String(decoding: RemoteWire.line(word), as: UTF8.self)
         guard !saidShut, !isOver, text.utf8.count <= RemoteBytes.maxWord else { return }
+        guard queue.count(where: { if case .word = $0 { true } else { false } }) < RemoteBytes.maxWaitingWords else {
+            // (Not under the feet of whoever says it.)
+            return DispatchQueue.main.async { MainActor.assumeIsolated { self.fail(.refused) } }
+        }
         queue.append(.word(text))
         flow()
     }

@@ -114,6 +114,7 @@ final class RemoteProjectView: FlippedDrawnView {
             guard let self, let machine = self.shown?.machine else { return }
             self.onHelp?(help, machine)
         }
+        followThisMac()
         [coordinator, list, thread, banner, stamp, chatLogo, nameLabel, machineChip, machineIcon, folderButton, threadsButton, terminalButton, backButton, threadLogo, threadLabel, terminal].forEach(addSubview)
     }
 
@@ -190,11 +191,34 @@ final class RemoteProjectView: FlippedDrawnView {
             MainActor.assumeIsolated {
                 guard let self, self.window == nil else { return }
                 self.isPutAway = true
-                self.terminal.panel?.leave()
-                self.machinePanel?.leave()
+                self.leaveMachines()
             }
         }
     }
+
+    private func leaveMachines() {
+        terminal.panel?.leave()
+        machinePanel?.leave()
+    }
+
+    /// Nobody sees this page any more, though it keeps its place: this Mac is locked, asleep or another person's, or the window was put away
+    /// while agents work on.
+    func closeUp() {
+        leaveMachines()
+        refresh()
+    }
+
+    private var sources: [(NotificationCenter, NSObjectProtocol)] = []
+    private func followThisMac() {
+        func on(_ center: NotificationCenter, _ names: [Notification.Name]) {
+            for name in names {
+                sources.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.closeUp() } }))
+            }
+        }
+        on(DistributedNotificationCenter.default(), [PrivateLockController.screenLockedNotification, PrivateLockController.screensaverStartedNotification])
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification])
+    }
+    isolated deinit { sources.forEach { $0.0.removeObserver($0.1) } }
 
     private func terminalScope(_ shown: Shown) -> TerminalPanel.Scope {
         let page = TerminalPanel.Page(machine: shown.machine, id: shown.isPlain ? shown.thread : shown.project)

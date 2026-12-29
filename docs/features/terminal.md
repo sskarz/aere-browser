@@ -28,7 +28,8 @@ nobody has written in yet a terminal is the project's own and starts in its firs
    key. Switched off, everything that device opened ends at once; removing the device does the same.
    After each change all of them are signed anew: a copy of the list from before gives nothing back. The card says in Aere's words what is
    asked for, and what a device was called when it was let in, where it has another name now.
-3. **Touch ID or the password on the device that opens it**, on unless switched off there, which asks for the same (`RemoteUnlock`).
+3. **Touch ID or the password on the device that opens it**, on unless switched off there, which asks for the same (`RemoteUnlock`), and again
+   after the page was left, that Mac was locked or asleep, or its window was put away (`RemoteProjectView.closeUp`).
    On an iPhone Face ID, on every visit and again after the app was left or the phone was locked. The switch is in Your Macs and asks for
    Face ID itself (`TerminalGuard`). An iPhone without a passcode opens no terminal while it is on.
 4. It runs over the encrypted line the two machines have already ([your-machines.md](your-machines.md)): no new port, server or password.
