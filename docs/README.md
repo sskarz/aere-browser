@@ -58,7 +58,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Notes](features/m14-notes.md) ·
 [Live Folders](features/m14-live-folders.md) ·
 [Capture](features/m14-capture.md) ·
-[Library drawer](features/library-drawer-2026-12-14.md) ·
+[Library drawer](features/library-drawer-2026-12-14.md) · [how it pushes in](features/library-push.md) ·
 [onboarding and import](features/onboarding.md) ·
 [First Ink: the first-launch welcome](features/first-ink.md) ·
 [disk image window and install card](features/install-card.md) ·
@@ -72,7 +72,8 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [floating sidebar hide](features/fixround-2026-12-08-sidebar.md) ·
 [download activity + tooltips](features/download-activity-2026-12-10.md) ·
 [download pause, resume, try again](features/download-pause-retry-2026-12-13.md) ·
-[download notice](features/download-notice-2026-12-11.md)
+[download notice](features/download-notice-2026-12-11.md) ·
+[recent downloads](features/downloads-menu.md)
 
 **On-device AI**
 [rules and decisions](features/m16-ai-draft.md) ·

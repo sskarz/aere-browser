@@ -111,53 +111,42 @@ enum AereMotion {
         /// wait.)
         static let cap: TimeInterval = 0.25
 
-        /// (2026-12-14, Library drawer) The drawer's choreography, as the owner approved it in the mockup ("Page lift +
-        /// Ink in", about 0.5 s in and 0.6 s out). A showpiece like the download landing burst, so it is longer than
-        /// `cap` on purpose and is not in `all`; nothing waits for it (the drawer takes clicks and keys at once).
-        /// Reduce Motion: cross-fades only (`reducedFade`), the ink already drawn.
-        enum LibraryDrawer {
-            // Open
-            /// The sidebar's tab list turns away like a notebook page.
-            static let pageTurn: TimeInterval = 0.46
-            /// The drawer slides 18 pt in from its edge and fades in, starting `drawerInDelay` in.
-            static let drawerIn: TimeInterval = 0.38
-            static let drawerInDelay: TimeInterval = 0.09
-            /// Each rail icon draws itself, top to bottom `iconStagger` apart from `iconStart`.
-            static let iconDraw: TimeInterval = 0.34
-            static let iconStart: TimeInterval = 0.12
-            static let iconStagger: TimeInterval = 0.035
-            /// The red loop round the chosen section.
-            static let loopDraw: TimeInterval = 0.42
-            /// The title's ink wave, from `waveDelay`.
-            static let waveDraw: TimeInterval = 0.52
-            static let waveDelay: TimeInterval = 0.16
-            /// Rows rise 8 pt and fade in, `rowStagger` apart from `rowStart` (at most `rowStaggerCount` staggered).
-            static let rowRise: TimeInterval = 0.26
-            static let rowStart: TimeInterval = 0.2
-            static let rowStagger: TimeInterval = 0.035
-            static let rowStaggerCount = 10
-            // Switch section
-            static let switchRowStart: TimeInterval = 0.04
-            // Close
-            /// Rows sink 6 pt and fade.
-            static let rowsOut: TimeInterval = 0.18
-            /// The loop and the wave un-ink.
-            static let unInk: TimeInterval = 0.22
-            /// The drawer slides out and fades, from `drawerOutDelay`.
-            static let drawerOut: TimeInterval = 0.28
-            static let drawerOutDelay: TimeInterval = 0.09
-            /// The tab page turns back in, from `pageBackDelay`.
-            static let pageBack: TimeInterval = 0.42
-            static let pageBackDelay: TimeInterval = 0.14
+        /// (2026-12-27, LibraryPush.swift, docs/features/library-push.md) The Library pushes the sidebar and the page aside, as
+        /// the owner asked for it: quick, and it can turn round halfway. Outside `all`/`cap` like Split View; nothing waits for
+        /// it (the drawer takes clicks and keys at once). Reduce Motion: everything is in place at once, the drawer fades.
+        nonisolated enum LibraryDrawer {
+            // The push: a spring each way (damping ratio, natural frequency in rad/s); in, it goes about 3 points past its mark.
+            static let openDamping = 0.84
+            static let openOmega = 25.0
+            static let closeDamping = 0.96
+            static let closeOmega = 28.0
+            /// It is still by then, and it is there once it is this close (a fraction of the drawer's width).
+            static let length: TimeInterval = 0.45
+            static let rest: CGFloat = 0.0007
+            // The ink: the red loop round the chosen section and the title's wave.
+            static let inkDelay: TimeInterval = 0.06
+            static let ink: TimeInterval = 0.26
+            // Another section: the old list goes, the new one comes up into its place, the wave draws again.
+            static let listOut: TimeInterval = 0.06
+            static let listRise: CGFloat = 8
+            static let switchWave: TimeInterval = 0.22
             /// Reduce Motion's cross-fade (≤ `reducedMaximum`).
             static let reducedFade: TimeInterval = 0.1
-            /// How far the drawer slides, and the rows rise / sink (points).
-            static let slide: CGFloat = 18
-            static let rowRiseDistance: CGFloat = 8
-            static let rowSinkDistance: CGFloat = 6
-            /// How far the tab page turns (degrees) and the perspective it turns in (points to the eye).
-            static let pageAngle: CGFloat = -88
-            static let perspective: CGFloat = 700
+        }
+
+        /// (2026-12-27, RecentDownloadsCard.swift, docs/features/downloads-menu.md) The recent downloads menu: out of the shelf
+        /// button like anything small (`InkSettle`), or out of the note, which grows into it a little past its mark.
+        nonisolated enum DownloadsMenu {
+            static let openScale: CGFloat = 0.55
+            static let openFade: TimeInterval = 0.1
+            static let growDamping = 0.82
+            static let growOmega = 27.0
+            /// Its edges are still by then.
+            static let length: TimeInterval = 0.4
+            static let close: TimeInterval = 0.12
+            static let closeScale: CGFloat = 0.9
+            /// A row that is taken off slides this far as it fades.
+            static let rowAway: CGFloat = 16
         }
 
         /// (2026-12-18, Ink Threads, TidyThreads.swift) Group Tabs showing its work: threads between related tabs while it
@@ -405,8 +394,6 @@ enum AereMotion {
         /// For fades drawn by hand at 30 fps (the Space colour fade, 6 frames): a gentler start, so a frame or two
         /// lands in the middle instead of the first tick already being most of the way.
         static let softStart = Curve(x1: 0.25, y1: 0.46, x2: 0.45, y2: 0.94)
-        /// (2026-12-14) Library drawer's page turn: a plain ease-in-out (the page leaves and lands softly).
-        static let easeInOut = Curve(x1: 0.42, y1: 0, x2: 0.58, y2: 1)
         /// Leaving: a short fade / shrink that starts at once and speeds up a little.
         static let exit = Curve(x1: 0.3, y1: 0, x2: 0.9, y2: 0.6)
         /// Even pace (a cross-fade between two pictures of a page).

@@ -3,9 +3,10 @@
 //  Aere Browser
 //
 //  (M14 Library; 2026-12-14 the drawer) The Library in a browser window: ⇧⌘L (a rebindable
-//  `BrowserShortcut.showLibrary`), Window ▸ Library, the Command Bar's "Library" and the sidebar footer's Library button
-//  open the drawer over the sidebar's column; asked again while it is open, it closes (with its exit motion). The +
-//  card's and the Command Bar's Downloads and Archived Tabs open it on Downloads, and on History's "Tabs put away".
+//  `BrowserShortcut.showLibrary`), Window ▸ Library, the Command Bar's "Library" and the last row of the recent downloads
+//  open the drawer, which moves the sidebar and the page aside; asked again while it is open, it closes. The + card's and the
+//  Command Bar's Downloads and Archived Tabs open it on Downloads, and on History's "Tabs put away". The sidebar's shelf
+//  button and the "Saved to Downloads" note open the recent downloads instead (`shelfPressed`, `RecentDownloadsCard`).
 //
 //  What it lists (everything of the current Space's profile; no schema change, it reads what is already stored):
 //  - Downloads: this window's `DownloadCenter` items, newest first.
@@ -80,22 +81,62 @@ extension BrowserWindowController {
 
     // MARK: Opening
 
-    /// The footer's Library button: while downloads have something to show (running, paused, new) it opens on Downloads.
-    func showLibraryFromFooter() {
-        showLibrary(section: rootView.sidebar.libraryButton.activity == .idle || libraryCard != nil ? nil : .downloads)
+    /// The footer's shelf button (owner's pick 2026-12-27, "One button"): the newest downloads, with the way to the Library
+    /// below them. While the Library is open it closes that, and pressed again it closes the menu.
+    func shelfPressed() {
+        if libraryCard != nil || downloadsMenu != nil { dismissOverlay() } else { showDownloadsMenu() }
+    }
+
+    /// The open recent downloads menu, if any.
+    var downloadsMenu: RecentDownloadsCard? { rootView.overlay?.card as? RecentDownloadsCard }
+
+    /// The newest downloads at the shelf button, or out of the note about them where that is.
+    func showDownloadsMenu() {
+        guard downloadsMenu == nil else { return }
+        // (The Library lists them all.)
+        guard libraryCard == nil else { return showLibrary(section: .downloads) }
+        commandBar.dismiss()
+        // A sidebar that slid in stays while the menu is up.
+        if rootView.isSidebarRevealed {
+            rootView.finishFloatingSlide()
+            rootView.floating.holdForOverlay()
+        }
+        rootView.layoutSubtreeIfNeeded()
+        let menu = RecentDownloadsCard(isAtCorner: rootView.downloadTag.tail != .below, note: rootView.takeDownloadNote())
+        menu.actions = downloadActions(for: menu)
+        let (open, reveal, openFolder) = (menu.actions.openDownload, menu.actions.revealDownload, menu.actions.openDownloadsFolder)
+        // What leaves Aere for the file closes it.
+        menu.actions.openDownload = { [weak self] item in
+            open(item)
+            self?.dismissOverlay()
+        }
+        menu.actions.revealDownload = { [weak self] item in
+            reveal(item)
+            self?.dismissOverlay()
+        }
+        menu.onOpenFolder = { [weak self] in
+            openFolder()
+            self?.dismissOverlay()
+        }
+        menu.onLibrary = { [weak self] in self?.showLibrary(section: .downloads) }
+        menu.follow { [weak self] in self?.libraryDownloads() ?? [] }
+        let place: (OverlayCardView) -> Void = { [weak rootView] card in
+            if let menu = card as? RecentDownloadsCard { rootView?.placeDownloadsMenu(menu) }
+        }
+        presentCard(menu, .placed(place), identifier: "aere.downloadsMenuOverlay")
     }
 
     /// How many visited pages History lists.
     static let libraryHistoryLimit = 400
 
-    /// ⇧⌘L, Window ▸ Library, "Library", the footer's Library button: the drawer over the sidebar's column (closed
+    /// ⇧⌘L, Window ▸ Library, "Library", the downloads menu's Library: the drawer beside the sidebar (closed
     /// again by asking again). `section` opens it on that section (Downloads, Archived Tabs); asked with a section
     /// while it is open, it switches to that section instead of closing.
     func showLibrary(section: LibrarySection? = nil, filter: LibraryHistoryFilter? = nil) {
         commandBar.dismiss()
         if let card = libraryCard {
             if let section {
-                // (Review) Asked for a section (the download tag, + ▸ Downloads / Archived Tabs): show it, never close.
+                // (Review) Asked for a section (+ ▸ Downloads / Archived Tabs): show it, never close.
                 if card.sections.contains(section) { card.select(section) }
                 if let filter { card.setFilter(filter) }
             } else {
@@ -103,9 +144,9 @@ extension BrowserWindowController {
             }
             return
         }
-        // (Review) A drawer still leaving lands at once, so its page and the new one's never overlap.
-        for outgoing in rootView.outgoingOverlays where outgoing.card is LibraryCard {
-            (outgoing.card as? OverlayChoreography)?.landMotion()
+        // A drawer on its way out hands over from where it is (`LibraryPush.move`); one that only fades is over.
+        if rootView.libraryPush.target == 1 {
+            for outgoing in rootView.outgoingOverlays where outgoing.isDrawer { (outgoing.card as? OverlayChoreography)?.landMotion() }
         }
         noteMove(.library)
         let started = CFAbsoluteTimeGetCurrent()
@@ -134,12 +175,13 @@ extension BrowserWindowController {
             card.setNotice(text)
             if case .addedToEasel? = outcome { self.reloadLibrary(card, profileID: profileID) }
         }
-        // The sidebar's tab list turns away like a page while the drawer opens (not when the sidebar floats hidden).
-        card.opensFromTrailingEdge = rootView.isSidebarOnRight
-        card.pageSource = { [weak self] in
-            guard let self, !self.rootView.floatsSidebar else { return nil }
-            return self.rootView.sidebar.scrollView
-        }
+        card.isTrailing = rootView.isSidebarOnRight
+        card.push = rootView.libraryPush
+        // (On the window's paper, a Space's colour included.)
+        card.rail.appearance = rootView.sidebar.appearance
+        // A sidebar that slid in is pushed aside like a docked one, and stays while the drawer is open. One on its way out goes.
+        rootView.finishFloatingSlide()
+        if rootView.isSidebarRevealed { rootView.floating.holdForOverlay() }
         library.generation += 1
         let generation = library.generation
         let live = libraryLiveContent(profileID: profileID)
@@ -148,11 +190,16 @@ extension BrowserWindowController {
         card.followArtifacts { [weak self] in self?.libraryArtifacts(profileID: profileID) ?? [] }
         card.followDownloads { [weak self] in self?.libraryDownloads() ?? [] }
         rootView.downloadTag.fold()  // the drawer says it all now
-        presentCard(card, .drawer(trailing: rootView.isSidebarOnRight, inset: LibraryCard.inset), identifier: "aere.libraryOverlay")
+        presentCard(card, .drawer(trailing: rootView.isSidebarOnRight), identifier: "aere.libraryOverlay")
         card.layoutSubtreeIfNeeded()
         library.openCount += 1
         library.lastOpenSeconds = CFAbsoluteTimeGetCurrent() - started
         loadLibraryStored(into: card, profileID: profileID, generation: generation, started: started)
+    }
+
+    /// The sidebar beside the open Library opens something on the page: the Library lets it back.
+    func leaveLibrary() {
+        if libraryCard != nil { dismissOverlay() }
     }
 
     /// Reads the stored lists (archived Easels and Notes, note text, captures) and merges them into the card.
@@ -419,10 +466,10 @@ extension BrowserWindowController {
 
     /// Off the list with Undo; `trashing`: the file goes to the Trash when the Undo is over (see `DownloadCenter.letGo`). With
     /// the list cleared meanwhile Undo only saves the file.
-    private func removeDownloads(_ items: [DownloadItem], trashing: Bool = false, message: String, card: LibraryCard?) {
+    private func removeDownloads(_ items: [DownloadItem], trashing: Bool = false, message: String, card: (any DownloadListCard)?) {
         let downloads = engine.downloads
         if trashing, let item = items.first, !downloads.fileIsUnchanged(item) {
-            card?.setNotice("“\(item.displayName)” was changed or moved. Find it in Finder.")
+            say("“\(item.displayName)” was changed or moved. Find it in Finder.", in: card)
             AereSound.beep()
             return
         }
@@ -436,7 +483,7 @@ extension BrowserWindowController {
         showUndoToast(message) { [weak self] in
             let wasInTime = self?.workspace.deletions.cancel(ids) == true
             let isBack = downloads.putBack(ids)
-            self?.libraryCard?.downloadsChanged()
+            (self?.rootView.overlay?.card as? any DownloadListCard)?.downloadsChanged()
             if wasInTime, trashing, !isBack, let item = items.first {
                 self?.rootView.pageNotice.show("“\(item.displayName)” stays where it is. The list was cleared.", kind: .info)
                 return true
@@ -444,12 +491,18 @@ extension BrowserWindowController {
             return isBack
         }
         card?.downloadsChanged()
-        card?.setNotice(message)
+        (card as? LibraryCard)?.setNotice(message)
+    }
+
+    /// The Library has a line for what was done; the recent downloads menu leaves it to the page's notice.
+    private func say(_ text: String, in card: (any DownloadListCard)?) {
+        if let library = card as? LibraryCard { library.setNotice(text) } else { rootView.pageNotice.show(text, kind: .info) }
     }
 
     // MARK: Actions
 
-    private func libraryActions(for card: LibraryCard) -> LibraryActions {
+    /// What can be done with a download, from the Library or the recent downloads menu.
+    func downloadActions(for card: any DownloadListCard) -> LibraryActions {
         var actions = LibraryActions()
         actions.openDownload = { [weak self] item in self?.engine.downloads.open(item) }
         actions.revealDownload = { [weak self] item in self?.engine.downloads.reveal(item) }
@@ -464,19 +517,24 @@ extension BrowserWindowController {
         actions.resumeDownload = { [weak self] item in self?.engine.downloads.resume(item) }
         actions.retryDownload = { [weak self] item in self?.engine.downloads.retry(item) }
         actions.keepOriginalDownloadName = { [weak self] item in self?.engine.downloads.restoreOriginalName(item) }
-        actions.copyDownloadLink = { [weak card] item in
+        actions.copyDownloadLink = { [weak self, weak card] item in
             guard let url = item.sourceURL else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url.absoluteString, forType: .string)
-            card?.setNotice("Copied the download link")
+            self?.say("Copied the download link", in: card)
         }
         actions.openDownloadsFolder = { [weak self] in self?.engine.downloads.openFolder() }
+        actions.markDownloadsSeen = { [weak self] ids in self?.markDownloadsSeen(ids) }
+        return actions
+    }
+
+    private func libraryActions(for card: LibraryCard) -> LibraryActions {
+        var actions = downloadActions(for: card)
         actions.clearDownloads = { [weak self, weak card] in
             guard let self else { return }
             self.removeDownloads(self.engine.downloads.items.filter { self.listsDownload($0) }, message: "Cleared the list. The files stay.",
                                  card: card)
         }
-        actions.markDownloadsSeen = { [weak self] ids in self?.markDownloadsSeen(ids) }
         actions.favicon = { [weak self] url in
             guard let self, let url, let profile = self.currentProfile?.tabProfile else { return nil }
             return self.workspace.engine.favicon(for: url, profile: profile)
@@ -502,11 +560,10 @@ extension BrowserWindowController {
                 card?.remove([entry.id])
                 if self.currentSpaceID != space.id, self.workspace.space(space.id) != nil {
                     // (Review) The slide lands on the Space's saved selection: make that the restored tab first, and
-                    // put the tab list back at once so the outgoing list doesn't slide out empty.
+                    // (Projects) its side the tabs: or the slide would land on the Space's chats.
                     self.workspace.setSelectedItem(item.id, in: space)
-                    ProjectSides.set(.tabs, for: space.id)  // or the slide would land on its chats
+                    ProjectSides.set(.tabs, for: space.id)
                     self.dismissOverlay()
-                    card?.landMotion()
                     self.switchToSpace(space.id, animated: true)
                 } else {
                     self.dismissOverlay()
