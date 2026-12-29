@@ -311,17 +311,21 @@ nonisolated enum PageLookScript {
         for (const part of ['::before', '::after']) {
           const own = getComputedStyle(el, part);
           if (own.position !== 'absolute' || !(parseInt(own.zIndex) < 0) || /^(none|normal)$/.test(own.content)) { continue; }
+          // (One that comes in under the pointer.)
+          if (own.opacity < 0.5 || own.visibility !== 'visible' || own.transform !== 'none' || own.scale !== 'none' || own.clipPath !== 'none') { continue; }
           if (parseFloat(own.width) >= el.offsetWidth * 0.9 && parseFloat(own.height) >= el.offsetHeight * 0.9) { return groundState(own.backgroundColor); }
         }
         return null;
       };
-      /// Words can lie on a box beside them (a switch's black half): whether that one stays as it was made. null: there is none.
+      /// Words can lie on a box beside them (a switch's black half): whether that one stays as it was made. null: there is
+      /// none, or it has a picture.
       const besideState = (el, kept) => {
         const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
         for (let one = el.previousElementSibling, n = 0; one && n < 6; one = one.previousElementSibling, n += 1) {
-          if (groundState(getComputedStyle(one).backgroundColor) === null) { continue; }
+          const css = getComputedStyle(one), isImage = css.backgroundImage !== 'none' || !!pictureIn(one);
+          if (!isImage && groundState(css.backgroundColor) === null) { continue; }
           const b = one.getBoundingClientRect(), how = markOf(one);
-          if (b.left <= x && b.right >= x && b.top <= y && b.bottom >= y) { return how === 'keep' || (kept && how !== 'turn'); }
+          if (b.left <= x && b.right >= x && b.top <= y && b.bottom >= y) { return isImage ? null : how === 'keep' || (kept && how !== 'turn'); }
         }
         return null;
       };

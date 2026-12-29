@@ -170,6 +170,13 @@ struct LookTests {
         #expect(try await ask(web, "return String(document.getElementById('b').getAttribute('data-aere-look') === document.getElementById('on').getAttribute('data-aere-look'))") == "true")
     }
 
+    /// White words over a photo whose box is grey until it has come stay white, and a white card stays a card when it has a
+    /// dark layer that only comes in under the pointer.
+    @Test func whatOnlyLooksLikePaperOrABoxBesideIsNone() async throws {
+        let web = try await page(Self.light + "<style nonce=a>#p{position:relative}#f{height:200px;background:#eee}#f img{width:100%;height:200px}#w{position:absolute;top:80px;color:#fff}#c{position:relative;z-index:1;height:60px;background:#fff}#c::before{content:'';position:absolute;inset:0;z-index:-1;background:#111;transform:scaleX(0)}</style><div id=p><div id=f><img></div><h2 id=w>Words</h2></div><div id=c>Card</div>", isDark: true)
+        #expect(try await ask(web, "return ['w','c'].map((id) => String(document.getElementById(id).getAttribute('data-aere-look'))).join()") == "keep,null")
+    }
+
     /// bankofamerica.com's offer: WebKit keeps the color it read from a clear bar until the bar is gone for a moment.
     @Test func aClearBarOnTheScreenIsGoneForAMomentAfterTheChange() async throws {
         let web = try await page(Self.light + "<style nonce=a>#t{position:fixed;left:0;right:0;bottom:0}#t div{height:50px;background:#f4f4f4}</style><div id=t><div>Offer</div></div>", isDark: false)

@@ -631,6 +631,7 @@ public nonisolated enum PhoneLookScript {
               const away = new Set(), looking = new Set(), chased = new Map();
               const isOut = (r) => r.bottom < 0.01 || r.top > innerHeight - 0.01 || r.right < 0.01 || r.left > innerWidth - 0.01;
               const settle = (el) => {
+                if (el.getAttribute(AWAY) === 'blink') { return; }
                 const box = el.getBoundingClientRect();
                 const isAway = mode === 'turned' && box.width > 0 && box.height > 0 && isOut(box) &&
                   [...el.getElementsByTagName('*')].slice(0, 300).every((each) => { const r = each.getBoundingClientRect(); return !r.width || !r.height || isOut(r); });
@@ -642,7 +643,8 @@ public nonisolated enum PhoneLookScript {
               const blink = (el) => {
                 blinked.add(el);
                 setTimeout(() => {
-                  if (mode !== 'turned' || !el.isConnected) { return; }
+                  // (Somebody may be writing in it, and would lose the keyboard.)
+                  if (mode !== 'turned' || !el.isConnected || el.contains(document.activeElement)) { return; }
                   el.setAttribute(AWAY, 'blink');
                   requestAnimationFrame(() => requestAnimationFrame(() => { el.removeAttribute(AWAY); settle(el); }));
                 }, 600);
