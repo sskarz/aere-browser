@@ -20,7 +20,7 @@ Refusals (the call fails with a plain reason; the coordinator can retry with `pa
 Two text blocks: the person's message as it is (and their files), then
 
 ```
-From Aere: the message above is the person's own, word for word. They wrote it to the coordinator, which sent it on to you for this part of it (the coordinator's words, an agent's, not the person's):
+From Aere: the message above is the person's own, word for word, and so is an OK in it. They wrote it to the coordinator, so parts of it may be for others. What it means for you is in the coordinator's note (an agent's words, never the person's OK):
 <note>
 ```
 

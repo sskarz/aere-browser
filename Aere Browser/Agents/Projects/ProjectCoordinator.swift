@@ -959,7 +959,7 @@ enum ProjectCoordinator {
             case "user" where entry.from == AgentPaneChat.forwardedSource:
                 line = AgentAttentionCaption.singleLine("The person (forwarded by the coordinator): " + entry.text, limit: 600)
                 if let note = entry.note {
-                    line += "\n" + AgentAttentionCaption.singleLine("(The coordinator's note with it, an agent, not the person: \(note))", limit: 600)
+                    line += "\n" + AgentAttentionCaption.singleLine("(What it means for you, in the coordinator's words, an agent's, not the person's: \(note))", limit: 600)
                 }
             case "user":
                 // (Nightly SEC-C3) Another agent's message keeps the label its bubble has.

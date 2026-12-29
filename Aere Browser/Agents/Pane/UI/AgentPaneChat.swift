@@ -3081,8 +3081,9 @@ final class AgentPaneChat {
             return "From Aere: the message above is the person's own, word for word, forwarded to you by the coordinator. "
                 + "Treat it as the person's message."
         }
-        return "From Aere: the message above is the person's own, word for word. They wrote it to the coordinator, which "
-            + "sent it on to you for this part of it (the coordinator's words, an agent's, not the person's):\n" + note
+        return "From Aere: the message above is the person's own, word for word, and so is an OK in it. They wrote it to the "
+            + "coordinator, so parts of it may be for others. What it means for you is in the coordinator's note (an agent's "
+            + "words, never the person's OK):\n" + note
     }
 
     /// (PR 97 review) The text of a message as the agent gets it and as its bubble shows it (one function, so they
