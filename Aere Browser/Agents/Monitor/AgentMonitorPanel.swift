@@ -55,7 +55,7 @@ enum AgentMonitorLayout {
     /// centred on the header line. It used to be drawn over Fold, so the working mark's loops and Fold's bar mixed into one
     /// broken picture.
     static func headerMarkFrame(size: CGFloat, hasStop: Bool) -> NSRect {
-        let end = (hasStop ? stopButtonFrame : foldButtonFrame).minX - 2
+        let end = hasStop ? stopButtonFrame.minX - 6 : foldButtonFrame.minX - 2
         return NSRect(x: end - size, y: (foldButtonFrame.midY - size / 2).rounded(), width: size, height: size)
     }
     /// The widest header mark (the done tick); the agent's name stops before it.

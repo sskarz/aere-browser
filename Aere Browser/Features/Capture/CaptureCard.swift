@@ -42,7 +42,8 @@ final class CaptureCard: OverlayCardView {
     let pixelSize: NSSize
     /// How the preview was last laid out (tests and the play-test read it).
     private(set) var previewFit: CapturePreviewFit?
-    private let caption = ScribbleLabels.body("", size: 12)
+    /// Shows the size alone; VoiceOver also hears that it is pixels, and of what (a plain label would only say its text).
+    private let caption = PrivacyReportLabel.make("", size: 12)
     private let noticeLabel = ScribbleLabels.body("", size: 12, swatch: .ink, weight: .medium)
     private(set) var copyButton: ScribbleNSButton!
     private(set) var saveButton: ScribbleNSButton!
@@ -77,7 +78,7 @@ final class CaptureCard: OverlayCardView {
         ScribbleLabels.identify(previewScroll, "aere.capturePreview", label: "Preview")
         caption.stringValue = "\(pixelWidth.formatted()) × \(pixelHeight.formatted())"
         ScribbleLabels.identify(caption, "aere.captureCaption", label: "Size")
-        caption.setAccessibilityValue("\(caption.stringValue) px · \(kind == .region ? "Region" : "Whole page")")
+        caption.reportValue = "\(caption.stringValue) px · \(kind == .region ? "Region" : "Whole page")"
         ScribbleLabels.identify(noticeLabel, "aere.captureNotice", label: "Notice")
         // (Polish 2026-12-13) The notice wraps onto as many lines as it needs and the card grows: cut in the middle it
         // hid the part that matters ("…screens of about 78 were captured" without how many were kept).
