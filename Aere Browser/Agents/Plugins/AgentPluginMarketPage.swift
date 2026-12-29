@@ -151,7 +151,7 @@ final class AgentPluginMarketPage: SettingsFormView {
         let has = board.look(.opencode).setup.plugins.contains { $0.slug == package.name }
         let add = ScribbleNSButton.flat(has ? "Added" : "Add to OpenCode", identifier: "aere.plugins.npm.add", style: .primary, target: self, action: #selector(addPackage))
         add.isEnabled = !has
-        let notes = [package.summary, [package.maker.map { "By \($0)" } ?? "", "Version \(package.version)"].filter { !$0.isEmpty }.joined(separator: " · ")].filter { !$0.isEmpty }.map(SettingsText.note)
+        let notes = [package.summary, [package.maker.map { "By \($0)" } ?? "", "Version \(package.version)"].filter { !$0.isEmpty }.joined(separator: " · ")].filter { !$0.isEmpty }.map { SettingsText.note($0) }
         let runs = SettingsText.note("Runs its own code in every OpenCode chat.")
         runs.textColor = AereTheme.Swatch.warningText.nsColor
         ScribbleLabels.identify(runs, "aere.plugins.npm.runs")
@@ -367,7 +367,7 @@ final class AgentPluginPage: SettingsFormView {
     private func rows(_ contents: [(contents: ProjectPluginContents, kinds: [AgentPaneAgentKind])]) -> [SettingsRowView] {
         contents.flatMap { found, kinds -> [SettingsRowView] in
             let id = "aere.plugins.inside.\(kinds[0].rawValue)", names = kinds.map { AereAgent(kind: $0).displayName }.formatted(.list(type: .and))
-            func notes(_ lines: [String]) -> [NSTextField] { ((contents.count > 1 ? ["For \(names)"] : []) + lines).filter { !$0.isEmpty }.map(SettingsText.note) }
+            func notes(_ lines: [String]) -> [NSTextField] { ((contents.count > 1 ? ["For \(names)"] : []) + lines).filter { !$0.isEmpty }.map { SettingsText.note($0) } }
             var rows = [SettingsRowView(rowID: id + ".brings", label: ProjectPluginWords.brings(found), notes: notes([ProjectPluginWords.places(found)]))]
             let keys = found.keyNames.map { ProjectPluginWords.ask($0, in: found) }
             if !keys.isEmpty { rows.append(SettingsRowView(rowID: id + ".keys", label: "Needs \(keys.formatted(.list(type: .and)))", notes: notes([]))) }

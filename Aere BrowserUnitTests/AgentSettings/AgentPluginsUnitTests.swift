@@ -9,7 +9,7 @@ import XCTest
 @MainActor
 final class AgentPluginsUnitTests: AereUnitTestCase {
     /// Answers by the first two words and keeps every call.
-    final class Recorder: @unchecked Sendable {
+    nonisolated final class Recorder: @unchecked Sendable {
         private let lock = NSLock()
         private var _calls: [[String]] = []
         var outputs: [String: AgentToolsRunResult] = [:]
@@ -26,7 +26,7 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
     }
 
     /// Codex's app-server: answers by method, and keeps what it was asked.
-    final class Line: @unchecked Sendable {
+    nonisolated final class Line: @unchecked Sendable {
         private let lock = NSLock()
         private var _asked: [(method: String, params: AgentJSON)] = []
         private var _closed = 0
@@ -48,7 +48,7 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
     }
 
     /// OpenCode's plugins that are off, kept here and not in the app's own settings.
-    final class Shelf: @unchecked Sendable {
+    nonisolated final class Shelf: @unchecked Sendable {
         private let lock = NSLock()
         private var off: [OpenCodePluginsHarness.Off] = []
         var all: [OpenCodePluginsHarness.Off] { lock.withLock { off } }

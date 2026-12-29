@@ -12,6 +12,7 @@
 
 import AppKit
 import Foundation
+import SwiftUI
 
 // MARK: - The agents
 
@@ -65,7 +66,7 @@ final class AgentPluginTabButton: SettingsSidebarButton, SettingsFindable {
 }
 
 final class AgentPluginTabsView: FlippedDrawnView, SettingsMeasured {
-    let buttons = AgentPluginsBoard.kinds.map(AgentPluginTabButton.init)
+    let buttons = AgentPluginsBoard.kinds.map { AgentPluginTabButton($0) }
     var onPick: ((AgentPaneAgentKind) -> Void)?
     var chosen: AgentPaneAgentKind? {
         didSet {

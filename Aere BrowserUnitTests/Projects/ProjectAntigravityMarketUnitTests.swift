@@ -57,7 +57,7 @@ final class ProjectAntigravityMarketUnitTests: AereUnitTestCase {
         XCTAssertEqual(notes.logo, "https://www.gstatic.com/antigravity/plugins/acme-notes/logo.svg")
         XCTAssertNil(found[1].logo, "only from its own server")
         XCTAssertEqual(notes.offers, [.init(market: .antigravity, source: .init(ref: sum, archive: "https://www.gstatic.com/antigravity/plugins/acme-notes/acme-notes.zip?v=abababababab"),
-                                            version: "1.2")])
+                                            version: "1.2", slug: "acme-notes")])
         XCTAssertEqual(found[1].kind, .data)
         XCTAssertNil(notes.offers[0].source.page)
     }
