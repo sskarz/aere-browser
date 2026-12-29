@@ -139,12 +139,12 @@ struct ProjectNoteLine: Equatable {
     }
 
     /// (2026-12-29, one message when the work is done) What the coordinator wrote while other threads still worked, by entry id: its
-    /// note says so (`RemoteEntry.foldsAnswer`). The note's line opens it.
+    /// note is marked so (`AgentPaneEntry.foldsAnswer`). The note's line opens it.
     static func foldedAnswers(_ entries: [AgentPaneEntry]) -> Set<Int> {
         var folded: Set<Int> = [], folds = false
         for entry in entries {
             switch entry.kind {
-            case .user(let text, _): folds = RemoteEntry.foldsAnswer(to: text, from: entry.from)
+            case .user: folds = entry.foldsAnswer
             // (It asked the person in that turn: what it says to the answer is for them.)
             case .card(let card): if case .answered = card.kind { folds = false }
             case .agent where folds: folded.insert(entry.id)
@@ -298,10 +298,10 @@ struct ProjectNoteLine: Equatable {
             switch entry.kind {
             case .agent(let text) where !text.isEmpty: wrote = true
             case .card(let card): if wrote, case .answered = card.kind { return nil }
-            case .user(let text, _):
+            case .user:
                 if entry.joinedTurn { continue }  // (Codex's questions) an answer given meanwhile
                 // (What is folded away doesn't show: it still reads.)
-                if wrote, !RemoteEntry.foldsAnswer(to: text, from: entry.from) { return nil }
+                if wrote, !entry.foldsAnswer { return nil }
                 guard entry.from == AgentPaneChat.aereNoteSource, let threads = note(of: entry)?.threads, !threads.isEmpty else { return nil }
                 switch threads.count {
                 case 1: return "Reading what \(threads[0].name) found"

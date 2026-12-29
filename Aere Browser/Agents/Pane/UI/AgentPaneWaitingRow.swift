@@ -25,7 +25,7 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
     /// The steps are open (or the answer a note opens).
     private let isOpen: Bool
     /// An answer that is folded into a passing note.
-    private let isPartOfNote: Bool
+    let isPartOfNote: Bool
     /// How high the row was at `width` when it was last there.
     private let known: Known?
 

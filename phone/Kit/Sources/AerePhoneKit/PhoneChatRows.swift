@@ -140,7 +140,7 @@ public struct PhoneNoteLine: Equatable, Sendable {
     static func foldedAnswers(_ entries: [RemoteEntry]) -> Set<Int> {
         var folded: Set<Int> = [], folds = false
         for entry in entries {
-            if entry.kind == "user" { folds = RemoteEntry.foldsAnswer(to: entry.text, from: entry.from) } else if folds, entry.kind == "agent" { folded.insert(entry.id) }
+            if entry.kind == "user" { folds = entry.foldsAnswer == true } else if folds, entry.kind == "agent" { folded.insert(entry.id) }
             // (It asked the person in that turn: what it says to the answer is for them.)
             if folds, entry.kind == "card", case .answered? = RemoteCard(entry)?.kind { folds = false }
         }
@@ -273,7 +273,7 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
         var firstLine: Int?, owner: Int?, ownsSteps = false, passedFolded = false, held: [Int: [RemoteEntry]] = [:]
         for (index, entry) in entries.enumerated() {
             if entry.kind == "user" {
-                owner = inCoordinator && RemoteEntry.foldsAnswer(to: entry.text, from: entry.from) ? (lines[index] == nil ? firstLine : index) : nil
+                owner = inCoordinator && entry.foldsAnswer == true ? (lines[index] == nil ? firstLine : index) : nil
                 ownsSteps = owner != nil
             }
             if let owner, folded.contains(entry.id) || ownsSteps && isSteps(entry) && entry.id != live && !open.contains(entry.id) {
@@ -380,7 +380,7 @@ public enum PhoneWork: Equatable, Sendable {
             if wrote, entry.kind == "card", case .answered? = RemoteCard(entry)?.kind { return nil }
             guard entry.kind == "user" else { continue }
             // (What is folded away doesn't show: it still reads.)
-            if wrote, !RemoteEntry.foldsAnswer(to: entry.text, from: entry.from) { return nil }
+            if wrote, entry.foldsAnswer != true { return nil }
             guard entry.from == RemoteEntry.threadUpdates, let count = PhoneNoteLine.of(entry, inCoordinator: true)?.threads.count, count > 0 else { return nil }
             return count == 1 ? "Reading a report" : "Reading \(count) reports"
         }

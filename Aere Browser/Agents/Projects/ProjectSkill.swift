@@ -74,7 +74,7 @@ nonisolated enum ProjectSkill {
 
     Threads: call `update_status` when your focus changes; call `report` when done, naming any artifacts (a4).
 
-    Report in one or two sentences when you finish, get blocked or need the person: what you did, where (branch or files), what's next. Add `done: true` once nothing is left for you; not while a PR waits for review or you wait on anyone. Add `stuck: true` when you can't go on without help: the coordinator and the person hear of it at once. Unsure what the project wants: `ask_coordinator`. Use the other thread tools only when your work depends on another thread.
+    Report in one or two sentences when you finish, get blocked or need the person: what you did, where (branch or files), what's next. Add `done: true` once nothing is left for you; not while a PR waits for review or you wait on anyone. Unsure what the project wants: `ask_coordinator`. Use the other thread tools only when your work depends on another thread.
 
     ## Working beside other threads
 

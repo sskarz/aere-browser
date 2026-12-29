@@ -461,7 +461,7 @@ enum ProjectInbox {
     static func waitingNotes(in project: UUID) -> [String] { notes[project] ?? [] }
 
     /// The message a batch of notes goes as: what happened, in Aere's words, with the threads' text fenced as data.
-    /// `now`: what the coordinator does about it, all in the first line (`RemoteEntry.foldsAnswer` reads it there). No lines:
+    /// `now`: how things stand (`tellNow`), in the first line. No lines:
     /// only that.
     static func noteMessage(_ lines: [String], now: String = noteIsInformation) -> String {
         guard !lines.isEmpty else { return "No new thread updates. " + now }
@@ -473,11 +473,13 @@ enum ProjectInbox {
 
     nonisolated static let noteIsInformation = "If nothing needs doing, end your turn without replying."
 
-    /// What the coordinator does about the notes that go now, and whether the person has heard of everything after that.
-    /// `atWork`: the threads still at work ("t1"), without those the notes are about (what they reported is news now). `owes`: what it answered before was folded. `isDue`: for so long that the
-    /// person hears what is done so far.
-    /// `waiting`: those in the middle of their work that wait for the person's answer.
-    static func tellNow(atWork: [String], waiting: [String] = [], owes: Bool, isUrgent: Bool, hasProblem: Bool, isDue: Bool) -> (words: String, isAll: Bool) {
+    /// What Aere's note says about how things stand: facts, no orders (2026-12-29, Sanskar: nothing forces how an agent works). What it
+    /// does about them is the coordinator's.
+    /// `atWork`: the threads still at work ("t1"), without those the notes are about (what they reported is news now). `waiting`: those in
+    /// the middle of their work that wait for the person's answer. `owes`: what it answered before was folded. `isDue`: for so long that
+    /// the person hears what is done so far.
+    /// `isAll`: the person has heard of everything after that. `folds`: what it answers is folded into the note's line.
+    static func tellNow(atWork: [String], waiting: [String] = [], owes: Bool, isUrgent: Bool, hasProblem: Bool, isDue: Bool) -> (words: String, isAll: Bool, folds: Bool) {
         func say(_ threads: [String], _ one: String, _ many: String) -> String {
             let shown = threads.prefix(6), more = threads.count - shown.count
             let names = more > 0 ? shown.joined(separator: ", ") + " and \(more) more"
@@ -486,16 +488,15 @@ enum ProjectInbox {
         }
         let still = say(atWork, "still works", "still work") + say(waiting, "waits for the person's answer", "wait for the person's answer")
         let isLast = atWork.isEmpty && waiting.isEmpty
-        let rest = isLast && owes ? " No other thread is working: tell the person in the same message what came of all of them." : ""
-        if hasProblem { return (still + "Help with what failed or is stuck if you can, and tell the person now." + rest, isLast) }
+        let seen = "The person sees what you write now" + (owes ? "; your earlier answers to these updates are folded away." : ".")
+        let last = "No other thread is working. " + seen
+        if hasProblem { return ((isLast && owes ? "No other thread is working. " : still) + seen, isLast, false) }
         // (A question: its card is in front of the person already.)
-        if isUrgent { return (still + noteIsInformation + rest, isLast) }
-        if isLast {
-            return (owes ? "No other thread is working: tell the person in one message what came of all of them." : noteIsInformation, true)
-        }
-        if owes, isDue { return (still + "Tell the person in one message what is done so far.", true) }
-        return (still + RemoteEntry.foldsAnswerWords + ": start what can go on, and tell the person in one message when all are done. "
-            + "Ask the person only with your question tool. " + noteIsInformation, false)
+        if isUrgent { return (still + noteIsInformation + (isLast && owes ? " " + last : ""), isLast, false) }
+        if isLast { return (owes ? last : noteIsInformation, true, false) }
+        if owes, isDue { return (still + seen, true, false) }
+        return (still + "What you write now is folded away; the person sees what you write once no thread works. Question cards show at once. "
+            + noteIsInformation, false, true)
     }
 
     private static func scheduleDelivery(_ project: UUID, after delay: Duration) {
@@ -580,6 +581,7 @@ enum ProjectInbox {
         let now = tellNow(atWork: names(open.filter(isAtWork)), waiting: names(open.filter { !isAtWork($0) }), owes: owedSince[project] != nil, isUrgent: urgent[project] != nil, hasProblem: hasProblem.contains(project),
                           isDue: isDue(project))
         guard coordinator.deliver(noteMessage(lines, now: now.words), from: AgentPaneChat.aereNoteSource) else { return false }
+        if now.folds, let note = coordinator.entries.last(where: { $0.from == AgentPaneChat.aereNoteSource }) { coordinator.setFoldsAnswer(true, to: note.id) }
         if now.isAll {
             // (Owed until it was said: `turnEnded`.)
             telling.insert(project)
@@ -624,10 +626,36 @@ enum ProjectInbox {
         guard sortedNotes(project).go.isEmpty else { return scheduleDelivery(project, after: .zero) }
         // (The end of the coordinator's turn looks again. Also past `maxNotesWithoutPerson`: it comes once, after a note that counted.)
         guard let coordinator = liveCoordinator(in: project),
-              coordinator.phase == .ready || coordinator.phase == .resting, coordinator.queuedMessages.isEmpty, !coordinator.needsAnswer,
-              tell(coordinator, [], in: project) else { return }
+              coordinator.phase == .ready || coordinator.phase == .resting, coordinator.queuedMessages.isEmpty, !coordinator.needsAnswer else { return }
+        // (All ended: what it wrote last stands there now, without a turn for it.)
+        if !isWorking, let (note, words) = newestFolded(coordinator) {
+            coordinator.setFoldsAnswer(false, to: note)
+            owedSince[project] = nil
+            saveSoon(project)
+            return awayDigestIfQuiet(project, told: words)
+        }
+        guard tell(coordinator, [], in: project) else { return }
         notesSincePerson[project, default: 0] += 1
         saveSoon(project)
+    }
+
+    /// The note whose folded answer is the newest thing the coordinator wrote, and that answer. nil: it wrote nothing, or something was said
+    /// in the open since (then it would stand too far up to be seen).
+    private static func newestFolded(_ coordinator: AgentPaneChat) -> (note: Int, words: String)? {
+        let folded = ProjectNoteLine.foldedAnswers(coordinator.entries)
+        var words: String?
+        for entry in coordinator.entries.reversed() {
+            switch entry.kind {
+            case .agent(let text) where !text.isEmpty:
+                guard folded.contains(entry.id) else { return nil }
+                words = words ?? text
+            case .user:
+                if entry.joinedTurn { continue }
+                if entry.foldsAnswer { if let words { return (entry.id, words) } } else if entry.from == nil || entry.from == AgentPaneChat.aereNoteSource { return nil }
+            default: continue
+            }
+        }
+        return nil
     }
 
     /// The person wrote to the coordinator: it answers them now, and what is done so far has time again.

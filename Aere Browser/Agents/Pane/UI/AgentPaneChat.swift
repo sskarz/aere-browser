@@ -74,6 +74,8 @@ struct AgentPaneEntry: Equatable {
     var isOnCard = false
     /// (Codex's questions) A `.user` message that went into a running turn from a card: no turn began with it.
     var joinedTurn = false
+    /// (2026-12-29) `RemoteEntry.foldsAnswer`: Aere's note to a coordinator while other threads still work.
+    var foldsAnswer = false
 }
 
 /// (2026-12-17, forwarded messages) What goes with a message of the person's that the coordinator forwards to a thread:
@@ -687,7 +689,7 @@ final class AgentPaneChat {
     var unsentDraft: String?
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
     /// doesn't know them); shown first in a chat that starts again.
-    var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?)]?
+    var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool)]?
     /// (2026-12-16) The saved rows are in (`showSavedEntries`), before the agent started: nothing it replays is drawn.
     private var showsSavedEntries = false
     private var hadSavedEntries = false
@@ -1959,6 +1961,7 @@ final class AgentPaneChat {
                 appendEntry(row.kind)
                 entries[entries.count - 1].from = row.from
                 entries[entries.count - 1].isReplayed = row.isReplayed
+                entries[entries.count - 1].foldsAnswer = row.foldsAnswer
             }
         }
         dropReplayedEntries()
@@ -2532,6 +2535,7 @@ final class AgentPaneChat {
             entries[entries.count - 1].from = item.from
             entries[entries.count - 1].note = item.note
             entries[entries.count - 1].typed = item.typed
+            entries[entries.count - 1].foldsAnswer = item.folds
         }
         if isCoordinator { ProjectDeletion.pendingThreads.keys.forEach(setCardsAside) }
         savedEntryCount = entries.count
@@ -4201,7 +4205,7 @@ final class AgentPaneChat {
         let waitsForBackground = isWorkingInBackground
         // (2026-12-29) What a coordinator writes while other threads still work is folded: nothing to look at yet.
         let isFolded = isCoordinator && lastTurnWentWell && entries.last { switch $0.kind { case .agent, .user: true; default: false } }.map { last in
-            if case .user(let text, _) = last.kind { RemoteEntry.foldsAnswer(to: text, from: last.from) } else { ProjectNoteLine.foldedAnswers(entries).contains(last.id) }
+            last.foldsAnswer || ProjectNoteLine.foldedAnswers(entries).contains(last.id)
         } ?? false
         if !isOnScreen(), !waitsForBackground, !isFolded { hasUnseenFinish = true }
         releaseSlot()
@@ -5444,6 +5448,16 @@ final class AgentPaneChat {
         while !revealBacklog.isEmpty, phase == .running, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    /// (2026-12-29) Whether what is answered to Aere's note `id` is folded into its line.
+    func setFoldsAnswer(_ folds: Bool, to id: Int) {
+        guard let note = entries.firstIndex(where: { $0.id == id }), entries[note].foldsAnswer != folds else { return }
+        entries[note].foldsAnswer = folds
+        // (The rows of the answers are drawn anew with it.)
+        for index in note..<entries.count { markDirty(index) }
+        ProjectCoordinator.persist(self)
+        if !folds, !isOnScreen() { hasUnseenFinish = true }
     }
 
     private func markDirty(_ index: Int) {

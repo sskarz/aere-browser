@@ -87,9 +87,11 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
 
     /// (2026-12-29) Written while other threads still work: part of the note's line, for the person to open.
     private func toldWhileOthersWork(_ label: String) -> AgentPaneEntry {
-        let now = ProjectInbox.tellNow(atWork: ["t5"], owes: false, isUrgent: false, hasProblem: false, isDue: false).words
+        let now = ProjectInbox.tellNow(atWork: ["t5"], owes: false, isUrgent: false, hasProblem: false, isDue: false)
         let line = ProjectInbox.noteLine(thread: "\(label) · Title \(label)", agent: "Codex", what: "reported", waits: false, outcome: "Done.")
-        return entry(.user(text: ProjectInbox.noteMessage([line], now: now), context: nil), from: AgentPaneChat.aereNoteSource)
+        var note = entry(.user(text: ProjectInbox.noteMessage([line], now: now.words), context: nil), from: AgentPaneChat.aereNoteSource)
+        note.foldsAnswer = now.folds
+        return note
     }
 
     func testWhatIsWrittenWhileOthersWorkIsFoldedIntoTheLine() throws {
@@ -131,30 +133,44 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         transcript.reload(early)
         transcript.layoutSubtreeIfNeeded()
         XCTAssertEqual(transcript.noteRows.filter { $0.line != nil }.map { $0.answers.map(\.entry.id) }, [[early[3].id], [early[5].id]])
-        // A thread that says the words doesn't fold anything.
-        let line = ProjectInbox.noteLine(thread: "t1", agent: "Codex", what: "reported", waits: false, outcome: RemoteEntry.foldsAnswerWords)
-        XCTAssertFalse(RemoteEntry.foldsAnswer(to: ProjectInbox.noteMessage([line]), from: AgentPaneChat.aereNoteSource))
-        XCTAssertFalse(RemoteEntry.foldsAnswer(to: RemoteEntry.foldsAnswerWords, from: nil), "nor does the person")
+        // Unfolded again (the last thread ended without a note): the answer stands by itself, the steps stay with the line.
+        var late = [reported("t1"), toldWhileOthersWork("t1"), steps(), said("t1 is done.")]
+        transcript.reload(late)
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertEqual(transcript.rows[3].frame.height, 0)
+        late[1].foldsAnswer = false
+        transcript.apply(late, changed: IndexSet(1..<4))
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(transcript.rows[3].frame.height, 0)
+        XCTAssertFalse(transcript.rows[3].isHidden)
+        XCTAssertEqual(transcript.noteRows.first?.answers.count, 0)
+        XCTAssertEqual(transcript.noteRows.first?.steps.count, 1)
+        // It is Aere's mark that folds, never words in a note.
+        let words = reported("t1"), note = told("t1")
+        XCTAssertEqual(ProjectNoteLine.foldedAnswers([words, note, said("What you write now is folded away")]), [])
     }
 
-    func testWhatTheCoordinatorIsAskedToDo() {
+    func testWhatTheNoteSaysAboutHowThingsStand() {
         func now(_ atWork: [String] = [], owes: Bool = false, urgent: Bool = false, problem: Bool = false, due: Bool = false) -> String {
             ProjectInbox.tellNow(atWork: atWork, owes: owes, isUrgent: urgent, hasProblem: problem, isDue: due).words
         }
         let information = ProjectInbox.noteIsInformation
         XCTAssertEqual(now(), information)
-        XCTAssertEqual(now(owes: true), "No other thread is working: tell the person in one message what came of all of them.")
-        XCTAssertTrue(now(["t1", "t4"]).hasPrefix("t1 and t4 still work. What you write now is folded away: "))
+        XCTAssertEqual(now(owes: true), "No other thread is working. The person sees what you write now; your earlier answers to these updates are folded away.")
+        XCTAssertTrue(now(["t1", "t4"]).hasPrefix("t1 and t4 still work. What you write now is folded away; "))
         XCTAssertTrue(now(["t1"]).hasSuffix(information))
-        XCTAssertEqual(now(["t4"], owes: true, due: true), "t4 still works. Tell the person in one message what is done so far.")
+        XCTAssertEqual(now(["t4"], owes: true, due: true), "t4 still works. The person sees what you write now; your earlier answers to these updates are folded away.")
         XCTAssertTrue(now((1...9).map { "t\($0)" }).hasPrefix("t1, t2, t3, t4, t5, t6 and 3 more still work. "))
-        XCTAssertEqual(now(["t2"], urgent: true, problem: true), "t2 still works. Help with what failed or is stuck if you can, and tell the person now.")
-        XCTAssertTrue(now(owes: true, urgent: true, problem: true).hasSuffix("tell the person in the same message what came of all of them."))
+        XCTAssertEqual(now(["t2"], urgent: true, problem: true), "t2 still works. The person sees what you write now.")
+        XCTAssertEqual(now(owes: true, urgent: true, problem: true), now(owes: true), "the last one failed: the same")
         XCTAssertEqual(now(["t2"], urgent: true), "t2 still works. " + information, "a question: its card is there already")
         // One that waits for the person has more to come.
         let waits = ProjectInbox.tellNow(atWork: ["t1"], waiting: ["t2"], owes: true, isUrgent: false, hasProblem: false, isDue: false)
-        XCTAssertTrue(waits.words.hasPrefix("t1 still works. t2 waits for the person's answer. " + RemoteEntry.foldsAnswerWords), waits.words)
+        XCTAssertTrue(waits.words.hasPrefix("t1 still works. t2 waits for the person's answer. What you write now is folded away"), waits.words)
         XCTAssertFalse(waits.isAll)
+        XCTAssertTrue(waits.folds)
+        // Facts only: how the coordinator works is its own.
+        for order in ["tell the person", "start what", "Ask the person", "Help with"] { XCTAssertFalse(waits.words.localizedCaseInsensitiveContains(order), order) }
         XCTAssertFalse(ProjectInbox.tellNow(atWork: [], waiting: ["t2"], owes: true, isUrgent: false, hasProblem: false, isDue: false).isAll)
     }
 

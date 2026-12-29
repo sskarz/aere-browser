@@ -847,7 +847,9 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { one.phase == .running }
         ProjectSpaces.addReport(from: two, text: "The second piece is done.")
         await deliver(2)
-        XCTAssertTrue(told()[1].contains("t1 still works. " + RemoteEntry.foldsAnswerWords), told()[1])
+        XCTAssertTrue(told()[1].contains("t1 still works. What you write now is folded away"), told()[1])
+        XCTAssertEqual(coordinator.entries.filter(\.foldsAnswer).count, 1)
+        XCTAssertEqual(ProjectChatStore.kinds(ProjectChatStore.stored(coordinator.entries)).filter(\.folds).count, 1, "also after a relaunch")
         XCTAssertNotNil(ProjectInbox.owedSince[space.id])
         let transcript = try XCTUnwrap(controller.agentPaneController.view?.transcript)
         let folded = try XCTUnwrap(answer())
@@ -874,41 +876,46 @@ extension AgentPaneE2ETests {
         ProjectInbox.isAppActive = { true }
         ProjectInbox.tellWhatIsOwed(space.id)
         _ = await waitUntil(timeout: 8) { told().count == 3 && coordinator.phase == .ready }
-        XCTAssertEqual(told().last, "No new thread updates. t1 still works. Tell the person in one message what is done so far.")
+        XCTAssertEqual(told().last, "No new thread updates. t1 still works. The person sees what you write now; your earlier answers to these updates are folded away.")
         XCTAssertFalse(try XCTUnwrap(answer()).isPartOfNote)
         XCTAssertNil(ProjectInbox.owedSince[space.id])
         ProjectInbox.tellAfter = 600
 
-        // Two again, and then the person stops one: no note says so, and the coordinator is asked for its message.
+        // Two again, and then the person stops one: no note says so, and what the coordinator wrote last stands there, without a turn for it.
         ProjectSpaces.addReport(from: two, text: "And its tests.")
         await deliver(4)
-        XCTAssertTrue(told()[3].contains(RemoteEntry.foldsAnswerWords), told()[3])
+        XCTAssertTrue(told()[3].contains("What you write now is folded away"), told()[3])
+        XCTAssertTrue(try XCTUnwrap(answer()).isPartOfNote)
         one.cancel()
         _ = await waitUntil(timeout: 5) { !one.isBusy }
         ProjectInbox.tellWhatIsOwed(space.id)
-        _ = await waitUntil(timeout: 8) { told().count == 5 && coordinator.phase == .ready }
-        XCTAssertEqual(told().last, "No new thread updates. No other thread is working: tell the person in one message what came of all of them.")
         XCTAssertNil(ProjectInbox.owedSince[space.id])
-        ProjectInbox.tellWhatIsOwed(space.id)
-        XCTAssertEqual(told().count, 5, "only once")
+        XCTAssertEqual(told().count, 4)
+        XCTAssertEqual(coordinator.phase, .ready)
+        _ = await waitUntil(timeout: 5) { answer()?.isPartOfNote == false }
+        window.layoutIfNeeded()
+        XCTAssertGreaterThan(try XCTUnwrap(answer()).frame.height, 0)
+        XCTAssertEqual(try XCTUnwrap(answer()).isHidden, false)
+        XCTAssertFalse(transcript.noteRows.last?.stepsButton.title.hasSuffix("reply") == true && transcript.noteRows.last?.stepsButton.isHidden == false)
+        await paneSnapshot(window, "coordinator-unfolded-reply-light")
 
         // One that is stopped on the person's answer isn't done.
         XCTAssertTrue(one.send("[ask] may I?", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { one.pendingPermission != nil }
         ProjectSpaces.addReport(from: two, text: "And its page.")
-        await deliver(6)
-        XCTAssertTrue(told()[5].contains("t1 waits for the person's answer. " + RemoteEntry.foldsAnswerWords), told()[5])
+        await deliver(5)
+        XCTAssertTrue(told()[4].contains("t1 waits for the person's answer. What you write now is folded away"), told()[4])
         one.answerPermission(requestID: one.pendingPermission?.id, optionID: "allow")
         _ = await waitUntil(timeout: 5) { one.phase == .ready && !one.isBusy }
 
         // The coordinator's turn fails: it still has to tell them, but isn't asked over and over.
         ProjectSpaces.addReport(from: two, text: "[agent-error]")
-        await deliver(7)
-        XCTAssertTrue(told()[6].contains("tell the person in one message what came of all of them"), told()[6])
+        await deliver(6)
+        XCTAssertTrue(told()[5].contains("No other thread is working. The person sees what you write now; your earlier answers"), told()[5])
         XCTAssertTrue(coordinator.lastTurnFailed)
         XCTAssertNotNil(ProjectInbox.owedSince[space.id], "nobody told the person")
         ProjectInbox.tellWhatIsOwed(space.id)
-        _ = await waitUntil(timeout: 8) { told().count == 8 && coordinator.phase == .ready && ProjectInbox.owedSince[space.id] == nil }
+        _ = await waitUntil(timeout: 8) { told().count == 7 && coordinator.phase == .ready && ProjectInbox.owedSince[space.id] == nil }
         XCTAssertNil(ProjectInbox.owedSince[space.id], "now they know")
     }
 
@@ -942,8 +949,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { coordinator.phase == .ready }
         let told = coordinator.entries.last { $0.from == AgentPaneChat.aereNoteSource }
         guard case .user(let text, _)? = told?.kind else { return XCTFail("no note") }
-        XCTAssertTrue(text.contains("t1 still works. Help with what failed or is stuck if you can, and tell the person now."), text)
-        XCTAssertFalse(RemoteEntry.foldsAnswer(to: text, from: told?.from), "the person reads this one")
+        XCTAssertTrue(text.contains("t1 still works. The person sees what you write now."), text)
+        XCTAssertEqual(told?.foldsAnswer, false, "the person reads this one")
         ProjectInbox.isAppActive = { true }
         ProjectInbox.cameBack()
         XCTAssertFalse(recording.currentNotes.contains(note.identifier))

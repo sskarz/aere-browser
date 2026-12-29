@@ -1552,7 +1552,7 @@ final class AgentPaneTranscriptView: NSScrollView {
                     || text.hasPrefix(RemoteChatView.cutNotePrefix)
             } ? nil : first
         }
-        if entries.count != rows.count { folded = hidesRelays ? [] : ProjectNoteLine.foldedAnswers(entries) }
+        if entries.count != rows.count || changed.contains(where: { entries.indices.contains($0) && isNote(entries[$0]) }) { folded = hidesRelays ? [] : ProjectNoteLine.foldedAnswers(entries) }
         let known = rows.count
         var notesChanged = false
         var stepsChanged = false
@@ -1567,7 +1567,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             if case .activity = entry.kind { stepsChanged = true }
             if index < rows.count, let waiting = rows[index] as? AgentPaneWaitingRow {
                 // (As it was: it keeps the height it is known to have.)
-                if waiting.entry == entry, waiting.isStart == (hides(entry) && index == firstMessage) { continue }
+                if waiting.entry == entry, waiting.isStart == (hides(entry) && index == firstMessage), waiting.isPartOfNote == folded.contains(entry.id) { continue }
                 rows[index] = waitingRow(entry, at: index)
             } else if index < rows.count, sameRow(rows[index].entry, entry) {
                 rows[index].update(entry)
@@ -1794,9 +1794,9 @@ final class AgentPaneTranscriptView: NSScrollView {
         }
         var above: AgentPaneRowView?
         for (index, row) in rows.enumerated() {
-            if case .user(let text, _) = row.entry.kind {
+            if case .user = row.entry.kind {
                 let note = row as? ProjectNoteLineRow
-                owner = note != nil && RemoteEntry.foldsAnswer(to: text, from: row.entry.from) ? (note?.line == nil ? first : note) : nil
+                owner = note != nil && row.entry.foldsAnswer ? (note?.line == nil ? first : note) : nil
                 ownsSteps = owner != nil
             }
             switch row {
@@ -1828,6 +1828,13 @@ final class AgentPaneTranscriptView: NSScrollView {
                     answer.isPartOfNote = true
                     heights[index] = answer.height(forWidth: width)
                 }
+            case let answer as AgentPaneAgentRow where answer.isPartOfNote:
+                // (It stands by itself now: `ProjectInbox.tellWhatIsOwed`.)
+                answer.isPartOfNote = false
+                heights[index] = answer.height(forWidth: width)
+                close()
+                first = nil
+                ownsSteps = false
             case let relay as AgentPaneRelayRow where relay.line == nil: continue
             case let waiting as AgentPaneWaitingRow where waiting.isNothing: continue
             default:

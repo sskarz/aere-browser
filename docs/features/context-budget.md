@@ -21,7 +21,7 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | Background memory tidy (its own hidden session) | at most once a day per busy project, once a week while nobody saves to its memory (2026-12-26), ≤ 15 minutes | only `memory`, `list_chats`, `search_chats` and a one-line role (no browser tools) | a session of its own: no other chat's cache is touched |
 | `aere-projects` skill description | every session of that agent on the Mac, in Aere or not | ≤ 320 characters | changes only when Aere updates |
 | `aere-projects` skill, whole | once in every coordinator and thread (the role tells them to open it) | ≤ 7,500 characters (`ProjectSkill.maxCharacters`; 7,109 on 2026-12-26, ≈ 1,800 tokens. It had grown from 6.9 KB to 13.8 KB in ten days while this line still said ≈ 1,500 tokens and nothing checked it) | the agent's own skill loading |
-| Thread notes to the coordinator | one appended user turn per batch | six notes ≤ 800 tokens; while other threads work, up to 90 more that say who and what to do (2026-12-29) | appended at the end, never edits earlier text |
+| Thread notes to the coordinator | one appended user turn per batch | six notes ≤ 800 tokens; while other threads work, up to 90 more that say who does (2026-12-29) | appended at the end, never edits earlier text |
 | Messages between agents | appended user turns ("From thread t2 (an agent, not the person):") | the sender's words | appended |
 | Tool results (list_threads, read_thread …) | after the call, in the conversation | read_thread ≤ 12,000 characters | appended |
 
@@ -48,7 +48,7 @@ an agent's instructions. Switching it costs a Codex coordinator one uncached req
    coordinator to be idle, and while other threads still work (at most 20 s), and go together. Those about a thread that
    needs the person or failed wait only 5 s for others of their kind. See [coordinator-inbox.md](coordinator-inbox.md).
    A batch whose answer was folded costs at most one turn more, for the person's one message, and usually none: the last
-   thread's own note asks for it.
+   thread's own note is that turn.
 6. **Small results.** Tool results are short text, with long content behind a read call (`read_thread`, resources).
 7. **A thread is a whole agent.** Each one loads its harness's own prompt, Aere's tools and the skill before it does
    anything, so it is for work that is worth that: changes to files, Aere's browser, more than a few minutes, another agent, or

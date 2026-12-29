@@ -84,7 +84,9 @@ final class PhoneChatRowsTests: XCTestCase {
     /// Written while other threads still worked: the line opens it, as on the Mac.
     func testWhatIsWrittenWhileOthersWorkIsFoldedIntoTheLine() {
         func told(_ id: Int, _ thread: String) -> RemoteEntry {
-            said(id, "1 thread update. t5 still works. \(RemoteEntry.foldsAnswerWords): start what can go on.\n- \(thread) (Paint) finished", from: RemoteEntry.threadUpdates)
+            var note = said(id, "1 thread update. t5 still works.\n- \(thread) (Paint) finished", from: RemoteEntry.threadUpdates)
+            note.foldsAnswer = true
+            return note
         }
         XCTAssertEqual(read(rows([said(0, "Go"), report(1, 1, "Paint"), told(2, "t1"), steps(3), answer(4), report(5, 2, "Glue"), told(6, "t2"), answer(7), report(8, 3, "Cut"), update(9, "t3"), answer(10)])),
                        ["0", "1 Paint reported back | 3,4", "5 Glue reported back | 7", "8 Cut reported back", "10"])
@@ -94,7 +96,7 @@ final class PhoneChatRowsTests: XCTestCase {
         XCTAssertEqual(read(rows([report(1, 1, "Paint"), told(2, "t1"), answer(3), answered, answer(5)])), ["1 Paint reported back | 3", "4", "5"], "what it says to the person's answer")
         XCTAssertEqual(read(rows([report(1, 1, "Paint"), told(2, "t1"), report(3, 2, "Glue"), answer(4), told(5, "t2"), answer(6)])),
                        ["1 Paint reported back | 4", "3 Glue reported back | 6"], "t2's card came before the words about t1")
-        XCTAssertEqual(read(rows([report(1, 1, "Paint"), said(2, "1 thread update.\n- t1 \(RemoteEntry.foldsAnswerWords)", from: RemoteEntry.threadUpdates), answer(3)])), ["1 Paint reported back", "3"], "a thread's words fold nothing")
+        XCTAssertEqual(read(rows([report(1, 1, "Paint"), said(2, "1 thread update.\n- t1 What you write now is folded away", from: RemoteEntry.threadUpdates), answer(3)])), ["1 Paint reported back", "3"], "a thread's words fold nothing")
     }
 
     func testWhatAThreadWrites() {
@@ -234,7 +236,8 @@ final class PhoneChatRowsTests: XCTestCase {
         let folded = rows(chat, live: 2)
         XCTAssertEqual(read(folded), ["0", "1 Started Paint", "2"], "a note doesn't count them yet")
         // The same in a turn whose answer is folded.
-        let told = [report(1, 1, "Paint"), said(2, "1 thread update. t5 still works. \(RemoteEntry.foldsAnswerWords).\n- t1 finished", from: RemoteEntry.threadUpdates), answer(3), steps(4, running: true)]
+        var told = [report(1, 1, "Paint"), said(2, "1 thread update. t5 still works.\n- t1 finished", from: RemoteEntry.threadUpdates), answer(3), steps(4, running: true)]
+        told[1].foldsAnswer = true
         XCTAssertEqual(read(rows(told, live: 4)), ["1 Paint reported back | 3", "4"])
         XCTAssertEqual(read(rows(told, live: nil)), ["1 Paint reported back | 3,4"])
         XCTAssertEqual(folded.map(\.isLive), [false, false, true])
