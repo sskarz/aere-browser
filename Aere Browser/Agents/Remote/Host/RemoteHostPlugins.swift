@@ -108,7 +108,7 @@ enum RemoteHostPlugins {
 
     /// Nil: it is on its way (`ProjectPluginIcons.didLoad`), or there is none.
     static func event(for key: String) -> RemoteEvent? {
-        guard let icon = ProjectPluginIcons.icon(logos[key]), let data = PageCapture.pngData(icon.image) else { return nil }
+        guard let icon = ProjectPluginIcons.icon(logos[key]), let data = CaptureImage.pngData(icon.image) else { return nil }
         return .kitPicture(key: key, data, isWhole: icon.fillsTile)
     }
 
