@@ -3358,12 +3358,14 @@ final class AgentPaneChat {
     private func withoutTakenBackAnswer(_ content: [AgentChatContent]) -> [AgentChatContent] {
         guard !ProjectAnswers.isAllowed, case .text(let words)? = content.first,
               let index = entries.lastIndex(where: { if case .user = $0.kind { true } else { false } }),
-              case .user(let text, _) = entries[index].kind, let from = entries[index].from, Self.plainSource(from) != from,
-              words == Self.sentText(text, from: from) else { return content }
-        entries[index].from = Self.plainSource(from)
+              case .user(let text, _) = entries[index].kind, let from = entries[index].from,
+              let outsider = ProjectOutsider(from), outsider.mayAnswer, words == Self.sentText(text, from: from) else { return content }
+        // Only what it allowed goes: the address an answer needs stays (`ProjectOutsider.id`).
+        let without = outsider.source(mayAnswer: false)
+        entries[index].from = without
         markDirty(index)
         ProjectCoordinator.persist(self)
-        return [.text(Self.sentText(text, from: Self.plainSource(from)))] + content.dropFirst()
+        return [.text(Self.sentText(text, from: without))] + content.dropFirst()
     }
 
     /// Gives the slot back (a turn ended, failed or was taken back).

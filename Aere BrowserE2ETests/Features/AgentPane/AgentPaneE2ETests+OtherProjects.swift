@@ -385,8 +385,13 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(plain.send("Go on", context: [], contextNames: nil))
         XCTAssertEqual(ProjectMessageGuard.exchanges(between: plain.projectKey, and: space.id), 0)
         _ = await waitUntil(timeout: 8) { plain.phase == .ready }
+        // With the switch off, as it comes, the message keeps its address too.
+        ProjectAnswers.isAllowed = false
         let again = await projectCall(mcp, "message_thread", ["project": "Browser", "text": "And the font?"])
         XCTAssertFalse(again.isError, again.text)
+        _ = await waitUntil(timeout: 8) { fromPlain(browser).count == 2 && browser.phase == .ready }
+        XCTAssertEqual(fromPlain(browser).count, 2)
+        XCTAssertEqual(fromPlain(browser).last?.from.flatMap(ProjectOutsider.init)?.id, id)
 
         // Closed: the coordinator is told to say it where the person reads it.
         panes.closeChat(plain, ask: false)
