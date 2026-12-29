@@ -13,7 +13,8 @@ Aere Browser and Aere Agents are drawn with the same pen (`phone/Shared/Ink.swif
 | Mark | For |
 |---|---|
 | `LoopMark` | a moment: a page of a chat, a press on its way |
-| `InkLine`, `WorkingLine` | as long as something works: an agent, a web page that loads, a first run that looks for a Mac |
+| `InkTrail`, `WorkingLine` | as long as something works: an agent, a first run that looks for a Mac. It is the Mac's ink trail (`InkFeedLayer`, linked): the pen stays at the right, the paper slides left. Core Animation runs it, so it stays smooth while an answer comes in |
+| `InkLine` | how far a web page or a file has come, as wide as that |
 | the cord (`UntangledLine`, `HomeMac`) | the phone and the Mac |
 
 - **Five springs** (`Feel`), those of the Mac's InkSettle ([smooth transitions](smooth-transitions.md)). Under a finger nothing is animated, and what follows goes on at the finger's speed (`followFinger`).
@@ -72,7 +73,7 @@ From a [mockup](https://claude.ai/artifact/Y1BzbDKRh4JZEGbUpY12JQ) (2026-12-26).
 - **The keyboard and what stands on it are one movement** (Sanskar, 2026-12-25). Whether it is out is read from the room iOS leaves (`isOverKeyboard`), never from the focus, and what comes or goes with it has no motion of its own. A page or a card with a field puts the keyboard away before it goes itself (`Keyboard.putAway`): a field that leaves with the focus takes it back, and the keyboard comes up once more. It does so before the value changes that takes the page away, never in its `willSet`: iOS lays the page out in that moment.
 - **A tap beside the field or a short pull down puts the keyboard away**, on every page that is written on (`putsKeyboardAway`, on what is in the scroll view; `SetupVeil` over a page whose own box is written in). Links, buttons and a finger that rests do what they do besides. The paper around a field belongs to it, so whoever makes a press there says so (`KeyboardFinger.wrote`). A note is all paper: it has a tick at the top instead. The Browser's Settings pages with fields and its new feed folder do the same.
 - **Short questions are answered on their card** (`NeedsScreen`). Two or three choices with nothing more to say about them are buttons right there (`NeedCard.choices`). A press draws the tick once that Mac has it, then the card goes. `NeedDeck` keeps the card until then, whatever the Mac says meanwhile.
-- **Anything to allow is looked at first.** Look at It opens the question out of its card (`AskStage`), over whatever page is on screen. The rules of [what a phone may do](iphone-app.md#what-a-phone-may-do) are as before: the exact command, all of it on screen once, Face ID.
+- **Anything to allow is looked at first.** Look at It opens the question out of its card (`AskStage`), over whatever page is on screen. The rules of [what a phone may do](iphone-app.md#what-a-phone-may-do) are as before: the exact command, and Face ID unless the person turned that off. Allow and Don't Allow are there at once, below it; what is longer than the card scrolls.
 - **Threads** (`ThreadsScreen`) stand in the Mac's groups, each with its branch and pull requests on a twig below it.
 - **Pressing and holding** (`HoldMenu.swift`) opens a card under the finger: on a thread or chat, in the lists and on the name over its page, Rename, Resolve or Close, and Delete; on a message or an answer, Copy and Share. Delete asks in the same card.
   A name is typed over where it stands (`NameField`). A message has this menu instead of iOS's own for text; the page of a question keeps iOS's (`BlocksView.acts`). Code has a word above it that copies it.

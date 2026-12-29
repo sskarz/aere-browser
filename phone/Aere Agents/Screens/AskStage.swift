@@ -33,7 +33,7 @@ struct AskStage: View {
                 Group {
                     if let link = app.shown[asking.mac] { AskScreen(link: link, project: asking.project, chat: asking.chat, fits: fits, close: close) } else { Color.clear }
                 }
-                // Laid out as large as it gets: nothing is counted as read that wasn't on screen.
+                // Laid out as large as it gets.
                 .frame(width: whole.width, height: whole.height, alignment: .top)
                 .frame(width: max(1, now.width), height: max(1, now.height), alignment: .top)
                 .clipShape(.rect(cornerRadius: isOpen ? 24 : 18, style: .continuous))
@@ -53,6 +53,7 @@ struct AskStage: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
+        .closesByEscape { close() }
         .onChange(of: app.shown[asking.mac] == nil) { _, isGone in if isGone { app.asking = nil } }
     }
 

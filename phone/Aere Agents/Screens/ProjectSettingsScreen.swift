@@ -60,6 +60,7 @@ struct ProjectSettingsScreen: View {
             // Changed on that Mac, or from another phone, while this is open.
             .onChange(of: link.setups[project]) { if going == 0, let new = link.setups[project] { take(new) } }
             .onDisappear { link.endSettings(of: project) }
+            .coversPages(removes != nil || asksForNewChat)
             .background {
                 Color.clear.alert("Remove \u{201C}\(app.short(removes?.name ?? ""))\u{201D} from this project?", isPresented: Binding { removes != nil } set: { if !$0 { removes = nil } }, presenting: removes) { folder in
                     Button("Remove") { change { $0.folders?.removeAll { $0.path == folder.path } } _: { await link.change(folder: folder.path, of: project, .remove) } }

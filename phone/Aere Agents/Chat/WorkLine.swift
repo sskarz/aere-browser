@@ -3,7 +3,7 @@
 //  Aere Agents
 //
 //  (2026-12-27, docs/features/agent-step-line.md) The end of a chat while its agent works, as on the Mac (`AgentPaneWorkingView`): the pen
-//  runs, and beside it one sentence says what the agent does and for how long. A press opens the steps above it.
+//  writes (`InkTrail`), and beside it one sentence says what the agent does and for how long. A press opens the steps above it.
 //
 
 import AereAgentKit
@@ -47,8 +47,7 @@ private struct TurnLine: View {
     var body: some View {
         Button(action: press) {
             HStack(spacing: 10) {
-                InkLine(color: .ink, line: 2.2, isStill: isStill).frame(width: 44, height: 16)
-                    .overlay(alignment: .trailing) { Circle().fill(Color.signal).frame(width: 6, height: 6).offset(x: 3) }
+                InkTrail(color: .ink, line: 2.2, hasPen: true, isStill: isStill).frame(width: 47, height: 18)
                 HStack(spacing: 4) {
                     words
                     Group {

@@ -243,7 +243,7 @@ struct AskFace: View {
             case .nothing(let why): Text(why).font(.body.weight(.semibold)).transition(.opacity)
             case nil: EmptyView()
             }
-            if asking.isThinking { InkLine().frame(width: 48, height: 16).accessibilityElement(children: .ignore).accessibilityLabel("Reading the page").transition(.opacity) }
+            if asking.isThinking { InkTrail().frame(width: 48, height: 16).accessibilityElement(children: .ignore).accessibilityLabel("Reading the page").transition(.opacity) }
         }
         .foregroundStyle(Color.ink)
         .motion(value: asking.shown)
