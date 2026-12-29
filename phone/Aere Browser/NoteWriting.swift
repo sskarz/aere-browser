@@ -198,6 +198,10 @@ final class NoteWriting: UITextView, UITextViewDelegate {
         settle()
     }
 
+    /// As on the Mac.
+    override var keyCommands: [UIKeyCommand]? { (super.keyCommands ?? []) + (isEditable ? [UIKeyCommand(title: "Bold", action: #selector(pressBold), input: "b", modifierFlags: .command)] : []) }
+    @objc private func pressBold() { toggleBold() }
+
     func toggleBold() {
         let place = selectedRange, isBold = isBold
         guard place.length > 0 else {

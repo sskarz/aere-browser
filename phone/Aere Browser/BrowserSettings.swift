@@ -72,6 +72,7 @@ private struct TabsCard: View {
         SettingsCard("Tabs") {
             SettingsMenu(.drawer, "Put Old Tabs Away", choices: PhoneBrowser.archiveChoices.map { .init(id: $0.id, name: $0.name) }, chosen: $browser.archiveID) { .putAway(isOff: $0 == PhoneBrowser.neverArchive) }
             SettingsSwitch(.small, "Small Video Window", isOn: $model.hasSmallVideo) { .smallVideo(isOn: $0) }
+            if HardwareKeyboard.shared.isThere { SettingsLink(.keyboard, "Keyboard Shortcuts", to: .keys) }
         }
     }
 }

@@ -12,7 +12,7 @@ import SwiftUI
 
 /// A page of Settings that is not its first one.
 enum SettingsPlace: Hashable {
-    case history, websiteData, clearing, searchWords, flightPaths
+    case history, websiteData, clearing, searchWords, flightPaths, keys
     /// Nil: a new one.
     case searchWord(UUID?), flightPath(UUID?)
     /// In the Library. (With the id it is going to have, where there is none yet.)
@@ -25,6 +25,7 @@ enum SettingsPlace: Hashable {
         case .clearing: "Clear Data"
         case .searchWords: "Site Searches"
         case .flightPaths: "Flight Paths"
+        case .keys: "Keyboard Shortcuts"
         case .searchWord(let id): id == nil ? "New Site Search" : "Site Search"
         case .flightPath(let id): id == nil ? "New Flight Path" : "Flight Path"
         case .note: "Notes"
@@ -38,6 +39,7 @@ enum SettingsPlace: Hashable {
         case .clearing: ClearDataPage()
         case .searchWords: SearchWordsPage()
         case .flightPaths: FlightPathsPage()
+        case .keys: KeysPage()
         case .searchWord(let id): SearchWordPage(id: id)
         case .flightPath(let id): FlightPathPage(id: id)
         case .note(let id): NotePage(id: id).id(id)
@@ -120,7 +122,7 @@ struct SettingsSheet<Beside: View, Root: View>: View {
                     // (A field that leaves with the focus takes it back.)
                     Keyboard.putAway()
                     _ = path.popLast()
-                }.transition(isCalm ? .opacity : .offset(x: -16).combined(with: .opacity))
+                }.keyboardShortcut("[", modifiers: .command).transition(isCalm ? .opacity : .offset(x: -16).combined(with: .opacity))
             }
             ZStack(alignment: .leading) {
                 PenHeading(text: words, size: 28).minimumScaleFactor(0.6).id(words).transition(isCalm ? .opacity : .asymmetric(insertion: .offset(y: 10).combined(with: .opacity), removal: .opacity))

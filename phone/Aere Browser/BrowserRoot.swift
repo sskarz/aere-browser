@@ -30,6 +30,7 @@ struct BrowserRoot: View {
             .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }
             .onChange(of: model.sidebar.spaces) { model.tidyPages() }
             .background { AppLookHolder(look: model.browser.look).accessibilityHidden(true) }
+            .background { BrowserKeys() }
             .onChange(of: model.browser.shelf.marks) { model.writeMarks() }
             .onChange(of: model.browser.look) { model.followLook() }
             .onChange(of: model.browser.websitesMatch) { model.followLook() }
@@ -154,6 +155,8 @@ private struct BrowserView: View {
                 case .feed: FeedScreen()
                 }
             }
+            // (Spaces that are on their way in aren't to be left by a key.)
+            .background { if sheet != .join { SheetKeys() } }
             .fontDesign(.rounded)
             .tint(.signal)
         }

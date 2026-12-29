@@ -1,0 +1,275 @@
+//
+//  HardwareKeys.swift
+//  Aere Browser (iPhone)
+//
+//  (2026-12-29) A keyboard beside the phone. The keys are the Mac's (`PhoneKey`); Esc takes away what is in front, the arrows and Return go through the
+//  tabs, and a page is moved with Space and the arrows without being touched first. docs/features/iphone-browser.md, "A keyboard".
+//
+
+import AereBrowserKit
+import Foundation
+import GameController
+import Observation
+import SwiftUI
+import UIKit
+
+/// Whether there is one. (Only for what is of no use without it: the keys themselves don't ask.)
+@Observable
+final class HardwareKeyboard {
+    static let shared = HardwareKeyboard()
+    private(set) var isThere = GCKeyboard.coalesced != nil
+
+    private init() {
+        for name in [Notification.Name.GCKeyboardDidConnect, .GCKeyboardDidDisconnect] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.isThere = GCKeyboard.coalesced != nil }
+            }
+        }
+    }
+}
+
+extension BrowserModel {
+    /// The keys are for the browser, and not for a sheet, a box or the first run in front of it.
+    var takesKeys: Bool { !hasBox && asked == nil && firstRun?.run == nil }
+    /// Then only the way to other Spaces is open, as on the cover itself.
+    private var isCovered: Bool { isPrivateLocked && showsPrivate }
+    /// What lies over a pinned tab is no tab of its own yet.
+    private var foldIDs: Set<UUID> { Set(folds.filter { !$0.value.isGrowing }.keys) }
+    private var shownRow: UUID? { row(of: sidebar.space) }
+
+    /// The row in the list that Return opens: the one on screen, until the arrows go to another one.
+    func marked(in space: PhoneSpace) -> UUID? { space.id == sidebar.current && picked.map { sidebar[$0] != nil } == true ? picked : row(of: space) }
+
+    func press(_ key: PhoneKey) {
+        // (Also not under iOS's own sheets and menus.)
+        guard takesKeys, !Self.isPresenting else { return }
+        if isCovered {
+            guard case .space(let number) = key, let space = space(number), !sidebar.isPrivate(space: space) else { return }
+            return change(to: space)
+        }
+        switch key {
+        case .newTab: newTab()
+        case .newPrivateTab: newPrivateTab()
+        case .closeTab:
+            // What is in front goes first.
+            if screen == .search || screen == .menu || screen == .space { leaveSearch() } else if isOnTabs { closePicked() } else if isFolded { closeFold() } else if let page { close(page.id) }
+        case .reopenTab: if let last = sidebar.closed.first { reopen(last.id) }
+        case .nextTab: step(1)
+        case .previousTab: step(-1)
+        case .lastUsedTab: if let last = sidebar.lastUsedTab(before: shownRow, in: sidebar.current, without: foldIDs) { show(last) }
+        case .tab(let number):
+            let tabs = sidebar.tabsInSight(in: sidebar.current, without: foldIDs)
+            if let index = PhoneKey.index(number, of: tabs.count) { show(tabs[index]) }
+        case .space(let number): if let space = space(number) { change(to: space) }
+        case .tabs: if page != nil || !isWide && !isOnTabs { pressTabs() }
+        case .sortTabs:
+            guard canSort else { return }
+            showTabs()
+            sortTabs()
+        case .address: if screen != .search { search() }
+        case .newNote: bring { wantedNote = UUID(); return .library(.notes) }
+        case .history: bring { .library(.history) }
+        case .library: bring { .library(library) }
+        case .settings: bring { .settings }
+        case .back, .forward, .reload, .stop, .copyAddress, .reader, .ask, .print, .save, .find, .findNext, .findPrevious, .larger, .smaller, .usualSize:
+            // (While something is written, the page isn't what the person looks at.)
+            guard let page, screen != .search, screen != .space else { return }
+            if screen == .menu { leaveSearch() }
+            press(key, on: page)
+        }
+    }
+
+    private func press(_ key: PhoneKey, on page: TabPage) {
+        let isThere = page.url != nil && page.problem == nil
+        /// It is to be seen what happens.
+        func onPage(_ work: () -> Void) {
+            if isOnTabs { screen = .page }
+            work()
+        }
+        switch key {
+        case .back: if canGoBack { back() }
+        case .forward:
+            guard page.canGoForward else { return }
+            page.closeReader()
+            page.web.goForward()
+        case .reload: page.reload()
+        case .stop: if page.isLoading { page.web.stopLoading() }
+        case .copyAddress: if let url = page.url { copyAddress(url) }
+        case .reader: if isThere { onPage { if page.reader == nil { page.openReader() } else { page.closeReader() } } }
+        case .ask: if page.canBeAsked { onPage { page.startAsking() } }
+        case .print: if isThere { page.printPage() }
+        case .save: if isThere { page.savePDF() }
+        case .find: if isThere { onPage { page.find() } }
+        case .findNext: if page.isFinding { page.web.findInteraction?.findNext() }
+        case .findPrevious: if page.isFinding { page.web.findInteraction?.findPrevious() }
+        case .larger: if isThere, !page.isFile { page.stepText(1) }
+        case .smaller: if isThere, !page.isFile { page.stepText(-1) }
+        case .usualSize: if isThere, !page.isFile { page.stepText(0) }
+        default: break
+        }
+    }
+
+    private func step(_ way: Int) { if let next = sidebar.tab(after: shownRow, step: way, in: sidebar.current, without: foldIDs) { show(next) } }
+
+    private func space(_ number: Int) -> UUID? { PhoneKey.index(number, of: sidebar.spaces.count).map { sidebar.spaces[$0].id } }
+
+    /// From the list to the next one's list, from a page to the next one's page.
+    private func change(to space: UUID) {
+        guard space != sidebar.current else { return }
+        let wasOnTabs = isOnTabs
+        go(to: space)
+        if !isWide { screen = page == nil || wasOnTabs ? .tabs : .page }
+    }
+
+    private func bring(_ new: () -> Sheet) {
+        if screen != .page, screen != .tabs { leaveSearch() }
+        sheet = new()
+    }
+
+    private func closePicked() {
+        guard let id = marked(in: sidebar.space), pages[id] != nil || sidebar[id]?.section == .today else { return }
+        // The next one is picked then: several can go one after the other.
+        let next = sidebar.pick(from: id, step: 1, in: sidebar.current, without: foldIDs), before = sidebar.pick(from: id, step: -1, in: sidebar.current, without: foldIDs), wasPicked = picked != nil
+        let goes = sidebar[id]?.section == .today
+        close(id)
+        if wasPicked, goes { picked = next != id ? next : before != id ? before : nil }
+    }
+
+    // MARK: Esc, the arrows, Return
+
+    /// Esc, and VoiceOver's scrub: is there anything it takes away? If not, the page gets it.
+    var canPutAway: Bool {
+        guard takesKeys, !isCovered else { return false }
+        switch screen {
+        case .search, .menu, .space: return true
+        case .tabs where !isWide: return page != nil || picked != nil
+        case .page, .tabs: return page.map { $0.isHiding || $0.asking != nil || $0.marking != nil || $0.reader != nil } == true || isFolded
+        }
+    }
+
+    func putAway() {
+        if isOnTabs {
+            if picked != nil, page == nil { picked = nil } else { leaveTabs() }
+        } else if ![.page, .tabs].contains(screen) { leaveSearch() } else if let page, page.isHiding || page.asking != nil || page.marking != nil { page.putDown() } else if let page, page.reader != nil { page.closeReader() } else if isFolded { closeFold() }
+    }
+
+    /// The tabs are all there is on screen: the arrows are for them.
+    var picksTabs: Bool { isOnTabs && takesKeys && !isCovered }
+
+    fileprivate func pick(_ step: Int) { picked = sidebar.pick(from: marked(in: sidebar.space), step: step, in: sidebar.current, without: foldIDs) }
+
+    fileprivate func openPicked() { if let picked, sidebar[picked] != nil { show(picked) } else { leaveTabs() } }
+
+    fileprivate func goBeside(_ step: Int) {
+        let index = spaceIndex + step
+        if sidebar.spaces.indices.contains(index) { go(to: sidebar.spaces[index].id) }
+    }
+
+    // MARK: The page
+
+    /// The page that Space and the arrows move: it is on screen with nothing before it. (Without a keyboard nobody needs it, and iOS keeps its own order.)
+    fileprivate var pageForKeys: UUID? {
+        guard HardwareKeyboard.shared.isThere, screen == .page, takesKeys, !isCovered, let page, page.problem == nil, page.reader == nil, page.asking == nil, page.marking == nil else { return nil }
+        return page.id
+    }
+
+    fileprivate func giveKeys(to new: UUID?, from old: UUID?) {
+        // (Behind a sheet or a box it keeps the field that is written in: iOS goes back to it.)
+        if let old, old != new, new != nil || screen != .page || isCovered { pages[old]?.web.resignFirstResponder() }
+        guard new != nil else { return }
+        Task { [weak self] in
+            // (What was in front holds on to them until it is gone.)
+            for wait in [50, 450] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                guard let self, let new, pageForKeys == new, let web = pages[new]?.web, web.window != nil, !Self.isPresenting, !isFinding else { continue }
+                if web.becomeFirstResponder() { return }
+            }
+        }
+    }
+}
+
+// MARK: - In the window
+
+extension PhoneKey.Stroke {
+    fileprivate var shortcut: KeyboardShortcut {
+        let key: KeyEquivalent = switch key {
+        case "tab": .tab
+        case "up": .upArrow
+        case "down": .downArrow
+        default: KeyEquivalent(key.first ?? " ")
+        }
+        var held: EventModifiers = []
+        if command { held.insert(.command) }
+        if shift { held.insert(.shift) }
+        if option { held.insert(.option) }
+        if control { held.insert(.control) }
+        // (On another country's keyboard iOS puts "[" where it can be reached.)
+        return KeyboardShortcut(key, modifiers: held)
+    }
+}
+
+/// Nobody sees them: a button is SwiftUI's way to have a key.
+struct BrowserKeys: View {
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        ZStack {
+            // (Under a sheet or a box they aren't there, or its own fields would miss them.)
+            if model.takesKeys {
+                ForEach(PhoneKey.all, id: \.self) { key in
+                    ForEach(key.strokes, id: \.self) { stroke in Button(key.title) { model.press(key) }.keyboardShortcut(stroke.shortcut) }
+                }
+            }
+            // Only while there is something to do: everything else without ⌘ is the page's, or a field's.
+            if model.canPutAway { Button("Close") { if !BrowserModel.isPresenting { model.putAway() } }.keyboardShortcut(.escape, modifiers: []) }
+            if model.picksTabs {
+                Button("Tab Above") { model.pick(-1) }.keyboardShortcut(.upArrow, modifiers: [])
+                Button("Tab Below") { model.pick(1) }.keyboardShortcut(.downArrow, modifiers: [])
+                Button("Space Before") { model.goBeside(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
+                Button("Space After") { model.goBeside(1) }.keyboardShortcut(.rightArrow, modifiers: [])
+                Button("Open Tab") { model.openPicked() }.keyboardShortcut(.return, modifiers: [])
+            }
+        }
+        .modifier(OnlyKeys())
+        .onChange(of: model.pageForKeys, initial: true) { old, new in model.giveKeys(to: new, from: old) }
+    }
+}
+
+/// In a sheet: it closes, as with its ×. Whatever is in front of it comes first.
+struct SheetKeys: View {
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        ZStack {
+            Button("Close", action: close).keyboardShortcut(.escape, modifiers: [])
+            Button("Close", action: close).keyboardShortcut("w", modifiers: .command)
+        }
+        .modifier(OnlyKeys())
+    }
+
+    private func close() {
+        let root = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.first
+        if root?.presentedViewController?.presentedViewController == nil { model.sheet = nil }
+    }
+}
+
+private struct OnlyKeys: ViewModifier {
+    func body(content: Content) -> some View { content.frame(width: 0, height: 0).opacity(0).allowsHitTesting(false).accessibilityHidden(true) }
+}
+
+// MARK: - Settings
+
+/// What the keys are. An iPhone doesn't list them while ⌘ is held, as an iPad does.
+struct KeysPage: View {
+    var body: some View {
+        SettingsPage {
+            ForEach(PhoneKey.groups) { group in
+                SettingsCard(group.title) {
+                    ForEach(group.lines, id: \.self) { line in
+                        SettingsRow(icon: nil, name: line.title) { Text(line.keys).font(.subheadline).bold().monospacedDigit().soft() }.accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -207,6 +207,9 @@ final class MarkMessages: NSObject, WKScriptMessageHandlerWithReply {
 final class PageWeb: WKWebView {
     weak var page: TabPage?
 
+    /// ⌘F, wherever it was pressed: the app has to know that iOS's box is there.
+    override func find(_ sender: Any?) { if let page { page.find() } else { super.find(sender) } }
+
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)
         // (What can be cut is a field.)
