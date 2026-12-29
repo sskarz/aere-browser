@@ -207,6 +207,9 @@ final class MarkMessages: NSObject, WKScriptMessageHandlerWithReply {
 final class PageWeb: WKWebView {
     weak var page: TabPage?
 
+    /// iOS's bar with arrows and a tick belongs to the keyboard on the screen. With a real one Tab and Esc do the same, and it would lie over the address.
+    override var inputAccessoryView: UIView? { HardwareKeyboard.shared.isThere ? nil : super.inputAccessoryView }
+
     /// ⌘F in the page, and "Find Selection": the app has to know that iOS's box is there.
     override func find(_ sender: Any?) {
         super.find(sender)
