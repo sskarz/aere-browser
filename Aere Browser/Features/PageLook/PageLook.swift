@@ -7,7 +7,8 @@
 //
 //  Which look a page gets (`wanted`): the site's own answer (`site_settings.force_dark`: 1 dark, 0 light; "Dark
 //  Appearance for This Site"), else Aere's look while "Websites match" is on. nil: the page is left as it is. Sites on
-//  this Mac (localhost) are left alone too: whoever makes a page wants to see their own colours. An answer still counts.
+//  this Mac (localhost) are left alone too: whoever makes a page wants to see their own colours. An answer still counts,
+//  also on a page that asks to stay as it is ("only light"), which nothing else changes.
 //
 //  How, in this order:
 //  1. The web view's appearance: a site with both looks shows the right one (`prefers-color-scheme`).
@@ -68,6 +69,14 @@ enum PageLook {
     final class State {
         /// Whether the next document is matched (set at each main-frame navigation decision).
         var bake = false
+        /// Whether that is the person's own answer for the site.
+        var isChosen = false
+        /// The page on screen asks to be in this look only ("only light"), and is until the person chooses the other. With its
+        /// site: the tab's address may be the next page's already.
+        var keeps: (look: Look, site: String)?
+        /// It is to stay light, so Adaptive Dark Mode is off for the whole tab, and nothing is there for the script to help with
+        /// in its frames.
+        var framesRest = false
         /// Counts navigation decisions (a cancelled one only restores the look if no newer decision came).
         var generation = 0
         /// A back / forward navigation: the page may come from the history cache with the script state it had when it
@@ -128,7 +137,7 @@ enum PageLook {
         state.generation &+= 1
         state.reconcileOnCommit = isHistoryNavigation
         apply(to: tab, url: url)
-        guard wanted(tab, url: url) == .dark else { return uncover(tab) }
+        guard isDark(tab, url: url) else { return uncover(tab) }
         if loadsPage { cover(tab) }
     }
 
@@ -154,28 +163,51 @@ enum PageLook {
     static func didCommit(_ tab: WebKitTab) {
         let state = state(of: tab)
         state.frames = []
+        // Another page of the same site most likely asks for the same, and soon says so itself.
+        if keeps(tab, url: tab.webView?.url) == nil { state.keeps = nil }
+        applyAdaptive(to: tab, url: tab.webView?.url)
         guard state.reconcileOnCommit else { return }
         state.reconcileOnCommit = false
-        tab.callInAereWorld(PageLookScript.source(on: state.bake, makesDark: !hasAdaptiveDarkMode))
+        tab.callInAereWorld(source(for: state))
         // WebKit draws a cached page again only when the switch changes while it is on screen.
         guard hasAdaptiveDarkMode, state.switchedAdaptive, let web = tab.webView else { return }
-        let preferences = web.configuration.preferences, on = wanted(tab, url: web.url) == .dark
+        let preferences = web.configuration.preferences, on = wantsAdaptive(tab, url: web.url)
         set(adaptiveDarkMode, !on, in: preferences)
         set(adaptiveDarkMode, on, in: preferences)
     }
 
-    /// A frame has loaded (or came back with its page from the history); `on`: whether its script is.
-    static func frameSaidHello(_ tab: WebKitTab, frame: WKFrameInfo, on: Bool) {
+    private static func source(for state: State, inFrame: Bool = false) -> String {
+        PageLookScript.source(on: state.bake && !(inFrame && state.framesRest), isChosen: state.isChosen, makesDark: !hasAdaptiveDarkMode)
+    }
+
+    /// From the page's script: its page `keeps` a look, or a frame has loaded (or came back with its page from the
+    /// history), with the script `on` or not.
+    static func heard(_ news: [String: Any], in frame: WKFrameInfo, of tab: WebKitTab) {
+        if let keeps = news["keeps"] as? String {
+            guard frame.isMainFrame else { return }
+            // (Not its origin: a page its server puts in a sandbox has none.)
+            let url = frame.request.url, site = PrivacySiteSettings.siteKey(for: url), state = state(of: tab), rested = state.framesRest
+            state.keeps = Look(rawValue: keeps).flatMap { look in site.map { (look: look, site: $0) } }
+            applyAdaptive(to: tab, url: url)
+            if state.framesRest != rested { for each in state.frames { run(in: each, of: tab) } }
+            // (The next page may be on its way already.)
+            if site == PrivacySiteSettings.siteKey(for: address(of: tab)), !isDark(tab, url: url) { uncover(tab) }
+        } else if let on = news["on"] as? Bool {
+            frameSaidHello(tab, frame: frame, on: on, isChosen: news["chosen"] as? Bool ?? false)
+        }
+    }
+
+    private static func frameSaidHello(_ tab: WebKitTab, frame: WKFrameInfo, on: Bool, isChosen: Bool) {
         let state = state(of: tab)
         // A frame that loads again and again (an ad) is here each time: the oldest go first.
         if state.frames.count >= 300 { state.frames.removeFirst() }
         state.frames.append(frame)
-        if on != state.bake { run(in: frame, of: tab, on: state.bake) }
+        let isOn = state.bake && !state.framesRest
+        if on != isOn || isChosen != (isOn && state.isChosen) { run(in: frame, of: tab) }
     }
 
-    private static func run(in frame: WKFrameInfo, of tab: WebKitTab, on: Bool) {
-        tab.webView?.callAsyncJavaScript(PageLookScript.source(on: on, makesDark: !hasAdaptiveDarkMode), in: frame,
-                                         in: AerePageScript.world) { [weak tab] result in
+    private static func run(in frame: WKFrameInfo, of tab: WebKitTab) {
+        tab.webView?.callAsyncJavaScript(source(for: state(of: tab), inFrame: true), in: frame, in: AerePageScript.world) { [weak tab] result in
             // The frame is gone.
             guard case .failure = result else { return }
             MainActor.assumeIsolated { if let tab { state(of: tab).frames.removeAll { $0 === frame } } }
@@ -188,34 +220,48 @@ enum PageLook {
     /// The settings, the site's answer or the Mac's look changed: the page on screen follows, live.
     static func refresh(_ tab: WebKitTab) {
         guard let web = tab.webView, PrivacySiteSettings.siteKey(for: web.url ?? tab.state.url) != nil else { return }
-        let before = state(of: tab).bake
+        let state = state(of: tab), before = (state.bake, state.isChosen)
         apply(to: tab, url: web.url ?? tab.state.url)
-        let on = state(of: tab).bake
         // A page that was never matched has nothing to switch off.
-        if on || before {
-            tab.callInAereWorld(PageLookScript.source(on: on, makesDark: !hasAdaptiveDarkMode))
-            for frame in state(of: tab).frames { run(in: frame, of: tab, on: on) }
+        if state.bake || before.0 {
+            tab.callInAereWorld(source(for: state))
+            for frame in state.frames { run(in: frame, of: tab) }
         }
-        if before != on { tab.rebuildPageFeatureScripts() }
+        if before != (state.bake, state.isChosen) { tab.rebuildPageFeatureScripts() }
     }
 
     /// Adds the document-start script (`url`: the first page of a new web view, else what the last decision baked).
     static func addScript(in controller: WKUserContentController, for tab: WebKitTab, url: URL? = nil) {
         let on = url.map { wanted(tab, url: $0) != nil } ?? state(of: tab).bake
-        controller.addUserScript(WKUserScript(source: PageLookScript.source(on: on, makesDark: !hasAdaptiveDarkMode),
+        let isChosen = url.map { answer(tab, url: $0) != nil } ?? state(of: tab).isChosen
+        controller.addUserScript(WKUserScript(source: PageLookScript.source(on: on, isChosen: isChosen, makesDark: !hasAdaptiveDarkMode),
                                               injectionTime: .atDocumentStart, forMainFrameOnly: false, in: AerePageScript.world))
     }
 
     // MARK: Applying
 
     private static func apply(to tab: WebKitTab, url: URL?) {
-        let look = wanted(tab, url: url), state = state(of: tab)
-        state.bake = look != nil
+        let answer = answer(tab, url: url), look = answer ?? standard(for: url), state = state(of: tab)
+        (state.bake, state.isChosen) = (look != nil, answer != nil)
         guard let web = tab.webView else { return }
         // Only an answer needs an appearance of its own: the others have Aere's already, and follow it.
-        web.appearance = answer(tab, url: url)?.appearance
+        web.appearance = answer?.appearance
         set(colorFilter, look != nil, in: web.configuration.preferences)
-        let adaptive = look == .dark && hasAdaptiveDarkMode
+        applyAdaptive(to: tab, url: url)
+    }
+
+    /// Not for a page that is to stay light: WebKit leaves the colours of one that says "only light" alone, but not its own
+    /// under them (the ground, words and buttons without a colour), so its words would be white on white.
+    private static func wantsAdaptive(_ tab: WebKitTab, url: URL?) -> Bool {
+        hasAdaptiveDarkMode && wanted(tab, url: url) == .dark && isDark(tab, url: url)
+    }
+
+    private static func applyAdaptive(to tab: WebKitTab, url: URL?) {
+        guard let web = tab.webView else { return }
+        let state = state(of: tab), adaptive = wantsAdaptive(tab, url: url)
+        // The page on the screen stays light until the next one, of another site, is there.
+        if adaptive, state.keeps?.look == .light, keeps(tab, url: url) == nil { return }
+        state.framesRest = hasAdaptiveDarkMode && !adaptive && wanted(tab, url: url) == .dark
         if web.url != nil, WebKitTabEngine.isFeatureOn(adaptiveDarkMode, in: web.configuration.preferences) == !adaptive { state.switchedAdaptive = true }
         set(adaptiveDarkMode, adaptive, in: web.configuration.preferences)
     }
@@ -272,15 +318,36 @@ enum PageLook {
 
     /// Whether the selected tab's site is shown dark (nil: no web page selected, the menu item is disabled).
     static func isDark(in window: BrowserWindowController) -> Bool? {
-        guard let tab = tab(in: window) else { return nil }
-        return wanted(tab, url: tab.webView?.url ?? tab.state.url) == .dark
+        tab(in: window).map { isDark($0, url: address(of: $0)) }
+    }
+
+    private static func address(of tab: WebKitTab) -> URL? { tab.webView?.url ?? tab.state.url }
+
+    /// What the tab's page at `url` insists on.
+    private static func keeps(_ tab: WebKitTab, url: URL?) -> Look? {
+        state(of: tab).keeps.flatMap { $0.site == PrivacySiteSettings.siteKey(for: url) ? $0.look : nil }
+    }
+
+    /// Whether `url` is shown dark in the tab: by the site's answer, else by what the page itself insists on, else as Aere is.
+    static func isDark(_ tab: WebKitTab, url: URL?) -> Bool {
+        (answer(tab, url: url) ?? keeps(tab, url: url) ?? standard(for: url)) == .dark
+    }
+
+    /// The person's answer for the site of `url`. What the tab's page has without one isn't kept as an answer.
+    static func choose(dark: Bool, for tab: WebKitTab, url: URL?) {
+        guard let settings = PrivacySiteSettings.current else { return }
+        guard let look = keeps(tab, url: url), let site = PrivacySiteSettings.siteKey(for: url) else {
+            return settings.setFlag(dark, .forceDark, profile: tab.profile, url: url)
+        }
+        settings.set(dark == (look == .dark) ? nil : .flag(dark), .forceDark, profileID: tab.profile.id, site: site, isIncognito: tab.profile.isIncognito)
     }
 
     /// Turns the selected tab's site to the other look; false when no web page is selected.
     @discardableResult
     static func toggle(in window: BrowserWindowController) -> Bool {
-        guard let isDark = isDark(in: window), let tab = tab(in: window), let settings = PrivacySiteSettings.current else { return false }
-        settings.setFlag(!isDark, .forceDark, profile: tab.profile, url: tab.webView?.url ?? tab.state.url)
+        guard let tab = tab(in: window), PrivacySiteSettings.current != nil else { return false }
+        let url = address(of: tab)
+        choose(dark: !isDark(tab, url: url), for: tab, url: url)
         return true
     }
 }

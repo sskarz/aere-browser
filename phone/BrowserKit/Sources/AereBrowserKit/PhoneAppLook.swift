@@ -41,6 +41,12 @@ public nonisolated struct SiteLook: Equatable, Sendable {
         isTurned = isSite && (answer != nil || matches && !AppLook.isLocal(url))
     }
 
+    /// The person's own choice wins, also over a page that asks to stay as it is ("only light").
+    public var isChosen: Bool { answer != nil }
+
+    /// Whether a page's script does the same for both.
+    public func isLike(_ other: SiteLook) -> Bool { isTurned == other.isTurned && isChosen == other.isChosen }
+
     /// What is chosen for the site. System: nothing, so it is as the app is, also when that changes.
     public var choice: AppLook { answer.map { $0 ? .dark : .light } ?? .system }
 

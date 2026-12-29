@@ -16,6 +16,7 @@
 //      POST   /api/integration/{id}/connect/oauth/{attempt}/complete   {code} (a code-based sign-in, or the pasted address)
 //      DELETE /api/integration/{id}/connect/oauth/{attempt}            Cancel
 //      GET    /api/model                                               what each model costs (`OpenCodePayLook`)
+//      GET    /api/experimental/usage/limits                           how much of the Go plan is used (`OpenCodeGoLook`)
 //      DELETE /api/credential/{credential}                             signs one account out (answers 204, nothing else)
 //
 //  Only OAuth sign-ins are offered here: API keys stay in Settings' "Your own keys", which OpenCode already reads. The
@@ -241,6 +242,22 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
         return OpenCodePay(integrations: integrations, models: models, saved: saved, hasLocalKey: saved.contains(AgentOpenCodeEnvironment.localKeyVariable))
     }
 
+    /// How much of the Go plan is used. OpenCode (2.5.1 to 2.7.0) says it of the account it is signed in to, and nil without one.
+    func goPlan() async throws -> OpenCodeGoPlan {
+        // (It listens before it knows its accounts.)
+        let integrations = try await list()
+        guard !integrations.isEmpty else { throw OpenCodeSignInError.badResponse("OpenCode's provider list stayed empty.") }
+        // Of an account it always says something, the Go plan or not. Nothing: there is none, or its sign-in ended (the list may not say so yet).
+        if let said = try await send("GET", Self.limitsPath) as? [String: Any] { return OpenCodeGoPlan(pool: AgentChatUsageParsing.openCodeGo(said), hasAccount: true) }
+        func connections(of id: String) -> [[String: Any]] { integrations.first { $0["id"] as? String == id }?["connections"] as? [[String: Any]] ?? [] }
+        // (A key in the environment may be for OpenCode's other models, so it doesn't say that there is a Go plan.)
+        let hasKey = connections(of: OpenCodePay.goID).contains { $0["type"] as? String == "credential" }
+        let hadAccount = integrations.contains { $0["id"] as? String == OpenCodeIntegration.ownID && !Self.signIns(of: $0).isEmpty }
+        return OpenCodeGoPlan(needsAccount: hasKey || hadAccount)
+    }
+
+    private static let limitsPath = ["api", "experimental", "usage", "limits"]
+
     private func list() async throws -> [[String: Any]] {
         let deadline = Date().addingTimeInterval(Self.listTimeout)
         var last: [String] = []
@@ -303,10 +320,10 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
             && text.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
     }
 
-    /// What Aere may ask: the integration routes, the models, and of the stored sign-ins only to forget one (reading them gives secrets).
+    /// What Aere may ask: the integration routes, the models, the plan's limits, and of the stored sign-ins only to forget one (reading them gives secrets).
     static func mayAsk(_ method: String, _ segments: [String]) -> Bool {
         guard segments.first == "api", segments.count >= 2, segments.allSatisfy(isSafeSegment) else { return false }
-        return segments[1] == "integration" || (method == "GET" && segments == ["api", "model"]) || (method == "DELETE" && segments[1] == "credential" && segments.count == 3)
+        return segments[1] == "integration" || (method == "GET" && (segments == ["api", "model"] || segments == limitsPath)) || (method == "DELETE" && segments[1] == "credential" && segments.count == 3)
     }
 
     /// One request; the answer's `data` member (or nil for 204). Never sent anywhere but the server's 127.0.0.1 port.
