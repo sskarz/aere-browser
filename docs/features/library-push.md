@@ -14,7 +14,11 @@ animated. Picked from a mockup. What the Library lists is in [library-drawer-202
 - The sidebar beside it works on. Picking something for the page there (a tab, a chat, a project, a new Sketchbook, the reader)
   puts the Library away. A click on the page, Esc, ⇧⌘L, the back arrow and the shelf button close it.
 - What opens at the page's far edge (⌘F, an answer about the page, the agent pane) puts the Library away first.
-- In a small window the Library is narrower, down to 340 pt.
+- In a small window the Library is narrower, down to 340 pt. Then:
+  - A create button (New Note, New Sketchbook, New Capture) whose words don't fit beside the title is only its plus sign; the words
+    stay in its tooltip and for VoiceOver. With room again they fade back in.
+  - The title is always whole, and its red line ends with it.
+  - History's three filters have smaller words and share the room evenly, so the words never run into each other.
 - Hidden sidebar: the Library alone pushes the page. Slid in: it stays as long as the Library does. ⌘S while the Library is open
   folds the sidebar away beside it. On the right, all of it is mirrored; changing the side closes it.
 
@@ -23,6 +27,7 @@ animated. Picked from a mockup. What the Library lists is in [library-drawer-202
 - `BrowserShell/LibraryPush.swift`: one number, `place`, from 0 (away) to 1 (in), on one spring. `BrowserRootView.layout()` adds
   `libraryPushOffset` to the sidebar's, header's and page's frames, on whole pixels, and the overlay's `drawerOffset` puts the drawer
   right behind them. Real frames, so a click lands on what is seen.
+- The rail stands between the window's frame and the pane, so its longest names don't touch the frame.
 - **The feel** (`AereMotion.Timing.LibraryDrawer`): in at damping 0.84 and 25 rad/s (about 3 points past its mark), out at 0.96 and
   28; 0.45 s at most. Closed or asked for again halfway, it goes on from there at its speed (`SplitSpringMath.Edge`).
 - `Design/SpringClock.swift` is the display link, shared with the [downloads menu](downloads-menu.md). It steps 1/30 s at most, so
@@ -36,3 +41,4 @@ animated. Picked from a mockup. What the Library lists is in [library-drawer-202
 
 `LibraryE2ETests+Push`: sidebar and page move by the same amount, the page's size and the window's buttons stay, turning round
 halfway, the sidebar's clicks, ⌘S, hidden, on the right, Reduce Motion. `LibraryE2ETests+Smoke` and `+Drawer`: every way in and out.
+`LibraryE2ETests+QA`: the smallest window.

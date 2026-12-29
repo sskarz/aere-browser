@@ -85,7 +85,7 @@ extension LibraryCard: OverlayChoreography {
     private typealias T = AereMotion.Timing.LibraryDrawer
 
     /// Whether (and how) the drawer animates now: nil = at once.
-    private var motionPlan: AereMotion.Plan? { AereMotion.plan(.overlayIn, window: window) }
+    var motionPlan: AereMotion.Plan? { AereMotion.plan(.overlayIn, window: window) }
 
     /// The whole card (its paper, the rail, the pane) fades as one picture.
     private func fade(_ run: LibraryDrawerRun, from: Float, to: Float) {
@@ -162,11 +162,25 @@ extension LibraryCard: OverlayChoreography {
         switchesPlayed += 1
     }
 
+    /// The create pill's words came or went (the window got wider or narrower): the one pill fades into the other, their right
+    /// edges together.
+    func playCreate(from ghost: InkGhostView) {
+        guard let settle = InkSettle(in: self) else { return }
+        ghost.frame.origin = NSPoint(x: createButton.frame.maxX - ghost.frame.width, y: createButton.frame.minY)
+        addSubview(ghost, positioned: .above, relativeTo: createButton)
+        settle.leave(ghost)
+        settle.fadeIn(createButton)
+        createSettle = settle
+        settle.then { [weak self, weak settle] in if self?.createSettle === settle { self?.createSettle = nil } }
+        settle.start()
+    }
+
     // MARK: Close
 
     func playExit(_ done: @escaping () -> Void) {
         motionRun?.finish()
         switchSettle?.finish()
+        createSettle?.finish()
         exitsPlayed += 1
         guard let plan = motionPlan else {
             lastMotion = .none
@@ -192,6 +206,7 @@ extension LibraryCard: OverlayChoreography {
     func landMotion() {
         motionRun?.finish()
         switchSettle?.finish()
+        createSettle?.finish()
         push?.finish()
     }
 

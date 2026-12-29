@@ -621,6 +621,57 @@ extension LibraryE2ETests {
             XCTAssertLessThanOrEqual(filter.frame.maxX, (filter.superview?.bounds.width ?? 0) + 0.5)
         }
         saveSnapshot(window: window, "library-narrow-history-dark")
+        // The title is whole and its red line ends with it; a create button without room for its words is a plus sign, and
+        // still says what it makes.
+        func checkTitleRow(_ section: LibrarySection, _ size: String) throws -> Bool {
+            let words = try XCTUnwrap(section.createTitle)
+            let pill = card.createButton!
+            let titleWidth = ceil(card.titleLabel.attributedStringValue.size().width)
+            XCTAssertLessThanOrEqual(titleWidth, card.titleLabel.frame.width, "\(section.title), \(size): the whole title")
+            XCTAssertLessThanOrEqual(card.wave.frame.maxX, card.titleLabel.frame.minX + titleWidth, "\(section.title), \(size): the line ends with the title")
+            XCTAssertGreaterThanOrEqual(pill.frame.minX, card.titleLabel.frame.maxX, "\(section.title), \(size): clear of the title")
+            XCTAssertEqual(pill.frame.maxX, card.searchBox.frame.maxX, accuracy: 1, "\(section.title), \(size): at the pane's edge")
+            XCTAssertEqual(pill.accessibilityLabel(), words)
+            XCTAssertEqual(pill.toolTip, words)
+            XCTAssertTrue(["＋", "＋ \(words)"].contains(pill.title), pill.title)
+            return pill.title != "＋"
+        }
+        let making = LibrarySection.allCases.filter { $0.createTitle != nil }
+        for section in making {
+            choose(section, in: window)
+            let hasWords = try checkTitleRow(section, "narrow")
+            if section == .easels { XCTAssertFalse(hasWords, "No room for New Sketchbook") }
+        }
+        // With room again the words are back, one pill fading into the other; and away again.
+        choose(.easels, in: window)
+        AereMotion.durationOverride = 0.4
+        AereMotion.holdsClock = true
+        defer {
+            AereMotion.durationOverride = nil
+            AereMotion.holdsClock = false
+        }
+        for (size, isWide) in [(NSSize(width: 1100, height: 720), true), (NSSize(width: 560, height: 420), false)] {
+            window.setContentSize(size)
+            window.layoutIfNeeded()
+            XCTAssertEqual(try checkTitleRow(.easels, "\(size)"), isWide)
+            XCTAssertNotNil(card.createSettle, "The words fade")
+            XCTAssertEqual(card.subviews.filter { $0 is InkGhostView }.count, 1)
+            AereMotion.finishAll()
+            XCTAssertNil(card.createSettle)
+            XCTAssertFalse(card.subviews.contains { $0 is InkGhostView })
+        }
+        window.setContentSize(NSSize(width: 1100, height: 720))
+        window.layoutIfNeeded()
+        AereMotion.finishAll()
+        for section in making {
+            choose(section, in: window)
+            AereMotion.finishAll()
+            XCTAssertTrue(try checkTitleRow(section, "wide"), "\(section.title): its words")
+        }
+        AereMotion.durationOverride = nil
+        AereMotion.holdsClock = false
+        window.setContentSize(NSSize(width: 560, height: 420))
+        window.layoutIfNeeded()
         choose(.easels, in: window)
         let rowView = try XCTUnwrap(row(.easels, easel, in: window))
         XCTAssertFalse((rowView.accessibilityLabel() ?? "").isEmpty)

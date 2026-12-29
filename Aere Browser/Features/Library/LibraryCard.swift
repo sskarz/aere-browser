@@ -184,6 +184,12 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
     let clearArchiveLink = LibraryLinkButton(title: "Clear put-away tabs", identifier: "aere.library.clearArchive")
     /// (2026-12-15) "＋ New Note" / "＋ New Sketchbook" / "＋ New Capture": on the title row, or centred under the empty line.
     private(set) var createButton: ScribbleNSButton!
+    /// The create pill's plus sign and words, which it has where the title leaves room for them (see `settleCreate`).
+    private var createWords = ""
+    /// How the create pill was last laid out beside the title: for which section, and whether with its words.
+    private var laidCreate: (section: LibrarySection, hasWords: Bool)?
+    /// The create pill's words come or go.
+    var createSettle: InkSettle?
     /// The section has nothing at all and the create pill sits under the empty line.
     private(set) var showsEmptyCreate = false
     /// The stored lists (captures, archived Notes and Sketchbooks, history) are in `content`, so a section with nothing in
@@ -533,7 +539,7 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
         clearArchiveLink.isHidden = section != .history || filter == .visited
         if let create = isPrivate ? nil : section.createTitle {
             let identifier = "aere.library.new.\(section.rawValue)"
-            createButton.title = "＋ \(create)"
+            createWords = "＋ \(create)"
             createButton.seed = AereTheme.seed(for: identifier)
             ScribbleLabels.identify(createButton, identifier, label: create)
             createButton.toolTip = create
@@ -1040,17 +1046,21 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
         rail.frame = NSRect(x: isTrailing ? bounds.width - LibraryRailView.width : Self.inset, y: 0, width: LibraryRailView.width - Self.inset, height: bounds.height)
         let pane = paneRect
         // The create pill on the title row, right-aligned (the title gives it room); under the empty line when empty.
+        let createOnTitleRow = !createButton.isHidden && !showsEmptyCreate
+        let titleWidth = min(pane.width, ceil(titleLabel.attributedStringValue.size().width))
+        // (4: what a label keeps free beside its text.)
+        let oldCreate = settleCreate(onTitleRow: createOnTitleRow, room: pane.width - titleWidth - 4 - 10)
         let createSize = createButton.intrinsicContentSize
         let createHeight = min(createSize.height, 30)
-        let createOnTitleRow = !createButton.isHidden && !showsEmptyCreate
         let titleRoom = createOnTitleRow ? max(0, pane.width - createSize.width - 10) : pane.width
         titleLabel.frame = NSRect(x: pane.minX, y: pane.minY + 4, width: titleRoom, height: 28)
         if createOnTitleRow {
             createButton.frame = NSRect(x: pane.maxX - createSize.width, y: titleLabel.frame.midY - createHeight / 2 + 1,
                                         width: createSize.width, height: createHeight)
         }
-        let titleWidth = min(pane.width, ceil(titleLabel.attributedStringValue.size().width))
-        let waveRect = NSRect(x: pane.minX - 1, y: titleLabel.frame.maxY - 1, width: max(48, min(96, titleWidth * 0.62)), height: 12)
+        if let oldCreate { playCreate(from: oldCreate) }
+        // (It never goes on past the title.)
+        let waveRect = NSRect(x: pane.minX - 1, y: titleLabel.frame.maxY - 1, width: min(titleWidth, max(48, min(96, titleWidth * 0.62))), height: 12)
         wave.frame = waveRect
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1088,6 +1098,26 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
         }
         detailBox.frame = NSRect(x: pane.minX, y: detailTop, width: pane.width, height: detailVisible ? Self.detailHeight : 0)
         if detailVisible { layoutDetail() }
+    }
+
+    /// Beside a title that leaves its words no room (`room`), the create pill is only its plus sign. Returns a picture of the
+    /// pill as it was, when its words come or go in front of the user.
+    private func settleCreate(onTitleRow: Bool, room: CGFloat) -> InkGhostView? {
+        guard !createButton.isHidden else {
+            laidCreate = nil
+            return nil
+        }
+        let hasWords = !onTitleRow || createButton.size(titled: createWords).width <= room
+        let title = hasWords ? createWords : "＋"
+        let changes = onTitleRow && laidCreate.map { $0.section == section && $0.hasWords != hasWords } == true && motionPlan != nil
+        laidCreate = onTitleRow ? (section, hasWords) : nil
+        guard createButton.title != title else { return nil }
+        if changes { createSettle?.finish() }
+        let picture = changes ? InkPicture(of: createButton)?.ghost(createButton.bounds, frame: createButton.frame) : nil
+        createButton.title = title
+        createButton.invalidateIntrinsicContentSize()
+        createButton.needsDisplay = true
+        return picture
     }
 
     private func layoutDetail() {
