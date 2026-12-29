@@ -50,6 +50,9 @@
 #           reported as "steered: <text>"; "laterask idle" ends the turn at once
 #   noend   (codex) commands that end without saying so, one that runs and one that waits for the person ("noend oldcodex": it can't
 #           list what runs); reports how often it was asked what runs
+#   held    (codex, with --reviews) in Auto the agent's own reviewer refuses `git push`, as codex-cli 0.180 says it, and the turn goes on;
+#           "go ahead" then tells what thread/approveGuardianDeniedAction was given ("held both": two refusals;
+#           "held cancel": the turn then waits for Stop; "slowly": that request is answered late; "refuses": with an error)
 #   inkwell (Inkwell) usage: ACP usage_update + the answer's usage and _meta.quota (+ quota/status_update with --usage);
 #           codex thread/tokenUsage/updated + account/rateLimits/updated
 #
@@ -161,6 +164,10 @@ LOGIN_MODE = arg_value("--login") or "browser"
 USAGE = "--usage" in args
 # codex: the person's own developer_instructions that config/read returns; --no-config-read answers it as unknown.
 DEV_INSTRUCTIONS = arg_value("--dev-instructions")
+# codex: it says who answers its requests, and has a reviewer of its own (0.180); --no-own-reviewer: the organization rules that out;
+# --network: the person's own config lets commands use the network.
+REVIEWS = "--reviews" in args
+REVIEWER = {"approvalsReviewer": "user"} if REVIEWS else {}
 NO_CONFIG_READ = "--no-config-read" in args
 # codex: the names of the servers in the person's own config, comma separated. A thread that names another without saying
 # how to reach it is refused, as the real one does.
@@ -953,7 +960,7 @@ def cx_prompt(msg):
     thread = state["thread"]
     turn_id = "turn-%d" % state["turn"]
     text = " ".join(i.get("text", "") for i in msg["params"]["input"] if i.get("type") == "text")
-    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "sandboxPolicy")}
+    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "approvalsReviewer", "sandboxPolicy")}
     cancelled.clear()
     send({"id": msg["id"], "result": {"turn": {"id": turn_id, "status": "inProgress", "items": []}}})
     cx_notify("turn/started", {"threadId": thread, "turn": {"id": turn_id, "status": "inProgress", "items": []}})
@@ -1034,6 +1041,23 @@ def cx_prompt(msg):
             item = dict(item, status="completed", result={"content": [{"type": "text", "text": result}]})
             cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 2})
             delta("mcp result: " + result)
+    elif "Go ahead" in text:
+        delta("approved: " + (" and ".join(json.dumps(one, sort_keys=True) for one in state.pop("approved", [])) or "null"))
+    elif "held" in text:
+        for number, command in enumerate(["/bin/zsh -lc 'git push'", "curl example.com"][:2 if "both" in text else 1]):
+            item = {"type": "commandExecution", "id": "h%d" % number, "command": command, "cwd": "/tmp", "aggregatedOutput": None, "exitCode": None}
+            review = {"threadId": thread, "turnId": turn_id, "startedAtMs": 5, "reviewId": "review-%s-%d" % (turn_id, number), "targetItemId": item["id"],
+                      "action": {"type": "command", "source": "unifiedExec", "command": command, "cwd": "/tmp"}}
+            cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "startedAtMs": 5, "item": dict(item, status="inProgress")})
+            cx_notify("item/autoApprovalReview/started", dict(review, review={"status": "inProgress", "riskLevel": None, "userAuthorization": None, "rationale": None}))
+            cx_notify("item/autoApprovalReview/completed", dict(review, completedAtMs=6, decisionSource="agent", review={
+                "status": "denied", "riskLevel": "high", "userAuthorization": "low", "rationale": "Nobody asked for it."}))
+            cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "completedAtMs": 6, "item": dict(item, status="declined")})
+        state["approval"] = [word for word in ("slowly", "refuses") if word in text]
+        delta("went on without it")
+        if "cancel" in text:
+            cancelled.wait(30)
+            status = "interrupted"
     elif "settings" in text:
         delta("settings: " + json.dumps(state["turn_params"], sort_keys=True))
     elif "echo" in text:
@@ -1274,7 +1298,7 @@ def codex_main():
             send({"id": msg["id"], "result": {}})
         elif method == "config/read" and not NO_CONFIG_READ:
             state["config_read"] = msg.get("params") or {}
-            send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "developer_instructions": DEV_INSTRUCTIONS,
+            send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "sandbox_workspace_write": {"network_access": True} if "--network" in args else None, "developer_instructions": DEV_INSTRUCTIONS,
                                                          "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS},
                                                          "plugins": {n: {"enabled": True} for n in OWN_PLUGINS},
                                                          "skills": {"config": [{"path": OWN_SKILL_OFF, "enabled": False}] if OWN_SKILL_OFF else []}},
@@ -1293,7 +1317,17 @@ def codex_main():
             state["cwd"] = params.get("cwd")
             state["thread"] = new_session_id("thr") if SESSIONS_FILE else "thr-1"
             send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": params.get("cwd", "/"),
-                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
+                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER}})
+        elif method == "configRequirements/read" and REVIEWS:
+            send({"id": msg["id"], "result": {"requirements": {"allowedApprovalsReviewers": ["user"]} if "--no-own-reviewer" in args else None}})
+        elif method == "thread/approveGuardianDeniedAction" and REVIEWS:
+            if "slowly" in state.get("approval", []):
+                time.sleep(1.5)
+            if "refuses" in state.get("approval", []):
+                send({"id": msg["id"], "error": {"code": -32600, "message": "no such review"}})
+            else:
+                state.setdefault("approved", []).append(msg["params"]["event"])
+                send({"id": msg["id"], "result": {}})
         elif method == "thread/list":
             params = msg.get("params") or {}
             state["list_params"] = params
@@ -1324,7 +1358,7 @@ def codex_main():
             state["cwd"] = params.get("cwd") or entry.get("cwd")
             thread = cx_thread(entry, "--no-turns" not in args)
             send({"id": msg["id"], "result": {"thread": thread, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": state["cwd"] or "/",
-                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
+                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER}})
         elif method == "account/rateLimits/read" and USAGE:
             now = int(time.time())
             send({"id": msg["id"], "result": {"rateLimits": {"limitId": "codex", "planType": "plus",

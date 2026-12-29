@@ -213,7 +213,7 @@ enum ProjectInbox {
             chat.resolvesWhenTurnEnds = false
             if outcome == .finished, background != .running {
                 Task { @MainActor [weak chat] in
-                    guard let chat, chat.phase == .ready, chat.pendingPermission == nil, !chat.isBusy,
+                    guard let chat, chat.phase == .ready, !chat.needsAnswer, !chat.isBusy,
                           chat.queuedMessages.isEmpty, let owner = ProjectSpaces.controller(of: chat) else { return }
                     owner.resolveThread(chat, note: ProjectThreadResolving.markedDone)
                 }
@@ -234,6 +234,9 @@ enum ProjectInbox {
         case .finished where chat.endedOnDeclinedPlan:
             how = ProjectNoteLine.planDeclined
             text = lastWords(of: chat) ?? "(It waits for the person to say what to change.)"
+        case .finished where chat.turnProblem != nil && lastWords(of: chat) == nil:
+            how = "Failed"
+            text = chat.turnProblem ?? ""
         case .finished, .stopped:
             how = "Finished"
             text = lastWords(of: chat) ?? "(It said nothing at the end of its turn.)"
@@ -244,7 +247,7 @@ enum ProjectInbox {
         let shown = AgentAttentionCaption.singleLine(text, limit: endedCharacters)
         // (2026-12-27) It asked the person something (`ask_person`, Codex's own questions), which waits without a turn: its question
         // stands there already.
-        let asks = how == "Finished" && chat.pendingPermission != nil
+        let asks = how == "Finished" && chat.needsAnswer
         chat.endWaitsForAnswer = asks
         if !asks { post(AgentPaneCard(kind: .ended(thread: chat.projectKey, from: ProjectCoordinator.threadLabel(chat), text: shown, how: how)), in: project) }
         let what = switch background {
@@ -283,7 +286,7 @@ enum ProjectInbox {
     /// `isBranch`: what a check of its branch found; only the newest of a thread's counts.
     static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String, isBranch: Bool = false) {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
-        let waits = thread.pendingPermission != nil
+        let waits = thread.needsAnswer
         let line = noteLine(thread: ProjectCoordinator.threadLabel(thread), agent: thread.choice.displayName, what: what,
                             waits: waits, outcome: text, origin: thread.threadOrigin)
         var list = notes[project] ?? []
@@ -391,8 +394,8 @@ enum ProjectInbox {
             let works = thread.isBusy || thread.isWorkingInBackground
             if let first = senders[thread.projectKey] {
                 if works { most = max(most, left(of: maxSettle, since: first)) }
-            } else if works || thread.phase == .starting && thread.hasMessageWaiting, thread.pendingPermission == nil {
-                // (Not one stopped on the person's answer.)
+            } else if works || thread.phase == .starting && thread.hasMessageWaiting, thread.pendingPermission?.isHeld != false {
+                // (Not one stopped on the person's answer. What Codex held back stops nobody.)
                 most = max(most, left(of: maxHold, since: since))
             }
         }
@@ -455,7 +458,7 @@ enum ProjectInbox {
         guard !lines.isEmpty,
               let coordinator = liveCoordinator(in: project),
               coordinator.phase == .ready || coordinator.phase == .resting,
-              coordinator.queuedMessages.isEmpty, coordinator.pendingPermission == nil else { return false }
+              coordinator.queuedMessages.isEmpty, !coordinator.needsAnswer else { return false }
         guard (notesSincePerson[project] ?? 0) < ProjectMessageGuard.allowance(maxNotesWithoutPerson, for: heardOf[project] ?? [], in: project) else {
             if saidTheyWait.insert(project).inserted { coordinator.say(theyWait) }
             return false

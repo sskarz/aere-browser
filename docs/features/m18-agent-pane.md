@@ -161,10 +161,24 @@ One task per agent, later presses join it.
 
 - Agent, model, options and permission chips show only what the agent lists. The last pick per agent is used again if it is still offered.
   A refused change says so and the old value stays.
-- **Permission mode:** new chats of every agent, Codex too, start in Settings' "New chats start in" (`AgentPanePermissionDefault`, Auto unless
-  changed). `match` finds the agent's own mode for it, and Auto without one falls back to accepting edits, never to a mode that asks nothing
-  (Copilot's "autopilot" is one).
-  With "The agent's own default", or when nothing fits, Aere sets none. A pick in a chat is for that chat.
+- **Permission mode:** each agent has a usual mode for new chats, one of its own (`AgentPanePermissionDefault.usual`, Auto unless changed), picked with
+  "Use for new chats" beside a mode in the chat's menu or in Settings ▸ AI Agents ▸ "New chats start in". `match` finds the agent's own mode for
+  Auto; without one it falls back to accepting edits, never to a mode that asks nothing (Copilot's "autopilot" is one).
+  With "The agent's own default", or when nothing fits, Aere sets none. A pick in a chat is for that chat. A usual mode that never asks holds only
+  for chats the person begins at the Mac: one begun by a phone, a coordinator or a plan starts in Auto (`mustAsk`).
+- **A mode's symbol** says how freely the agent works (`AgentModeLook`, the same on the iPhone): eye, hand, pen, shield, open lock. It is read off the
+  mode's name; one Aere can't read has none.
+- **Codex's modes** are its own `/permissions`: "Ask for approval" and "Auto" both keep it in its folder and differ in who answers what it wants
+  beyond that, the person or Codex's own reviewer (`approvalsReviewer`). Codex has no reviewer without its sandbox. The person's own `[sandbox_workspace_write]`
+  settings hold in both. With an older Codex, or an organization that rules the reviewer out, Auto asks the person.
+- **What the reviewer refuses** (`AgentChatHeld`) comes as a card, "Codex held this back", with the reason and Allow Once, on the Mac, the iPhone and
+  in the coordinator's chat. Codex goes on without it, so the card holds no turn; the person's next message takes it away, and so does quitting Aere (in the Rust app it stays). Allowed, the review goes back to
+  Codex as it came (`thread/approveGuardianDeniedAction`), and a message lets it try that one thing again. Its reviewer still looks at it, knowing of the yes. Stop takes a yes back that Codex hasn't heard yet; its line then says "Taken back".
+  Of a change that review names only the files, and of a tool only its name: the button says so ("Allow these files once").
+  That message is in Aere's own words: Codex's reviewer takes what the person says as leave, so nothing the agent wrote may stand in it. What can't be shown
+  whole can't be allowed. (Each kind of refusal was sent back to codex-cli 0.180.0 as `testEachKindOfRefusalIsShownWholeAndGoesBack` makes it.)
+- **A usual mode that never asks** is for chats the person begins at the Mac. One an agent or a phone began, and one opened again that was in another mode,
+  starts in a mode that asks (`mustAsk`).
 - **A reopened chat comes back in the mode it was in** (`AgentChatModes`), or a chat in Plan would come back in Auto and act. A mode that
   never asks isn't brought back. Until the agent is in its mode again no message goes (`owedMode`).
 

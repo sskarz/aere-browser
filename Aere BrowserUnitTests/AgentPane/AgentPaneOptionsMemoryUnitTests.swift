@@ -34,6 +34,7 @@ final class AgentPaneOptionsMemoryUnitTests: XCTestCase {
     private func clean() {
         AgentPaneOptionsMemory.clear()
         AereSettings.shared.defaults.removeObject(forKey: AgentPanePermissionDefault.key)
+        for kind in AgentPaneAgentKind.allCases { AereSettings.shared.defaults.removeObject(forKey: AgentPanePermissionDefault.usualKey(kind)) }
         for option in options { AereSettings.shared.defaults.removeObject(forKey: AgentPaneChat.rememberedKey(.codex, option.id)) }
     }
 
@@ -59,6 +60,33 @@ final class AgentPaneOptionsMemoryUnitTests: XCTestCase {
         XCTAssertEqual(picked.map(\.currentValue), ["opus", "default", "high", "true"], "picks in the box win")
         XCTAssertEqual(AgentPaneOptionsMemory.startingPicks(for: .codex, in: options),
                        ["model": "opus", "mode": "auto", "fast": "true"])
+    }
+
+    /// (2026-12-27) Each agent has its own usual mode. The one choice for all of them holds until then.
+    func testEachAgentHasItsOwnUsualMode() {
+        let mode = AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "read-only", choices: [
+            .init(value: "read-only", name: "Read only"), .init(value: "ask", name: "Ask for approval"), .init(value: "auto", name: "Auto"), .init(value: "full-access", name: "Full access"),
+        ])
+        func usual(_ kind: AgentPaneAgentKind, mustAsk: Bool = false) -> String? { AgentPanePermissionDefault.usual(for: kind, in: mode, mustAsk: mustAsk) }
+        XCTAssertEqual(usual(.codex), "auto", "nothing picked: Auto")
+        AgentPanePermissionDefault.setUsual("ask", for: .codex)
+        XCTAssertEqual(usual(.codex), "ask")
+        XCTAssertEqual(usual(.claude), "auto", "only this agent")
+        XCTAssertEqual(AgentPaneOptionsMemory.startingPicks(for: .codex, in: [mode]), ["mode": "ask"])
+        XCTAssertEqual(usual(.codex, mustAsk: true), "ask")
+
+        AgentPanePermissionDefault.setUsual("full-access", for: .codex)
+        XCTAssertEqual(usual(.codex), "full-access", "the person's own pick")
+        XCTAssertEqual(usual(.codex, mustAsk: true), "auto", "a phone, a coordinator or a plan starts no chat that never asks")
+        XCTAssertEqual(AgentPaneOptionsMemory.startingPicks(for: .codex, in: [mode], mustAsk: true), ["mode": "auto"])
+
+        AgentPanePermissionDefault.setUsual("gone", for: .codex)
+        XCTAssertEqual(usual(.codex), "auto", "no longer offered")
+        AgentPanePermissionDefault.setUsual(nil, for: .codex)
+        XCTAssertNil(usual(.codex), "its own settings")
+        XCTAssertTrue(AgentPaneOptionsMemory.startingPicks(for: .codex, in: [mode]).isEmpty)
+        AgentPanePermissionDefault.current = .plan
+        XCTAssertNil(usual(.codex))
     }
 
     func testAChatsOwnPicksNeverStandForTheAgentsDefaults() {

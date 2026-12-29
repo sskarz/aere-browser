@@ -86,17 +86,18 @@ enum AgentPaneOptionsMemory {
 
     /// What a new chat with `kind` will show once the agent answers: its last list with the remembered picks (model,
     /// thinking…) and the permission mode new chats start in, then `picks` (made in this box before the agent answered).
-    static func predicted(for kind: AgentPaneAgentKind, picks: [String: String] = [:]) -> [AgentChatConfigOption] {
+    static func predicted(for kind: AgentPaneAgentKind, picks: [String: String] = [:], mustAsk: Bool = false) -> [AgentChatConfigOption] {
         var list = last(for: kind)
         guard !list.isEmpty else { return [] }
-        let wanted = startingPicks(for: kind, in: list).merging(picks) { _, pick in pick }
+        let wanted = startingPicks(for: kind, in: list, mustAsk: mustAsk).merging(picks) { _, pick in pick }
         list = applying(wanted, to: list)
         return list
     }
 
     /// The picks a new chat applies to the agent's first list: remembered model/thinking picks the agent still offers,
-    /// and Settings' permission default matched against the agent's own modes (as `AgentPaneChat` applies them).
-    static func startingPicks(for kind: AgentPaneAgentKind, in options: [AgentChatConfigOption]) -> [String: String] {
+    /// and the mode this agent's new chats start in (as `AgentPaneChat` applies them).
+    /// `mustAsk`: as in `AgentPanePermissionDefault.usual`.
+    static func startingPicks(for kind: AgentPaneAgentKind, in options: [AgentChatConfigOption], mustAsk: Bool = false) -> [String: String] {
         let permission = AgentPanePermissionDefault.option(in: options)
         var wanted: [String: String] = [:]
         for option in options where option.id != permission?.id {
@@ -104,7 +105,7 @@ enum AgentPaneOptionsMemory {
                   value != option.currentValue, isValid(value, for: option) else { continue }
             wanted[option.id] = value
         }
-        if let permission, let value = AgentPanePermissionDefault.current.match(permission), value != permission.currentValue {
+        if let permission, let value = AgentPanePermissionDefault.usual(for: kind, in: permission, mustAsk: mustAsk), value != permission.currentValue {
             wanted[permission.id] = value
         }
         return wanted

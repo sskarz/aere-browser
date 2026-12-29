@@ -545,6 +545,8 @@ nonisolated public struct AgentChatPermissionRequest: Sendable, Equatable {
     public var question: AgentChatQuestion?
     /// (Question card) The questions asked together share this (nil: a question on its own).
     public var form: String?
+    /// The agent's own reviewer refused this, and the agent went on without it (`AgentChatHeld`).
+    public var isHeld = false
 
     public init(id: String, toolCall: AgentChatToolCall, options: [Option], question: AgentChatQuestion? = nil, form: String? = nil) {
         self.id = id
@@ -597,6 +599,8 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     /// Questions the agent asked without waiting for them (Codex outside its Plan mode): the answers go to it as a message
     /// (`AgentChatAsked.reply`), into the turn or after it. Never in a replay (their text comes as a `messageChunk`).
     case asked(AgentChatAsked)
+    /// The agent's own reviewer refused something the person may still allow (`allowHeld`). The agent doesn't wait for it.
+    case held(AgentChatHeld)
     /// (Chat redesign) The session's settings (the whole list, each time it changes).
     case configOptions([AgentChatConfigOption])
     /// (Chat redesign) The agent's slash commands (the whole list).
@@ -665,6 +669,9 @@ public protocol AgentChatClient: AnyObject, Sendable {
     func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome
     /// Answers a `.permissionRequest` once; later answers for the same id are ignored.
     func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async
+    /// The person allows what the agent's reviewer refused (`AgentChatHeld.approval`): it may try that once more, in the turn that runs or
+    /// the next one.
+    func allowHeld(_ approval: Data) async throws
     /// ACP `session/cancel` / codex `turn/interrupt`; pending permission requests are answered `.cancelled`.
     func cancel() async
     /// Ends the process (see the file header). Idempotent.
@@ -705,6 +712,8 @@ extension AgentChatClient {
     public func hasCommandsRunning() async -> Bool? { nil }
 
     public func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome { .refused(nil) }
+
+    public func allowHeld(_ approval: Data) async throws { throw AgentChatError.protocolError("This agent has no reviewer.") }
 
     public func startForSessions() async throws -> AgentChatAgentInfo { try await start() }
 
