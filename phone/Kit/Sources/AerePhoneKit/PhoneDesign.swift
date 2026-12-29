@@ -201,13 +201,20 @@ public final class PhoneDesign {
     }
     private struct First: Encodable {
         let isPhone = true, isStill = false
+        let below: Double
+    }
+    private struct Below: Encodable { let below: Double }
+
+    /// How much of its bottom the app has bars of its own over: the canvas's stand above them.
+    public var below = 0.0 {
+        didSet { if isReady, below != oldValue { load(Below(below: below)) } }
     }
 
     private func say(isNew: Bool = false) {
         guard isReady, let about = artifact.about else { return }
         if isNew {
             told = nil
-            load(First())
+            load(First(below: below))
         }
         let canEdit = isLatest && link?.changesDesigns == true && link?.mayEditArtifacts(of: project) == true
         let now = Around(canEdit: canEdit, isWorking: isLatest && about.isWorking == true, colours: about.colours ?? [], comments: isLatest ? about.comments ?? [] : [])

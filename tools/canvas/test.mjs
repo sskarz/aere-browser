@@ -491,6 +491,30 @@ test('on a phone: what stands at the bottom, and comments in the sheet', async (
 const agents = { ...files, 'phone.html': '<!doctype html><body><p>By the agent</p></body>' };
 const heading = (lab) => lab.js(() => canvas.pageOf(canvas.frame('page')).doc.querySelector('h1')?.textContent ?? null);
 
+test('on a phone: the bars stand above the app\'s own, and what is changed stays in sight over the keyboard', async (lab) => {
+  const bottom = (what) => lab.js((what) => { const r = document.querySelector(what).getBoundingClientRect(); return innerHeight - r.bottom; }, what);
+  const stands = () => lab.js(() => Promise.all(document.getAnimations().map((one) => one.finished.catch(() => 0))).then(() => 1));
+  await stands();
+  const before = await bottom('.dock');
+  await lab.js(() => aereCanvas.load({ below: 52 }));
+  await lab.settle();
+  near(await bottom('.dock'), before + 52);
+  await lab.js(() => { const frame = canvas.frame('phone'); canvas.fit(frame); canvas.setPick({ kind: 'thing', frame, el: canvas.pageOf(frame).doc.querySelector('.cta, a, button') }); });
+  await lab.settle();
+  await stands();
+  assert.ok(await bottom('.sheet') >= before + 50);
+  // (No keyboard here: the part of the page that is seen is said to be smaller, as iOS says it.)
+  const was = await lab.js(() => canvas.y);
+  await lab.page.locator('.sheet textarea').first().focus();
+  await lab.js(() => { const seen = window.visualViewport; Object.defineProperty(seen, 'height', { get: () => innerHeight - 330, configurable: true }); Object.defineProperty(seen, 'offsetTop', { get: () => 200, configurable: true }); seen.dispatchEvent(new Event('resize')); });
+  await lab.settle(); await lab.settle();
+  const [top, sheet] = await lab.js(() => [canvas.rectOfPick().top, document.querySelector('.sheet').getBoundingClientRect().top]);
+  assert.ok(top >= 200 && top < sheet, `${top} between 200 and ${sheet}`);
+  await lab.js(() => { delete window.visualViewport.height; delete window.visualViewport.offsetTop; window.visualViewport.dispatchEvent(new Event('resize')); });
+  await lab.settle(); await lab.settle();
+  near(await lab.js(() => canvas.y), was);
+}, { phone: true });
+
 test('typing goes on while the app says something, and a new state waits for its end', async (lab) => {
   await lab.click('page', 'h1');
   await lab.key('Enter');

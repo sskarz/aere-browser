@@ -40,7 +40,7 @@ const canvas = (() => {
     design: Design.read({}), files: {}, pages: new Map(), notes: new Map(),
     canEdit: true, isWorking: false, isPhone: false, colours: [], problems: {},
     x: 0, y: 0, zoom: 1, loads: 0, tool: 'select', pick: null, hover: null, typing: null, comments: [], draft: null, openComment: null,
-    past: [], next: [], step: null, inset: 0, isFitted: true,
+    past: [], next: [], step: null, inset: 0, below: 0, isFitted: true,
   };
   const listeners = [];
   it.changed = (listener) => listeners.push(listener);
@@ -88,7 +88,7 @@ const canvas = (() => {
     if (!only) all.push(...it.design.notes.map((note) => [note.x, note.y, note.x + note.width, note.y + note.height]));
     if (!all.length || !b.width) { it.setView(b.width / 2, b.height / 2, 0.5, false); it.isFitted = true; return; }
     const [l, t, r, d] = [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...all.map((item) => item[k])));
-    const side = it.isPhone ? 20 : 40, top = it.isPhone ? 40 : 56, bottom = it.isStill ? 40 : it.isPhone ? 100 : 92, width = b.width - it.inset;
+    const side = it.isPhone ? 20 : 40, top = it.isPhone ? 40 : 56, bottom = it.isStill ? 40 : it.isPhone ? 100 + it.below : 92, width = b.width - it.inset;
     const zoom = Math.min((width - side * 2) / (r - l), (b.height - top - bottom) / (d - t), 1);
     const wide = (r - l) * zoom, tall = (d - t) * zoom;
     it.setView((width - wide) / 2 - l * zoom, (it.isPhone ? top : top + Math.max(0, (b.height - top - bottom - tall) / 2)) - t * zoom, zoom, false);
@@ -517,6 +517,8 @@ const canvas = (() => {
     if (state.isPhone !== undefined) { it.isPhone = !!state.isPhone; document.documentElement.classList.toggle('phone', it.isPhone); }
     // Only to be looked at, without a tool in sight: a small picture, a file that is saved.
     if (state.isStill !== undefined) { it.isStill = !!state.isStill; document.documentElement.classList.toggle('still', it.isStill); }
+    // What the app has over the bottom of it.
+    if (state.below !== undefined) { it.below = Number(state.below) || 0; root.style.setProperty('--below', `${it.below}px`); }
     if (state.colours) it.colours = state.colours.filter(Design.isColour).slice(0, 8);
     if (state.canEdit !== undefined) it.canEdit = !!state.canEdit;
     if (state.isWorking !== undefined) it.isWorking = !!state.isWorking;

@@ -465,7 +465,8 @@
 
   // MARK: Drawing it all
 
-  let inSight = null;
+  let inSight = null, aside = null;
+  window.visualViewport?.addEventListener('resize', () => { if (it.isPhone) it.draw(); });
   const mark = make('div', 'mark'), hover = make('div', 'mark hov'), words = make('div', 'words'), guides = make('div', 'guides'), rubber = make('div', 'rubber');
   for (const corner of ['tl', 'tr', 'bl', 'br']) mark.append(make('i', corner, { 'data-handle': corner }));
   over.append(guides, hover, mark, words, rubber);
@@ -523,9 +524,16 @@
     else if (isSheet) { if (!it.step) drawSheet(pick, versionOf());
       // What was picked stays in sight above it.
       const now = pick.el ?? pick.frame;
-      if (inSight !== now && sheet.offsetHeight) { inSight = now; const low = box.height - sheet.offsetHeight - 40 - (r.top + Math.min(r.height, box.height * 0.3)); if (low < 0) it.setView(it.x, it.y + low, it.zoom); }
+      if (inSight !== now && sheet.offsetHeight) { inSight = now; aside = null; const low = box.height - it.below - sheet.offsetHeight - 40 - (r.top + Math.min(r.height, box.height * 0.3)); if (low < 0) it.setView(it.x, it.y + low, it.zoom); }
+      // While the keyboard is up too: what is left of the screen above the sheet shows it. It goes back after.
+      const seen = window.visualViewport, isUp = !!seen && innerHeight - seen.height > 150 && sheet.contains(document.activeElement);
+      if (isUp && !aside) {
+        const top = seen.offsetTop + 12, end = sheet.getBoundingClientRect().top - 12, at = it.y;
+        const y = r.top < top || r.top + Math.min(r.height, end - top) > end ? at + Math.max(top, (top + end - r.height) / 2) - r.top : at;
+        if (end - top > 40) { if (y !== at) it.setView(it.x, y, it.zoom); aside = { at, y }; }
+      } else if (!isUp && aside) { if (aside.y !== aside.at && it.y === aside.y) it.setView(it.x, aside.at, it.zoom); aside = null; }
     } else sheet.remove();
-    if (holds !== 'pick') inSight = null;
+    if (holds !== 'pick') inSight = aside = null;
 
     const isDock = it.isPhone && !it.isStill && !isSheet && it.design.frames.length > 0;
     if (isDock) { if (!dock.parentElement) root.append(dock); drawDock(it.canEdit, it.tool); } else dock.remove();

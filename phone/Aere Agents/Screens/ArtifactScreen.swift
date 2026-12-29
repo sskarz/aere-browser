@@ -476,9 +476,13 @@ struct ArtifactView: UIViewRepresentable {
     let page: ArtifactPage
     let asks: (URL) -> Void
     let comes: (ArtifactPage) -> Void
+    @Environment(\.barLift) private var lift
     func makeCoordinator() -> ArtifactPage { page }
     func makeUIView(context: Context) -> WKWebView { page.makeView() }
-    func updateUIView(_ web: WKWebView, context: Context) { (page.asks, page.comes) = (asks, comes) }
+    func updateUIView(_ web: WKWebView, context: Context) {
+        (page.asks, page.comes) = (asks, comes)
+        page.design?.below = lift
+    }
     static func dismantleUIView(_ web: WKWebView, coordinator: ArtifactPage) { coordinator.ends() }
 }
 
