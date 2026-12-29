@@ -100,7 +100,7 @@ enum RemoteHostUsage {
 
     private static func ask(_ choice: AgentPaneAgentChoice, profile: UUID) async {
         // It is being started for what it offers: never twice at once.
-        while RemoteHostOptions.asking.contains(choice.kind) { try? await Task.sleep(for: .milliseconds(200)) }
+        while RemoteHostOptions.open.contains(choice.kind) { try? await Task.sleep(for: .milliseconds(200)) }
         let start = Date()
         askedAt[choice.kind] = start
         let chat = await RemoteHostOptions.startUnseen(choice, profile: profile)

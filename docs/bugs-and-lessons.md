@@ -7115,7 +7115,16 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testCodexsAutoHasItsOwnReviewerAndKeepsThePersonsNetwork`, `testWhatCodexHeldBackCanBeAllowed`, `testWhatTheAgentsReviewerHeldBackIsAllowedOnce` (Linux); with codex-cli 0.180.0 and a stand-in model through the Linux host: a commit and a file outside the folder, each refused, allowed, and then done.
 - **Lesson:** A setting left out isn't neutral: the agent fills it in from something the person doesn't see. And what a client can do has to go through `AgentPaneDeferredClient` too: Allow Once passed every test and never reached Codex in the app, as steering once did (`testTheDeferredClientPassesOnWhatIsAllowed`).
 
-### 2481. OpenCode's steps read "Websearch" and "Execute" (2026-12-27)
+### 2481. Nobody could tell whether a chat ran on a plan or on an API key (2026-12-27)
+- **Area:** the agents' message box and model menu, Aere Agents
+- **Symptom:** The same model on the OpenCode Go plan and on a key looked the same; Claude Code used a key from the shell instead of the subscription without a word.
+- **Root Cause:** The narrow box cut the provider off the model's name, and what the agents say about the account was read for the usage meter only.
+- **Files / Symbols:** `AgentPay`, `OpenCodePay`, `OpenCodePayLook`, `AgentPayTag`, `PayTag`, `AgentChatConfigOption.grouped`.
+- **Fix / Mitigation:** What pays belongs to each model choice and is shown on the model, on the Mac and the iPhone.
+- **Verification:** `AgentPayUnitTests`.
+- **Lesson:** What is cut off a name to make room may be the part that costs money. Give it a place of its own before shortening.
+
+### 2482. OpenCode's steps read "Websearch" and "Execute" (2026-12-27)
 - **Area:** Agent chats, Mac, iPhone and Linux
 - **Symptom:** A long list of rows that all said "Websearch", "Ran a script" or "Execute", while other agents' steps read "Searched the web for …".
 - **Root Cause:** OpenCode sends the search words in the step's input, but with the kind "other", and only steps of the kinds "search" and "fetch" were read. Its "Execute" comes with an empty input first, so the bare name showed until the code arrived. The Linux host had no words at all, only a count.
@@ -7124,7 +7133,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `AgentStepLineUnitTests`, `AgentPaneToolTextUnitTests`. Found in OpenCode's own program, not in a live chat.
 - **Lesson:** A harness's "kind" is a hint. Read what the step carries.
 
-### 2482. After Stop, a step read as a failure (2026-12-29)
+### 2483. After Stop, a step read as a failure (2026-12-29)
 - **Area:** Agent chats, Mac, iPhone and Linux
 - **Symptom:** "Couldn't wait 30 seconds" after the person pressed Stop, with Claude Code, OpenCode and Antigravity.
 - **Root Cause:** Only steps still open at the turn's end were marked as stopped. These agents report the step as failed first and end the turn right after.

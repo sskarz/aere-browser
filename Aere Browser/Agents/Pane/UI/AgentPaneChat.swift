@@ -521,6 +521,22 @@ final class AgentPaneChat {
             keepMode()
         }
     }
+    /// What paid last time (`AgentPaneOptionsMemory.paying`) isn't needed any more.
+    private(set) var hasSaidWhoPays = false
+    /// An agent that hasn't said it by then won't: no tag rather than an old one. (Its own questions about it end after 30 s.)
+    static var paySaidWithin: Duration = .seconds(35)
+    private var payWait: Task<Void, Never>?
+
+    private func waitForWhoPays() {
+        guard payWait == nil, !hasSaidWhoPays, AgentPaneOptionsMemory.saysPayLater(choice.kind) else { return }
+        payWait = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.paySaidWithin)
+            guard let self, !Task.isCancelled, !self.hasSaidWhoPays else { return }
+            self.hasSaidWhoPays = true
+            AgentPaneOptionsMemory.forgetPay(of: self.choice.kind)
+            self.onChange?(.options)
+        }
+    }
     /// (Chat redesign) The agent's slash commands.
     private(set) var commands: [AgentChatCommand] = []
     /// (PR 2, agent commands) Skills that appeared on disk while the chat runs and that the agent hasn't listed yet
@@ -4340,7 +4356,8 @@ final class AgentPaneChat {
             if let own, mode.choices.contains(where: { $0.value == own }) { mode.currentValue = own }
             list.append(mode)
         }
-        return AgentPaneOptionsMemory.applying(pendingPicks, to: list)
+        list = AgentPaneOptionsMemory.applying(pendingPicks, to: list)
+        return AgentPaneOptionsMemory.saysPayLater(choice.kind) && !hasSaidWhoPays ? AgentPaneOptionsMemory.paying(list, for: choice.kind) : list
     }
 
     /// An agent began this chat, or somebody on a phone: that new chats here start in a mode that asks nothing isn't meant for it.
@@ -4875,6 +4892,9 @@ final class AgentPaneChat {
             ProjectCoordinator.permissionsChanged(self)
         case .configOptions(let list):
             configOptions = list
+            if list.first(where: \.isModel)?.choices.contains(where: { $0.pay != nil }) == true {
+                hasSaidWhoPays = true
+            } else if hasSaidWhoPays { AgentPaneOptionsMemory.forgetPay(of: choice.kind) }
             let knownMode = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind))
             // (Review) The agent's own defaults come only from a fresh session's first list; later lists (a pick, a
             // reopened session) refresh what it offers but never stand for its defaults.
@@ -5456,6 +5476,11 @@ final class AgentPaneChat {
 
     private func setPhase(_ phase: Phase) {
         guard phase != self.phase else { return }
+        if phase == .starting {
+            hasSaidWhoPays = false
+            payWait?.cancel()
+            payWait = nil
+        }
         // (Review 2026-12-16) Whatever ends a running turn (not only `endTurn`), the waiting text shows and the answer is
         // drawn as the agent sent it: a streaming answer left `isStreaming` would keep its last line held back.
         if self.phase == .running {
@@ -5468,6 +5493,7 @@ final class AgentPaneChat {
             AgentRunSlots.shared.startEnded(place)
         }
         if phase == .ready { idleSince = Date(); scheduleRest() } else { cancelRest() }
+        if phase == .ready { waitForWhoPays() }
         keepMode()
         onChange?(.phase)
         if takesProjectModelLater, phase == .ready || phase == .running {

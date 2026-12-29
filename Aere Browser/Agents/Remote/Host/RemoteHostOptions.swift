@@ -18,13 +18,13 @@ enum RemoteHostOptions {
             guard !option.isBoolean, !option.choices.isEmpty else { return nil }
             let kind = option.isModel ? "model" : option.id == permission ? "mode" : option.category
             guard let kind, ["model", "mode", "thought_level"].contains(kind), kind != "mode" || option.id == permission else { return nil }
-            var choices = option.choices.prefix(RemoteOption.maxChoices).map { choice in
+            var choices = option.grouped.prefix(RemoteOption.maxChoices).map { choice in
                 RemoteOption.Choice(value: choice.value, name: choice.name, line: choice.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }, group: choice.group,
-                                    onlyThere: kind != "mode" || AgentPanePermissionDefault.mayBePickedFromAfar(choice, usual: usual) ? nil : true)
+                                    onlyThere: kind != "mode" || AgentPanePermissionDefault.mayBePickedFromAfar(choice, usual: usual) ? nil : true, pay: choice.pay)
             }
             // What it is on is never the one that was left out.
             if !choices.contains(where: { $0.value == option.currentValue }) {
-                choices.insert(RemoteOption.Choice(value: option.currentValue, name: option.currentName, onlyThere: kind == "mode" ? true : nil), at: 0)
+                choices.insert(RemoteOption.Choice(value: option.currentValue, name: option.currentName, onlyThere: kind == "mode" ? true : nil, pay: option.currentPay), at: 0)
             }
             return RemoteOption(id: option.id, name: option.name, kind: kind, value: option.currentValue, choices: choices)
         }
@@ -43,6 +43,8 @@ enum RemoteHostOptions {
 
     /// Being asked what they offer, or about to be.
     private(set) static var asking: Set<AgentPaneAgentKind> = []
+    /// Their unseen chat is open, or about to be: longer than `asking`, while one hasn't said what pays yet.
+    private(set) static var open: Set<AgentPaneAgentKind> = []
     private static var toAsk: [AgentPaneAgentChoice] = []
     private static var tries: [AgentPaneAgentKind: (times: Int, last: Date)] = [:]
     /// Those that said they aren't signed in.
@@ -60,6 +62,7 @@ enum RemoteHostOptions {
         let new = RemoteHostProjects.ready.filter { shouldAsk($0.kind) && !asking.contains($0.kind) && !($0.kind == .opencode && readsKeys) }
         guard !new.isEmpty else { return }
         asking.formUnion(new.map(\.kind))
+        open.formUnion(new.map(\.kind))
         toAsk += new
         RemoteHost.shared.projectsChanged()
         let second = Task { await askNext(profile) }
@@ -82,6 +85,7 @@ enum RemoteHostOptions {
             // Nobody waits for it any more, or somebody opened a chat with it meanwhile.
             if isAPhoneHere, shouldAsk(choice.kind) { await ask(choice, profile: profile) }
             asking.remove(choice.kind)
+            open.remove(choice.kind)
             RemoteHost.shared.projectsChanged()
         }
     }
@@ -94,6 +98,9 @@ enum RemoteHostOptions {
         let end = Date().addingTimeInterval(5)
         func isWhole() -> Bool { chat.configOptions.contains(where: \.isModel) && AgentPanePermissionDefault.option(in: chat.configOptions) != nil }
         while chat.phase == .ready, !isWhole(), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        // What pays comes a moment later, or never: the list is there meanwhile.
+        if isWhole(), asking.remove(choice.kind) != nil { RemoteHost.shared.projectsChanged() }
+        while chat.phase == .ready, AgentPaneOptionsMemory.saysPayLater(choice.kind), isWhole(), !chat.hasSaidWhoPays, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
         if AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind) { signedOut.insert(choice.kind) }
         chat.close()
     }
@@ -135,6 +142,7 @@ enum RemoteHostOptions {
 
     static func resetForTests() {
         asking = []
+        open = []
         toAsk = []
         tries = [:]
         signedOut = []
