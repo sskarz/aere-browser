@@ -612,6 +612,18 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         XCTAssertTrue(github.isOn(for: .antigravity, off))
     }
 
+    /// What a phone is told before an update: only what the new version does by itself and the one that is here doesn't.
+    func testAnUpdateSaysWhatItDoesMore() {
+        var old = ProjectPluginContents(), new = old
+        XCTAssertNil(RemoteHostPlugins.more(in: new, than: old))
+        old.hooks = [.init(event: "SessionStart", command: "node a.js"), .init(event: "Stop", command: "node b.js")]
+        new.hooks = [.init(event: "SessionStart", command: "node a.js")]
+        XCTAssertNil(RemoteHostPlugins.more(in: new, than: old), "less is no question")
+        new.hooks.append(.init(event: "PreToolUse", command: "node c.js"))
+        XCTAssertEqual(RemoteHostPlugins.more(in: new, than: old), "Runs a script by itself before the agent does something")
+        XCTAssertEqual(RemoteHostPlugins.more(in: new, than: nil)?.contains("when a chat starts"), true, "all of it when the old one can't be read")
+    }
+
     /// A server or skill that its agent doesn't have any more is forgotten; one that only wasn't read isn't.
     func testWhatIsGoneFromAnAgentIsForgottenInAProject() async throws {
         let project = makeProject()

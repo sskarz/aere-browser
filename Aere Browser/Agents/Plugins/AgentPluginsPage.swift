@@ -473,8 +473,12 @@ final class AgentPluginsPage: SettingsFormView {
 
     /// OpenCode also runs every file in this folder of its own.
     private func openPluginFolder() {
-        let folder = AgentToolsServices.home.appendingPathComponent(".config/opencode/plugins", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        AgentPluginLinks.show(folder)
+        Task {
+            // (Where its settings are: not everyone's are in ~/.config.)
+            guard let agent = await AgentPluginsServices.harness(for: .opencode) as? OpenCodePluginsHarness else { return }
+            let folder = agent.tools.configFolder.appendingPathComponent("plugins", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            AgentPluginLinks.show(folder)
+        }
     }
 }

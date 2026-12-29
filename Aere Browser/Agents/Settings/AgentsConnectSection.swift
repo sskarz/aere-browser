@@ -160,7 +160,7 @@ final class AgentsConnectSection: AgentsSectionView {
             let tools = ScribbleNSButton.flat("Plugins & skills", identifier: "aere.settings.agents.tools.\(raw)", target: self,
                                               action: #selector(toolsPressed(_:)))
             tools.tag = Self.index(of: agent)
-            tools.setAccessibilityLabel("\(agent.displayName) tools and skills")
+            tools.setAccessibilityLabel("\(agent.displayName) plugins and skills")
             tools.isHidden = true
             toolsButtons[agent] = tools
             row.addSubview(tools)

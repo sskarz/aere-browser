@@ -2382,6 +2382,112 @@ extension AgentPaneE2ETests {
         _ = (rig, controller)
     }
 
+    /// (Plugins & Skills, 2026-12-29) An agent's page from a phone: switched, updated once the person knows what the new version runs, removed;
+    /// and what the agent brings to a project, off in that one.
+    func testThePhoneChangesAnAgentsPlugins() async throws {
+        let home = URL(fileURLWithPath: "/tmp/aere-phone-plugins-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
+        let installed = home.appendingPathComponent("installed/docs", isDirectory: true)
+        try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: true)
+        let id = "docs@claude-plugins-official", item = "plugin/docs@claude-plugins-official"
+        let plugins = FakePluginsHarness(kind: .claude, AgentPluginSetup(plugins: [.init(id: id, version: "1.0.0", folder: installed), .init(id: "notes@claude-plugins-official", version: "1.0.0")]))
+        var offer = ProjectPluginListing.Offer(market: .claude, source: ProjectPluginSource(repo: "a/b"), version: "1.1.0")
+        offer.slug = "docs"
+        ProjectMarketplace.testLists = [[ProjectPluginListing(id: "docs", name: "Docs", summary: "What docs does", maker: "Example", offers: [offer])]]
+        AgentPluginInside.testFetch = { asked in
+            var contents = ProjectPluginContents()
+            if asked.source.repo == "a/b" { contents.hooks = [.init(event: "SessionStart", command: "node start.js")] }
+            return ProjectPluginDownload(folder: home.appendingPathComponent("fetched-\(UUID().uuidString)", isDirectory: true), source: asked.source, contents: contents)
+        }
+        AgentPluginsServices.testHarness = { $0 == .claude ? plugins : nil }
+        let tools = FakeToolsHarness(kind: .claude, servers: [])
+        AgentToolsServices.testHarness = { $0 == .claude ? tools : nil }
+        AgentToolsServices.testHome = home
+        AgentPluginsBoard.shared.resetForTests()
+        ProjectKit.folderOverride = home.appendingPathComponent("Kits", isDirectory: true)
+        addTeardownBlock { @MainActor in
+            AgentPluginsServices.testHarness = nil
+            AgentToolsServices.testHarness = nil
+            AgentToolsServices.testHome = nil
+            AgentPluginInside.testFetch = nil
+            ProjectMarketplace.shared.resetForTests()
+            AgentPluginsBoard.shared.resetForTests()
+            ProjectKit.resetForTests()
+            try? FileManager.default.removeItem(at: home)
+        }
+        let (_, _, _, space, _, _) = try await machinesRig()
+        let phone = try await allowedPhone()
+        XCTAssertEqual(phone.projects.last?.pluginAgents?.map(\.kind), ["claude", "codex", "antigravity", "opencode"])
+        func look() -> RemotePlugins? { phone.events.lazy.compactMap { if case .plugins(let look) = $0 { look } else { nil } }.last }
+        func row(_ id: String) -> RemotePlugins.Item? { look()?.items.first { $0.id == id } }
+        func change(_ press: String, _ item: String, _ change: RemotePluginChange) async -> String? {
+            phone.ask(.changePlugin(id: press, agent: "claude", item: item, change))
+            _ = await waitUntil(timeout: 10) { phone.answer(to: press) != nil }
+            return phone.answer(to: press) ?? "no answer"
+        }
+        XCTAssertNil(look(), "only when it asks")
+        phone.ask(.plugins(agent: "claude"))
+        _ = await waitUntil(timeout: 10) { row(item)?.newer == "1.1.0" }
+        XCTAssertEqual(row(item)?.newer, "1.1.0")
+        XCTAssertEqual(row(item)?.isOn, true)
+
+        let off = await change("p1", item, .turn(on: false))
+        XCTAssertNil(off)
+        XCTAssertEqual(plugins.log, ["off \(id)"])
+        _ = await waitUntil(timeout: 5) { row(item)?.isOn == false }
+        XCTAssertEqual(row(item)?.isOn, false)
+        let on = await change("p2", item, .turn(on: true))
+        XCTAssertNil(on)
+
+        // The new version runs something of its own: nothing happens until the person was told so.
+        let asks = await change("p3", item, .update(to: "1.1.0")), words = try XCTUnwrap(RemotePluginChange.asked(in: asks))
+        XCTAssertEqual(words, "Runs a script by itself when a chat starts")
+        XCTAssertFalse(plugins.log.contains("update \(id)"))
+        let wrong = await change("p4", item, .update(to: "1.1.0", knows: "Nothing"))
+        XCTAssertNotNil(RemotePluginChange.asked(in: wrong))
+        XCTAssertFalse(plugins.log.contains("update \(id)"))
+        let updated = await change("p5", item, .update(to: "1.1.0", knows: words))
+        XCTAssertNil(updated)
+        XCTAssertEqual(plugins.log.last, "update \(id)")
+        _ = await waitUntil(timeout: 5) { row(item) != nil && row(item)?.newer == nil }
+        XCTAssertNil(row(item)?.newer)
+
+        // In a project: off there, and the agent's own setting is as it was.
+        func brought() -> RemoteProjectSettings.AgentItem? {
+            phone.events.lazy.compactMap {
+                switch $0 {
+                case .projectSettings(_, let settings): settings
+                case .projectSetup(space, let settings): settings
+                default: nil
+                }
+            }.last?.agentItems?.first { $0.id == "plugin/docs" }
+        }
+        phone.ask(.projectSettings(id: "s1", project: space))
+        _ = await waitUntil(timeout: 10) { brought() != nil }
+        XCTAssertEqual(brought()?.isOn, true)
+        XCTAssertEqual(brought()?.agents, ["claude"])
+        let calls = plugins.log
+        phone.ask(.project(id: "p6", .agentItem(project: space, item: "plugin/docs", on: false)))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "p6") != nil && brought()?.isOn == false }
+        XCTAssertEqual(phone.answer(to: "p6"), .some(nil))
+        XCTAssertEqual(brought()?.isOn, false)
+        XCTAssertEqual(ProjectSharedTools.leftOut(for: .claude, in: space), .init(plugins: [id]))
+        XCTAssertEqual(plugins.log, calls)
+
+        let gone = await change("p7", item, .remove), again = await change("p8", item, .remove), late = await change("p9", item, .turn(on: true))
+        XCTAssertNil(gone)
+        XCTAssertNil(again, "that is what was asked")
+        XCTAssertNotNil(late)
+        _ = await waitUntil(timeout: 5) { row(item) == nil }
+        XCTAssertNil(row(item))
+
+        // The page is closed: nothing more is said.
+        phone.ask(.plugins(agent: nil))
+        let said = phone.events.count { if case .plugins = $0 { true } else { false } }
+        let other = await change("p10", "plugin/notes@claude-plugins-official", .turn(on: false))
+        XCTAssertNil(other)
+        XCTAssertEqual(phone.events.count { if case .plugins = $0 { true } else { false } }, said)
+    }
+
     /// (iPhone, 2026-12-26) What its Context tab has, from a phone, and what is changed here shows there.
     func testThePhoneSetsAProjectUp() async throws {
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("aere-phone-setup-\(UUID().uuidString)")
