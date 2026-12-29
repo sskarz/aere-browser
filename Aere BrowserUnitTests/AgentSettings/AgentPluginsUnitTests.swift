@@ -806,61 +806,84 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         XCTAssertEqual(problems, [])
     }
 
-    /// Antigravity takes all of Claude Code's plugins at once: what they run by itself is said before that.
+    /// Antigravity takes all of Claude Code's plugins at once: what they run by themselves is said before that.
     func testWhatComesOverFromClaudeCodeSaysWhatItRunsFirst() async throws {
         final class Mac { var hasClaude = true }
-        let mac = Mac(), home = FileManager.default.temporaryDirectory
+        let mac = Mac(), home = FileManager.default.temporaryDirectory.appendingPathComponent("over-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        func write(_ text: String, _ path: String) throws {
+            let file = home.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        let names = ["docs", "format", "maps", "notes", "odd", "bare"]
+        for name in names {
+            try write("---\nname: \(name)\ndescription: Does it\n---\n", "\(name)/skills/\(name)/SKILL.md")
+            if name != "bare" { try write(#"{"name":"\#(name)"}"#, "\(name)/.claude-plugin/plugin.json") }
+        }
+        try write(#"{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"node a.js"}]}]}}"#, "format/hooks/hooks.json")
+        // (Only Antigravity knows this list.)
+        try write(#"{"binaries":[]}"#, "maps/binaries.json")
+        try write(#"{"mcpServers":{"notes":{"command":"npx","args":["notes-server"]}}}"#, "notes/.mcp.json")
+        try write("not a list", "odd/hooks/hooks.json")
+
         let program = AgentToolsProgram(executable: URL(fileURLWithPath: "/usr/bin/false"), environment: ["HOME": home.path])
         let claude = AgentPluginsUnitTests.Recorder(), antigravity = AgentPluginsUnitTests.Recorder(), agent = Agent(.antigravity, AgentPluginSetup())
-        func has(_ plugins: String) { claude.outputs["plugin list"] = .init(status: 0, output: "[\(plugins)]", errors: "") }
+        func has(_ names: [String]) {
+            // ("format" is a project's: Antigravity takes those too.)
+            let items = names.map { #"{"id":"\#($0)@own","scope":"\#($0 == "format" ? "project" : "user")","installPath":"\#(home.path)/\#($0)"}"# }
+            claude.outputs["plugin list"] = .init(status: 0, output: "[\((items + [#"{"id":"verbs@builtin","scope":"user"}"#]).joined(separator: ","))]", errors: "")
+        }
         antigravity.outputs["plugin list"] = .init(status: 0, output: "[]", errors: "")
         let board = AgentPluginsBoard(plugins: { kind in
             if kind == .antigravity { return AntigravityPluginsHarness(program: program, run: antigravity.runner) }
             return mac.hasClaude ? ClaudePluginsHarness(tools: ClaudeToolsHarness(program: program, run: claude.runner)) : nil
         }, tools: { _ in agent })
-        AgentPluginInside.testFetch = { asked in
-            var contents = ProjectPluginContents()
-            switch asked.source.path {
-            case "/c/format" where asked.market != .antigravity: contents.hooks = [.init(event: "PostToolUse", command: "node a.js")]
-            // (Only Antigravity knows this list.)
-            case "/c/maps" where asked.market == .antigravity: contents.hooks = [.init(event: ProjectPluginContents.Hook.fetched, command: "x")]
-            case "/c/odd": throw AgentToolsFailure("Aere can’t read it.")
-            default: break
-            }
-            return ProjectPluginDownload(folder: home.appendingPathComponent("over-\(UUID().uuidString)/plugin", isDirectory: true), source: asked.source, contents: contents)
-        }
-        addTeardownBlock { MainActor.assumeIsolated { AgentPluginInside.testFetch = nil } }
 
-        has(#"""
-        {"id":"docs@own","scope":"user","installPath":"/c/docs"}, {"id":"format@own","scope":"project","installPath":"/c/format"},
-        {"id":"format@own","scope":"user","installPath":"/c/format"}, {"id":"maps@own","scope":"user","installPath":"/c/maps"},
-        {"id":"odd@own","scope":"user","installPath":"/c/odd"}, {"id":"verbs@builtin","scope":"user"}
-        """#)
+        has(names)
         let runs = try await board.runsFromClaude()
-        XCTAssertEqual(runs, [.init(name: "Format", times: "after the agent does something"), .init(name: "Maps", times: "when Antigravity fetches programs for it"), .init(name: "Odd")])
-        XCTAssertEqual(AgentPluginsBoard.bringOverQuestion(runs), "Bring Claude Code’s plugins over to Antigravity? Format runs a script by itself after the agent does something. "
-            + "Maps runs a script by itself when Antigravity fetches programs for it. Aere can’t tell what Odd runs.")
-        let many = (1...7).map { AgentPluginsBoard.Runs(name: "P\($0)", times: "when a chat starts") }
-        XCTAssertTrue(AgentPluginsBoard.bringOverQuestion(many).hasSuffix("P5 runs a script by itself when a chat starts. So do P6 and P7."), "all are named")
+        XCTAssertEqual(AgentPluginsBoard.bringOverQuestion(runs), """
+        Bring Claude Code’s plugins over to Antigravity?\u{20}
+        Format: runs a script by itself after the agent does something.
+        Maps: runs a script by itself when Antigravity fetches programs for it.
+        Notes: runs npx on this Mac.
+        Odd: Aere can’t tell what it runs.
+        Bare: Aere can’t tell what it runs.
+        """)
+        let many = (1...10).map { AgentPluginsBoard.Runs(name: "P\($0)") }
+        XCTAssertTrue(AgentPluginsBoard.bringOverQuestion(many).hasSuffix("P8: Aere can’t tell what it runs.\nP9 and P10 may run something by themselves too."), "all are named")
 
         let page = AgentPluginsPage(frame: .zero, board: board)
         func imports() -> Int { antigravity.calls.count { $0 == ["plugin", "import", "claude"] } }
-        await page.bringOver().value
-        await board.settled(.antigravity)
+        func over() async {
+            await page.bringing?.value
+            await board.settled(.antigravity)
+        }
+        page.bringOver()
+        await over()
         XCTAssertEqual(imports(), 0, "not before the person said yes")
         ItemDeleteConfirm.last?.cancel()
-        await board.settled(.antigravity)
+        await over()
         XCTAssertEqual(imports(), 0)
-        await page.bringOver().value
+
+        // Another one came while the question was up: it is asked about too.
+        has(["docs", "format"])
+        page.bringOver()
+        await over()
+        has(["docs", "format", "notes"])
         ItemDeleteConfirm.last?.confirm()
-        await board.settled(.antigravity)
+        await over()
+        XCTAssertEqual(imports(), 0)
+        ItemDeleteConfirm.last?.confirm()
+        await over()
         XCTAssertEqual(imports(), 1)
 
         // Nothing runs by itself: no question.
-        has(#"{"id":"docs@own","scope":"user","installPath":"/c/docs"}"#)
-        await page.bringOver().value
-        await board.settled(.antigravity)
-        XCTAssertEqual(imports(), 2)
+        has(["docs"])
+        page.bringOver()
+        page.bringOver()
+        await over()
+        XCTAssertEqual(imports(), 2, "once, though it was pressed twice")
 
         mac.hasClaude = false
         do {

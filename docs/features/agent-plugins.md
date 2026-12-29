@@ -14,7 +14,7 @@ A row has a switch where the agent has one, **Update** when its marketplace has 
 
 **Marketplace** shows what *this agent's* marketplaces have. A card opens the plugin's page: a switch for each agent that can have it, what is in it, and **what it runs by itself**. Aere fetches the files to say that, and it can't be added before they were read. Hooks, servers and programs that only the agent itself can use are named too. OpenCode has no marketplace, only npm packages: the person types a name (a version may follow it), and the page has what npm says of it.
 
-**+** is for the person's own: a tool by its address or command, a skill's folder, another marketplace (a repository on GitHub), OpenCode's plugin folder, and for Antigravity bringing over Claude Code's plugins. Those come all at once, without their pages: when any of them runs something by itself, or can't be read, a question names it and says when it runs, and nothing comes before the person says yes.
+**+** is for the person's own: a tool by its address or command, a skill's folder, another marketplace (a repository on GitHub), OpenCode's plugin folder, and for Antigravity bringing over Claude Code's plugins. Those come all at once, without their pages: when any of them runs or reaches something by itself (a script, a tool's program or address), or can't be read, a question names it and says what, and nothing comes before the person says yes. Aere looks again after the yes, and asks again if there is something else by then.
 
 ### In a project
 
@@ -70,6 +70,7 @@ A phone knows a row by a short sum of its ID, because some IDs are places on the
 
 - Copilot has plugins too (`copilot plugin …`); there is no account to try them with, so it isn't on the page.
 - Codex's apps need a ChatGPT sign-in, and aren't listed without one.
+- OpenCode's "/" list says only names: a command of the person's own that is called like a skill that is off is left out with it.
 - A change is for new chats, and for an open one when its agent next starts.
 
 ## Tests

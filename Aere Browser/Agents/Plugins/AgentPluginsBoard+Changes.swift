@@ -286,51 +286,59 @@ extension AgentPluginsBoard {
         }
     }
 
-    /// A plugin that runs something by itself. `times`: when; nil: Aere can't tell what it runs.
-    nonisolated struct Runs: Equatable, Sendable {
+    /// A plugin that runs or reaches something by itself. `contents`: that and nothing else; nil: Aere can't tell.
+    struct Runs: Equatable {
         var name: String
-        var times: String?
+        var contents: ProjectPluginContents?
     }
 
-    /// What Antigravity would run by itself once it has Claude Code's plugins.
+    /// What Antigravity would run or reach by itself once it has Claude Code's plugins.
     func runsFromClaude() async throws -> [Runs] {
         guard AereSettings.shared.agentsEnabled else { throw AgentToolsFailure(Self.areOff) }
         guard let claude = await plugins(.claude) else { throw AgentToolsFailure("Claude Code isn’t on this Mac.") }
         var found: [Runs] = []
         for plugin in try await claude.allPlugins() {
-            let runs = await Self.runs(plugin)
+            let runs = await self.runs(plugin)
             if let runs, !found.contains(runs) { found.append(runs) }
         }
         return found
     }
 
-    /// Its files as both agents read them: each has lists that mean something only to it. Nil: it runs nothing by itself.
-    private static func runs(_ plugin: AgentPlugin) async -> Runs? {
+    /// Its files as both agents read them: each has lists that mean something only to it. Nil: it does nothing by itself.
+    private func runs(_ plugin: AgentPlugin) async -> Runs? {
         guard let folder = plugin.folder else { return Runs(name: plugin.name) }
+        let offer = listing(of: plugin, in: .claude).flatMap { AgentPluginRules.offer($0, for: .claude) }
+        // (Without a manifest it is what its marketplace says it is.)
+        let hasManifest = ProjectPluginContents.manifests.contains { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        guard offer != nil || hasManifest else { return Runs(name: plugin.name) }
         var all = ProjectPluginContents()
         for kind in [AgentPaneAgentKind.claude, .antigravity] {
-            guard let copy = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: kind)) else { return Runs(name: plugin.name) }
-            all.hooks += copy.contents.hooks
+            guard let copy = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: kind, manifest: offer?.manifest)) else { return Runs(name: plugin.name) }
+            if let more = copy.contents.more(than: all) {
+                all.servers += more.servers
+                all.unusable.merge(more.unusable) { $1 }
+                all.hooks += more.hooks
+            }
             copy.erase()
         }
-        return ProjectPluginWords.times(all).map { Runs(name: plugin.name, times: $0) }
+        return all == ProjectPluginContents() ? nil : Runs(name: plugin.name, contents: all)
     }
 
-    /// What the person is asked before they come. The first few with when they run, the rest by name.
-    nonisolated static func bringOverQuestion(_ runs: [Runs]) -> String {
-        let known = runs.filter { $0.times != nil }, most = 5
-        var lines = known.prefix(most).map { "\($0.name) runs a script by itself \($0.times ?? "")." }
-        func names(_ runs: some Sequence<Runs>) -> String { runs.map(\.name).formatted(.list(type: .and).locale(Locale(identifier: "en_US"))) }
-        if known.count > most { lines.append("So \(known.count == most + 1 ? "does" : "do") \(names(known.dropFirst(most))).") }
-        let unknown = runs.filter { $0.times == nil }
-        if !unknown.isEmpty { lines.append("Aere can’t tell what \(names(unknown)) \(unknown.count == 1 ? "runs" : "run").") }
-        return "Bring Claude Code’s plugins over to Antigravity? " + lines.joined(separator: " ")
+    /// What the person is asked before they come: a line for each that does something by itself, and those after the first few by name.
+    static func bringOverQuestion(_ runs: [Runs]) -> String {
+        let most = 8, rest = runs.dropFirst(most).map(\.name)
+        var lines = runs.prefix(most).map { "\($0.name): \($0.contents.map(ProjectPluginWords.byItself) ?? "Aere can’t tell what it runs")." }
+        if !rest.isEmpty { lines.append("\(rest.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) may run something by \(rest.count == 1 ? "itself" : "themselves") too.") }
+        return "Bring Claude Code’s plugins over to Antigravity? \n" + lines.joined(separator: "\n")
     }
+
+    /// The busy mark while they come.
+    nonisolated static let bringing = "add/claude"
 
     /// `then`: how many came.
     func bringOverFromClaude(onProblem: @escaping (String) -> Void, then done: @escaping (Int) -> Void) {
         var count = 0
-        perform(.antigravity, on: "add/claude", onProblem: onProblem, then: { done(count) }) { harness, _ in
+        perform(.antigravity, on: Self.bringing, onProblem: onProblem, then: { done(count) }) { harness, _ in
             count = try await (harness as? AntigravityPluginsHarness)?.bringOverFromClaude() ?? 0
         }
     }

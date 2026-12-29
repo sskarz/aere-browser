@@ -34,7 +34,7 @@ They are read when the marketplace opens, at most once an hour (`ProjectMarketpl
 
 A server that says it is busy (GitHub's file server does at times) is asked up to six times, with a longer rest each time. Each list is kept for an hour by itself (an agent's own for 30 seconds). One that couldn't be read, or only some of it, is asked for again when the marketplace is opened, two minutes later at the earliest, also when an older list of it is shown meanwhile; the good ones aren't asked again with it. When GitHub says it was asked too often, no more of OpenAI's small files are asked for that time. (Tests give `testAsks` and `now`.)
 
-**Downloads.** GitHub gives a repository as one archive, whatever plugin in it is wanted, and OpenAI's is 31 MB. The last archive is kept for the next card from the same repository and version: one, for ten minutes, in the temporary folder, and never after Aere quits or a list was read again (`ProjectPluginArchives`).
+**Downloads.** GitHub gives a repository as one archive, whatever plugin in it is wanted, and OpenAI's is 31 MB. The last archive is kept for the next card from the same repository and version: one, for ten minutes, in the temporary folder, and never after Aere quits or a list offers something else than before (`ProjectPluginArchives`).
 
 **Versions of OpenAI's plugins.** Their marketplace names no commit, so what is added is always the newest, while the list may be an hour old. The project keeps the version its files say, and an update is offered only for a higher one.
 

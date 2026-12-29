@@ -15,9 +15,8 @@
 //                  `<storage folder>/Project Kits/marketplaces.json`, for every project
 //
 //  The lists arrive one by one, so the first can be used while a slower one is on its way. One that can't be read is said by
-//  name, and the others stay. Each is kept for an hour, the agents' own until a marketplace is
-//  opened again; one that couldn't be read is asked again by itself, two minutes later at
-//  the earliest.
+//  name, and the others stay. Each is kept for an hour, the agents' own until a marketplace is opened
+//  again; one that couldn't be read is asked again by itself, two minutes later at the earliest.
 //
 
 import AereAgentKit
@@ -177,10 +176,11 @@ final class ProjectMarketplace {
             guard !Task.isCancelled else { return }
             readAt[ask.key] = now()
             guard let reading else { return }
+            let isNew = lists[ask.key]?.map(\.offers) != reading.list.map(\.offers)
             lists[ask.key] = reading.list
             if !reading.isWhole { failures[ask.key] = (ask.market, now()) }
             // (The next card has files at least as new as what the list says.)
-            ProjectPluginArchives.shared.forget()
+            if isNew { ProjectPluginArchives.shared.forget() }
         } catch {
             guard !Task.isCancelled else { return }
             // (An older list is better than none.)

@@ -90,6 +90,8 @@ final class AgentPluginsPage: SettingsFormView {
     private var shown: AgentPaneAgentKind?
     private var observer: NSObjectProtocol?
     private var settling: InkSettle?
+    /// Claude Code's plugins are being looked at, to bring them over.
+    private(set) var bringing: Task<Void, Never>?
     /// (Tests) The folder "Your Own Skill…" picks instead of an open panel.
     static var testSkillPick: URL?
 
@@ -456,7 +458,7 @@ final class AgentPluginsPage: SettingsFormView {
             self.run(form) { onProblem, done in
                 board.add(marketplace: repo, to: kind, onProblem: onProblem, then: { [weak self] in
                     done()
-                    self?.say("\(repo) is in Marketplace now.")
+                    self?.say("Added \(repo).")
                 })
             }
         }
@@ -481,19 +483,26 @@ final class AgentPluginsPage: SettingsFormView {
         }
     }
 
-    /// Their pages were never open here: what they run by itself is said first.
-    @discardableResult
-    func bringOver() -> Task<Void, Never> {
-        Task { @MainActor [weak self, board] in
+    /// Their pages were never open here: what they run by themselves is said first.
+    func bringOver() {
+        guard bringing == nil, board.look(.antigravity).busy[AgentPluginsBoard.bringing] == nil else { return }
+        say("Looking inside Claude Code’s plugins…")
+        bringOver(knowing: [])
+    }
+
+    /// `said`: what the person said yes to. Something else by now is asked about again.
+    private func bringOver(knowing said: [AgentPluginsBoard.Runs]) {
+        bringing = Task { @MainActor [weak self, board] in
+            defer { self?.bringing = nil }
             let runs: [AgentPluginsBoard.Runs]
             do { runs = try await board.runsFromClaude() } catch {
                 self?.say(error.localizedDescription)
                 return
             }
             guard let self else { return }
-            guard !runs.isEmpty else { return self.bringThemOver() }
+            guard runs.contains(where: { !said.contains($0) }) else { return self.bringThemOver() }
             ItemDeleteConfirm.ask(AgentPluginsBoard.bringOverQuestion(runs), identifier: "aere.plugins.bringAsk", deleteTitle: "Bring Over", destructive: false, at: self.plusButton) { [weak self] in
-                self?.bringThemOver()
+                self?.bringOver(knowing: runs)
             }
         }
     }
