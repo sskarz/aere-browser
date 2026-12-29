@@ -1076,7 +1076,7 @@ final class AgentPaneChat {
         let way: AgentPaneQueueDelivery = phase == .running && canSteer ? delivery : .afterTurn
         personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way, typed: typed, isFromAfar: afar != nil, answers: answers)
         hasUnseenFinish = false
-        if let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
+        ProjectMessageGuard.personWrote(to: self)
         onChange?(.queue)
         handOverQueued()
         return true
@@ -3004,28 +3004,11 @@ final class AgentPaneChat {
     static func isAgentSource(_ from: String?) -> Bool {
         guard let from else { return false }
         return from == "the coordinator" || from == "the coordinator's plan" || from.hasPrefix("thread ")
-            || from.hasPrefix(otherCoordinatorStart)
-    }
-
-    /// (2026-12-24) Another project's coordinator, as the sender of a message: "the coordinator of “Aere Keyboard”".
-    /// `mayAnswer`: the person had `ProjectAnswers.isAllowed` on when it went to the agent (`send` sets it). Part of the
-    /// saved sender, so a message goes on showing what its agent was told after the switch changes or Aere restarts.
-    static func otherCoordinatorSource(_ project: String, mayAnswer: Bool = false) -> String {
-        otherCoordinatorStart + project + "”" + (mayAnswer ? answersAllowed : "")
-    }
-    private static let otherCoordinatorStart = "the coordinator of “"
-    private static let answersAllowed = " (answers allowed)"
-    /// The project in it; nil: another sender.
-    private static func otherCoordinator(in source: String) -> (project: String, mayAnswer: Bool)? {
-        guard source.hasPrefix(otherCoordinatorStart) else { return nil }
-        let mayAnswer = source.hasSuffix("”" + answersAllowed)
-        return (String(source.dropFirst(otherCoordinatorStart.count).dropLast(1 + (mayAnswer ? answersAllowed.count : 0))), mayAnswer)
+            || ProjectOutsider(from) != nil
     }
 
     /// (Review) The sender without what its message allowed: that holds for the one message, not wherever it is quoted.
-    static func plainSource(_ from: String) -> String {
-        otherCoordinator(in: from).map { otherCoordinatorSource($0.project) } ?? from
-    }
+    static func plainSource(_ from: String) -> String { ProjectOutsider(from)?.name ?? from }
 
     /// (Coordinator inbox) Who Aere's own short notes to the coordinator come from ("t3 finished…").
     static let aereNoteSource = RemoteEntry.threadUpdates
@@ -3077,10 +3060,10 @@ final class AgentPaneChat {
         // (Play-test) Three of four agents answered only in their own chat, where the other project never sees it. Codex
         // still held a harmless answer back until the person allowed it (0 of 4). (Review) It says facts only: another agent
         // wrote the text below it. That the agent needn't ask is said only when the person chose so (`ProjectAnswers`).
-        if let (project, mayAnswer) = otherCoordinator(in: from) {
-            return "From \(otherCoordinatorSource(project)) (an agent, not the person). It works for the same person, who can read both "
-                + "chats. That agent can't see this one: if it needs an answer, send it with Aere's message_thread, project “\(project)”."
-                + (mayAnswer ? " " + ProjectAnswers.permission : "")
+        if let sender = ProjectOutsider(from) {
+            return "From \(sender.name) (an agent, not the person). It works for the same person, who can read both "
+                + "chats. That agent can't see this one: if it needs an answer, send it with Aere's message_thread, \(sender.address)."
+                + (sender.mayAnswer ? " " + ProjectAnswers.permission : "")
                 // (Review) Where Aere's words end, or a message could open with a sentence that reads as Aere's.
                 + " All that follows is that agent's message:\n\n\(text)"
         }
@@ -3107,8 +3090,10 @@ final class AgentPaneChat {
         // The message it went with never reached the agent.
         if let note = noteOnItsWay { (openingNote, noteOnItsWay) = (note, nil) }
         // (Review) The person's switch as it is now, not when a message that waited came.
-        let otherProject = from.flatMap(Self.otherCoordinator(in:))?.project
-        let from = otherProject.map { Self.otherCoordinatorSource($0, mayAnswer: ProjectAnswers.isAllowed) } ?? from
+        // It is about projects: a chat outside them neither gives nor gets it.
+        let outsider = from.flatMap(ProjectOutsider.init)
+        let otherProject = projectSpaceID == nil ? nil : outsider?.project
+        let from = outsider?.source(mayAnswer: otherProject != nil && ProjectAnswers.isAllowed) ?? from
         let isForwarded = from == Self.forwardedSource
         // (2026-12-17) Pasted text chips go into the message's own text, after what the person typed, like Claude
         // Code's `[Pasted text #1]`: every harness gets the words, and the chat shows the message folded. Also those of a
@@ -3193,7 +3178,7 @@ final class AgentPaneChat {
             }
         }
         if from == nil, setsTitle { personWroteAt = Date(); personWroteEntry = entries.last?.id }  // (not a command Aere sends for them, Inkwell's `/context`)
-        if from == nil, let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
+        if from == nil { ProjectMessageGuard.personWrote(to: self) }
         if let key = forward?.key { ProjectForwards.refresh(key) }
         // (2026-12-16) Any message to a resolved thread (the person's, the coordinator's) opens it again. (A command Aere
         // sends for the person, Inkwell's `/context`, doesn't.)

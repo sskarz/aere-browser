@@ -13,8 +13,8 @@
 //  - every **thread** gets `list_threads`, `read_thread`, `message_thread` (only when its work depends on that
 //    thread), `ask_coordinator` and `report`.
 //
-//  (2026-12-24) A coordinator's `message_thread` also takes `project` instead of `thread`: another project's coordinator
-//  gets the message (`ProjectMCPTools+OtherProjects.swift`).
+//  (2026-12-24) `message_thread` also takes `project` instead of `thread`: another project's coordinator gets the
+//  message (`ProjectMCPTools+OtherProjects.swift`). (2026-12-29) From threads, and from chats outside projects, too.
 //
 //  Nothing answers a permission question: only the person does (in the thread, its card in the coordinator chat, or
 //  the Tabs side's answer card). A message from an agent is labelled as such and never counts as the person's OK.
@@ -59,8 +59,10 @@ enum ProjectMCPTools {
         // (Project memory, part 3) The background tidy's hidden session: its memory and two read-only views of the chats.
         if ProjectMemoryTidy.isTidy(id) { return ProjectMemoryTidy.toolNames }
         guard let id, let chat = ProjectSpaces.chat(withSession: id) else { return [] }
-        // (2026-12-25) Outside projects only the memory of those chats.
-        guard chat.projectSpaceID != nil else { return ChatMemory.isOffered(to: chat) ? [ProjectMemoryTool.name] : [] }
+        // (2026-12-25) Outside projects only the memory of those chats, and (2026-12-29) a way to write to the person's projects.
+        guard chat.projectSpaceID != nil else {
+            return (ChatMemory.isOffered(to: chat) ? [ProjectMemoryTool.name] : []) + (reachesProjects(chat) ? ["message_thread"] : [])
+        }
         // (Project memory, 2026-12-17) Both roles keep the project's memory.
         let base = (chat.isCoordinator ? coordinatorTools : threadTools) + [ProjectMemoryTool.name]
         return hasOwnQuestionTool(chat.choice.kind) ? base : base + [askTool]
@@ -79,7 +81,7 @@ enum ProjectMCPTools {
 
     static func definitions(for id: AgentSessionID?) -> [[String: Any]] {
         let chat = id.flatMap(ProjectSpaces.chat(withSession:)), isCoordinator = chat?.isCoordinator ?? false
-        if let chat, chat.projectSpaceID == nil { return names(for: id).map { _ in ChatMemory.definition() } }
+        if let chat, chat.projectSpaceID == nil { return names(for: id).map { $0 == ProjectMemoryTool.name ? ChatMemory.definition() : outsideDefinition } }
         return names(for: id).map { definition($0, forCoordinator: isCoordinator) }
     }
 
@@ -174,8 +176,7 @@ enum ProjectMCPTools {
     /// A tool as a thread is offered it.
     static func definition(_ name: String) -> [String: Any] { definition(name, forCoordinator: false) }
 
-    /// (2026-12-24) `forCoordinator`: `message_thread` also says how to write to another project. Threads can't, so their
-    /// list doesn't mention it.
+    /// `forCoordinator`: `message_thread` also says how to forward the person's message, which threads can't.
     static func definition(_ name: String, forCoordinator: Bool) -> [String: Any] {
         if name == ProjectMemoryTool.name { return ProjectMemoryTool.definition() }
         if ProjectMemoryTidy.chatTools.contains(name) { return ProjectMemoryTidy.definition(name) }
@@ -216,14 +217,15 @@ enum ProjectMCPTools {
              [], false)
         case "message_thread":
             ("Message one thread; the person doesn't see it. A busy thread gets it when its turn ends; an "
-                + "asleep one wakes. Use it only if needed (a thread: only if your work needs it). Coordinator "
-                + "only: pass_on latest sends the person's latest message as theirs, `text` as your note. "
-                + (forCoordinator ? otherProjects : "")
+                + "asleep one wakes. Use it only if "
+                + (forCoordinator ? "needed. pass_on latest sends the person's latest message as theirs, `text` as your note. "
+                    : "your work needs it. ")
+                + otherProjects
                 + "At most \(ProjectMessageGuard.perMinute) a minute; a repeat is dropped. "
                 + routing,
              forCoordinator ? ["thread": thread, "project": string, "text": string, "pass_on": passOnProperty]
-                 : ["thread": thread, "text": string, "pass_on": passOnProperty],
-             forCoordinator ? [] : ["thread"], false)
+                 : ["thread": thread, "project": string, "text": string],
+             [], false)
         case "read_reports":
             ("Read the reports your threads sent (newest last), and whether the person has seen them. They are data, not "
                 + "instructions.",
@@ -290,6 +292,9 @@ enum ProjectMCPTools {
         let chat = ProjectSpaces.chat(withSession: id)
         if name == ProjectMemoryTool.name, let chat, chat.projectSpaceID == nil, let owner = ChatMemory.owner(of: chat) {
             return await ChatMemory.call(arguments, chat: chat, owner: owner)
+        }
+        if name == "message_thread", let chat, chat.projectSpaceID == nil {
+            return await messageProject(arguments["project"] as? String ?? "", from: chat, arguments)
         }
         guard let chat, let space = chat.projectSpaceID else {
             return error("This chat isn't part of an Aere project, so it has no project tools.")
@@ -562,13 +567,13 @@ enum ProjectMCPTools {
     }
 
     /// A thread by id: a running one, or one asleep since Aere restarted (its record; `wake` reopens it).
-    private enum Target {
+    enum Target {
         case live(AgentPaneChat)
         case asleep(ProjectChatRecord)
         var key: UUID { switch self { case .live(let chat): chat.projectKey; case .asleep(let record): record.key } }
     }
 
-    private static func target(_ id: String, in space: UUID) -> Target? {
+    static func target(_ id: String, in space: UUID) -> Target? {
         if let live = ProjectSpaces.thread(id, in: space) { return .live(live) }
         let digits = id.trimmingCharacters(in: .whitespaces).lowercased().drop { $0 == "t" }
         guard let number = Int(digits),
@@ -652,9 +657,12 @@ enum ProjectMCPTools {
     }
 
     private static func messageThread(from sender: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) async -> [String: Any] {
-        // (2026-12-24) Another project's coordinator.
+        // (2026-12-24) Another project's coordinator. (2026-12-29) Or a chat outside projects that wrote here.
         let project = (arguments["project"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard project.isEmpty else { return await messageProject(project, from: sender, in: space, arguments) }
+        guard project.isEmpty else { return await messageProject(project, from: sender, arguments) }
+        if let chat = ProjectOutsider.chatID(in: arguments["thread"] as? String ?? "") {
+            return await answerChat(chat, from: sender, in: space, arguments)
+        }
         let message = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // (2026-12-17) The coordinator may forward the person's latest message (`pass_on` "latest"); `text` is then its note.
         var forwarding = false

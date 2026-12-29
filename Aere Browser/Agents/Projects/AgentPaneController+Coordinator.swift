@@ -334,6 +334,12 @@ extension AgentPaneController {
                     browser?.openThreadsPanelRow(.saved(key))
                     return
                 }
+                // (2026-12-29) A thread of another project, asleep or resolved: its project's page has it.
+                if let key, let project = ProjectChatStore.record(key)?.projectID, project != chat?.projectSpaceID,
+                   !ProjectDeletion.isHidden(thread: key), AereProjects.project(project) != nil {
+                    browser?.openProjectPage(project)
+                    return
+                }
                 // (2026-12-24) Another project's coordinator: its project was deleted, or got a new agent (another chat) since.
                 var ended = "That thread has ended."
                 if case .asked(_, let name, _) = card.kind, ProjectNoteLine.Thread(entry: 0, card: nil, named: name, words: "").label.isEmpty {

@@ -20,7 +20,8 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         // Measured on the Mac mini 2026-12-15 (after this change's trims), plus a little headroom. (2026-12-18) Raised from
         // 1,350 for `resolve_thread` (≈ 185): Sanskar asked for the coordinator to resolve threads, as in Claude Projects.
         // (2026-12-24) Raised from 1,550 for `message_thread`'s `project` (≈ 40): coordinators write to each other, as in
-        // Claude Projects, without a tool of its own. Threads' list is unchanged, byte for byte.
+        // Claude Projects, without a tool of its own. (2026-12-29) Threads write to them too, within the same budget: theirs no
+        // longer says what only a coordinator can do (`pass_on`).
         static let coordinatorTools = 1_600
         static let threadTools = 850
         static let askTool = 300
@@ -46,6 +47,8 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         static let chatMemoryRole = 65
         static let earlierChatRole = 65
         static let earlierChatTool = 200
+        /// (2026-12-29) `message_thread` for a chat outside projects, in a profile that has projects.
+        static let outsideMessage = 150
     }
 
     /// JSON's estimate; text by its UTF-8 bytes / 3.5 (JSONSerialization refuses a bare string).
@@ -139,6 +142,9 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         XCTAssertLessThanOrEqual(memoryRole, Budget.chatMemoryRole)
         XCTAssertLessThanOrEqual(earlier, Budget.earlierChatTool)
         XCTAssertLessThanOrEqual(earlierRole, Budget.earlierChatRole)
+        let outside = tokens([ProjectMCPTools.outsideDefinition])
+        print("AGENT-METRIC context.tools outsideMessage=\(outside)")
+        XCTAssertLessThanOrEqual(outside, Budget.outsideMessage)
         // (Your Machines) A project's chat where another Mac was let in.
         let withOtherMac = tokens(AgentMCPTools.definitions(otherMacs: ["MacBook Pro"])) - browser
         print("AGENT-METRIC context.tools otherMac=\(withOtherMac)")
@@ -154,8 +160,9 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         for (names, isCoordinator) in [(ProjectMCPTools.coordinatorTools, true), (ProjectMCPTools.threadTools, false)] {
             let descriptions = projectTools(names, coordinator: isCoordinator).compactMap { $0["description"] as? String }
             XCTAssertEqual(descriptions.filter { $0.contains(ProjectMCPTools.routing) }.count, 1, "\(names)")
-            // (2026-12-24) Only a coordinator hears of other projects, once: threads can't write to them.
-            XCTAssertEqual(descriptions.filter { $0.contains(ProjectMCPTools.otherProjects) }.count, isCoordinator ? 1 : 0, "\(names)")
+            // How to write to another project, once. What only a coordinator can do isn't in a thread's list.
+            XCTAssertEqual(descriptions.filter { $0.contains(ProjectMCPTools.otherProjects) }.count, 1, "\(names)")
+            XCTAssertEqual(descriptions.contains { $0.contains("pass_on") }, isCoordinator, "\(names)")
         }
 
         // The skill's description is loaded in every session of that agent, in Aere or not.
