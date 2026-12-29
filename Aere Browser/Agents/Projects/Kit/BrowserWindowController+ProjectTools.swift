@@ -3,7 +3,8 @@
 //  Aere Browser
 //
 //  (Project tools, 2026-12-22) A project's own tools: adding, changing, checking, turning off and removing the
-//  project's own MCP servers. Everything here is a press of the person's; no agent can reach it.
+//  project's own MCP servers. Everything here is a press of the person's (an agent's
+//  wishes: `ProjectChanges`).
 //
 
 import AereAgentKit

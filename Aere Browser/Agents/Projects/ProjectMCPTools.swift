@@ -16,6 +16,9 @@
 //  (2026-12-24) A coordinator's `message_thread` also takes `project` instead of `thread`: another project's coordinator
 //  gets the message (`ProjectMCPTools+OtherProjects.swift`).
 //
+//  (2026-12-29) Both also get `project_setup`: a tool, a skill, instructions or models for the project, after the person's yes
+//  (`ProjectMCPTools+Setup.swift`).
+//
 //  Nothing answers a permission question: only the person does (in the thread, its card in the coordinator chat, or
 //  the Tabs side's answer card). A message from an agent is labelled as such and never counts as the person's OK.
 //  Messages between agents are limited (`ProjectMessageGuard`).
@@ -27,8 +30,8 @@ import Foundation
 @MainActor
 enum ProjectMCPTools {
     static let coordinatorTools = ["list_threads", "read_thread", "start_thread", "message_thread", "read_reports", "propose_threads",
-                                   "resolve_thread"]
-    static let threadTools = ["list_threads", "read_thread", "message_thread", "ask_coordinator", "report"]
+                                   "resolve_thread", setupTool]
+    static let threadTools = ["list_threads", "read_thread", "message_thread", "ask_coordinator", "report", setupTool]
     /// What `read_thread` returns at most.
     static let maxReadEntries = 40
     static let maxEntryCharacters = 1_500
@@ -255,6 +258,7 @@ enum ProjectMCPTools {
                 + "Use it when you're unsure what the project wants; for a decision only the person can make, use report.",
              ["question": ["type": "string", "description": "One clear question."]],
              ["question"], false)
+        case setupTool: setupDefinition
         case askTool:
             ("Ask the person a question with a few choices: Aere shows it as a card in your chat and in the project's "
                 + "Needs you list, and the person picks one (or writes their own answer, or skips). Use it only for a "
@@ -296,7 +300,7 @@ enum ProjectMCPTools {
         }
         guard names(for: id).contains(name) else {
             return error(chat.isCoordinator ? "The coordinator can't use \(name)."
-                         : "Only the project's coordinator can use \(name). A thread can list, read and message threads, ask the coordinator and report.")
+                         : "Only the project's coordinator can use \(name). A thread can list, read and message threads, ask the coordinator, report and use \(setupTool).")
         }
         switch name {
         case "list_threads": return text(listThreads(in: space, forCoordinator: chat.isCoordinator))
@@ -309,6 +313,7 @@ enum ProjectMCPTools {
         case "ask_coordinator": return await askCoordinator(from: chat, in: space, arguments)
         case ProjectMemoryTool.name: return await ProjectMemoryTool.call(arguments, chat: chat, space: space)
         case askTool: return askPerson(from: chat, arguments)
+        case setupTool: return await setup(from: chat, in: space, arguments)
         default:
             let message = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !message.isEmpty else { return error("report needs text.") }

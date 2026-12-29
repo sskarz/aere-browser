@@ -409,7 +409,14 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         guard card?.request.id != ask.id else { return }
         let request = RemoteIn.ask(ask), id = ask.id
         let new: AgentPanePermissionCard
-        if let question = request.question {
+        if let change = request.question?.change {
+            let asked = AgentProjectChangeCard(request: request, change: change, agentName: state.agentName)
+            asked.onYes = { [weak self] keys in
+                self?.cue.answered(yes: true)
+                self?.answer(id) { press, chat in .approve(id: press, chat: chat, request: id, keys: keys) }
+            }
+            new = asked
+        } else if let question = request.question {
             let asked = AgentPaneQuestionCard(request: request, question: question, agentName: state.agentName, logo: AgentBrandLogo.forAgent(state.agent))
             asked.holdsTurn = ask.holdsTurn ?? true
             asked.onMove = { [weak self] way, _ in self?.answer(id) { press, chat in .move(id: press, chat: chat, request: id, back: way == .back) } }
@@ -449,9 +456,16 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     private func answer(_ request: String, _ make: @escaping (String, UUID) -> RemoteRequest) {
         guard card?.request.id == request else { return }
         (card as? AgentPaneQuestionCard)?.isSettled = true
+        (card as? AgentProjectChangeCard)?.isSettled = true
         card?.alphaValue = 0.6
         press(make) { [weak self] problem in
             guard let self, problem != nil, self.card?.request.id == request else { return }
+            // (What was typed on it is still there.)
+            if let asked = self.card as? AgentProjectChangeCard {
+                asked.isSettled = false
+                asked.alphaValue = 1
+                return
+            }
             // It still waits there: a fresh card.
             self.setCard(nil)
             self.refreshCard()
@@ -527,6 +541,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             action.hasPrefix("choice.") || action == AgentChatQuestion.skipID ? send() : open(thread)
         case .plan: send()
         case .projectServers: if action == "use" || action == "decline" { send() }
+        case .projectChange: if action == RemoteCard.undo { send() }
         case .away:
             if action.hasPrefix(AwaySummaryRow.threadAction) { open(UUID(uuidString: String(action.dropFirst(AwaySummaryRow.threadAction.count)))) }
         case .artifact: onNotice?("That is on \(link?.name ?? "the other Mac"). Open it there.")

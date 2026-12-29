@@ -90,6 +90,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case stop(id: String, chat: UUID)
     /// The person's answer to a question on screen: one of its options, or their own words / several choices.
     case answer(id: String, chat: UUID, request: String, option: String?, words: [String]?)
+    /// The person's yes to a change an agent wants to make to its project (`AgentChatQuestion.change`), with the keys they typed for it, by
+    /// name. `answer` can only say no to one: an app that doesn't know this can't show what the yes would do.
+    case approve(id: String, chat: UUID, request: String, keys: [String: String])
     /// A button on one of Aere's cards in a chat ("allow_once", "start.0"), or words typed into it.
     case card(id: String, chat: UUID, card: UUID, action: String?, words: [String]?)
     /// ‹ and › on a question asked together with others: back to the one before, or on with the answer it has.
@@ -168,7 +171,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// The press this is, for the ones that do something.
     public var pressID: String? {
         switch self {
-        case .send(let id, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
+        case .send(let id, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .approve(let id, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id), .update(let id, _),
              .changeNote(let id, _), .artifactEdit(let id, _, _, _), .signIn(let id, _, _): id
         case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
@@ -210,6 +213,10 @@ nonisolated public enum RemoteProjectChange: Codable, Equatable, Sendable {
     case instruct(project: UUID, String, before: String)
     /// (The same) One of the models it uses: a `RemoteOption.id` of `RemoteProjectSettings.models`, and one of its choices.
     case model(project: UUID, option: String, value: String)
+    /// (Only where `RemoteProjectSettings.agentsMay` is said, and so for the next) Whether its agents may change it: a `RemoteProjectSettings.AgentsMay`.
+    case agentsMay(project: UUID, String)
+    /// Undoes one of `RemoteProjectSettings.changes`, or puts it back.
+    case agentChange(project: UUID, change: UUID, isUndone: Bool)
     /// Looks again which agents are there: the person has installed one. `RemoteProjects.agents` is up to date when it is done.
     case lookForAgents
 }

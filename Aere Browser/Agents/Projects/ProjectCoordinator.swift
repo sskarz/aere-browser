@@ -73,6 +73,9 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         case projectServers(folder: String, servers: [ClaudeProjectServer], answer: String?)
         /// (Question card) In the chat that asked: what the person answered to `agent`'s questions, once all were asked.
         case answered(agent: String, answers: [Answered])
+        /// (Agents set up their project, 2026-12-29) What this chat's agent changed about its project: a quiet line, with Undo while it is
+        /// done. `record`: `ProjectChanges.Record` (nil: it is being made, or couldn't be).
+        case projectChange(project: UUID, record: UUID?, words: String, state: AgentProjectChange.State)
     }
 
     /// One question and its answer, as the "You answered" card shows it.
@@ -95,7 +98,7 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
              .permission(let thread, _, _, _, _, _, _),
              .question(let thread, _, _, _, _): thread
         case .report(let thread, _, _), .ended(let thread, _, _, _): thread
-        case .reportedBack, .plan, .away, .catchUp, .artifact, .projectServers, .answered: nil
+        case .reportedBack, .plan, .away, .catchUp, .artifact, .projectServers, .answered, .projectChange: nil
         }
     }
 

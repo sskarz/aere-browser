@@ -9,7 +9,7 @@
 //    - Kept in `<storage folder>/Project Kits/<project>/tools.json` (only the person's account may read it): what each
 //      tool is called, what it runs or where it is, and the NAMES of its keys. The keys themselves are in the Keychain
 //      (`ProjectToolKeyStore`); the file, logs and accessibility values never hold one.
-//    - Only the person adds, changes and removes tools (the Context tab, `ProjectToolCard`). No agent can.
+//    - The person adds, changes and removes tools (the Context tab, `ProjectToolCard`). An agent can ask for one: `ProjectChanges`.
 //    - An agent is given `aere project-tool <id>` for each tool that is on, with its chat's key (`ProjectToolStarter`):
 //      Aere's helper starts the tool, so nothing the agent saves about its MCP servers holds a tool's key.
 //    - Chats read the list when their agent starts. A change reaches an open chat the next time its agent does.
@@ -475,6 +475,7 @@ enum ProjectKit {
         ProjectToolSignIn.resetForTests()
         ProjectSkills.resetForTests()
         ProjectPlugins.resetForTests()
+        ProjectChanges.resetForTests()
         ProjectMarketplace.shared.resetForTests()
     }
 }

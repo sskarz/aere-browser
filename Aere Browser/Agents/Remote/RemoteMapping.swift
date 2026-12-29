@@ -81,6 +81,7 @@ enum RemoteOut {
             }
         case .projectServers(_, let servers, _): "This folder's MCP servers: " + servers.map(\.shownName).joined(separator: ", ")
         case .answered(_, let answers): answers.map { "\($0.topic): \($0.line)" }.joined(separator: "\n")
+        case .projectChange(_, _, let words, _): words
         }
     }
 

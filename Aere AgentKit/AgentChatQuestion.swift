@@ -66,6 +66,9 @@ nonisolated public struct AgentChatQuestion: Sendable, Equatable, Codable {
     public var earlierAnswer: [String]?
     /// Optional: cards saved before this was kept don't have it.
     private var answeredBefore: Bool?
+    /// (Agents set up their project) A yes makes this change to the project. Its card shows all of it, and only a card that does may
+    /// say yes (`AgentPaneChat.approveChange`): every other way to answer a question can only say no.
+    public var change: AgentProjectChange?
 
     /// (SEC-B2) What the person answers is never shown again: a secret, or an MCP server's form (it may ask for a token).
     public var hidesAnswer: Bool { isSecret || source != nil }
@@ -103,6 +106,7 @@ nonisolated public struct AgentChatQuestion: Sendable, Equatable, Codable {
             && lhs.allowsOther == rhs.allowsOther && lhs.isSecret == rhs.isSecret && lhs.positionIndex == rhs.positionIndex
             && lhs.positionCount == rhs.positionCount && lhs.source == rhs.source
             && lhs.wasAnswered == rhs.wasAnswered && lhs.earlierAnswer == rhs.earlierAnswer
+            && lhs.change == rhs.change
     }
 
     /// (SEC-B2) Text with characters that don't show on a card (format, control, private-use or unassigned characters:
