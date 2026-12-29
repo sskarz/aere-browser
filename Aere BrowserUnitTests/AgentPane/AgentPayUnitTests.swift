@@ -202,6 +202,29 @@ final class AgentPayUnitTests: AereUnitTestCase {
         XCTAssertLessThanOrEqual(box.modelButton.frame.maxX, box.sendButton.frame.maxX + 0.5)
     }
 
+    /// What it may do says less before the model's name is cut.
+    func testTheModeGivesWayBeforeTheModelsName() {
+        let box = AgentPaneComposerView(frame: .zero)
+        box.agentButton.logo = AgentBrandLogo.forAgent("codex")
+        for (button, title) in [(box.agentButton, "Codex"), (box.modelButton, "GPT-6.3-Astra"), (box.permissionButton, "Ask for approval"), (box.optionsButton, "Think: High")] {
+            button.isHidden = false
+            button.title = title
+        }
+        box.modelButton.pay = AgentPay(.plan, "Plus plan")
+        box.optionsButton.shortTitle = "High"
+        box.permissionButton.shortTitle = "Ask"
+        box.permissionButton.glyph = ScribbleGlyph(mode: .asks)
+        func isModeShort(_ width: CGFloat) -> Bool {
+            box.frame.size = NSSize(width: width, height: box.height(forWidth: width))
+            box.needsLayout = true
+            box.layoutSubtreeIfNeeded()
+            return box.permissionButton.isShort
+        }
+        XCTAssertFalse(isModeShort(700))
+        XCTAssertTrue(isModeShort(340))
+        XCTAssertGreaterThanOrEqual(box.permissionButton.frame.width, box.permissionButton.width(short: true, tight: box.permissionButton.isTight) - 0.5)
+    }
+
     func testAScrollerNeverStandsOnTheRowsEnds() throws {
         let models = (0..<30).map { AgentPaneMenuItem(kind: .choice, id: "m\($0)", title: "Model \($0)", isOn: $0 == 25) }
         let menu = AgentPaneMenuView(name: "model", items: [.models(of: "Anthropic", pay: goPlan)] + models.prefix(20) + [.models(of: "Groq", pay: shellKey)] + models.suffix(10))

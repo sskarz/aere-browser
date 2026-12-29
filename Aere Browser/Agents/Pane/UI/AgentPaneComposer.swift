@@ -772,7 +772,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
     private func leastModelWidth(tight: Bool) -> CGFloat { 64 + modelButton.payWidth(tight: tight) }
 
     /// The choices say less so that they stay on one line: first the thinking level ("High"), then the agent (its logo), then
-    /// the model (without its provider). Still too wide, they stand closer together, then the model alone is cut. Under
+    /// the model (without its provider), then what it may do ("Ask", without its symbol). Still too wide, they stand closer together, then the model alone is cut. Under
     /// `leastModelWidth` they take a second line, still in short words, never a third. The "…" of a choice that is changing
     /// never counts: it takes the room there is. Whether it is one line or two is decided with Send's place beside Stop kept
     /// free, so the box is as high while the agent works, with and without Send, as before.
@@ -784,8 +784,9 @@ final class AgentPaneComposerView: FlippedDrawnView {
         func total(_ pills: [AgentPanePillButton], _ short: [AgentPanePillButton], tight: Bool = false) -> CGFloat {
             pills.reduce(CGFloat(pills.count - 1) * gap) { $0 + $1.width(short: short.contains($1), tight: tight, countingBusy: false) }
         }
-        let steps: [[AgentPanePillButton]] = [[], [optionsButton], [optionsButton, agentButton], [optionsButton, agentButton, modelButton]]
-        let short = steps[3]
+        let steps: [[AgentPanePillButton]] = [[], [optionsButton], [optionsButton, agentButton], [optionsButton, agentButton, modelButton],
+                                              [optionsButton, agentButton, modelButton, permissionButton]]
+        let short = steps[4]
         func least(_ pills: [AgentPanePillButton], tight: Bool = false) -> CGFloat {
             total(pills, short, tight: tight)
                 - (pills.contains(modelButton) ? max(0, modelButton.width(short: true, tight: tight, countingBusy: false) - leastModelWidth(tight: tight)) : 0)
