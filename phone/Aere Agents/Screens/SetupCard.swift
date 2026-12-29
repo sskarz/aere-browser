@@ -90,7 +90,7 @@ struct SetupChips<Mark: View>: View {
                     HStack(spacing: 0) { chips(model, think, mode, room: room) }
                 }
                 // Side by side the largest leave "G…" of a name.
-                if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, room: 0) } }
+                if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, room: 0, isStacked: true) } }
             }
             // Made anew for another agent: one that didn't fit for a while came back as wide as what it had said before, with its mark over "Auto".
             .id([name] + options.map(\.id))
@@ -100,11 +100,18 @@ struct SetupChips<Mark: View>: View {
         .animation(.fade, value: name)
     }
 
-    @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ think: RemoteOption?, _ mode: RemoteOption.Choice?, room: Int) -> some View {
+    @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ think: RemoteOption?, _ mode: RemoteOption.Choice?, room: Int, isStacked: Bool = false) -> some View {
+        // Beside what pays the largest left "Opu…" of a name: there it goes below it.
+        let lines = isStacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout(spacing: 8))
         chip("Picks who does it", isWhole: room == 2) {
-            mark
-            Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).minimumScaleFactor(room == 0 ? 0.85 : 1).contentTransition(.opacity)
-            if let pay = model?.pay { PayTag(pay: pay) }
+            lines {
+                HStack(spacing: 8) {
+                    mark
+                    Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).minimumScaleFactor(room == 0 ? 0.85 : 1).contentTransition(.opacity)
+                }
+                if let pay = model?.pay { PayTag(pay: pay) }
+            }
+            .padding(.vertical, isStacked && model?.pay != nil ? 5 : 0)
             if room > 0, let level = think?.level { Text(verbatim: level).soft().lineLimit(1).contentTransition(.opacity).accessibilityHidden(true) }
         }
         .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")
@@ -633,7 +640,8 @@ struct SetupCard: View {
         let isGrouped = option.offered.contains { $0.group?.isEmpty == false }, pays = Dictionary(grouping: option.offered) { isGrouped ? $0.group ?? "" : "" }.mapValues { AgentPay.shared($0.map(\.pay)) }
         let one = isGrouped ? nil : pays[""] ?? nil
         return LazyVStack(alignment: .leading, spacing: 0) {
-            if let one, !all.isEmpty { PayHeading(name: option.name, pay: one).padding(.top, 6).padding(.bottom, 2).transition(.inTurn) }
+            // (On the card from the start: when what pays came later, it pushed the rows away from under the finger.)
+            if !all.isEmpty, one != nil || deep.isEmpty && !isGrouped { PayHeading(name: option.name, pay: one).padding(.top, 6).padding(.bottom, 2).transition(.inTurn) }
             ForEach(Array(all.enumerated()), id: \.element.value) { index, choice in
                 let over = isGrouped ? choice.group.flatMap { $0.isEmpty ? nil : pays[$0] ?? nil } : one
                 if let group = choice.group, !group.isEmpty, index == 0 || all[index - 1].group != group {

@@ -37,15 +37,25 @@ struct PayTag: View {
 struct PayHeading: View {
     let name: String
     let pay: AgentPay?
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(verbatim: name).font(.system(.footnote, design: .rounded, weight: .heavy)).foregroundStyle(pay == nil ? Color.inkSoft : .ink).lineLimit(1)
-            if let pay {
-                PayTag(pay: pay)
-                Spacer(minLength: 4)
-                if let source = pay.source { Text(verbatim: source).font(.caption).soft().lineLimit(1).minimumScaleFactor(0.8) }
+        let source = pay?.source.map { Text(verbatim: $0).font(.caption).soft().lineLimit(1).minimumScaleFactor(0.8) }
+        VStack(alignment: .leading, spacing: 1) {
+            ZStack(alignment: .leading) {
+                // As high before it is known: the rows below stay where they are when it comes.
+                PayTag(pay: AgentPay(.plan, " ")).hidden()
+                HStack(spacing: 8) {
+                    Text(verbatim: name).font(.system(.footnote, design: .rounded, weight: .heavy)).foregroundStyle(pay == nil ? Color.inkSoft : .ink).lineLimit(1)
+                    if let pay {
+                        PayTag(pay: pay)
+                        Spacer(minLength: 4)
+                        if !textSize.isAccessibilitySize { source }
+                    }
+                }
             }
+            // Side by side very large letters cut both.
+            if textSize.isAccessibilitySize { source }
         }
         .padding(.horizontal, 9)
         .accessibilityElement(children: .combine)
