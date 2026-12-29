@@ -34,18 +34,32 @@ struct LookTests {
         #expect(SiteLook(site, answer: true, matches: false).isDark(app: false))
         #expect(!SiteLook(site, answer: false, matches: true).isDark(app: true))
         #expect(SiteLook(site, answer: false, matches: false).isTurned)
+        #expect([nil, false, true].map { SiteLook(site, answer: $0, matches: true).choice } == AppLook.allCases)
     }
 
-    /// Back to how it would be anyway: nothing is written down, so the site follows the app again.
-    @Test func whatIsSoAlreadyIsNoAnswer() {
-        let site = url("https://example.com/")
-        #expect(SiteLook.answer(for: true, on: site, matches: true, app: true) == nil)
-        #expect(SiteLook.answer(for: false, on: site, matches: true, app: true) == false)
-        #expect(SiteLook.answer(for: true, on: site, matches: true, app: false) == true)
-        #expect(SiteLook.answer(for: true, on: site, matches: false, app: true) == true)
-        // (Its makers may have drawn it dark, too.)
-        #expect(SiteLook.answer(for: false, on: site, matches: false, app: true) == false)
+    #if !os(Linux)
+    /// A site is as the app is until one is chosen, which then stays, whatever the app does.
+    @Test @MainActor func aSiteHasOneOfThree() throws {
+        let name = "look-\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let browser = PhoneBrowser(folder: nil, transport: PracticeSyncTransport(cloud: PracticeCloud()), phoneName: "Phone", machine: { "a" }, defaults: defaults)
+        let site = url("https://example.com/a"), other = url("https://example.org/"), me = UUID()
+        #expect(browser.look(of: site, profile: me).choice == .system)
+        for (look, isDark) in [(AppLook.dark, true), (.light, false)] {
+            browser.setLook(look, of: site, profile: me)
+            for matches in [true, false] {
+                browser.websitesMatch = matches
+                let there = browser.look(of: url("https://www.example.com/b"), profile: me)
+                #expect(there.choice == look && there.isTurned)
+                #expect(there.isDark(app: true) == isDark && there.isDark(app: false) == isDark)
+            }
+        }
+        #expect(browser.look(of: other, profile: me).choice == .system && browser.look(of: site, profile: UUID()).choice == .system)
+        browser.websitesMatch = true
+        browser.setLook(.system, of: site, profile: me)
+        #expect(browser.look(of: site, profile: me) == SiteLook(answer: nil, isTurned: true))
     }
+    #endif
 
     @Test func anAnswerIsKeptBesideTheOthers() throws {
         var sites = PhoneSites()

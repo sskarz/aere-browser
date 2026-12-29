@@ -22,6 +22,7 @@ struct BrowserRoot: View {
         BrowserView()
             .accessibilityHidden(isFirstRun)
             .overlay { if let firstRun = model.firstRun { BrowserFirstRunView(firstRun: firstRun) } }
+            .background { BrowserKeys() }
             .environment(model)
             .withoutStrip()
             .findsHomeRoom()
@@ -38,7 +39,8 @@ struct BrowserRoot: View {
             .onChange(of: model.note == nil) { model.offerDeletedSpace() }
             .onChange(of: model.offered, initial: true) { model.handoff.offer(model.offered) }
             .onContinueUserActivity(CSSearchableItemActionType) { model.opensFound($0) }
-            .onOpenURL { model.opens($0) }
+            .onOpenURL { $0.isFileURL ? model.opens($0) : model.arrives($0) }
+            .onChange(of: model.firstRun?.holdsLinks) { model.showArrived() }
             .onChange(of: model.browser.shelf.notes, initial: true) { model.tellSystemSearch() }
             .onChange(of: model.sidebar) { model.tellSystemSearch() }
             // Siri knows the Spaces by name.
@@ -155,6 +157,8 @@ private struct BrowserView: View {
                 case .feed: FeedScreen()
                 }
             }
+            // (Spaces that are on their way in aren't to be left by a key.)
+            .background { if sheet != .join { SheetKeys() } }
             .fontDesign(.rounded)
             .tint(.signal)
         }

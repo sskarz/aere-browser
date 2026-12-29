@@ -19,6 +19,7 @@ struct ReaderScreen: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @ScaledMetric(relativeTo: .body) private var side = 18.0
     @State private var isTouched = false
+    @State private var scroll = ReaderKeys.Scroll()
     private struct Way: Equatable { let offset: CGFloat, end: CGFloat }
     /// The site's text size counts here too.
     private var size: CGFloat { side * CGFloat(page.textSize) / 100 }
@@ -50,7 +51,9 @@ struct ReaderScreen: View {
                 .frame(maxWidth: 640)
                 .padding(clear)
                 .frame(maxWidth: .infinity)
+                .background { ScrollFinder { scroll.view = $0 } }
             }
+            .background { ReaderKeys(page: page, scroll: scroll, clear: clear) }
             .onScrollPhaseChange { _, phase in
                 isTouched = phase == .interacting || phase == .decelerating
                 if phase == .interacting { model.touched(page) }

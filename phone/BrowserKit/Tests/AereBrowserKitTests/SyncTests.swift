@@ -8,22 +8,22 @@ import Testing
     let transport: PracticeSyncTransport
     let machine: String
     private(set) var browser: PhoneBrowser
-    /// Empty at the start of a run: what an earlier one chose stays on the disk.
-    static let defaults: UserDefaults = {
-        let name = "aere-browser-tests"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        return defaults
-    }()
+    /// Its own: tests run beside each other, and a search engine chosen in one was the first choice of a phone in another.
+    private let suite = "aere-browser-tests-\(UUID().uuidString)"
+    private let defaults: UserDefaults
 
     /// `folder`: goes on with what another one kept.
     init(_ cloud: PracticeCloud, _ name: String = "iPhone", machine: String = UUID().uuidString, folder: URL? = nil) {
         self.folder = folder ?? FileManager.default.temporaryDirectory.appending(path: "aere-test-\(UUID().uuidString)")
         transport = PracticeSyncTransport(cloud: cloud)
         self.machine = machine
-        browser = PhoneBrowser(folder: self.folder, transport: transport, phoneName: name, machine: { machine }, defaults: Self.defaults)
+        defaults = UserDefaults(suiteName: suite)!
+        browser = PhoneBrowser(folder: self.folder, transport: transport, phoneName: name, machine: { machine }, defaults: defaults)
     }
-    deinit { try? FileManager.default.removeItem(at: folder) }
+    deinit {
+        try? FileManager.default.removeItem(at: folder)
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+    }
 
     var file: URL { folder.appending(path: "browser.sqlite") }
     var spaces: [String] { browser.sidebar.spaces.map(\.name) }
@@ -60,7 +60,7 @@ import Testing
         if !isStopped { await browser.sleep() }
         transport.stop()
         let machine = machine ?? self.machine
-        browser = PhoneBrowser(folder: folder, transport: transport, phoneName: "iPhone", machine: { machine }, defaults: Self.defaults)
+        browser = PhoneBrowser(folder: folder, transport: transport, phoneName: "iPhone", machine: { machine }, defaults: defaults)
         browser.wake()
         await settle()
     }
