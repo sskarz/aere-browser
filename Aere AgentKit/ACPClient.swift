@@ -101,6 +101,12 @@ public actor ACPClient: AgentChatClient {
     private var toolCalls: [String: AgentChatToolCall] = [:]
     /// (Chat redesign) The session's settings as last reported (ACP config options, or the older models / modes).
     private var configOptions: [AgentChatConfigOption] = []
+    /// What pays for its models: one for all of them, or in OpenCode by who they come from.
+    private var pay: AgentPay?
+    private var openCodePay: OpenCodePay?
+    private var isAskingWhoPays = false
+    /// Whose models OpenCode listed when it was asked.
+    private var knownProviders: Set<String> = []
     private var toolOrder: [String] = []
     /// What was shown of each call that writes a plan (`showWrittenPlan`).
     private var shownPlans: [String: String] = [:]
@@ -408,7 +414,7 @@ public actor ACPClient: AgentChatClient {
                 _ = try? await call("session/set_model", ["sessionId": id, "modelId": model], timeout: Self.requestTimeout)
             }
         }
-        if !configOptions.isEmpty { continuation.yield(.configOptions(configOptions)) }
+        if !configOptions.isEmpty { continuation.yield(.configOptions(paidOptions)) }
     }
 
     public func setConfigOption(_ configID: String, value: String) async throws -> [AgentChatConfigOption] {
@@ -446,8 +452,8 @@ public actor ACPClient: AgentChatClient {
         } catch let error as AgentRPCError {
             throw error.chatError
         }
-        continuation.yield(.configOptions(configOptions))
-        return configOptions
+        continuation.yield(.configOptions(paidOptions))
+        return paidOptions
     }
 
     /// Sets `configID`'s value, looked up again by id: the list can change while a call awaits (a
@@ -673,6 +679,9 @@ public actor ACPClient: AgentChatClient {
         // The consumer sees `.exited` and finishes the events; wait for it so `close()` returns with the stream ended.
         await consumer?.value
         if !exitedEmitted { finishEvents(status: nil) }
+        #if canImport(Security)
+        await OpenCodePayLook.shared.unfollow(ObjectIdentifier(self))
+        #endif
     }
 
     // MARK: Requests
@@ -862,6 +871,10 @@ public actor ACPClient: AgentChatClient {
     /// The account's limits and name, asked once per session in the background (a slow answer holds nothing up).
     /// A slow answer never replaces an update the agent pushed while it was on its way.
     private func askForAccountUsage() {
+        #if canImport(Security)
+        followSignIns()
+        askWhoPays()
+        #endif
         if offersQuota {
             let pushes = quotaPushes
             Task { [weak self] in
@@ -890,16 +903,83 @@ public actor ACPClient: AgentChatClient {
     private func adoptAccount(_ json: AgentJSON, ifNoPushSince pushes: Int? = nil) {
         if let pushes, pushes != accountPushes { return }
         let account = AgentChatUsageParsing.account(json.object)
+        let pay = AgentPay.claude(json.object, variables: launch.setVariables)
         changeUsage {
             $0.accountLabel = account.label
-            $0.isSubscription = account.isSubscription
+            // (It calls a token from the environment a subscription.)
+            $0.isSubscription = pay?.isPerUse == true && account.isSubscription == true ? false : account.isSubscription
         }
+        changePay { self.pay = pay }
+    }
+
+    // MARK: What pays
+
+    /// Its settings with what pays on each model.
+    private var paidOptions: [AgentChatConfigOption] {
+        if let openCodePay { return configOptions.map { $0.paid(openCodePay.pay) } }
+        return pay.map { pay in configOptions.map { $0.paid { _ in pay } } } ?? configOptions
+    }
+
+    private func changePay(_ change: () -> Void) {
+        let before = paidOptions
+        change()
+        let now = paidOptions
+        if now != before { continuation.yield(.configOptions(now)) }
+    }
+
+    #if canImport(Security)
+    /// OpenCode says it only to its own local service (`OpenCodePayLook`). Asked when a session begins, when somebody signs in or out here,
+    /// and when it lists models of someone new.
+    private func askWhoPays() {
+        guard info?.name == "OpenCode", launch.arguments.first == "acp", !isAskingWhoPays, !closed else { return }
+        isAskingWhoPays = true
+        let launch = launch
+        Task { [weak self] in
+            let found = await OpenCodePayLook.shared.pay(for: launch)
+            await self?.adopt(found)
+        }
+    }
+
+    private func adopt(_ found: OpenCodePay?) {
+        isAskingWhoPays = false
+        guard !closed else { return }
+        // (Nil: what it said before a sign-out doesn't count any more.)
+        knownProviders = listedProviders
+        changePay { openCodePay = found }
+    }
+
+    private var listedProviders: Set<String> { Set(configOptions.first(where: \.isModel)?.choices.compactMap { OpenCodePay.provider(of: $0.value) } ?? []) }
+
+    private func signInsChanged() {
+        guard !closed, sessionID != nil else { return }
+        askWhoPays()
+    }
+
+    private func followSignIns() {
+        guard info?.name == "OpenCode" else { return }
+        let id = ObjectIdentifier(self)
+        Task { [weak self] in await OpenCodePayLook.shared.follow(id) { [weak self] in await self?.signInsChanged() } }
+    }
+    #endif
+
+    /// It lists models of somebody new: a sign-in that Aere didn't see, in Terminal. Or it didn't say the last time.
+    private func noticeNewProviders() {
+        #if canImport(Security)
+        guard openCodePay != nil else { return askWhoPays() }
+        guard !listedProviders.isSubset(of: knownProviders) else { return }
+        knownProviders = listedProviders
+        Task { [weak self] in
+            await OpenCodePayLook.shared.forget()
+            await self?.askWhoPays()
+        }
+        #endif
     }
 
     /// The plan Antigravity says the chat runs on ("Google AI Pro"), from its session answer.
     private func adoptAntigravityTier(_ answer: [String: Any]) {
         guard let tier = AgentChatUsageParsing.antigravityTier(answer) else { return }
         changeUsage { $0.accountLabel = tier }
+        changePay { pay = .antigravity(tier: tier) }
     }
 
     /// Antigravity's own `/usage` (agy 1.5.31+), only when the agent lists it: asked once the command shows up and after
@@ -988,12 +1068,13 @@ public actor ACPClient: AgentChatClient {
             let updated = AgentChatConfigParsing.options(update["configOptions"])
             guard !updated.isEmpty else { return }
             configOptions = keepingLegacy(updated)
-            continuation.yield(.configOptions(configOptions))
+            continuation.yield(.configOptions(paidOptions))
+            noticeNewProviders()
         case "current_mode_update":
             guard let mode = (update["currentModeId"] as? String) ?? (update["modeId"] as? String),
                   let index = configOptions.firstIndex(where: { $0.id == AgentChatConfigParsing.legacyModeID }) else { return }
             configOptions[index].currentValue = mode
-            continuation.yield(.configOptions(configOptions))
+            continuation.yield(.configOptions(paidOptions))
         case "available_commands_update":
             let commands: [AgentChatCommand] = (update["availableCommands"] as? [[String: Any]] ?? []).prefix(100).compactMap {
                 guard let name = $0["name"] as? String, !name.isEmpty else { return nil }

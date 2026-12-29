@@ -143,7 +143,7 @@ extension AppModel {
         guard let (link, project, chat) = place(of: box) else { return }
         switch act {
         case .model, .permissions, .options:
-            guard let option = option(for: act, in: box), let choice = PhoneCommands.choice(words, of: option) else { return open(.who) }
+            guard let option = option(for: act, in: box), let choice = PhoneCommands.choice(words, of: option) else { return open(act == .permissions ? .mode : .who) }
             let next = nextAgent(in: box)
             if let chat, next == nil { link.pick(choice.value, for: option.id, in: chat) } else { pick(choice.value, for: option.id, of: next, in: box) }
         case .attach: open(.add)

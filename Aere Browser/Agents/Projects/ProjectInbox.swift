@@ -13,10 +13,11 @@
 //    card with its last words (`turnEnded`). A thread that left a command running in the background hasn't ended:
 //    its card and note wait until the command, and the agent's follow-up on it, are over (`AgentPaneChat`).
 //  - **Short notes for the coordinator agent.** When a thread reports or ends, the coordinator agent gets one compact
-//    line (thread, what happened, a few hundred characters of outcome, whether it waits for the person). Lines that land
-//    close together go as one message, and only while the coordinator is idle; never a transcript (it reads a thread
-//    with read_thread when it wants more). The person can switch this off per project. After `maxNotesWithoutPerson`
-//    notes with nothing from the person, more wait until the person writes (no agent loops through notes).
+//    line (thread, what happened, a few hundred characters of outcome, whether it waits for the person), once that thread's
+//    turn is over and the others at work are done (`holdTime`). Waiting lines go as one message, and only while the
+//    coordinator is idle; never a transcript (it reads a thread with read_thread when it wants more). The person can switch this off per project. After `maxNotesWithoutPerson`
+//    notes with nothing from the person (or two for each thread they were about, when that is more), more wait until the
+//    person writes (no agent loops through notes).
 //  - **Away mode.** While Aere is in the background, routine events are collected and one "While you were away" card,
 //    one line on what the threads worked on (`AwaySummary`), goes into each project's coordinator chat on return; one
 //    summary notification goes out when a project's threads have all stopped working. A thread's question (permission
@@ -35,25 +36,38 @@ import Foundation
 @MainActor
 enum ProjectInbox {
     /// Cards kept per project while there's no coordinator chat (the oldest go past this).
-    static let maxKeptCards = 60
-    /// Note lines waiting per project (the oldest go past this).
-    static let maxNotes = 12
-    /// Notes delivered to the coordinator with nothing from the person in between, before more wait for the person.
+    static let maxKeptCards = 400
+    /// Note lines waiting per project: past this many the lines about branches and artifacts go (list_threads has those), the oldest
+    /// first. Reports, failures and questions go only past `maxReportNotes`.
+    nonisolated static let maxNotes = 40
+    nonisolated static let maxReportNotes = 400
+    /// Notes delivered to the coordinator with nothing from the person in between, before more wait for the person: this many,
+    /// or two for each thread that had something to say (`ProjectMessageGuard.allowance`).
     static var maxNotesWithoutPerson = 6
-    /// How long the inbox waits for more notes before sending them as one message.
-    static var batchDelay: Duration = testHost ? .seconds(3600) : .seconds(20)
+    /// How long after a note came the inbox first looks whether it can go (`holdTime`).
+    static var batchDelay: Duration = testHost ? .seconds(3600) : .seconds(1)
+    /// (2026-12-29) A note waits for what else its own thread has to say, at most this long: the end of its turn (one asked to
+    /// commit first reports again) and the checks after a report (`checkStarted`). This was a fixed wait of 20 s for every
+    /// note, also when nothing more could come.
+    static var maxSettle: TimeInterval = 20
+    /// Threads often fail together (a used-up plan): notes that don't wait for other threads go once none came for this long.
+    static var urgentQuiet: TimeInterval = 5
     /// (Review) Under the test host, notes wait an hour and Aere counts as in front unless a test says otherwise, so
     /// tests about other things get no extra turns, cards or notifications from the inbox.
     private static let testHost = AereBuildIdentity.isXCTestHostProcess
     /// Away this long or more: a catch-up card on return.
     static var minAway: TimeInterval = 60
     /// (Context budget, 2026-12-15) Each delivered batch is one more coordinator turn, which re-reads its whole
-    /// conversation: while other threads of the project are still working, routine notes wait for them (at most this
-    /// long after the first one), so threads finishing a minute apart cost the coordinator one turn, not several.
-    /// A note that needs the person (a thread waiting on them, or failed) doesn't wait.
-    static var maxHold: TimeInterval = 120
-    /// How often a held batch looks again whether the other threads are done.
-    static var holdRecheck: Duration = .seconds(10)
+    /// conversation: while other threads of the project are still working, routine notes wait for them, at most this
+    /// long after the first one: threads that finish together cost one turn. (2026-12-29, the owner's choice: 20 s, before
+    /// 2 min. A finished thread is heard of soon also while others work, for a few more turns.)
+    /// A note that needs the person (a thread waiting on them, or failed) doesn't wait for them (`urgentQuiet`).
+    static var maxHold: TimeInterval = 20
+    /// Threads that work side by side and finish this close together count once towards `maxNotesWithoutPerson`, as when
+    /// their notes still went as one message.
+    static let sameRound: TimeInterval = 120
+    /// How often a held batch looks again whether the threads are done.
+    static var holdRecheck: Duration = .seconds(1)
     /// A note's outcome text is shortened to this.
     static let noteCharacters = 300
     /// An "ended" card's last words are shortened to this.
@@ -66,14 +80,24 @@ enum ProjectInbox {
     private static var newestAway: [UUID: UUID] = [:]
     private static var notes: [UUID: [String]] = [:]
     private static var notesSincePerson: [UUID: Int] = [:]
+    /// The threads the notes since then were about.
+    private static var heardOf: [UUID: Set<UUID>] = [:]
+    /// The newest counted notes, and the threads that were at work beside them: what those say within `sameRound` isn't
+    /// counted again.
+    private static var rounds: [UUID: (since: Date, stillAtWork: Set<UUID>)] = [:]
     private static var deliveries: [UUID: Task<Void, Never>] = [:]
     private static var deadlines: [UUID: ContinuousClock.Instant] = [:]
     /// When the oldest waiting note came, and whether a waiting note needs the person (`maxHold`). Not saved: notes
     /// read back at launch go without waiting.
     private static var heldSince: [UUID: Date] = [:]
-    private static var urgent: Set<UUID> = []
-    /// The threads the waiting notes are about: a note doesn't wait for its own thread's turn (a report comes mid-turn).
-    private static var heldFrom: [UUID: Set<UUID>] = [:]
+    private static var urgent: [UUID: (first: Date, newest: Date)] = [:]
+    /// The threads the waiting notes are about, and when the first about each came: a note waits for its own thread only
+    /// shortly (`maxSettle`).
+    private static var heldFrom: [UUID: [UUID: Date]] = [:]
+    /// Those of them that said something themselves: a line about a thread's branch comes from another one's report.
+    private static var heardThemselves: [UUID: Set<UUID>] = [:]
+    /// Checks going on about threads that reported, and since when: what they find goes with the report.
+    private static var checks: [UUID: [UUID: Date]] = [:]
     private static var installed = false
     private static var observers: [NSObjectProtocol] = []
 
@@ -198,7 +222,7 @@ enum ProjectInbox {
             chat.resolvesWhenTurnEnds = false
             if outcome == .finished, background != .running {
                 Task { @MainActor [weak chat] in
-                    guard let chat, chat.phase == .ready, chat.pendingPermission == nil, !chat.isBusy,
+                    guard let chat, chat.phase == .ready, !chat.needsAnswer, !chat.isBusy,
                           chat.queuedMessages.isEmpty, let owner = ProjectSpaces.controller(of: chat) else { return }
                     owner.resolveThread(chat, note: ProjectThreadResolving.markedDone)
                 }
@@ -219,6 +243,9 @@ enum ProjectInbox {
         case .finished where chat.endedOnDeclinedPlan:
             how = ProjectNoteLine.planDeclined
             text = lastWords(of: chat) ?? "(It waits for the person to say what to change.)"
+        case .finished where chat.turnProblem != nil && lastWords(of: chat) == nil:
+            how = "Failed"
+            text = chat.turnProblem ?? ""
         case .finished, .stopped:
             how = "Finished"
             text = lastWords(of: chat) ?? "(It said nothing at the end of its turn.)"
@@ -229,7 +256,7 @@ enum ProjectInbox {
         let shown = AgentAttentionCaption.singleLine(text, limit: endedCharacters)
         // (2026-12-27) It asked the person something (`ask_person`, Codex's own questions), which waits without a turn: its question
         // stands there already.
-        let asks = how == "Finished" && chat.pendingPermission != nil
+        let asks = how == "Finished" && chat.needsAnswer
         chat.endWaitsForAnswer = asks
         if !asks { post(AgentPaneCard(kind: .ended(thread: chat.projectKey, from: ProjectCoordinator.threadLabel(chat), text: shown, how: how)), in: project) }
         let what = switch background {
@@ -265,20 +292,58 @@ enum ProjectInbox {
     // MARK: Notes for the coordinator agent
 
     /// One short line about `thread` for the coordinator agent (sent with others that land close together).
-    static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String) {
+    /// `isBranch`: what a check of its branch found; only the newest of a thread's counts.
+    static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String, isBranch: Bool = false) {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
-        let waits = thread.pendingPermission != nil
+        let waits = thread.needsAnswer
         let line = noteLine(thread: ProjectCoordinator.threadLabel(thread), agent: thread.choice.displayName, what: what,
                             waits: waits, outcome: text, origin: thread.threadOrigin)
         var list = notes[project] ?? []
+        if isBranch {
+            // Forty threads that all add to one file: each report changes what is said about every other branch.
+            let start = "- \(ProjectCoordinator.threadLabel(thread)) (\(thread.choice.displayName))" + branchStart
+            list.removeAll { $0.hasPrefix(start) }
+        }
         list.append(line)
-        if list.count > maxNotes { list = ["- (older updates left out: list_threads shows every thread)"] + list.suffix(maxNotes - 1) }
-        notes[project] = list
-        if heldSince[project] == nil { heldSince[project] = Date() }
-        heldFrom[project, default: []].insert(thread.projectKey)
-        if waits || what == "failed" { urgent.insert(project) }
+        notes[project] = shortened(list)
+        let now = Date()
+        if heldSince[project] == nil { heldSince[project] = now }
+        if heldFrom[project]?[thread.projectKey] == nil { heldFrom[project, default: [:]][thread.projectKey] = now }
+        heardOf[project, default: []].insert(thread.projectKey)
+        if !isBranch { heardThemselves[project, default: []].insert(thread.projectKey) }
+        if waits || what == "failed" { urgent[project] = (urgent[project]?.first ?? now, now) }
         saveSoon(project)
         scheduleDelivery(project, after: batchDelay)
+    }
+
+    /// What a line about a thread's branch says after its name.
+    private static let branchStart = " has its branch "
+    static func branchChecked(_ branch: String) -> String { "has its branch \(branch) checked" }
+    private static let leftOut = "- (older updates left out: list_threads shows every thread)"
+
+    /// Never a report, a failure or a question while a line about a branch or an artifact is there.
+    static func shortened(_ lines: [String], to most: Int = maxNotes, reports: Int = maxReportNotes) -> [String] {
+        guard lines.count > most else { return lines }
+        var list = lines.filter { $0 != leftOut }
+        func isMinor(_ line: String) -> Bool {
+            // "- t3 · Title (Codex) has its branch aere/x checked. Outcome: …", "- t3 made a4 · …"
+            if let outcome = line.range(of: " Outcome: ") {
+                let what = line[..<outcome.lowerBound]
+                return what.contains(")" + branchStart) && what.hasSuffix(" checked.")
+            }
+            let words = line.split(separator: " ", maxSplits: 4)
+            return words.count > 3 && ["made", "updated"].contains(words[2])
+        }
+        var isShorter = list.count < lines.count
+        while list.count >= most, let minor = list.firstIndex(where: isMinor) {
+            list.remove(at: minor)
+            isShorter = true
+        }
+        if list.count >= reports {
+            list.removeFirst(list.count - reports + 1)
+            isShorter = true
+        }
+        return isShorter ? [leftOut] + list : list
     }
 
     /// (Agent experience PR C) A line about a thread's artifact ("- t3 made a4 · …"). It goes with the thread's next
@@ -297,8 +362,7 @@ enum ProjectInbox {
             list.remove(at: at)
         }
         list.append(line)
-        if list.count > maxNotes { list = ["- (older updates left out: list_threads shows every thread)"] + list.suffix(maxNotes - 1) }
-        notes[project] = list
+        notes[project] = shortened(list)
         saveSoon(project)
     }
 
@@ -312,20 +376,57 @@ enum ProjectInbox {
         return "- \(label) (\(agent)) \(what).\(waits) Outcome: \(outcome)\(origin.noteSuffix)"
     }
 
-    /// How much longer the project's waiting notes should wait for its other threads, the ones they aren't about (nil:
-    /// send now). (`maxHold`)
-    static func holdTime(_ project: UUID, now: Date = Date()) -> Duration? {
-        guard !urgent.contains(project), let since = heldSince[project] else { return nil }
-        let left = maxHold - now.timeIntervalSince(since)
-        guard left > 0 else { return nil }
-        // Working: a turn running or waiting for its slot, or work left in the background; not stopped on the person's answer.
-        let senders = heldFrom[project] ?? []
-        let working = ProjectSpaces.threads(in: project).contains {
-            !senders.contains($0.projectKey) && ($0.isBusy || $0.isWorkingInBackground) && $0.pendingPermission == nil
-        }
-        guard working else { return nil }
-        return min(.milliseconds(Int(left * 1000)), holdRecheck)
+    /// Something about a thread that reported is being looked at (its branch, its copy): the waiting notes wait for what it
+    /// says (`maxSettle`), until `checkEnded` with the returned id.
+    static func checkStarted(in project: UUID) -> UUID {
+        let id = UUID()
+        checks[project, default: [:]][id] = Date()
+        return id
     }
+
+    static func checkEnded(_ id: UUID, in project: UUID) {
+        checks[project]?[id] = nil
+        if checks[project]?.isEmpty == true { checks[project] = nil }
+    }
+
+    /// How long until the project's waiting notes are looked at again (nil: send now). They wait for its other threads at
+    /// work (`maxHold`), and shortly for the ones they are about (`maxSettle`). One that needs the person or failed goes,
+    /// with all the others, once no more of its kind came for a moment (`urgentQuiet`).
+    static func holdTime(_ project: UUID, now: Date = Date()) -> Duration? {
+        func left(of wait: TimeInterval, since: Date) -> TimeInterval { wait - now.timeIntervalSince(since) }
+        func again(in left: TimeInterval) -> Duration? { left > 0 ? min(.milliseconds(Int(left * 1000) + 1), holdRecheck) : nil }
+        if let urgent = urgent[project] { return again(in: min(left(of: urgentQuiet, since: urgent.newest), left(of: maxSettle, since: urgent.first))) }
+        guard let since = heldSince[project] else { return nil }
+        let senders = heldFrom[project] ?? [:]
+        var most: TimeInterval = checks[project]?.values.map { left(of: maxSettle, since: $0) }.max() ?? 0
+        for thread in ProjectSpaces.threads(in: project) {
+            if let first = senders[thread.projectKey] {
+                if works(thread) { most = max(most, left(of: maxSettle, since: first)) }
+            } else if isAtWork(thread) {
+                most = max(most, left(of: maxHold, since: since))
+            }
+        }
+        return again(in: most)
+    }
+
+    /// A turn running or waiting for its slot, or work left in the background.
+    private static func works(_ thread: AgentPaneChat) -> Bool { thread.isBusy || thread.isWorkingInBackground }
+
+    /// It works or is about to, and isn't stopped on the person's answer. (What Codex held back stops nobody.)
+    private static func isAtWork(_ thread: AgentPaneChat) -> Bool {
+        (works(thread) || thread.phase == .starting && thread.hasMessageWaiting) && thread.pendingPermission?.isHeld != false
+    }
+
+    /// Whether the waiting notes are only about threads that were at work when the newest counted ones went, a moment ago:
+    /// nothing the coordinator did since then made them (no loop).
+    private static func isSameRound(_ project: UUID) -> Bool {
+        guard let round = rounds[project], Date().timeIntervalSince(round.since) < sameRound,
+              let about = heardThemselves[project], !about.isEmpty else { return false }
+        return round.stillAtWork.isSuperset(of: about)
+    }
+
+    /// Notes that went since the person wrote, as counted (tests).
+    static func countedNotes(in project: UUID) -> Int { notesSincePerson[project] ?? 0 }
 
     /// Notes waiting for the project's coordinator (tests).
     static func waitingNotes(in project: UUID) -> [String] { notes[project] ?? [] }
@@ -383,32 +484,58 @@ enum ProjectInbox {
         guard !lines.isEmpty,
               let coordinator = liveCoordinator(in: project),
               coordinator.phase == .ready || coordinator.phase == .resting,
-              coordinator.queuedMessages.isEmpty, coordinator.pendingPermission == nil,
-              (notesSincePerson[project] ?? 0) < maxNotesWithoutPerson else { return false }
+              coordinator.queuedMessages.isEmpty, !coordinator.needsAnswer else { return false }
+        let goesWithTheLast = isSameRound(project)
+        guard goesWithTheLast || (notesSincePerson[project] ?? 0) < ProjectMessageGuard.allowance(maxNotesWithoutPerson, for: heardOf[project] ?? [], in: project) else {
+            if saidTheyWait.insert(project).inserted { coordinator.say(theyWait) }
+            return false
+        }
         guard coordinator.deliver(noteMessage(lines), from: AgentPaneChat.aereNoteSource) else { return false }
+        let waited = heldSince[project].map { Date().timeIntervalSince($0) } ?? 0
         notes[project] = held.isEmpty ? nil : held
+        let about = heardThemselves[project] ?? []
         noNotesWait(project)
-        notesSincePerson[project, default: 0] += 1
+        if goesWithTheLast {
+            // (Each only once: what it says next may be about what the coordinator told it.)
+            rounds[project]?.stillAtWork.subtract(about)
+        } else {
+            notesSincePerson[project, default: 0] += 1
+            let atWork = Set(ProjectSpaces.threads(in: project).filter(isAtWork).map(\.projectKey))
+            rounds[project] = (Date(), atWork.subtracting(about))
+        }
         saveSoon(project)
-        AgentPaneLog.notice("told the coordinator about \(lines.count) thread update(s)")
+        AgentPaneLog.notice("told the coordinator about \(lines.count) thread update(s), \(Int(waited.rounded())) s after the first")
         return true
     }
 
     private static func noNotesWait(_ project: UUID) {
         heldSince[project] = nil
         heldFrom[project] = nil
-        urgent.remove(project)
+        heardThemselves[project] = nil
+        urgent[project] = nil
     }
 
     /// The person wrote in one of the project's chats: notes may go again.
     static func personWrote(in project: UUID) {
-        notesSincePerson[project] = 0
+        startCounting(project)
         scheduleDelivery(project, after: .seconds(1))
     }
 
     /// (2026-12-24) Another project's coordinator wrote to this one's: what its threads do about it must reach it even when
     /// the person hasn't written here for long. No endless loop: those messages are limited themselves (`ProjectMessageGuard`).
-    static func otherProjectWrote(in project: UUID) { notesSincePerson[project] = 0 }
+    static func otherProjectWrote(in project: UUID) { startCounting(project) }
+
+    static let theyWait = "The agents went on by themselves for a while. What the threads say now waits until you write."
+    /// The projects whose coordinator chat says so.
+    private static var saidTheyWait: Set<UUID> = []
+
+    private static func startCounting(_ project: UUID) {
+        ProjectMessageGuard.startCounting(in: project)
+        notesSincePerson[project] = 0
+        rounds[project] = nil
+        saidTheyWait.remove(project)
+        heardOf[project] = heldFrom[project].map { Set($0.keys) }
+    }
 
     // MARK: Away mode
 
@@ -543,7 +670,7 @@ enum ProjectInbox {
             guard let data = try? Data(contentsOf: file), let saved = try? decoder.decode(Saved.self, from: data),
                   !forgotten.contains(saved.projectID) else { continue }
             if !saved.cards.isEmpty { kept[saved.projectID] = Array(saved.cards.suffix(maxKeptCards)) }
-            if !saved.notes.isEmpty { notes[saved.projectID] = Array(saved.notes.suffix(maxNotes)) }
+            if !saved.notes.isEmpty { notes[saved.projectID] = shortened(saved.notes) }
             ProjectSpaces.restoreReports(saved.reports, in: saved.projectID)
         }
     }
@@ -598,6 +725,7 @@ enum ProjectInbox {
         kept[project] = nil
         newestAway[project] = nil
         notes[project] = nil
+        rounds[project] = nil
         noNotesWait(project)
         deliveries.removeValue(forKey: project)?.cancel()
         deadlines[project] = nil
@@ -614,10 +742,17 @@ enum ProjectInbox {
         notes = [:]
         heldSince = [:]
         heldFrom = [:]
-        urgent = []
-        maxHold = 120
-        holdRecheck = .seconds(10)
+        heardThemselves = [:]
+        checks = [:]
+        urgent = [:]
+        maxHold = 20
+        maxSettle = 20
+        urgentQuiet = 5
+        holdRecheck = .seconds(1)
         notesSincePerson = [:]
+        rounds = [:]
+        saidTheyWait = []
+        heardOf = [:]
         deliveries.values.forEach { $0.cancel() }
         deliveries = [:]
         pendingSaves = []
@@ -628,7 +763,7 @@ enum ProjectInbox {
         digested = []
         notified = []
         maxNotesWithoutPerson = 6
-        batchDelay = testHost ? .seconds(3600) : .seconds(20)
+        batchDelay = testHost ? .seconds(3600) : .seconds(1)
         minAway = 60
         isAppActive = testHost ? { true } : { NSApp.isActive }
         deadlines = [:]

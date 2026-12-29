@@ -85,7 +85,7 @@ final class AgentPaneController {
     /// The plain chat each Space showed last in this window: on its Agents side, or beside a page when the pane was closed or the Space left.
     private var deskChats: [UUID: DeskChat] = [:]
     /// (Agents redesign PR 2) What detection found last (every agent the pane knows), and the ones ready to chat.
-    private(set) var knownChoices: [AgentPaneAgentChoice] = []
+    var knownChoices: [AgentPaneAgentChoice] = []
     /// (Tests) As after a relaunch: the agents aren't known until they are looked for again.
     func forgetChoicesForTests() { knownChoices = [] }
     /// The agents ready to chat (roster order): the detected ones, minus any that just said they aren't signed in
@@ -992,7 +992,7 @@ final class AgentPaneController {
         observers.append(center.addObserver(forName: AgentSessionDirectory.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshSessions() }
         })
-        // (Project Spaces, step 1) A slot freed or memory got tight: the waiting chats' places in line change.
+        // (Project Spaces, step 1) Memory got tight or eased, or a turn ended: what the waiting chats say changes.
         observers.append(center.addObserver(forName: AgentRunSlots.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshPhase() }
         })
@@ -1236,8 +1236,8 @@ final class AgentPaneController {
             pane.status = "ready"
             pane.composer.placeholder = "Ask \(name)…"
         case .waiting:
-            pane.status = AgentRunSlots.shared.isHeldByMemory ? "waiting for memory" : "waiting for a free slot"
-            pane.composer.placeholder = "Your message starts as soon as a slot is free…"
+            pane.status = "waiting for memory"
+            pane.composer.placeholder = "Your message starts as soon as memory frees up…"
         case .resting:
             pane.status = "resting"
             pane.composer.placeholder = "Ask \(name)… it picks up where it left off"
@@ -1433,6 +1433,7 @@ final class AgentPaneController {
             carriedAttachments = nil
         }
         chat.homeWindow = browser
+        chat.isBegunElsewhere = takingOver?.chat.isBegunElsewhere ?? false
         // (Git says a project's real place, also when the folder was picked through a link: /tmp is /private/tmp.)
         if isNewChatBox, project == nil, let pickedFolder, let folder = place.folder,
            (pickedFolder.resolvingSymlinksInPath().path + "/").hasPrefix(folder.resolvingSymlinksInPath().path + "/") {
@@ -1938,7 +1939,10 @@ final class AgentPaneController {
         guard AgentFolderUse.need(of: folder, besides: chat) == nil else { return keptCopies.append(folder) }
         // (Review) The copy is cleaned up even when this window is gone by the time git answers (window close);
         // only the notices and the test lists need the window.
+        // (2026-12-29) What a thread leaves in its copy goes to the coordinator together with its report.
+        let check = chat.isCoordinator ? nil : chat.projectSpaceID.map { (id: ProjectInbox.checkStarted(in: $0), project: $0) }
         Task { [weak self] in
+            defer { if let check { ProjectInbox.checkEnded(check.id, in: check.project) } }
             // (Playtest) The agent ends first (SIGKILL after 2 s): a tool still writing as it closes can't change the
             // copy after it was found clean.
             await chat.waitForAgentToEnd(within: AgentChatProcess.terminateGraceSeconds + 1)
@@ -2583,9 +2587,7 @@ final class AgentPaneController {
         guard let pane = view else { return }
         defer { refreshCue() }
         if let chat, chat.phase == .waiting {
-            // (Project Spaces, step 1) The message waits for a slot.
-            pane.transcript.setWorking(phrase: AgentRunSlots.shared.isHeldByMemory ? "waiting for memory to free up"
-                                       : "waiting for a free slot", seconds: nil, waiting: true)
+            pane.transcript.setWorking(phrase: "waiting for memory to free up", seconds: nil, waiting: true)
             return
         }
         if let chat, chat.phase == .idle || chat.phase == .starting, chat.hasMessageWaiting, !pane.showsEmpty {
@@ -2916,15 +2918,21 @@ final class AgentPaneController {
         // Model and options: only what the agent itself offers ("Default model" until it says; none: no chip).
         if let model = chat?.modelOption, !model.choices.isEmpty {
             card.modelButton.isHidden = false
-            card.modelButton.title = Self.shortName(model.currentName)
+            let pay = model.currentPay
+            // (What pays says more than who it comes from, which the tooltip and the menu say.)
+            card.modelButton.title = pay == nil ? Self.shortName(model.currentName) : Self.shortModel(model.currentName)
+            card.modelButton.pay = pay
+            card.modelButton.setAccessibilityLabel(["Model", pay?.name].compactMap { $0 }.joined(separator: ", "))
             card.modelButton.shortTitle = Self.shortModel(model.currentName)
-            card.modelButton.toolTip = model.currentName
+            card.modelButton.toolTip = [model.currentName, pay?.name, pay?.source].compactMap { $0 }.joined(separator: "\n")
             card.modelButton.setAccessibilityValue(model.currentValue)
             card.modelButton.isBusy = chat?.changingOption == model.id
         } else if let chat, chat.phase == .idle || chat.phase == .starting {
             card.modelButton.isHidden = false
             card.modelButton.title = "Default model"
             card.modelButton.shortTitle = nil
+            card.modelButton.pay = nil
+            card.modelButton.setAccessibilityLabel("Model")
             card.modelButton.toolTip = "Default model"
             card.modelButton.setAccessibilityValue("default")
             card.modelButton.isBusy = false
@@ -2935,6 +2943,10 @@ final class AgentPaneController {
         if let permission = chat?.permissionOption {
             card.permissionButton.isHidden = false
             card.permissionButton.title = Self.shortName(permission.currentName)
+            let look = AgentModeLook(value: permission.currentValue, name: permission.currentName)
+            card.permissionButton.glyph = ScribbleGlyph(mode: look)
+            card.permissionButton.isRed = look == .free
+            card.permissionButton.shortTitle = Self.shortMode(permission.currentName, look: look)
             card.permissionButton.toolTip = permission.currentName
             card.permissionButton.setAccessibilityValue(permission.currentValue)
             card.permissionButton.isBusy = chat?.changingOption == permission.id
@@ -3153,6 +3165,7 @@ final class AgentPaneController {
         }
         let menu = AgentPaneMenuView(name: name, items: items)
         menu.onPick = { [weak self] item in self?.menuPicked(item) }
+        menu.onUse = { [weak self] item in self?.useForNewChats(item) }
         menu.rowMenu = { [weak self] row in self?.historyRowMenu(row) }
         menu.onSpan = { [weak self] span in
             self?.usageSpan = span
@@ -3190,7 +3203,10 @@ final class AgentPaneController {
             let name = chat?.choice.displayName ?? "The agent"
             return [.heading("Model"), .note("\(name) lists its models once it has started. Until then it uses its default.")]
         }
-        var items: [AgentPaneMenuItem] = [.heading(option.name.isEmpty ? "Model" : option.name)]
+        let choices = option.grouped, isGrouped = choices.contains { $0.group != nil }
+        // One for all of them stands at the top.
+        let all = isGrouped ? nil : AgentPay.shared(choices.map(\.pay))
+        var items: [AgentPaneMenuItem] = [.models(of: option.name.isEmpty ? "Model" : option.name, pay: all)]
         // A new model may need a newer version of the agent. On top: a long list hides its end.
         if let chat, let note = Self.updateNote(chat) {
             items.append(.note(note))
@@ -3198,12 +3214,22 @@ final class AgentPaneController {
             items.append(AgentPaneMenuItem(kind: .action, id: Self.updateForModelsID, title: "Update \(chat.choice.displayName)"))
         }
         var group: String?
-        for (index, choice) in option.choices.enumerated() {
-            if let g = choice.group, g != group { items.append(.heading(g)); group = g }
-            let id = "aere.agentPane.option.\(option.id).\(index)"
+        var over = all
+        // (A row's identifier goes by the agent's own order.)
+        let places = Dictionary(option.choices.enumerated().map { ($1.value, $0) }, uniquingKeysWith: { first, _ in first })
+        for (index, choice) in choices.enumerated() {
+            if let g = choice.group, g != group {
+                over = AgentPay.shared(choices.filter { $0.group == g }.map(\.pay))
+                if index > 0 { items.append(.separator) }
+                items.append(.models(of: g, pay: over))
+                group = g
+            }
+            let id = "aere.agentPane.option.\(option.id).\(places[choice.value] ?? index)"
             menuChoices[id] = (option.id, choice.value)
-            items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
-                                           isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil))
+            var item = AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
+                                         isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil)
+            if choice.pay != over { item.pay = choice.pay }
+            items.append(item)
         }
         // (Project models) A thread on a model of its own can go back to the project's.
         if let chat, chat.projectSpaceID != nil, !chat.isCoordinator, chat.pickedModel != nil {
@@ -4131,15 +4157,39 @@ final class AgentPaneController {
     private func permissionMenuItems() -> [AgentPaneMenuItem] {
         menuChoices = [:]
         guard let option = chat?.permissionOption else { return [] }
-        var items: [AgentPaneMenuItem] = [.heading(option.name.isEmpty ? "Permissions" : option.name)]
+        var items: [AgentPaneMenuItem] = [.heading("What \(chat?.choice.displayName ?? "it") may do")]
+        let usual = chat.flatMap { AgentPanePermissionDefault.usual(for: $0.choice.kind, in: option) }
         for (index, choice) in option.choices.enumerated() {
-            let id = "aere.agentPane.option.\(option.id).\(index)"
+            let id = "aere.agentPane.option.\(option.id).\(index)", look = AgentModeLook(value: choice.value, name: choice.name)
             menuChoices[id] = (option.id, choice.value)
-            items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
-                                           isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil))
+            var item = AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
+                                         isOn: choice.value == option.currentValue, glyph: ScribbleGlyph(mode: look))
+            item.isLitWhenOn = true
+            item.isRed = look == .free
+            if choice.value == usual { item.tag = "New chats" } else if item.isOn { item.use = "Use for new chats" }
+            items.append(item)
         }
-        items.append(.note(AgentPanePermissionDefault.current.newChatsLine(option, agent: chat?.choice.displayName ?? "the agent")))
         return items
+    }
+
+    /// The mode's own button: this agent's new chats start in it from now on.
+    private func useForNewChats(_ item: AgentPaneMenuItem) {
+        guard let chat, let pick = menuChoices[item.id], pick.option == chat.permissionOption?.id else { return }
+        AgentPanePermissionDefault.setUsual(pick.value, for: chat.choice.kind)
+        reopenMenu("permissions")
+    }
+
+    /// Where the box has no room for "Ask for approval".
+    private static func shortMode(_ name: String, look: AgentModeLook?) -> String? {
+        guard name.count > 11 else { return nil }
+        return switch look {
+        case .reads: "Read"
+        case .asks: "Ask"
+        case .edits: "Edit"
+        case .checks: "Auto"
+        case .free: "Full"
+        case nil: nil
+        }
     }
 
     private func optionsMenuItems() -> [AgentPaneMenuItem] {
@@ -4252,7 +4302,11 @@ final class AgentPaneController {
                 return
             }
             if let pick = menuChoices[item.id] {
+                // (One change at a time. The rows of the modes stay lit meanwhile.)
+                if openMenuName == "permissions", chat?.changingOption != nil { return }
                 chat?.setOption(pick.option, value: pick.value)
+                // Another mode than new chats have: it stays, for its button.
+                if openMenuName == "permissions", item.tag == nil, !item.isOn { return reopenMenu("permissions") }
                 if item.kind == .toggle { reopenMenu(openMenuName ?? "options") } else { pane.closeMenu() }
             }
         }

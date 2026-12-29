@@ -201,13 +201,12 @@ enum RemoteHostProjects {
             return missing(agent.flatMap(AgentPaneAgentKind.init(rawValue:)))
         }
         if let problem = RemoteHostCommands.problem(with: message, for: choice.kind) { return problem }
-        let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind), of: choice.kind)
+        let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind, mustAsk: true), of: choice.kind)
         if let problem = RemoteHostOptions.problem(with: picks, in: offered, agent: choice.displayName) { return problem }
         if let project {
             // As Start on the project's New thread card.
             await ProjectChatStore.waitUntilLoaded()
             guard RemoteHostChats.isOpen(project) else { return RemoteHostActions.noProject }
-            if let full = RemoteHostActions.threadsAreFull(project) { return full }
             switch await ProjectMCPTools.startThread(choice.kind, task: "", in: project, byCoordinator: nil, owner: pane, afar: message, key: key) {
             case .success(let started): RemoteHostOptions.setUp(started.chat, with: picks, from: offered)
             case .failure(let refusal): return refusal.text

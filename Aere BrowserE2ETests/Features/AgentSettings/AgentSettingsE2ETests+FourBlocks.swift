@@ -63,7 +63,7 @@ extension AgentSettingsE2ETests {
 
         await scenario("More is folded by default and its sections are out of the view tree") {
             XCTAssertEqual(agentValue("aere.settings.agents.moreToggle", in: window), "hidden")
-            for section in [page.autoConnect, page.activeSessions, page.audit, page.allowedClients, page.runLimit] as [NSView] {
+            for section in [page.autoConnect, page.activeSessions, page.audit, page.allowedClients] as [NSView] {
                 XCTAssertNil(section.window, "\(section.identifier?.rawValue ?? "?") is out of the tree while folded")
             }
             // "Browse with Aere": its button unfolds the sites list (no sites yet: "0 sites ›").
@@ -100,7 +100,7 @@ extension AgentSettingsE2ETests {
             XCTAssertTrue(driver.pressElement(identifier: "aere.settings.agents.moreToggle", in: window))
             XCTAssertEqual(agentValue("aere.settings.agents.moreToggle", in: window), "shown")
             XCTAssertEqual((driver.findView(identifier: "aere.settings.agents.moreToggle", in: window) as? NSButton)?.title, "Hide")
-            for id in ["autoConnect", "activeSessions", "audit", "allowedClients", "runLimit"] {
+            for id in ["autoConnect", "activeSessions", "audit", "allowedClients"] {
                 XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), id)
             }
             XCTAssertTrue(AereSettings.shared.defaults.bool(forKey: AgentsSettingsPageView.showAdvancedKey))

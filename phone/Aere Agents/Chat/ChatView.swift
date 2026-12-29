@@ -547,7 +547,7 @@ private struct WriteBox: View {
         // How it works, once there is something to send, or it was asked for. An agent that was picked for the next message stays in sight.
         // Another agent can take over, or was picked to. That's all there is to pick where its own can't open the chat.
         let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true, couldGoOn = chat.map { link.couldGoOn(from: $0) } == true
-        let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || (!options.isEmpty || couldGoOn || taking != nil) && ((isMine && keyboard > 0) || !isEmpty || setup == .who))
+        let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || (!options.isEmpty || couldGoOn || taking != nil) && ((isMine && keyboard > 0) || !isEmpty || setup == .who || setup == .mode))
         let name = next == nil && taking == nil ? state?.agentName ?? "" : app.name(of: next ?? taking)
         // An Aere there that takes no files: only who it is, and how it works.
         let hasAdd = link.takesFiles || !options.isEmpty || next != nil || couldGoOn
@@ -595,7 +595,7 @@ private struct WriteBox: View {
                         SetupChips(name: app.isSignedOut(next) ? "Sign in to \(name)" : name, options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
                             // Room for Stop and Send from the start: they come and go, and the chips keep their place and what they say.
                             .disabled(!link.isOn).allowsHitTesting(taking == nil).padding(.leading, hasAdd ? 42 : 7).padding(.trailing, chat == nil ? 52 : 96)
-                            .modifier(ComesLate(waits: isMine || setup == .who)).transition(.leavesAtOnce)
+                            .modifier(ComesLate(waits: isMine || setup == .who || setup == .mode)).transition(.leavesAtOnce)
                     }
                 }
                 .overlay(alignment: .bottomLeading) { if hasAdd { AddButton(setup: asks, height: hasChips ? 48 : tall) } }

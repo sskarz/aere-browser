@@ -10,8 +10,7 @@
 //  tidy waits a week instead of a day.
 //
 //  How one tidy runs:
-//  - Only when nothing of the project is working or waiting for the person, a slot is free under "Agents working at
-//    once", the Mac isn't in Low Power Mode or on battery under 30%, and no other Aere holds the project's lock.
+//  - Only when nothing of the project is working or waiting for the person, memory isn't tight, the Mac isn't in Low Power Mode or on battery under 30%, and no other Aere holds the project's lock.
 //  - It is a hidden chat (no pane, no sidebar row) with the project's coordinator agent, in an empty temporary folder,
 //    never the project's. Its first message is a normal prompt (`prompt`); Aere's MCP server offers that session only
 //    `memory` (on a staged copy), `list_chats` and `search_chats`. Nobody is watching, so Aere answers Deny to every
@@ -295,7 +294,7 @@ enum ProjectMemoryTidy {
                 && (backoff[id].map { now >= $0.after } ?? true)
         }.sorted { $0.1.overdue(now: now) > $1.1.overdue(now: now) }
         for (id, _, _) in due where isIdle(id) {
-            guard slotIsFree() else { return }
+            guard hasRoom() else { return }
             if await start(id, isManual: false) == nil { return }
         }
     }
@@ -307,13 +306,11 @@ enum ProjectMemoryTidy {
         }
     }
 
-    /// A slot no chat waits for. The background tidy also waits while memory is tight; Tidy now follows the chats'
-    /// rule then (one turn at a time), so a Mac resting in memory "warning" can still tidy by hand.
-    private static func slotIsFree(isManual: Bool = false) -> Bool {
+    /// The background tidy waits while memory is tight; Tidy now follows the chats' rule then (one turn at a time), so a Mac resting in memory "warning" can still tidy by hand.
+    private static func hasRoom(isManual: Bool = false) -> Bool {
         let slots = AgentRunSlots.shared
         slots.recheckKernel()  // A "normal" macOS never sent must not hold the tidy back for good.
-        if !isManual, slots.isUnderPressure { return false }
-        return slots.waiting.isEmpty && slots.working < slots.effectiveLimit
+        return isManual ? slots.waiting.isEmpty && slots.hasRoom : !slots.isUnderPressure
     }
 
     /// Not in Low Power Mode, and not on battery under 30%.
@@ -345,11 +342,9 @@ enum ProjectMemoryTidy {
         guard let found = AereProjects.project(project), !found.isArchived else { return "The project isn't there any more." }
         guard isIdle(project) else { return "The project's agents are working. Try again when they finish." }
         guard agentOverride != nil || AereSettings.shared.agentsEnabled else { return "Agents are switched off in Settings ▸ AI Agents." }
-        // (Review) "Agents working at once" holds for Tidy now too: it never takes a queued chat's slot.
-        guard slotIsFree(isManual: isManual) else {
-            return AgentRunSlots.shared.isUnderPressure && AgentRunSlots.shared.working < AgentRunSlots.shared.limit
-                ? "This Mac is short on memory and an agent is already working. Try again when it finishes."
-                : "Every agent slot is busy (Settings ▸ AI Agents ▸ Agents working at once). Try again in a moment."
+        // (Review) It never goes before a chat that waits for memory.
+        guard hasRoom(isManual: isManual) else {
+            return "This Mac is short on memory and an agent is already working. Try again when it finishes."
         }
         starting = project
         defer { starting = nil }
@@ -391,7 +386,7 @@ enum ProjectMemoryTidy {
         run.profileID = found.profileID
         current = run
         failures[project] = nil
-        // Counted against "Agents working at once" (a slot is free: `check` and the person's press only start then).
+        // Counted as a turn that works (`check` and the person's press only start when there is room).
         let ticket = AgentRunSlots.Ticket {}
         run.ticket = ticket
         AgentRunSlots.shared.enqueue(ticket)
