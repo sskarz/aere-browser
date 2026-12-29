@@ -110,6 +110,8 @@ def prompt(id, params):
                 sessions[session]["tools"].ask("tools/call", {"name": "start_thread", "arguments": task})
             update(session, {"sessionUpdate": "tool_call", "toolCallId": f"call-{id}-{step}", "title": "Look", "kind": "execute", "status": status})
         stopped.wait()
+        # (Claude Code, OpenCode and Antigravity say so for what Stop ended; Codex doesn't.)
+        update(session, {"sessionUpdate": "tool_call_update", "toolCallId": f"call-{id}-2", "status": "failed"})
         reason = "cancelled"
     elif word == "die":
         say(session, "going")

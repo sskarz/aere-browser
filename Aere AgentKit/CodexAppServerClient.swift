@@ -94,6 +94,10 @@ public actor CodexAppServerClient: AgentChatClient {
     private var askedForDays: Date?
     private var chosenEffort: String?
     private var configOptions: [AgentChatConfigOption] = []
+    /// What pays, on the account Codex is signed in to.
+    private var pay: AgentPay?
+    /// Whose models this chat uses, from the person's Codex settings. Nil: OpenAI's.
+    private var modelProvider: String?
     public nonisolated static let modelOptionID = "model"
     public nonisolated static let effortOptionID = "reasoning_effort"
     /// (Permission picker) Codex's approval + sandbox presets (the ones its own /approvals offers), as one "mode" setting.
@@ -253,6 +257,7 @@ public actor CodexAppServerClient: AgentChatClient {
         let version = agent.flatMap { $0.split(separator: " ").first?.split(separator: "/").last.map(String.init) }
         // No account = not signed in (the answer has `account` null / absent).
         if let account = try? await call("account/read", [:], timeout: Self.requestTimeout)?.object {
+            pay = AgentPay.codex(account)
             signedInWithChatGPT = ((account["account"] as? [String: Any])?["type"] as? String) == "chatgpt"
             if needsAccount, account["account"] == nil || account["account"] is NSNull {
                 await close()  // (#1718)
@@ -532,8 +537,9 @@ public actor CodexAppServerClient: AgentChatClient {
         // Codex with a ChatGPT account") and the model Codex marks as this account's default is used instead. With an
         // API key or another provider (Ollama, Azure…) the list is only Codex's catalog: the configured model is kept
         // and shown as it is.
+        modelProvider = (thread["modelProvider"] as? String)?.lowercased()
         if !models.isEmpty, !models.contains(where: { $0.id == chosenModel }) {
-            let provider = (thread["modelProvider"] as? String)?.lowercased()
+            let provider = modelProvider
             if let configured = chosenModel, !configured.isEmpty, !(signedInWithChatGPT && (provider == nil || provider == "openai")) {
                 models.append(ModelEntry(id: configured, name: AgentChatText.line(configured), description: "From your Codex settings",
                                          efforts: [], defaultEffort: nil))
@@ -634,11 +640,22 @@ public actor CodexAppServerClient: AgentChatClient {
                                      currentValue: chosenPermission ?? fromConfig, choices: choices)
     }
 
+    /// Somebody signed in or out while the chat was open.
+    private func readAccountAgain() async {
+        guard let account = try? await call("account/read", [:], timeout: Self.requestTimeout)?.object, !configOptions.isEmpty else { return }
+        pay = AgentPay.codex(account)
+        let before = configOptions
+        rebuildOptions()
+        if configOptions != before { continuation.yield(.configOptions(configOptions)) }
+    }
+
     private func rebuildOptions() {
+        // (Another provider than OpenAI is paid in its own way, which Codex doesn't say.)
+        let pay = [nil, "openai"].contains(modelProvider) ? pay : nil
         guard !models.isEmpty else { configOptions = [permissionOption()]; return }
         let current = models.first { $0.id == chosenModel } ?? models[0]
         var list = [AgentChatConfigOption(id: Self.modelOptionID, name: "Model", category: "model", currentValue: current.id,
-                                          choices: models.map { .init(value: $0.id, name: $0.name, description: $0.description) })]
+                                          choices: models.map { .init(value: $0.id, name: $0.name, description: $0.description, pay: pay) })]
         if !current.efforts.isEmpty {
             if chosenEffort == nil || !current.efforts.contains(where: { $0.0 == chosenEffort }) {
                 chosenEffort = current.defaultEffort ?? current.efforts[0].0
@@ -1277,6 +1294,8 @@ public actor CodexAppServerClient: AgentChatClient {
         case "thread/name/updated":
             guard (params["threadId"] as? String) == threadID, let title = AgentChatSessionParsing.title(params["threadName"]) else { return }
             continuation.yield(.title(title))
+        case "account/updated":
+            Task { [weak self] in await self?.readAccountAgain() }
         case "account/rateLimits/updated":
             guard let limits = params["rateLimits"] as? [String: Any] else { return }
             changeUsage { AgentChatUsageParsing.mergeCodexRateLimits(limits, into: &$0.pools) }

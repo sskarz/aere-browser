@@ -134,6 +134,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [projects and chats writing to each other](features/project-to-project.md) ·
 [the person's own message in threads](features/forwarded-messages.md) ·
 [queue, steer, interrupt](features/agent-queue-steer.md) ·
+[one line for what an agent does](features/agent-step-line.md) ·
 [artifacts](features/artifacts.md) ·
 [project memory](features/project-memory.md) ·
 [earlier chats and memory for every agent](features/earlier-chat-and-memory.md) ·
@@ -142,6 +143,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [threads don't overwrite each other](features/thread-safety.md) ·
 [context budget and the prompt cache](features/context-budget.md) ·
 [Inkwell: the usage meter](features/inkwell.md) ·
+[what pays for a model](features/what-pays.md) ·
 [agent sign-in without Terminal](features/agent-sign-in-sheet-2026-12-16.md) ·
 [how long agent tools take](features/agent-tool-timing/README.md) ·
 [old model: Spaces as projects](features/project-spaces.md) ·

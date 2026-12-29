@@ -457,6 +457,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         /// The person's whole environment (`agentEnvironment`); nil only in tests that build a plan by hand, which then
         /// get the minimal one (`baseEnvironment`).
         var environment: [String: String]? = nil
+        /// The variables in it that hold a key saved in Aere.
+        var savedKeys: Set<String> = []
     }
 
     func plan(for kind: AgentPaneAgentKind) -> Plan? {
@@ -510,6 +512,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 let inherited = plan.environment ?? Self.baseEnvironment(loginPath: plan.loginPath)
                 let added = await Self.openCodeAdditions(inherited: inherited, profileID: profileID)
                 if !added.isEmpty { plan.environment = inherited.merging(added) { own, _ in own } }
+                plan.savedKeys = Set(added.keys)
                 // (Project skills and instructions) After those, so that all of it fits in the one variable.
                 plan.environment = Self.adding(kit, to: plan.environment ?? inherited)
             }
@@ -670,7 +673,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         }
         return AgentChatLaunch(protocolKind: plan.protocolKind, executable: launchPlan.executable, arguments: launchPlan.arguments,
                                environment: launchPlan.environment, workingDirectory: workingDirectory,
-                               deliveredKeyVariable: launchPlan.delivery == .ownLogin ? nil : plan.keyVariable)
+                               deliveredKeyVariable: launchPlan.delivery == .ownLogin ? nil : plan.keyVariable, savedKeyVariables: plan.savedKeys)
     }
 
     nonisolated static func baseEnvironment(loginPath: String?) -> [String: String] {

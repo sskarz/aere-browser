@@ -10,6 +10,7 @@ import XCTest
 /// `FakePaneChatClient` is an in-process stand-in for an agent process, used where a test needs to script exact
 /// streams (chunk timing, tool calls, a permission question, an exit). Its behaviour follows a tag in the message:
 ///   `[slow]`   streams "tick " until cancelled (stop reason `cancelled`);
+///   `[step]`   runs one step until stopped;
 ///   `[tools]`  thinks, runs three tools (one with input and output), sends a plan, then answers;
 ///   `[ask]`    asks permission (allow_once / reject_once) and answers with the option chosen (or ends `cancelled`);
 ///              `[ask always]` has an allow_always too;
@@ -367,6 +368,12 @@ final class FakePaneChatClient: AgentChatClient {
                 await pause()
             }
             return slowTurnEnds ? .endTurn : .cancelled
+        }
+        if message.contains("[step]") {
+            emit(.toolCall(AgentChatToolCall(id: "s1", title: "Read /tmp/project/Notes.md", kind: "read", status: .completed)))
+            emit(.toolCall(AgentChatToolCall(id: "s2", title: "Search \"ink trails\"", kind: "fetch", status: .inProgress)))
+            while !cancelled, !closed { await pause() }
+            return .cancelled
         }
         if message.contains("[agent-error]") {
             // Like codex: an error event, then the failed turn with the same words.
