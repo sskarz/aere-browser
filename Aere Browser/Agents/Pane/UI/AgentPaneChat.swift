@@ -3824,7 +3824,7 @@ final class AgentPaneChat {
         let before = takeBacks
         Task { [weak self] in
             await self?.passOnAllowed(client)
-            guard let self, self.takeBacks == before, self.owesGoAhead, !self.isGoAheadNext,
+            guard let self, self.takeBacks == before, self.owesGoAhead, !(self.isGoAheadNext && self.phase == .running),
                   !self.queuedMessages.contains(where: Self.goesAhead) else { return }
             self.owesGoAhead = false
             self.sendCardAnswer(text, raw: text, unlessTakenBackSince: before)
