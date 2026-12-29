@@ -286,7 +286,7 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
 
     func testOnlyTheCardThatShowsItAllCanSayYes() async throws {
         let project = makeProject(), chat = makeChat(in: project)
-        let answer = try await setup(chat, ["tool": ["name": "Parcels", "run": "https://parcels.example.com/mcp", "keys": ["X-Parcels-Key"]]])
+        let answer = try await setup(chat, ["kind": "tool", "with": ["name": "Parcels", "run": "https://parcels.example.com/mcp", "keys": ["X-Parcels-Key"]]])
         XCTAssertFalse(answer.isError, answer.text)
         let request = try XCTUnwrap(chat.pendingPermission)
         XCTAssertEqual(request.question?.text, "Add Parcels to Shop?")
@@ -316,7 +316,7 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
 
     func testANoChangesNothing() async throws {
         let project = makeProject(), chat = makeChat(in: project)
-        _ = try await setup(chat, ["instructions": "Use pnpm."])
+        _ = try await setup(chat, ["kind": "instructions", "with": ["text": "Use pnpm."]])
         chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: AgentChatQuestion.skipID)
         XCTAssertNil(chat.pendingPermission)
         XCTAssertEqual(ProjectInstructions.text(in: project), "")
@@ -326,62 +326,84 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
     func testByThemselvesIsMadeAtOnceAndNeverIsRefused() async throws {
         let project = makeProject(), chat = makeChat(in: project)
         ProjectChanges.setRule(.alone, in: project)
-        let made = try await setup(chat, ["instructions": "Use pnpm."])
+        let made = try await setup(chat, ["kind": "instructions", "with": ["text": "Use pnpm."]])
         XCTAssertFalse(made.isError, made.text)
         XCTAssertNil(chat.pendingPermission)
         let isDone = await waitUntil { self.lines(chat) == ["Shop changed"] }
         XCTAssertTrue(isDone, "\(lines(chat))")
         XCTAssertEqual(ProjectInstructions.text(in: project), "Use pnpm.")
         XCTAssertEqual(ProjectChanges.listed(in: project).map(\.title), ["Instructions"])
-        _ = try await setup(chat, ["tool": ["name": "Local", "run": "npx -y local-mcp"]])
+        _ = try await setup(chat, ["kind": "tool", "with": ["name": "Local", "run": "npx -y local-mcp"]])
         XCTAssertNotNil(chat.pendingPermission, "a program asks all the same")
 
+        XCTAssertTrue(ProjectMCPTools.names(of: chat).contains(ProjectMCPTools.setupTool))
         ProjectChanges.setRule(.never, in: project)
-        let refused = try await setup(chat, ["instructions": "Other."])
+        XCTAssertFalse(ProjectMCPTools.names(of: chat).contains(ProjectMCPTools.setupTool), "a chat that starts now doesn't carry it")
+        let refused = try await setup(chat, ["kind": "instructions", "with": ["text": "Other."]])
         XCTAssertTrue(refused.isError)
         XCTAssertEqual(ProjectInstructions.text(in: project), "Use pnpm.")
         let seen = try await setup(chat, [:])
         XCTAssertFalse(seen.isError, "it may still see what is there")
     }
 
+    /// The definition doesn't say them, so the answers do.
+    func testItsAnswersSayWhatEachKindTakes() async throws {
+        let project = makeProject(), chat = makeChat(in: project)
+        let all = try await setup(chat, [:])
+        for kind in ProjectMCPTools.setupKinds { XCTAssertTrue(all.text.contains("for \(kind): "), all.text) }
+        let one = try await setup(chat, ["kind": "skill", "with": ["title": "Notes"]])
+        XCTAssertTrue(one.isError)
+        XCTAssertEqual(one.text, "`with` takes, for skill: name, description, text.")
+        let asText = try await setup(chat, ["kind": "instructions", "with": #"{"text": "Use pnpm."}"#])
+        XCTAssertFalse(asText.isError, asText.text)
+        XCTAssertEqual(asText.text, "Asked. Their answer comes as your next message.")
+    }
+
     func testTheToolRefusesWhatTheCardCantShowOrAereCantDo() async throws {
         let project = makeProject(), chat = makeChat(in: project)
         for arguments: [String: Any] in [
-            ["tool": ["name": "A", "run": "https://a.example.com"], "instructions": "Both."],
-            ["tool": ["name": "A", "run": "http://a.example.com"]],
-            ["tool": ["name": "A", "run": "npx a", "keys": ["PATH"]]],
-            ["tool": "npx a"],
-            ["skill": ["name": "Release Notes", "description": "x", "text": "y"]],
-            ["skill": ["name": "aere-projects", "description": "x", "text": "y"]],
-            ["skill": ["name": "notes", "description": "two\nlines", "text": "y"]],
-            ["skill": ["name": "notes", "description": "x", "text": String(repeating: "y", count: AgentProjectChange.maxSkillCharacters + 1)]],
-            ["skill": ["name": "notes", "description": "x", "text": "shown\u{202E}hidden"]],
-            ["instructions": "tag\u{E0041}"],
-            ["instructions": String(repeating: "y", count: ProjectInstructions.maxLength + 1)],
-            ["models": ["threads_agent": "nobody"]],
+            ["kind": "tool", "with": ["name": "A", "run": "https://a.example.com", "text": "Both."]],
+            ["kind": "plugin", "with": ["name": "A"]],
+            ["kind": "tool"],
+            ["with": ["name": "A", "run": "https://a.example.com"]],
+            ["kind": "tool", "with": ["name": "A", "run": "http://a.example.com"]],
+            ["kind": "tool", "with": ["name": "A", "run": "npx a", "keys": ["PATH"]]],
+            ["kind": "tool", "with": "npx a"],
+            ["kind": "skill", "with": ["name": "Release Notes", "description": "x", "text": "y"]],
+            ["kind": "skill", "with": ["name": "aere-projects", "description": "x", "text": "y"]],
+            ["kind": "skill", "with": ["name": "notes", "description": "two\nlines", "text": "y"]],
+            ["kind": "skill", "with": ["name": "notes", "description": "x", "text": String(repeating: "y", count: AgentProjectChange.maxSkillCharacters + 1)]],
+            ["kind": "skill", "with": ["name": "notes", "description": "x", "text": "shown\u{202E}hidden"]],
+            ["kind": "instructions", "with": ["text": "tag\u{E0041}"]],
+            ["kind": "instructions", "with": ["text": String(repeating: "y", count: ProjectInstructions.maxLength + 1)]],
+            ["kind": "models", "with": ["threads_agent": "nobody"]],
         ] {
             let answer = try await setup(chat, arguments)
             XCTAssertTrue(answer.isError, "\(arguments)")
         }
         XCTAssertNil(chat.pendingPermission)
-        let same = try await setup(chat, ["instructions": " "])
+        let same = try await setup(chat, ["kind": "instructions", "with": ["text": " "]])
         XCTAssertEqual(same.text, "That is how it is already. Nothing was changed.")
 
-        _ = try await setup(chat, ["instructions": "Use pnpm."])
-        let twice = try await setup(chat, ["instructions": "Use pnpm."])
+        _ = try await setup(chat, ["kind": "instructions", "with": ["text": "Use pnpm."]])
+        let twice = try await setup(chat, ["kind": "instructions", "with": ["text": "Use pnpm."]])
         XCTAssertTrue(twice.isError, "it waits already")
     }
 
     func testModelsArePickedByNameAndOnlyFromWhatTheAgentOffers() async throws {
         let project = makeProject(), chat = makeChat(in: project)
         AgentPaneOptionsMemory.remember([model], for: .claude)
-        let unknown = try await setup(chat, ["models": ["coordinator": "GPT-6"]])
+        let unknown = try await setup(chat, ["kind": "models", "with": ["coordinator": "GPT-6"]])
         XCTAssertTrue(unknown.isError)
         XCTAssertTrue(unknown.text.contains("Haiku 5.5"), unknown.text)
-        _ = try await setup(chat, ["models": ["coordinator": "haiku 5.5"]])
+        _ = try await setup(chat, ["kind": "models", "with": ["coordinator": "haiku 5.5"]])
         let change = try XCTUnwrap(chat.pendingPermission?.question?.change)
         XCTAssertEqual(change.models?.map(\.value), ["haiku"])
         XCTAssertEqual(change.models?.first?.new, "Haiku 5.5")
+        _ = try await setup(chat, ["kind": "instructions", "with": ["text": "Use pnpm.", "coordinator": "haiku 5.5"]])
+        let both = try XCTUnwrap(chat.permissionQueue.last?.question?.change)
+        XCTAssertEqual(both.instructions?.new, "Use pnpm.")
+        XCTAssertEqual(both.models?.map(\.value), ["haiku"], "both on one card")
     }
 
     /// A command may hold a key the person put there.

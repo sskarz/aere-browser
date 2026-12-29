@@ -115,7 +115,7 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
             "message_thread": ["thread", "project", "text", "pass_on"], "read_reports": ["last"], "propose_threads": ["threads"],
             "resolve_thread": ["thread", "reopen", "stop"],
             "ask_coordinator": ["question"], "report": ["text", "done"],
-            ProjectMCPTools.setupTool: ["tool", "skill", "instructions", "models"],
+            ProjectMCPTools.setupTool: ["kind", "with"],
             ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],
             ProjectMemoryTool.name: ["command", "path", "file_text", "old_str", "new_str"],
             "create_artifact": ["title", "kind", "content", "path", "summary", "open"],

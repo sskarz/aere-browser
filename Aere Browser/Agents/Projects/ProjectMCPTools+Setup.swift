@@ -3,7 +3,8 @@
 //  Aere Browser
 //
 //  (Agents set up their project, 2026-12-29) `project_setup`: an agent of a project asks for a tool or a skill it is missing, or for other
-//  instructions or models. One tool for all of it (docs/features/context-budget.md); without arguments it tells what is there. The person
+//  instructions or models. One tool for all of it (docs/features/context-budget.md), whose definition only names the kinds: every request of
+//  every project chat carries it. What each kind takes is in its answers, without arguments beside what is there now. The person
 //  sees the whole change on a card and says yes (`ProjectChanges` has the rules). It says nothing about keys' values, and there is no way
 //  here to change a permission mode or whether the person is asked.
 //
@@ -14,24 +15,23 @@ import Foundation
 extension ProjectMCPTools {
     static let setupTool = "project_setup"
 
+    static let setupKinds = ["tool", "skill", "instructions", "models"]
+
     static var setupDefinition: (String, [String: Any], [String], Bool) {
-        let string: [String: Any] = ["type": "string"]
-        func object(_ properties: [String: Any], _ required: [String] = []) -> [String: Any] {
-            var object: [String: Any] = ["type": "object", "properties": properties]
-            if !required.isEmpty { object["required"] = required }
-            return object
-        }
-        return ("See (no arguments) or change what this project's agents have. The person decides on a card. Ask only for what "
-                    + "the work needs, one a call: a tool (MCP server), a skill, or instructions and models.",
-                ["tool": object(["name": string,
-                                 "run": ["type": "string", "description": "Command or https address, no key in it."],
-                                 "keys": ["type": "array", "items": string,
-                                          "description": "Names of environment variables or headers; the person types their values."]],
-                                ["name", "run"]),
-                 "skill": object(["name": string, "description": string, "text": string], ["name", "description", "text"]),
-                 "instructions": ["type": "string", "description": "All of the new text."],
-                 "models": object(["coordinator": string, "threads": string, "threads_agent": string])],
-                [], false)
+        ("This project's tools (MCP servers), skills, instructions and models. Without arguments: what there is and the fields of `with`. "
+            + "The person decides about changes.",
+         ["kind": ["type": "string", "enum": setupKinds], "with": ["type": "object"]], [], false)
+    }
+
+    /// What `with` takes. Nil: all kinds.
+    static func setupFields(_ kind: String? = nil) -> String {
+        let fields = [
+            "tool": "tool: name, run (a command or an https address, no key in it), keys (optional: names of environment variables or headers; the person types the values)",
+            "skill": "skill: name, description, text",
+            "instructions": "instructions: text (all of the new text), and the fields of models to ask for both at once",
+            "models": "models: coordinator, threads, threads_agent (any of them)",
+        ]
+        return "`with` takes, for " + (kind.map { [$0] } ?? setupKinds).compactMap { fields[$0] }.joined(separator: "; for ") + "."
     }
 
     // MARK: Asking
@@ -41,28 +41,27 @@ extension ProjectMCPTools {
     static func setup(from chat: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) async -> [String: Any] {
         guard let project = AereProjects.project(space), !project.isArchived else { return error(ProjectChanges.gone) }
         let given = arguments.filter { !($0.value is NSNull) }
-        guard !given.isEmpty else { return text(setupNow(of: project)) }
-        guard ProjectChanges.rule(in: space) != .never else {
-            return error("The person doesn't let agents change this project. Don't work around it: say what you'd need, and they can add it in the project's settings.")
+        guard !given.isEmpty else { return text(setupNow(of: project) + "\n" + setupFields()) }
+        guard ProjectChanges.rule(in: space) != .never else { return error("The person doesn't let agents change this project. They can add it in its settings.") }
+        guard let kind = (given["kind"] as? String)?.lowercased(), setupKinds.contains(kind) else {
+            return error("kind is one of \(setupKinds.joined(separator: ", ")). \(setupFields())")
         }
-        var kinds = 0
-        if given["tool"] != nil { kinds += 1 }
-        if given["skill"] != nil { kinds += 1 }
-        if given["instructions"] != nil || given["models"] != nil { kinds += 1 }
-        guard kinds == 1 else { return error("Ask for one thing at a time: a tool, or a skill, or instructions and models.") }
+        // (Some agents write an object they know no fields of as text.)
+        let object = given["with"] as? [String: Any] ?? (given["with"] as? String).flatMap(AgentPanePermissionText.strictJSONObject)
+        guard let with = object?.filter({ !($0.value is NSNull) }), !with.isEmpty else { return error(setupFields(kind)) }
+        guard Set(with.keys).isSubset(of: setupKeys[kind] ?? []) else { return error(setupFields(kind)) }
         var change = AgentProjectChange(project: project.name)
         do {
-            if let tool = given["tool"] {
-                change.tool = try wantedTool(tool, in: space)
-            } else if let skill = given["skill"] {
-                change.skill = try wantedSkill(skill, in: space)
-            } else {
-                if let words = given["instructions"] { change.instructions = try wantedInstructions(words, in: space) }
-                if let models = given["models"] {
-                    let wanted = try await wantedModels(models, in: project)
-                    change.models = wanted.isEmpty ? nil : wanted
-                }
-                guard change.instructions != nil || change.models != nil else { return text("That is how it is already. Nothing was changed.") }
+            switch kind {
+            case "tool": change.tool = try wantedTool(with, in: space)
+            case "skill": change.skill = try wantedSkill(with, in: space)
+            default:
+                if kind == "instructions" { change.instructions = try wantedInstructions(with, in: space) }
+                let wanted = try await wantedModels(with, in: project)
+                change.models = wanted.isEmpty ? nil : wanted
+            }
+            guard change.tool != nil || change.skill != nil || change.instructions != nil || change.models != nil else {
+                return text("That is how it is already. Nothing was changed.")
             }
         } catch let refusal as Refusal {
             return error(refusal.text)
@@ -70,26 +69,29 @@ extension ProjectMCPTools {
             return self.error(error.localizedDescription)
         }
         // (As for ask_person: what the card shows is all there is.)
-        guard !change.hidesAnyText else { return error("It has characters that don't show on the person's card. Write it in plain text.") }
+        guard !change.hidesAnyText else { return error("It has characters that don't show on the person's card.") }
         guard ProjectChanges.asks(change, in: space) else {
-            guard !chat.isChangingProject else { return error("Aere is still making your last change. End your turn; you hear when it's done.") }
+            guard !chat.isChangingProject else { return error("Aere is still making your last change. How it went comes as your next message.") }
             ProjectChanges.madeAlone(in: space)
             chat.makeProjectChange(change, isAllowed: false)
-            return text("Aere is making the change. End your turn now; it tells you how it went in your next message.")
+            return text("Aere is making the change. How it went comes as your next message.")
         }
         guard !chat.hasAsked(change) else { return error("That already waits for the person.") }
         guard chat.askPerson(change.asked) else {
-            return error("\(AgentPaneChat.maxLocalQuestions) questions already wait for the person. Wait for their answers.")
+            return error("\(AgentPaneChat.maxLocalQuestions) questions already wait for the person.")
         }
-        return text("Asked. The person sees all of it on a card"
-                    + (change.keys.isEmpty ? "" : ", and types the key there: never ask for it in the chat")
-                    + ". End your turn now; Aere tells you their answer in your next message.")
+        return text("Asked. Their answer comes as your next message."
+                    + (change.keys.isEmpty ? "" : " They type the key on the card: never ask for it in the chat."))
     }
+
+    private static let setupKeys: [String: Set<String>] = [
+        "tool": ["name", "run", "keys"], "skill": ["name", "description", "text"],
+        "instructions": ["text", "coordinator", "threads", "threads_agent"], "models": ["coordinator", "threads", "threads_agent"],
+    ]
 
     private static func words(_ raw: Any?) -> String { (raw as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private static func wantedTool(_ raw: Any, in space: UUID) throws -> AgentProjectChange.Tool {
-        guard let raw = raw as? [String: Any] else { throw Refusal(text: "tool needs a name and what to run.") }
+    private static func wantedTool(_ raw: [String: Any], in space: UUID) throws -> AgentProjectChange.Tool {
         let keys = ((raw["keys"] as? [Any]) ?? []).map { words($0) }.filter { !$0.isEmpty }
         // (The values are the person's to type. Something stands for them while the rest is looked at.)
         let draft = ProjectToolDraft(name: words(raw["name"]), target: words(raw["run"]), keys: keys.map { .init(name: $0, value: "typed") })
@@ -98,13 +100,12 @@ extension ProjectMCPTools {
         return .init(name: draft.trimmedName, target: draft.trimmedTarget, isProgram: !draft.isWeb, keys: keys)
     }
 
-    private static func wantedSkill(_ raw: Any, in space: UUID) throws -> AgentProjectChange.Skill {
-        guard let raw = raw as? [String: Any] else { throw Refusal(text: "skill needs a name, a description and its text.") }
+    private static func wantedSkill(_ raw: [String: Any], in space: UUID) throws -> AgentProjectChange.Skill {
         let name = words(raw["name"]), summary = words(raw["description"]), body = words(raw["text"])
         guard name.count <= 64, name.range(of: "^[a-z0-9]+(-[a-z0-9]+)*$", options: .regularExpression) != nil else {
-            throw Refusal(text: "Name the skill in small letters, digits and dashes, like release-notes.")
+            throw Refusal(text: "A skill's name has small letters, digits and dashes, like release-notes.")
         }
-        guard name != "aere", !name.hasPrefix("aere-") else { throw Refusal(text: "That is one of Aere's own skills. Give yours another name.") }
+        guard name != "aere", !name.hasPrefix("aere-") else { throw Refusal(text: "That name is one of Aere's own skills.") }
         let skills = ProjectSkills.skills(in: space)
         guard !skills.contains(where: { $0.id == name }) else { throw Refusal(text: "This project already has a skill called \(name).") }
         guard skills.count < ProjectSkills.maxSkills else { throw Refusal(text: "A project can have \(ProjectSkills.maxSkills) skills of its own.") }
@@ -118,16 +119,15 @@ extension ProjectMCPTools {
     }
 
     /// Nil: they say that already.
-    private static func wantedInstructions(_ raw: Any, in space: UUID) throws -> AgentProjectChange.Instructions? {
-        guard let raw = raw as? String else { throw Refusal(text: "instructions is the whole new text.") }
+    private static func wantedInstructions(_ raw: [String: Any], in space: UUID) throws -> AgentProjectChange.Instructions? {
+        guard let raw = raw["text"] as? String else { throw Refusal(text: setupFields("instructions")) }
         let old = ProjectInstructions.text(in: space), new = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let problem = ProjectInstructions.problem(new) { throw Refusal(text: problem) }
         return new == old.trimmingCharacters(in: .whitespacesAndNewlines) ? nil : .init(old: old, new: new)
     }
 
     /// Those that are something else than now.
-    private static func wantedModels(_ raw: Any, in project: AereProject) async throws -> [AgentProjectChange.Model] {
-        guard let raw = raw as? [String: Any] else { throw Refusal(text: "models takes coordinator, threads and threads_agent.") }
+    private static func wantedModels(_ raw: [String: Any], in project: AereProject) async throws -> [AgentProjectChange.Model] {
         var wanted: [AgentProjectChange.Model] = []
         let coordinator = words(raw["coordinator"]), threads = words(raw["threads"]), agent = words(raw["threads_agent"])
         if !coordinator.isEmpty {
@@ -194,7 +194,7 @@ extension ProjectMCPTools {
         }
         let rule = switch ProjectChanges.rule(in: project.id) {
         case .ask: "Changes: the person is asked about each."
-        case .alone: "Changes: you may make them; the person is asked about tools, and sees and can undo all."
+        case .alone: "Changes: made at once; the person is asked about tools, and sees and can undo all."
         case .never: "Changes: the person doesn't let agents make any."
         }
         out.append(rule)

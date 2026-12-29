@@ -178,67 +178,19 @@
         "openWorldHint" : false,
         "readOnlyHint" : false
       },
-      "description" : "See (no arguments) or change what this project's agents have. The person decides on a card. Ask only for what the work needs, one a call: a tool (MCP server), a skill, or instructions and models.",
+      "description" : "This project's tools (MCP servers), skills, instructions and models. Without arguments: what there is and the fields of `with`. The person decides about changes.",
       "inputSchema" : {
         "properties" : {
-          "instructions" : {
-            "description" : "All of the new text.",
+          "kind" : {
+            "enum" : [
+              "tool",
+              "skill",
+              "instructions",
+              "models"
+            ],
             "type" : "string"
           },
-          "models" : {
-            "properties" : {
-              "coordinator" : {
-                "type" : "string"
-              },
-              "threads" : {
-                "type" : "string"
-              },
-              "threads_agent" : {
-                "type" : "string"
-              }
-            },
-            "type" : "object"
-          },
-          "skill" : {
-            "properties" : {
-              "description" : {
-                "type" : "string"
-              },
-              "name" : {
-                "type" : "string"
-              },
-              "text" : {
-                "type" : "string"
-              }
-            },
-            "required" : [
-              "name",
-              "description",
-              "text"
-            ],
-            "type" : "object"
-          },
-          "tool" : {
-            "properties" : {
-              "keys" : {
-                "description" : "Names of environment variables or headers; the person types their values.",
-                "items" : {
-                  "type" : "string"
-                },
-                "type" : "array"
-              },
-              "name" : {
-                "type" : "string"
-              },
-              "run" : {
-                "description" : "Command or https address, no key in it.",
-                "type" : "string"
-              }
-            },
-            "required" : [
-              "name",
-              "run"
-            ],
+          "with" : {
             "type" : "object"
           }
         },

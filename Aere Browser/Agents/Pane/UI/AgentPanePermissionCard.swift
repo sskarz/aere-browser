@@ -625,8 +625,8 @@ enum AgentPanePermissionText {
             return string("question") ?? ""
         case ProjectMCPTools.setupTool:
             // (The whole change is on the card Aere shows next.)
-            return ["tool", "skill"].compactMap { arguments[$0] as? [String: Any] }.compactMap { $0["name"] as? String }.first
-                .map { AgentAttentionCaption.singleLine($0, limit: 80) } ?? arguments.keys.sorted().joined(separator: ", ")
+            let name = (arguments["with"] as? [String: Any])?["name"] as? String ?? string("kind")
+            return name.map { AgentAttentionCaption.singleLine($0, limit: 80) } ?? ""
         case EarlierChatTool.name: return string("query") ?? ""
         case ProjectMemoryTool.name:
             // What would be saved, without the note's front matter (the headline names the note).

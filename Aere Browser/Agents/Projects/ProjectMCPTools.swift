@@ -56,7 +56,8 @@ enum ProjectMCPTools {
     }
 
     /// The project tools the chat with session `id` is offered (none outside a project). (Context budget, 2026-12-15)
-    /// They depend only on the chat's role, never on a setting: a list that changes mid-session breaks the harness's
+    /// They depend on the chat's role, and `project_setup` on whether the person lets agents change the project at all. A connection keeps
+    /// the list it began with, whatever is set meanwhile: a list that changes mid-session breaks the harness's
     /// prompt cache, and a harness that listed once never sees a tool added later.
     static func names(for id: AgentSessionID?) -> [String] {
         // (Project memory, part 3) The background tidy's hidden session: its memory and two read-only views of the chats.
@@ -66,8 +67,14 @@ enum ProjectMCPTools {
         guard chat.projectSpaceID != nil else {
             return (ChatMemory.isOffered(to: chat) ? [ProjectMemoryTool.name] : []) + (reachesProjects(chat) ? ["message_thread"] : [])
         }
+        return names(of: chat)
+    }
+
+    /// Those of a project's chat.
+    static func names(of chat: AgentPaneChat) -> [String] {
         // (Project memory, 2026-12-17) Both roles keep the project's memory.
-        let base = (chat.isCoordinator ? coordinatorTools : threadTools) + [ProjectMemoryTool.name]
+        let mayChange = chat.projectSpaceID.map { ProjectChanges.rule(in: $0) != .never } ?? false
+        let base = (chat.isCoordinator ? coordinatorTools : threadTools).filter { $0 != setupTool || mayChange } + [ProjectMemoryTool.name]
         return hasOwnQuestionTool(chat.choice.kind) ? base : base + [askTool]
     }
 
@@ -301,7 +308,8 @@ enum ProjectMCPTools {
         guard let chat, let space = chat.projectSpaceID else {
             return error("This chat isn't part of an Aere project, so it has no project tools.")
         }
-        guard names(for: id).contains(name) else {
+        // (A chat that began before the person said never still has it, and hears that.)
+        guard name == setupTool || names(for: id).contains(name) else {
             return error(chat.isCoordinator ? "The coordinator can't use \(name)."
                          : "Only the project's coordinator can use \(name). A thread can list, read and message threads, ask the coordinator, report and use \(setupTool).")
         }

@@ -3752,7 +3752,7 @@ final class AgentPaneChat {
                 // (The person's yes shows as the change's own line.)
                 guard answer != .cancelled else { return }
                 if let approvedKeys { return makeProjectChange(change, keys: approvedKeys, isAllowed: true) }
-                return hearAboutChange("The person said no to “\(change.question)” Nothing was changed. Go on without it, and don’t ask for it again unless they bring it up.",
+                return hearAboutChange("The person said no to “\(change.question)” Nothing was changed.",
                                        startsAgain: false)
             }
             guard let form = request.form, let isOver else {

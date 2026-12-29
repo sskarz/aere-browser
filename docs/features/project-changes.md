@@ -11,16 +11,19 @@
 
 ## For the agent
 
-One tool, `project_setup` (`ProjectMCPTools+Setup.swift`), for the coordinator and threads alike. It costs ≈ 299 tokens ([context budget](context-budget.md)).
+One tool, `project_setup {kind, with}` (`ProjectMCPTools+Setup.swift`), for the coordinator and threads alike. Every request of every project chat carries its definition, so that only names the kinds: ≈ 123 tokens ([context budget](context-budget.md)). What `with` takes is in its answers, to a call without arguments and to one that got it wrong. A project set to *Never* doesn't offer it to chats that start.
 
-| Called with | It |
+| `kind` | `with` |
 |---|---|
-| nothing | says which tools, skills, models and instructions there are, and whether the person is asked. Never what a tool runs, or what it said when it failed: a person may have put a key there |
-| `tool {name, run, keys}` | asks for an MCP server. `keys` are only names |
-| `skill {name, description, text}` | asks for a skill of one SKILL.md |
-| `instructions`, `models {coordinator, threads, threads_agent}` | asks for either or both on one card |
+| none | Nothing. It says which tools, skills, models and instructions there are, whether the person is asked, and what each kind takes. Never what a tool runs, or what it said when it failed: a person may have put a key there |
+| `tool` | `name`, `run`, `keys`: asks for an MCP server. `keys` are only names |
+| `skill` | `name`, `description`, `text`: asks for a skill of one SKILL.md |
+| `instructions` | `text`, and any of the models' for both on one card |
+| `models` | any of `coordinator`, `threads`, `threads_agent` |
 
-It asks for one thing a call. The question holds no turn, like `ask_person`'s: the agent ends its turn and hears the answer as its next message (`AgentPaneChat.hearAboutChange`). An agent reads its tools, skills and instructions only when its program starts. So before that message its program closes and starts again with the same conversation, unless something of its runs in the background; then it has them from its next start on.
+Its answers say what is so and leave to the agent what it does next, as agents change. The one rule in them: never ask for a key in the chat.
+
+The question holds no turn, like `ask_person`'s: the agent hears the answer as its next message (`AgentPaneChat.hearAboutChange`). An agent reads its tools, skills and instructions only when its program starts. So before that message its program closes and starts again with the same conversation, unless something of its runs in the background; then it has them from its next start on.
 
 ## Rules
 
