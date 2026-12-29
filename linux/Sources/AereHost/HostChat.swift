@@ -225,7 +225,7 @@ final class HostChat {
                 !Self.goesAhead(message) || isTold && !messages[..<at].contains(where: Self.goesAhead)
             }.map(\.element)
             // (Nobody stopped it: the line above says what went wrong.)
-            guard !said.isEmpty else { return endTurn("Finished") }
+            guard !said.isEmpty else { return endTurn("Finished", problem: record.entries.last.flatMap { $0.isProblem == true ? $0.text : nil }) }
             let text = ([summary].compactMap { $0 } + said.map(Self.forAgent)).joined(separator: "\n\n")
             let before = turnEnds
             let stop = try await client.prompt([.text(text)])
@@ -267,7 +267,8 @@ final class HostChat {
         }
     }
 
-    private func endTurn(_ outcome: String) {
+    /// `problem`: all there is to tell of the turn.
+    private func endTurn(_ outcome: String, problem: String? = nil) {
         guard !center.isClosing else { return }
         record.isInTurn = nil
         // Its message went with this turn, which may never have begun.
@@ -289,7 +290,7 @@ final class HostChat {
                 coordinatorHearsLater = true
                 center.tellCoordinator("(its turn ended; it waits for the person to answer a question) \(lastWords.prefix(4_000))", about: self, always: true)
             } else if coordinatorWaits, !hasReportedThisTurn {
-                center.threadEnded(self, outcome, lastWords)
+                center.threadEnded(self, problem == nil ? outcome : "Failed", problem ?? lastWords)
             }
         }
         resolvesWhenTurnEnds = false

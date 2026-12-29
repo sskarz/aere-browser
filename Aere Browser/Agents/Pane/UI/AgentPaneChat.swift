@@ -4937,7 +4937,7 @@ final class AgentPaneChat {
             if !permissionQueue.isEmpty {
                 let waiting = permissionQueue
                 permissionQueue = []
-                (localQuestions, heldBack, allowedHeld) = ([], [:], [])
+                (localQuestions, heldBack) = ([], [:])
                 onChange?(.permission)
                 for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
                 ProjectCoordinator.permissionsChanged(self)
@@ -5934,6 +5934,7 @@ final class AgentPaneChat {
         turnStartedAt = nil
         if showsSavedEntries { settleRestoredArtifacts() }
         settleArtifactCards()
+        forgetAllowed()
         if isTakingOver {
             // (The one that was to wake it is one of them.)
             (textAfterWake, filesAfterWake, afarAfterWake) = (nil, [], [])
@@ -6032,7 +6033,8 @@ final class AgentPaneChat {
         // The client's close answers every question it still holds `cancelled`.
         let waiting = permissionQueue
         permissionQueue = []
-        (localQuestions, heldBack, allowedHeld) = ([], [:], [])
+        (localQuestions, heldBack) = ([], [:])
+        forgetAllowed()
         dropOpenForms()
         forgetForms()
         if !waiting.isEmpty {
