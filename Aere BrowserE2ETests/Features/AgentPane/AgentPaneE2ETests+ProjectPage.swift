@@ -172,7 +172,7 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(card.isHidden)
     }
 
-    /// (Play-test, #2353) A project with all the threads it can have refuses one more: the card comes back with the words and the agent.
+    /// (Play-test, #2353) A thread that can't start (its task is too long): the card comes back with the words and the agent.
     func testARefusedThreadGivesItsWordsBack() async throws {
         _ = paneRig()
         let (controller, window, space) = try pageProject("Full site")
@@ -180,10 +180,8 @@ extension AgentPaneE2ETests {
         _ = try await paneCoordinator(controller, space.id)
         let panel = controller.projectDesk.threadsPanel
         panel.reduceMotion = { true }
-        let most = ProjectSpaces.maxThreadsForCoordinator
-        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.maxThreadsForCoordinator = most } }
-        ProjectSpaces.maxThreadsForCoordinator = 0
         let card = panel.newThreadCard
+        let tooLong = String(repeating: "FAQ ", count: ProjectMCPTools.maxMessageCharacters / 4) + "at last"
         func start(_ task: String) {
             panel.openNewThreadCard()
             card.taskField.stringValue = task
@@ -192,24 +190,23 @@ extension AgentPaneE2ETests {
             card.startButton.performClick(nil)
             XCTAssertTrue(card.isHidden, "Start closes the card")
         }
-        start("Write the FAQ")
+        start(tooLong)
         _ = await waitUntil(timeout: 8) { !card.isHidden }
         XCTAssertFalse(card.isHidden)
-        XCTAssertEqual(card.task, "Write the FAQ")
+        XCTAssertEqual(card.task, tooLong)
         XCTAssertEqual(card.agent, .claude)
         XCTAssertTrue(card.startButton.isEnabled)
         XCTAssertTrue(ProjectSpaces.threads(in: space.id).isEmpty)
 
         // Something typed in the card meanwhile stays.
         panel.closeNewThreadCard()
-        start("Write the FAQ")
+        start(tooLong)
         panel.openNewThreadCard()
         card.taskField.stringValue = "Something else"
         _ = await waitUntil(timeout: 1) { card.task != "Something else" }
         XCTAssertEqual(card.task, "Something else")
 
-        // With room again, the same card starts it.
-        ProjectSpaces.maxThreadsForCoordinator = most
+        // Shorter, the same card starts it.
         start("Write the FAQ")
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 1 }
         XCTAssertEqual(ProjectSpaces.threads(in: space.id).count, 1)

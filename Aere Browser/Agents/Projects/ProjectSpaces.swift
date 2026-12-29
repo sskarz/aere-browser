@@ -35,11 +35,8 @@ enum ProjectSpaces {
     /// Posted (no object) when a thread, the coordinator, the inbox or a project changed.
     static let didChangeNotification = Notification.Name("aere.projectSpaces.didChange")
     static let mutedKey = "aere.projects.muted"
-    /// At most this many threads per project at once (the coordinator can't start more; the person can, as before, up to the
-    /// window's chat limit).
-    static var maxThreadsForCoordinator = 6
-    /// Reports kept per project (newest last).
-    static let maxReports = 20
+    /// Reports kept per project (newest last). There is no limit on a project's threads, and `list_threads` shows each one's latest.
+    static let maxReports = 100
 
     private static var scheduled = false
     private static var observers: [NSObjectProtocol] = []
@@ -107,7 +104,7 @@ enum ProjectSpaces {
         allChats.filter { $0.projectSpaceID == spaceID && !$0.isCoordinator && $0.phase != .closed && !$0.isNewChat }
     }
 
-    /// (2026-12-16) The threads that count against the project's limit: a resolved one shown to be read doesn't.
+    /// (2026-12-16) The threads that are open: not a resolved one shown to be read.
     static func activeThreads(in spaceID: UUID) -> [AgentPaneChat] {
         threads(in: spaceID).filter { !ProjectCoordinator.isResolved($0) }
     }
@@ -363,18 +360,29 @@ enum ProjectSpaces {
         let seen = coordinator(in: space)?.isOnScreen() ?? false
         list.append(Report(chatKey: chat.projectKey, from: "\(title(of: chat)) · \(chat.choice.displayName)", text: clean, at: Date(),
                            isRead: seen))
-        if list.count > maxReports { list.removeFirst(list.count - maxReports) }
-        reports[space] = list
+        reports[space] = shortened(list)
         chat.reportedThisTurn = true
         ProjectCoordinator.reported(chat, text: clean)
         ProjectInbox.saveSoon(space)
         changed()
     }
 
+    /// Past `maxReports` the oldest go, but never a thread's latest one.
+    static func shortened(_ list: [Report]) -> [Report] {
+        guard list.count > maxReports else { return list }
+        var over = list.count - maxReports, seen: Set<UUID?> = []
+        let isLatest = list.reversed().map { seen.insert($0.chatKey).inserted }.reversed()
+        return zip(list, isLatest).filter { _, isLatest in
+            guard over > 0, !isLatest else { return true }
+            over -= 1
+            return false
+        }.map(\.0)
+    }
+
     /// (Coordinator inbox) Reports kept on disk from before Aere restarted (newest last).
     static func restoreReports(_ list: [Report], in spaceID: UUID) {
         guard reports[spaceID] == nil, !list.isEmpty else { return }
-        reports[spaceID] = Array(list.suffix(maxReports))
+        reports[spaceID] = shortened(list)
         changed()
     }
 
@@ -607,7 +615,6 @@ enum ProjectSpaces {
         availableKinds = nil
         availableKindsCheckedAt = nil
         threadCounters = [:]
-        maxThreadsForCoordinator = 6
         ProjectSides.resetForTests()
         ProjectCoordinator.resetForTests()
         ProjectInbox.resetForTests()

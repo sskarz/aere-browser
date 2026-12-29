@@ -7,7 +7,7 @@ import XCTest
 /// (Project Spaces, step 2, 2026-12-13) A Space with a folder is a project: chats started there are its threads (in the
 /// folder, or their own copy of a git project), the sidebar's project section shows them with their state and the tabs
 /// their agents opened, "Needs you" lists what waits for the person, "@agent" in the Command Bar starts one, a project
-/// can be muted. Also step 1's follow-ups: a chat waiting on a permission frees its run slot, and copies left behind by
+/// can be muted. Also step 1's follow-ups: a chat waiting on a permission lets another one work while memory is tight, and copies left behind by
 /// a quit are swept at launch.
 extension AgentPaneE2ETests {
     // MARK: Making a project
@@ -392,17 +392,17 @@ extension AgentPaneE2ETests {
 
     // MARK: Step 1 follow-ups
 
-    func testAChatWaitingForAnAnswerFreesItsRunSlot() async throws {
+    func testAChatWaitingForAnAnswerLetsAnotherOneWork() async throws {
         let rig = paneRig()
         let slots = AgentRunSlots.shared
-        slots.chosenLimit = 1
+        slots.setPressure(true)
         let (controller, window) = try paneWindow()
         let panes = controller.agentPaneController
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let asking = try XCTUnwrap(panes.chat)
         try await paneSend("[ask] may I", controller: controller, window: window)
         _ = await waitUntil(timeout: 3) { asking.pendingPermission != nil }
-        XCTAssertEqual(slots.working, 0, "waiting for the person doesn't hold the slot")
+        XCTAssertEqual(slots.working, 0, "waiting for the person doesn't count as working")
 
         // Another chat's message starts at once.
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
@@ -412,10 +412,10 @@ extension AgentPaneE2ETests {
         let other = try XCTUnwrap(rig.launcher.clients.last)
         try await paneSend("[slow] go ahead", controller: controller, window: window)
         let ran = await waitUntil(timeout: 3) { other.prompts.count == 1 }
-        XCTAssertTrue(ran, "the slot was free")
+        XCTAssertTrue(ran, "nothing else worked")
         XCTAssertEqual(slots.working, 1)
 
-        // The answer lets the first one go on (over the limit for a while; nothing new starts meanwhile).
+        // The answer lets the first one go on (two work for a while; nothing new starts meanwhile).
         asking.answerPermission(requestID: asking.pendingPermission?.id, optionID: "allow")
         _ = await waitUntil(timeout: 3) { asking.phase == .ready }
         panes.chat?.cancel()

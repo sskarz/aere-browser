@@ -16,8 +16,11 @@ import Foundation
 nonisolated enum AgentBridgeLimits {
     /// A longer line is a protocol error and closes the connection.
     static let maxLineBytes = 8 * 1024 * 1024
-    /// More live connections are refused with an error line.
-    static let maxConnections = 16
+    /// More live connections are refused with an error line. (2026-12-29) Every agent that runs holds one, and there is no limit
+    /// on those, so this only stops a program that connects without end. Tests lower it.
+    nonisolated(unsafe) static var maxConnections = 512
+    /// Connections that may wait to be accepted (macOS caps it at `kern.ipc.somaxconn`, 128).
+    static let backlog: Int32 = 128
     static let readChunk = 64 * 1024
 }
 
@@ -266,7 +269,7 @@ nonisolated final class AgentBridgeListener: @unchecked Sendable {
         }
         chmod(path, 0o600)
         if lstat(path, &info) == 0 { inode = info.st_ino }
-        guard listen(socketFD, Int32(AgentBridgeLimits.maxConnections)) == 0 else {
+        guard listen(socketFD, AgentBridgeLimits.backlog) == 0 else {
             let code = errno
             Darwin.close(socketFD)
             unlink(path)
