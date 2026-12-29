@@ -42,15 +42,19 @@ nonisolated public struct AgentChatLaunch: Sendable, Equatable, CustomStringConv
     /// API-key method: a key the person keeps in their own environment is theirs and the agent uses it (or not) as it
     /// would in Terminal.
     public var deliveredKeyVariable: String?
+    /// (Own keys, 2026-12-29) The key the person gave this agent, for one that takes it in its own ACP sign-in (Antigravity). It is handed
+    /// over after `initialize`, so the commands the agent runs never see it.
+    public var signInKey: String?
 
     public init(protocolKind: AgentChatProtocolKind, executable: URL, arguments: [String], environment: [String: String],
-                workingDirectory: URL?, deliveredKeyVariable: String? = nil) {
+                workingDirectory: URL?, deliveredKeyVariable: String? = nil, signInKey: String? = nil) {
         self.protocolKind = protocolKind
         self.executable = executable
         self.arguments = arguments
         self.environment = environment
         self.workingDirectory = workingDirectory
         self.deliveredKeyVariable = deliveredKeyVariable
+        self.signInKey = signInKey
     }
 
     /// (#1722) Never prints the environment values (a delivered API key lives there): a test failure, a `print` or a log line

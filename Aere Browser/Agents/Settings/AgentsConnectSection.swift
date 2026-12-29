@@ -88,6 +88,8 @@ final class AgentsConnectSection: AgentsSectionView {
     /// The page puts it at the end of the block's heading line.
     let refreshButton: ScribbleNSButton
     /// (Agents redesign PR 1) How many services "Your own keys" holds, for OpenCode's line (nil: not read yet).
+    /// The agents signed in with a key of the person's own (`AgentOwnKey`).
+    var keyed: Set<AgentPaneAgentKind> = [] { didSet { if keyed != oldValue { render() } } }
     var openCodeServices: Int? { didSet { if openCodeServices != oldValue { render() } } }
     /// The accounts OpenCode is signed in to (nil: being asked for the first time).
     var openCodeAccounts: [OpenCodeAccount]? = [] {
@@ -686,6 +688,7 @@ final class AgentsConnectSection: AgentsSectionView {
 
     /// (Agents redesign PR 1) A ready agent's line: ready, and how it signs in, in plain words.
     func readyLine(_ agent: AereAgent) -> String {
+        if keyed.contains(agent.paneKind) { return "✓ Ready · your API key" }
         switch agent {
         case .claudeCode: return "✓ Ready · your Claude plan"
         case .codex: return "✓ Ready · your ChatGPT sign-in"

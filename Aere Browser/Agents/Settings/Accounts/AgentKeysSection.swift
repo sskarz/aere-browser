@@ -3,7 +3,8 @@
 //  Aere Browser
 //
 //  (Agents redesign PR 1, 2026-12-14) Settings ▸ AI Agents ▸ "Your own keys": the keys and the address the person added
-//  for agents that use them (today only OpenCode), as one table. It replaces the old "Other AI services" list, which
+//  for agents that use them, as one table: OpenCode's services, and (2026-12-29) one key each for Claude Code, Codex and Antigravity
+//  (`AgentOwnKey`). It replaces the old "Other AI services" list, which
 //  showed an empty row for every service whether it was used or not.
 //
 //    `aere.settings.agents.keys`                       the section
@@ -11,7 +12,8 @@
 //    `aere.settings.agents.keys.profile`               "For the profile “Work”" (only when there is more than one profile)
 //    `aere.settings.agents.keys.add`                   "+ Add a service" (a menu); items `aere.settings.agents.keys.add.<item>`:
 //                                                      openrouter, anthropic, openai, gemini, ollama / lmstudio (only when
-//                                                      Aere finds them answering on this Mac), other (any OpenAI-style address)
+//                                                      Aere finds them answering on this Mac), other (any OpenAI-style address), and claude, codex, antigravity (that agent's own key;
+//                                                      its rows have the same words in place of <svc>)
 //    `aere.settings.agents.keys.empty`                 the one line shown while nothing was added
 //    `aere.settings.agents.keys.column.<service|value|usedBy|status>`   the column titles
 //    per row (<svc> = `AgentKeyService.rawValue`: openrouter, openrouterKey, anthropic, openai, gemini, local):
@@ -48,24 +50,28 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
     var onRowsChanged: (([AgentCredentials.KeyRow]) -> Void)?
     /// The rows as last read (nil: not read yet).
     private(set) var keyRows: [AgentCredentials.KeyRow]?
-    /// Live checks of the addresses, by service (an address is asked again on each load).
-    private var liveChecks: [AgentKeyService: AgentServiceCheckResult] = [:]
-    private var checking: Set<AgentKeyService> = []
+    /// Live checks of the addresses, by row (an address is asked again on each load).
+    private var liveChecks: [String: AgentServiceCheckResult] = [:]
+    private var checking: Set<String> = []
     /// Ollama / LM Studio answering on this Mac (the menu offers them).
     private(set) var foundServers: [AgentLocalServer] = []
+    /// What Codex said of its account (the page passes it on from Codex's own line: asking starts Codex).
+    var codex: CodexAccountState? { didSet { if codex != oldValue, keyRows != nil { reload() } } }
+    /// Codex got a key or lost it: its line asks it again.
+    var onCodexChanged: (() -> Void)?
     private var target: AgentCredentials.Target?
     private var loadedAt: Date?
     private var generation = 0
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.keys.focusMark")
 
-    let noteLabel = ScribbleLabels.body("For OpenCode. Kept in your Keychain.",
+    let noteLabel = ScribbleLabels.body("Kept in your Keychain.",
                                         size: 12, swatch: .settingsInkSecondary)
     let profileLabel = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
     let addPicker = ScribbleMenuButton.flat(identifier: "aere.settings.agents.keys.add", title: "+ Add a service")
     let emptyLabel = ScribbleLabels.body("No keys yet.",
                                          size: 12, swatch: .settingsInkSecondary)
     private var columnLabels: [NSTextField] = []
-    private var rowViews: [AgentKeyService: KeyRowView] = [:]
+    private var rowViews: [String: KeyRowView] = [:]
     let card = AgentKeyAddCard()
 
     init() {
@@ -129,9 +135,9 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             onRowsChanged?([])
             return
         }
-        Task { [weak self] in
+        Task { [weak self, codex] in
             let credentials = AgentCredentials.shared
-            let rows = await credentials.keyRows(profileID: target.id)
+            let rows = await credentials.keyRows(profileID: target.id) + credentials.ownKeyRows(codex: codex)
             guard let self, self.generation == mine else { return }
             self.keyRows = rows
             self.render()
@@ -139,13 +145,13 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             // An address is asked again on each load; one saved with a key only from "Check again" (reading the key may
             // ask the person to confirm).
             let addresses = rows.filter { $0.service == .local && $0.info.metadata["hasKey"] != "1" }
-            self.checking.formUnion(addresses.map(\.service))
+            self.checking.formUnion(addresses.map(\.id))
             self.render()
             for row in addresses {
                 let result = await credentials.recheck(row, profileID: target.id)
                 guard self.generation == mine else { return }
-                self.checking.remove(row.service)
-                if let result { self.liveChecks[row.service] = result }
+                self.checking.remove(row.id)
+                if let result { self.liveChecks[row.id] = result }
                 self.render()
             }
             let found = await credentials.runningLocalServers()
@@ -168,7 +174,23 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
     private func addMenu() -> NSMenu {
         let menu = NSMenu()
         guard agentsOn, target != nil, let rows = keyRows else { return menu }
-        for service in AgentCredentials.addable(existing: rows) {
+        func header(_ title: String) {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            menu.addItem(.sectionHeader(title: title))
+        }
+        // An agent by its name, with whose key it takes. What it does with it is in its row and its sign-in.
+        let kinds = AgentOwnKey.kinds.filter { kind in !rows.contains { $0.agent == kind } }
+        if !kinds.isEmpty { header("A key for one agent") }
+        for kind in kinds {
+            guard let service = AgentOwnKey.service(of: kind) else { continue }
+            menu.addItem(ClosureMenuItem(title: "\(AereAgent(kind: kind).displayName) (\(service.title) key)…",
+                                         identifier: "aere.settings.agents.keys.add.\(kind.rawValue)") { [weak self] in
+                self?.openCard(.agentKey(kind, change: false))
+            })
+        }
+        let services = AgentCredentials.addable(existing: rows.filter { $0.agent == nil })
+        if !services.isEmpty { header("A service for OpenCode") }
+        for service in services {
             if service == .local {
                 for server in foundServers {
                     menu.addItem(ClosureMenuItem(title: "\(server.title) — found on this Mac",
@@ -196,20 +218,25 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
     }
 
     /// The same menu from the ⋯ and from a right-click on the row.
-    fileprivate func rowMenu(_ service: AgentKeyService) -> ItemMenu {
-        guard agentsOn else { return ItemMenu() }
-        let change: String = switch service {
+    fileprivate func rowMenu(_ id: String) -> ItemMenu {
+        guard agentsOn, let row = row(id) else { return ItemMenu() }
+        let change: String = switch row.service {
         case .openrouter: "Connect again…"
         case .local: "Change address…"
         default: "Change key…"
         }
-        return ItemMenu(
-            own: [.action(.init(change, "aere.settings.agents.keys.change.\(service.rawValue)") { [weak self] in self?.change(service) }),
-                  .action(.init("Check again", "aere.settings.agents.keys.recheck.\(service.rawValue)") { [weak self] in self?.recheck(service) })],
-            delete: [.init("Remove…", "aere.settings.agents.keys.remove.\(service.rawValue)") { [weak self] in self?.askRemove(service) }])
+        var own: [ItemMenu.Entry] = [.action(.init(change, "aere.settings.agents.keys.change.\(id)") { [weak self] in self?.change(id) })]
+        // Codex gives the key it keeps to nobody.
+        if row.agent != .codex { own.append(.action(.init("Check again", "aere.settings.agents.keys.recheck.\(id)") { [weak self] in self?.recheck(id) })) }
+        return ItemMenu(own: own, delete: [.init("Remove…", "aere.settings.agents.keys.remove.\(id)") { [weak self] in self?.askRemove(id) }])
     }
 
-    fileprivate func change(_ service: AgentKeyService) {
+    private func row(_ id: String) -> AgentCredentials.KeyRow? { keyRows?.first { $0.id == id } }
+
+    fileprivate func change(_ id: String) {
+        guard let row = row(id) else { return }
+        if let kind = row.agent { return openCard(.agentKey(kind, change: true)) }
+        let service = row.service
         switch service {
         case .openrouter: openCard(.connectOpenRouter)
         case .local: openCard(.address(server(of: service)), change: true)
@@ -260,18 +287,22 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         card.task = Task { [weak self] in
             let credentials = AgentCredentials.shared
             let outcome: AgentCredentials.AddOutcome
-            let service: AgentKeyService
+            let id: String
             switch kind {
+            case .agentKey(let agent, _):
+                id = agent.rawValue
+                outcome = await credentials.addOwnKey(typed, of: agent, saveAnyway: saveAnyway)
             case .key(let keyService, _):
-                service = keyService
+                id = keyService.rawValue
                 outcome = await credentials.addKeyOutcome(typed, service: keyService, profileID: target.id, saveAnyway: saveAnyway)
             case .address(let server):
-                service = .local
+                id = AgentKeyService.local.rawValue
                 outcome = await credentials.addAddressOutcome(typed, label: server?.rawValue ?? "other", profileID: target.id,
                                                               key: server == nil ? typedKey : nil, saveAnyway: saveAnyway,
                                                               keepsSavedKey: server == nil && keepsSavedKey)
             case .connectOpenRouter:
-                service = .openrouter
+                let service = AgentKeyService.openrouter
+                id = service.rawValue
                 let answer = await credentials.connect(service.option, profileID: target.id)
                 outcome = Task.isCancelled ? .cancelled : answer.map { .notSaved($0) } ?? .saved
             }
@@ -284,8 +315,12 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
                 self.relayout()
             case .saved, .cancelled:
                 // A fresh answer replaces whatever an earlier check of this service showed (a stale "Key was refused").
-                self.liveChecks[service] = nil
+                self.liveChecks[id] = nil
                 self.closeCard()
+                if kind.agent == .codex {
+                    self.onCodexChanged?()
+                    self.codex = .apiKey
+                }
                 // Saved for `target`; a newer profile's load (if the window changed meanwhile) is left alone.
                 if self.target == target { self.reload() }
             }
@@ -305,21 +340,21 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
 
     // MARK: Row actions
 
-    private func recheck(_ service: AgentKeyService) {
-        guard agentsOn, let target, let row = keyRows?.first(where: { $0.service == service }) else { return }
-        checking.insert(service)
+    private func recheck(_ id: String) {
+        guard agentsOn, let target, let row = row(id) else { return }
+        checking.insert(id)
         render()
         let mine = generation
         Task { [weak self] in
             let result = await AgentCredentials.shared.recheck(row, profileID: target.id)
             // A load (or another profile) since: its rows and checks are the ones shown now.
             guard let self, self.generation == mine, self.target == target else { return }
-            self.checking.remove(service)
+            self.checking.remove(id)
             if let result {
-                self.liveChecks[service] = result
-                if service != .local {
+                self.liveChecks[id] = result
+                if row.service != .local {
                     // The listing now keeps the new answer; read it back so a later load shows the same.
-                    let rows = await AgentCredentials.shared.keyRows(profileID: target.id)
+                    let rows = await AgentCredentials.shared.keyRows(profileID: target.id) + AgentCredentials.shared.ownKeyRows(codex: self.codex)
                     guard self.generation == mine, self.target == target else { return }
                     self.keyRows = rows
                 }
@@ -328,20 +363,31 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         }
     }
 
-    fileprivate func askRemove(_ service: AgentKeyService) {
-        guard agentsOn, let target, let row = keyRows?.first(where: { $0.service == service }), let view = rowViews[service] else { return }
-        let question = switch service {
-        case .openrouter: "Remove OpenRouter? OpenCode can’t use it until you connect it again in your browser."
-        case .local: "Remove \(row.serverTitle)? OpenCode stops using this address. Nothing changes on the server itself."
+    fileprivate func askRemove(_ id: String) {
+        guard agentsOn, let target, let row = row(id), let view = rowViews[id] else { return }
+        let service = row.service
+        let question = switch (row.agent, service) {
+        case (.codex?, _): "Remove Codex’s API key? Codex is signed out until you sign in with ChatGPT or add another key."
+        case (let kind?, _): "Remove \(AereAgent(kind: kind).displayName)’s API key? It goes from your Mac’s Keychain, and Aere can’t show it again. New chats use \(AereAgent(kind: kind).displayName)’s own sign-in."
+        case (nil, .openrouter): "Remove OpenRouter? OpenCode can’t use it until you connect it again in your browser."
+        case (nil, .local): "Remove \(row.serverTitle)? OpenCode stops using this address. Nothing changes on the server itself."
         default: "Remove the \(service.title) key? It goes from your Mac’s Keychain, and Aere can’t show it again. OpenCode stops using it."
         }
         ItemDeleteConfirm.ask(question, identifier: "aere.settings.agents.keys.removeAsk", deleteTitle: "Remove", at: view.menuButton) { [weak self] in
-            // (Another profile may be in front by now: its rows aren't the one that was asked about.)
-            guard let self, self.agentsOn, self.target == target else { return }
+            // (Another profile may be in front by now: its rows aren't the one that was asked about. An agent's own key is no profile's.)
+            guard let self, self.agentsOn, self.target == target || row.agent != nil else { return }
             Task { [weak self] in
-                await AgentCredentials.shared.remove(service.option, profileID: target.id)
-                guard let self, self.target == target else { return }
-                self.liveChecks[service] = nil
+                if let kind = row.agent {
+                    let isGone = await AgentCredentials.shared.removeOwnKey(of: kind)
+                    if kind == .codex, isGone {
+                        self?.onCodexChanged?()
+                        self?.codex = .signedOut
+                    }
+                } else {
+                    await AgentCredentials.shared.remove(service.option, profileID: target.id)
+                }
+                guard let self else { return }
+                self.liveChecks[id] = nil
                 self.reload()
             }
         }
@@ -351,8 +397,8 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
 
     /// The words and value of a row's status.
     private func status(of row: AgentCredentials.KeyRow) -> (text: String, value: String) {
-        if checking.contains(row.service) { return ("Checking…", "checking") }
-        guard let result = liveChecks[row.service] ?? row.lastCheck else { return ("—", "unchecked") }
+        if checking.contains(row.id) { return ("Checking…", "checking") }
+        guard let result = liveChecks[row.id] ?? row.lastCheck else { return ("—", "unchecked") }
         switch result {
         case .works: return ("✓ Works", result.storedValue)
         case .models(let count): return ("✓ \(count) model\(count == 1 ? "" : "s") found", result.storedValue)
@@ -366,7 +412,7 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         let rows = keyRows ?? []
         let profiles = AereAppController.shared.browserControllers.flatMap { $0.workspace.profiles.filter { !$0.isIncognito } }
         if let target, Set(profiles.map(\.id)).count > 1 {
-            profileLabel.stringValue = "For the profile “\(target.name)”."
+            profileLabel.stringValue = keyRows?.contains { $0.agent == nil } == true ? "OpenCode’s are for the profile “\(target.name)”." : ""
         } else {
             profileLabel.stringValue = ""
         }
@@ -378,23 +424,23 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         }
         emptyLabel.isHidden = !rows.isEmpty || keyRows == nil
         columnLabels.forEach { $0.isHidden = rows.isEmpty }
-        let shown = Set(rows.map(\.service))
+        let shown = Set(rows.map(\.id))
         keyed.update {
-            for (service, view) in rowViews where !shown.contains(service) {
+            for (id, view) in rowViews where !shown.contains(id) {
                 view.removeFromSuperview()
-                rowViews[service] = nil
+                rowViews[id] = nil
             }
             return rows.map { row in
-                if let view = rowViews[row.service] { return view }
-                let view = KeyRowView(service: row.service, owner: self)
-                rowViews[row.service] = view
+                if let view = rowViews[row.id] { return view }
+                let view = KeyRowView(row, owner: self)
+                rowViews[row.id] = view
                 addSubview(view)
                 return view
             }
         }
         for row in rows {
             let (text, value) = status(of: row)
-            rowViews[row.service]?.apply(row, statusText: text, statusValue: value)
+            rowViews[row.id]?.apply(row, statusText: text, statusValue: value)
         }
         AgentsLayout.setControls(in: self, enabled: agentsOn)
         addPicker.button.isEnabled = agentsOn && target != nil && keyRows != nil
@@ -441,7 +487,7 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             if apply { emptyLabel.frame = NSRect(x: 0, y: y, width: width, height: emptyHeight) }
             y += emptyHeight
         }
-        let rows = (keyRows ?? []).compactMap { rowViews[$0.service] }
+        let rows = (keyRows ?? []).compactMap { rowViews[$0.id] }
         guard !rows.isEmpty else { return y }
         let columns = Self.columns(width: width)
         let titleHeight = ceil(columnLabels[0].fittingSize.height)
@@ -468,27 +514,28 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         weak var owner: AgentKeysSectionView?
         let nameLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .semibold)
         let valueLabel = AgentsLayout.valueLabel("", size: 12, swatch: .ink)
-        let usedByLabel = ScribbleLabels.body("OpenCode", size: 12, swatch: .settingsInkSecondary)
+        let usedByLabel = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
         let statusLabel = AgentsLayout.valueLabel("", size: 12, swatch: .settingsInkSecondary, weight: .medium)
         let menuButton: ScribbleMenuButton
 
-        init(service: AgentKeyService, owner: AgentKeysSectionView) {
+        init(_ row: AgentCredentials.KeyRow, owner: AgentKeysSectionView) {
+            let service = row.service, raw = row.id, usedBy = AereAgent(kind: row.agent ?? .opencode).displayName
             self.service = service
             self.owner = owner
-            let raw = service.rawValue
             menuButton = ScribbleMenuButton.flat(identifier: "aere.settings.agents.keys.menu.\(raw)", title: "⋯")
             super.init(itemID: raw)
-            ScribbleLabels.identify(self, "aere.settings.agents.keys.row.\(raw)", label: service.title)
+            usedByLabel.stringValue = usedBy
+            ScribbleLabels.identify(self, "aere.settings.agents.keys.row.\(raw)", label: row.agent == nil ? service.title : "\(service.title), \(usedBy)")
             setAccessibilityValue(raw)
             ScribbleLabels.identify(nameLabel, "aere.settings.agents.keys.service.\(raw)")
             AgentsLayout.expose(valueLabel, "aere.settings.agents.keys.value.\(raw)")
             ScribbleLabels.identify(usedByLabel, "aere.settings.agents.keys.usedBy.\(raw)")
             AgentsLayout.expose(statusLabel, "aere.settings.agents.keys.status.\(raw)", value: "unchecked")
-            menuButton.button.setAccessibilityLabel("More for \(service.title)")
-            menuButton.menuProvider = { [weak owner] in owner?.rowMenu(service).build() ?? NSMenu() }
-            itemMenu = { [weak owner] in owner?.rowMenu(service) ?? ItemMenu() }
-            onOpen = { [weak owner] in owner?.change(service) }
-            onDelete = { [weak owner] in owner?.askRemove(service) }
+            menuButton.button.setAccessibilityLabel("More for \(service.title)" + (row.agent == nil ? "" : ", \(usedBy)"))
+            menuButton.menuProvider = { [weak owner] in owner?.rowMenu(raw).build() ?? NSMenu() }
+            itemMenu = { [weak owner] in owner?.rowMenu(raw) ?? ItemMenu() }
+            onOpen = { [weak owner] in owner?.change(raw) }
+            onDelete = { [weak owner] in owner?.askRemove(raw) }
             for label in [nameLabel, valueLabel, usedByLabel, statusLabel] { label.lineBreakMode = .byTruncatingTail }
             [nameLabel, valueLabel, usedByLabel, statusLabel, menuButton].forEach(addSubview)
         }
@@ -530,7 +577,7 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             guard let ctx = NSGraphicsContext.current?.cgContext else { return }
             let dark = AereTheme.Swatch.isDark(effectiveAppearance)
             let points = ScribblePen.linePoints(from: CGPoint(x: 0, y: 0.5), to: CGPoint(x: bounds.width, y: 0.5),
-                                                seed: AereTheme.seed(for: "keys.\(service.rawValue)"), wobble: 0.5, step: 18)
+                                                seed: AereTheme.seed(for: "keys.\(itemID)"), wobble: 0.5, step: 18)
             ctx.addPath(ScribblePen.curve(through: points).cgPath)
             ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark).copy(alpha: 0.35) ?? AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
             ctx.setLineWidth(AereTheme.hairline)
@@ -545,9 +592,13 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
 final class AgentKeyAddCard: ScribbleDrawnView {
     enum Kind: Equatable {
         case key(AgentKeyService, change: Bool)
+        /// The key one agent is signed in with (`AgentOwnKey`).
+        case agentKey(AgentPaneAgentKind, change: Bool)
         /// Ollama / LM Studio (nil: any OpenAI-style address).
         case address(AgentLocalServer?)
         case connectOpenRouter
+
+        var agent: AgentPaneAgentKind? { if case .agentKey(let kind, _) = self { kind } else { nil } }
     }
 
     enum Busy: String { case idle, checking, waiting }
@@ -634,6 +685,11 @@ final class AgentKeyAddCard: ScribbleDrawnView {
             titleLabel.stringValue = changing ? "Change your \(service.title) key" : "Add \(service.title)"
             bodyLabel.stringValue = "Checked with \(service.provider.displayName), then kept in your Keychain."
             field.placeholderString = service.keyPrefix.isEmpty ? "Paste a key" : "Paste a key (it starts with \(service.keyPrefix))"
+        case .agentKey(let kind, let changing):
+            let name = AereAgent(kind: kind).displayName, service = AgentOwnKey.service(of: kind)
+            titleLabel.stringValue = changing ? "Change \(name)’s API key" : "Use \(name) with your API key"
+            bodyLabel.stringValue = AgentOwnKeyWords.about(kind)
+            field.placeholderString = service.flatMap { $0.keyPrefix.isEmpty ? nil : "Paste a key (it starts with \($0.keyPrefix))" } ?? "Paste a key"
         case .address(let server):
             if let server, !change {
                 titleLabel.stringValue = "Add \(server.title)"

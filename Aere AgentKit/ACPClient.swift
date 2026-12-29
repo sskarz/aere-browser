@@ -28,7 +28,8 @@
 //
 //  Sign-in: the agent's own login (or the key delivered in the environment). An `auth_required` answer (code -32000) or
 //  a stderr that says so is `AgentChatError.notSignedIn`; when the agent lists `authMethods` and the launch carries a
-//  key the client tries `authenticate` once with an API-key method before giving up.
+//  key the client tries `authenticate` once with an API-key method before giving up. A key of the person's own for this agent
+//  (`AgentChatLaunch.signInKey`) is handed over right after `initialize`.
 //
 
 import Foundation
@@ -204,7 +205,37 @@ public actor ACPClient: AgentChatClient {
         // exists (Claude Code reads the limits through a live session), then the agent pushes changes.
         offersQuota = agentCapabilities?["quota"] is [String: Any]
         offersAuthStatus = (agentCapabilities?["auth"] as? [String: Any])?["status"] is [String: Any]
+        if let key = launch.signInKey {
+            do {
+                try await signIn(key)
+            } catch {
+                await close()
+                throw error
+            }
+        }
         return agentInfo
+    }
+
+    /// (Own keys, 2026-12-29) Hands the agent the person's own key, in the way the agent names itself (Antigravity 1.5.32: "pass an API key
+    /// in _meta.apiKey"). It counts for this process only: the account the agent is signed in with stays as it is. Before the first chat
+    /// is opened, or the agent would open it with that account.
+    private func signIn(_ key: String) async throws {
+        guard let methodID = keyMethodID else {
+            throw AgentChatError.launchFailed("This version of the agent can't use an API key. Update it in Settings ▸ AI Agents, or remove the key there.")
+        }
+        do {
+            _ = try await call("authenticate", ["methodId": methodID, "_meta": ["apiKey": key]], timeout: Self.requestTimeout)
+        } catch let error as AgentRPCError {
+            let words = AgentChatText.line(error.message)
+            throw AgentChatError.launchFailed(words.isEmpty || words.contains(key) ? "The agent didn't take the API key." : "The agent didn't take the API key: \(words)")
+        }
+    }
+
+    private var keyMethodID: String? {
+        authMethods.lazy.compactMap { $0["id"] as? String }.first {
+            let id = $0.lowercased()
+            return id.contains("api") && id.contains("key")
+        }
     }
 
     // MARK: Background work
@@ -695,10 +726,7 @@ public actor ACPClient: AgentChatClient {
     private func authenticateWithKey() async throws -> Bool {
         // Only a key Aere delivered: the person's own variables are left to the agent, as in Terminal.
         let hasKey = launch.deliveredKeyVariable.map { launch.environment[$0]?.isEmpty == false } ?? false
-        guard hasKey, let method = authMethods.first(where: {
-            let id = (($0["id"] as? String) ?? "").lowercased()
-            return id.contains("api") && id.contains("key")
-        }), let methodID = method["id"] as? String else { return false }
+        guard hasKey, let methodID = keyMethodID else { return false }
         do {
             _ = try await call("authenticate", ["methodId": methodID], timeout: Self.requestTimeout)
             return true

@@ -18,10 +18,13 @@
 //    • Claude Code, Antigravity, GitHub Copilot: ACP (`AgentACPSignIn`). The methods are the agent's own; an "agent"
 //      method is `authenticate` (Antigravity's "Continue with Google": agy opens Google's page itself); a terminal method
 //      is its own login program run out of sight (`AgentLoginCommand`: Claude Code's `auth login`, `copilot login`).
-//      API-key methods are left out (keys live in "Your own keys").
+//      The agents' own API-key methods are left out: "Use an API key" is Aere's (below).
 //    • Codex: `codex app-server` account calls (`CodexAccount.signInWithChatGPT`), what the "ChatGPT plan" line does.
 //    • OpenCode: its own local sign-in service (`OpenCodeSignInServer`): one button per provider it can sign in to, its own
 //      account first and the only one that can be primary (2026-12-27: it was whichever came first by name, DigitalOcean).
+//  (2026-12-29) Claude Code, Codex and Antigravity have one more button, "Use an API key" (`AgentOwnKey`): stage `key`, a secure field
+//  (`aere.agentSignIn.key`) with "Check and Add" (`aere.agentSignIn.addKey`), and "Save Anyway" (`aere.agentSignIn.saveKeyAnyway`) where the
+//  service couldn't be asked.
 //  Aere never reads or stores the agent's sign-in: the agent keeps it where it always does.
 //
 
@@ -53,6 +56,8 @@ final class AgentSignInSheetController: NSObject {
         case acp(AgentSignInMethod)
         case codexChatGPT
         case openCode(OpenCodeSignInChoice, signedIn: Bool)
+        /// An API key of the person's own (`AgentOwnKey`).
+        case ownKey
     }
 
     enum Stage: Equatable {
@@ -60,6 +65,7 @@ final class AgentSignInSheetController: NSObject {
         /// `primary`: the button that looks like the answer and takes Return. Nil: none does.
         case choose(intro: String, titles: [String], primary: Int?)
         case waiting(Waiting)
+        case key(problem: String, mayInsist: Bool, isChecking: Bool)
         case done(account: String?)
         case failed(String)
 
@@ -68,6 +74,7 @@ final class AgentSignInSheetController: NSObject {
             case .asking: "asking"
             case .choose: "choose"
             case .waiting: "waiting"
+            case .key: "key"
             case .done: "done"
             case .failed: "failed"
             }
@@ -121,6 +128,7 @@ final class AgentSignInSheetController: NSObject {
         view.onDone = { [weak self] in self?.finish(signedIn: true) }
         view.onTryAgain = { [weak self] in self?.load() }
         view.onOpenAgain = { [weak self] in self?.openAgain() }
+        view.onAddKey = { [weak self] key, isSure in self?.addKey(key, isSure: isSure) }
         view.onSendCode = { [weak self] code in self?.sendCode(code) }
     }
 
@@ -197,19 +205,22 @@ final class AgentSignInSheetController: NSObject {
                 guard !Task.isCancelled else { return }
                 reportsAccount = offer.reportsAccount
                 let methods = Self.usable(offer.methods, environment: launch.environment)
+                let hasKey = await AgentCredentials.shared.ownKeyInfo(of: kind) != nil
+                guard !Task.isCancelled else { return }
                 guard !methods.isEmpty else {
                     stage = .failed("\(agentName) didn't offer a way to sign in from Aere. Update it, then try again.")
                     return
                 }
                 choices = methods.map { .acp($0) }
-                stage = .choose(intro: Self.intro(kind), titles: methods.map { Self.title(for: $0, kind: kind) }, primary: 0)
+                offerChoices(intro: hasKey ? "\(agentName) uses your API key. Sign in with an account, and it uses that one from then on." : Self.intro(kind),
+                             titles: methods.map { Self.title(for: $0, kind: kind) })
             } catch {
                 guard !Task.isCancelled else { return }
                 stage = .failed("Aere couldn't ask \(agentName) how it signs in. Try again in a moment.")
             }
         case .codex:
             choices = [.codexChatGPT]
-            stage = .choose(intro: Self.intro(kind), titles: ["Sign in with ChatGPT"], primary: 0)
+            offerChoices(intro: Self.intro(kind), titles: ["Sign in with ChatGPT"])
         case .openCode(let program, let environment, let folder):
             stage = .asking("Starting OpenCode's sign-in…")
             let server = OpenCodeSignInServer(program: program, environment: environment, workingDirectory: folder)
@@ -234,6 +245,16 @@ final class AgentSignInSheetController: NSObject {
                 stage = .failed("OpenCode's sign-in didn't start. Try again in a moment.")
             }
         }
+    }
+
+    /// The agent's own ways, and after them a key of the person's own where the agent takes one.
+    private func offerChoices(intro: String, titles: [String]) {
+        var titles = titles
+        if AgentOwnKey.service(of: kind) != nil {
+            choices.append(.ownKey)
+            titles.append("Use an API key")
+        }
+        stage = .choose(intro: intro, titles: titles, primary: 0)
     }
 
     /// The methods worth a button: no API-key methods, ways that paste a code last. Antigravity's Gemini Enterprise
@@ -316,8 +337,26 @@ final class AgentSignInSheetController: NSObject {
             runCodex(launch)
         case (.openCode(let pick, _), .openCode):
             runOpenCode(pick)
+        case (.ownKey, _):
+            stage = .key(problem: "", mayInsist: false, isChecking: false)
         default:
             stage = .failed("That way to sign in isn't available any more. Try again.")
+        }
+    }
+
+    /// Tried with its service first. The field keeps what was pasted until it is taken.
+    private func addKey(_ key: String, isSure: Bool) {
+        guard case .key(_, _, false) = stage else { return }
+        stage = .key(problem: "", mayInsist: false, isChecking: true)
+        task = Task { [weak self, kind] in
+            let outcome = await AgentCredentials.shared.addOwnKey(key, of: kind, saveAnyway: isSure)
+            guard let self, !Task.isCancelled else { return }
+            switch outcome {
+            case .saved: self.stage = .done(account: "With your API key")
+            case .notSaved(let why): self.stage = .key(problem: why, mayInsist: false, isChecking: false)
+            case .unsure(let why): self.stage = .key(problem: why, mayInsist: true, isChecking: false)
+            case .cancelled: self.stage = .key(problem: "", mayInsist: false, isChecking: false)
+            }
         }
     }
 
@@ -514,6 +553,9 @@ final class AgentSignInSheetController: NSObject {
     private func signedIn(launch: AgentChatLaunch) async {
         guard !Task.isCancelled else { return }
         didSignIn = true
+        // The account the person just picked is to pay, not the key they gave it before.
+        await AgentCredentials.shared.forgetOwnKey(of: kind)
+        guard !Task.isCancelled else { return }
         stage = .asking("Checking with \(agentName)…")
         let account = reportsAccount ? await AgentACPSignIn.account(launch: launch) : nil
         guard !Task.isCancelled else { return }
@@ -592,6 +634,8 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
     var onTryAgain: (() -> Void)?
     var onOpenAgain: (() -> Void)?
     var onSendCode: ((String) -> Void)?
+    /// The key, and whether to keep it though its service couldn't be asked.
+    var onAddKey: ((String, Bool) -> Void)?
     var onResize: (() -> Void)?
 
     private let kind: AgentPaneAgentKind
@@ -603,6 +647,9 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
     let accountLabel = AgentsLayout.valueLabel("", size: 13.5, swatch: .ink, weight: .semibold)
     let trustLabel = ScribbleLabels.body("", size: 11.5, swatch: .inkSecondary)
     let pasteField = NSTextField(string: "")
+    let keyField = NSSecureTextField(string: "")
+    let addKeyButton = ScribbleNSButton.make("Check and Add", identifier: "aere.agentSignIn.addKey", style: .primary, target: nil, action: nil)
+    let saveKeyAnywayButton = ScribbleNSButton.make("Save Anyway", identifier: "aere.agentSignIn.saveKeyAnyway", target: nil, action: nil)
     private(set) var methodButtons: [ScribbleNSButton] = []
     let openAgainButton = ScribbleNSButton.make("Open the sign-in page", identifier: "aere.agentSignIn.openAgain", target: nil, action: nil)
     let sendCodeButton = ScribbleNSButton.make("Send code", identifier: "aere.agentSignIn.sendCode", target: nil, action: nil)
@@ -614,6 +661,7 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
     private var showsCheck = false
     private var pasteBox: NSRect = .zero
     private var codeBox: NSRect = .zero
+    private var keyBox: NSRect = .zero
     private var inkRect: NSRect = .zero
     private var checkRect: NSRect = .zero
 
@@ -642,6 +690,16 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
         pasteField.delegate = self
         pasteField.target = self
         pasteField.action = #selector(sendPressed)
+        let prefix = AgentOwnKey.service(of: kind)?.keyPrefix ?? ""
+        ScribbleLabels.makePlain(keyField, font: AereTheme.nsBodyFont(size: 13), multiline: false, placeholder: prefix.isEmpty ? "Paste a key" : "Paste a key (it starts with \(prefix))")
+        ScribbleLabels.identify(keyField, "aere.agentSignIn.key", label: "API key")
+        keyField.delegate = self
+        keyField.target = self
+        keyField.action = #selector(addKeyPressed)
+        addKeyButton.target = self
+        addKeyButton.action = #selector(addKeyPressed)
+        saveKeyAnywayButton.target = self
+        saveKeyAnywayButton.action = #selector(saveKeyAnywayPressed)
         openAgainButton.target = self
         openAgainButton.action = #selector(openAgainPressed)
         sendCodeButton.target = self
@@ -654,7 +712,7 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
         tryAgainButton.target = self
         tryAgainButton.action = #selector(tryAgainPressed)
         [logo, titleLabel, messageLabel, hintLabel, codeLabel, accountLabel, trustLabel, pasteField, openAgainButton,
-         sendCodeButton, cancelButton, doneButton, tryAgainButton].forEach(addSubview)
+         sendCodeButton, cancelButton, doneButton, tryAgainButton, keyField, addKeyButton, saveKeyAnywayButton].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -668,7 +726,7 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
         methodButtons.forEach { $0.removeFromSuperview() }
         methodButtons = []
         let hidden: [NSView] = [hintLabel, codeLabel, accountLabel, trustLabel, pasteField, openAgainButton, sendCodeButton,
-                                doneButton, tryAgainButton]
+                                doneButton, tryAgainButton, keyField, addKeyButton, saveKeyAnywayButton]
         hidden.forEach { $0.isHidden = true }
         cancelButton.isHidden = false
         cancelButton.title = "Cancel"
@@ -706,6 +764,19 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
             openAgainButton.isHidden = waiting.address == nil
             pasteField.isHidden = !waiting.acceptsPaste
             sendCodeButton.isHidden = !waiting.acceptsPaste
+        case .key(let problem, let mayInsist, let isChecking):
+            set(titleLabel, "Use \(agent) with your API key")
+            set(messageLabel, AgentOwnKeyWords.about(kind))
+            showsInk = isChecking
+            if !problem.isEmpty {
+                set(hintLabel, problem)
+                hintLabel.isHidden = false
+            }
+            for view in [keyField, addKeyButton] as [NSControl] {
+                view.isHidden = false
+                view.isEnabled = !isChecking
+            }
+            saveKeyAnywayButton.isHidden = !mayInsist
         case .done(let account):
             set(titleLabel, "You're signed in")
             set(messageLabel, "\(agent) is ready. Start a new chat with it.")
@@ -722,12 +793,14 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
             tryAgainButton.isHidden = false
             cancelButton.title = "Close"
         }
+        if stageName != "key" { keyField.stringValue = "" }
         needsLayout = true
         needsDisplay = true
         layoutSubtreeIfNeeded()
         onResize?()
         // The one button the stage is about takes Return; the paste box takes the focus while it shows.
         if !pasteField.isHidden { window?.makeFirstResponder(pasteField) }
+        else if !keyField.isHidden { if keyField.isEnabled { window?.makeFirstResponder(keyField) } }
         else if !methodButtons.isEmpty {
             // Without a primary one no button gets the focus ring either: it would look picked.
             window?.makeFirstResponder(methodButtons.first { $0.keyEquivalent == "\r" })
@@ -751,6 +824,12 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
     @objc private func donePressed() { onDone?() }
     @objc private func tryAgainPressed() { onTryAgain?() }
     @objc private func openAgainPressed() { onOpenAgain?() }
+    @objc private func addKeyPressed() { addKey(isSure: false) }
+    @objc private func saveKeyAnywayPressed() { addKey(isSure: true) }
+    private func addKey(isSure: Bool) {
+        guard !keyField.isHidden, keyField.isEnabled else { return }
+        onAddKey?(keyField.stringValue, isSure)
+    }
     @objc private func sendPressed() {
         let text = pasteField.stringValue
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -831,6 +910,12 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
             put(sendCodeButton, NSRect(x: width - pad - sendWidth, y: y, width: sendWidth, height: buttonHeight))
             y += buttonHeight + 12
         } else if apply { pasteBox = .zero }
+        if !keyField.isHidden {
+            let box = NSRect(x: pad, y: y, width: inner, height: buttonHeight - AereTheme.shadowOffset)
+            if apply { keyBox = box }
+            put(keyField, box.insetBy(dx: 10, dy: 6))
+            y += buttonHeight + 12
+        } else if apply { keyBox = .zero }
         if !trustLabel.isHidden {
             let height = AgentsLayout.height(of: trustLabel, width: inner)
             put(trustLabel, NSRect(x: pad, y: y, width: inner, height: height))
@@ -839,7 +924,7 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
         y += 6
         // The stage's main button at the right, Cancel / Close to its left.
         var right = width - pad
-        for button in [doneButton, tryAgainButton] where !button.isHidden {
+        for button in [doneButton, tryAgainButton, addKeyButton, saveKeyAnywayButton] where !button.isHidden {
             let w = max(100, button.intrinsicContentSize.width)
             put(button, NSRect(x: right - w, y: y, width: w, height: buttonHeight))
             right -= w + 12
@@ -887,7 +972,7 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
             ctx.addLine(to: CGPoint(x: r.minX + r.width * 0.74, y: r.minY + r.height * 0.32))
             ctx.strokePath()
         }
-        for box in [pasteBox, codeBox] where box != .zero {
+        for box in [pasteBox, codeBox, keyBox] where box != .zero {
             ScribbleCardPainter.drawCard(ctx, rect: box.insetBy(dx: 1, dy: 1), seed: box == codeBox ? 31 : 32, dark: dark, radius: 8,
                                          offset: 0, face: .paper, lineWidth: AereTheme.hairline, wobble: 0.4)
         }

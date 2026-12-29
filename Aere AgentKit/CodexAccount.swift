@@ -11,6 +11,7 @@
 //                                `account/login/completed` {loginId, success, error};
 //                                With {type: "chatgptDeviceCode"} it answers `{loginId, verificationUrl, userCode}` instead: the
 //                                person types the code on that page, on any device (signing in from the phone);
+//                                With {type: "apiKey", apiKey} it keeps the person's own key instead (`signIn(launch:key:)`);
 //    • `account/login/cancel`    {loginId} when the person presses Cancel (or the wait times out);
 //    • `account/logout`          for Remove.
 //  Codex keeps the sign-in where it always does (its own `~/.codex`), so the chat, `codex` in Terminal and this line
@@ -101,6 +102,20 @@ nonisolated public enum CodexAccount {
             case .exited:
                 throw AgentSignInError.badResponse("Codex stopped before the sign-in finished.")
             }
+        }
+    }
+
+    /// (Own keys, 2026-12-29) Hands Codex an API key (`account/login/start` {type: "apiKey"}, what `codex login --with-api-key` does). Codex
+    /// keeps it, and it takes the place of a ChatGPT sign-in: Codex has one account at a time. Codex doesn't try the key.
+    public static func signIn(launch: AgentChatLaunch, key: String) async throws {
+        try await withConnection(launch) { connection in
+            if Task.isCancelled { throw AgentSignInError.cancelled }
+            do {
+                _ = try await connection.call("account/login/start", ["type": "apiKey", "apiKey": key])
+            } catch AgentSignInError.badResponse(let text) where text.contains(key) {
+                throw AgentSignInError.badResponse("Codex didn't take the key.")
+            }
+            guard try await connection.readAccount() == .apiKey else { throw AgentSignInError.badResponse("Codex didn't take the key.") }
         }
     }
 

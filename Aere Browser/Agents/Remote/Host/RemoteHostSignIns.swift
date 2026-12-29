@@ -104,6 +104,19 @@ final class RemoteHostSignIns {
         if RemoteHost.shared.connections.contains(where: \.isPhone) { look() }
     }
 
+    /// It is signed in with a key of the person's own now, or not any more (`AgentOwnKey`), from this Mac or a phone. Whose account it was
+    /// before stays known: a sign-in from a phone is still compared with that one.
+    func keyChanged(_ kind: AgentPaneAgentKind) {
+        guard RemoteSignInPages.knows(kind.rawValue) else { return }
+        stop(kind)
+        var it = known[kind.rawValue] ?? Known()
+        (it.isSignedOutHere, it.endsAt) = (false, nil)
+        known[kind.rawValue] = it
+        lookedAt[kind] = nil
+        RemoteHost.shared.projectsChanged()
+        Task { await RemoteHostKeys.look() }
+    }
+
     func signedOutHere(_ kind: AgentPaneAgentKind) {
         guard RemoteSignInPages.knows(kind.rawValue) else { return }
         stop(kind)
@@ -512,6 +525,8 @@ final class RemoteHostSignIns {
         guard isOn(run) else { return RemoteHost.shared.projectsChanged() }
         // The phone sends what waited as soon as it hears of it: the agent has to be among the ready ones by then.
         run.task = Task {
+            // A key it had, and that was refused maybe, would still count.
+            await AgentCredentials.shared.forgetOwnKey(of: run.kind)
             await RemoteHostProjects.lookForAgents()
             guard self.isOn(run) else { return }
             self.finish(run, .done(account: email))

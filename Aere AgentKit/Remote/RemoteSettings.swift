@@ -18,7 +18,7 @@ nonisolated public struct RemoteSettings: Codable, Equatable, Sendable {
         public var options: [RemoteOption]
         /// The mode is left to the agent's own settings.
         public var keepsOwnMode: Bool?
-        /// The person's own keys it gets there. Nil: it has none of its own, each of its chats goes by its sign-in.
+        /// The person's own keys it gets there. Nil: it can't have any, or that Mac doesn't know yet.
         public var keys: RemoteKeys?
         public var id: String { kind }
         public init(kind: String, name: String, options: [RemoteOption], keepsOwnMode: Bool? = nil, keys: RemoteKeys? = nil) {
@@ -94,23 +94,29 @@ nonisolated public struct RemoteKeys: Codable, Equatable, Sendable {
         public var isAddress: Bool?
         /// It was connected on that Mac in another way, and is changed there. It can be removed from here.
         public var isOnlyThere: Bool?
+        /// The account the agent is signed out of once it has a key: "ChatGPT".
+        public var endsSignIn: String?
 
-        public init(id: String, name: String, shown: String? = nil, problem: String? = nil, isAddress: Bool? = nil, isOnlyThere: Bool? = nil) {
+        public init(id: String, name: String, shown: String? = nil, problem: String? = nil, isAddress: Bool? = nil, isOnlyThere: Bool? = nil, endsSignIn: String? = nil) {
             self.id = id
             self.name = name
             self.shown = shown
             self.problem = problem
             self.isAddress = isAddress
             self.isOnlyThere = isOnlyThere
+            self.endsSignIn = endsSignIn
         }
     }
     public var services: [Service]
     /// Whose they are, where there are several profiles there.
     public var profile: String?
+    /// The agent is signed in with it: its chats are paid by that key, not by its account. Otherwise it is one service more for the agent.
+    public var isSignIn: Bool?
 
-    public init(services: [Service], profile: String? = nil) {
+    public init(services: [Service], profile: String? = nil, isSignIn: Bool? = nil) {
         self.services = services
         self.profile = profile
+        self.isSignIn = isSignIn
     }
 
     public var kept: [Service] { services.filter { $0.shown != nil } }
