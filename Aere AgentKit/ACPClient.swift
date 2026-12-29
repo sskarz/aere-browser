@@ -1240,8 +1240,10 @@ public actor ACPClient: AgentChatClient {
         if !diffs.kept.isEmpty || diffs.isCut {
             call.diffs = diffs.kept
             call.areChangesCut = diffs.isCut
+            if diffs.isMissing { call.goesFurther = true }
         }
         if let locations = update["locations"] as? [[String: Any]] {
+            if locations.count > 20 || locations.contains(where: { !($0["path"] is String) }) { call.goesFurther = true }
             call.paths = locations.prefix(20).compactMap { $0["path"] as? String }.map { String($0.prefix(1024)) }
         }
         if toolCalls[id] == nil {
@@ -1264,7 +1266,8 @@ public actor ACPClient: AgentChatClient {
         return (String(text.prefix(AgentChatToolCall.maxPlanCharacters)), true)
     }
 
-    private nonisolated static func diffs(_ update: [String: Any]) -> (kept: [AgentChatDiff], isCut: Bool) {
+    /// `isMissing`: a file it changes isn't in `kept`.
+    private nonisolated static func diffs(_ update: [String: Any]) -> (kept: [AgentChatDiff], isCut: Bool, isMissing: Bool) {
         let all = (update["content"] as? [[String: Any]] ?? []).filter { ($0["type"] as? String) == "diff" }
         var kept: [AgentChatDiff] = [], isCut = all.count > AgentChatToolCall.maxDiffs
         for diff in all.prefix(AgentChatToolCall.maxDiffs) {
@@ -1276,7 +1279,7 @@ public actor ACPClient: AgentChatClient {
             kept.append(fitted.diff)
             isCut = isCut || fitted.isCut
         }
-        return (kept, isCut)
+        return (kept, isCut, kept.count < all.count)
     }
 
     private nonisolated static func outputText(_ update: [String: Any]) -> String? {
