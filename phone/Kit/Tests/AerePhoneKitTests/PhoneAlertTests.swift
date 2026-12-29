@@ -76,7 +76,7 @@ final class PhoneAlertTests: XCTestCase {
         XCTAssertEqual(PhoneAlert.find(in: record, id: "x-1", keys: mac.alertKeys), .forAnother)
     }
 
-    /// Up to beta 54 a Mac writes one for each phone, which this app doesn't read.
+    /// Up to beta 55 a Mac writes one for each phone, which this app doesn't read.
     @MainActor func testAMacThatSendsThemTheOldWayNeedsANewerAere() async throws {
         let mac = FakeMac(), macs = try macs(mac, alerts: true), link = macs.links[0]
         mac[\.offer] = RemoteAlertOffer(isPossible: true, key: mac.identity.alertKey(for: "phone"), way: nil)

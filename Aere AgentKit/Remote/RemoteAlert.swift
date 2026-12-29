@@ -114,7 +114,7 @@ nonisolated public struct RemoteAlertOffer: Codable, Equatable, Sendable {
     public var isPossible: Bool
     /// The key, once this phone asked for them. Nil: off.
     public var key: RemoteAlertKey?
-    /// The way they come. Nil: an Aere up to beta 54, which writes one for each phone.
+    /// The way they come. Nil: an Aere up to beta 55, which writes one for each phone.
     public var way: Int?
 
     /// A `RemoteAlertPost` in each record.
