@@ -29,6 +29,7 @@ struct AereAgentsApp: App {
                 .fontDesign(.rounded)
                 .tint(.signal)
         }
+        .commands { SettingsKey() }
         .onChange(of: phase, initial: true) { _, phase in
             switch phase {
             case .active: app.wake()

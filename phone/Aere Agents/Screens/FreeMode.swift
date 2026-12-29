@@ -32,7 +32,7 @@ struct FreeMode: Identifiable {
 }
 
 extension View {
-    func warns(of mode: Binding<FreeMode?>) -> some View { sheet(item: mode) { FreeModeSheet(mode: $0).fontDesign(.rounded).tint(.ink) } }
+    func warns(of mode: Binding<FreeMode?>) -> some View { sheet(item: mode) { FreeModeSheet(mode: $0).fontDesign(.rounded).tint(.ink) }.coversPages(mode.wrappedValue != nil) }
 }
 
 private struct FreeModeSheet: View {

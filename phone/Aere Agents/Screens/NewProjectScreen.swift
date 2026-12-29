@@ -60,7 +60,7 @@ private struct NameBox: View {
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
                     TextField(hint, text: $app[box].text, prompt: Text(verbatim: hint).foregroundStyle(Color.inkSoft)).focused($isFocused).accessibilityLabel("Name")
-                        .realKeys { key in
+                        .realKeys($isFocused) { key in
                             if key == .send, isOn { Task { await app.makeProject() } }
                             return key == .send
                         }
@@ -97,5 +97,6 @@ private struct NameBox: View {
         .onChange(of: isFocused) { if isFocused { app.write(in: box) } else if app.writes == box { app.stopWriting(isGone: true) } }
         .onChange(of: app.writes == box, initial: true) { _, writes in if isFocused != writes { isFocused = writes } }
         .accessibilityAction(.escape) { app.setup = nil; app.stopWriting() }
+        .background { if app.isAtRest(at: box) { ShortcutKey(name: "Write", key: .return, with: []) { app.write(in: box) } } }
     }
 }

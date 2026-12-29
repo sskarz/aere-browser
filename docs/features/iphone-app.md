@@ -45,6 +45,7 @@ cramped there (Sanskar, 2026-12-26), so it comes out from behind the page. Open 
 
 - **Layout follows the room there is** (`horizontalSizeClass`, and for a sidebar beside the page `Panes.leastWidth`, 700 pt: upright an open iPhone Duo has 669), never
   the device or its orientation. A large iPhone on its side gets the same two panes.
+- **A chat goes along with its end until somebody moves it up** (`Seen.keepsEnd` in `ChatView`): new words, a question, a broken line or a message that failed never move a page further up. Sending, or the arrow, leads to the end again.
 - **Opening, closing, folding and turning keep the page, what is written in it and how far it is scrolled** (a list starts at its top again, and a thread beside its project's chat at its newest line). `Shell` keeps the page the same view with and without the others, and the pages' path is one
   list for all. A view that exists only in one of the two forgets what was written in it.
 - **Aere Agents' screens never read an object of ours by `@Environment(SomeModel.self)`.** They take the app's model from `AppModel.shared`, and get others handed

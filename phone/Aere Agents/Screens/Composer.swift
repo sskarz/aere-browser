@@ -35,7 +35,7 @@ struct Composer: View {
                 VStack(alignment: .leading, spacing: 0) {
                     FileTiles(box: box)
                     TextField(hint, text: $app[box].text, prompt: Text(hint).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 2 : 6)).focused($isFocused).accessibilityLabel("Message")
-                        .realKeys { app.press($0, in: box, setup: app.setup, open: { app.setup = $0 }) { if maySend { sendIt() } } }
+                        .realKeys($isFocused, stays: { app.goesOnWriting(in: box, setup: app.setup) }) { app.press($0, in: box, setup: app.setup, open: { app.setup = $0 }) { if maySend { sendIt() } } }
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
                         .padding(.horizontal, 17).padding(.top, isTight ? 6 : 14).padding(.bottom, isTight ? 0 : 6).frame(maxWidth: .infinity, alignment: .leading)

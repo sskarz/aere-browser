@@ -25,7 +25,10 @@ struct Shortcuts: View {
             }
             if !app.hasSideOver {
                 if let on = app.path.last, on.project != RemoteWire.noProject, app.shown[on.mac]?.startsThreads == true {
-                    ShortcutKey(name: "New Thread", key: "n", with: [.command, .shift]) { app.newThread(of: on.project, on: on.mac) }
+                    ShortcutKey(name: "New Thread", key: "n", with: [.command, .shift]) {
+                        app.newThread(of: on.project, on: on.mac)
+                        Task { app.write(in: .thread(mac: on.mac, project: on.project)) }
+                    }
                 }
                 if !app.path.isEmpty { ShortcutKey(name: "Back", key: "[") { app.goBack() } }
             }
@@ -34,7 +37,6 @@ struct Shortcuts: View {
             ShortcutKey(name: "Chats", key: "1") { app.pick(.chats) }
             ShortcutKey(name: "Projects", key: "2") { app.pick(.projects) }
             ShortcutKey(name: "Needs You", key: "3") { app.pick(.needs) }
-            ShortcutKey(name: "Settings", key: ",") { app.showSettings() }
             ShortcutKey(name: "Close", key: .escape, with: [], action: close)
         }
     }
@@ -50,9 +52,42 @@ struct Shortcuts: View {
     }
 }
 
+/// ⌘, is iOS's own for the app's page in Settings, and opens that wherever ours isn't there: so it is taken in its place, and always there.
+struct SettingsKey: Commands {
+    private let app = AppModel.shared
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings") { if !app.isCovered, !app.shown.links.isEmpty { app.showSettings() } }.keyboardShortcut(",")
+        }
+    }
+}
+
+extension View {
+    /// While iOS asks something over a page (`alert`), the shortcuts would act behind it, and take Esc from it.
+    func coversPages(_ isAsking: Bool) -> some View { modifier(CoversPages(isAsking: isAsking)) }
+}
+
+private struct CoversPages: ViewModifier {
+    let isAsking: Bool
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isAsking, initial: true) { note(isAsking) }
+            .onDisappear { note(false) }
+    }
+
+    private func note(_ isAsking: Bool) {
+        let app = AppModel.shared
+        guard isAsking != app.alerts.contains(id) else { return }
+        if isAsking { app.alerts.insert(id) } else { app.alerts.remove(id) }
+    }
+}
+
 extension AppModel {
     /// Something lies over the pages: their shortcuts would act behind it.
-    var isCovered: Bool { asking != nil || held != nil || sheet != nil || editProblem != nil || picksFrom != nil || AgentsFirstRun.shared.run != nil }
+    var isCovered: Bool { !alerts.isEmpty || asking != nil || held != nil || sheet != nil || editProblem != nil || picksFrom != nil || AgentsFirstRun.shared.run != nil }
     /// The sidebar in front of the page.
     var hasSideOver: Bool { isSideOut && !isWide }
 
@@ -75,6 +110,9 @@ extension AppModel {
             }
         }
     }
+
+    /// After Return on a real keyboard: nothing came over the box, and no name is written instead.
+    func goesOnWriting(in box: MessageBox, setup: Setup?) -> Bool { isOnTop(box) && (setup == nil || setup == .commands) && naming == nil }
 
     /// Nobody writes anywhere: Return is for the page's own box.
     func isAtRest(at box: MessageBox) -> Bool { isOnTop(box) && !isWriting && writer == nil && setup == nil && openCard == nil && naming == nil && !isSearching && !searchesPage }

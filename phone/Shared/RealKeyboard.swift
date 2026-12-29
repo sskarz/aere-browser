@@ -19,18 +19,32 @@ enum BoxKey {
 
 extension View {
     /// On the field itself. `act` says whether it had a use for the key: one that nobody has does what it always does. (Return is asked for as
-    /// `.take` first. It never makes a line by itself.)
-    func realKeys(_ act: @escaping (BoxKey) -> Bool) -> some View {
-        onKeyPress(keys: [.return, .downArrow, .upArrow, .tab, .escape], phases: [.down, .repeat]) { press in
+    /// `.take` first. It never makes a line by itself.) `isWriting`: the field's own. `stays`: whether the writing goes on after Return did what it does.
+    func realKeys(_ isWriting: FocusState<Bool>.Binding, stays: @escaping () -> Bool = { false }, _ act: @escaping (BoxKey) -> Bool) -> some View {
+        modifier(RealKeys(isWriting: isWriting, stays: stays, act: act))
+    }
+}
+
+private struct RealKeys: ViewModifier {
+    let isWriting: FocusState<Bool>.Binding
+    let stays: () -> Bool
+    let act: (BoxKey) -> Bool
+    @State private var last = Last()
+    private final class Last { var isLine = false }
+
+    func body(content: Content) -> some View {
+        content.onKeyPress(keys: [.return, .downArrow, .upArrow, .tab, .escape], phases: [.down, .repeat]) { press in
             // What is being put together, in Japanese for one, isn't written yet: the key is for that.
             guard !Keyboard.isComposing else { return .ignored }
-            if press.key == .return { Keyboard.dropPrediction() }
+            if press.key == .return {
+                Keyboard.dropPrediction()
+                last.isLine = !press.modifiers.isDisjoint(with: [.shift, .option])
+            }
             let isPlain = press.modifiers.isDisjoint(with: [.shift, .option, .control, .command])
             func does(_ key: BoxKey) -> KeyPress.Result { act(key) ? .handled : .ignored }
             switch press.key {
             case .return:
-                if !press.modifiers.isDisjoint(with: [.shift, .option]) {
-                    // (By itself iOS ends the writing with it.)
+                if last.isLine {
                     Keyboard.insertLine()
                 } else if press.phase == .down, !act(.take) { _ = act(.send) }
                 return .handled
@@ -40,6 +54,11 @@ extension View {
             case .escape where isPlain: return does(.close)
             default: return .ignored
             }
+        }
+        // iOS ends the writing with every real Return, also one that was handled above. The next letters would be lost.
+        .onSubmit {
+            if last.isLine || stays() { isWriting.wrappedValue = true }
+            last.isLine = false
         }
     }
 }

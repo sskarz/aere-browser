@@ -63,6 +63,7 @@ struct ArtifactScreen: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text(verbatim: PhoneText.address($0)) }
         .inkQuestion()
+        .coversPages(leads != nil)
         .watching(isFromList ? nil : chat, on: link)
         // Again when the chat was left and is looked at anew: what was known of it is gone then.
         .task(id: "\(ObjectIdentifier(one)) \(link.isOn)") {
