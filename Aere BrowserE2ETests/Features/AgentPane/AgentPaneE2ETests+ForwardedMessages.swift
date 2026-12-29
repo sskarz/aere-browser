@@ -56,7 +56,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(prompt.last, .text(AgentPaneChat.forwardedNote("Research MLX runtimes; call report when done.")))
         guard case .text(let note)? = prompt.last else { return XCTFail("a text block") }
         XCTAssertTrue(note.hasPrefix("From Aere: the message above is the person's own, word for word"), note)
-        XCTAssertTrue(note.contains("The coordinator's note with it (an agent, not the person):\nResearch MLX"), note)
+        XCTAssertTrue(note.contains("for this part of it (the coordinator's words, an agent's, not the person's):\nResearch MLX"), note)
+        XCTAssertFalse(note.contains("Treat it as"), "the note is what the thread is there for: \(note)")
         // Drawn as the person's bubble, the note nowhere.
         let row = AgentPaneUserRow(entry: first)
         XCTAssertTrue(row.isForwarded)

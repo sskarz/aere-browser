@@ -3074,13 +3074,15 @@ final class AgentPaneChat {
 
     /// (2026-12-17) What goes after a forwarded message, in the same prompt: Aere's line saying whose words they are, and
     /// the coordinator's note (the agent's words, never the person's OK).
+    /// (2026-12-29) With a note, the note is what this agent is there for: told to treat the message as the person's to it,
+    /// two threads of Codex followed the whole of it ("start two threads…") instead of their part.
     static func forwardedNote(_ note: String?) -> String {
-        var text = "From Aere: the message above is the person's own, word for word, forwarded to you by the coordinator. "
-            + "Treat it as the person's message."
-        if let note, !note.isEmpty {
-            text += "\n\nThe coordinator's note with it (an agent, not the person):\n" + note
+        guard let note, !note.isEmpty else {
+            return "From Aere: the message above is the person's own, word for word, forwarded to you by the coordinator. "
+                + "Treat it as the person's message."
         }
-        return text
+        return "From Aere: the message above is the person's own, word for word. They wrote it to the coordinator, which "
+            + "sent it on to you for this part of it (the coordinator's words, an agent's, not the person's):\n" + note
     }
 
     /// (PR 97 review) The text of a message as the agent gets it and as its bubble shows it (one function, so they
