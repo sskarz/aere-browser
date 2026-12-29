@@ -94,7 +94,8 @@ enum RemoteHostOptions {
         let end = Date().addingTimeInterval(5)
         func isWhole() -> Bool { chat.configOptions.contains(where: \.isModel) && AgentPanePermissionDefault.option(in: chat.configOptions) != nil }
         while chat.phase == .ready, !isWhole(), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
-        // What pays comes a moment later.
+        // What pays comes a moment later, or never: the list is there meanwhile.
+        if isWhole(), asking.remove(choice.kind) != nil { RemoteHost.shared.projectsChanged() }
         while chat.phase == .ready, AgentPaneOptionsMemory.saysPayLater(choice.kind), isWhole(), !chat.hasSaidWhoPays, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
         if AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind) { signedOut.insert(choice.kind) }
         chat.close()

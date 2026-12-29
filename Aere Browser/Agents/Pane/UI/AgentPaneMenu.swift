@@ -89,7 +89,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             if oldValue.kind != item.kind || oldValue.title != item.title || oldValue.detail != item.detail
                 || oldValue.shortcut != item.shortcut || (oldValue.logo == nil) != (item.logo == nil)
                 || oldValue.value != item.value || oldValue.pay != item.pay { measuredWidth = nil }
-            if item.kind == .heading { setAccessibilityLabel(headingWords) }
+            if item.kind == .heading || item.pay != oldValue.pay { setAccessibilityLabel(headingWords) }
             isEnabled = item.isEnabled
             if item.kind == .choice || item.kind == .toggle { setAccessibilityValue(item.isOn ? "on" : "off") }
             if item.kind == .meter { setAccessibilityValue(item.value) }
@@ -128,7 +128,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             setAccessibilityValue(item.isOn ? "on" : "off")
         }
         if item.kind == .meter { setAccessibilityValue(item.value) }
-        if item.kind == .heading { setAccessibilityLabel(headingWords) }
+        if item.kind == .heading || item.pay != nil { setAccessibilityLabel(headingWords) }
         if item.kind == .fold { sayFold() }
         toolTip = item.help ?? item.detail
         if item.kind == .separator { setAccessibilityElement(false) }
@@ -207,6 +207,8 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(area)
         trackingArea = area
+        // (Scrolled away from under a pointer that rests, it isn't told that the pointer left.)
+        if isHovering, let window, !visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { isHovering = false }
     }
 
     override func mouseEntered(with event: NSEvent) { isHovering = true }
@@ -600,9 +602,12 @@ final class AgentPaneMenuView: FlippedDrawnView {
         let inside = card.insetBy(dx: 3, dy: 3), head = searchBox == nil ? 0 : Self.searchRoom
         searchBox?.frame = NSRect(x: 8, y: 8, width: card.width - 16, height: 30)
         scroll.frame = NSRect(x: inside.minX, y: inside.minY + head, width: inside.width, height: max(0, inside.height - head))
+        func place(_ width: CGFloat) { content.frame = NSRect(x: 0, y: 0, width: width, height: placed(width: width, apply: true) + 5) }
         let width = scroll.contentSize.width
-        let y = placed(width: width, apply: true)
-        content.frame = NSRect(x: 0, y: 0, width: width, height: y + 5)
+        place(width)
+        // With a mouse the scroller takes room of its own, and only once the rows are too many: it would stand on their ends.
+        if scroll.contentSize.width != width { place(scroll.contentSize.width) }
+        showPicked()
         if isRevealing, let details, let fold = rows.first(where: { $0.item.kind == .fold }) {
             // Its end, but never past the row that was pressed.
             let room = scroll.contentSize.height, top = fold.frame.minY, bottom = min(details.frame.maxY, top + room)
@@ -617,6 +622,15 @@ final class AgentPaneMenuView: FlippedDrawnView {
     }
 
     private var flashedHeight: CGFloat = 0
+    private var hasShownPicked = false
+
+    /// A long list opens at what is picked, with the heading that says what pays for it.
+    private func showPicked() {
+        guard !hasShownPicked, scroll.contentSize.height > 60, let at = rows.firstIndex(where: { $0.item.kind == .choice && $0.item.isOn }) else { return }
+        hasShownPicked = true
+        let row = rows[at].frame, top = rows[...at].last { $0.item.kind == .heading }?.frame.minY ?? row.minY
+        content.scrollToVisible(row.maxY - top <= scroll.contentSize.height ? NSRect(x: 0, y: top, width: 1, height: row.maxY - top) : row)
+    }
 
     /// Lays the rows out top to bottom (tiles next to each other in one row); returns the bottom.
     @discardableResult

@@ -801,11 +801,12 @@ final class AgentPaneComposerView: FlippedDrawnView {
             if let step = steps.first(where: { total(pills, $0) <= last }) { return BarPlan(short: step, lines: [line(pills, step, in: last)]) }
             return BarPlan(short: short, isTight: true, lines: [line(pills, short, tight: true, in: last)])
         }
-        // As many as fit on the first line, best with the model's name whole.
+        // As many as fit on the first line, best with the model's name whole. (Send is beside the last one only.)
+        let first = whole + metrics.side + metrics.beforeAction
         let splits = (1..<pills.count).reversed()
-        let split = splits.first { total(Array(pills[..<$0]), short) <= whole && total(Array(pills[$0...]), short) <= besideStop }
-            ?? splits.first { least(Array(pills[..<$0])) <= whole && least(Array(pills[$0...])) <= besideStop } ?? min(2, pills.count - 1)
-        return BarPlan(short: short, lines: [line(Array(pills[..<split]), short, in: whole), line(Array(pills[split...]), short, in: last)])
+        let split = splits.first { total(Array(pills[..<$0]), short) <= first && total(Array(pills[$0...]), short) <= besideStop }
+            ?? splits.first { least(Array(pills[..<$0])) <= first && least(Array(pills[$0...])) <= besideStop } ?? min(2, pills.count - 1)
+        return BarPlan(short: short, lines: [line(Array(pills[..<split]), short, in: first), line(Array(pills[split...]), short, in: last)])
     }
 
     private func barHeight(width: CGFloat) -> CGFloat {

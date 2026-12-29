@@ -186,6 +186,43 @@ final class AgentPayUnitTests: AereUnitTestCase {
         }
     }
 
+    /// In the narrowest panel the first of two lines is as long as the box: Send is beside the last one only.
+    func testTheFirstOfTwoLinesIsAsLongAsTheBox() {
+        let box = AgentPaneComposerView(frame: .zero)
+        box.agentButton.logo = AgentBrandLogo.forAgent("claude")
+        for (button, title) in [(box.agentButton, "Claude Code"), (box.modelButton, "Sonnet 4.5"), (box.permissionButton, "Ask first"), (box.optionsButton, "Think: High")] {
+            button.isHidden = false
+            button.title = title
+        }
+        box.modelButton.pay = AgentPay(.key, "API key")
+        box.frame.size = NSSize(width: 284, height: box.height(forWidth: 284))
+        box.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(box.optionsButton.frame.minY, box.agentButton.frame.minY, "two lines")
+        XCTAssertGreaterThanOrEqual(box.modelButton.frame.width, box.modelButton.width(short: true) - 0.5, "its name is whole")
+        XCTAssertLessThanOrEqual(box.modelButton.frame.maxX, box.sendButton.frame.maxX + 0.5)
+    }
+
+    func testAScrollerNeverStandsOnTheRowsEnds() throws {
+        let models = (0..<30).map { AgentPaneMenuItem(kind: .choice, id: "m\($0)", title: "Model \($0)", isOn: $0 == 25) }
+        let menu = AgentPaneMenuView(name: "model", items: [.models(of: "Anthropic", pay: goPlan)] + models.prefix(20) + [.models(of: "Groq", pay: shellKey)] + models.suffix(10))
+        let scroll = try XCTUnwrap(menu.subviews.compactMap { $0 as? NSScrollView }.first)
+        scroll.scrollerStyle = .legacy
+        menu.frame.size = NSSize(width: 300, height: menu.height(forWidth: 300))
+        menu.needsLayout = true
+        menu.layoutSubtreeIfNeeded()
+        XCTAssertLessThan(scroll.contentSize.width, scroll.frame.width, "it takes room")
+        for row in menu.rows { XCTAssertLessThanOrEqual(row.frame.maxX, scroll.contentSize.width) }
+        let picked = try XCTUnwrap(menu.row("m25")), heading = try XCTUnwrap(menu.rows.last { $0.item.kind == .heading })
+        XCTAssertTrue(scroll.documentVisibleRect.contains(picked.frame), "it opens at what is picked")
+        XCTAssertTrue(scroll.documentVisibleRect.contains(heading.frame), "with what pays for it")
+    }
+
+    func testAFreeModelsRowSaysSo() {
+        var free = AgentPaneMenuItem(kind: .choice, id: "a", title: "Big Pickle")
+        free.pay = AgentPay(.free, "Free")
+        XCTAssertEqual(AgentPaneMenuRow(item: free).accessibilityLabel(), "Big Pickle, Free")
+    }
+
     func testTheMenusHeadingSaysWhoAndWhatPays() throws {
         let choice = AgentPaneMenuItem(kind: .choice, id: "a", title: "Opus")
         let menu = AgentPaneMenuView(name: "Model", items: [.models(of: "Anthropic", pay: nil), choice])
