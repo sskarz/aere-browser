@@ -147,7 +147,7 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual(transcript.noteRows.first?.steps.count, 1)
         // Who reads further down stays where they are.
         late[1].foldsAnswer = true
-        late += (0..<80).map { said("Line \($0)") }
+        late += [person("Go on")] + (0..<80).map { said("Line \($0)") }
         transcript.reload(late)
         transcript.layoutSubtreeIfNeeded()
         transcript.contentView.scroll(to: NSPoint(x: 0, y: transcript.rows[40].frame.minY))
