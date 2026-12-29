@@ -115,8 +115,8 @@ enum ProjectMCPTools {
         + "working at the same time) with start_thread, one per independent part, all in the same turn, then combine "
         + "their reports for the person. Yourself, do only a quick answer, a few lookups in the project's files or "
         + "one small edit. First read the aere-projects skill. Parts are, for example, a mockup and a build, or several "
-        + "sites; work whose steps depend on each other goes to one thread. Tell the person what you started. You decide "
-        + "how many threads the work needs: there is no limit. Give a finished thread its next part with message_thread. Another "
+        + "sites; work whose steps depend on each other goes to one thread. Tell the person what you started. Give "
+        + "a finished thread its next part with message_thread. Another "
         + "project's coordinator is in Aere too: write to it with message_thread's project, not with your own tools for "
         + "other sessions. Only when the person asks to decide first, propose them with propose_threads instead. " + memoryRole
     }
@@ -574,7 +574,7 @@ enum ProjectMCPTools {
     }
 
     /// (2026-12-29) How many threads there are is the coordinator's choice, so it hears when the Mac can't take more at the moment.
-    static let shortOnMemory = "This Mac is short on memory: the thread starts when memory frees up or no other agent works, so don't wait for it in this turn."
+    static let shortOnMemory = "This Mac is short on memory: the thread starts when memory frees up or no other agent works."
 
     /// A thread by id: a running one, or one asleep since Aere restarted (its record; `wake` reopens it).
     enum Target {

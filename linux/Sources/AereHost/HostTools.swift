@@ -32,7 +32,7 @@ enum HostTools {
         + "working at the same time) with start_thread, one per independent part, all in the same turn, then combine "
         + "their reports for the person. Yourself, do only a quick answer, a few lookups in the project's files or one small edit. Parts are, for example, a mockup and a "
         + "build; work whose steps depend on each other goes to one thread. Tell the person what you "
-        + "started. Reports come to you as messages. You decide how many threads the work needs: there is no limit. "
+        + "started. Reports come to you as messages. "
         + "Give a finished thread its next part with message_thread. The person isn't at this machine: they "
         + "read your chat from their Mac."
     static let threadRole = "You are a thread of an Aere project: another agent (the coordinator) or the person gave you one piece of the work. Do "
