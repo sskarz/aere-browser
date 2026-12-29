@@ -14,7 +14,7 @@ names in code; plain-language settings; anything missing is set up for the perso
 - *(2026-12-16: the chat strip is gone; Sanskar: the sidebar's Chats already lists the chats.)* The pane's header
   names the chat on screen (as in the sidebar) after the agent's logo. You switch chats in the
   sidebar's Chats (or the new chat box's Recent, which lists the open ones with their state: "Working · 6 min",
-  "Needs you · Run npm test", "Waiting for a free slot (2nd in line)", "Resting · opens again when you pick it") and
+  "Needs you · Run npm test", "Waiting for memory to free up", "Resting · opens again when you pick it") and
   close one with ⌘W on the Agents side or the row's right-click ▸ Close Chat. *(Before: a strip of chips under the
   header, one per chat, with "+N more" and a × on the chat on screen.)*
 - **New Chat** opens the picker for another chat; the chat on screen goes on (an empty chat that isn't
@@ -52,7 +52,7 @@ names in code; plain-language settings; anything missing is set up for the perso
   (`AgentChatFolders.unseen`): Claude Code keeps a folder for every folder it was started in. The list of an agent's earlier chats leaves them out.
 - **The pane's ×, ⇧⌘A and the chat tab's ×** put the pane away: chats that were talked in go on (and rest when idle);
   empty ones end. A new chat with something written and not sent is what opens again, else the chat used last. Closing the window, switching Agents off, or `close(animated:)` ends every chat.
-- **Settings ▸ AI Agents ▸ Agent chat pane ▸ "Agents working at once"**: Automatic (by this Mac's memory) or 1–8.
+- **As many chats and threads work at once as you like.** *(2026-12-29. Before: Settings ▸ "Agents working at once", 1–8.)*
 
 ## How it works
 
@@ -129,15 +129,20 @@ names in code; plain-language settings; anything missing is set up for the perso
   again, or check it's signed in." (`AgentChatError.timedOut`, no method names); internal states are plain sentences
   (`.notReady`). An agent that exits while starting is reported by the start itself (a timeout or sign-in wins over
   "The agent stopped"). Messages from the Lead waiting for a chat that fails are dropped with a notice.
-- `AgentRunSlots` (app-wide): a turn takes a slot while it runs; a message sent with every slot taken waits
-  (`AgentPaneChat.Phase.waiting`) and starts, oldest first, when one frees. Automatic limit: 2 below 16 GB, 3 on 16 GB,
-  4 on 24 GB, 6 on 32 GB+. While macOS reports memory pressure (a `DispatchSource` memory-pressure watcher that exists
-  only while a chat is open, reading `kern.memorystatus_vm_pressure_level` on each event) chats take
-  turns one at a time (`effectiveLimit` 1): a lone message still starts, a second waits ("waiting for memory"); a
-  running one is never stopped. macOS sends "normal" only to apps it warned since its last 25 s re-warning round, so
-  a tight reading is checked against the kernel's level on each new message and every 5 s while one waits for memory
-  (`recheckKernel`). (2026-12-19: pressure used to stop every turn and a missed "normal" was never noticed, so a
-  friend's beta 42 sat on "waiting for memory" with plenty free.) Stop takes a waiting message back.
+- `AgentRunSlots` (app-wide) *(2026-12-29: no limit on how many work at once; the person or a coordinator decides how many to
+  start. Before, 1–8 slots by the Mac's memory or a setting)*: every turn starts at once. While macOS reports memory pressure
+  (a `DispatchSource` memory-pressure watcher that exists only while a chat is open, reading
+  `kern.memorystatus_vm_pressure_level` on each event) chats take turns one at a time: a lone message still starts, a second
+  waits ("waiting for memory", `AgentPaneChat.Phase.waiting`), oldest first; a running one is never stopped, and Stop takes a
+  waiting message back. macOS sends "normal" only to apps it warned since its last 25 s re-warning round, so a tight reading is
+  checked against the kernel's level on each new message and every 5 s while one waits for memory (`recheckKernel`); the same
+  check finds memory that is tight before macOS told Aere (it warns its apps one by one).
+  (2026-12-19: pressure used to stop every turn and a missed "normal" was never noticed, so a friend's beta 42 sat on "waiting
+  for memory" with plenty free.) A project's threads load their agents' programs four at a time (`waitToStart`, each for 10 s
+  at most, so one that hangs holds nobody up), and under pressure only while nothing works. What the person
+  opens or writes to loads at once; under pressure their message then waits for its turn like any other, where Stop takes it back.
+- **What many at once need:** 512 connections to the bridge (`AgentBridgeLimits.maxConnections`) and room for as many open files
+  (`AgentOpenFiles.makeRoom`: macOS gives an app 256). Past eight idle agents in a window the ones used longest ago rest.
 - **Resting** (`AgentPaneChat.rest()` / `wake()`): a ready chat idle for 10 minutes (`restAfter`) closes its agent's
   program and MCP key; its transcript, browser session and agent tabs stay. Only agents that reopen sessions
   (`canLoadSessions`), and only once the session is on the agent's disk (Claude Code and Codex write it with the first
@@ -181,13 +186,13 @@ names in code; plain-language settings; anything missing is set up for the perso
 - A Project Space attaches a folder to a Space: its threads are chats whose `AgentChatWorkplace` comes from the Space
   instead of the picker. Nothing in `Agents/Pane/Chats/` knows about windows or the pane.
 - The Lead's tools (step 3) start and message chats: `AgentPaneController.startChat(_:workplace:)` and
-  `AgentPaneChat.send` are the entry points, and `AgentRunSlots` already bounds what they can start.
+  `AgentPaneChat.send` are the entry points, and `AgentRunSlots` holds them back only while the Mac is short of memory.
 
 ## Tests
 
 `AgentPaneE2ETests+SeveralChats.swift`: several chats side by side (the header naming the chat on screen, switching
-from Recent, a background chat working, closing one), the pane's × keeping talked-in chats, the run limit (waiting, starting when a
-slot frees, Stop on a waiting message, memory pressure), the automatic limit and Settings row, resting and waking (no
+from Recent, a background chat working, closing one), the pane's × keeping talked-in chats, waiting while memory is short (starting
+when the others are done or memory eases, Stop on a waiting message), resting and waking (no
 rest before the first message, the transcript not replayed twice, a fresh key for the same session, waking from
 Recent), the folder line (none by itself, the menu, recent and gone folders, the search, a started chat's
 menu), the agent's title, its own copy on a real git project

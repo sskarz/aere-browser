@@ -76,8 +76,9 @@ enum ProjectThreadSafety {
         return names
     }
 
-    /// "t1, t2 and you".
+    /// "t1, t2 and you"; of many only the first ("t1, t2, t3, t4, t5, t6 and 12 more").
     nonisolated static func list(_ names: [String]) -> String {
+        guard names.count <= 8 else { return names.prefix(6).joined(separator: ", ") + " and \(names.count - 6) more" }
         guard names.count > 1 else { return names.first ?? "" }
         return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
     }

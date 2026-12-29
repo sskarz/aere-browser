@@ -592,8 +592,11 @@ extension SidebarLayoutE2ETests {
             // (2026-12-13) The profile pill and the Archived Tabs button left the footer, and Downloads shows there
             // only while something downloads: their cards open by the +, whose menu offers them.
             ("profiles", sidebar.newSpaceButton, { browser.showProfileSwitcher() }),
-            ("archive", sidebar.newSpaceButton, { browser.showArchiveDrawer() }),
-            ("downloads", sidebar.newSpaceButton, { browser.showDownloads() }),
+            // (2026-12-27) The Library stands at the window's edge and pushes the sidebar aside; the recent downloads are at
+            // their own button.
+            ("archive", nil, { browser.showArchiveDrawer() }),
+            ("library", nil, { browser.showDownloads() }),
+            ("downloads", sidebar.libraryButton, { browser.showDownloadsMenu() }),
             ("site settings", sidebar.sitePermissionsButton, { browser.showSiteSettings() }),
             ("boosts", sidebar.sitePermissionsButton, { browser.showBoosts() }),
             ("space editor", nil, { browser.showSpaceEditor(editing: browser.currentSpaceID) }),

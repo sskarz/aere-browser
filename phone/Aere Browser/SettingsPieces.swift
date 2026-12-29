@@ -178,7 +178,7 @@ private final class SheetWidthController: UIViewController {
     }
 }
 
-private struct RoundButton: View {
+struct RoundButton: View {
     let icon: PenIcon
     let name: String
     let action: () -> Void

@@ -37,7 +37,7 @@ extension BrowserShellE2ETests {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { DownloadCenter.isPartialFileName($0, orRest: true) }
     }
 
-    /// Pause from the tag and from the Downloads card, Resume from the card: the bytes so far wait under a hidden name
+    /// Pause from the tag and from the recent downloads, Resume from there: the bytes so far wait under a hidden name
     /// (never the real one), the row says "Paused — N %", Resume asks for the rest only (a Range request) and the file
     /// is complete and correct. Cancel while paused removes the kept bytes.
     func testPauseAndResumeCarryOnFromTheBytesSoFar() async throws {
@@ -85,7 +85,7 @@ extension BrowserShellE2ETests {
         XCTAssertTrue(footerKept, "Downloads stays in the footer while paused: \(String(describing: footerButton.accessibilityValue()))")
         XCTAssertFalse(footerButton.isHidden)
         let firstKeptSize = try XCTUnwrap(DownloadCenter.fileSize(try XCTUnwrap(item.partialFile)))
-        // The Downloads card: "Paused — N %", Resume and Cancel.
+        // The recent downloads: "Paused — N %", Resume and Cancel.
         XCTAssertTrue(driver.pressElement(identifier: "aere.sidebar.libraryButton", in: window))
         let row = try XCTUnwrap(driver.findView(identifier: self.downloadID(.row, "slow.bin"), in: window))
         XCTAssertEqual(row.accessibilityValue() as? String, "Paused — \(Int((kept * 100).rounded())) %")
@@ -99,7 +99,7 @@ extension BrowserShellE2ETests {
         XCTAssertEqual(log.ranges(for: "/dl/slow.bin").first, "bytes=\(firstKeptSize)-", "The rest after the bytes on disk")
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path), "Nothing incomplete under the real name while it runs")
 
-        // Pause again from the card, then Resume, to the end.
+        // Pause again from there, then Resume, to the end.
         let further = await waitUntil(timeout: 8) { item.progress > kept + 0.05 }
         XCTAssertTrue(further, "It carries on from where it stopped (\(item.progress) vs \(kept))")
         XCTAssertGreaterThanOrEqual(item.progress, kept - 0.001, "Never back to 0 on a server that honours ranges")

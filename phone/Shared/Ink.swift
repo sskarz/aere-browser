@@ -360,12 +360,10 @@ nonisolated private struct PenRound: Shape {
     }
 }
 
-/// For as long as something works: ink that runs along a line.
+/// For as long as something loads: ink that runs along a line, as wide as how much of it is there where that is known. (What works has an `InkTrail`.)
 struct InkLine: View {
     var color = Color.signal
     var line: CGFloat = 2.6
-    /// Fades in at its start, as if it came out of the paper.
-    var isSoft = true
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
@@ -375,7 +373,6 @@ struct InkLine: View {
                 .opacity(isCalm ? 0.65 + 0.35 * cos(seconds * .pi) : 1)
         }
         .clipped()
-        .mask { if isSoft { LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: UnitPoint(x: 0.6, y: 0.5)) } else { Rectangle() } }
         .accessibilityHidden(true)
     }
 }
@@ -405,7 +402,7 @@ struct WorkingLine: View {
     let text: String
     var body: some View {
         HStack(spacing: 12) {
-            InkLine().frame(width: 46, height: 14)
+            InkTrail().frame(width: 46, height: 14).accessibilityHidden(true)
             Text(text).contentTransition(.opacity)
         }
         .animation(.fade, value: text)

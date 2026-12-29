@@ -7078,3 +7078,93 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** What is written under a question is its answer, once. Rules and exceptions: `docs/features/coordinator-inbox.md`, Cards.
 - **Verification:** `testAMessageUnderAnAskPersonQuestionIsTheOnlyAnswer`, `testAMessageUnderCodexsQuestionGoesBackInItsForm`, `testAMessageUnderAQuestionThatHoldsTheTurnAnswersIt`, `testWhatAMessageDoesNotAnswer`, `testAMessageUnderAskPersonsCardAnswersIt` (Mac), `testAMessageUnderAQuestionIsItsAnswer` (Linux).
 - **Lesson:** Two places to write on one screen are one conversation to the person. Whatever is asked there can be answered in either.
+
+### 2477. Opening the marketplace crashed Aere, only in a released build (2026-12-29)
+- **Area:** Swift concurrency, Release builds
+- **Symptom:** Issues #451 and #454: `__cxa_pure_virtual`, or a bad access in `swift::TaskGroup::offer`, on a background thread with no frame of Aere's in it. Every test passed. An optimized `main` crashed in 3 of 5 fresh starts, with both stacks.
+- **Root Cause:** Swift 6.4.4 with `-O`. A task group's child returned a tuple from both its `do` and its `catch`, with the same value first (`(path, .success(…))`, `(path, .failure(…))`). The optimizer dropped the store of `path` where nothing was thrown. A tuple whose `String` is empty memory reads as nil, which is how a group says that it is done: the group was taken down while its other children still ran, and their answers went to a group that was gone. With an `Int` first nothing crashes, but the number is wrong. It isn't only groups: a plain `Task` or `Task.detached` of that shape loses the value too.
+- **Files / Symbols:** `ProjectMarketplace.codexPublicList`, `CodexManifestReads`.
+- **Fix / Mitigation:** The children return nothing and leave what they read behind a lock. No other task in the app or the iPhone apps has that shape.
+- **Verification:** A copy of the old code built with `-O` ended early in 300 of 300 rounds and stopped 10 of 17 runs; the new one lost nothing. `testOpenAIsManifestsAreAskedForEightAtATime`, `testCancellingOpenAIsMarketplaceStopsAskingForManifests` (unit tests are built without `-O`, so they can't see the fault itself).
+- **Lesson:** Don't return a tuple from both a `do` and its `catch` in a task: put the outcome in a variable and return once. A crash that no test sees may be the optimizer's: `tools/playtest/pt build --release` is optimized like the one people get.
+
+### 2478. Six threads at most, however much work there was (2026-12-29)
+- **Area:** Aere Agents, projects
+- **Symptom:** A coordinator could have six threads, and 1–8 agents worked at once by the Mac's memory. Someone with a lot of work and a big plan couldn't use either.
+- **Root Cause:** Fixed numbers stood in for "don't take the Mac down". Several smaller ones hid behind them, sized for six: 16 connections to the bridge, macOS's 256 open files for an app, 3 messages a minute into one chat, 5 waiting messages for a coordinator, 6 notes without the person, 20 reports kept, and a merge check of every branch against every other after each report.
+- **Files / Symbols:** `AgentRunSlots`, `AgentBridgeLimits.maxConnections`, `AgentOpenFiles`, `ProjectMessageGuard.allowance`, `ProjectInbox`, `ProjectThreadMerge.knownConflicts`; on Linux `HostRoom`.
+- **Fix / Mitigation:** The limit, its counter and its setting are gone; the coordinator decides. What protects the Mac looks at the Mac: while macOS reports memory pressure agents take turns, and threads load four at a time. The guards against agents that go on for ever count for each pair or each thread, not for the whole project; threads that a coordinator starts while it answers notes give it some more room, up to a point, and the chat says when they wait for the person. Notes that have to go are the ones about branches, not reports.
+- **Verification:** `testFortyThreadsWorkAtOnce`, `testAnyNumberOfTurnsWorkAtOnce`, `testManyStartsGoAFewAtATimeAndAllOfThemGo`, `testAStartWaitsWhileMemoryIsTightAndSomethingWorks`, `testMessagesWaitOnlyWhileMemoryIsTight`, `testAThreadForEveryNoteDoesNotGoOnForEver`, `testManyBranchesThatClashLeaveEveryReportInTheNotes`, `ProjectManyThreadsUnitTests`; on Linux `testManyThreadsStartedTogetherAllWork`, `testAgentsTakeTurnsWhileMemoryIsShort`.
+- **Lesson:** When a limit goes, look for every number that was only right because of it. Measure what a limit is for (memory) instead of counting what usually causes it.
+
+### 2479. An answer to another project's thread had no address to go to (2026-12-29)
+- **Area:** Agent projects, writing to other projects
+- **Symptom:** A thread's message to another project arrived as "From thread t1 of “Browser” (an agent, not the person):", without Aere's line that says where an answer goes. Nobody could answer it.
+- **Root Cause:** While "Answer your other projects" is off, `withoutTakenBackAnswer` takes back what a waiting message allowed. It put the sender's short name in place of the sender. Since the sender also has the address (`chat-1a2b3c4d`), that took the address away from every message of a thread, or of a chat outside projects.
+- **Files / Symbols:** `AgentPaneChat.withoutTakenBackAnswer`, `ProjectOutsider.source(mayAnswer:)`, `plainSource`.
+- **Fix / Mitigation:** Only a message that allowed an answer is changed, and only that part of its sender.
+- **Verification:** `testAThreadWritesToAnotherProjectAndGetsTheAnswer`, `testAChatOutsideProjectsWritesToOneAndGetsTheAnswer` (now with the switch off too).
+- **Lesson:** A name for people is never written back as the value. And a test that turns a switch on needs the same step with it off: the one for chats outside projects passed because of the switch.
+
+### 2480. Codex's Auto asked for everything in one folder and nothing in another (2026-12-27)
+- **Area:** Agent chats, Codex
+- **Symptom:** Sanskar: Codex is stopped by its sandbox all the time, unlike the other agents. A commit failed, or a card came for each step, or a step just failed with no way to allow it.
+- **Root Cause:** Aere's Auto said when Codex should ask and what its sandbox allows, but not who answers (`approvalsReviewer`). Codex then took the person in a folder it doesn't trust and its own reviewer in one it does. What the reviewer refused came as `item/autoApprovalReview/completed`, which Aere didn't read. Auto also sent a sandbox without the person's own network and folder settings.
+- **Files / Symbols:** `CodexAppServerClient.presets`, `workspacePolicy`, `AgentChatHeld`, `AgentPaneChat.hold`, `HostChat.hold`.
+- **Fix / Mitigation:** Auto is always Codex's own "Approve for me", "Ask for approval" is a mode of its own, and a refusal is a card with Allow Once.
+- **Verification:** `testCodexsAutoHasItsOwnReviewerAndKeepsThePersonsNetwork`, `testWhatCodexHeldBackCanBeAllowed`, `testWhatTheAgentsReviewerHeldBackIsAllowedOnce` (Linux); with codex-cli 0.180.0 and a stand-in model through the Linux host: a commit and a file outside the folder, each refused, allowed, and then done.
+- **Lesson:** A setting left out isn't neutral: the agent fills it in from something the person doesn't see. And what a client can do has to go through `AgentPaneDeferredClient` too: Allow Once passed every test and never reached Codex in the app, as steering once did (`testTheDeferredClientPassesOnWhatIsAllowed`).
+
+### 2481. Nobody could tell whether a chat ran on a plan or on an API key (2026-12-27)
+- **Area:** the agents' message box and model menu, Aere Agents
+- **Symptom:** The same model on the OpenCode Go plan and on a key looked the same; Claude Code used a key from the shell instead of the subscription without a word.
+- **Root Cause:** The narrow box cut the provider off the model's name, and what the agents say about the account was read for the usage meter only.
+- **Files / Symbols:** `AgentPay`, `OpenCodePay`, `OpenCodePayLook`, `AgentPayTag`, `PayTag`, `AgentChatConfigOption.grouped`.
+- **Fix / Mitigation:** What pays belongs to each model choice and is shown on the model, on the Mac and the iPhone.
+- **Verification:** `AgentPayUnitTests`.
+- **Lesson:** What is cut off a name to make room may be the part that costs money. Give it a place of its own before shortening.
+
+### 2482. OpenCode's steps read "Websearch" and "Execute" (2026-12-27)
+- **Area:** Agent chats, Mac, iPhone and Linux
+- **Symptom:** A long list of rows that all said "Websearch", "Ran a script" or "Execute", while other agents' steps read "Searched the web for …".
+- **Root Cause:** OpenCode sends the search words in the step's input, but with the kind "other", and only steps of the kinds "search" and "fetch" were read. Its "Execute" comes with an empty input first, so the bare name showed until the code arrived. The Linux host had no words at all, only a count.
+- **Files / Symbols:** `AgentStepWords.phrase(of:)`, `isWeb`, `script`, `HostChat`.
+- **Fix / Mitigation:** The words are in one place, shared by all, and go by what the step holds before its kind. A step without a name yet isn't said at once.
+- **Verification:** `AgentStepLineUnitTests`, `AgentPaneToolTextUnitTests`. Found in OpenCode's own program, not in a live chat.
+- **Lesson:** A harness's "kind" is a hint. Read what the step carries.
+
+### 2483. After Stop, a step read as a failure (2026-12-29)
+- **Area:** Agent chats, Mac, iPhone and Linux
+- **Symptom:** "Couldn't wait 30 seconds" after the person pressed Stop, with Claude Code, OpenCode and Antigravity.
+- **Root Cause:** Only steps still open at the turn's end were marked as stopped. These agents report the step as failed first and end the turn right after.
+- **Files / Symbols:** `AgentPaneChat.settleTurnTools`, `AgentChatToolCall.wasCutOff(by:)`, `HostChat.settleRows`.
+- **Fix / Mitigation:** The time of the Stop is kept for its turn: what failed since then was stopped.
+- **Verification:** `testStopIsNoFailureOfTheStepItEnds`, `testStepsAboveACardRunOnlyAsLongAsTheyDo`, and the four real agents on the Mac mini.
+- **Lesson:** A stand-in agent ends a turn the way its writer imagined. Try Stop with each real one.
+
+### 2484. The ink line stuttered on the iPhone while an answer came in, and ran the wrong way (2026-12-29)
+- **Area:** Aere Agents
+- **Symptom:** While an agent worked, the line at the end of the chat jerked, and it ran into the red pen instead of out of it.
+- **Root Cause:** The phone had a drawing of its own, made anew on the main thread for every frame. Each few words that came laid the page out on the same thread. It was also not what was picked for the Mac ("Paper Feed"), where the pen stays and the paper goes.
+- **Files / Symbols:** `InkTrail`, `InkTrailView` (new), `InkFeedLayer` (linked into `phone/Shared`), `InkFeedView` (a file of its own, AppKit), `WorkLine`.
+- **Fix / Mitigation:** Both apps draw it with the Mac's layer, which Core Animation moves without the app. The view starts it again when it comes back to a window or the app to the front.
+- **Verification:** In a simulated iPhone 17 Pro, light and dark: the ink runs out of the pen while an answer comes, rests while a step waits for permission and goes on without a jump.
+- **Lesson:** What moves for as long as something works never runs on the thread that does the work.
+
+### 2485. Return on a Bluetooth keyboard ended the writing instead of sending (2026-12-29)
+- **Area:** Aere Agents
+- **Symptom:** With a real keyboard on an iPhone, Return didn't send, and nothing else could be done by key.
+- **Root Cause:** A SwiftUI field of several lines takes a real Return as its end, also when `onKeyPress` has handled it: it submits and gives the focus up, ⇧Return too. No shortcut was there at all.
+- **Files / Symbols:** `realKeys`, `ShortcutKey` (`phone/Shared/RealKeyboard.swift`), `Shortcuts`, `AppModel.press(_:in:setup:open:send:)`, `isOnTop`, `isCovered`.
+- **Fix / Mitigation:** Return sends, with ⇧ or ⌥ it makes a line, `onSubmit` gives the field its focus back, and the "/" list has the Mac's keys. iOS looks for a shortcut in all that is on the screen, also behind a sheet, a card or an alert, so each asks first whether its page is the one that is seen (`coversPages` for alerts). ⌘, is iOS's own for its Settings app wherever the app has none, so it is replaced in the menu (`SettingsKey`).
+- **Verification:** `testTheArrowKeysStayInWhatWasFound`; by hand with real key events in a simulated iPhone: lines, one send, the next letters at once, the "/" list, `/rename`, and every shortcut behind a card, a sheet, the sidebar and two alerts. Not with a real keyboard. Known: with the keyboard on the screen up as well, an alert often doesn't get Esc or Return.
+- **Lesson:** A shortcut has no place on the screen. It has to know by itself what lies over it.
+
+### 2486. A chat on the iPhone went to its end by itself, or stopped following an answer (2026-12-29)
+- **Area:** Aere Agents
+- **Symptom:** Sanskar: the chat keeps scrolling up by itself while the keyboard is up. In a simulator: someone reading further up was pulled to the end; at the end, the page stayed where it was while an answer went on, up to 4,900 points behind, for good.
+- **Root Cause:** Two. (1) When the line to the Mac broke, the chat went to its end wherever the reader was, each time. For a question or a message that failed, "near the end" was measured without the keyboard, so with it up a reader 390 points further up counted as near. (2) When words come, iOS may report the page's new place and leave the page where it is. The next words then start from a page that isn't at its end, and `.defaultScrollAnchor(.bottom, for: .sizeChanges)` lets go. It takes a busy app or, more often, a finger on the page: not every touch does it.
+- **Files / Symbols:** `ChatView`, `Seen.keepsEnd`, `lowest`, `returns`.
+- **Fix / Mitigation:** The chat remembers that it goes along with its end, until somebody moves it up, by the place the scroll view really has. Whatever leads to the end asks that first, and if iOS has let go, the chat goes back there softly, never under a finger.
+- **Verification:** In a simulated iPhone 17 Pro with a log of every frame. Many tiny pulls in one answer: the end lost for good in 2 of 2 runs before, in none of 3 after. A line that breaks and a question while reading further up: pulled to the end before, not after. Not seen on a real iPhone, so it isn't certain that this is all of what Sanskar saw.
+- **Lesson:** "Is it at the end" can't be asked of one moment in a page that grows. Keep what the reader wants, and change it only by what the reader does.

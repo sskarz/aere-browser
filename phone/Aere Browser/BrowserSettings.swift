@@ -28,6 +28,7 @@ struct BrowserSettings: View {
                 PrivacyCard()
             }
         }
+        .asksInSheet(isTurningOff)
         .background {
             Color.clear.alert("Turn sync off on this iPhone?", isPresented: $isTurningOff) {
                 Button("Turn Off") {

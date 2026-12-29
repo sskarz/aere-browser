@@ -15,6 +15,7 @@
 //      GET    /api/integration/{id}/connect/oauth/{attempt}            → {status: pending | complete | failed {message} | expired}
 //      POST   /api/integration/{id}/connect/oauth/{attempt}/complete   {code} (a code-based sign-in, or the pasted address)
 //      DELETE /api/integration/{id}/connect/oauth/{attempt}            Cancel
+//      GET    /api/model                                               what each model costs (`OpenCodePayLook`)
 //      DELETE /api/credential/{credential}                             signs one account out (answers 204, nothing else)
 //
 //  Only OAuth sign-ins are offered here: API keys stay in Settings' "Your own keys", which OpenCode already reads. The
@@ -226,6 +227,20 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
         return Self.accounts(list)
     }
 
+    /// What pays for its models. `saved`: the variables that hold a key saved in Aere.
+    func pay(saved: Set<String>) async throws -> OpenCodePay {
+        let integrations = try await list()
+        guard !integrations.isEmpty else { throw OpenCodeSignInError.badResponse("OpenCode's provider list stayed empty.") }
+        // (It listens before it has them.)
+        var models: [[String: Any]] = []
+        let deadline = Date().addingTimeInterval(Self.listTimeout)
+        while models.isEmpty, let list = try? await send("GET", ["api", "model"]) as? [[String: Any]] {
+            models = list
+            if list.isEmpty { if Date() >= deadline { break } else { try await Task.sleep(for: .milliseconds(250)) } }
+        }
+        return OpenCodePay(integrations: integrations, models: models, saved: saved, hasLocalKey: saved.contains(AgentOpenCodeEnvironment.localKeyVariable))
+    }
+
     private func list() async throws -> [[String: Any]] {
         let deadline = Date().addingTimeInterval(Self.listTimeout)
         var last: [String] = []
@@ -259,7 +274,9 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
 
     public func status(_ attempt: OpenCodeSignInAttempt) async throws -> OpenCodeSignInStatus {
         let data = try await send("GET", ["api", "integration", attempt.integrationID, "connect", "oauth", attempt.attemptID])
-        return Self.status(data as? [String: Any])
+        let status = Self.status(data as? [String: Any])
+        if status == .complete { await OpenCodePayLook.shared.signInsChanged() }
+        return status
     }
 
     /// Hands OpenCode the code (or the browser's address) the person pasted.
@@ -271,6 +288,7 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
     /// Signs one account out: OpenCode forgets that sign-in.
     public func signOut(_ account: OpenCodeAccount) async throws {
         _ = try await send("DELETE", ["api", "credential", account.credentialID])
+        await OpenCodePayLook.shared.signInsChanged()
     }
 
     public func cancel(_ attempt: OpenCodeSignInAttempt) async {
@@ -285,10 +303,10 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
             && text.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
     }
 
-    /// What Aere may ask: the integration routes, and of the stored sign-ins only to forget one (reading them gives secrets).
+    /// What Aere may ask: the integration routes, the models, and of the stored sign-ins only to forget one (reading them gives secrets).
     static func mayAsk(_ method: String, _ segments: [String]) -> Bool {
         guard segments.first == "api", segments.count >= 2, segments.allSatisfy(isSafeSegment) else { return false }
-        return segments[1] == "integration" || (method == "DELETE" && segments[1] == "credential" && segments.count == 3)
+        return segments[1] == "integration" || (method == "GET" && segments == ["api", "model"]) || (method == "DELETE" && segments[1] == "credential" && segments.count == 3)
     }
 
     /// One request; the answer's `data` member (or nil for 204). Never sent anywhere but the server's 127.0.0.1 port.

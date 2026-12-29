@@ -9,9 +9,10 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | What | When it is in the prompt | Size (estimated) | Cache-safe because |
 |---|---|---|---|
 | Browser tools (`AgentMCPTools`, 21) | every request of every Aere chat | ≈ 1,800 tokens | fixed text; sorted JSON keys; one list per connection |
-| Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,600 (2026-12-18: `resolve_thread`; 2026-12-24: `message_thread`'s `project`), thread ≤ 850 (+ ask_person ≤ 300 for agents without their own question tool) | as above; the set depends only on the chat's role |
+| Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,600 (2026-12-18: `resolve_thread`; 2026-12-24: `message_thread`'s `project`, since 2026-12-29 in a thread's too), thread ≤ 850 (+ ask_person ≤ 300 for agents without their own question tool) | as above; the set depends only on the chat's role |
 | Project `memory` tool ([project-memory.md](project-memory.md)) | every request of a project chat | ≤ 300 | as above |
 | `memory` for chats outside projects ([earlier-chat-and-memory.md](earlier-chat-and-memory.md)) | every request of a chat outside projects, while "Remember across chats" is on | tool ≤ 300, its line in the instructions ≤ 65 | settled when the chat connects; the line changes once, with the first note |
+| `message_thread` for chats outside projects ([project-to-project.md](project-to-project.md)) | every request of a chat outside projects, in a profile that has projects | tool ≤ 150, its line in the instructions ≤ 65 (a thread's role has one like it, within its 310) | settled when the chat connects |
 | `earlier_chat` | every request of a chat that carries on from another | tool ≤ 200, its line ≤ 65 | only those chats have it, from their first connection on |
 | Server `instructions` (+ the role) | every request (harnesses put it in the system prompt) | base ≤ 250, role ≤ 310 (2026-12-17: + one sentence asking for `view /memories`), a coordinator's ≤ 340 (2026-12-24: + how to reach another project) | fixed per connection (sent once at `initialize`) |
 | Codex project chat's role note (`ProjectMCPTools.coordinatorNote` / `threadNote`) | every request of a Codex project chat, as its developer instructions, before the person's own | ≤ 320 characters (≈ 90 tokens); a coordinator's ≤ 600 while the person has "Answer your other projects" on (2026-12-24) | fixed per chat role and that switch; set when the thread starts or reopens |
@@ -20,7 +21,7 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | Background memory tidy (its own hidden session) | at most once a day per busy project, once a week while nobody saves to its memory (2026-12-26), ≤ 15 minutes | only `memory`, `list_chats`, `search_chats` and a one-line role (no browser tools) | a session of its own: no other chat's cache is touched |
 | `aere-projects` skill description | every session of that agent on the Mac, in Aere or not | ≤ 320 characters | changes only when Aere updates |
 | `aere-projects` skill, whole | once in every coordinator and thread (the role tells them to open it) | ≤ 7,500 characters (`ProjectSkill.maxCharacters`; 7,109 on 2026-12-26, ≈ 1,800 tokens. It had grown from 6.9 KB to 13.8 KB in ten days while this line still said ≈ 1,500 tokens and nothing checked it) | the agent's own skill loading |
-| Thread notes to the coordinator | one appended user turn per batch | six notes ≤ 800 tokens | appended at the end, never edits earlier text |
+| Thread notes to the coordinator | one appended user turn per batch | six notes ≤ 800 tokens; while other threads work, up to 90 more that say who does (2026-12-29) | appended at the end, never edits earlier text |
 | Messages between agents | appended user turns ("From thread t2 (an agent, not the person):") | the sender's words | appended |
 | Tool results (list_threads, read_thread …) | after the call, in the conversation | read_thread ≤ 12,000 characters | appended |
 
@@ -43,8 +44,11 @@ an agent's instructions. Switching it costs a Codex coordinator one uncached req
    ("who is it for") is only in `message_thread`, the one tool both roles have.
 4. **Append, don't edit.** Updates reach an agent as new user turns, labelled as Aere's or another agent's.
 5. **Fewer extra turns.** Every note batch is a coordinator turn that re-reads its whole conversation from cache, so
-   notes are batched (20 s), wait for the coordinator to be idle, and wait while other threads still work (at most 2
-   min; not for a thread that needs the person or failed). See [coordinator-inbox.md](coordinator-inbox.md).
+   notes wait for the end of their own thread's turn and the checks after a report (at most 20 s each), for the
+   coordinator to be idle, and while other threads still work (at most 20 s), and go together. Those about a thread that
+   needs the person or failed wait only 5 s for others of their kind. See [coordinator-inbox.md](coordinator-inbox.md).
+   A batch whose answer was folded costs at most one turn more, for the person's one message, and usually none: the last
+   thread's own note is that turn.
 6. **Small results.** Tool results are short text, with long content behind a read call (`read_thread`, resources).
 7. **A thread is a whole agent.** Each one loads its harness's own prompt, Aere's tools and the skill before it does
    anything, so it is for work that is worth that: changes to files, Aere's browser, more than a few minutes, another agent, or

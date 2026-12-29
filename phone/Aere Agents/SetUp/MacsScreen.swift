@@ -2,7 +2,8 @@
 //  MacsScreen.swift
 //  Aere Agents
 //
-//  The Macs this iPhone was let in by: add one, take one off, and the notes of each (`NotesScreen`).
+//  The Macs this iPhone was let in by: add one, take one off, and the notes of each (`NotesScreen`). And whether allowing asks for
+//  the phone's owner (`OwnerSwitch`).
 //
 
 import AereAgentKit
@@ -33,6 +34,7 @@ struct MacsScreen: View {
         NavigationStack(path: $pages) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    OwnerSwitch().padding(14).onInk()
                     ForEach(links) { link in
                         VStack(alignment: .leading, spacing: 12) {
                             HStack(spacing: 12) {
@@ -72,7 +74,7 @@ struct MacsScreen: View {
             // (Behind it, so that only the question's button is in ink.)
             .background {
                 Color.clear.alert("Take \(removing?.name ?? "") off this iPhone?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, presenting: removing) { link in
-                    Button("Remove") { app.goHome(); Alerts.shared.forget(link); app.macs.remove(link) }
+                    Button("Remove") { app.goHome(); Alerts.shared.restIfUnused(but: link); app.macs.remove(link) }
                     Button("Cancel", role: .cancel) {}
                 } message: { _ in Text("To shut this iPhone out there too, take it off in Aere: Settings, Your Machines.") }
                     .inkQuestion()

@@ -58,7 +58,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Notes](features/m14-notes.md) ·
 [Live Folders](features/m14-live-folders.md) ·
 [Capture](features/m14-capture.md) ·
-[Library drawer](features/library-drawer-2026-12-14.md) ·
+[Library drawer](features/library-drawer-2026-12-14.md) · [how it pushes in](features/library-push.md) ·
 [onboarding and import](features/onboarding.md) ·
 [First Ink: the first-launch welcome](features/first-ink.md) ·
 [disk image window and install card](features/install-card.md) ·
@@ -72,7 +72,8 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [floating sidebar hide](features/fixround-2026-12-08-sidebar.md) ·
 [download activity + tooltips](features/download-activity-2026-12-10.md) ·
 [download pause, resume, try again](features/download-pause-retry-2026-12-13.md) ·
-[download notice](features/download-notice-2026-12-11.md)
+[download notice](features/download-notice-2026-12-11.md) ·
+[recent downloads](features/downloads-menu.md)
 
 **On-device AI**
 [rules and decisions](features/m16-ai-draft.md) ·
@@ -130,9 +131,10 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [pictures, videos and sounds in chats](features/chat-media.md) ·
 [the project page](features/agent-experience-page.md) ·
 [coordinator inbox and decision cards](features/coordinator-inbox.md) ·
-[coordinators of two projects writing to each other](features/project-to-project.md) ·
+[projects and chats writing to each other](features/project-to-project.md) ·
 [the person's own message in threads](features/forwarded-messages.md) ·
 [queue, steer, interrupt](features/agent-queue-steer.md) ·
+[one line for what an agent does](features/agent-step-line.md) ·
 [artifacts](features/artifacts.md) ·
 [project memory](features/project-memory.md) ·
 [earlier chats and memory for every agent](features/earlier-chat-and-memory.md) ·
@@ -141,6 +143,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [threads don't overwrite each other](features/thread-safety.md) ·
 [context budget and the prompt cache](features/context-budget.md) ·
 [Inkwell: the usage meter](features/inkwell.md) ·
+[what pays for a model](features/what-pays.md) ·
 [agent sign-in without Terminal](features/agent-sign-in-sheet-2026-12-16.md) ·
 [how long agent tools take](features/agent-tool-timing/README.md) ·
 [old model: Spaces as projects](features/project-spaces.md) ·

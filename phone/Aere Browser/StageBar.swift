@@ -164,7 +164,7 @@ private struct ComingLine: View {
         let isLoading = page?.isLoading == true && page?.problem == nil
         GeometryReader { space in
             // (Only while it loads: it is drawn anew with every frame.)
-            if isLoading { InkLine(color: .ink, line: 2.2, isSoft: false).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14).transition(.opacity) }
+            if isLoading { InkLine(color: .ink, line: 2.2).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14).transition(.opacity) }
         }
         .frame(height: 9)
         .animation(.easeOut(duration: 0.25), value: isLoading)

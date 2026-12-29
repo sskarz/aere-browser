@@ -18,6 +18,17 @@ final class PhoneCommandsTests: XCTestCase {
         XCTAssertEqual(PhoneCommands.found("cle", in: all).map(\.name), ["new"], "by its other name")
     }
 
+    func testTheArrowKeysStayInWhatWasFound() {
+        let found = Array(all.prefix(3))
+        XCTAssertEqual(PhoneCommands.next(after: nil, by: 1, in: found), "compact")
+        XCTAssertEqual(PhoneCommands.next(after: nil, by: -1, in: found), "engineering:debug")
+        XCTAssertEqual(PhoneCommands.next(after: "compact", by: 1, in: found), "Review")
+        XCTAssertEqual(PhoneCommands.next(after: "compact", by: -1, in: found), "compact")
+        XCTAssertEqual(PhoneCommands.next(after: "engineering:debug", by: 1, in: found), "engineering:debug")
+        XCTAssertEqual(PhoneCommands.next(after: "model", by: 1, in: found), "compact", "it isn't among them any more")
+        XCTAssertNil(PhoneCommands.next(after: "compact", by: 1, in: []))
+    }
+
     func testWhatAMessageIs() {
         XCTAssertEqual(PhoneCommands.command(" /Clear  fix the login\nand the footer ", in: all)?.command.does, .newChat)
         XCTAssertEqual(PhoneCommands.command(" /Clear  fix the login\nand the footer ", in: all)?.words, "fix the login\nand the footer")

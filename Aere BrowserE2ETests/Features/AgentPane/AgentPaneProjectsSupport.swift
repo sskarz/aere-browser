@@ -84,6 +84,7 @@ extension AgentPaneE2ETests {
         ProjectInbox.folderOverride = folder.appendingPathComponent("Inbox", isDirectory: true)
         ProjectInbox.resetForTests()
         ProjectInbox.batchDelay = .seconds(3600)
+        ProjectInbox.holdRecheck = .seconds(3600)
         ProjectInbox.isAppActive = { true }
         // Synchronous: an async teardown block deadlocks when a failure interrupts the test on the main thread.
         addTeardownBlock {

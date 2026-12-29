@@ -309,6 +309,12 @@ struct MarkFace: View {
                     .font(.body.weight(.semibold))
                     .lineLimit(1...5)
                     .focused($isWriting)
+                    // Return is enough, and Shift with it makes a line.
+                    .realKeys($isWriting) { key in
+                        guard key == .send else { return false }
+                        isWriting = false
+                        return true
+                    }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 12)
                     .overlay(alignment: .top) { Line().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round, dash: [0.1, 5])).frame(height: 2).accessibilityHidden(true) }

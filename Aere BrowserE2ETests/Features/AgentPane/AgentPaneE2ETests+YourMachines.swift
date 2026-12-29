@@ -3346,13 +3346,13 @@ extension AgentPaneE2ETests {
 
     /// Instead of iCloud.
     final class AlertCarrier: RemoteAlertCarrier {
-        var sent: [String: (sealed: Data, address: String)] = [:]
+        var sent: [String: RemoteAlertPost] = [:]
         var fails = false
         var taken: [String] = []
         var cleaned: [String] = []
         func account() async -> Result<String, RemoteAlertProblem> { .success("me") }
-        func send(_ sealed: Data, to address: String, id: String) async -> Bool {
-            if !fails { sent[id] = (sealed, address) }
+        func send(_ post: RemoteAlertPost, id: String) async -> Bool {
+            if !fails { sent[id] = post }
             return !fails
         }
         func withdraw(_ ids: [String]) async -> Bool {
@@ -3407,8 +3407,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(carrier.sent.count, 1)
         let (id, sent) = try XCTUnwrap(carrier.sent.first)
         XCTAssertTrue(id.hasPrefix(try XCTUnwrap(carrier.cleaned.first)))
-        XCTAssertEqual(sent.address, key.name)
-        let alert = try XCTUnwrap(key.open(sent.sealed, id: id))
+        XCTAssertEqual(Array(sent.sealed.keys), [key.name])
+        let alert = try XCTUnwrap(key.open(XCTUnwrap(sent.sealed[key.name]), id: id))
         XCTAssertEqual(alert.project, space)
         XCTAssertEqual(alert.chat, coordinator.projectKey)
         XCTAssertEqual(alert.ask, coordinator.pendingPermission?.id)
@@ -3417,6 +3417,17 @@ extension AgentPaneE2ETests {
         phone.ask(.answer(id: "no", chat: coordinator.projectKey, request: try XCTUnwrap(alert.ask), option: try XCTUnwrap(alert.deny), words: nil))
         _ = await waitUntil(timeout: 5) { coordinator.pendingPermission == nil && !carrier.taken.isEmpty }
         XCTAssertEqual(carrier.taken, [id])
+
+        // A second iPhone: the next question is one alert for both.
+        let another = Phone()
+        another.connect()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        RemoteHost.shared.answer(allow: true, code: try XCTUnwrap(RemoteHost.shared.asking).code)
+        var anotherKey: RemoteAlertKey? { another.events.compactMap { if case .alerts(let offer) = $0 { offer.key } else { nil } }.last }
+        _ = await waitUntil(timeout: 5) { another.isIn }
+        another.ask(.alerts(id: "on", on: true, account: "me"))
+        _ = await waitUntil(timeout: 5) { anotherKey != nil }
+        let secondKey = try XCTUnwrap(anotherKey)
 
         // From a chat outside projects too.
         let plain = UUID()
@@ -3428,20 +3439,29 @@ extension AgentPaneE2ETests {
             await alerts.settled()
         }
         XCTAssertEqual(carrier.sent.count, 2)
-        let second = try XCTUnwrap(carrier.sent.first { $0.key != id }), other = try XCTUnwrap(key.open(second.value.sealed, id: second.key))
+        let second = try XCTUnwrap(carrier.sent.first { $0.key != id }), other = try XCTUnwrap(key.open(XCTUnwrap(second.value.sealed[key.name]), id: second.key))
+        XCTAssertEqual(try secondKey.open(XCTUnwrap(second.value.sealed[secondKey.name]), id: second.key), other)
         XCTAssertEqual(other.project, RemoteWire.noProject)
         XCTAssertEqual(other.chat, plain)
         phone.ask(.answer(id: "no2", chat: plain, request: try XCTUnwrap(other.ask), option: try XCTUnwrap(other.deny), words: nil))
         _ = await waitUntil(timeout: 5) { chat()?.pendingPermission == nil && carrier.taken.count == 2 }
         XCTAssertEqual(carrier.taken.count, 2)
 
-        // Removed here: nothing more goes to it.
-        RemoteHost.shared.remove(try XCTUnwrap(RemoteHost.shared.devices.first).id)
+        // Removed here: nothing more goes to it, only to the other one.
+        RemoteHost.shared.remove(phone.identity.id)
         XCTAssertTrue(coordinator.send("[ask]", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { coordinator.pendingPermission != nil }
-        alerts.look(now: Date().addingTimeInterval(1000))
-        await alerts.settled()
-        XCTAssertEqual(carrier.sent.count, 2)
+        for seconds in [1000.0, 1200] {
+            alerts.look(now: Date().addingTimeInterval(seconds))
+            await alerts.settled()
+        }
+        XCTAssertEqual(carrier.sent.count, 3)
+        XCTAssertEqual(carrier.sent.first { $0.key != id && $0.key != second.key }.map { Array($0.value.sealed.keys) }, [secondKey.name])
+
+        // The last one goes: so does what was still out.
+        RemoteHost.shared.remove(another.identity.id)
+        _ = await waitUntil(timeout: 5) { carrier.taken.count == 3 }
+        XCTAssertEqual(carrier.taken.count, 3)
     }
 
     /// Projects and chats stand under the machine they are on, this Mac's too: the four chats used last, the others behind

@@ -23,6 +23,8 @@ final class BrowserModel {
     enum Screen: Equatable { case page, tabs, search, menu, space }
     enum Sheet: Hashable, Identifiable {
         case settings, join, feed, library(LibraryPlace)
+        /// The newest downloads alone, on a short sheet.
+        case downloads
         /// From one place of the Library to another it is the same sheet.
         var id: String {
             switch self {
@@ -30,6 +32,7 @@ final class BrowserModel {
             case .join: "join"
             case .feed: "feed"
             case .library: "library"
+            case .downloads: "downloads"
             }
         }
     }
@@ -71,6 +74,8 @@ final class BrowserModel {
             if case .library(let place) = sheet { library = place }
         }
     }
+    /// iOS's own question lies over the sheet.
+    var asksInSheet = false
     /// Where the Library was last. It opens there again.
     private(set) var library = LibraryPlace.reading
     /// A file that arrived and is on screen.
@@ -884,8 +889,7 @@ final class BrowserModel {
     func arrived(_ file: PhoneFile) {
         // (Unlocked, it comes up.)
         if isPrivateLocked, downloads.files.isPrivate(file.id) { return }
-        // (The list that is open shows it.)
-        if sheet == .library(.downloads), !downloads.files.isPrivate(file.id) { return announce("\(PhonePageRules.title(file.name)) is here") }
+        if showsDownloads, !downloads.files.isPrivate(file.id) { return announce("\(PhonePageRules.title(file.name)) is here") }
         showWaitingFile()
         // It comes up by itself, as soon as nothing is in front.
         if isFree { dismissNote() } else {
@@ -932,10 +936,14 @@ final class BrowserModel {
         }
     }
 
+    /// The newest ones. All of them are in the Library.
     func showDownloads() {
         if screen == .search || screen == .menu || screen == .space { leaveSearch() }
-        sheet = .library(.downloads)
+        sheet = .downloads
     }
+
+    /// The list that is open says what becomes of a file.
+    var showsDownloads: Bool { sheet == .downloads || sheet == .library(.downloads) }
 
     /// Those that stopped by themselves.
     func goOnWithFiles() { if network.currentPath.status == .satisfied, UIApplication.shared.applicationState == .active { downloads.goOnByItself() } }
@@ -1468,6 +1476,7 @@ final class BrowserModel {
         case "settings": screen = .tabs; sheet = .settings
         case "history": screen = .tabs; sheet = .library(.history)
         case "downloads": screen = .tabs; downloads.showDemo(); sheet = .library(.downloads)
+        case "newest": screen = .tabs; downloads.showDemo(); showDownloads()
         case "reading", "marks", "notes": screen = .tabs; showShelfDemo(); sheet = .library(LibraryPlace(rawValue: name) ?? .reading)
         case "ask":
             screen = .page

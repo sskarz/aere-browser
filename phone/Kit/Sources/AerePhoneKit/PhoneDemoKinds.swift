@@ -120,6 +120,12 @@ enum PhoneDemoKinds {
         return [12, 40, 52, 70, 90, 118, 128, all.count].map { String(all.prefix($0)) }
     }
 
+    /// A long answer, word by word.
+    static let long: [String] = {
+        let part = "The ink line is drawn by the system now, so it stays smooth while an answer comes in. That took **three** changes:\n\n- the pen stays at the right end\n- the paper slides away below it\n- the old ink fades at the left\n\n```swift\nfeed.configure(geometry: geometry, ink: ink)\nfeed.start()\n```\n\nI looked at it in light and in dark, and with less motion it stands still.\n\n"
+        return String(repeating: part, count: 5).components(separatedBy: " ")
+    }()
+
     private static let low = tone(440), high = tone(660)
 
     /// Twenty seconds.

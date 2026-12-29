@@ -175,6 +175,10 @@ final class AppModel {
         set { if newValue != setupNow, !isWriting || (newValue != nil && newValue != .commands) { Keyboard.putAway() }; setupNow = newValue }
     }
     private var setupNow: Setup?
+    /// The command that the arrow keys of a real keyboard are on, in the list over the box.
+    var keyedCommand: String?
+    /// The card over a chat's box, which only that box knows, for Esc.
+    var openCard: (box: UUID, close: () -> Void)?
     /// "Tokens" is unfolded in a chat's usage, and whose are shown there.
     var showsTokens = false
     var tokenSpan = RemoteUsage.Span.reply
@@ -199,6 +203,8 @@ final class AppModel {
     /// What a finger rests on offers this (`HoldCard`).
     var held: Held?
     var naming: Naming?
+    /// The pages' own questions that iOS shows (`coversPages`).
+    var alerts: Set<UUID> = []
     /// The instructions that are being written, and what stood there: a phone that is unfolded makes their page anew.
     var instructing: [UUID: Instructing] = [:]
     /// Of these projects they are on their way.
@@ -252,17 +258,18 @@ final class AppModel {
         let keys = KeychainPhoneKeys(service: (Bundle.main.bundleIdentifier ?? "AereAgents") + ".macs")
         macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, alertKeys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup), name: UIDevice.current.name, files: folder.appending(path: "Files", directoryHint: .isDirectory)))
         if UserDefaults.standard.bool(forKey: "demo") {
-            var everyKind = false, hasUpdate = false, signedOut: [RemoteSignInOffer] = []
+            var everyKind = false, hasUpdate = false, talksLong = false, signedOut: [RemoteSignInOffer] = []
             #if DEBUG
             everyKind = UserDefaults.standard.string(forKey: "page") == "media"
             hasUpdate = UserDefaults.standard.bool(forKey: "update")
+            talksLong = UserDefaults.standard.bool(forKey: "talks")
             // `-signedOut claude,codex`; `-signsOut claude` ends in two days.
             let names = ["claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "opencode": "OpenCode"]
             for (key, endsAt) in [("signedOut", nil), ("signsOut", Date.now + 2 * 86_400)] as [(String, Date?)] {
                 signedOut += (UserDefaults.standard.string(forKey: key) ?? "").split(separator: ",").map { RemoteSignInOffer(agent: String($0), name: names[String($0)] ?? String($0), endsAt: endsAt) }
             }
             #endif
-            demo = PhoneDemo.macs(everyKind: everyKind, hasUpdate: hasUpdate, signedOut: signedOut)
+            demo = PhoneDemo.macs(everyKind: everyKind, hasUpdate: hasUpdate, talksLong: talksLong, signedOut: signedOut)
         }
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification).map({ _ in () }) { self?.macs.readAgain() }
@@ -762,7 +769,8 @@ final class AppModel {
     }
 
     #if DEBUG
-    /// `-demo YES -page ask`: straight to a page, for pictures of each without a hand on the screen. `-update YES`: a newer Aere waits on that Mac.
+    /// `-demo YES -page ask`: straight to a page, for pictures of each without a hand on the screen. `-update YES`: a newer Aere waits on that Mac. `-talks YES`: its answers are long and
+    /// take their time.
     private func show(_ name: String) async {
         try? await Task.sleep(for: .seconds(1))
         guard let link = shown.links.first, let project = link.projects.first else {
@@ -777,6 +785,7 @@ final class AppModel {
         case "search": search()
         case "add": setup = .add
         case "who": setup = .who
+        case "mode": setup = .mode
         case "mac": setup = .mac
         case "folder": setup = .folder
         case "threads": show([.project(mac: link.id, project.id), .threads(mac: link.id, project.id)])

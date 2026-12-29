@@ -27,11 +27,6 @@ final class HardwareKeyboard {
             }
         }
     }
-
-    /// What is written in: a field, or a note. (Not a web page's.)
-    static var field: UIView? { UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.compactMap { KeyboardFinger.written(in: $0) }.first }
-    /// Something is being put together there, in Japanese for one: the arrows and Return are for that.
-    static var isComposing: Bool { (field as? any UITextInput)?.markedTextRange != nil }
 }
 
 extension BrowserModel {
@@ -239,7 +234,8 @@ struct BrowserKeys: View {
         ZStack {
             // (Under a sheet or a box they aren't there, or its own fields would miss them.)
             if model.takesKeys {
-                ForEach(PhoneKey.all, id: \.self) { key in
+                // (⌘, is in `SettingsKey`.)
+                ForEach(PhoneKey.all.filter { $0 != .settings }, id: \.self) { key in
                     ForEach(key.strokes, id: \.self) { stroke in Button(key.title) { model.press(key) }.keyboardShortcut(stroke.shortcut) }
                 }
             }
@@ -264,8 +260,8 @@ struct SheetKeys: View {
 
     var body: some View {
         ZStack {
-            // (What is written in a form is only kept with its button: the first Esc ends the writing.)
-            Button("Close") { if HardwareKeyboard.field != nil { Keyboard.putAway() } else { close() } }.keyboardShortcut(.escape, modifiers: [])
+            // (iOS's own question over the sheet has the key while it is there. What is written in a form is only kept with its button: the first Esc ends the writing.)
+            if !model.asksInSheet { Button("Close") { if Keyboard.field != nil { Keyboard.putAway() } else { close() } }.keyboardShortcut(.escape, modifiers: []) }
             Button("Close", action: close).keyboardShortcut("w", modifiers: .command)
         }
         .modifier(OnlyKeys())
@@ -274,6 +270,26 @@ struct SheetKeys: View {
     private func close() {
         let root = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.first
         if root?.presentedViewController?.presentedViewController == nil { model.sheet = nil }
+    }
+}
+
+extension View {
+    /// On a sheet's own question to the person: Esc is for that one.
+    func asksInSheet(_ isAsking: Bool) -> some View { modifier(AsksInSheet(isAsking: isAsking)) }
+}
+
+private struct AsksInSheet: ViewModifier {
+    let isAsking: Bool
+    @Environment(BrowserModel.self) private var model
+    func body(content: Content) -> some View {
+        content.onChange(of: isAsking) { model.asksInSheet = isAsking }.onDisappear { model.asksInSheet = false }
+    }
+}
+
+/// ⌘, is iOS's own for the app's page in its Settings, and opens that wherever ours isn't there: so it is taken in its place, and always there.
+struct SettingsKey: Commands {
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) { Button(PhoneKey.settings.title) { BrowserModel.shared.press(.settings) }.keyboardShortcut(",") }
     }
 }
 

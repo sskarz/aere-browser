@@ -17,7 +17,7 @@ enum ScribbleCardPainter {
     static func drawCard(_ ctx: CGContext, rect: CGRect, seed: Int, dark: Bool,
                          radius: CGFloat = AereTheme.cornerRadius, offset: CGFloat = AereTheme.shadowOffset,
                          face: AereTheme.Swatch = .card, lineWidth: CGFloat = AereTheme.line, wobble: CGFloat = 0.6,
-                         anchored: Bool = false) {
+                         anchored: Bool = false, line: AereTheme.Swatch = .ink) {
         if offset > 0 {
             let shadow = ScribblePen.roughRoundedRect(rect.offsetBy(dx: offset, dy: offset), radius: radius, seed: seed,
                                                       wobble: wobble, outline: false, anchored: anchored).cgPath
@@ -28,7 +28,7 @@ enum ScribbleCardPainter {
         ctx.setFillColor(face.cgColor(dark: dark))
         ctx.fillPath()
         ctx.addPath(ScribblePen.roughRoundedRect(rect, radius: radius, seed: seed, wobble: wobble, outline: true, anchored: anchored).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setStrokeColor(line.cgColor(dark: dark))
         ctx.setLineWidth(lineWidth)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)

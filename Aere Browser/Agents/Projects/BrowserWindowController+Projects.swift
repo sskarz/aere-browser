@@ -27,17 +27,26 @@ extension BrowserWindowController {
             self.openProjectThread(key)
         }
         // (Agents redesign PR 3) The Agents side's lists.
-        section.onNewChat = { [weak self] in self?.newPlainChat() }
+        section.onNewChat = { [weak self] in
+            self?.leaveLibrary()
+            self?.newPlainChat()
+        }
         section.onNewProject = { [weak self] in self?.newProject() }
         // (2026-12-16) A project's row always opens its page (its one coordinator chat), like a project in Claude:
         // pressing it again no longer drops back to the last plain chat ("New chat" and Chats are for those).
-        section.onOpenProject = { [weak self] id in self?.openProjectPage(id) }
+        section.onOpenProject = { [weak self] id in
+            self?.leaveLibrary()
+            self?.openProjectPage(id)
+        }
         section.projectMenu = { [weak self] id in self?.projectMenu(id) }
         section.onProjectMore = { [weak self] id, button in
             guard let self, let menu = self.projectMenu(id) else { return }
             self.popUpProjectMenu(menu, from: button)
         }
-        section.onOpenChat = { [weak self] row in self?.openSidebarChat(row) }
+        section.onOpenChat = { [weak self] row in
+            self?.leaveLibrary()
+            self?.openSidebarChat(row)
+        }
         section.chatMenu = { [weak self] row, view in self?.sidebarChatMenu(row, anchor: view) }
         section.keys = { [weak self] target in self?.rowKeys(for: target) ?? ItemRowKeys() }
         section.onArchived = { [weak self] button in
@@ -414,11 +423,16 @@ extension BrowserWindowController {
         }
         // A chat that itself carried on from another: what that one was asked, not Aere's note about it.
         let notes = [AgentPaneChat.aereNoteSource, AgentPaneChat.aereAnswerSource, AgentPaneChat.codexAnswerSource]
-        var note: String?, asked: [String] = []
+        var note: String?, asked: [String] = [], wrote: [String] = []
         for entry in chat.entries {
             guard case .user(let text, _) = entry.kind else { continue }
-            if EarlierChats.isNote(from: entry.from) { note = text } else if !notes.contains(entry.from ?? "") { asked.append(text) }
+            // (Review 2026-12-29) What another project's agent wrote isn't what this chat was asked; only where nobody else wrote, and by name.
+            if let outsider = entry.from.flatMap(ProjectOutsider.init) { wrote.append("From \(outsider.name) (an agent, not the person): \(text)")
+            } else if EarlierChats.isNote(from: entry.from) { note = text } else if !notes.contains(entry.from ?? "") { asked.append(text) }
         }
+        // One that goes on by itself may be in the middle of just that.
+        let newest = chat.entries.last { if case .user = $0.kind { !EarlierChats.isNote(from: $0.from) && !notes.contains($0.from ?? "") } else { false } }
+        if asked.isEmpty { asked = wrote } else if ending == AgentPickUp.carryOn, newest?.from.flatMap(ProjectOutsider.init) != nil { asked += wrote.suffix(1) }
         let start = note.flatMap { AgentPickUp(note: $0)?.asked }
         if let first = start ?? asked.first {
             parts.append(AgentPickUp.asked + clip(first, 800))

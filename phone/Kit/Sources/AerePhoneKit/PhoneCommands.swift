@@ -33,6 +33,13 @@ public enum PhoneCommands {
         return front + all.filter { !names.contains($0.name) && $0.names.contains { $0.contains(query) } }
     }
 
+    /// Where an arrow key goes from `name` in what was found, by one: not past the ends. From none to the first, or the last.
+    public static func next(after name: String?, by step: Int, in found: [RemoteAgentCommand]) -> String? {
+        guard !found.isEmpty else { return nil }
+        guard let at = found.firstIndex(where: { $0.name == name }) else { return (step > 0 ? found.first : found.last)?.name }
+        return found[min(found.count - 1, max(0, at + step))].name
+    }
+
     /// The command a message is, and what follows its name. Nil: it is a message like any other ("/usr/bin is empty").
     public static func command(_ text: String, in all: [RemoteAgentCommand]) -> (command: RemoteAgentCommand, words: String)? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)

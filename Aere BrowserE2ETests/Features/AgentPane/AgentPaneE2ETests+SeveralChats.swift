@@ -115,12 +115,11 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panes.chats.isEmpty)
     }
 
-    // MARK: Run limit
+    // MARK: Memory
 
-    func testTheRunLimitQueuesMessagesAndStartsThemWhenASlotFrees() async throws {
+    func testMessagesWaitOnlyWhileMemoryIsTight() async throws {
         let rig = paneRig()
         let slots = AgentRunSlots.shared
-        slots.chosenLimit = 1
         let (controller, window) = try paneWindow()
         let panes = controller.agentPaneController
         _ = try await paneOpenChat(rig, in: controller, window: window)
@@ -129,7 +128,8 @@ extension AgentPaneE2ETests {
         let busy = try XCTUnwrap(panes.chat)
         XCTAssertEqual(slots.running.count, 1)
 
-        // A second chat's message waits for the slot.
+        // Memory is tight: a second chat's message waits for the one that works.
+        slots.setPressure(true)
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
         let pane = try paneView(controller)
         try await panePickAgent(.claude, window: window)
@@ -138,25 +138,25 @@ extension AgentPaneE2ETests {
         try await paneSend("after you", controller: controller, window: window)
         let chat = try XCTUnwrap(panes.chat)
         XCTAssertEqual(chat.phase, .waiting)
-        XCTAssertEqual(chat.queuePosition, 1)
         XCTAssertTrue(waiter.prompts.isEmpty, "nothing went to the agent yet")
-        XCTAssertEqual(pane.status, "waiting for a free slot")
-        XCTAssertEqual(paneWorkingPhrase(pane), "waiting for a free slot")
+        XCTAssertEqual(pane.status, "waiting for memory")
+        XCTAssertEqual(paneWorkingPhrase(pane), "waiting for memory to free up")
         window.layoutIfNeeded()
         XCTAssertFalse(pane.stopButton.isHidden, "Stop takes a waiting message back")
-        XCTAssertTrue(AgentPaneChatStatus.of(chat, needsYou: false).line.hasPrefix("Waiting for a free slot"))
-        await paneSnapshot(window, "agent-pane-waiting-for-a-slot-light")
+        XCTAssertEqual(AgentPaneChatStatus.of(chat, needsYou: false).line, "Waiting for memory to free up")
+        await paneSnapshot(window, "agent-pane-waiting-for-memory-light")
 
-        // The busy chat stops: the waiting message starts on its own.
+        // The busy chat stops: the waiting message starts on its own, tight or not (2026-12-19: on a Mac resting in "warning"
+        // even the only chat used to wait for good).
         busy.cancel()
         let ran = await waitUntil(timeout: 5) { waiter.prompts.count == 1 }
-        XCTAssertTrue(ran, "the waiting message started when the slot freed")
+        XCTAssertTrue(ran, "the waiting message started when nothing else worked")
         _ = await paneWaitTurn(controller)
         XCTAssertTrue(paneTranscriptText(controller).contains("You said: after you"))
-        XCTAssertTrue(slots.running.isEmpty && slots.waiting.isEmpty, "every slot came back")
+        XCTAssertTrue(slots.running.isEmpty && slots.waiting.isEmpty)
 
         // Stop on a waiting message: it leaves the line and never reaches the agent.
-        try await paneSend("[slow] hold the slot", controller: controller, window: window)
+        try await paneSend("[slow] keep working", controller: controller, window: window)
         _ = await waitUntil(timeout: 2) { chat.isRunning }
         paneShowChat(controller, busy)
         _ = await waitUntil(timeout: 2) { panes.chat === busy }
@@ -166,65 +166,16 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 2) { busy.phase == .ready }
         XCTAssertTrue(paneTranscriptText(controller).contains("Stopped before it started."))
         XCTAssertEqual(slots.waiting.count, 0)
-        chat.cancel()
-        _ = await waitUntil(timeout: 3) { chat.phase == .ready }
 
-        // Memory pressure: chats take turns one at a time. The only message still starts (2026-12-19: it used to wait
-        // for memory for good on a Mac resting in "warning"), a second waits even with free slots, and it starts when
-        // memory eases.
-        slots.chosenLimit = 3
-        slots.setPressure(true)
-        try await paneSend("[slow] alone while memory is tight", controller: controller, window: window)
-        _ = await waitUntil(timeout: 2) { busy.isRunning }
-        XCTAssertTrue(busy.isRunning, "a lone message starts while memory is tight")
-        XCTAssertEqual(slots.working, 1)
-        paneShowChat(controller, chat)
-        _ = await waitUntil(timeout: 2) { panes.chat === chat }
+        // One more waits, and starts beside the working one when memory eases.
         try await paneSend("when there's room", controller: controller, window: window)
-        XCTAssertEqual(chat.phase, .waiting)
-        XCTAssertEqual(pane.status, "waiting for memory")
-        XCTAssertEqual(paneWorkingPhrase(pane), "waiting for memory to free up")
-        XCTAssertTrue(AgentPaneChatStatus.of(chat, needsYou: false).line.hasPrefix("Waiting for memory to free up"))
+        XCTAssertEqual(busy.phase, .waiting)
         slots.setPressure(false)
         _ = await paneWaitTurn(controller)
         XCTAssertTrue(paneTranscriptText(controller).contains("You said: when there's room"))
-        busy.cancel()
-        _ = await waitUntil(timeout: 3) { busy.phase == .ready }
-    }
-
-    func testRunLimitFollowsThisMacsMemoryAndSettings() throws {
-        let slots = AgentRunSlots.shared
-        addTeardownBlock { MainActor.assumeIsolated { AgentRunSlots.shared.resetForTests() } }
-        let gb: UInt64 = 1_073_741_824
-        for (memory, expected) in [(8 * gb, 2), (16 * gb, 3), (24 * gb, 4), (32 * gb, 6), (64 * gb, 6)] {
-            slots.memoryOverride = memory
-            XCTAssertEqual(slots.automaticLimit, expected, "\(memory / gb) GB")
-        }
-        slots.memoryOverride = 16 * gb
-        XCTAssertEqual(slots.limit, 3)
-        slots.chosenLimit = 5
-        XCTAssertEqual(slots.limit, 5)
-        XCTAssertEqual(AereSettings.shared.defaults.integer(forKey: AgentRunSlots.limitKey), 5)
-        let section = AgentsRunLimitSection()
-        XCTAssertEqual(section.runLimitPicker.title, "5")
-        slots.chosenLimit = nil
-        section.refresh()
-        XCTAssertEqual(section.runLimitPicker.title, "Automatic (3)")
-
-        // Slots go oldest first.
-        var order: [Int] = []
-        slots.chosenLimit = 1
-        let a = AgentRunSlots.Ticket { order.append(1) }
-        let b = AgentRunSlots.Ticket { order.append(2) }
-        let c = AgentRunSlots.Ticket { order.append(3) }
-        [a, b, c].forEach(slots.enqueue)
-        XCTAssertEqual(order, [1])
-        XCTAssertEqual(slots.position(of: c), 2)
-        slots.finish(b)  // taken back while waiting
-        slots.finish(a)
-        XCTAssertEqual(order, [1, 3])
-        slots.finish(c)
-        XCTAssertTrue(slots.running.isEmpty && slots.waiting.isEmpty)
+        XCTAssertTrue(chat.isRunning)
+        chat.cancel()
+        _ = await waitUntil(timeout: 3) { chat.phase == .ready }
     }
 
     // MARK: Resting
@@ -561,8 +512,6 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentWorktrees.slug("  ../éé ", fallback: "x"), "x")
         XCTAssertEqual(AgentWorktrees.shortHash("/a/b"), AgentWorktrees.shortHash("/a/b"))
         XCTAssertNotEqual(AgentWorktrees.shortHash("/a/b"), AgentWorktrees.shortHash("/a/c"))
-        XCTAssertEqual(AgentPaneChatStatus.ordinal(2), "2nd")
-        XCTAssertEqual(AgentPaneChatStatus.ordinal(12), "12th")
     }
 
     // MARK: Helpers

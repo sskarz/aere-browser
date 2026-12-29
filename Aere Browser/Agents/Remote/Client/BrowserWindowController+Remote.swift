@@ -34,7 +34,10 @@ extension BrowserWindowController {
         RemoteHost.shared.windowsChanged()
         rootView.chatControls = { [weak self] in self?.chatControlsOnCard ?? [] }
         let section = rootView.sidebar.projectSection
-        section.onOpenRemoteProject = { [weak self] machine, project in self?.openRemoteProject(project, on: machine) }
+        section.onOpenRemoteProject = { [weak self] machine, project in
+            self?.leaveLibrary()
+            self?.openRemoteProject(project, on: machine)
+        }
         section.onMachine = { [weak self] machine in self?.machinePressed(machine) }
         section.onFold = { [weak self] machine in self?.foldMachine(machine, !MachineFolds.contains(machine)) }
         section.onShowMore = { [weak self] machine in
@@ -46,7 +49,10 @@ extension BrowserWindowController {
         section.remoteProjectMenu = { [weak self] machine, project in
             self?.remoteProjectItemMenu(project, on: machine).build()
         }
-        section.onOpenRemoteChat = { [weak self] machine, chat in self?.openRemote(.init(machine: machine, project: RemoteWire.noProject, thread: chat)) }
+        section.onOpenRemoteChat = { [weak self] machine, chat in
+            self?.leaveLibrary()
+            self?.openRemote(.init(machine: machine, project: RemoteWire.noProject, thread: chat))
+        }
         section.onMachinePlus = { [weak self] machine, button in
             self?.machinePlusMenu(machine).popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
         }

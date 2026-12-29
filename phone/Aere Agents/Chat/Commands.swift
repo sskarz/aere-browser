@@ -76,6 +76,31 @@ extension AppModel {
 
     private func lastAnswer(of chat: UUID, on link: PhoneLink) -> String? { link.chats[chat]?.entries.last { $0.kind == "agent" && !$0.text.isEmpty }?.text }
 
+    /// What the list over the box shows.
+    func foundCommands(in box: MessageBox) -> [RemoteAgentCommand] { PhoneCommands.found(PhoneCommands.query(words(in: box)) ?? "", in: offeredCommands(in: box)) }
+
+    /// A real keyboard's keys in a message box. While the list is over it they go through that, as on the Mac: Return takes the one the arrows
+    /// are on, and sends without one. Tab takes the first then.
+    func press(_ key: BoxKey, in box: MessageBox, setup: Setup?, open: (Setup?) -> Void, send: () -> Void) -> Bool {
+        if key == .send {
+            send()
+            return true
+        }
+        guard setup == .commands else { return false }
+        let found = foundCommands(in: box), at = found.first { $0.name == keyedCommand }
+        switch key {
+        case .down: keyedCommand = PhoneCommands.next(after: at?.name, by: 1, in: found)
+        case .up: keyedCommand = PhoneCommands.next(after: at?.name, by: -1, in: found)
+        case .take, .fill:
+            guard let command = at ?? (key == .fill ? found.first : nil) else { return false }
+            keyedCommand = nil
+            take(command, in: box, open: open)
+        case .close: open(nil)
+        case .send: break
+        }
+        return true
+    }
+
     /// From the list. `open`: a card over the box.
     func take(_ command: RemoteAgentCommand, in box: MessageBox, open: (Setup?) -> Void) {
         guard let act = command.does else {
@@ -118,7 +143,7 @@ extension AppModel {
         guard let (link, project, chat) = place(of: box) else { return }
         switch act {
         case .model, .permissions, .options:
-            guard let option = option(for: act, in: box), let choice = PhoneCommands.choice(words, of: option) else { return open(.who) }
+            guard let option = option(for: act, in: box), let choice = PhoneCommands.choice(words, of: option) else { return open(act == .permissions ? .mode : .who) }
             let next = nextAgent(in: box)
             if let chat, next == nil { link.pick(choice.value, for: option.id, in: chat) } else { pick(choice.value, for: option.id, of: next, in: box) }
         case .attach: open(.add)
@@ -181,6 +206,8 @@ private struct OffersCommands: ViewModifier {
             .onChange(of: query) { follow(query, hasAny) }
             .onChange(of: hasAny) { follow(query, hasAny) }
             .onChange(of: isWriting) { if isWriting { follow(query, hasAny) } else if setup != .commands { tidy(query) } }
+            // (Only what is there can be meant.)
+            .onChange(of: setup == .commands) { app.keyedCommand = nil }
             .onChange(of: setup) { old, new in if old == .commands, new == nil, !isWriting { tidy(query) } }
     }
 
