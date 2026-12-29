@@ -47,10 +47,16 @@ nonisolated public enum RemoteAskText {
 
     /// What a notification says when an agent waits (2026-12-29): who, and roughly what for. The command itself stands on the card a
     /// tap opens, where it can be allowed. Only `chat`, its name, may be an agent's words: it stands in quotes.
-    /// `what`: "run a command". Nil: whatever `kind` is.
-    public static func notice(agent: String, kind: String, what: String? = nil, chat: String) -> (title: String, line: String) {
-        let name = AgentStepWords.oneLine(visible(chat), limit: 60), what = what ?? self.what(kind)
-        return ("\(agent) needs your approval", "It wants to \(what)" + (name.isEmpty ? "." : " in \u{201C}\(name)\u{201D}."))
+    /// `what`: "run a command", in Aere's words. Nil: whatever `kind` is. `isHeld`: the agent went on without it (`AgentChatHeld`).
+    public static func notice(agent: String, kind: String, what: String? = nil, isHeld: Bool = false, chat: String) -> (title: String, line: String) {
+        let what = what ?? self.what(kind), name = quoted(chat)
+        return (isHeld ? "\(agent) held a step back" : "\(agent) needs your approval", "It \(isHeld ? "wanted" : "wants") to \(what)\(name.isEmpty ? "" : " in " + name).")
+    }
+
+    /// A chat's name in quotes that it can't close itself. Empty: it has none.
+    public static func quoted(_ name: String) -> String {
+        let name = AgentStepWords.oneLine(visible(name), limit: 60).map { "\u{201C}\u{201D}\u{201E}\u{201F}\"".contains($0) ? "'" : String($0) }.joined()
+        return name.isEmpty ? "" : "\u{201C}\(name)\u{201D}"
     }
 
     private static func what(_ kind: String) -> String {

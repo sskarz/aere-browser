@@ -3741,6 +3741,43 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(carrier.taken.count, 3)
     }
 
+    /// iCloud doesn't reach a phone that has only just turned them on: the first try waits, also when they went off and on meanwhile.
+    func testTheFirstTryWaitsUntilThePhoneCanBeReached() async throws {
+        _ = try await machinesRig()
+        let carrier = AlertCarrier(), alerts = RemoteHostAlerts.shared
+        alerts.carrier = carrier
+        alerts.tryDelay = .milliseconds(100)
+        alerts.firstTryDelay = .seconds(2)
+        let phone = Phone()
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        RemoteHost.shared.answer(allow: true, code: try XCTUnwrap(RemoteHost.shared.asking).code)
+        _ = await waitUntil(timeout: 5) { phone.isIn }
+        func ask(_ id: String, _ request: RemoteRequest) async -> String? {
+            phone.ask(request)
+            _ = await waitUntil(timeout: 5) { phone.answer(to: id) != nil }
+            return phone.answer(to: id) ?? nil
+        }
+        let first = await ask("on", .alerts(id: "on", on: true, account: "me")), tried = await ask("try", .tryAlert(id: "try"))
+        XCTAssertNil(first)
+        XCTAssertNil(tried)
+        try await Task.sleep(for: .milliseconds(1_000))
+        _ = await ask("off", .alerts(id: "off", on: false, account: nil))
+        let again = await ask("again", .alerts(id: "again", on: true, account: "me")), on = ContinuousClock.now
+        XCTAssertNil(again)
+        _ = await waitUntil(timeout: 8) { !carrier.sent.isEmpty }
+        XCTAssertEqual(carrier.sent.count, 1)
+        XCTAssertGreaterThan(ContinuousClock.now - on, .milliseconds(1_800))
+
+        // Turned off while it waits: none goes out.
+        alerts.tryDelay = .milliseconds(500)
+        _ = await ask("last", .tryAlert(id: "last"))
+        _ = await ask("out", .alerts(id: "out", on: false, account: nil))
+        try await Task.sleep(for: .milliseconds(900))
+        await alerts.settled()
+        XCTAssertEqual(carrier.sent.count, 1)
+    }
+
     /// Projects and chats stand under the machine they are on, this Mac's too: the four chats used last, the others behind
     /// "Show more", and all of it folds under the name.
     func testWhatIsOnAMachineStandsUnderItAndFolds() async throws {

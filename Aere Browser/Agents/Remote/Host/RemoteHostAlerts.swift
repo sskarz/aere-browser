@@ -182,8 +182,8 @@ final class RemoteHostAlerts {
         let agent = chat.choice.displayName, name = ProjectSpaces.title(of: chat), call = request.toolCall
         // An MCP server's question already says who asks in its title.
         if let question = request.question { return ("\(agent) has a question", RemoteAskText.visible(question.source == nil ? question.text : call.title)) }
-        if call.plan != nil { return ("\(agent) has a plan for you", "Read it in \u{201C}\(AgentAttentionCaption.singleLine(RemoteAskText.visible(name), limit: 60))\u{201D}.") }
-        return RemoteAskText.notice(agent: agent, kind: call.kind, what: AgentPanePermissionText.aereAsk(call).map(RemoteAskText.visible), chat: name)
+        if call.plan != nil { return ("\(agent) has a plan for you", name.isEmpty ? "Open it to read it." : "Read it in \(RemoteAskText.quoted(name)).") }
+        return RemoteAskText.notice(agent: agent, kind: call.kind, what: AgentPanePermissionText.aereAsk(call), isHeld: request.isHeld, chat: name)
     }
 
     static var isScreenLocked: Bool {
@@ -224,9 +224,11 @@ final class RemoteHostAlerts {
         guard phones.contains(device), let identity = await RemoteMac.identity() else { return "Turn notifications on first." }
         guard trying.insert(device).inserted else { return nil }
         Task { @MainActor in
-            let sinceOn = self.turnedOn[device].map { ContinuousClock.now - $0 } ?? self.firstTryDelay
-            try? await Task.sleep(for: max(self.tryDelay, self.firstTryDelay - sinceOn))
+            try? await Task.sleep(for: self.tryDelay)
+            // They may be turned off and on again meanwhile.
+            while let on = self.turnedOn[device], case let left = self.firstTryDelay - (ContinuousClock.now - on), left > .zero { try? await Task.sleep(for: left) }
             self.trying.remove(device)
+            guard self.phones.contains(device) else { return }
             let id = RemoteIdentity.alertPrefix(of: identity.id) + UUID().uuidString.lowercased()
             self.send(RemoteAlert(title: "Notifications work", line: "This is how \(RemoteMac.name) tells you that an agent needs you."), id: id, to: [device], from: identity)
             try? await Task.sleep(for: .seconds(300))
