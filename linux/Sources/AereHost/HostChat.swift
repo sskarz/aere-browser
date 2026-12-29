@@ -224,7 +224,8 @@ final class HostChat {
             let said = messages.enumerated().filter { at, message in
                 !Self.goesAhead(message) || isTold && !messages[..<at].contains(where: Self.goesAhead)
             }.map(\.element)
-            guard !said.isEmpty else { return endTurn("Stopped") }
+            // (Nobody stopped it: the line above says what went wrong.)
+            guard !said.isEmpty else { return endTurn("Finished") }
             let text = ([summary].compactMap { $0 } + said.map(Self.forAgent)).joined(separator: "\n\n")
             let before = turnEnds
             let stop = try await client.prompt([.text(text)])

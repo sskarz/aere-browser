@@ -219,6 +219,9 @@ enum ProjectInbox {
         case .finished where chat.endedOnDeclinedPlan:
             how = ProjectNoteLine.planDeclined
             text = lastWords(of: chat) ?? "(It waits for the person to say what to change.)"
+        case .finished where chat.turnProblem != nil && lastWords(of: chat) == nil:
+            how = "Failed"
+            text = chat.turnProblem ?? ""
         case .finished, .stopped:
             how = "Finished"
             text = lastWords(of: chat) ?? "(It said nothing at the end of its turn.)"
