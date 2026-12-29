@@ -172,7 +172,7 @@ final class TerminalPanel: FlippedDrawnView {
             screens[id] = nil
         }
         guard shown.map(\.id) == tabs.map(\.id) else {
-            let old = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
+            let old = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             tabs.filter { tab in !shown.contains { $0.id == tab.id } }.forEach { $0.removeFromSuperview() }
             let isFirst = tabs.isEmpty
             tabs = shown.enumerated().map { index, terminal in
@@ -213,8 +213,8 @@ final class TerminalPanel: FlippedDrawnView {
         screen.onLink = { [weak self] url in self?.onLink?(url) }
         screen.onExit = { [weak self] atOnce in self?.ended(id, atOnce: atOnce) }
         screen.onGone = { [weak self] in self?.gone(id) }
-        screen.onRefused = { [weak self] in
-            self?.onNotice?("No more terminals can be open there. Close one first.")
+        screen.onRefused = { [weak self] problem in
+            self?.onNotice?(problem.text)
             self?.gone(id)
         }
         addSubview(screen, positioned: .below, relativeTo: words)

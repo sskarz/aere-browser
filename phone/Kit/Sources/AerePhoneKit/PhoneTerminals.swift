@@ -56,7 +56,7 @@ public final class PhoneTerminal: Identifiable {
     private func lost(_ problem: RemoteBytesProblem?) {
         switch problem {
         case .nothingThere: page?.gone(id)
-        case .refused where !isKnown: page?.refused(id)
+        case .refused? where !isKnown, .tooMany? where !isKnown: page?.refused(id, problem ?? .refused)
         default:
             // What stands in the way says so on the page. Without anything it was only this stream.
             guard !isWaiting, let page else { return }
@@ -323,8 +323,8 @@ public final class PhoneTerminals {
         if rest.isEmpty { onEmpty?() }
     }
 
-    fileprivate func refused(_ id: UUID) {
-        problem = "No more terminals can be open there. Close one first."
+    fileprivate func refused(_ id: UUID, _ why: RemoteBytesProblem) {
+        problem = why.text
         gone(id)
     }
 

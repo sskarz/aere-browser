@@ -59,6 +59,8 @@ struct TerminalPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(isCalm ? .fade : Feel.quiet.animation, value: terminals.selected)
         .animation(.fade, value: obstacle)
+        // Not in the app switcher's picture.
+        .overlay { Self.paper.opacity(phase == .active ? 0 : 1).animation(nil, value: phase).allowsHitTesting(false) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if obstacle == nil || front != nil {
                 TerminalKeys(hasControl: hasControl) { key in screen?.press(key) } control: { screen?.holdControl(!hasControl) }
@@ -98,7 +100,9 @@ struct TerminalPage: View {
             if phase == .background {
                 wasAway = true
                 Keyboard.putAway()
-                terminals.lock()
+                var atOnce = Transaction()
+                atOnce.disablesAnimations = true
+                withTransaction(atOnce) { terminals.lock() }
             } else if phase == .active, wasAway {
                 wasAway = false
                 unlock()

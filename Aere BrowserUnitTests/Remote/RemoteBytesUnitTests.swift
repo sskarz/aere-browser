@@ -209,13 +209,14 @@ final class RemoteGrantsUnitTests: XCTestCase {
     func testOnlyThisMacsWordCounts() {
         let mac = RemoteIdentity(), other = RemoteIdentity()
         let grants = RemoteGrants(screen: .look, terminal: false), more = RemoteGrants(screen: .control, terminal: true)
-        let word = mac.voucher(for: "phone", grants)
-        XCTAssertEqual(mac.grants(of: "phone", grants, word), grants)
-        XCTAssertEqual(mac.grants(of: "phone", more, word), .none, "a setting that somebody changed")
-        XCTAssertEqual(mac.grants(of: "another", grants, word), .none)
-        XCTAssertEqual(mac.grants(of: "phone", grants, other.voucher(for: "phone", grants)), .none)
-        XCTAssertEqual(mac.grants(of: "phone", grants, nil), .none)
-        XCTAssertEqual(mac.grants(of: "phone", grants, mac.voucher(for: "phone")), .none, "being let in isn't enough")
+        let word = mac.voucher(for: "phone", grants, stamp: "1")
+        XCTAssertEqual(mac.grants(of: "phone", grants, word, stamp: "1"), grants)
+        XCTAssertEqual(mac.grants(of: "phone", grants, word, stamp: "2"), .none, "a yes from before the last change, put back")
+        XCTAssertEqual(mac.grants(of: "phone", more, word, stamp: "1"), .none, "a setting that somebody changed")
+        XCTAssertEqual(mac.grants(of: "another", grants, word, stamp: "1"), .none)
+        XCTAssertEqual(mac.grants(of: "phone", grants, other.voucher(for: "phone", grants, stamp: "1"), stamp: "1"), .none)
+        XCTAssertEqual(mac.grants(of: "phone", grants, nil, stamp: "1"), .none)
+        XCTAssertEqual(mac.grants(of: "phone", grants, mac.voucher(for: "phone"), stamp: "1"), .none, "being let in isn't enough")
     }
 
     func testWhatANewerAereSaysIsNoYes() throws {

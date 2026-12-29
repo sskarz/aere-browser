@@ -30,6 +30,12 @@ nonisolated public struct RemoteTerminal: Codable, Equatable, Hashable, Sendable
         self.began = began
         self.isBusy = isBusy
     }
+
+    /// What another machine lists: each once, and no more than a page can show.
+    public static func list(_ said: [RemoteTerminal]) -> [RemoteTerminal] {
+        var known: Set<UUID> = []
+        return said.prefix(200).filter { known.insert($0.id).inserted }
+    }
 }
 
 nonisolated public struct RemoteTerminalSize: Codable, Equatable, Hashable, Sendable {
@@ -253,6 +259,8 @@ public final class RemoteTerminalReader {
             guard let self, let word = RemoteWire.read(RemoteTerminalWord.self, from: Data(text.utf8)) else { return }
             switch word {
             case .from(let place, let modes, let live):
+                // (A number from another machine, and it is added to.)
+                guard place >= 0, place <= live, live < 1 << 50 else { return }
                 self.live = live
                 guard place != have else { return }
                 if have != nil { onReset?() }

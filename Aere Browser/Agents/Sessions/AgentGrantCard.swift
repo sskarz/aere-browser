@@ -123,6 +123,13 @@ class AgentAskingCardView: ScribbleDrawnView {
     /// The card moved under the pointer (another window): its buttons wait again, as on a new card.
     func restartGuard() { shownAt = ProcessInfo.processInfo.systemUptime }
 
+    /// Another card may be right under this one, also of another kind: the second press of a double-click isn't an answer to that one.
+    override func viewWillMove(toSuperview newSuperview: NSView?) {
+        super.viewWillMove(toSuperview: newSuperview)
+        guard newSuperview !== superview else { return }
+        superview?.subviews.forEach { if $0 !== self { ($0 as? AgentAskingCardView)?.restartGuard() } }
+    }
+
     var isGuardOver: Bool { ProcessInfo.processInfo.systemUptime - shownAt >= Self.guardDelay }
 
     var acceptsAnswer: Bool {

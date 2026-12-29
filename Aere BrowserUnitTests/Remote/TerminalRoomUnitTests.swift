@@ -136,6 +136,24 @@ final class TerminalRoomUnitTests: XCTestCase {
         XCTAssertEqual(world.room.terminals.first?.folder, "~")
     }
 
+    /// The other machine may say anything: no number of its ends this app, and no terminal is there twice.
+    @MainActor func testWhatNoMachineSays() async throws {
+        let world = try World()
+        defer { world.end() }
+        for (place, live) in [(Int.max, Int.max), (Int.min, Int.max), (-1, 5), (6, 5), (Int.max - 1, 1)] {
+            world.mac.onOpen = { end, _ in
+                end.say(RemoteTerminalWord.from(place, modes: "", live: live))
+                end.send(Data("hello".utf8))
+                return nil
+            }
+            let screen = Screen()
+            screen.open(in: world)
+            await wait("it goes on") { screen.text == "hello" }
+        }
+        let one = RemoteTerminal(id: UUID(), name: "zsh", folder: "~")
+        XCTAssertEqual(RemoteTerminal.list([one, one]), [one])
+    }
+
     /// A program can ask its terminal something (where the cursor is). One screen answers, once, and never what was asked before it came.
     @MainActor func testOneScreenAnswersAndNothingOld() async throws {
         let world = try World()
@@ -303,6 +321,6 @@ final class TerminalRoomUnitTests: XCTestCase {
         for _ in 0..<TerminalRoom.most - 1 { Screen().open(in: world) }
         let most = Screen()
         most.open(in: world)
-        await wait("too many") { most.lost == [.refused] }
+        await wait("too many") { most.lost == [.tooMany] }
     }
 }

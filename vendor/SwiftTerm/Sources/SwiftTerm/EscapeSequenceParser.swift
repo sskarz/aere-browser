@@ -654,7 +654,8 @@ public class EscapeSequenceParser {
         if collect == [0x24] && code == 0x71 {  // "$q"
             return Terminal.DECRQSS(terminal: terminal)
         } else if collect.isEmpty && code == 0x71 {  // "q"
-            return SixelDcsHandler(terminal: terminal)
+            // (Aere: `Terminal.takeNoPictures()`.)
+            return terminal.options.enableSixelReported ? SixelDcsHandler(terminal: terminal) : nil
         }
         return nil
     }

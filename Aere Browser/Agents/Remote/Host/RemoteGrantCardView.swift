@@ -38,9 +38,16 @@ final class RemoteGrantCardView: AgentAskingCardView {
             return label
         }
         super.init(cardID: "aere.remoteGrantCard")
-        setText(title: asking.name, message: "")
-        ScribbleLabels.identify(self, "aere.remoteGrantCard", label: "\(asking.name) wants to use this Mac")
-        ([icon, titleLabel] + labels + pickers).forEach(addSubview)
+        // It says its name itself: that can't end the quote and go on with words of its own.
+        func quoted(_ name: String) -> String { "\u{201C}" + name.filter { !"\u{201C}\u{201D}\"".contains($0) } + "\u{201D}" }
+        let wish = switch asking.ask {
+        case .terminal: "use a terminal on this Mac"
+        case .look: "see this Mac\u{2019}s screen"
+        case .control: "use this Mac\u{2019}s screen"
+        }
+        setText(title: "Let \(quoted(asking.name)) \(wish)?", message: asking.oldName.map { "It used to be called \(quoted($0))." } ?? "")
+        messageLabel.isHidden = messageLabel.stringValue.isEmpty
+        ([icon, titleLabel, messageLabel] + labels + pickers).forEach(addSubview)
         for picker in pickers {
             picker.show(picked)
             picker.onPick = { [weak self] choice in
@@ -77,16 +84,18 @@ final class RemoteGrantCardView: AgentAskingCardView {
         super.layout()
         let width = min(Self.cardWidth, max(280, bounds.width - 48)), inner = width - 48
         let iconSize = icon.intrinsicContentSize
-        titleLabel.maximumNumberOfLines = 2
         titleLabel.preferredMaxLayoutWidth = inner - iconSize.width - 12
-        let title = titleLabel.sizeThatFits(NSSize(width: inner - iconSize.width - 12, height: 80))
-        let head = max(iconSize.height, title.height), buttonHeight = allowButton.intrinsicContentSize.height, rowHeight: CGFloat = 40
+        let title = titleLabel.sizeThatFits(NSSize(width: inner - iconSize.width - 12, height: 90))
+        let message = messageLabel.isHidden ? .zero : messageLabel.sizeThatFits(NSSize(width: inner - iconSize.width - 12, height: 60))
+        let words = title.height + (messageLabel.isHidden ? 0 : 4 + message.height)
+        let head = max(iconSize.height, words), buttonHeight = allowButton.intrinsicContentSize.height, rowHeight: CGFloat = 40
         cardRect = NSRect(x: (bounds.width - width) / 2 - AereTheme.shadowOffset / 2, y: 52, width: width,
                           height: 22 + head + 16 + CGFloat(pickers.count) * rowHeight + 12 + buttonHeight + 22)
         let left = cardRect.minX + 24, right = cardRect.maxX - 24
         var y = cardRect.minY + 22
         icon.frame = NSRect(x: left, y: y + (head - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
-        titleLabel.frame = NSRect(x: left + iconSize.width + 12, y: y + (head - title.height) / 2, width: inner - iconSize.width - 12, height: title.height)
+        titleLabel.frame = NSRect(x: left + iconSize.width + 12, y: y + (head - words) / 2, width: inner - iconSize.width - 12, height: title.height)
+        messageLabel.frame = NSRect(x: titleLabel.frame.minX, y: titleLabel.frame.maxY + 4, width: titleLabel.frame.width, height: message.height)
         y += head + 16
         for (label, picker) in zip(labels, pickers) {
             let size = picker.intrinsicContentSize, text = label.intrinsicContentSize

@@ -44,8 +44,10 @@ nonisolated public enum RemoteBytesMessage: Codable, Equatable, Sendable {
 nonisolated public enum RemoteBytesProblem: String, Codable, Equatable, Sendable, Error {
     /// The person at that Mac hasn't allowed this device this, or not any more.
     case notAllowed
-    /// Not something that can be opened, or too many at once.
+    /// Not something that can be opened, or it didn't work.
     case refused
+    /// As many as there may be are open there.
+    case tooMany
     /// What it was opened for isn't there (any more).
     case nothingThere
     case lost
@@ -54,6 +56,9 @@ nonisolated public enum RemoteBytesProblem: String, Codable, Equatable, Sendable
     public init(from decoder: any Decoder) throws {
         self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .lost
     }
+
+    /// For the person who wanted a terminal.
+    public var text: String { self == .tooMany ? "No more terminals can be open there. Close one first." : "That terminal didn\u{2019}t open. Try again." }
 }
 
 nonisolated public enum RemoteBytes {

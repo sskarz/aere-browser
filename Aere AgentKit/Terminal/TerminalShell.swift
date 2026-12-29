@@ -32,6 +32,8 @@ nonisolated public enum TerminalStart {
         guard ioctl(STDIN_FILENO, UInt(TIOCSCTTY), 0) == 0 else { return 71 }
         // "-zsh": that is how a shell knows that it is to read the person's log-in set-up.
         var arguments = [strdup("-" + (shell as NSString).lastPathComponent), nil]
+        // What this process ignores, the shell and all it starts would too.
+        signal(SIGPIPE, SIG_DFL)
         execv(shell, &arguments)
         return 72
     }

@@ -25,6 +25,8 @@ nonisolated public struct RemoteKeyStoreProblem: Error, Equatable, Sendable {
 
 nonisolated public enum RemoteKeyName {
     public static let identity = "identity"
+    /// What this Mac's word for its devices' terminals and screen is signed with besides the key (`RemoteIdentity.voucher(for:_:stamp:)`).
+    public static let grants = "grants"
     /// The SSH key for reaching the machine with this id.
     public static func ssh(_ machine: UUID) -> String { "ssh:" + machine.uuidString.lowercased() }
 }

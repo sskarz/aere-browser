@@ -177,6 +177,25 @@ final class RemoteProjectView: FlippedDrawnView {
 
     // MARK: Terminals
 
+    /// Something else is in this page's place: the terminals ask for Touch ID again when it is back.
+    private var isPutAway = false
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window == nil else {
+            if isPutAway { refresh() }
+            return isPutAway = false
+        }
+        // (It may only change its place.)
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.window == nil else { return }
+                self.isPutAway = true
+                self.terminal.panel?.leave()
+                self.machinePanel?.leave()
+            }
+        }
+    }
+
     private func terminalScope(_ shown: Shown) -> TerminalPanel.Scope {
         let page = TerminalPanel.Page(machine: shown.machine, id: shown.isPlain ? shown.thread : shown.project)
         guard !shown.isPlain else { return .init(page: page, chats: Set([shown.thread].compactMap { $0 }), chat: shown.thread) }

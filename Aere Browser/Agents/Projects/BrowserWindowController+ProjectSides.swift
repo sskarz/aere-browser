@@ -71,7 +71,7 @@ extension BrowserWindowController {
         let space = currentSpace.id
         // (Your Machines) ⌘J and back shows another Mac's project again.
         let remoteOpen = side == .agents && remote.space == space ? remote.open : nil
-        defer { if let remoteOpen { openRemoteProject(remoteOpen.project, on: remoteOpen.machine, thread: remoteOpen.thread) } }
+        defer { if let remoteOpen { openRemote(remoteOpen) } }
         ProjectSides.set(side, for: space)
         if side == .tabs {
             if hasAgentPaneController { agentPaneController.leaveDesk() }

@@ -73,7 +73,8 @@ public final class TerminalRoom {
             session = known
         } else {
             guard !opening.isKnown, !gone.contains(opening.terminal) else { return .nothingThere }
-            guard sessions.count < Self.most, let place = place(), let launch = launch(place.folder, opening.size.bounded), let shell = TerminalShell(launch) else { return .refused }
+            guard sessions.count < Self.most else { return .tooMany }
+            guard let place = place(), let launch = launch(place.folder, opening.size.bounded), let shell = TerminalShell(launch) else { return .refused }
             let name = (launch.shell as NSString).lastPathComponent
             session = Session(shell, RemoteTerminal(id: opening.terminal, name: name, folder: place.name, chat: opening.chat), owner: owner, size: opening.size.bounded)
             sessions[opening.terminal] = session

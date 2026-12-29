@@ -6,7 +6,8 @@
 //  use the screen. It is off until the person here says yes, in Settings or on the card that comes up when the device asks
 //  (`RemoteGrantCardView`), and it can be taken back at any time: what is open ends at once.
 //
-//  The list of devices is a setting any program of this user could write, so each yes is signed with this Mac's key. What a device may is
+//  The list of devices is a setting any program of this user could write, so each yes is signed with this Mac's key, and all of them again after each
+//  change: what somebody kept of the list from before doesn't count any more. What a device may is
 //  looked up again at every message of a stream (`RemoteBytesDesk.mayUse`).
 //
 
@@ -22,6 +23,8 @@ final class RemoteHostGrants {
 
     struct Asking: Equatable {
         var device: String, name: String
+        /// What it called itself when it was let in, where that was something else.
+        var oldName: String?
         var isPhone: Bool
         var ask: RemoteGrantAsk
         /// What the card begins with: what it has, and what it asks for.
@@ -49,9 +52,9 @@ final class RemoteHostGrants {
 
     func grants(of device: String) -> RemoteGrants {
         guard AereSettings.shared.agentsEnabled, host.isStillAllowed(device), let known = host.devices.first(where: { $0.id == device }),
-              let grants = known.grants, let voucher = known.grantVoucher, let identity = RemoteMac.loadedIdentity else { return .none }
+              let grants = known.grants, let voucher = known.grantVoucher, let identity = RemoteMac.loadedIdentity, let stamp = RemoteMac.loadedGrantStamp else { return .none }
         if let done = verified[device], done.grants == grants, done.voucher == voucher { return done.result }
-        let result = identity.grants(of: device, grants, voucher)
+        let result = identity.grants(of: device, grants, voucher, stamp: stamp)
         verified[device] = (grants, voucher, result)
         return result
     }
@@ -62,21 +65,35 @@ final class RemoteHostGrants {
 
     /// The person here decided, in Settings or on the card.
     func set(_ grants: RemoteGrants, for device: String) {
-        guard let identity = RemoteMac.loadedIdentity else {
+        guard RemoteMac.loadedIdentity != nil else {
             // Only until the Keychain was read once.
             Task { @MainActor in if await RemoteMac.identity() != nil { self.set(grants, for: device) } }
             return
         }
-        var list = host.devices
-        guard let index = list.firstIndex(where: { $0.id == device }) else { return }
-        list[index].grants = grants == .none ? nil : grants
-        list[index].grantVoucher = grants == .none ? nil : identity.voucher(for: device, grants)
+        guard host.devices.contains(where: { $0.id == device }) else { return }
         saidNo[device] = nil
         refusals[device] = nil
         // They answered it that way.
         if asking?.device == device { settle() }
-        host.setDevices(list)
+        sign(device, grants)
         if !grants.terminal { MacTerminals.shared.closeAll(of: device) }
+    }
+
+    /// Every yes there is anew, and this one. Nothing signed before counts from here on.
+    private func sign(_ changed: String?, _ grants: RemoteGrants = .none) {
+        guard let identity = RemoteMac.loadedIdentity else { return }
+        var list = host.devices
+        let old = RemoteMac.loadedGrantStamp
+        let now = list.map { known in
+            known.id == changed ? grants : old.map { identity.grants(of: known.id, known.grants, known.grantVoucher, stamp: $0) } ?? .none
+        }
+        let stamp = RemoteMac.newGrantStamp()
+        for (index, may) in now.enumerated() {
+            list[index].grants = may == .none ? nil : may
+            list[index].grantVoucher = may == .none ? nil : identity.voucher(for: list[index].id, may, stamp: stamp)
+        }
+        verified = [:]
+        host.setDevices(list)
     }
 
     // MARK: A device asks
@@ -95,7 +112,7 @@ final class RemoteHostGrants {
             guard Date() >= refused.quietUntil else { return "That Mac said no just now. Try again in a moment." }
         }
         saidNo[device] = nil
-        asking = Asking(device: device, name: known.name, isPhone: known.isPhone, ask: ask, picked: has.adding(ask))
+        asking = Asking(device: device, name: known.name, oldName: known.oldName, isPhone: known.isPhone, ask: ask, picked: has.adding(ask))
         showCard()
         let work = DispatchWorkItem { MainActor.assumeIsolated { self.answer(nil) } }
         timeout = work
@@ -123,7 +140,8 @@ final class RemoteHostGrants {
         if asking?.device == device { settle() }
         saidNo[device] = nil
         refusals[device] = nil
-        verified[device] = nil
+        // (It is off the list already.)
+        if RemoteMac.loadedGrantStamp != nil { sign(nil) }
         MacTerminals.shared.closeAll(of: device)
     }
 

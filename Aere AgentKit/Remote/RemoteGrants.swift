@@ -81,16 +81,17 @@ nonisolated public struct RemoteGrantState: Codable, Equatable, Sendable {
 
 extension RemoteIdentity {
     /// This Mac's word that the person gave `device` these. The list of devices is a setting that any program of this user can write; this
-    /// needs the key in the Keychain (`voucher(for:)`).
-    public func voucher(for device: String, _ grants: RemoteGrants) -> String { sign(Self.granted(device, grants)) }
+    /// needs the key in the Keychain (`voucher(for:)`). `stamp` is there too and is another one after each change, so a word from before
+    /// that somebody kept doesn't count again.
+    public func voucher(for device: String, _ grants: RemoteGrants, stamp: String) -> String { sign(Self.granted(device, grants, stamp)) }
 
     /// What `device` may do by that word; nothing where it isn't right.
-    public func grants(of device: String, _ grants: RemoteGrants?, _ voucher: String?) -> RemoteGrants {
-        guard let grants, let voucher, Self.isSigned(Self.granted(device, grants), by: id, voucher) else { return .none }
+    public func grants(of device: String, _ grants: RemoteGrants?, _ voucher: String?, stamp: String) -> RemoteGrants {
+        guard let grants, let voucher, Self.isSigned(Self.granted(device, grants, stamp), by: id, voucher) else { return .none }
         return grants
     }
 
-    private static func granted(_ device: String, _ grants: RemoteGrants) -> Data {
-        Data("aere-granted screen=\(grants.screen.rawValue) terminal=\(grants.terminal) \(device)".utf8)
+    private static func granted(_ device: String, _ grants: RemoteGrants, _ stamp: String) -> Data {
+        Data("aere-granted screen=\(grants.screen.rawValue) terminal=\(grants.terminal) \(stamp) \(device)".utf8)
     }
 }

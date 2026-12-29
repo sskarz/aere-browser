@@ -15,7 +15,15 @@ enum RemoteUnlock {
     static let key = "aere.machines.asksEachTime"
 
     static var isOn: Bool { AereSettings.shared.defaults.object(forKey: key) as? Bool ?? true }
-    static func set(_ on: Bool) { AereSettings.shared.defaults.set(on, forKey: key) }
+    /// Whoever switches it off shows first that this Mac is theirs. `done`: they did, or not.
+    static func set(_ on: Bool, done: @escaping @MainActor () -> Void) {
+        guard !on, isOn else { return keep(on) }
+        Task { @MainActor in
+            if await authenticator.authenticate(reason: "open other Macs\u{2019} terminals without asking") == .success { keep(false) }
+            done()
+        }
+    }
+    private static func keep(_ on: Bool) { AereSettings.shared.defaults.set(on, forKey: key) }
 
     private static let authenticator: any PrivateLockAuthenticator = AereLaunchOptions.current.isXCTestHost ? fake : SystemPrivateLockAuthenticator()
     /// (Tests) What answers instead of macOS.

@@ -990,7 +990,7 @@ public final class PhoneLink: Identifiable {
                 mac.hasTerminal = state.offers(.terminal)
                 onKeep?()
             }
-        case .terminals(let list): terminals = list
+        case .terminals(let list): terminals = RemoteTerminal.list(list)
         case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
         case .ended(let why): if meeting?.isLeaving == true { comeBack() } else { stop(.init(why)) }
         }

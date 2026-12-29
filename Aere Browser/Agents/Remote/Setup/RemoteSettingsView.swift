@@ -70,7 +70,7 @@ final class RemoteSettingsView: SettingsFormView {
         helpGroup = SettingsGroupView("If another device doesn\u{2019}t show up", helpRows())
         helpGroup.isHidden = true
         problemGroup.isHidden = true
-        asksRow = rowSet.row(SettingsRowSpec(label: "Touch ID to open another Mac\u{2019}s terminal", control: .toggle(identifier: "aere.settings.machines.asks", isOn: { RemoteUnlock.isOn }, set: { RemoteUnlock.set($0) })))
+        asksRow = rowSet.row(SettingsRowSpec(label: "Touch ID to open another Mac\u{2019}s terminal", control: .toggle(identifier: "aere.settings.machines.asks", isOn: { RemoteUnlock.isOn }, set: { [weak self] in RemoteUnlock.set($0) { self?.refresh() } })))
         setGroups([thisMacGroup, pairingGroup, problemGroup, machinesGroup, foundGroup, helpGroup, devicesGroup, grantsGroup])
         let center = NotificationCenter.default
         for name in [RemoteMachines.didChange, RemoteHost.didChange, RemotePairing.didChange, RemoteNearbyFinder.didChange, AereSettings.agentsEnabledDidChange] {
@@ -491,6 +491,10 @@ final class RemoteSettingsView: SettingsFormView {
     // MARK: What devices may do here
 
     private static func use(_ device: RemoteAllowedDevice) -> String {
+        [device.oldName.map { "Used to be called \u{201C}\($0)\u{201D}." }, lastUse(device)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    private static func lastUse(_ device: RemoteAllowedDevice) -> String {
         guard !RemoteHost.shared.isUsing(device.id) else { return "In use now." }
         guard let last = device.lastUsed else { return "" }
         return "Last used \(last.formatted(date: Calendar.current.isDateInToday(last) ? .omitted : .abbreviated, time: .shortened))."

@@ -59,6 +59,8 @@ final class TerminalScreen: UIView, @preconcurrency TerminalViewDelegate {
         addSubview(view)
         NotificationCenter.default.addObserver(self, selector: #selector(controlWasUsed), name: Notification.Name("SwiftTerm.TerminalView.controlModifierReset"), object: view)
 
+        view.getTerminal().takeNoPictures()
+
         let reader = terminal.reader
         reader.onBytes = { [weak self] in self?.feed(ArraySlice($0)) }
         reader.onReset = { [weak self] in self?.feed(ArraySlice("\u{1B}c\u{1B}[3J".utf8)) }

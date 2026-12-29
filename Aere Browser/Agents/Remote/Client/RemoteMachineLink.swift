@@ -566,7 +566,7 @@ final class RemoteMachineLink {
             onChange?()
             RemoteMachines.shared.changed()
         case .terminals(let list):
-            terminals = list
+            terminals = RemoteTerminal.list(list)
             RemoteMachines.shared.changed()
         case .port(let stream, let message): RemotePages.shared.hear(message, on: stream, of: id)
         case .browse(let step, let chat, let agent, let text): RemoteGuests.shared.browse(step, chat: chat, agent: agent, step: text, from: id)

@@ -25,7 +25,9 @@ when Aere quits. Several devices can look at the same one: lines are as long as 
    (`RemoteGrantCardView`); after a no, only the person asks again.
 2. **The Mac that is opened decides**, for each message (`RemoteHostGrants`, `RemoteBytesDesk.mayUse`). The yes is signed with that Mac's own
    key. Switched off, everything that device opened ends at once; removing the device does the same.
-3. **Touch ID or the password on the device that opens it**, on unless switched off there (`RemoteUnlock`).
+   After each change all of them are signed anew: a copy of the list from before gives nothing back. The card says in Aere's words what is
+   asked for, and what a device was called when it was let in, where it has another name now.
+3. **Touch ID or the password on the device that opens it**, on unless switched off there, which asks for the same (`RemoteUnlock`).
    On an iPhone Face ID, on every visit and again after the app was left or the phone was locked. The switch is in Your Macs and asks for
    Face ID itself (`TerminalGuard`). An iPhone without a passcode opens no terminal while it is on.
 4. It runs over the encrypted line the two machines have already ([your-machines.md](your-machines.md)): no new port, server or password.
@@ -33,7 +35,7 @@ when Aere quits. Several devices can look at the same one: lines are as long as 
    comes back.
 
 **What a program in a terminal can't do**: put something on the clipboard or read it (OSC 52), open anything but a web page through a link,
-load pictures from files, or have its questions answered twice or late: one device answers, and never for output from before it came
+show pictures (`takeNoPictures`: a few bytes could fill the memory), or have its questions answered twice or late: one device answers, and never for output from before it came
 (`RemoteTerminalReader.answer`). A paste can't end itself and run something (`TerminalInk.paste`).
 
 ## How it works

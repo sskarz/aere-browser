@@ -36,7 +36,7 @@ final class TerminalScreenView: FlippedDrawnView, TerminalViewDelegate {
     /// It isn't there any more.
     var onGone: (() -> Void)?
     /// It couldn't be opened: there are too many.
-    var onRefused: (() -> Void)?
+    var onRefused: ((RemoteBytesProblem) -> Void)?
     var onLink: ((URL) -> Void)?
 
     static let font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
@@ -62,6 +62,7 @@ final class TerminalScreenView: FlippedDrawnView, TerminalViewDelegate {
         screen.onFocus = { [weak self] in self?.use() }
         screen.onPaste = { [weak self] text in self?.paste(text) }
         addSubview(screen)
+        screen.getTerminal().takeNoPictures()
         reader.onBytes = { [weak self] data in
             guard let self else { return }
             isFeeding = true
@@ -115,7 +116,7 @@ final class TerminalScreenView: FlippedDrawnView, TerminalViewDelegate {
     private func lost(_ problem: RemoteBytesProblem?) {
         switch problem {
         case .nothingThere: onGone?()
-        case .refused where !isKnown: onRefused?()
+        case .refused? where !isKnown, .tooMany? where !isKnown: onRefused?(problem ?? .refused)
         default:
             // What stands in the way says so on the page. Without anything it was only this stream.
             guard !looksAgain else { return }

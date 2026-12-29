@@ -121,6 +121,7 @@ enum RemoteMac {
         if let loading { return await loading.value }
         let keys = keys
         let task = Task<RemoteIdentity?, Never> {
+            if case .success(let stamp?) = await keys.secret(RemoteKeyName.grants), loadedGrantStamp == nil { loadedGrantStamp = String(decoding: stamp, as: UTF8.self) }
             guard case .success(let secret) = await keys.secret(RemoteKeyName.identity) else { return nil }
             if let secret, let identity = RemoteIdentity(secret: secret) { return identity }
             let made = RemoteIdentity()
@@ -133,7 +134,23 @@ enum RemoteMac {
         return identity
     }
 
+    /// What counts for the words this Mac gave its devices (`RemoteHostGrants`). Nil: it gave none, or the keychain can't be read; then none counts.
+    private(set) static var loadedGrantStamp: String?
+    private static var savingStamp: Task<Void, Never>?
+    /// From now on only words signed with this one count.
+    static func newGrantStamp() -> String {
+        let stamp = UUID().uuidString, keys = keys, before = savingStamp
+        loadedGrantStamp = stamp
+        savingStamp = Task {
+            await before?.value
+            _ = await keys.save(Data(stamp.utf8), as: RemoteKeyName.grants)
+        }
+        return stamp
+    }
+
     static func resetForTests() {
+        loadedGrantStamp = nil
+        savingStamp = nil
         nameOverride = nil
         kindOverride = nil
         tailscaleOverride = nil

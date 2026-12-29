@@ -18,6 +18,8 @@ import Darwin
 nonisolated struct RemoteAllowedDevice: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var name: String
+    /// What it was called when it was let in, where it has another name now.
+    var firstName: String?
     var allowedAt: Date
     var lastSeen: Date?
     /// `RemoteIdentity.voucher(for:)`. Without a right one the device is asked about again.
@@ -37,6 +39,7 @@ nonisolated struct RemoteAllowedDevice: Codable, Equatable, Identifiable, Sendab
     /// When it last had a terminal or the screen here.
     var lastUsed: Date?
 
+    var oldName: String? { firstName == name ? nil : firstName }
     var isPhone: Bool { kind != nil && kind != RemoteDeviceKind.mac.rawValue }
 }
 
@@ -364,7 +367,12 @@ final class RemoteHost {
         var list = devices
         if let index = known(device, on: connection) {
             list[index].lastSeen = Date()
-            list[index].name = name
+            if name != list[index].name {
+                // It says its name itself, and could take another device's: the one the person said yes to stays known (`oldName`).
+                let first = list[index].firstName ?? list[index].name
+                list[index].firstName = name == first ? nil : first
+                list[index].name = name
+            }
             if connection.isDirect { list[index].isDirect = true }
             if RemoteSetupHost.shared.hasOpenLink { mayRegister.insert(device) }
             // Whatever its key says it is now.
