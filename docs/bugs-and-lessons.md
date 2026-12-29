@@ -7095,4 +7095,4 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `CodexAppServerClient.presets`, `workspacePolicy`, `AgentChatHeld`, `AgentPaneChat.hold`, `HostChat.hold`.
 - **Fix / Mitigation:** Auto is always Codex's own "Approve for me", "Ask for approval" is a mode of its own, and a refusal is a card with Allow Once.
 - **Verification:** `testCodexsAutoHasItsOwnReviewerAndKeepsThePersonsNetwork`, `testWhatCodexHeldBackCanBeAllowed`, `testWhatTheAgentsReviewerHeldBackIsAllowedOnce` (Linux); with codex-cli 0.180.0 and a stand-in model through the Linux host: a commit and a file outside the folder, each refused, allowed, and then done.
-- **Lesson:** A setting left out isn't neutral: the agent fills it in from something the person doesn't see.
+- **Lesson:** A setting left out isn't neutral: the agent fills it in from something the person doesn't see. And what a client can do has to go through `AgentPaneDeferredClient` too: Allow Once passed every test and never reached Codex in the app, as steering once did (`testTheDeferredClientPassesOnWhatIsAllowed`).

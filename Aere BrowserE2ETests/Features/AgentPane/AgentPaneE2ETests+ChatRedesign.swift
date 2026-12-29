@@ -623,7 +623,7 @@ extension AgentPaneE2ETests {
                          "a per-chat pick doesn't change what new chats start in")
             XCTAssertNil(AereSettings.shared.defaults.string(forKey: AgentPanePermissionDefault.usualKey(kind)))
             // The menu stays for the button beside the picked mode.
-            let isThere = await waitUntil(timeout: 2) { (try? self.paneFind("aere.agentPane.option.mode.1.use", in: window)) != nil }
+            let isThere = await waitUntil(timeout: 2) { self.driver.findView(identifier: "aere.agentPane.option.mode.1.use", in: window) != nil }
             XCTAssertTrue(isThere)
             try paneView(controller).closeMenu()
         }
@@ -632,7 +632,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 3) { controller.agentPaneController.chat?.permissionOption?.currentValue == "acceptEdits" }
         _ = try paneOpenMenu("permissions", in: window)
         paneClick(try paneFind("aere.agentPane.option.mode.1", in: window), in: window)
-        _ = await waitUntil(timeout: 2) { (try? self.paneFind("aere.agentPane.option.mode.1.use", in: window)) != nil }
+        _ = await waitUntil(timeout: 2) { self.driver.findView(identifier: "aere.agentPane.option.mode.1.use", in: window) != nil }
         paneClick(try paneFind("aere.agentPane.option.mode.1.use", in: window), in: window)
         let isUsual = await waitUntil(timeout: 2) { AereSettings.shared.defaults.string(forKey: AgentPanePermissionDefault.usualKey(.codex)) == "plan" }
         XCTAssertTrue(isUsual)

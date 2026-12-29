@@ -3339,7 +3339,8 @@ final class AgentPaneChat {
                     }
                     guard isOwed, !isStopped else {
                         chat.settleMessage(arrived: false)
-                        chat.turnEnded(.cancelled)
+                        // (Nobody stopped what the agent didn't take.)
+                        if isStopped { chat.turnEnded(.cancelled) } else { chat.endTurn(outcome: .finished) }
                         return
                     }
                 }

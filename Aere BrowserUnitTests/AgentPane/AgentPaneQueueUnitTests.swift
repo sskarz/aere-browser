@@ -635,6 +635,9 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(refused, "\(agent.heard)")
         await settle()
         XCTAssertEqual(agent.prompts, ["First"])
+        guard case .notice(_, isProblem: true)? = chat.entries.last?.kind else {
+            return XCTFail("nobody stopped it: \(chat.entries.suffix(2).map(\.kind))")
+        }
     }
 
     /// Stopped before the agent took the message: it isn't sent again after the stop.
@@ -815,6 +818,16 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         await wrapper.close()
     }
 
+    /// (Play-test) The same for what the person allows: it never reached Codex in the real app.
+    func testTheDeferredClientPassesOnWhatIsAllowed() async throws {
+        let agent = SteeringAgent()
+        let wrapper = AgentPaneDeferredClient { .init(client: agent, cleanup: {}) }
+        _ = try await wrapper.start()
+        try await wrapper.allowHeld(Data("yes".utf8))
+        XCTAssertEqual(agent.allowed, [Data("yes".utf8)])
+        await wrapper.close()
+    }
+
     /// A saved key is read while the launch is worked out, inside the wrapper: whoever starts it still hears of macOS' question.
     func testAQuestionInsideTheDeferredClientReachesWhoeverStartsIt() async throws {
         actor Heard {
@@ -845,6 +858,10 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
         func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason { .endTurn }
         func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome { .joinedTurn }
+        private let lock = NSLock()
+        private var approvals: [Data] = []
+        var allowed: [Data] { lock.withLock { approvals } }
+        func allowHeld(_ approval: Data) async throws { lock.withLock { approvals.append(approval) } }
         func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
         func cancel() async {}
         func close() async { feed.finish() }
