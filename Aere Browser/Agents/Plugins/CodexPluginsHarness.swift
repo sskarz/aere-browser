@@ -130,9 +130,9 @@ nonisolated struct CodexPluginsHarness: AgentPluginsHarness {
 
     /// Codex lists a plugin's servers by their own names, without the plugin's.
     static func withServers(_ plugin: AgentPlugin) -> AgentPlugin {
-        guard let folder = plugin.folder, let contents = try? ProjectPluginContents.read(folder, isWhole: true) else { return plugin }
+        guard let folder = plugin.folder else { return plugin }
         var plugin = plugin
-        plugin.servers = Set(contents.servers.map(\.name))
+        plugin.servers = AgentPluginFiles.servers(in: folder)
         return plugin
     }
 

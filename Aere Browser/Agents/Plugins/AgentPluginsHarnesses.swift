@@ -453,6 +453,17 @@ nonisolated enum AgentPluginFiles {
         return ProjectPluginContents.manifests.lazy.compactMap { AgentToolsFiles.jsonObject(at: folder.appendingPathComponent($0))?["description"] as? String }.first ?? ""
     }
 
+    /// The names of the servers a plugin's lists have. It only looks: the folder is the agent's, or the person's own marketplace
+    /// (`ProjectPluginContents` writes what it read, so it is for copies).
+    static func servers(in folder: URL) -> Set<String> {
+        func list(_ path: String) -> [String: Any]? {
+            ProjectToolRecipe.path(path, in: folder.path).flatMap { AgentToolsFiles.jsonObject(at: URL(fileURLWithPath: $0)) }
+        }
+        let said = ProjectPluginContents.manifests.compactMap { list($0)?["mcpServers"] }.flatMap { $0 as? [Any] ?? [$0] }
+        let lists = [".mcp.json", "mcp.json"].compactMap(list) + said.compactMap { value in (value as? String).flatMap(list) ?? value as? [String: Any] }
+        return Set(lists.flatMap { list in (list["mcpServers"] as? [String: Any] ?? list).filter { $0.value is [String: Any] }.keys })
+    }
+
     /// The agent's instructions for every chat, there or not yet.
     static func instructions(_ file: URL) -> AgentExtra {
         AgentExtra(kind: .instructions, key: file.path, name: "Instructions", line: firstWords(in: file) ?? "", file: file)

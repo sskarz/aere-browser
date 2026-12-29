@@ -232,6 +232,16 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
         XCTAssertEqual(setup.plugins.map(\.servers), [["notes-api"]])
     }
 
+    func testLookingForAPluginsServersLeavesItsFilesAlone() throws {
+        let folder = try scratch(), manifest = folder.appendingPathComponent(".codex-plugin/plugin.json"), list = folder.appendingPathComponent("more.json")
+        let texts = [#"{ "name":"notes",  "mcpServers":["./more.json", {"own": {"command":"x"}}, "../outside.json"] }"#, #"{"b":{"url":"https://b.test", "what":1},"a":{"command":"y"}}"#]
+        try write(texts[0], manifest)
+        try write(texts[1], list)
+        XCTAssertEqual(AgentPluginFiles.servers(in: folder), ["a", "b", "own"])
+        XCTAssertEqual(try [manifest, list].map { try String(contentsOf: $0, encoding: .utf8) }, texts, "the folder is Codex's, or a marketplace of the person's own")
+        XCTAssertEqual(AgentPluginFiles.servers(in: folder.appendingPathComponent("nowhere")), [])
+    }
+
     func testCodexsPluginIsWhereCodexRunsIt() throws {
         let home = try scratch(), copy = home.appendingPathComponent("plugins/cache/own/figma/abc", isDirectory: true)
         var plugin = AgentPlugin(id: "figma@own", version: "1.2.0", folder: URL(fileURLWithPath: "/m/own/figma"))
