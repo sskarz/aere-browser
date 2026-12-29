@@ -226,7 +226,9 @@ final class RemoteProjectView: FlippedDrawnView {
         thread.show(nil, link: nil)
         list.show([])
         let scope = TerminalPanel.Scope(page: .init(machine: shown.machine))
-        if machinePanel?.scope != scope {
+        if let machinePanel, machinePanel.scope == scope {
+            if !machinePanel.isActive { machinePanel.show(machinePanel.source, scope: scope) }
+        } else {
             dropMachinePanel()
             let panel = TerminalPanel(MachineTerminals(shown.machine), scope: scope)
             panel.onLink = { [weak self] url in self?.onOpenLink?(url) }
