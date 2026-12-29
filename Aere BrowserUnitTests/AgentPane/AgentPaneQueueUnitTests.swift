@@ -774,7 +774,13 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
     func testAProjectsRulesGoByTheThreadsFolderAndMode() async throws {
         let project = UUID(), chat = await runningChat(.claude, steering: .none, agent: FakeAgent())
         chat.projectSpaceID = project
-        addTeardownBlock { MainActor.assumeIsolated { ProjectCoordinator.forget(project) } }
+        AgentPaneOptionsMemory.clear()
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectCoordinator.forget(project)
+                AgentPaneOptionsMemory.clear()
+            }
+        }
         func asks(_ id: String, _ command: String, helper: String? = nil, cwd: String? = nil) -> AgentChatPermissionRequest {
             var call = AgentChatToolCall(id: id, title: command, kind: "execute", status: .pending,
                                          detail: "{\"command\":\"\(command)\"\(cwd.map { ",\"cwd\":\"\($0)\"" } ?? "")}")
@@ -825,7 +831,7 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         chat.handle(.configOptions([mode("default")]))
         XCTAssertFalse(chat.onlyReads)
         var folder = file("edit")
-        folder.toolCall.asksForFolder = true
+        folder.toolCall.goesFurther = true
         XCTAssertNil(answer(folder), "more than this change")
         XCTAssertEqual(answer(asks("0", "npm test")), "once")
         XCTAssertEqual(answer(file("edit")), "once")

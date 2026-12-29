@@ -1398,10 +1398,13 @@ public actor CodexAppServerClient: AgentChatClient {
             call.title = paths.isEmpty ? "Change files" : "Change " + paths.prefix(3).map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
             call.kind = "edit"
             call.detail = paths.isEmpty ? nil : String(paths.joined(separator: "\n").prefix(4096))
-            call.paths = Array(paths.prefix(20))
             let changes = item["changes"] as? [[String: Any]] ?? []
             call.areChangesCut = changes.count > AgentChatToolCall.maxDiffs
                 || changes.contains { (($0["diff"] as? String)?.count ?? 0) > AgentChatToolCall.maxDiffCharacters }
+            // Where files go that are moved, too.
+            let targets = changes.compactMap { ($0["kind"] as? [String: Any]).flatMap { ($0["move_path"] ?? $0["movePath"]) as? String } }
+            call.goesFurther = paths.count < changes.count || paths.count + targets.count > 20
+            call.paths = Array((paths + targets).prefix(20))
             call.diffs = changes.prefix(8).compactMap { change in
                 guard let path = change["path"] as? String, let diff = change["diff"] as? String else { return nil }
                 // A deleted file carries its old content, not a diff: show it as removed lines.
@@ -1627,6 +1630,9 @@ public actor CodexAppServerClient: AgentChatClient {
             if call.title.isEmpty { call.title = AgentChatText.line((params["command"] as? String) ?? "Run a command") }
             // What is asked for wins over what the step said before.
             if params["command"] is String { call.take(input: Self.commandInput(params)) }
+            // Wider access, the network, or words typed into a running command: not the command alone.
+            if ["additionalPermissions", "networkApprovalContext"].contains(where: { params[$0].map { !($0 is NSNull) } ?? false })
+                || (params["kind"] as? String).map({ $0 != "command" }) ?? false { call.goesFurther = true }
             call.giveReason(params["reason"] as? String)
             ask(id: id, kind: .command, call: call, options: Self.commandOptions)
         case "item/fileChange/requestApproval":
@@ -1634,7 +1640,7 @@ public actor CodexAppServerClient: AgentChatClient {
             var call = tools[itemID] ?? AgentChatToolCall(id: itemID, title: "Change files", kind: "edit", status: .pending)
             // It asks for a whole folder, or didn't say what changes: no card shows that.
             if params["grantRoot"] is String || call.diffs.isEmpty { call.areChangesCut = true }
-            call.asksForFolder = params["grantRoot"] is String
+            if params["grantRoot"] is String { call.goesFurther = true }
             if let reason = params["reason"] as? String { (call.detail, call.detailIsReason) = (String(reason.prefix(4096)), true) }
             ask(id: id, kind: .fileChange, call: call, options: Self.commandOptions)
         case "mcpServer/elicitation/request":

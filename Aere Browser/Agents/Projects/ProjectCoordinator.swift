@@ -457,6 +457,8 @@ enum ProjectCoordinator {
     /// helper's: that one may have a folder of its own.
     static func rule(for request: AgentChatPermissionRequest, in chat: AgentPaneChat? = nil) -> String? {
         if AgentPanePermissionText.aereTool(request.toolCall) == ProjectMemoryTool.name { return memoryRule }
+        // More than the person would see in the rule.
+        if request.toolCall.goesFurther { return nil }
         let kind = request.toolCall.kind
         if lowRiskKinds.contains(kind) { return kind }
         if kind == "execute", var command = command(of: request.toolCall) {
@@ -591,8 +593,6 @@ enum ProjectCoordinator {
         let roots = projectRoots(folders)
         guard !roots.isEmpty else { return false }
         let readOnly = call.kind == "read" || call.kind == "search"
-        // Not all it touches is known, or it asks for a whole folder.
-        if call.asksForFolder || call.areChangesCut && call.diffs.count >= AgentChatToolCall.maxDiffs { return false }
         var paths = call.paths + call.diffs.map(\.path)
         if paths.isEmpty, !call.detailIsReason, let detail = call.detail, let data = detail.data(using: .utf8),
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {

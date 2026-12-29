@@ -443,8 +443,8 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var isInputCut = false, areChangesCut = false
     /// (Codex) `detail` is what the agent says about it, not its input.
     public var detailIsReason = false
-    /// (Codex) It asks for a whole folder, not only for this change.
-    public var asksForFolder = false
+    /// It asks for more than stands here: a whole folder, wider access, files that aren't named.
+    public var goesFurther = false
     /// (One line for every step) When Aere heard of it, and that it ended. Nil: nobody knows, as for a step of an old chat.
     public var began: Date?, ended: Date?
     /// The turn ended before it did: no failure.
