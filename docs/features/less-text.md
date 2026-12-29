@@ -22,7 +22,6 @@ Places where words still carry something that a small drawing could, or where th
 |---|---|
 | Settings ▸ AI, each feature | The feature at work: a page folding into three lines, tabs getting shorter names, threads summed up |
 | Settings ▸ AI Agents ▸ Let agents use my signed-in sessions | An agent's own empty tab next to one with your sign-ins |
-| Settings ▸ AI Agents ▸ Agents working at once | Chats waiting for a free slot |
 | Tools & skills, and a project's Context page | A tool or a skill dropping into one project's chats and not the others |
 | Project ▸ Memory | A note that one chat writes and the next one reads |
 | Your Machines ▸ Connect | The same number on two Macs, and a project that shows up in the other sidebar |

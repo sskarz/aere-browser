@@ -129,6 +129,62 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(told().last?.contains("Merges cleanly into main") == true, "\(told())")
     }
 
+    /// (2026-12-29, review) With a tag of its name git calls the folder's branch "heads/main"; the check still finds it.
+    func testATagNamedLikeTheBranchDoesNotHideTheCheck() async throws {
+        _ = paneRig()
+        useTestCopies()
+        let folder = try makeGitProject("merge-tag")
+        let branch = try git(["rev-parse", "--abbrev-ref", "HEAD"], in: folder).trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = try git(["tag", branch], in: folder)
+        let (controller, _, space, _) = try coordinatorProject("merge-tag-coord")
+        paneMakeProject(controller, space.id, folder: folder, ownCopy: true)
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["pass_on": "none", "agent": "claude", "task": "Add a file"])
+        XCTAssertFalse(started.isError, started.text)
+        let thread = try XCTUnwrap(ProjectSpaces.thread("t1", in: space.id))
+        _ = await waitUntil(timeout: 15) { thread.workplace.copy != nil && thread.session != nil && thread.phase == .ready }
+        try commit("New\n", to: "New.txt", in: try XCTUnwrap(thread.workplace.copy), message: "Add a file")
+        await ProjectThreadMerge.recheck(thread)
+        let check = try XCTUnwrap(ProjectThreadMerge.check(of: thread.projectKey))
+        XCTAssertEqual(check.ahead, 1)
+        XCTAssertTrue(check.conflicts.isEmpty, check.line)
+    }
+
+    /// (2026-12-29, review) Many threads that all add to one file: each report changes what is said about every other branch. The
+    /// coordinator hears every report, and once about each branch.
+    func testManyBranchesThatClashLeaveEveryReportInTheNotes() async throws {
+        _ = paneRig()
+        useTestCopies()
+        AgentRunSlots.shared.kernelLevelOverride = { .normal }
+        let many = 12
+        let git = try makeGitProject("merge-many")
+        let (controller, _, space, _) = try coordinatorProject("merge-many-coord")
+        paneMakeProject(controller, space.id, folder: git, ownCopy: true)
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let mcp = try projectMCP(coordinator)
+        for number in 1...many {
+            let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "title": "Part \(number)", "task": "Add a line"])
+            XCTAssertFalse(started.isError, started.text)
+        }
+        let threads = ProjectSpaces.threads(in: space.id)
+        let allThere = await waitUntil(timeout: 60) { threads.allSatisfy { $0.workplace.copy != nil && $0.session != nil && $0.phase == .ready } }
+        XCTAssertTrue(allThere)
+        for (index, thread) in threads.enumerated() {
+            try commit("Line of \(index + 1)\n", to: "LESSONS", in: try XCTUnwrap(thread.workplace.copy), message: "Add a line")
+        }
+        for (index, thread) in threads.enumerated() {
+            let report = await projectCall(try projectMCP(thread), "report", ["text": "Added line \(index + 1)."])
+            XCTAssertFalse(report.isError, report.text)
+        }
+        let allChecked = await waitUntil(timeout: 60) { threads.allSatisfy { ProjectThreadMerge.check(of: $0.projectKey)?.others.count == many - 1 } }
+        XCTAssertTrue(allChecked, "\(threads.map { ProjectThreadMerge.check(of: $0.projectKey)?.others.count ?? -1 })")
+        let notes = ProjectInbox.waitingNotes(in: space.id)
+        XCTAssertEqual((1...many).filter { number in !notes.contains { $0.contains("Added line \(number).") } }, [], "every report")
+        XCTAssertEqual(notes.filter { $0.contains(" has its branch ") }.count, many, "each branch once")
+        let line = try XCTUnwrap(ProjectThreadMerge.check(of: threads[0].projectKey)).line
+        XCTAssertTrue(line.hasSuffix(" and 5 more threads"), line)
+    }
+
     func testAThreadsBranchIsCheckedAndBroughtIn() async throws {
         _ = paneRig()
         useTestCopies()

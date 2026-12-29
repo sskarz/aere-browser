@@ -19,8 +19,7 @@
 //    4. More (`aere.settings.agents.moreToggle`, value "shown" | "hidden", remembered in
 //       `aere.settings.agents.showAdvanced`, folded by default):
 //       Connect agents automatically (AgentsAutoConnectSection) · Running now (AgentsActiveSessionsSection) · Activity
-//       log (AgentsAuditSection) · Apps that connect without asking (AgentsAllowedClientsSection) · Agents working at
-//       once (AgentsRunLimitSection) · Saved copies (AgentsCopiesSection). While folded those sections are out of the view tree, so they load nothing (tests
+//       log (AgentsAuditSection) · Apps that connect without asking (AgentsAllowedClientsSection) · Saved copies (AgentsCopiesSection). While folded those sections are out of the view tree, so they load nothing (tests
 //       find them only after `setShowsMore(true)`).
 //  The sites list folds the same way (`setShowsSites`, not remembered) but stays in the view tree, so its count is known.
 //
@@ -70,14 +69,13 @@ final class AgentsSettingsPageView: SettingsFormView {
     let activeSessions = AgentsActiveSessionsSection()
     let audit = AgentsAuditSection()
     let allowedClients = AgentsAllowedClientsSection()
-    let runLimit = AgentsRunLimitSection()
     let copies = AgentsCopiesSection()
     /// "More": the sections most people never need.
     private(set) var moreButton: ScribbleNSButton!
     /// What is under "More", for search while it is folded.
-    static let moreWords = "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once · Saved copies"
+    static let moreWords = "Connect automatically · Running now · Activity log · Apps that connect without asking · Saved copies"
     private var sections: [AgentsSectionView] {
-        [connect, keys, browse, sites, remember, memory, profile, strict, pane, newChats, monitor, autoConnect, activeSessions, audit, allowedClients, runLimit, copies]
+        [connect, keys, browse, sites, remember, memory, profile, strict, pane, newChats, monitor, autoConnect, activeSessions, audit, allowedClients, copies]
     }
     private var mainGroups: [SettingsGroupView] = []
     /// The groups behind "More", in page order.
@@ -145,7 +143,7 @@ final class AgentsSettingsPageView: SettingsFormView {
             SettingsGroupView([moreRow]),
         ]
         moreGroups = [
-            SettingsGroupView([autoConnect, runLimit]),
+            SettingsGroupView([autoConnect]),
             SettingsGroupView("Running now", [AgentsSectionBox(activeSessions)]),
             SettingsGroupView("Activity log", [AgentsSectionBox(audit)]),
             SettingsGroupView("Apps that connect without asking", [AgentsSectionBox(allowedClients)]),

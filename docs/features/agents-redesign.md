@@ -93,7 +93,6 @@ its note, then four blocks. Developer tools and Cursor are gone.
      - Running now
      - Activity log
      - Apps that connect without asking
-     - Agents working at once (`AgentsRunLimitSection`, split out of `AgentsPaneSection`; the picker ids are unchanged)
      - Saved copies (`AgentsCopiesSection`, managing things part 5): the folders in `~/.aere/copies` and `~/.aere/kept`, with
        Show in Finder and Remove… (always asks, says how many files aren't committed, moves to the Trash)
    - While folded, these sections are out of the view tree and load nothing.
@@ -132,7 +131,7 @@ New ids:
 |---|---|
 | Your own keys | `aere.settings.agents.keys.*` (header comment of `AgentKeysSection.swift`) |
 | What agents can do | `aere.settings.agents.browse`, `.sitesToggle` |
-| More | `aere.settings.agents.moreToggle`, `.autoConnectSection`, `.runLimitSection` |
+| More | `aere.settings.agents.moreToggle`, `.autoConnectSection` |
 
 Removed ids:
 
