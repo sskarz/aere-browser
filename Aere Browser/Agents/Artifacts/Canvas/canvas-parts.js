@@ -465,7 +465,7 @@
 
   // MARK: Drawing it all
 
-  let inSight = null, aside = null;
+  let inSight = null, aside = null, tall = {};
   window.visualViewport?.addEventListener('resize', () => { if (it.isPhone) it.draw(); });
   const mark = make('div', 'mark'), hover = make('div', 'mark hov'), words = make('div', 'words'), guides = make('div', 'guides'), rubber = make('div', 'rubber');
   for (const corner of ['tl', 'tr', 'bl', 'br']) mark.append(make('i', corner, { 'data-handle': corner }));
@@ -518,6 +518,12 @@
     const holds = it.isPhone && it.draft ? 'draft' : open ? 'thread' : isPicked ? 'pick' : null;
     if (holds !== sheet.holds) { sheet.holds = holds; for (const draw of [drawDraft, drawThread, drawSheet]) draw.forget(); }
     const isSheet = !!holds;
+    // The keyboard: the app makes this page shorter for it; where it doesn't, the browser says how much is left.
+    const seen = window.visualViewport, field = document.activeElement;
+    tall = { width: innerWidth, height: tall.width === innerWidth ? Math.max(tall.height, innerHeight) : innerHeight };
+    const isTyping = it.isPhone && !!field?.matches('textarea') && root.contains(field) && tall.height - Math.min(innerHeight, seen?.height ?? innerHeight) > 150, isUp = isTyping && sheet.contains(field);
+    // It stands over the app's own bars and leaves little room: only what is typed into stays on the sheet.
+    root.classList.toggle('typing', isTyping);
     if (isSheet && !sheet.parentElement) root.append(sheet.classList.contains('ink') ? sheet : ink(sheet, { radius: 22, seed: 52 }));
     if (holds === 'draft') drawDraft();
     else if (holds === 'thread') drawThread(open);
@@ -526,9 +532,8 @@
       const now = pick.el ?? pick.frame;
       if (inSight !== now && sheet.offsetHeight) { inSight = now; aside = null; const low = box.height - it.below - sheet.offsetHeight - 40 - (r.top + Math.min(r.height, box.height * 0.3)); if (low < 0) it.setView(it.x, it.y + low, it.zoom); }
       // While the keyboard is up too: what is left of the screen above the sheet shows it. It goes back after.
-      const seen = window.visualViewport, isUp = !!seen && innerHeight - seen.height > 150 && sheet.contains(document.activeElement);
       if (isUp && !aside) {
-        const top = seen.offsetTop + 12, end = sheet.getBoundingClientRect().top - 12, at = it.y;
+        const top = (seen?.offsetTop ?? 0) + 12, end = sheet.getBoundingClientRect().top - 12, at = it.y;
         const y = r.top < top || r.top + Math.min(r.height, end - top) > end ? at + Math.max(top, (top + end - r.height) / 2) - r.top : at;
         if (end - top > 40) { if (y !== at) it.setView(it.x, y, it.zoom); aside = { at, y }; }
       } else if (!isUp && aside) { if (aside.y !== aside.at && it.y === aside.y) it.setView(it.x, aside.at, it.zoom); aside = null; }

@@ -513,6 +513,23 @@ test('on a phone: the bars stand above the app\'s own, and what is changed stays
   await lab.js(() => { delete window.visualViewport.height; delete window.visualViewport.offsetTop; window.visualViewport.dispatchEvent(new Event('resize')); });
   await lab.settle(); await lab.settle();
   near(await lab.js(() => canvas.y), was);
+  // In the app the whole page gets shorter instead, over the app's own bars.
+  await lab.page.locator('.sheet textarea').first().blur();
+  const size = lab.page.viewportSize(), parts = () => lab.js(() => [...document.querySelectorAll('.sheet :is(.wt, .sl, .sws, .askr)')].filter((one) => one.offsetHeight).length);
+  const all = await parts();
+  assert.ok(all > 1);
+  await lab.page.locator('.sheet textarea').first().focus();
+  await lab.page.setViewportSize({ width: size.width, height: size.height - 330 });
+  await lab.settle(); await lab.settle();
+  const [now, above] = await lab.js(() => [canvas.rectOfPick().top, document.querySelector('.sheet').getBoundingClientRect().top]);
+  assert.ok(now >= 0 && now < above, `${now} between 0 and ${above}`);
+  assert.ok(await bottom('.sheet') < 20);
+  assert.equal(await parts(), 1);
+  await lab.page.locator('.sheet textarea').first().blur();
+  await lab.page.setViewportSize(size);
+  await lab.settle(); await lab.settle();
+  near(await lab.js(() => canvas.y), was);
+  assert.equal(await parts(), all);
 }, { phone: true });
 
 test('typing goes on while the app says something, and a new state waits for its end', async (lab) => {
