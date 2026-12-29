@@ -163,10 +163,11 @@ private nonisolated struct ProjectShellReader {
     }
 
     /// Settings that are numbers: what one is given is worked out, and that can run something.
-    private static let numbers: Set<String> = ["columns", "lines", "seconds", "epochseconds", "random", "srandom", "lineno", "shlvl", "histsize", "savehist", "histcmd",
-                                               "optind", "tmout", "keytimeout", "mailcheck", "listmax", "ttyidle", "errno", "uid", "euid", "gid", "egid"]
+    private static let numbers: Set<String> = ["COLUMNS", "LINES", "SECONDS", "EPOCHSECONDS", "RANDOM", "SRANDOM", "LINENO", "SHLVL", "HISTSIZE", "SAVEHIST", "HISTCMD",
+                                               "OPTIND", "TMOUT", "KEYTIMEOUT", "MAILCHECK", "LISTMAX", "TTYIDLE", "ERRNO", "UID", "EUID", "GID", "EGID",
+                                               "FUNCNEST", "TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT"]
 
-    private static func isNumberSetting(_ name: String) -> Bool { numbers.contains(name.lowercased()) }
+    private static func isNumberSetting(_ name: String) -> Bool { numbers.contains(name) }
 
     /// A number as it stands: nothing to work out.
     private static func isNumber(_ text: Substring) -> Bool {
@@ -284,6 +285,8 @@ private nonisolated struct ProjectShellReader {
                 try redirect()
                 continue
             }
+            // (`{name[…]}>file` puts a number there.)
+            if let next, next == "<" || next == ">", word.text.hasPrefix("{"), word.text.hasSuffix("}"), word.text.contains("[") { throw Unclear() }
             // (`1&>file` is read in two ways.)
             if word.isPlain, word.text.unicodeScalars.allSatisfy(Self.isDigit), next == "&" { throw Unclear() }
             if isClosed || word.isPlain && ["{", "}"].contains(word.text) { throw Unclear() }
@@ -333,7 +336,7 @@ private nonisolated struct ProjectShellReader {
                 && words[1].isPlain && words[1].text == "in"
         case "[", "[[", "test":
             isFine = Self.isFineTest(words, of: name)
-        case "exit", "return", "shift", "break", "continue":
+        case "return", "shift", "break", "continue":
             isFine = words.allSatisfy { Self.isNumber($0.text[...]) }
         case "printf", "print", "echo", "wait":
             // (`{-v,x}` and `?v` are more than they look.)
@@ -394,10 +397,12 @@ private nonisolated struct ProjectShellReader {
     /// What `printf` is given for a number is worked out in zsh.
     private static func isFinePrintf(_ words: [Word]) -> Bool {
         guard let format = words.first else { return true }
-        let wantsNumber = format.text.unicodeScalars.split(separator: "%", omittingEmptySubsequences: false).dropFirst().contains { part in
-            part.first { !isDigit($0) && !"-+ #.'$lhjztLq".unicodeScalars.contains($0) }.map { "diouxXeEfFgGaAc*".unicodeScalars.contains($0) } ?? false
+        if words.dropFirst().allSatisfy({ isNumber($0.text[...]) }) { return true }
+        let text = format.text.replacingOccurrences(of: "%%", with: "", options: .literal)
+        if ["\u{1}", "\\u", "\\U"].contains(where: { text.contains($0) }) { return false }
+        return !text.unicodeScalars.split(separator: "%", omittingEmptySubsequences: false).dropFirst().contains { part in
+            part.first { !isDigit($0) && !"-+ #.'$lhjztLq".unicodeScalars.contains($0) }.map { "diouxXeEfFgGaA*\\".unicodeScalars.contains($0) } ?? false
         }
-        return !wantsNumber || words.dropFirst().allSatisfy { isNumber($0.text[...]) }
     }
 
     /// Where a command's words come from or go: `> file`, `2>&1`, `<<EOF`.
@@ -539,7 +544,8 @@ private nonisolated struct ProjectShellReader {
             case "\\":
                 guard let escaped = next else { throw Unclear() }
                 try checkLine(escaped)
-                // (Which backslashes stay doesn't matter: a name with one is no command.)
+                // (It stays before anything else, which matters to `printf`.)
+                if !"$`\"\\\n".unicodeScalars.contains(escaped) { text.append("\\") }
                 text.append(escaped)
                 at += 1
             case "$": try filled(&text, isQuoted: true)
