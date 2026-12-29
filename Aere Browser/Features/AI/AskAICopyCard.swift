@@ -197,7 +197,7 @@ extension BrowserWindowController {
                                      shortened: destination.wasShortened, hint: hint)
         card.onClose = { [weak self] in self?.dismissAskCopyCard() }
         rootView.addSubview(card)
-        let anchor = rootView.container.convert(rootView.container.cardRect, to: rootView)
+        let anchor = rootView.seenPage
         let y = rootView.isFlipped ? anchor.minY + 18 : anchor.maxY - 18 - card.frame.height
         card.frame.origin = NSPoint(x: (anchor.midX - card.frame.width / 2).rounded(), y: y.rounded())
     }

@@ -67,7 +67,7 @@ struct ChatView: View {
     /// `entries` by the Mac's rules.
     private func standing(_ there: RemoteChat) -> [PhoneChatRow] {
         let threads = link.project(there.project)?.threads ?? []
-        return PhoneChatRow.rows(entries, inCoordinator: there.state.isCoordinator, isWhole: !there.isCut && (there.hidden ?? 0) == 0) { label in threads.first { $0.label == label }.map { ($0.id, $0.title) } }
+        return PhoneChatRow.rows(entries, inCoordinator: there.state.isCoordinator, isWhole: !there.isCut && (there.hidden ?? 0) == 0, live: live?.id, open: openSteps) { label in threads.first { $0.label == label }.map { ($0.id, $0.title) } }
     }
 
     private var entries: [RemoteEntry] {
@@ -100,6 +100,8 @@ struct ChatView: View {
     @State private var isAtEnd = true
     /// What the line at the end takes, with the room below it: it stays for a moment when that goes, or the page would drop.
     @State private var tail: CGFloat = 0
+    /// The entries whose steps are open.
+    @State private var openSteps: Set<Int> = []
     /// Counts the presses that lead there.
     @State private var jumps = 0
     /// Counts the times the box rose over the newest line.
@@ -155,7 +157,7 @@ struct ChatView: View {
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
                         if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                     }
-                    .padding(.bottom, work == nil ? tail : room)
+                    .padding(.bottom, work == nil ? tail : there?.state.ask == nil ? room : 0)
                     // (Also as the page is made anew: the turn can end while another page is over this one.)
                     .onChange(of: work == nil, initial: true) { if work == nil { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { tail = 0 } } }
                     .motion(value: UpdateLine(link) == nil)
@@ -309,6 +311,9 @@ struct ChatView: View {
         .onPaper()
         .environment(\.mediaHeights, heights)
         .environment(\.unfolding, unfolding)
+        .environment(\.openSteps, $openSteps)
+        // (Another chat's entries have the same numbers.)
+        .onChange(of: chat) { openSteps = [] }
         .environment(\.stampColor, ProjectMark(stored: link.project(project)?.icon).color)
         .onChange(of: entries.last?.id, initial: true) { if opened == nil || entries.isEmpty { opened = entries.last?.id } }
         .modifier(KnowsRefs(link: link, project: project))
@@ -401,28 +406,44 @@ struct ChatView: View {
             .transition(.opacity)
         }
         // (The one before has nothing to say any more.)
-        if there.id != chat { EmptyView() } else if let ask = there.state.ask {
-            AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: chat, place: "ask \(chat)"))
+        if there.id == chat { ending(of: there) }
+    }
+
+    @ViewBuilder private func ending(of there: RemoteChat) -> some View {
+        // (Also above a question that it doesn't wait for.)
+        if let work {
+            // (15 is the page's own space above it.)
+            WorkLine(work: work, isOpen: live.flatMap { $0.activity?.tools.isEmpty == false ? openSteps.contains($0.id) : nil }) { [id = live?.id] in
+                // (No `unfolding`: the page holds its end, so what was pressed stays under the finger and the steps open above it.)
+                if let id { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { openSteps.formSymmetricDifference([id]) } }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tail = $0 + 15 + (there.state.ask == nil ? room : 0) }
+        }
+        if let ask = there.state.ask {
+            AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: there.id, place: "ask \(there.id)"))
         } else if let what = PhoneText.waitsAtTheMac(there.state) {
             NeedNote(title: "Needs you on \(link.name)", line: what)
-        } else if let work {
-            // (15 is the page's own space above it.)
-            WorkLine(work: work, began: link.began[there.id]?.at).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tail = $0 + 15 + room }
         }
     }
 
     @ViewBuilder private func row(_ row: PhoneChatRow, in there: RemoteChat) -> some View {
         switch row.kind {
-        case .entry(let entry, let isUnder): EntryView(entry: entry, link: link, project: project, chat: there.id, isUnder: isUnder)
+        case .entry(let entry, let isUnder): EntryView(entry: entry, link: link, project: project, chat: there.id, isUnder: isUnder, isLive: row.isLive)
         case .note(let line, let steps): NoteLine(line: line, steps: steps, link: link, project: project, media: ChatMedia(link: link, chat: there.id), isNew: opened.map { row.id > $0 } ?? false)
         case .startedBy(let words): BeganLine(text: words)
         }
     }
 
-    /// What its agent does, as long as nothing waits for the person.
+    /// What its agent does, as long as it doesn't wait for the person.
     private var work: PhoneWork? {
-        guard let there, there.id == chat, there.state.ask == nil, PhoneText.waitsAtTheMac(there.state) == nil, link.isCurrent else { return nil }
-        return PhoneWork.of(there.state, entries: entries)
+        guard let there, there.id == chat, PhoneText.waitsAtTheMac(there.state) == nil, link.isCurrent else { return nil }
+        return PhoneWork.of(there.state, entries: entries, began: link.began[there.id]?.at)
+    }
+
+    /// The steps that the line at the end says, or what waits for the person there: folded, they aren't in the chat until they are over.
+    private var live: RemoteEntry? {
+        guard let there, there.id == chat else { return nil }
+        return PhoneWork.live(there.state, entries: entries, isCurrent: link.isCurrent)
     }
 
     /// From the last of the chat to a message on its way, beside the page's own space: once it is there, nothing jumps.

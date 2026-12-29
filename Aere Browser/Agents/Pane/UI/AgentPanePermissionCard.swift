@@ -544,13 +544,25 @@ enum AgentPanePermissionText {
     /// (2026-12-14) A step of the transcript that calls one of Aere's tools, in words ("open a page · https://…"),
     /// nil for anything else (Antigravity's steps read "Run MCP Tool navigate").
     static func stepLine(_ call: AgentChatToolCall) -> String? {
+        guard let (what, detail) = step(call) else { return nil }
+        return AgentPaneToolText.asked(detail.isEmpty ? what : "\(what) · \(detail)", call.tense)
+    }
+
+    /// The same for the line that says what goes on: "open apple.com/mac", "read the page". Of what the call takes only the
+    /// address (never what it types).
+    static func stepWords(_ call: AgentChatToolCall) -> String? {
+        guard let (what, detail) = step(call) else { return nil }
+        guard what.hasPrefix("open a page"), let page = AgentStepWords.page(detail) else { return what }
+        return "open " + page + what.dropFirst("open a page".count)
+    }
+
+    private static func step(_ call: AgentChatToolCall) -> (what: String, detail: String)? {
         guard aereTool(call) != nil else { return nil }
         let shown = present(call, agentName: "")
         var what = shown.title.trimmingCharacters(in: .whitespaces)
         if what.hasPrefix("wants to ") { what.removeFirst("wants to ".count) }
         if what.hasSuffix(" in Aere") { what.removeLast(" in Aere".count) }
-        let detail = shown.detail.components(separatedBy: "\n").first ?? ""
-        return AgentPaneToolText.asked(detail.isEmpty ? what : "\(what) · \(detail)", call)
+        return (what, shown.detail.components(separatedBy: "\n").first ?? "")
     }
 
     /// (Coordinator chat's Needs you card) An Aere tool call in words ("Wants to ask you something: “Ship it?”"), nil
@@ -686,14 +698,7 @@ enum AgentPanePermissionText {
     }
 
     /// The JSON object in `text` (the whole text, or from its first "{" to its last "}"), nil when there is none.
-    static func jsonObject(in text: String) -> [String: Any]? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let open = trimmed.firstIndex(of: "{"), let close = trimmed.lastIndex(of: "}"), open < close else { return nil }
-        let candidate = String(trimmed[open...close])
-        guard candidate.utf8.count <= 64 * 1024,
-              let object = try? JSONSerialization.jsonObject(with: Data(candidate.utf8)) as? [String: Any] else { return nil }
-        return object
-    }
+    static func jsonObject(in text: String) -> [String: Any]? { AgentStepWords.jsonObject(in: text) }
 
     /// "command: ls -la · cwd: /tmp" (keys in order, nested values as compact text).
     static func readable(_ object: [String: Any], limit: Int) -> String {

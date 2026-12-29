@@ -7124,7 +7124,25 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `AgentPayUnitTests`.
 - **Lesson:** What is cut off a name to make room may be the part that costs money. Give it a place of its own before shortening.
 
-### 2482. The ink line stuttered on the iPhone while an answer came in, and ran the wrong way (2026-12-29)
+### 2482. OpenCode's steps read "Websearch" and "Execute" (2026-12-27)
+- **Area:** Agent chats, Mac, iPhone and Linux
+- **Symptom:** A long list of rows that all said "Websearch", "Ran a script" or "Execute", while other agents' steps read "Searched the web for …".
+- **Root Cause:** OpenCode sends the search words in the step's input, but with the kind "other", and only steps of the kinds "search" and "fetch" were read. Its "Execute" comes with an empty input first, so the bare name showed until the code arrived. The Linux host had no words at all, only a count.
+- **Files / Symbols:** `AgentStepWords.phrase(of:)`, `isWeb`, `script`, `HostChat`.
+- **Fix / Mitigation:** The words are in one place, shared by all, and go by what the step holds before its kind. A step without a name yet isn't said at once.
+- **Verification:** `AgentStepLineUnitTests`, `AgentPaneToolTextUnitTests`. Found in OpenCode's own program, not in a live chat.
+- **Lesson:** A harness's "kind" is a hint. Read what the step carries.
+
+### 2483. After Stop, a step read as a failure (2026-12-29)
+- **Area:** Agent chats, Mac, iPhone and Linux
+- **Symptom:** "Couldn't wait 30 seconds" after the person pressed Stop, with Claude Code, OpenCode and Antigravity.
+- **Root Cause:** Only steps still open at the turn's end were marked as stopped. These agents report the step as failed first and end the turn right after.
+- **Files / Symbols:** `AgentPaneChat.settleTurnTools`, `AgentChatToolCall.wasCutOff(by:)`, `HostChat.settleRows`.
+- **Fix / Mitigation:** The time of the Stop is kept for its turn: what failed since then was stopped.
+- **Verification:** `testStopIsNoFailureOfTheStepItEnds`, `testStepsAboveACardRunOnlyAsLongAsTheyDo`, and the four real agents on the Mac mini.
+- **Lesson:** A stand-in agent ends a turn the way its writer imagined. Try Stop with each real one.
+
+### 2484. The ink line stuttered on the iPhone while an answer came in, and ran the wrong way (2026-12-29)
 - **Area:** Aere Agents
 - **Symptom:** While an agent worked, the line at the end of the chat jerked, and it ran into the red pen instead of out of it.
 - **Root Cause:** The phone had a drawing of its own, made anew on the main thread for every frame. Each few words that came laid the page out on the same thread. It was also not what was picked for the Mac ("Paper Feed"), where the pen stays and the paper goes.
@@ -7132,7 +7150,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Both apps draw it with the Mac's layer, which Core Animation moves without the app. The view starts it again when it comes back to a window or the app to the front.
 - **Lesson:** What moves for as long as something works never runs on the thread that does the work.
 
-### 2483. Return on a Bluetooth keyboard ended the writing instead of sending (2026-12-29)
+### 2485. Return on a Bluetooth keyboard ended the writing instead of sending (2026-12-29)
 - **Area:** Aere Agents
 - **Symptom:** With a real keyboard on an iPhone, Return didn't send, and nothing else could be done by key.
 - **Root Cause:** A SwiftUI field of several lines takes a real Return as its end, also when `onKeyPress` has handled it: it submits and gives the focus up, ⇧Return too. No shortcut was there at all.
@@ -7140,7 +7158,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Return sends, with ⇧ or ⌥ it makes a line, `onSubmit` gives the field its focus back, and the "/" list has the Mac's keys. iOS looks for a shortcut in all that is on the screen, also behind a sheet, a card or an alert, so each asks first whether its page is the one that is seen (`coversPages` for alerts). ⌘, is iOS's own for its Settings app wherever the app has none, so it is replaced in the menu (`SettingsKey`).
 - **Lesson:** A shortcut has no place on the screen. It has to know by itself what lies over it.
 
-### 2484. A chat on the iPhone went to its end by itself, or stopped following an answer (2026-12-29)
+### 2486. A chat on the iPhone went to its end by itself, or stopped following an answer (2026-12-29)
 - **Area:** Aere Agents
 - **Symptom:** Sanskar: the chat keeps scrolling up by itself while the keyboard is up. In a simulator: someone reading further up was pulled to the end; at the end, the page stayed where it was while an answer went on, up to 4,900 points behind, for good.
 - **Root Cause:** Two. (1) When the line to the Mac broke, the chat went to its end wherever the reader was, each time. For a question or a message that failed, "near the end" was measured without the keyboard, so with it up a reader 390 points further up counted as near. (2) When words come, iOS may report the page's new place and leave the page where it is. The next words then start from a page that isn't at its end, and `.defaultScrollAnchor(.bottom, for: .sizeChanges)` lets go. It takes a busy app or, more often, a finger on the page: not every touch does it.

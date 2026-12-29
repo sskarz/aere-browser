@@ -92,7 +92,8 @@ final class HostChat {
     private var listening: Task<Void, Never>?
     private var running: Task<Void, Never>?
     private var isReplaying = false
-    private var stopAsked = false
+    private var stopAsked = false { didSet { stopAskedAt = stopAsked ? stopAskedAt ?? Date() : nil } }
+    private var stopAskedAt: Date?
     private var turnEnds = 0
     private var idleSince = Date()
     private var turnsAlone = 0
@@ -499,6 +500,7 @@ final class HostChat {
             isWorkingAlone = inTurn
             if !inTurn, turnStartedAt == nil {
                 closeRunningRow()
+                if stopAskedAt != nil { settleRows(failed: true) }
                 idleSince = Date()
                 if !center.isWatched(key) { record.isUnseen = true }
                 center.save(self)
@@ -585,19 +587,26 @@ final class HostChat {
         for index in record.entries.indices.reversed().prefix(60) {
             guard let at = record.entries[index].activity?.tools.lastIndex(where: { $0.id == call.id }) else { continue }
             Self.merge(call, into: &record.entries[index].activity!.tools[at])
+            Self.keepTime(&record.entries[index].activity!.tools[at])
             // (Its last step ended, and something else stands below it.)
             if index < record.entries.count - 1, let row = record.entries[index].activity, row.isRunning, !Self.hasOpenStep(row) { close(index) }
             return
         }
         activity { row in
             self.endThought(&row)
-            row.tools.append(Self.tool(call))
+            var tool = Self.tool(call)
+            tool.take(began: Date(), ended: call.isOpen ? nil : Date())
+            row.tools.append(tool)
             if row.tools.count > Self.maxTools {
-                row.tools.removeFirst()
+                // (Not one that still runs: a helper is the oldest of its own steps.)
+                row.tools.remove(at: row.tools.firstIndex { !$0.isOpen } ?? 0)
                 row.dropped += 1
             }
         }
     }
+
+    /// A step that just ended says when. (One that goes on again has no end.)
+    private static func keepTime(_ tool: inout RemoteTool) { tool.take(began: tool.began, ended: tool.isOpen ? nil : tool.ended ?? Date()) }
 
     static func tool(_ call: AgentChatToolCall) -> RemoteTool {
         var tool = RemoteTool(id: call.id, title: HostText.line(call.title, limit: 1_000), kind: String(call.kind.prefix(40)), status: call.status.rawValue)
@@ -610,6 +619,8 @@ final class HostChat {
         if let output = call.output { tool.output = String(output.prefix(16_000)) }
         if let plan = call.plan { tool.plan = plan }
         if let summary = call.summary { tool.summary = HostText.line(summary, limit: AgentChatToolCall.maxSummaryCharacters) }
+        if call.isHelper { tool.isAgent = true }
+        if let helper = call.helper { tool.helper = helper }
         if !call.paths.isEmpty { tool.paths = call.paths }
         if !call.diffs.isEmpty { tool.changes = call.diffs.map { .init(path: $0.path, old: $0.oldText, new: $0.newText, isPatch: $0.isPatch ? true : nil) } }
     }
@@ -651,24 +662,37 @@ final class HostChat {
 
     /// The turn is over: no row of steps runs any more, and a step that never said it ended did, as the turn did.
     private func settleRows(failed: Bool) {
+        let stop = stopAskedAt
+        stopAskedAt = nil
         for index in record.entries.indices {
-            guard var row = record.entries[index].activity, row.isRunning || Self.hasOpenStep(row) else { continue }
+            guard var row = record.entries[index].activity else { continue }
+            // After Stop some agents say that the step failed, and then end the turn. (Its times are to a tenth.)
+            let cutOff = row.tools.indices.filter { at in
+                guard let stop, let ended = row.tools[at].endedAt else { return false }
+                return row.tools[at].tense == .failed && row.tools[at].permission == nil && ended + 0.1 >= stop.timeIntervalSince1970
+            }
+            guard row.isRunning || Self.hasOpenStep(row) || !cutOff.isEmpty else { continue }
+            for tool in cutOff { row.tools[tool].stopped = true }
             for tool in row.tools.indices where row.tools[tool].isOpen {
                 // What the person hadn't allowed didn't run.
                 let asked = row.tools[tool].permission != nil
                 row.tools[tool].status = (failed || asked ? AgentChatToolStatus.failed : .completed).rawValue
                 if asked { row.tools[tool].permission = row.tools[tool].plan == nil ? AgentChatToolPermission.refused.rawValue : nil }
+                if failed, !asked { row.tools[tool].stopped = true }
+                Self.keepTime(&row.tools[tool])
             }
             record.entries[index].activity = row
             close(index)
         }
     }
 
-    /// "3 steps · thought 4 s": for an app that doesn't draw the row itself.
+    /// "Ran 2 commands, read a file · 1:12", as the Mac says it.
     static func summary(_ row: RemoteActivity) -> String {
-        let steps = row.tools.count + row.dropped
-        let parts = [steps == 0 ? nil : "\(steps) step\(steps == 1 ? "" : "s")", row.thoughtSeconds.map { "thought \($0) s" }]
-        return parts.compactMap { $0 }.joined(separator: " · ")
+        let steps = row.tools.count + row.dropped, done = row.tools.filter { $0.tense != .refused }
+        let only = row.dropped > 0 ? nil : done.count == 1 ? done.first : steps == 1 ? row.tools.first : nil
+        let said = only.map(AgentStepWords.sentence) ?? AgentStepWords.summary(of: done.map(AgentStepWords.group), dropped: row.dropped)
+        return AgentStepWords.line(done: said, steps: steps, failed: row.tools.count { $0.tense == .failed && $0.plan == nil }, refused: steps - row.dropped - done.count,
+                                   seconds: row.dropped > 0 ? nil : AgentStepWords.seconds(of: row.tools), thought: row.thoughtSeconds)
     }
 
     // MARK: Its lines
@@ -751,6 +775,8 @@ final class HostChat {
         let permission = asksAbout(request.toolCall.id) ? .waiting : permission == .refused && request.toolCall.plan != nil ? nil : permission
         for index in record.entries.indices.reversed().prefix(60) {
             guard let at = record.entries[index].activity?.tools.lastIndex(where: { $0.id == request.toolCall.id }) else { continue }
+            // It begins once the person says yes.
+            if permission == nil { record.entries[index].activity!.tools[at].take(began: Date(), ended: nil) }
             record.entries[index].activity!.tools[at].permission = permission?.rawValue
             return
         }

@@ -2,6 +2,9 @@
 
 The owner approved this design from the mockups in the project thread. The floating M14 Library card (720 × 600, centred) became a drawer over the sidebar's column. Downloads and Archived Tabs came back to the footer, in one always-visible **Library** button. There are now five sections: Downloads, History, Notes, Sketchbooks and Captures.
 
+(2026-12-27) It stands at the window's edge now and pushes the sidebar and the page aside ([library-push.md](library-push.md)), and the footer's
+button opens the [recent downloads](downloads-menu.md), whose last row is the Library. Below is what it lists.
+
 ## Footer
 
 The footer keeps its one-line layout: Ask mark | Spaces | Library | +.
@@ -12,17 +15,17 @@ The footer keeps its one-line layout: Ask mark | Spaces | Library | +.
   - while a download runs, the red progress ring;
   - for a finished download not yet seen, the red dot. The dot goes once the drawer's Downloads have shown it.
 - A started download's flying slip lands on it and the button gulps.
-- The tooltip and the accessibility help say what the downloads are doing ("Library — 1 new download"). The label stays "Library".
+- The tooltip and the accessibility help say what the downloads are doing ("1 new download"). The label is "Downloads and Library".
 - In a private window, which has no +, the button takes the +'s place.
-- A click opens the drawer and a second click closes it.
+- A click opens the [recent downloads](downloads-menu.md), a second click closes them, and while the Library is open it closes that.
 
-The + card's **Archived Tabs** and **Downloads**, and the Command Bar's Downloads and Archived Tabs, open the drawer on that section (History opens filtered to "Tabs put away"). Asked for a section while the drawer is open, it switches to that section instead of closing. The download tag's Open goes to Downloads.
+The + card's **Archived Tabs** and **Downloads**, and the Command Bar's Downloads and Archived Tabs, open the drawer on that section (History opens filtered to "Tabs put away"). Asked for a section while the drawer is open, it switches to that section instead of closing. The download tag opens the recent downloads.
 
 ## Drawer (`Features/Library/LibraryCard.swift`)
 
-`aere.libraryCard`, in overlay `aere.libraryOverlay`, uses `OverlayView.Placement.drawer(trailing:inset:)`.
+`aere.libraryCard`, in overlay `aere.libraryOverlay`, uses `OverlayView.Placement.drawer(trailing:)`.
 
-- **Size and look:** 470 pt wide and the window's full height, 8 pt in from the edges. It sits on the sidebar's side (on the right for a sidebar on the right). There is no scrim, so the page stays in view beside it. A 2.5 pt ink border, the checker shadow and paper.
+- **Size and look:** 428 pt wide and as tall as the window, on the window's paper, at its edge on the sidebar's side. There is no scrim and no border: the sidebar and the page stand beside it.
 - **Rail:** 84 pt wide, on slightly darker paper (clipped to the rounded face) with a hairline on its right.
   - Five sections, stacked and centred: `aere.library.section.downloads|history|notes|easels|captures` (Sketchbooks keeps the raw value `easels`). Each is a 22 pt glyph over a small label: download arrow, clock, page with lines, easel with a squiggle, and brackets with a circle.
   - The chosen section has a red hand-drawn loop round its icon.
@@ -79,27 +82,9 @@ another window keeps its old thumbnail until the list changes. A capture that ca
 - A section with nothing in it shows one line ("No notes yet.") with the same pill centred under it. Until the stored lists have arrived (`LibraryCard.hasStoredContent`) the pill stays on the title row and no line shows. A search that matches nothing keeps the pill on the title row.
 - Downloads, History and private windows have no pill.
 
-## Motion (`Features/Library/LibraryDrawerMotion.swift`)
+## Motion
 
-All of it runs in Core Animation on the render server: `CABasicAnimation` with start offsets, and `strokeEnd` for the ink. There is no timer per frame, and an idle drawer ticks nothing. The timings are `AereMotion.Timing.LibraryDrawer`. It is a choreography of several steps, so it is not in the 0.25 s single-step token list. Each run is a `LibraryDrawerRun`, which registers with `AereMotion` (`Choreography`). That way `AereMotion.activeCount`, `finishAll()` and `advanceAll(toFraction: 1)` include it, and under `holdsClock` it waits for them.
-
-- **Open (~0.5 s):**
-  - a picture of the sidebar's tab list lifts and turns away like a notebook page (perspective rotateY to -88° about its hinge edge, fading, 460 ms ease-in-out). The real list hides under it while the drawer is open;
-  - the drawer slides 18 pt in from its edge and fades in (380 ms, from 90 ms);
-  - the rail icons draw stroke by stroke (strokeEnd 0→1, 35 ms apart from 120 ms) and their labels fade in;
-  - the loop draws (420 ms) and the title wave draws (520 ms, from 160 ms);
-  - the rows in view rise 8 pt and fade in (35 ms apart, from 200 ms).
-- **Switch:** the loop draws round the new icon, the wave draws again and the new rows rise.
-- **Close (~0.6 s):** the back arrow, Esc, ⇧⌘L, the Library button again or a click outside.
-  - the rows sink 6 pt and fade (180 ms);
-  - the loop and the wave un-ink (220 ms);
-  - the drawer slides out and fades (280 ms, from 90 ms);
-  - the page turns back in (420 ms, from 140 ms).
-
-  `BrowserRootView.dismissOverlay` marks the overlay outgoing at once: it takes no clicks and is hidden from queries. The drawer leaves the window only when the exit ends (`OverlayChoreography.playExit`). It never vanishes.
-- **Reduce Motion:** cross-fades only (the drawer and the tab list, 0.1 s); the ink is already drawn.
-- **No motion:** without `AereMotion.plan` (a window that isn't on screen, or the test host without an override), everything changes at once.
-- **Model values first:** the model values are set to the end state first. A run that is cut short (`finish`, or a window that went away through `landMotion`) lands on the final picture.
+(2026-12-27) It pushes the sidebar and the page aside: [library-push.md](library-push.md). The page turn of 2026-12-14 is gone.
 
 ## Managing things (2026-12-16)
 
@@ -136,7 +121,7 @@ the text. There is one marked row and no multiple selection.
   rename; Move to Trash, Clear and the list after a quit; the Reading List's and Highlights' places. Unit: `LibraryUndoUnitTests`,
   `DownloadListUnitTests`.
 - `LibraryE2ETests+Drawer.swift`:
-  - the footer button (always there, left of +), the rail, titles and placeholders;
+  - the way in through the shelf button, the rail, titles and placeholders;
   - every close method animating before the drawer goes;
   - section switching and Reduce Motion;
   - a finished download opening with a real click, Show in Finder, the right-click menu, drag-out and Open folder;
@@ -150,4 +135,3 @@ the text. There is one marked row and no multiple selection.
 ## Not done / for the owner
 
 - **Two History UIs.** ⌘Y still opens the History card; the drawer's History is the browsing view.
-- **The Library button is under the open drawer.** The drawer covers the sidebar column, so "click the Library button again" works by keyboard and accessibility. With the mouse, the back arrow sits about where the button was.

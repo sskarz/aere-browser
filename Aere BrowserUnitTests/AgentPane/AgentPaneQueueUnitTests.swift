@@ -64,7 +64,9 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         }
         func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async { lock.withLock { said.append(answer) } }
         var answers: [AgentChatPermissionAnswer] { lock.withLock { said } }
-        func cancel() async { end(.success(.cancelled)) }
+        /// The test ends the turn that was cancelled.
+        var holdsCancel = false
+        func cancel() async { if !holdsCancel { end(.success(.cancelled)) } }
         func close() async { end(.failure(AgentChatError.closed)) }
         var prompts: [String] { lock.withLock { sent } }
         var steers: [String] { lock.withLock { steered } }
@@ -217,6 +219,34 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(ready)
         XCTAssertEqual([step("a")?.status, step("c")?.status], [.completed, .failed])
         XCTAssertEqual(step("c")?.wasRefused, true)
+    }
+
+    /// (Real agents, 2026-12-29) After Stop, Claude Code, OpenCode and Antigravity say that the step failed and then end the turn: it read
+    /// "Couldn't wait 30 seconds".
+    func testStopIsNoFailureOfTheStepItEnds() async throws {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .none, agent: agent)
+        func steps() -> [AgentChatToolCall] {
+            chat.entries.compactMap { if case .activity(let activity) = $0.kind { activity.tools } else { nil } }.flatMap { $0 }
+        }
+        func command(_ id: String, _ status: AgentChatToolStatus) -> AgentChatToolCall { .init(id: id, title: "sleep 30", kind: "execute", status: status) }
+        agent.say(.toolCall(command("a", .inProgress)))
+        agent.say(.toolCallUpdate(command("a", .failed)))
+        agent.say(.toolCall(command("b", .inProgress)))
+        agent.say(.toolCall(command("c", .inProgress)))
+        let told = await until { steps().map(\.status) == [.failed, .inProgress, .inProgress] }
+        XCTAssertTrue(told)
+        agent.holdsCancel = true
+        chat.cancel()
+        agent.say(.toolCallUpdate(command("b", .failed)))
+        let failed = await until { steps().map(\.status) == [.failed, .failed, .inProgress] }
+        XCTAssertTrue(failed)
+        agent.end(.success(.cancelled))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        XCTAssertEqual(steps().map(\.tense), [.failed, .stopped, .stopped], "the first one failed by itself")
+        guard case .activity(let activity)? = chat.entries.first(where: { if case .activity = $0.kind { true } else { false } })?.kind else { return XCTFail() }
+        XCTAssertTrue(activity.summary.contains("1 failed"), activity.summary)
     }
 
     /// Bug class: a command left running ends in a later turn, and stood there a second time, or spun on.

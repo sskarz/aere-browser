@@ -729,6 +729,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var turnSeconds: Double?
     /// Another number for every turn, so its clock is only set again for a new one.
     public var turn: Int?
+    /// When that was, by the host's clock. (Its number is just that.)
+    public var turnBegan: Date? { turn.map { Date(timeIntervalSinceReferenceDate: Double($0) / 1000) } }
     /// Messages of the person's that wait for the agent, oldest first.
     public var waiting: [String]
     /// For each of `waiting`: how it can be sent now, changed or taken away. Nil in it: it can't, the agent has it already. Nil: an older Aere's.
@@ -842,6 +844,9 @@ nonisolated public struct RemoteEntry: Codable, Equatable, Sendable, Identifiabl
     public var isProblem: Bool?
     /// Its questions are on the card: the transcript leaves it out.
     public var isOnCard: Bool?
+    /// (2026-12-29, one message when the work is done) Aere's note to a coordinator while other threads of the project still work: what
+    /// it answers is folded into the note's line, for the person to open. Aere sets it; nothing in the text does.
+    public var foldsAnswer: Bool?
     public var activity: RemoteActivity?
     /// One of Aere's cards as JSON; `text` says the same in words for an app that can't draw it.
     public var card: String?
@@ -908,6 +913,16 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
     public var plan: String?
     /// The pictures, videos and sounds it came back with.
     public var media: [RemoteMediaName]?
+    /// One of Aere's own tools in the host's words: "open a page".
+    public var said: String?
+    /// When it began and ended, by the host's clock (seconds since 1970), as `RemoteChatState.turnBegan` is.
+    public var startedAt: Double?, endedAt: Double?
+    /// The turn ended before it did.
+    public var stopped: Bool?
+    /// It is a helper, an agent of the agent's.
+    public var isAgent: Bool?
+    /// The helper whose step it is.
+    public var helper: String?
 
     public init(id: String, title: String, kind: String, status: String) {
         self.id = id
@@ -923,6 +938,24 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
     public var waitsForPermission: Bool { permission == "waiting" && isOpen }
     /// It never ran, because the person didn't allow it: no failure.
     public var wasRefused: Bool { permission == "refused" && status != "completed" }
+}
+
+nonisolated extension RemoteTool: AgentStepSaid {
+    public var stepPaths: [String] { paths ?? (changes ?? []).map(\.path) }
+    public var isHelper: Bool { isAgent == true }
+    public var began: Date? { startedAt.map(Date.init(timeIntervalSince1970:)) }
+    public var ended: Date? { endedAt.map(Date.init(timeIntervalSince1970:)) }
+    public var tense: AgentStepWords.Tense {
+        if plan == nil, waitsForPermission { return .waits }
+        if plan == nil, wasRefused { return .refused }
+        return isOpen ? .runs : status == "completed" ? .done : status != "failed" ? .runs : stopped == true ? .stopped : .failed
+    }
+
+    /// Takes the times of a step of the host's. To a tenth: they are sent as text.
+    public mutating func take(began: Date?, ended: Date?) {
+        func short(_ date: Date?) -> Double? { date.map { ($0.timeIntervalSince1970 * 10).rounded() / 10 } }
+        (startedAt, endedAt) = (short(began), short(ended))
+    }
 }
 
 /// A question that waits on the person: a permission, or the agent's own question.

@@ -237,6 +237,21 @@ import Testing
         #expect(files.files.map(\.name) == ["old.pdf"] && files.unseen.isEmpty, "they don't all come up again")
     }
 
+    @Test func theNewestFew() throws {
+        let files = files()
+        let (slow, _) = try #require(files.begin("slow.zip", .init(length: 10), from: ask, website: home, isPrivate: false))
+        for number in 1...7 { _ = files.add(data("a"), named: "\(number).txt", website: home, isPrivate: false) }
+        _ = files.begin("secret.zip", .init(length: 10), from: ask, website: home, isPrivate: true)
+        #expect(files.newest(3).map(\.name) == ["7.txt", "6.txt", "slow.zip"], "one on its way stays in sight, where it stands in the list")
+        files.stopped(slow, .byPerson)
+        #expect(files.newest(3).map(\.name) == ["7.txt", "6.txt", "slow.zip"])
+        let other = files.add(data("a"), named: "8.txt", website: home, isPrivate: false)
+        #expect(files.newest(3).map(\.name) == ["8.txt", "7.txt", "slow.zip"])
+        files.remove(Set([slow, other].compactMap(\.self)))
+        #expect(files.newest(3).map(\.name) == ["7.txt", "6.txt", "5.txt"])
+        #expect(files.newest().count == 5 && files.newest(20).count == 7, "private ones are in no list")
+    }
+
     @Test func names() {
         #expect(PhoneFiles.name("../../etc/passwd") == "etc passwd")
         #expect(PhoneFiles.name(".part") == "part" && PhoneFiles.name(" .. ") == "File" && PhoneFiles.name("a\u{202E}fdp.exe") == "afdp.exe")
