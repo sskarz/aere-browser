@@ -289,6 +289,8 @@ struct SetupCard: View {
                 .defaultScrollAnchor(start)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
+                // (No further than it has to.)
+                .onChange(of: app.keyedCommand) { if asks == .commands, let name = app.keyedCommand { scroll.scrollTo(name) } }
                 .onChange(of: app.showsTokens) { reveals = asks == .usage && app.showsTokens }
                 // On a small phone what unfolds is below the card's edge: its row goes to the top.
                 .onChange(of: tall) {
@@ -473,12 +475,14 @@ struct SetupCard: View {
     // MARK: "/"
 
     private var commands: some View {
-        let found = PhoneCommands.found(PhoneCommands.query(app.words(in: box)) ?? "", in: app.offeredCommands(in: box))
+        let found = app.foundCommands(in: box)
         return LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(found) { command in
                 row("/" + command.name, note: command.inNewChat == true ? "In a new chat" : nil, below: command.line.isEmpty ? command.hint : command.line, isPicked: false) { EmptyView() } action: {
                     app.take(command, in: box) { setup = $0 }
                 }
+                .background { if command.name == app.keyedCommand { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.ink.opacity(0.08)) } }
+                .id(command.name)
             }
             if found.isEmpty { nothing("Nothing by that name") }
         }

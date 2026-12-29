@@ -565,6 +565,19 @@ private struct WriteBox: View {
         let cueComes = link.isCurrent && state?.status == "working" && state?.turnSeconds != nil && state?.ask == nil && hasRoomAbove && !isOverKeyboard && setup == nil && height != .compact
         // The to-do list he looks over leaves at once as the keyboard comes: he would hang in the air.
         let isCueAlone = hasKeyboard && !steps.isEmpty
+        let maySend = !isEmpty && app.coming[box]?.isEmpty != false && chat.map(link.isTakingBack) != true && (next == nil || mayGoOn)
+        let sendIt: () -> Void = {
+            if app.runsCommand(in: box, open: { asks.wrappedValue = $0 }) { return }
+            // (As any other message: the keyboard stays.)
+            let text = app.spelled(draft, in: box)
+            if let chat, next != nil {
+                draft = ""
+                app.goOn(from: chat, in: box, with: text)
+            } else {
+                send(text)
+                draft = ""
+            }
+        }
         VStack(alignment: .leading, spacing: 5) {
             // (The room over the keyboard is for what is said.)
             if !steps.isEmpty, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }
@@ -572,6 +585,7 @@ private struct WriteBox: View {
                 VStack(alignment: .leading, spacing: 0) {
                     FileTiles(box: box)
                     TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 3 : 8)).focused($isWriting).accessibilityLabel(placeholder)
+                        .realKeys { app.press($0, in: box, setup: setup, open: { asks.wrappedValue = $0 }) { if maySend { sendIt() } } }
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
                         .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }
@@ -592,21 +606,9 @@ private struct WriteBox: View {
                 .overlay(alignment: .bottomTrailing) {
                     HStack(spacing: -8) {
                         // What is written while it works waits in line. Stop stays beside it.
-                        if canStop, let chat { StopButton(link: link, chat: chat, isQuiet: !isEmpty, height: hasChips ? 48 : tall).transition(.scale(scale: 0.6).combined(with: .opacity)) }
+                        if canStop, let chat { StopButton(link: link, chat: chat, isQuiet: !isEmpty, height: hasChips ? 48 : tall, hasKey: app.isOnTop(box) && (app.panel == nil || isMine)).transition(.scale(scale: 0.6).combined(with: .opacity)) }
                         if !canStop || !isEmpty {
-                            SendButton(isOn: !isEmpty && app.coming[box]?.isEmpty != false && chat.map(link.isTakingBack) != true && (next == nil || mayGoOn), height: hasChips ? 48 : tall) {
-                                if app.runsCommand(in: box, open: { asks.wrappedValue = $0 }) { return }
-                                // (As any other message: the keyboard stays.)
-                                let text = app.spelled(draft, in: box)
-                                if let chat, next != nil {
-                                    draft = ""
-                                    app.goOn(from: chat, in: box, with: text)
-                                } else {
-                                    send(text)
-                                    draft = ""
-                                }
-                            }
-                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                            SendButton(isOn: maySend, height: hasChips ? 48 : tall, action: sendIt).transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     }
                     .animation(.fade, value: isEmpty)
@@ -633,8 +635,14 @@ private struct WriteBox: View {
         .onChange(of: steps.isEmpty) { if steps.isEmpty, setup == .steps { setup = nil } }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
         .standsAtBottom()
+        .onChange(of: setup != nil) { if setup != nil { app.openCard = (own, { setup = nil }) } else if app.openCard?.box == own { app.openCard = nil } }
+        .background { if app.isAtRest(at: box) { ShortcutKey(name: "Write", key: .return, with: []) { isWriting = true } } }
         .onChange(of: isWriting) {
-            guard isWriting else { return }
+            guard isWriting else {
+                // (With a real keyboard there may never have been one on the screen, which would go.)
+                if isMine, keyboard == 0 { app.writer = nil }
+                return
+            }
             // From the box beside it: the keyboard stays, and they have a motion of their own.
             let stays = setup == .commands ? setup : nil
             app.leaveCommands()
@@ -646,6 +654,7 @@ private struct WriteBox: View {
         .onChange(of: app.writer) { if setup == .commands, !isMine, app.writer != nil || app.writes != nil { setup = nil } }
         .onDisappear {
             if isMine { app.writer = nil }
+            if app.openCard?.box == own { app.openCard = nil }
             // Back on the page he comes as at the beginning.
             cue?.show(.init())
         }
@@ -685,6 +694,8 @@ private struct StopButton: View {
     /// Send is beside it.
     let isQuiet: Bool
     let height: CGFloat
+    /// A real keyboard's ⌘. is for this one.
+    let hasKey: Bool
     @State private var isAsking = false
     @State private var isSending = false
     @State private var problem: String?
@@ -695,6 +706,7 @@ private struct StopButton: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 52, height: height).contentShape(.rect)
         }
         .buttonStyle(.press)
+        .keyboardShortcut(hasKey ? KeyboardShortcut(".", modifiers: .command) : nil)
         .disabled(isSending || !link.isOn)
         .accessibilityLabel("Stop")
         .alert("Stop it?", isPresented: $isAsking) {

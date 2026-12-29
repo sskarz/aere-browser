@@ -391,7 +391,7 @@ struct ArtifactRow: View {
                 let new = one.about?.picture.flatMap(UIImage.init(data:))
                 withAnimation(.fade) { picture = new }
             }
-        } else { row(title) { InkLine().frame(width: 44, height: 14).accessibilityLabel("Being made") } }
+        } else { row(title) { InkTrail().frame(width: 44, height: 14).accessibilityElement().accessibilityLabel("Being made") } }
     }
 
     private func row(_ title: String, @ViewBuilder _ end: () -> some View) -> some View {

@@ -26,6 +26,8 @@ struct AskScreen: View {
     @State private var problem: String?
     /// A press meant for the page before this one doesn't count.
     @State private var isReady = false
+    /// The owner is asked for.
+    @State private var isConfirming = false
 
     private var current: RemoteAsk? { link.chats[chat]?.state.ask }
     private var isOver: Bool { link.chats[chat] != nil && current?.id != shown?.id && phase == .asking }
@@ -116,8 +118,13 @@ struct AskScreen: View {
     }
 
     private func allow(_ option: RemoteAsk.Option) {
+        guard Owner.isAsked else { return answer(option.id, nil, as: option.id) }
+        // (A key that is held down comes again and again.)
+        guard !isConfirming else { return }
+        isConfirming = true
         let asked = shown?.id
         Task {
+            defer { isConfirming = false }
             switch await Owner.confirm("Allow this on \(link.name)") {
             // While the phone looked at the person's face the agent may have moved on.
             case .yes: if !isOver, shown?.id == asked { answer(option.id, nil, as: option.id) }
@@ -212,35 +219,14 @@ private struct PermissionView: View {
     let fits: AskFits
     let allow: (RemoteAsk.Option) -> Void
     let deny: (RemoteAsk.Option) -> Void
-    /// The end of what it wants was on screen once: only then it can be allowed.
-    @State private var isRead = false
-    @State private var isAtEnd = false
-    @State private var seen = Seen()
-    /// Where the next press of "Show More" goes: how far down the page.
-    @State private var next: CGFloat = 0
+    @AppStorage(Owner.key) private var asksOwner = true
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        // The buttons stand below the page, not over it: what they cover would count as seen.
-        // (The reader lays what is in it on top of each other.)
-        ScrollViewReader { page in
-            VStack(spacing: 0) {
-                scroll
-                    // Once the mark is where it goes.
-                    .onChange(of: next) { go(on: page) }
-                if !size.isAccessibilitySize { AskBar { buttons { if seen.next == next { go(on: page) } else { next = seen.next } } }.disabled(isOff).measured { fits.buttons = $0 } }
-            }
+        VStack(spacing: 0) {
+            scroll
+            if !size.isAccessibilitySize { AskBar { buttons }.disabled(isOff).measured { fits.buttons = $0 } }
         }
-    }
-
-    private static let next = "next"
-    private func go(on page: ScrollViewProxy) { withAnimation { page.scrollTo(Self.next, anchor: .top) } }
-
-    /// Where the page's text starts and the buttons begin, on the screen. Not observed: it changes with every frame of a scroll.
-    private final class Seen {
-        var top: CGFloat = 0, bottom: CGFloat = 0
-        /// Two lines above the last one that was seen, so that nothing goes by unread.
-        var next: CGFloat { max(1, bottom - top - 48) }
     }
 
     private var scroll: some View {
@@ -257,9 +243,6 @@ private struct PermissionView: View {
                         }
                     }
                 }
-                Color.clear.frame(height: 1).accessibilityHidden(true).onScrollVisibilityChange(threshold: 1) { isAtEnd = $0 }
-                    // While the card still grows nobody has read anything.
-                    .onChange(of: isAtEnd && fits.isAtRest, initial: true) { if isAtEnd, fits.isAtRest { isRead = true } }
                 if ask.allow.isEmpty, !ask.isCut { Text("This can only be allowed on the Mac.").font(.subheadline.bold()).foregroundStyle(Color.signal) }
                 if ask.isCut {
                     Label("This is only the start of it. Read the rest and allow it on the Mac.", systemImage: "scissors").font(.subheadline.bold()).foregroundStyle(Color.signal)
@@ -269,27 +252,23 @@ private struct PermissionView: View {
                 }
                 Text(verbatim: "On \(place)").font(.subheadline.bold()).soft()
                 // Large letters: buttons that stay would leave no room to read.
-                if size.isAccessibilitySize { VStack(spacing: 6) { buttons {} }.disabled(isOff).onAppear { fits.buttons = 0 } }
+                if size.isAccessibilitySize { VStack(spacing: 6) { buttons }.disabled(isOff).onAppear { fits.buttons = 0 } }
             }
             .padding(.horizontal, 20)
             .padding(.top, 2)
             .padding(.bottom, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .measured { fits.content = $0 }
-            .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.next).padding(.top, next).accessibilityHidden(true) }
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { seen.top = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { seen.bottom = $0 }
+        // There is more of it below.
+        .scrollIndicatorsFlash(trigger: fits.isAtRest)
+        .scrollIndicatorsFlash(onAppear: true)
     }
 
-    @ViewBuilder private func buttons(showMore: @escaping () -> Void) -> some View {
-        if !ask.allow.isEmpty, !isRead, !isAtEnd, !size.isAccessibilitySize {
-            Button("Show More", action: showMore).buttonStyle(.inkPrimary)
-        } else {
-            ForEach(ask.allow, id: \.id) { option in
-                Button { allow(option) } label: { AskButton(key: option.id, words: ask.allow.count == 1 && !ask.isPlan ? (ask.isHeld ? option.name.capitalized : "Allow Once") : option.name, icon: .face, phase: phase) }.buttonStyle(.inkPrimary).disabled(!isRead && !size.isAccessibilitySize).place("allow")
-            }
+    @ViewBuilder private var buttons: some View {
+        ForEach(ask.allow, id: \.id) { option in
+            Button { allow(option) } label: { AskButton(key: option.id, words: ask.allow.count == 1 && !ask.isPlan ? (ask.isHeld ? option.name.capitalized : "Allow Once") : option.name, icon: asksOwner ? .face : nil, phase: phase) }.buttonStyle(.inkPrimary).keyboardShortcut(ask.allow.count == 1 ? KeyboardShortcut(.return, modifiers: .command) : nil).place("allow")
         }
         if let option = ask.deny { Button { deny(option) } label: { AskButton(key: option.id, words: ask.isPlan ? option.name : "Don\u{2019}t Allow", phase: phase, color: .signal, isNo: true).frame(maxWidth: .infinity) }.buttonStyle(.word) }
     }
@@ -314,6 +293,7 @@ private struct QuestionView: View {
     @ScaledMetric(relativeTo: .footnote) private var markSide = 28.0
     @Environment(\.dynamicTypeSize) private var textSize
 
+    private var hasAnswer: Bool { !picked.isEmpty || !ownWords.isEmpty }
     private var ownWords: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// One thing is the answer: the choice, while there is one. What was written stays, and counts again without it.
     private var wordsCount: Bool { question.multiSelect || picked.isEmpty }
@@ -334,7 +314,7 @@ private struct QuestionView: View {
                 ForEach(Array(question.options.enumerated()), id: \.offset) { index, choice in choiceRow(index, choice) }
                 if question.allowsOther {
                     VStack(alignment: .leading, spacing: 6) {
-                        WritingBox(hint: question.options.isEmpty ? "Your answer" : "Something else", text: typed, lines: (textSize.isAccessibilitySize || !question.options.isEmpty ? 1 : 3)...8, isSecret: question.isSecret, isWriting: $isWriting)
+                        WritingBox(hint: question.options.isEmpty ? "Your answer" : "Something else", text: typed, lines: (textSize.isAccessibilitySize || !question.options.isEmpty ? 1 : 3)...8, isSecret: question.isSecret, isWriting: $isWriting, send: { if !isOff, hasAnswer { send() } })
                             .opacity(wordsCount || ownWords.isEmpty ? 1 : 0.7)
                     }
                     .padding(.top, 4)
@@ -349,7 +329,7 @@ private struct QuestionView: View {
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             AskBar {
-                Button(action: send) { AskButton(key: "send", words: "Send Answer", phase: phase) }.buttonStyle(.inkPrimary).disabled(picked.isEmpty && ownWords.isEmpty)
+                Button(action: send) { AskButton(key: "send", words: "Send Answer", phase: phase) }.buttonStyle(.inkPrimary).keyboardShortcut(isWriting ? nil : .defaultAction).disabled(!hasAnswer)
                 HStack(spacing: 10) {
                     if question.canGoBack { Button { move(true) } label: { AskButton(key: "back", words: "Back", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word).accessibilityLabel("Previous Question") }
                     if question.wasAnswered { Button { move(false) } label: { AskButton(key: "keep", words: "Keep My Answer", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word) }
@@ -369,15 +349,15 @@ private struct QuestionView: View {
             picked = Set(question.options.indices.filter { earlier.contains(question.options[$0].label) })
             if question.allowsOther { words = earlier.filter { answer in !question.options.contains { $0.label == answer } }.joined(separator: "\n") }
         }
+        // The numbers they have on the page.
+        .background { if !isWriting, !isOff { ForEach(question.options.indices.prefix(9), id: \.self) { index in ShortcutKey(name: question.options[index].shownLabel, key: KeyEquivalent(Character("\(index + 1)")), with: []) { pick(index) } } } }
         .onChange(of: picked) { keep(picked, words) }
         .onChange(of: words) { keep(picked, words) }
     }
 
     private func choiceRow(_ index: Int, _ choice: AgentChatQuestion.Choice) -> some View {
         let isOn = picked.contains(index)
-        return Button {
-            if question.multiSelect { picked.formSymmetricDifference([index]) } else { picked = isOn ? [] : [index] }
-        } label: {
+        return Button { pick(index) } label: {
             HStack(spacing: 13) {
                 Text("\(index + 1)").font(.small).foregroundStyle(isOn ? Color.card : .ink).frame(width: markSide, height: markSide)
                     .background(isOn ? Color.ink : .clear, in: .rect(cornerRadius: 9))
@@ -397,6 +377,10 @@ private struct QuestionView: View {
         }
         .buttonStyle(.pressRow)
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private func pick(_ index: Int) {
+        if question.multiSelect { picked.formSymmetricDifference([index]) } else { picked = picked.contains(index) ? [] : [index] }
     }
 
     private func send() {
