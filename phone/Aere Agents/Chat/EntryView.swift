@@ -17,6 +17,8 @@ struct EntryView: View {
     let chat: UUID
     /// "Stopped." right below what the person wrote.
     var isUnder = false
+    /// The steps under way: the line at the end of the chat says them.
+    var isLive = false
     private let app = AppModel.shared
 
     private var media: ChatMedia { ChatMedia(link: link, chat: chat) }
@@ -30,7 +32,7 @@ struct EntryView: View {
                            told: PhoneText.pickUp(entry)?.rows() ?? [], earlier: shown?.state.earlier.map { .chat(mac: link.id, project: RemoteWire.noProject, $0) })
             } else if let from = entry.from, from != PhoneChatRow.forwarded {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("From \(from)").font(.small).soft()
+                    Text("From \(RemoteEntry.senderName(from))").font(.small).soft()
                     BlocksView(text: entry.text) { app.acts(for: entry.text) }
                 }
             } else {
@@ -44,7 +46,7 @@ struct EntryView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
         case "agent": BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false, media: media) { app.acts(for: entry.text) }
-        case "activity": ActivityView(entry: entry, media: media)
+        case "activity": ActivityView(entry: entry, media: media, isLive: isLive)
         case "card":
             if let card = RemoteCard(entry) { CardView(card: card, words: entry.text, link: link, project: project, chat: chat) } else { NoticeView(text: entry.text) }
         // With the air a line of steps has: the space around it is the same.
@@ -56,6 +58,8 @@ struct EntryView: View {
 }
 
 extension EnvironmentValues {
+    /// The entries whose steps are open in this chat.
+    @Entry var openSteps: Binding<Set<Int>> = .constant([])
     /// The color of the project's stamp. Nil: it has none, or this is no project.
     @Entry var stampColor: Color?
 }
@@ -115,42 +119,32 @@ struct NoticeView: View {
     }
 }
 
-/// The steps in one line; a press shows each. It stands still: what works is said at the end of the chat.
+/// The steps in one line; a press shows each. It stands still: what works is said at the end of the chat, and while that is these steps,
+/// here is only their list.
 private struct ActivityView: View {
     let entry: RemoteEntry
     let media: ChatMedia
-    @State private var isOpen = false
+    let isLive: Bool
+    @Environment(\.openSteps) private var openSteps
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.unfolding) private var unfolding
     @Environment(\.chatRow) private var chatRow
 
     private var tools: [RemoteTool] { entry.activity?.tools ?? [] }
+    private var isOpen: Bool { openSteps.wrappedValue.contains(entry.id) }
     /// Nothing of it worked. (A plan the person said no to is no failure.)
     private var isFailure: Bool { !tools.isEmpty && tools.allSatisfy { $0.status == "failed" } && tools.contains(where: \.isFailure) }
 
     private func unfold() {
         guard !tools.isEmpty else { return }
         if let chatRow { unfolding?.starts?(chatRow, !isOpen) }
-        withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() }
+        withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { openSteps.wrappedValue.formSymmetricDifference([entry.id]) }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button { unfold() } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 9) {
-                    if !tools.isEmpty { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0)).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
-                    Text(PhoneText.activity(entry)).multilineTextAlignment(.leading).lineLimit(isOpen ? nil : 2).contentTransition(.opacity)
-                }
-                .foregroundStyle(isFailure ? Color.signal : .inkSoft)
-                .padding(.vertical, NoteLine.air)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.pressRow)
-            .allowsHitTesting(!tools.isEmpty)
-            .accessibilityRemoveTraits(tools.isEmpty ? .isButton : [])
-            .accessibilityHint(tools.isEmpty ? "" : isOpen ? "Hides the steps" : "Shows the steps")
-            if isOpen {
+            if !isLive { line.transition(.opacity) }
+            if isOpen, !tools.isEmpty {
                 StepsView(steps: [entry], media: media)
                     .padding(.leading, 14)
                     .overlay(alignment: .leading) { Capsule().fill(Color.inkSoft.opacity(0.35)).frame(width: 1.4) }
@@ -162,6 +156,24 @@ private struct ActivityView: View {
         .font(.subheadline)
         .soft()
         .animation(.fade, value: PhoneText.activity(entry))
+        .animation(.fade, value: isLive)
+    }
+
+    private var line: some View {
+        Button { unfold() } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                if !tools.isEmpty { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0)).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
+                Text(PhoneText.activity(entry)).multilineTextAlignment(.leading).lineLimit(isOpen ? nil : 2).contentTransition(.opacity)
+            }
+            .foregroundStyle(isFailure ? Color.signal : .inkSoft)
+            .padding(.vertical, NoteLine.air)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.pressRow)
+        .allowsHitTesting(!tools.isEmpty)
+        .accessibilityRemoveTraits(tools.isEmpty ? .isButton : [])
+        .accessibilityHint(tools.isEmpty ? "" : isOpen ? "Hides the steps" : "Shows the steps")
     }
 }
 
@@ -175,7 +187,11 @@ struct StepsView: View {
             VStack(alignment: .leading, spacing: 9) {
                 if let saved = PhoneText.savedSteps(entry) { Text(verbatim: PhoneText.visible(saved)) }
                 if let dropped = entry.activity?.dropped, dropped > 0 { Text("\(dropped) earlier steps are on the Mac") }
-                ForEach(entry.activity?.tools ?? []) { StepView(tool: $0, media: media) }
+                let tools = entry.activity?.tools ?? []
+                // (A helper's own steps stand under it.)
+                ForEach(AgentStepWords.ordered(tools).map { tools[$0] }) { tool in
+                    StepView(tool: tool, media: media).padding(.leading, tool.helper == nil || tool.helper == tool.id ? 0 : 16)
+                }
             }
         }
     }
@@ -188,7 +204,14 @@ private struct StepView: View {
     var body: some View {
         let opened = PhoneText.opened(tool)
         VStack(alignment: .leading, spacing: 5) {
-            Text(verbatim: opened.line).foregroundStyle(tool.isFailure ? Color.signal : .inkSoft)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                // (A ring as on the Mac's trail: this one still runs. It stands still, only the line at the end moves.)
+                if tool.tense == .runs { Circle().stroke(Color.signal, lineWidth: 1.6).frame(width: 7, height: 7).accessibilityHidden(true).transition(.opacity) }
+                Text(verbatim: opened.line).foregroundStyle(tool.isFailure ? Color.signal : .inkSoft)
+                if let seconds = AgentStepWords.seconds(of: [tool]) { Text(AgentStepWords.clock(seconds)).monospacedDigit().font(.small).fixedSize() }
+            }
+            .contentTransition(.opacity)
+            .animation(.fade, value: tool.status)
             if let words = opened.handedOn { Text(verbatim: words).foregroundStyle(Color.ink).textSelection(.enabled) }
             if let call = opened.call {
                 Text(verbatim: call).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).lineLimit(4).textSelection(.enabled)

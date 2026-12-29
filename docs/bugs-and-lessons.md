@@ -7078,3 +7078,66 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** What is written under a question is its answer, once. Rules and exceptions: `docs/features/coordinator-inbox.md`, Cards.
 - **Verification:** `testAMessageUnderAnAskPersonQuestionIsTheOnlyAnswer`, `testAMessageUnderCodexsQuestionGoesBackInItsForm`, `testAMessageUnderAQuestionThatHoldsTheTurnAnswersIt`, `testWhatAMessageDoesNotAnswer`, `testAMessageUnderAskPersonsCardAnswersIt` (Mac), `testAMessageUnderAQuestionIsItsAnswer` (Linux).
 - **Lesson:** Two places to write on one screen are one conversation to the person. Whatever is asked there can be answered in either.
+
+### 2477. Opening the marketplace crashed Aere, only in a released build (2026-12-29)
+- **Area:** Swift concurrency, Release builds
+- **Symptom:** Issues #451 and #454: `__cxa_pure_virtual`, or a bad access in `swift::TaskGroup::offer`, on a background thread with no frame of Aere's in it. Every test passed. An optimized `main` crashed in 3 of 5 fresh starts, with both stacks.
+- **Root Cause:** Swift 6.4.4 with `-O`. A task group's child returned a tuple from both its `do` and its `catch`, with the same value first (`(path, .success(…))`, `(path, .failure(…))`). The optimizer dropped the store of `path` where nothing was thrown. A tuple whose `String` is empty memory reads as nil, which is how a group says that it is done: the group was taken down while its other children still ran, and their answers went to a group that was gone. With an `Int` first nothing crashes, but the number is wrong. It isn't only groups: a plain `Task` or `Task.detached` of that shape loses the value too.
+- **Files / Symbols:** `ProjectMarketplace.codexPublicList`, `CodexManifestReads`.
+- **Fix / Mitigation:** The children return nothing and leave what they read behind a lock. No other task in the app or the iPhone apps has that shape.
+- **Verification:** A copy of the old code built with `-O` ended early in 300 of 300 rounds and stopped 10 of 17 runs; the new one lost nothing. `testOpenAIsManifestsAreAskedForEightAtATime`, `testCancellingOpenAIsMarketplaceStopsAskingForManifests` (unit tests are built without `-O`, so they can't see the fault itself).
+- **Lesson:** Don't return a tuple from both a `do` and its `catch` in a task: put the outcome in a variable and return once. A crash that no test sees may be the optimizer's: `tools/playtest/pt build --release` is optimized like the one people get.
+
+### 2478. Six threads at most, however much work there was (2026-12-29)
+- **Area:** Aere Agents, projects
+- **Symptom:** A coordinator could have six threads, and 1–8 agents worked at once by the Mac's memory. Someone with a lot of work and a big plan couldn't use either.
+- **Root Cause:** Fixed numbers stood in for "don't take the Mac down". Several smaller ones hid behind them, sized for six: 16 connections to the bridge, macOS's 256 open files for an app, 3 messages a minute into one chat, 5 waiting messages for a coordinator, 6 notes without the person, 20 reports kept, and a merge check of every branch against every other after each report.
+- **Files / Symbols:** `AgentRunSlots`, `AgentBridgeLimits.maxConnections`, `AgentOpenFiles`, `ProjectMessageGuard.allowance`, `ProjectInbox`, `ProjectThreadMerge.knownConflicts`; on Linux `HostRoom`.
+- **Fix / Mitigation:** The limit, its counter and its setting are gone; the coordinator decides. What protects the Mac looks at the Mac: while macOS reports memory pressure agents take turns, and threads load four at a time. The guards against agents that go on for ever count for each pair or each thread, not for the whole project; threads that a coordinator starts while it answers notes give it some more room, up to a point, and the chat says when they wait for the person. Notes that have to go are the ones about branches, not reports.
+- **Verification:** `testFortyThreadsWorkAtOnce`, `testAnyNumberOfTurnsWorkAtOnce`, `testManyStartsGoAFewAtATimeAndAllOfThemGo`, `testAStartWaitsWhileMemoryIsTightAndSomethingWorks`, `testMessagesWaitOnlyWhileMemoryIsTight`, `testAThreadForEveryNoteDoesNotGoOnForEver`, `testManyBranchesThatClashLeaveEveryReportInTheNotes`, `ProjectManyThreadsUnitTests`; on Linux `testManyThreadsStartedTogetherAllWork`, `testAgentsTakeTurnsWhileMemoryIsShort`.
+- **Lesson:** When a limit goes, look for every number that was only right because of it. Measure what a limit is for (memory) instead of counting what usually causes it.
+
+### 2479. An answer to another project's thread had no address to go to (2026-12-29)
+- **Area:** Agent projects, writing to other projects
+- **Symptom:** A thread's message to another project arrived as "From thread t1 of “Browser” (an agent, not the person):", without Aere's line that says where an answer goes. Nobody could answer it.
+- **Root Cause:** While "Answer your other projects" is off, `withoutTakenBackAnswer` takes back what a waiting message allowed. It put the sender's short name in place of the sender. Since the sender also has the address (`chat-1a2b3c4d`), that took the address away from every message of a thread, or of a chat outside projects.
+- **Files / Symbols:** `AgentPaneChat.withoutTakenBackAnswer`, `ProjectOutsider.source(mayAnswer:)`, `plainSource`.
+- **Fix / Mitigation:** Only a message that allowed an answer is changed, and only that part of its sender.
+- **Verification:** `testAThreadWritesToAnotherProjectAndGetsTheAnswer`, `testAChatOutsideProjectsWritesToOneAndGetsTheAnswer` (now with the switch off too).
+- **Lesson:** A name for people is never written back as the value. And a test that turns a switch on needs the same step with it off: the one for chats outside projects passed because of the switch.
+
+### 2480. Codex's Auto asked for everything in one folder and nothing in another (2026-12-27)
+- **Area:** Agent chats, Codex
+- **Symptom:** Sanskar: Codex is stopped by its sandbox all the time, unlike the other agents. A commit failed, or a card came for each step, or a step just failed with no way to allow it.
+- **Root Cause:** Aere's Auto said when Codex should ask and what its sandbox allows, but not who answers (`approvalsReviewer`). Codex then took the person in a folder it doesn't trust and its own reviewer in one it does. What the reviewer refused came as `item/autoApprovalReview/completed`, which Aere didn't read. Auto also sent a sandbox without the person's own network and folder settings.
+- **Files / Symbols:** `CodexAppServerClient.presets`, `workspacePolicy`, `AgentChatHeld`, `AgentPaneChat.hold`, `HostChat.hold`.
+- **Fix / Mitigation:** Auto is always Codex's own "Approve for me", "Ask for approval" is a mode of its own, and a refusal is a card with Allow Once.
+- **Verification:** `testCodexsAutoHasItsOwnReviewerAndKeepsThePersonsNetwork`, `testWhatCodexHeldBackCanBeAllowed`, `testWhatTheAgentsReviewerHeldBackIsAllowedOnce` (Linux); with codex-cli 0.180.0 and a stand-in model through the Linux host: a commit and a file outside the folder, each refused, allowed, and then done.
+- **Lesson:** A setting left out isn't neutral: the agent fills it in from something the person doesn't see. And what a client can do has to go through `AgentPaneDeferredClient` too: Allow Once passed every test and never reached Codex in the app, as steering once did (`testTheDeferredClientPassesOnWhatIsAllowed`).
+
+### 2481. Nobody could tell whether a chat ran on a plan or on an API key (2026-12-27)
+- **Area:** the agents' message box and model menu, Aere Agents
+- **Symptom:** The same model on the OpenCode Go plan and on a key looked the same; Claude Code used a key from the shell instead of the subscription without a word.
+- **Root Cause:** The narrow box cut the provider off the model's name, and what the agents say about the account was read for the usage meter only.
+- **Files / Symbols:** `AgentPay`, `OpenCodePay`, `OpenCodePayLook`, `AgentPayTag`, `PayTag`, `AgentChatConfigOption.grouped`.
+- **Fix / Mitigation:** What pays belongs to each model choice and is shown on the model, on the Mac and the iPhone.
+- **Verification:** `AgentPayUnitTests`.
+- **Lesson:** What is cut off a name to make room may be the part that costs money. Give it a place of its own before shortening.
+
+### 2482. OpenCode's steps read "Websearch" and "Execute" (2026-12-27)
+- **Area:** Agent chats, Mac, iPhone and Linux
+- **Symptom:** A long list of rows that all said "Websearch", "Ran a script" or "Execute", while other agents' steps read "Searched the web for …".
+- **Root Cause:** OpenCode sends the search words in the step's input, but with the kind "other", and only steps of the kinds "search" and "fetch" were read. Its "Execute" comes with an empty input first, so the bare name showed until the code arrived. The Linux host had no words at all, only a count.
+- **Files / Symbols:** `AgentStepWords.phrase(of:)`, `isWeb`, `script`, `HostChat`.
+- **Fix / Mitigation:** The words are in one place, shared by all, and go by what the step holds before its kind. A step without a name yet isn't said at once.
+- **Verification:** `AgentStepLineUnitTests`, `AgentPaneToolTextUnitTests`. Found in OpenCode's own program, not in a live chat.
+- **Lesson:** A harness's "kind" is a hint. Read what the step carries.
+
+### 2483. After Stop, a step read as a failure (2026-12-29)
+- **Area:** Agent chats, Mac, iPhone and Linux
+- **Symptom:** "Couldn't wait 30 seconds" after the person pressed Stop, with Claude Code, OpenCode and Antigravity.
+- **Root Cause:** Only steps still open at the turn's end were marked as stopped. These agents report the step as failed first and end the turn right after.
+- **Files / Symbols:** `AgentPaneChat.settleTurnTools`, `AgentChatToolCall.wasCutOff(by:)`, `HostChat.settleRows`.
+- **Fix / Mitigation:** The time of the Stop is kept for its turn: what failed since then was stopped.
+- **Verification:** `testStopIsNoFailureOfTheStepItEnds`, `testStepsAboveACardRunOnlyAsLongAsTheyDo`, and the four real agents on the Mac mini.
+- **Lesson:** A stand-in agent ends a turn the way its writer imagined. Try Stop with each real one.

@@ -36,6 +36,10 @@ enum AgentPaneOptionsMemory {
     /// first (they stay as they were), and a mode that never asks is never taken for the agent's default.
     static func remember(_ options: [AgentChatConfigOption], for kind: AgentPaneAgentKind, asDefaults: Bool = true) {
         guard !options.isEmpty else { return }
+        let paid = options.first(where: \.isModel)?.choices.compactMap { choice in choice.pay.map { (choice.value, $0) } } ?? []
+        // (Codex says it with its list, or it isn't known.)
+        if !paid.isEmpty || !saysPayLater(kind) { pays[kind] = Dictionary(paid, uniquingKeysWith: { first, _ in first }) }
+        _ = followsSignIns
         var options = options
         if !asDefaults {
             let before = last(for: kind), mode = AgentPanePermissionDefault.option(in: options)
@@ -62,8 +66,36 @@ enum AgentPaneOptionsMemory {
         if defaults.data(forKey: key(kind)) != data { defaults.set(data, forKey: key(kind)) }
     }
 
+    /// What paid for each model when a chat last heard it. Kept only while Aere runs: whose turn it is to pay may change meanwhile.
+    private static var pays: [AgentPaneAgentKind: [String: AgentPay]] = [:]
+
+    /// Who says it a moment after the list.
+    static func saysPayLater(_ kind: AgentPaneAgentKind) -> Bool { [.claude, .opencode].contains(kind) }
+
+    /// It doesn't hold any more, and nobody knows yet what does.
+    static func forgetPay(of kind: AgentPaneAgentKind) { pays[kind] = nil }
+
+    private static let followsSignIns: Void = {
+        NotificationCenter.default.addObserver(forName: OpenCodePayLook.signInsDidChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                forgetPay(of: .opencode)
+                RemoteHost.shared.projectsChanged()
+            }
+        }
+    }()
+
+    /// `options` with that, until the agent has said it this time: the tag went and came back.
+    static func paying(_ options: [AgentChatConfigOption], for kind: AgentPaneAgentKind) -> [AgentChatConfigOption] {
+        guard let known = pays[kind], let at = options.firstIndex(where: \.isModel), !options[at].choices.contains(where: { $0.pay != nil }),
+              !AgentPaneSignInMemory.signedOutInSettings.contains(kind) else { return options }
+        var options = options
+        for index in options[at].choices.indices { options[at].choices[index].pay = known[options[at].choices[index].value] }
+        return options
+    }
+
     /// Forgets every agent's list (tests).
     static func clear() {
+        pays = [:]
         for kind in AgentPaneAgentKind.allCases { AereSettings.shared.defaults.removeObject(forKey: key(kind)) }
     }
 
@@ -86,17 +118,18 @@ enum AgentPaneOptionsMemory {
 
     /// What a new chat with `kind` will show once the agent answers: its last list with the remembered picks (model,
     /// thinking…) and the permission mode new chats start in, then `picks` (made in this box before the agent answered).
-    static func predicted(for kind: AgentPaneAgentKind, picks: [String: String] = [:]) -> [AgentChatConfigOption] {
+    static func predicted(for kind: AgentPaneAgentKind, picks: [String: String] = [:], mustAsk: Bool = false) -> [AgentChatConfigOption] {
         var list = last(for: kind)
         guard !list.isEmpty else { return [] }
-        let wanted = startingPicks(for: kind, in: list).merging(picks) { _, pick in pick }
+        let wanted = startingPicks(for: kind, in: list, mustAsk: mustAsk).merging(picks) { _, pick in pick }
         list = applying(wanted, to: list)
-        return list
+        return paying(list, for: kind)
     }
 
     /// The picks a new chat applies to the agent's first list: remembered model/thinking picks the agent still offers,
-    /// and Settings' permission default matched against the agent's own modes (as `AgentPaneChat` applies them).
-    static func startingPicks(for kind: AgentPaneAgentKind, in options: [AgentChatConfigOption]) -> [String: String] {
+    /// and the mode this agent's new chats start in (as `AgentPaneChat` applies them).
+    /// `mustAsk`: as in `AgentPanePermissionDefault.usual`.
+    static func startingPicks(for kind: AgentPaneAgentKind, in options: [AgentChatConfigOption], mustAsk: Bool = false) -> [String: String] {
         let permission = AgentPanePermissionDefault.option(in: options)
         var wanted: [String: String] = [:]
         for option in options where option.id != permission?.id {
@@ -104,7 +137,7 @@ enum AgentPaneOptionsMemory {
                   value != option.currentValue, isValid(value, for: option) else { continue }
             wanted[option.id] = value
         }
-        if let permission, let value = AgentPanePermissionDefault.current.match(permission), value != permission.currentValue {
+        if let permission, let value = AgentPanePermissionDefault.usual(for: kind, in: permission, mustAsk: mustAsk), value != permission.currentValue {
             wanted[permission.id] = value
         }
         return wanted

@@ -22,7 +22,7 @@ waiting cards with no and ends the chats' keys.
   it.
 - The folder is 0700, the socket 0600. A leftover socket file is replaced; anything else at the path means no start. On stop the
   file goes only if it is still the one this listener made (#1528).
-- **Limits** (`AgentBridgeLimits`): 16 connections, the next one is told `busy`; one JSON value per line, at most 8 MiB, a longer
+- **Limits** (`AgentBridgeLimits`): 512 connections (16 before 2026-12-29: each agent at work holds one), the next one is told `busy`; one JSON value per line, at most 8 MiB, a longer
   line ends the connection. Without a hello within 10 s a connection is closed (#1569).
 - Reading and writing have their own queues, never the main actor. A reader that stalls for 30 s loses only its own connection
   (#1530, #1575). `SO_NOSIGPIPE` is set on the listener: on an accepted socket it can be too late, and Aere dies of SIGPIPE (2351).
@@ -108,7 +108,7 @@ session), Always, Deny.
 - **Budgets,** estimated as bytes / 3.5: instructions 250 tokens, both tools and instructions together 650.
 - Calls run at the same time and are answered by id. A cancelled call stops the work as well as the answer (#1556); a second call
   with the same id cancels the first. An id must be text or a number (#1573, #1665).
-- At most 2 scripts per connection and 4 in all, since each holds one of the 16 connections.
+- At most 2 scripts per connection and 64 in all, since each holds one of the connections.
 - **A `batch` step** is a tool's arguments plus `"tool"`; the shapes agents write first (`{"click":{…}}`, `"type"` for `"tool"`) are
   understood too. An unknown key refuses the whole batch and names the step: silently dropped keys made steps that did nothing
   (#1553).

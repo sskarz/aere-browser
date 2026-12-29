@@ -94,21 +94,46 @@ public actor CodexAppServerClient: AgentChatClient {
     private var askedForDays: Date?
     private var chosenEffort: String?
     private var configOptions: [AgentChatConfigOption] = []
+    /// What pays, on the account Codex is signed in to.
+    private var pay: AgentPay?
+    /// Whose models this chat uses, from the person's Codex settings. Nil: OpenAI's.
+    private var modelProvider: String?
     public nonisolated static let modelOptionID = "model"
     public nonisolated static let effortOptionID = "reasoning_effort"
     /// (Permission picker) Codex's approval + sandbox presets (the ones its own /approvals offers), as one "mode" setting.
     public nonisolated static let permissionOptionID = "permissions"
     /// "Your Codex config": the person's own Codex settings, when none of the presets says the same.
     public nonisolated static let ownPermissionsID = "config"
-    private struct PermissionPreset { var value: String; var name: String; var detail: String; var approval: String; var sandbox: String }
+    /// `reviewer`: who answers what Codex asks for: the person (`user`), or Codex's own reviewer (`auto_review`).
+    private struct PermissionPreset { var value: String; var name: String; var detail: String; var approval: String; var sandbox: String; var reviewer: String }
+    /// (2026-12-27) As in Codex's own `/permissions`: "Ask for approval" and "Approve for me" (here "Auto") differ only in the
+    /// reviewer. Auto used to leave the reviewer out, so it was one or the other by whether Codex trusted the folder.
     private nonisolated static let presets: [PermissionPreset] = [
-        .init(value: "read-only", name: "Read only", detail: "Reads files; asks before edits and commands",
-              approval: "on-request", sandbox: "readOnly"),
-        .init(value: "auto", name: "Auto", detail: "Edits and runs in the folder; asks beyond it",
-              approval: "on-request", sandbox: "workspaceWrite"),
-        .init(value: "full-access", name: "Full access", detail: "No sandbox and no questions",
-              approval: "never", sandbox: "dangerFullAccess"),
+        .init(value: "read-only", name: "Read only", detail: "Asks before any change",
+              approval: "on-request", sandbox: "readOnly", reviewer: person),
+        .init(value: "ask", name: "Ask for approval", detail: "Works in its folder, asks you for the rest",
+              approval: "on-request", sandbox: "workspaceWrite", reviewer: person),
+        .init(value: "auto", name: "Auto", detail: "Works in its folder, Codex checks the rest",
+              approval: "on-request", sandbox: "workspaceWrite", reviewer: ownReviewer),
+        .init(value: "full-access", name: "Full access", detail: "Everything on this computer, never asks",
+              approval: "never", sandbox: "dangerFullAccess", reviewer: person),
     ]
+    private nonisolated static let person = "user", ownReviewer = "auto_review"
+    /// Who may answer Codex's requests here; empty with a Codex that has no reviewer. The person's organization can rule one out.
+    private var reviewers: [String] = []
+    private var offeredPresets: [PermissionPreset] {
+        guard reviewers.contains(Self.ownReviewer) else {
+            // Without a reviewer of its own, Auto asks the person: that is "Ask for approval", under the name it had.
+            return Self.presets.filter { $0.value != "ask" }.map { preset in
+                var preset = preset
+                if preset.value == "auto" { (preset.detail, preset.reviewer) = ("Works in its folder, asks you for the rest", Self.person) }
+                return preset
+            }
+        }
+        return Self.presets.filter { $0.value != "ask" || reviewers.contains(Self.person) }
+    }
+    /// The person's own limits for work in a folder (network, more folders), kept in Auto and Ask for approval.
+    private var workspacePolicy: [String: Any]?
     /// What the thread started with (from the person's Codex config), shown as "Your Codex config" when no preset fits.
     private var configPermission: String?
     /// The preset the person picked (nil = Codex's own config).
@@ -117,6 +142,7 @@ public actor CodexAppServerClient: AgentChatClient {
     /// after a preset: a turn's overrides stay for the turns after it, so leaving them out wouldn't undo the preset.
     private var configApproval: String?
     private var configSandbox: Any?
+    private var configReviewer: String?
     /// A preset went out in a turn, so going back to the config has to be sent too.
     private var presetSent = false
     private var toolOrder: [String] = []
@@ -231,6 +257,7 @@ public actor CodexAppServerClient: AgentChatClient {
         let version = agent.flatMap { $0.split(separator: " ").first?.split(separator: "/").last.map(String.init) }
         // No account = not signed in (the answer has `account` null / absent).
         if let account = try? await call("account/read", [:], timeout: Self.requestTimeout)?.object {
+            pay = AgentPay.codex(account)
             signedInWithChatGPT = ((account["account"] as? [String: Any])?["type"] as? String) == "chatgpt"
             if needsAccount, account["account"] == nil || account["account"] is NSNull {
                 await close()  // (#1718)
@@ -486,9 +513,11 @@ public actor CodexAppServerClient: AgentChatClient {
     private func adoptThread(_ thread: [String: Any], options: AgentChatSessionOptions) async {
         chosenModel = (thread["model"] as? String) ?? options.model
         chosenEffort = thread["reasoningEffort"] as? String
-        configPermission = Self.preset(approval: thread["approvalPolicy"], sandbox: thread["sandbox"])
         configApproval = thread["approvalPolicy"] as? String
         configSandbox = thread["sandbox"]
+        configReviewer = thread["approvalsReviewer"] as? String
+        await readLimits()
+        configPermission = preset(approval: thread["approvalPolicy"], sandbox: thread["sandbox"], reviewer: configReviewer)
         await loadModels()
         if let model = options.model, !model.isEmpty, models.contains(where: { $0.id == model }) { chosenModel = model }
         // (2026-12-12) The picker and the model each turn asks for must be the same one. Codex's own config (or its
@@ -497,8 +526,9 @@ public actor CodexAppServerClient: AgentChatClient {
         // Codex with a ChatGPT account") and the model Codex marks as this account's default is used instead. With an
         // API key or another provider (Ollama, Azure…) the list is only Codex's catalog: the configured model is kept
         // and shown as it is.
+        modelProvider = (thread["modelProvider"] as? String)?.lowercased()
         if !models.isEmpty, !models.contains(where: { $0.id == chosenModel }) {
-            let provider = (thread["modelProvider"] as? String)?.lowercased()
+            let provider = modelProvider
             if let configured = chosenModel, !configured.isEmpty, !(signedInWithChatGPT && (provider == nil || provider == "openai")) {
                 models.append(ModelEntry(id: configured, name: AgentChatText.line(configured), description: "From your Codex settings",
                                          efforts: [], defaultEffort: nil))
@@ -508,6 +538,31 @@ public actor CodexAppServerClient: AgentChatClient {
         }
         rebuildOptions()
         if !configOptions.isEmpty { continuation.yield(.configOptions(configOptions)) }
+    }
+
+    /// Who may answer Codex's requests, and what the person's own settings say about work in a folder.
+    private func readLimits() async {
+        reviewers = []
+        if configReviewer != nil {
+            let answer = try? await call("configRequirements/read", [:], timeout: Self.requestTimeout)?.object
+            let allowed = (answer?["requirements"] as? [String: Any])?["allowedApprovalsReviewers"] as? [String]
+            reviewers = [Self.person, Self.ownReviewer].filter { allowed?.contains($0) ?? true }
+        }
+        workspacePolicy = nil
+        let reported = Self.sandboxPolicy(configSandbox)
+        if let answer = try? await call("config/read", sessionCwd.map { ["cwd": $0] } ?? [:], timeout: Self.requestTimeout)?.object,
+           let own = (answer["config"] as? [String: Any])?["sandbox_workspace_write"] as? [String: Any] {
+            workspacePolicy = Self.workspacePolicy(own)
+        } else if reported?["type"] as? String == "workspaceWrite", reported?["networkAccess"] != nil {
+            workspacePolicy = reported
+        }
+    }
+
+    /// Codex's `[sandbox_workspace_write]` as a turn's `sandboxPolicy`.
+    nonisolated static func workspacePolicy(_ config: [String: Any]) -> [String: Any] {
+        func isOn(_ key: String) -> Bool { config[key] as? Bool ?? false }
+        return ["type": "workspaceWrite", "writableRoots": config["writable_roots"] as? [String] ?? [], "networkAccess": isOn("network_access"),
+                "excludeTmpdirEnvVar": isOn("exclude_tmpdir_env_var"), "excludeSlashTmp": isOn("exclude_slash_tmp")]
     }
 
     /// `model/list`, every page (Codex pages it), hidden models included so a hidden model the person's own Codex
@@ -553,18 +608,19 @@ public actor CodexAppServerClient: AgentChatClient {
         return ["type": first + parts.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()]
     }
 
-    /// The preset matching what Codex reports (`approvalPolicy` string, `sandbox` policy object or mode string).
-    nonisolated static func preset(approval: Any?, sandbox: Any?) -> String {
-        let policy = approval as? String
+    /// The preset matching what Codex reports (`approvalPolicy` string, `sandbox` policy object or mode string, `approvalsReviewer`).
+    private func preset(approval: Any?, sandbox: Any?, reviewer: String?) -> String {
         let mode = ((sandbox as? [String: Any])?["type"] as? String) ?? (sandbox as? String)
         let normalized = mode.map { $0.replacingOccurrences(of: "-", with: "").lowercased() }
-        return presets.first { preset in
-            preset.approval == policy && preset.sandbox.lowercased() == normalized
-        }?.value ?? ownPermissionsID
+        return offeredPresets.first { preset in
+            // Nobody is asked in a mode that never asks, and an older Codex names no reviewer: any will do then.
+            preset.approval == approval as? String && preset.sandbox.lowercased() == normalized
+                && (reviewer == nil || preset.approval == "never" || (reviewer == Self.person) == (preset.reviewer == Self.person))
+        }?.value ?? Self.ownPermissionsID
     }
 
     private func permissionOption() -> AgentChatConfigOption {
-        var choices: [AgentChatConfigOption.Choice] = Self.presets.map { .init(value: $0.value, name: $0.name, description: $0.detail) }
+        var choices: [AgentChatConfigOption.Choice] = offeredPresets.map { .init(value: $0.value, name: $0.name, description: $0.detail) }
         let fromConfig = configPermission ?? Self.ownPermissionsID
         if fromConfig == Self.ownPermissionsID {
             choices.insert(.init(value: Self.ownPermissionsID, name: "Your Codex config", description: "However your Codex settings say"), at: 0)
@@ -573,11 +629,22 @@ public actor CodexAppServerClient: AgentChatClient {
                                      currentValue: chosenPermission ?? fromConfig, choices: choices)
     }
 
+    /// Somebody signed in or out while the chat was open.
+    private func readAccountAgain() async {
+        guard let account = try? await call("account/read", [:], timeout: Self.requestTimeout)?.object, !configOptions.isEmpty else { return }
+        pay = AgentPay.codex(account)
+        let before = configOptions
+        rebuildOptions()
+        if configOptions != before { continuation.yield(.configOptions(configOptions)) }
+    }
+
     private func rebuildOptions() {
+        // (Another provider than OpenAI is paid in its own way, which Codex doesn't say.)
+        let pay = [nil, "openai"].contains(modelProvider) ? pay : nil
         guard !models.isEmpty else { configOptions = [permissionOption()]; return }
         let current = models.first { $0.id == chosenModel } ?? models[0]
         var list = [AgentChatConfigOption(id: Self.modelOptionID, name: "Model", category: "model", currentValue: current.id,
-                                          choices: models.map { .init(value: $0.id, name: $0.name, description: $0.description) })]
+                                          choices: models.map { .init(value: $0.id, name: $0.name, description: $0.description, pay: pay) })]
         if !current.efforts.isEmpty {
             if chosenEffort == nil || !current.efforts.contains(where: { $0.0 == chosenEffort }) {
                 chosenEffort = current.defaultEffort ?? current.efforts[0].0
@@ -609,7 +676,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 }
                 chosenPermission = nil
             } else {
-                guard Self.presets.contains(where: { $0.value == value }) else {
+                guard offeredPresets.contains(where: { $0.value == value }) else {
                     throw AgentChatError.protocolError("\(value) isn't a Codex permission setting.")
                 }
                 chosenPermission = value
@@ -664,25 +731,35 @@ public actor CodexAppServerClient: AgentChatClient {
         ]
         if let chosenModel, !models.isEmpty { params["model"] = chosenModel }
         if let chosenEffort, !models.isEmpty { params["effort"] = chosenEffort }
-        // Only when the person picked one; otherwise Codex keeps its own config.
-        if let chosenPermission, let preset = Self.presets.first(where: { $0.value == chosenPermission }) {
+        params.merge(permissionParams()) { _, new in new }
+        return try await awaitTurn(turn, threadID: threadID, starting: "turn/start", params)
+    }
+
+    /// The picked mode, as a turn takes it. Only when the person picked one; otherwise Codex keeps its own config.
+    private func permissionParams() -> [String: Any] {
+        var params: [String: Any] = [:]
+        if let chosenPermission, let preset = offeredPresets.first(where: { $0.value == chosenPermission }) {
             params["approvalPolicy"] = preset.approval
-            var sandbox: [String: Any] = ["type": preset.sandbox]
-            if preset.sandbox == "workspaceWrite" {
-                sandbox["writableRoots"] = [] as [String]
-                sandbox["networkAccess"] = false
-                sandbox["excludeTmpdirEnvVar"] = false
-                sandbox["excludeSlashTmp"] = false
-            }
-            params["sandboxPolicy"] = sandbox
+            params["sandboxPolicy"] = preset.sandbox == "workspaceWrite" ? workspacePolicy ?? Self.workspacePolicy([:]) : ["type": preset.sandbox]
+            if let reviewer = reviewers.contains(preset.reviewer) ? preset.reviewer : reviewers.first { params["approvalsReviewer"] = reviewer }
             presetSent = true
         } else if presetSent, let configApproval, let policy = Self.sandboxPolicy(configSandbox) {
             // Back to the person's own config after a preset: send what the thread started with.
             params["approvalPolicy"] = configApproval
             params["sandboxPolicy"] = policy
+            if let configReviewer { params["approvalsReviewer"] = configReviewer }
             presetSent = false
         }
-        return try await awaitTurn(turn, threadID: threadID, starting: "turn/start", params)
+        return params
+    }
+
+    /// A review, a compaction and a goal's own turns take no mode with them: the thread is put in it first.
+    private func settleMode(_ threadID: String) async {
+        let params = permissionParams()
+        guard !params.isEmpty else { return }
+        // An older Codex can't be told now: the next message tells it.
+        do { _ = try await call("thread/settings/update", params.merging(["threadId": threadID]) { _, new in new }, timeout: Self.requestTimeout) }
+        catch { presetSent = true }
     }
 
     /// Starts a turn with `method` (`turn/start`, `review/start`, `thread/compact/start`) and waits for its end. A
@@ -788,8 +865,10 @@ public actor CodexAppServerClient: AgentChatClient {
     private func runBuiltin(_ name: String, _ rest: String, threadID: String, turn: Turn) async throws -> AgentChatStopReason {
         switch name {
         case "compact":
+            await settleMode(threadID)
             return try await awaitTurn(turn, threadID: threadID, starting: "thread/compact/start", ["threadId": threadID])
         case "review":
+            await settleMode(threadID)
             let target: [String: Any] = rest.isEmpty ? ["type": "uncommittedChanges"] : ["type": "custom", "instructions": rest]
             return try await awaitTurn(turn, threadID: threadID, starting: "review/start",
                                        ["threadId": threadID, "target": target, "delivery": "inline"])
@@ -891,8 +970,8 @@ public actor CodexAppServerClient: AgentChatClient {
         if let model = models.first(where: { $0.id == chosenModel })?.name ?? chosenModel {
             lines.append("- Model: \(model)" + (chosenEffort.map { " (\($0) reasoning)" } ?? ""))
         }
-        let permission = chosenPermission.flatMap { value in Self.presets.first { $0.value == value }?.name }
-            ?? configPermission.flatMap { value in Self.presets.first { $0.value == value }?.name } ?? "Your Codex config"
+        let permission = chosenPermission.flatMap { value in offeredPresets.first { $0.value == value }?.name }
+            ?? configPermission.flatMap { value in offeredPresets.first { $0.value == value }?.name } ?? "Your Codex config"
         lines.append("- Permissions: \(permission)")
         if let sessionCwd { lines.append("- Folder: \(sessionCwd)") }
         lines.append("- Account: " + (signedInWithChatGPT ? "ChatGPT" : "API key"))
@@ -921,9 +1000,11 @@ public actor CodexAppServerClient: AgentChatClient {
             _ = try await request("thread/goal/clear", ["threadId": threadID])
             return "Goal cleared."
         case "pause", "resume":
+            if rest.lowercased() == "resume" { await settleMode(threadID) }
             _ = try await request("thread/goal/set", ["threadId": threadID, "status": rest.lowercased() == "pause" ? "paused" : "active"])
             return rest.lowercased() == "pause" ? "Goal paused." : "Goal resumed."
         default:
+            await settleMode(threadID)
             _ = try await request("thread/goal/set", ["threadId": threadID, "objective": rest, "status": "active"])
             return "Goal set: \(rest)"
         }
@@ -966,7 +1047,7 @@ public actor CodexAppServerClient: AgentChatClient {
         let input = Self.input(content)
         let words = input.first?["text"] as? String ?? ""
         // (Codex's questions) An answer to them isn't one of the person's queued messages: nobody waits to hear it was read.
-        if AgentChatAsked.readable(words) == nil { steersWaiting.append(words) }
+        if AgentChatAsked.readable(words) == nil, words != AgentChatHeld.goAhead { steersWaiting.append(words) }
         do {
             _ = try await call("turn/steer", ["threadId": threadID, "expectedTurnId": turnID, "input": input],
                                timeout: Self.requestTimeout)
@@ -1002,6 +1083,13 @@ public actor CodexAppServerClient: AgentChatClient {
         }
         guard let waiting = permissions.removeValue(forKey: requestID) else { return }
         reply(waiting, answer)
+    }
+
+    public func allowHeld(_ approval: Data) async throws {
+        guard var params = (try? JSONSerialization.jsonObject(with: approval)) as? [String: Any] else { return }
+        // A helper's own chat may be over, and the message that follows goes to this one.
+        if let threadID { params["threadId"] = threadID }
+        _ = try await request("thread/approveGuardianDeniedAction", params)
     }
 
     /// (Decision cards) The run's question as a card.
@@ -1184,6 +1272,10 @@ public actor CodexAppServerClient: AgentChatClient {
                 continuation.yield(.messageChunk(text))
                 continuation.yield(.messageEnded)
             }
+        case "item/autoApprovalReview/completed":
+            guard let held = AgentChatHeld(codexReview: params, steps: tools) else { return }
+            if held.isWholeStep { tools[held.request.toolCall.id]?.permission = .refused }
+            continuation.yield(.held(held))
         case "thread/tokenUsage/updated":
             modelWentOn(thread: params["threadId"] as? String)
             guard (params["threadId"] as? String) == threadID, let tokens = params["tokenUsage"] as? [String: Any] else { return }
@@ -1191,6 +1283,8 @@ public actor CodexAppServerClient: AgentChatClient {
         case "thread/name/updated":
             guard (params["threadId"] as? String) == threadID, let title = AgentChatSessionParsing.title(params["threadName"]) else { return }
             continuation.yield(.title(title))
+        case "account/updated":
+            Task { [weak self] in await self?.readAccountAgain() }
         case "account/rateLimits/updated":
             guard let limits = params["rateLimits"] as? [String: Any] else { return }
             changeUsage { AgentChatUsageParsing.mergeCodexRateLimits(limits, into: &$0.pools) }

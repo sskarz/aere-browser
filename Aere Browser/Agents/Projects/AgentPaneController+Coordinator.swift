@@ -137,6 +137,8 @@ extension AgentPaneController {
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number
         chat.pickedModel = record.pickedModel
+        // Its mode is kept with the agent's session. Without one, it starts in a mode that asks, whatever new chats start in.
+        if record.sessionID == nil { chat.isBegunElsewhere = true }
         if record.isUnseen == true { chat.stillUnseen() }
         showSaved(record.entries, in: chat)
         // (One whose agent never started has only Aere's own lines.)
@@ -334,14 +336,23 @@ extension AgentPaneController {
                     browser?.openThreadsPanelRow(.saved(key))
                     return
                 }
+                // (2026-12-29) A thread of another project, asleep or resolved: its project's page has it.
+                if let key, let project = ProjectChatStore.record(key)?.projectID, project != chat?.projectSpaceID,
+                   !ProjectDeletion.isHidden(thread: key), AereProjects.project(project) != nil {
+                    browser?.openProjectPage(project)
+                    return
+                }
                 // (2026-12-24) Another project's coordinator: its project was deleted, or got a new agent (another chat) since.
                 var ended = "That thread has ended."
                 if case .asked(_, let name, _) = card.kind, ProjectNoteLine.Thread(entry: 0, card: nil, named: name, words: "").label.isEmpty {
+                    // (2026-12-29) "<project>, <thread>", or a chat outside projects.
                     let profile = chat?.projectSpaceID.flatMap(AereProjects.project)?.profileID ?? browser?.currentSpace.profileID
-                    let isThere = profile.map { id in
-                        [false, true].contains { AereProjects.list(profileID: id, archived: $0).contains { $0.name == name } }
-                    } ?? false
-                    ended = isThere ? "That chat has ended. Open “\(name)” to see its new one." : "The project “\(name)” isn't there any more."
+                    let projects = profile.map { id in [false, true].flatMap { AereProjects.list(profileID: id, archived: $0) } } ?? []
+                    if projects.contains(where: { $0.name == name }) {
+                        ended = "That chat has ended. Open “\(name)” to see its new one."
+                    } else if !projects.contains(where: { name.hasPrefix($0.name + ", ") }) {
+                        ended = "“\(name)” isn't there any more."
+                    }
                 }
                 browser?.rootView.pageNotice.show(ended, kind: .info)
                 return

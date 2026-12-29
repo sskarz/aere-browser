@@ -80,8 +80,9 @@ its note, then four blocks. Developer tools and Cursor are gone.
      reads "N sites ›" / "Hide sites" (value `shown` | `hidden`, folded each time the page is made) and unfolds the
      existing sites list (`AgentsSitesSection`). The list stays in the view tree while folded, so its count is known.
    - Use your signed-in tabs (`AgentsProfileSection`).
-   - Read your history and the default for new chats (`AgentsPaneSection`), and "Answer your other projects"
+   - Read your history (`AgentsPaneSection`) and "Answer your other projects"
      (`aere.settings.agents.projectAnswers`, off; [project-to-project.md](project-to-project.md)).
+   - New chats start in: each agent's usual permission mode (`AgentsNewChatsSection`).
    - The floating monitor (`AgentsMonitorSection`).
 
 4. **▸ More** (`aere.settings.agents.moreToggle`, value `shown` | `hidden`, title "▸ More" / "▾ More"). The search
@@ -92,7 +93,6 @@ its note, then four blocks. Developer tools and Cursor are gone.
      - Running now
      - Activity log
      - Apps that connect without asking
-     - Agents working at once (`AgentsRunLimitSection`, split out of `AgentsPaneSection`; the picker ids are unchanged)
      - Saved copies (`AgentsCopiesSection`, managing things part 5): the folders in `~/.aere/copies` and `~/.aere/kept`, with
        Show in Finder and Remove… (always asks, says how many files aren't committed, moves to the Trash)
    - While folded, these sections are out of the view tree and load nothing.
@@ -131,7 +131,7 @@ New ids:
 |---|---|
 | Your own keys | `aere.settings.agents.keys.*` (header comment of `AgentKeysSection.swift`) |
 | What agents can do | `aere.settings.agents.browse`, `.sitesToggle` |
-| More | `aere.settings.agents.moreToggle`, `.autoConnectSection`, `.runLimitSection` |
+| More | `aere.settings.agents.moreToggle`, `.autoConnectSection` |
 
 Removed ids:
 

@@ -93,6 +93,8 @@ enum RemoteOut {
         var hasher = Hasher()
         for part in [call.title, call.kind, call.status.rawValue, call.permission?.rawValue, call.summary, call.detail, tool.words] { hasher.combine(part) }
         hasher.combine(call.paths)
+        hasher.combine(call.wasStopped)
+        hasher.combine(call.isHelper)
         for change in call.diffs { hasher.combine(change.path) }
         let key = hasher.finalize()
         if let known = lines[key] {
@@ -116,6 +118,11 @@ enum RemoteOut {
         tool.summary = call.summary
         tool.plan = call.plan
         tool.words = ProjectToolNames.words(for: call)
+        tool.said = AgentPanePermissionText.stepWords(call)
+        tool.take(began: call.began, ended: call.ended)
+        if call.wasStopped { tool.stopped = true }
+        if call.isHelper { tool.isAgent = true }
+        tool.helper = call.helper
         if !call.paths.isEmpty { tool.paths = call.paths }
         tool.media = RemoteHostMedia.names(of: call)
         if !call.diffs.isEmpty { tool.changes = call.diffs.map { .init(path: $0.path, old: $0.oldText, new: $0.newText, isPatch: $0.isPatch ? true : nil) } }
@@ -126,6 +133,7 @@ enum RemoteOut {
         var ask = RemoteAsk(id: request.id, tool: tool(request.toolCall), options: request.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
                             question: request.question, form: request.form)
         if !holdsTurn { ask.holdsTurn = false }
+        if request.isHeld { ask.isHeld = true }
         ask.tool.input = request.toolCall.input
         if request.toolCall.isInputCut || request.toolCall.areChangesCut { ask.tool.isCut = true }
         ask.tool.putPlanInDetail()
@@ -165,7 +173,8 @@ enum RemoteIn {
     /// (nil: a status this version doesn't know.)
     static func status(_ word: String) -> AgentPaneChatStatus.Kind? { word == "needsYou" ? .needsYou : .init(rawValue: word) }
 
-    static func entry(_ remote: RemoteEntry, startedAt: Date = Date()) -> AgentPaneEntry {
+    /// `clock`: how far this Mac's is ahead of that machine's.
+    static func entry(_ remote: RemoteEntry, clock: TimeInterval = 0) -> AgentPaneEntry {
         let kind: AgentPaneEntry.Kind
         switch remote.kind {
         case "user":
@@ -174,7 +183,7 @@ enum RemoteIn {
             let context = [remote.context, files].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
             kind = .user(text: remote.text, context: context.isEmpty ? nil : context)
         case "agent": kind = .agent(text: remote.text)
-        case "activity": kind = .activity(activity(remote.activity ?? RemoteActivity()))
+        case "activity": kind = .activity(activity(remote.activity ?? RemoteActivity(), clock: clock))
         case "card":
             if let card = card(remote) { kind = .card(card) } else { kind = .notice(text: remote.text, isProblem: false) }
         // "notice", and anything a newer Aere adds: its words.
@@ -191,8 +200,8 @@ enum RemoteIn {
         remote.card.flatMap { try? JSONDecoder().decode(AgentPaneCard.self, from: Data($0.utf8)) }
     }
 
-    static func activity(_ remote: RemoteActivity) -> AgentPaneActivity {
-        var activity = AgentPaneActivity(tools: remote.tools.map(tool), droppedTools: max(0, remote.dropped), thought: remote.thought)
+    static func activity(_ remote: RemoteActivity, clock: TimeInterval = 0) -> AgentPaneActivity {
+        var activity = AgentPaneActivity(tools: remote.tools.map { tool($0, clock: clock) }, droppedTools: max(0, remote.dropped), thought: remote.thought)
         activity.isRunning = remote.isRunning
         if let seconds = remote.thoughtSeconds {
             // Only how long it took matters; the two Macs' clocks don't.
@@ -203,13 +212,16 @@ enum RemoteIn {
         return activity
     }
 
-    static func tool(_ remote: RemoteTool) -> AgentChatToolCall {
+    static func tool(_ remote: RemoteTool, clock: TimeInterval = 0) -> AgentChatToolCall {
         var call = AgentChatToolCall(id: remote.id, title: remote.title, kind: remote.kind,
                                      status: AgentChatToolStatus(rawValue: remote.status) ?? .inProgress, detail: remote.detail, output: remote.output,
                                      diffs: (remote.changes ?? []).map { AgentChatDiff(path: $0.path, oldText: $0.old, newText: $0.new, isPatch: $0.isPatch == true) },
                                      paths: remote.paths ?? [], summary: remote.summary)
         call.permission = remote.permission.flatMap(AgentChatToolPermission.init)
         call.plan = remote.plan
+        (call.began, call.ended) = (remote.began?.addingTimeInterval(clock), remote.ended?.addingTimeInterval(clock))
+        call.wasStopped = remote.stopped == true
+        (call.isHelper, call.helper) = (remote.isHelper, remote.helper)
         call.words = remote.words.map { AgentAttentionCaption.singleLine($0, limit: 160) }.flatMap { $0.isEmpty ? nil : $0 }
         return call
     }
@@ -222,9 +234,11 @@ enum RemoteIn {
             remote.tool.detail = "This plan is too long to show here. Read and answer it on that Mac."
             remote.options = []
         }
-        return AgentChatPermissionRequest(id: remote.id, toolCall: tool(remote.tool),
-                                   options: remote.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
-                                   question: remote.question, form: remote.form)
+        var request = AgentChatPermissionRequest(id: remote.id, toolCall: tool(remote.tool),
+                                                 options: remote.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
+                                                 question: remote.question, form: remote.form)
+        request.isHeld = remote.isHeld == true
+        return request
     }
 
     static func icon(_ text: String?) -> ProjectIcon {

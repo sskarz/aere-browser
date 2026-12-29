@@ -66,8 +66,11 @@ extension AgentBridgeE2ETests {
         AgentBridgeClient.helloTimeout = 10
     }
 
-    /// 16 helpers connect; the 17th is told it is busy; when some leave a new one gets in.
+    /// With room for 16, 16 helpers connect; the 17th is told it is busy; when some leave a new one gets in.
     func testQAConnectionLimit() async throws {
+        let most = AgentBridgeLimits.maxConnections
+        AgentBridgeLimits.maxConnections = 16
+        addTeardownBlock { AgentBridgeLimits.maxConnections = most }
         try await startAgents()
         var clients: [BridgeMCPClient] = []
         for _ in 0..<16 { clients.append(try mcpClient()) }

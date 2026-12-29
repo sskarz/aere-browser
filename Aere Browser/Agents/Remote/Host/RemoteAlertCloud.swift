@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (iPhone, 2026-12-23) Alerts for the person's phones through their own iCloud: a record in a zone of its own, which the phone is
-//  subscribed to, so Apple sends it a push. iCloud never sees what an alert says (`RemoteSealedAlert`). The record goes when its
+//  subscribed to, so Apple sends it a push. iCloud never sees what an alert says (`RemoteAlertPost`). The record goes when its
 //  question is answered.
 //
 //  The same container as Sync's, whose entitlement this needs (docs/development.md, "Sync"), but nothing else of Sync: it works
@@ -39,10 +39,9 @@ final class RemoteAlertCloud: RemoteAlertCarrier {
         return .failure(.init(words: "iCloud isn\u{2019}t answering on \(RemoteMac.name). Try again in a moment."))
     }
 
-    func send(_ sealed: Data, to address: String, id: String) async -> Bool {
+    func send(_ post: RemoteAlertPost, id: String) async -> Bool {
         let record = CKRecord(recordType: RemoteAlertAccount.recordType, recordID: CKRecord.ID(recordName: id, zoneID: Self.zoneID))
-        record[RemoteAlertAccount.field] = sealed as NSData
-        record[RemoteAlertAccount.address] = address as NSString
+        record[RemoteAlertAccount.field] = RemoteWire.line(post) as NSData
         return await trying("an alert didn't go out") {
             do { _ = try await self.database.save(record) } catch let error as CKError where [.zoneNotFound, .userDeletedZone].contains(error.code) {
                 _ = try await self.database.save(CKRecordZone(zoneID: Self.zoneID))

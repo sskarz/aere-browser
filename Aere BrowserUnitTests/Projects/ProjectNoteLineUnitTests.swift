@@ -193,6 +193,10 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         return entry(.activity(AgentPaneActivity(tools: tools, isRunning: false)))
     }
 
+    private func underWay() -> AgentPaneEntry {
+        entry(.activity(AgentPaneActivity(tools: [AgentChatToolCall(id: "now", title: "Read file", kind: "read", status: .inProgress)])))
+    }
+
     func testAPageSetsExchangesApartAndKeepsAnAnswersLineCloseToIt() {
         let rows = page([person("Go"), worked(2), said("Good."), person("Next"), entry(.notice(text: "Stopped.", isProblem: false))]).rows
         func gap(_ index: Int) -> CGFloat { rows[index].frame.minY - rows[index - 1].frame.maxY }
@@ -235,18 +239,53 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         note.stepsButton.performClick(nil)
         XCTAssertEqual(rows[1].frame.height, 0)
 
-        // Steps under way are open already: one press folds them all, and they stay folded.
-        let running = page([person("Go"), worked(2), reported("t1"), steps()])
-        let live = try XCTUnwrap(running.noteRows.first)
-        XCTAssertEqual(live.stepsButton.accessibilityValue() as? String, "expanded")
-        live.stepsButton.performClick(nil)
-        XCTAssertEqual(live.stepsButton.accessibilityValue() as? String, "collapsed")
-        XCTAssertFalse(live.steps.contains(where: \.isExpanded))
+        // Steps under way belong to the line at the end of the chat, and only join the note once they are over.
+        let running = page([person("Go"), worked(2), reported("t1"), underWay()])
+        running.setWorking(.init(), phrase: "reading files")
+        running.layoutSubtreeIfNeeded()
+        let now = try XCTUnwrap(running.noteRows.first), live = try XCTUnwrap(running.rows.last as? AgentPaneActivityRow)
+        XCTAssertIdentical(running.liveRow, live)
+        XCTAssertEqual(now.steps.count, 1)
+        XCTAssertEqual(live.frame.height, 0)
+        XCTAssertEqual(running.working.stepsAreOpen, false)
+        running.working.button.performClick(nil)
+        running.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(live.frame.height, 20)
+        XCTAssertEqual(now.stepsButton.accessibilityValue() as? String, "collapsed", "only those the line is about")
+        running.working.button.performClick(nil)
+        running.setWorking(nil)
+        running.layoutSubtreeIfNeeded()
+        XCTAssertNil(running.liveRow)
+        XCTAssertEqual(now.steps.count, 2)
 
         // Without a note the steps keep a line of their own.
         let alone = try XCTUnwrap(page([person("Go"), worked(2), said("Good.")]).rows[1] as? AgentPaneActivityRow)
         XCTAssertFalse(alone.isPartOfNote)
         XCTAssertEqual(alone.frame.height, AgentPaneActivityRow.headerHeight)
+    }
+
+    /// Bug class: a long turn of Antigravity's (its thoughts first, then a dozen steps, thinking in between) stood as a list over the line.
+    func testALongTurnWithItsThoughtsIsOnlyTheLine() throws {
+        var steps = (0..<12).map { AgentChatToolCall(id: "call\($0)", title: "Read /work/notes\($0).md", kind: "read", status: .completed) }
+        steps[4] = AgentChatToolCall(id: "call4", title: "MCP Tool read_memory", kind: "execute", status: .completed)
+        var turn = AgentPaneActivity(tools: steps)
+        turn.thought = String(repeating: "First the notes, then what they leave out. ", count: 30)
+        turn.thoughtStarted = Date(timeIntervalSinceNow: -58)
+        turn.thoughtEnded = Date()
+        for steps in [turn.tools, turn.tools + [AgentChatToolCall(id: "now", title: "Read /work/plan.md", kind: "read", status: .inProgress)]] {
+            turn.tools = steps
+            let chat = page([person("Go"), entry(.activity(turn))])
+            chat.setWorking(.init(), phrase: "annotating")
+            chat.layoutSubtreeIfNeeded()
+            let row = try XCTUnwrap(chat.rows.last as? AgentPaneActivityRow)
+            XCTAssertIdentical(chat.liveRow, row)
+            XCTAssertEqual(row.frame.height, 0, "neither the steps nor the thought take room")
+            XCTAssertEqual(chat.working.stepsAreOpen, false, "a press opens them")
+        }
+        // Over: still one line.
+        turn.stop()
+        let over = page([person("Go"), entry(.activity(turn)), said("Good.")])
+        XCTAssertEqual(over.rows[1].frame.height, AgentPaneActivityRow.headerHeight)
     }
 
     func testAnswersAreNoWiderThanReadsWell() {

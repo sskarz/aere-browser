@@ -80,7 +80,7 @@ From a [mockup](https://claude.ai/artifact/Y1BzbDKRh4JZEGbUpY12JQ) (2026-12-26).
   - What goes between the coordinator and its threads is one quiet line (`NoteLine`): "Started Paint and Glue", never a card with a whole report. Lines that say the same share one, and the agent's steps around them fold into it. A press opens each thread's words and the steps, and from there the thread. Steps from before that Mac's Aere was started again ("Earlier: …") fold into it too. A step is said in the Mac's own words (`RemoteTool.line`), and what Aere's own tools handed to another agent stands under it instead of the tool's name.
   - In a thread's chat the coordinator's own messages don't show, only "Started by the coordinator" at its start. A message of the person's that it sent on is their bubble, and says so.
   - The person's words stand on the color of the project's stamp (`stampColor`), a long message is folded, headings are Aere's serif, and code has its language and Copy above it (`PhoneCode` colors it). There are no dots behind a chat: they made it hard to read.
-  - At the end stands what the agent does and for how long (`WorkLine`, `PhoneWork`), with a phrase written by hand. Steps stand still.
+  - At the end stands what the agent does and for how long, [in one line](agent-step-line.md) (`WorkLine`, `PhoneWork`). A press opens the steps above it. They stand still.
   - Cue looks over the message box while the agent works (`HomeCue.Place.box`), also over its to-do list. He goes down where somebody writes, under a card, on a phone on its side, and as soon as the page isn't at its end: there he would stand on words.
 - **Agents have their own logos** (`AgentMark`), from the same lines as the Mac's (`AgentBrandMark`).
 

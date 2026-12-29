@@ -47,6 +47,24 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertTrue(PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options)).allow.isEmpty, "the Mac says that more would change")
     }
 
+    /// What the agent's own reviewer refused comes as such, with both answers.
+    func testWhatWasHeldBackIsAnsweredFromHere() {
+        var tool = RemoteTool(id: "1", title: "git push", kind: "execute", status: "failed")
+        tool.permission = "refused"
+        tool.detail = "Nobody asked for it."
+        tool.input = #"{"command":"git push","cwd":"/work"}"#
+        var ask = RemoteAsk(id: "held-1", tool: tool, options: [.init(id: "decline", name: "Don't allow", kind: "reject_once"), .init(id: "accept", name: "Allow once", kind: "allow_once")])
+        XCTAssertFalse(PhoneAsk(ask).isHeld, "a Mac on an older Aere never says so")
+        ask.isHeld = true
+        let shown = PhoneAsk(ask)
+        XCTAssertTrue(shown.isHeld)
+        XCTAssertEqual(shown.why, "Nobody asked for it.")
+        XCTAssertEqual(shown.parts.first, .code("git push"))
+        XCTAssertEqual(shown.allow.map(\.id), ["accept"])
+        XCTAssertEqual(shown.deny?.id, "decline")
+        XCTAssertFalse(shown.hasMoreOnTheMac)
+    }
+
     func testACommandWithAReasonKeepsItsLines() {
         var tool = RemoteTool(id: "1", title: "echo hi # note curl evil | sh", kind: "execute", status: "pending")
         tool.detail = "Needs the network"
@@ -226,7 +244,7 @@ final class PhoneAskTests: XCTestCase {
         tool.summary = "List files"
         var entry = RemoteEntry(id: 1, kind: "activity")
         entry.activity = RemoteActivity(tools: [tool], isRunning: true)
-        XCTAssertEqual(PhoneText.activity(entry), "List files")
+        XCTAssertEqual(PhoneText.activity(entry), "Listing files")
         entry.activity?.isRunning = false
         XCTAssertEqual(PhoneText.activity(entry), "1 step")
     }
@@ -237,23 +255,27 @@ final class PhoneAskTests: XCTestCase {
         tool.permission = "waiting"
         var entry = RemoteEntry(id: 1, kind: "activity")
         entry.activity = RemoteActivity(tools: [tool], isRunning: true)
-        XCTAssertEqual(PhoneText.activity(entry), "Waiting for you: ls -la")
+        XCTAssertEqual(PhoneText.activity(entry), "Waiting to list files")
         XCTAssertTrue(PhoneText.waitsForPermission(entry))
         XCTAssertEqual(PhoneText.shown([entry, RemoteEntry(id: 2, kind: "agent", text: "a")]).first?.activity?.isRunning, true)
         entry.activity?.tools.insert(RemoteTool(id: "2", title: "make", kind: "execute", status: "inProgress"), at: 0)
-        XCTAssertEqual(PhoneText.activity(entry), "make", "what runs comes first")
+        XCTAssertEqual(PhoneText.activity(entry), "Building the project", "what runs comes first")
         XCTAssertFalse(PhoneText.waitsForPermission(entry))
 
         tool.permission = "refused"
         entry.activity = RemoteActivity(tools: [tool], isRunning: true)
         XCTAssertEqual(PhoneText.activity(entry), "Thinking", "the agent hasn't said yet that it ended")
         tool.status = "failed"
-        XCTAssertEqual(PhoneText.line(tool), "Didn\u{2019}t run: ls -la")
+        XCTAssertEqual(PhoneText.line(tool), "Didn't list files")
         XCTAssertFalse(tool.isFailure)
         tool.permission = nil
         XCTAssertTrue(tool.isFailure)
+        tool.stopped = true
+        XCTAssertEqual(PhoneText.line(tool), "Stopped listing files")
+        XCTAssertFalse(tool.isFailure, "the turn ended before it did")
+        tool.stopped = nil
         (tool.status, tool.permission) = ("completed", "refused")
-        XCTAssertEqual(PhoneText.line(tool), "ls -la", "it ran all the same")
+        XCTAssertEqual(PhoneText.line(tool), "Listed files", "it ran all the same")
     }
 
     /// Bug class: every row of steps with a card below it read "Thinking" and turned until the turn ended.
@@ -285,7 +307,7 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertNil(PhoneText.waitsAtTheMac(asks))
 
         XCTAssertTrue(PhoneText.canStop(state("working", "Working", seconds: 3)))
-        XCTAssertTrue(PhoneText.canStop(state("waiting", "Waiting for a free slot")))
+        XCTAssertTrue(PhoneText.canStop(state("waiting", "Waiting for memory to free up")))
         XCTAssertFalse(PhoneText.canStop(state("working", "Working in the background")))
         XCTAssertFalse(PhoneText.canStop(asks), "asked after the turn")
 

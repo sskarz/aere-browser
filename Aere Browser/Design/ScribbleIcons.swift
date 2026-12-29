@@ -8,6 +8,7 @@
 //  the rest of the chrome instead of looking like SF Symbols.
 //
 
+import AereAgentKit
 import AppKit
 import SwiftUI
 
@@ -61,6 +62,20 @@ nonisolated enum ScribbleGlyph: String {
     case learn
     // (Context tab, 2026-12-26) A project's own tool (a plug with its cord), and the marketplace (a stall under its awning).
     case plug, store
+    // (2026-12-27) What an agent may do by itself (`AgentModeLook`): it only reads, it asks, its own reviewer checks.
+    case eye, hand, shield
+
+    /// The symbol of a permission mode.
+    init?(mode look: AgentModeLook?) {
+        switch look {
+        case .reads: self = .eye
+        case .asks: self = .hand
+        case .edits: self = .pen
+        case .checks: self = .shield
+        case .free: self = .openLock
+        case nil: return nil
+        }
+    }
 
     /// The red rule of Cue's card in the `.agent` glyph, as a filled shape.
     static func agentTip(in rect: CGRect) -> CGPath {
@@ -163,6 +178,9 @@ nonisolated enum ScribbleGlyph: String {
         case .stop, .close:
             let s = min(r.width, r.height) * (self == .close ? 0.34 : 0.42)
             path.addPath(ScribblePen.cross(in: CGRect(x: r.midX - s / 2, y: r.midY - s / 2, width: s, height: s), seed: seed).cgPath)
+        case .eye, .hand, .shield:
+            let look: AgentModeLook = self == .eye ? .reads : self == .hand ? .asks : .checks
+            path.addPath(AgentBrandLogo.path(of: look.drawing, in: r, seed: seed, amount: 0.3))
         case .sidebar:
             let box = r.insetBy(dx: r.width * 0.2, dy: r.height * 0.26)
             path.addPath(ScribblePen.roughRoundedRect(box, radius: 2.5, seed: seed, wobble: 0.35, outline: true).cgPath)

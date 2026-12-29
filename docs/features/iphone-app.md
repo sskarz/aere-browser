@@ -144,6 +144,7 @@ And in the app:
   refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, and a message to that chat waits for it (`RemoteHost.picks`). As on the
   Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Mac and
   folder stay once a chat has started. So does the agent of a project's chat; outside projects [another one can go on](earlier-chat-and-memory.md#aere-agents-on-iphone).
+  The mode's chip opens a list of its own, "What Codex may do", with the symbols and words the Mac has; those only the Mac may pick stand there too, dimmed.
   In the message box the thinking level stands beside the model by its own name, never as bars: those were read as the phone's signal. The agent's own
   default isn't named. Where it's narrow the arrows go first, then the level, and the model's name last.
   An agent nobody chatted with on that Mac yet has sent no list. When a phone connects, Aere starts each of those once, out of sight, two at a
@@ -220,8 +221,13 @@ Compared feature by feature on 2026-12-26.
 - **When** (`RemoteAlertPlan`): a question, in a project or outside, waited 10 seconds; 2 minutes when the person is at that Mac or has the chat open on
   another device. Once for each question, at most 40 an hour, none from a muted project. One that doesn't get out is tried again each minute.
 - **What travels** (`RemoteAlert`): the thread, what it wants, the ids to answer it with. It is sealed for each phone with a key that phone got
-  over its own line (`RemoteAlertKey`), and addressed to that key, so each phone rings for its own only. iCloud holds bytes and a random name. The push itself only says "An agent needs you"; the
+  over its own line (`RemoteAlertKey`). iCloud holds sealed bytes, and sees from their labels which
+  alerts come from the same Mac and how many phones each is for. The push itself only says "An agent needs you"; the
   extension puts the words in, and without them those stay. A command is shown itself; a title is in quotes, since an agent writes it.
+- **Several iPhones**: iCloud's subscriptions belong to the person, and it pushes to all their devices. So a question is one record for all phones
+  that want alerts (`RemoteAlertPost`), and there is one pair of subscriptions for all of them. A record per phone would ring every phone once for each.
+  A phone that a record isn't for (alerts on for another Mac only) puts it into the list without a sound.
+  One that turns alerts on while a question is out hears of the next one.
 - **From whom**: the key that opened an alert says which Mac it is from, not the alert.
 - **Over**: the Mac deletes the record when the question is answered. The phone hears that quietly, when iOS lets it, and takes the alert
   away; opening the app does the same. At its next start Aere deletes what a quit left behind.
@@ -240,11 +246,12 @@ Before a release:
 1. The App IDs `com.sanskarthapa.Aere-Agents` and `com.sanskarthapa.Aere-Agents.Alert` get iCloud with that container; the first one Push Notifications too.
 2. A Dev Mac and a phone built from Xcode turn alerts on once, and "Try It" arrives. That makes the record type `AereAlert` and both subscriptions in Development.
    Production refuses subscriptions that were never in Development.
-3. Look whether the pushes also show up on the person's Macs and in Aere Browser on the iPhone under that name, "An agent needs you": an app that uses the same container
-   [is reported](https://developer.apple.com/forums/thread/853420) to get them too. If so, alerts get a container of their own (`RemoteAlertAccount.container`,
-   the Mac's Sync entitlements and both of the phone's), before the next step.
-4. Deploy the schema. It can't be taken back. This is a deploy of its own after Sync's first one, which doesn't wait for alerts: each deploy
-   adds what is new in Development. Until step 3 is settled `AereAlert` stays out of Production.
+3. Look what the person's other Macs show: an app that uses the same container and takes pushes
+   [is reported](https://developer.apple.com/forums/thread/853420) to get them too, for good. The owner chose Sync's container all the same (2026-12-27), so
+   other Macs with Sync on most likely say "An agent needs you" as well. Aere Browser on the iPhone never asks to show notifications, so it shows none.
+4. Look that Development's `AereAlert` has one field, `sealed` (a `to` is from a build before 2026-12-27: delete it there first), then deploy the schema,
+   also if the console lists no changes: the [subscriptions](https://developer.apple.com/forums/thread/853177) go with it. It can't be taken back. This is a deploy of its own after Sync's
+   first one: each deploy adds what is new in Development.
 
 Until step 4 is done a released app doesn't offer alerts (`Alerts.areOut`): turning them on would fail each time. Debug builds do. A phone that already had them from a Debug build can still turn them off. `areOut` goes with step 4.
 

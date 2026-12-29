@@ -124,7 +124,10 @@ final class AgentPaneUserRow: AgentPaneRowView {
         guard case .user(let message, let names) = entry.kind else { return }
         // (PR 97 review) Exactly the text the agent got (an agent's message starts with Aere's "From …" line).
         // (Aere's thread updates are a quiet line: `ProjectNoteLineRow`.)
-        let full = AgentPaneChat.sentText(message, from: entry.from)
+        // (Play-test 2026-12-29) Of one from another project the words alone, and who wrote under them: Aere's line above it is long, and
+        // is there for the agent.
+        let outsider = entry.from.flatMap(ProjectOutsider.init)
+        let full = outsider == nil ? AgentPaneChat.sentText(message, from: entry.from) : message
         // (2026-12-17) A long message (a pasted terminal output, a log) shows its first lines and "Show all".
         // (Perf) Folded once per text: `apply` runs again on every update and memory change.
         let fold: (shown: String, hiddenLines: Int)?
@@ -155,7 +158,8 @@ final class AgentPaneUserRow: AgentPaneRowView {
         let fromLine: String? = isForwarded
             ? (["Forwarded by the coordinator"] + (entry.alsoIn.isEmpty ? [] : ["also in " + entry.alsoIn.joined(separator: ", ")]))
                 .joined(separator: " · ")
-            : AgentPaneChat.isAgentSource(entry.from) ? nil : entry.from.map { "From \($0)" }
+            : outsider.map { "From \($0.name)" + ($0.mayAnswer ? " · may be answered without asking" : "") }
+            ?? (AgentPaneChat.isAgentSource(entry.from) ? nil : entry.from.map { "From \($0)" })
         context.stringValue = [fromLine, names.map { "with \($0)" }].compactMap { $0 }.joined(separator: " · ")
         context.isHidden = context.stringValue.isEmpty
         context.setAccessibilityIdentifier(entry.from == nil ? nil : "aere.agentPane.messageFrom.\(entry.id)")
@@ -738,7 +742,8 @@ final class AgentPaneExpansionMemory {
 final class AgentPaneToolStepView: FlippedDrawnView {
     private(set) var call: AgentChatToolCall
     let header = NSButton(title: "", target: nil, action: nil)
-    private let spinner = AgentPaneSpinnerView(frame: .zero)
+    /// How long it took, or has run.
+    let time = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12), swatch: .inkSecondary, selectable: false)
     private let body = AgentPaneTextBlockView()
     /// (Plan card) The plan the step asked to approve, drawn like an answer above the rest.
     private var planView: AgentPaneMarkdownView?
@@ -764,7 +769,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         header.lineBreakMode = .byTruncatingTail
         ScribbleLabels.identify(header, identifier, label: call.title)
         body.isHidden = true
-        [header, spinner, body].forEach(addSubview)
+        [header, time, body].forEach(addSubview)
         apply()
     }
 
@@ -821,9 +826,18 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         header.attributedTitle = title
         header.setAccessibilityLabel(title.string.trimmingCharacters(in: .whitespaces))
         header.setAccessibilityValue(call.status.rawValue)
-        spinner.isHidden = !call.runs
+        tick()
         if isExpanded { showDetails() }
         needsDisplay = true
+        needsLayout = true
+    }
+
+    /// Its seconds, once there are enough to say. (Not of one that waits for the person or never ran.)
+    func tick(now: Date = Date()) {
+        let seconds = [.waits, .refused].contains(call.tense) ? nil : call.began.map { Int((call.ended ?? (call.isOpen ? now : $0)).timeIntervalSince($0)) }
+        let words = seconds.flatMap { Double($0) < AgentStepLine.clockFrom ? nil : AgentStepWords.clock($0) } ?? ""
+        guard words != time.stringValue else { return }
+        time.stringValue = words
         needsLayout = true
     }
 
@@ -940,9 +954,11 @@ final class AgentPaneToolStepView: FlippedDrawnView {
 
     override func layout() {
         super.layout()
-        let spin: CGFloat = spinner.isHidden ? 0 : 18
-        header.frame = NSRect(x: 0, y: 2, width: bounds.width - spin, height: 18)
-        spinner.frame = NSRect(x: bounds.width - 14, y: 5, width: 12, height: 12)
+        // The seconds stand right after the words, which are cut before them.
+        let clock = time.stringValue.isEmpty ? 0 : ceil(time.attributedStringValue.size().width) + 6
+        let room = bounds.width - (clock > 0 ? clock + 6 : 0)
+        header.frame = NSRect(x: 0, y: 2, width: clock > 0 ? min(room, ceil(header.attributedTitle.size().width) + 6) : room, height: 18)
+        time.frame = NSRect(x: header.frame.maxX + 4, y: 3, width: clock, height: 16)
         if isExpanded {
             let width = bounds.width - 22, media = mediaHeight(width), top = Self.headerHeight + 6 + media, plan = planHeight(width)
             mediaView?.frame = NSRect(x: 10, y: Self.headerHeight + 6, width: width, height: max(0, media - 8))
@@ -1001,8 +1017,8 @@ enum AgentPaneDiffText {
     }
 }
 
-/// Thinking and tools between two pieces of answer: a header (the step under way while it runs, "Reading Package.swift ·
-/// 3 steps"; what the steps did after, "Ran 2 commands, read a file · thought 6 s") and, open while the agent works and folded once it's done, a trail of steps.
+/// Thinking and tools between two pieces of answer: a header with what the steps did ("Ran 2 commands, read a file · 1:12") and, once
+/// the person opens it, a trail of steps. While the agent is at them the one line under the chat is their header (`isInLine`).
 final class AgentPaneActivityRow: AgentPaneRowView {
     let toggle = NSButton(title: "", target: nil, action: nil)
     /// The open trail (`aere.agentPane.activityDetails.<id>`, its value = every step as text).
@@ -1010,8 +1026,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
     private let thought = AgentPaneTextBlockView()
     private let moreLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
     private(set) var steps: [AgentPaneToolStepView] = []
-    /// nil until the person clicks: then their choice wins over "open while running". Kept in `memory` too, so a
-    /// remade row stays as the person left it.
+    /// nil until the person clicks. Kept in `memory` too, so a remade row stays as the person left it.
     private var localExpanded: Bool?
     private var userExpanded: Bool? {
         get { memory?.activities[entry.id] ?? localExpanded }
@@ -1053,22 +1068,32 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         return nil
     }
 
-    var isExpanded: Bool { userExpanded ?? (activity?.isRunning ?? false) }
+    var isExpanded: Bool { userExpanded ?? false }
 
     /// (Roomier project page) The passing note right by it opens these steps ("Fix the footer · 2 steps",
     /// `ProjectNoteLineRow.steps`): the row has no line of its own, and takes no room while they are folded.
     var isPartOfNote = false {
         didSet {
             guard isPartOfNote != oldValue else { return }
-            toggle.isHidden = isPartOfNote
             let own = Self.toggleID(entry.id)
             ScribbleLabels.identify(toggle, isPartOfNote ? own + ".inNote" : own)
-            needsLayout = true
-            needsDisplay = true
+            showHead()
         }
     }
+    /// The agent is at these steps: the line under the chat says which, and opens them.
+    var isInLine = false { didSet { if isInLine != oldValue { showHead() } } }
+    private func showHead() {
+        toggle.isHidden = headHeight == 0
+        needsLayout = true
+        needsDisplay = true
+    }
     static func toggleID(_ entry: Int) -> String { "aere.agentPane.activity.\(entry)" }
-    private var headHeight: CGFloat { isPartOfNote ? 0 : Self.headerHeight }
+    private var headHeight: CGFloat { isPartOfNote || isInLine ? 0 : Self.headerHeight }
+    /// There is something to open.
+    var hasTrail: Bool { stepCount > 0 || activity?.thought.isEmpty == false }
+
+    /// The seconds of what still runs.
+    func tick() { if isExpanded { for step in steps where step.call.isOpen { step.tick() } } }
 
     /// "2 steps" (after a note's words); what it did when that was no step ("Thought for 6 s").
     var shortTitle: String {
@@ -1081,7 +1106,6 @@ final class AgentPaneActivityRow: AgentPaneRowView {
     /// The person opened or folded the steps.
     func setOpen(_ open: Bool) {
         let was = isExpanded
-        // (Kept also when nothing moves: steps under way would fold by themselves at the end.)
         userExpanded = open
         guard open != was else { return }
         apply()
@@ -1096,12 +1120,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
 
     private func apply() {
         guard let activity else { return }
-        let running = activity.isRunning
-        let count = activity.tools.count + activity.droppedTools
-        // (Friendly steps) While it runs, the step under way in words ("Reading Package.swift · 3 steps").
-        let current = activity.currentStep
-        let doing = current.map { AgentPanePermissionText.stepLine($0).map { "Aere: " + $0 } ?? AgentPaneToolText.line(for: $0) } ?? "Working"
-        let title = running && count > 0 ? "\(doing) · \(count) step\(count == 1 ? "" : "s")" : activity.summary
+        let title = activity.summary
         let chevron = isExpanded ? "⌄  " : "›  "
         toggle.attributedTitle = NSAttributedString(string: chevron + title, attributes: [
             .font: AereTheme.nsBodyFont(size: style.stepSize),
@@ -1135,7 +1154,8 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         moreLabel.isHidden = hidden == 0
         moreLabel.stringValue = "… \(hidden) earlier step\(hidden == 1 ? "" : "s")"
         var next: [AgentPaneToolStepView] = []
-        for (i, call) in shown.enumerated() {
+        for i in AgentStepWords.ordered(shown) {
+            let call = shown[i]
             if let existing = steps.first(where: { $0.call.id == call.id }) {
                 existing.update(call)
                 next.append(existing)
@@ -1146,9 +1166,6 @@ final class AgentPaneActivityRow: AgentPaneRowView {
                 step.onHeightChange = { [weak self] in self?.onHeightChange?() }
                 step.onToggle = { [weak self] open in
                     if open { self?.memory?.openSteps.insert(identifier) } else { self?.memory?.openSteps.remove(identifier) }
-                    // Opening a step is choosing to keep its trail open: it doesn't fold under the person when the
-                    // turn ends or the row is made again.
-                    if open, self?.userExpanded == nil { self?.userExpanded = true }
                 }
                 if memory?.openSteps.contains(identifier) == true { step.setExpanded(true) }
                 details.addSubview(step)
@@ -1195,17 +1212,21 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         return lines.joined(separator: "\n")
     }
 
-    @objc private func toggled() { unfolding(details) { setOpen(!isExpanded) } }
+    @objc func toggled() { unfolding(details) { setOpen(!isExpanded) } }
 
     private let trailX: CGFloat = 7
     private var trailInset: CGFloat { style.kind == .side ? 22 : 28 }
+    /// A helper's own steps stand under it.
+    private func indent(_ step: AgentPaneToolStepView) -> CGFloat {
+        step.call.helper.map { helper in steps.contains { $0.call.id == helper && $0 !== step } } == true ? 20 : 0
+    }
 
     private func detailsHeight(_ width: CGFloat) -> CGFloat {
         let inner = width - trailInset
         var h: CGFloat = 2
         if !thought.isHidden { h += thought.height(forWidth: inner) + 8 }
         if !moreLabel.isHidden { h += 16 }
-        for step in steps { h += step.height(forWidth: inner) + 4 }
+        for step in steps { h += step.height(forWidth: inner - indent(step)) + 4 }
         return h
     }
 
@@ -1233,8 +1254,8 @@ final class AgentPaneActivityRow: AgentPaneRowView {
             y += 16
         }
         for step in steps {
-            let h = step.height(forWidth: inner)
-            step.frame = NSRect(x: trailInset, y: y, width: inner, height: h)
+            let shift = indent(step), h = step.height(forWidth: inner - shift)
+            step.frame = NSRect(x: trailInset + shift, y: y, width: inner - shift, height: h)
             y += h + 4
         }
         details.needsDisplay = true
@@ -1270,153 +1291,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
     }
 }
 
-// MARK: - Working
-
-/// The Aere working mark under the last row while a turn runs, with a handwritten phrase of what the agent is doing
-/// and the seconds so far: a red pen writes one endless wavy ink line (the "ink trail"; Sanskar picked it over the three
-/// blinking loops after the beta 21 demo, 2026-12-12). Since 2026-12-16 it never restarts: the pen stays at the right
-/// and the paper slides left through a fade (`InkFeedLayer`, "Paper Feed").
-/// Core Animation only (no main-thread timer); still under Reduce Motion; nothing runs while it's hidden.
-final class AgentPaneWorkingView: FlippedView {
-    private let mark = InkFeedLayer()
-    let label = AgentPaneRowView.label("", font: AgentPaneWorkingView.handFont, selectable: false)
-    let elapsed = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
-    static let height: CGFloat = 28
-    private static let markWidth: CGFloat = 64
-    /// Where the pen writes (Cue looks at it).
-    static let penPoint = CGPoint(x: markWidth - 7, y: 16)
-    /// Animations running (tests: none while hidden or under Reduce Motion).
-    var isAnimating: Bool { mark.isAnimating }
-
-    static var handFont: NSFont {
-        NSFont(name: "Noteworthy-Bold", size: 15) ?? AereTheme.nsBodyFont(size: 13, weight: .semibold)
-    }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.addSublayer(mark)
-        layOutMark()  // (laid out before the first layout pass, so it can start as soon as it's shown)
-        label.lineBreakMode = .byTruncatingTail
-        [label, elapsed].forEach(addSubview)
-        ScribbleLabels.identify(self, "aere.agentPane.working", label: "Working")
-        setAccessibilityElement(true)
-        setAccessibilityRole(.progressIndicator)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    /// While the agent waits on the person (a site permission card), the pen rests: no moving trail, no clock.
-    var isWaiting = false {
-        didSet { if isWaiting != oldValue { updateAnimations() } }
-    }
-
-    /// (2026-12-16) Said instead of a playful phrase ("Reading what t2 found").
-    var reading: String?
-
-    /// What the agent does, in plain words ("reading files", "waiting for you"; tests read this).
-    private(set) var phrase = ""
-    /// (Progress phrases) The playful phrase written while the agent works ("Doodling…"), a new random one every
-    /// `AgentPaneWorkingWords.holdSeconds`; nil while it waits on someone.
-    private(set) var playfulPhrase: String?
-    private var playfulSince = Date.distantPast
-    private var recentPhrases: [String] = []
-    /// The detail line in full ("running a command · 12 s") and the seconds alone, shown when the pane is too narrow.
-    private var fullDetail = ""
-    private var timeOnly = ""
-
-    func show(phrase: String, seconds: Int?) {
-        self.phrase = phrase
-        let hand: String
-        let detail: String
-        if isWaiting {
-            // Waiting on the person (or a free slot) is said plainly.
-            playfulPhrase = nil
-            hand = phrase
-            detail = ""
-        } else {
-            if playfulPhrase == nil || Date().timeIntervalSince(playfulSince) >= AgentPaneWorkingWords.holdSeconds {
-                let next = AgentPaneWorkingWords.next(avoiding: recentPhrases)
-                recentPhrases = Array((recentPhrases + [next]).suffix(8))
-                playfulPhrase = next
-                playfulSince = Date()
-            }
-            hand = reading ?? playfulPhrase ?? phrase
-            let time = seconds.map { $0 < 60 ? "\($0) s" : String(format: "%d:%02d", $0 / 60, $0 % 60) }
-            detail = [phrase, time].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            timeOnly = time ?? ""
-        }
-        if isWaiting { timeOnly = "" }
-        let detailChanged = fullDetail != detail
-        fullDetail = detail
-        if label.stringValue != hand {
-            if !label.stringValue.isEmpty, !AereTheme.reduceMotion, window != nil {
-                // A soft fade between phrases (none under Reduce Motion).
-                label.wantsLayer = true
-                let fade = CATransition()
-                fade.type = .fade
-                fade.duration = 0.35
-                label.layer?.add(fade, forKey: "phrase")
-            }
-            label.stringValue = hand
-            needsLayout = true
-        }
-        // VoiceOver hears what the agent does, not the playful phrase nor the ticking seconds.
-        if (accessibilityValue() as? String) != phrase { setAccessibilityValue(phrase) }
-        if detailChanged { elapsed.stringValue = detail; needsLayout = true }
-    }
-
-    override var isHidden: Bool {
-        didSet {
-            if isHidden != oldValue { updateAnimations() }
-            // The next turn starts with a fresh phrase.
-            if isHidden { playfulPhrase = nil; label.stringValue = "" }
-        }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        updateAnimations()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsLayout = true
-    }
-
-    override func layout() {
-        super.layout()
-        layOutMark()
-        let labelWidth = ceil(label.attributedStringValue.size().width) + 6
-        // (Play-test) Tall enough for the hand font's g, y and p tails.
-        label.frame = NSRect(x: Self.markWidth + 8, y: 2, width: labelWidth, height: Self.height - 2)
-        // In a narrow pane the seconds stay and "what it does" goes (it is still the accessibility value).
-        let room = bounds.width - label.frame.maxX - 4
-        elapsed.stringValue = fullDetail
-        if ceil(elapsed.attributedStringValue.size().width) + 6 > room { elapsed.stringValue = timeOnly }
-        // (Play-test) Never half of them ("14" for "14 s"): the phrase is cut then. Nothing else says how long it has been.
-        let detailWidth = elapsed.stringValue.isEmpty ? 0 : ceil(elapsed.attributedStringValue.size().width) + 6
-        label.frame.size.width = min(labelWidth, max(40, bounds.width - label.frame.minX - detailWidth - 8))
-        elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: detailWidth, height: 14)
-        updateAnimations()
-    }
-
-    /// One cursive line across the mark's width, written by a red pen that stays at its right end.
-    private func layOutMark() {
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        mark.frame = CGRect(x: 0, y: 0, width: Self.markWidth, height: Self.height)
-        mark.configure(geometry: .init(penX: Self.penPoint.x, midY: Self.penPoint.y, amplitude: 4.6, wavelength: 23, lineWidth: 2,
-                                       fadeLeft: 24),
-                       ink: AereTheme.Swatch.ink.cgColor(dark: dark), penColor: AereTheme.Swatch.accent.cgColor(dark: dark))
-    }
-
-    private func updateAnimations() {
-        let run = window != nil && !isHidden && !isWaiting && !AereTheme.reduceMotion
-        guard run != isAnimating else { return }
-        if run { mark.start() } else { mark.stop() }
-    }
-}
-
+// MARK: - The whole chat
 
 /// The scrolling transcript.
 final class AgentPaneTranscriptView: NSScrollView {
@@ -1540,6 +1415,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             let follow = atEnd && reading == nil
             arranging {
                 rows.forEach { $0.style = style }
+                working.style = style
                 joinSteps()
                 let width = rowWidth
                 heights = rows.map { $0.height(forWidth: width) }
@@ -1562,6 +1438,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         horizontalScrollElasticity = .none
         documentView = document
         working.isHidden = true
+        working.onPress = { [weak self] in
+            self?.liveRow?.toggled()
+            self?.sayWhetherOpen()
+        }
         document.addSubview(working)
         ScribbleLabels.identify(self, "aere.agentPane.transcript", label: "Conversation")
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
@@ -1645,7 +1525,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         firstMessage = entries.firstIndex { if case .user = $0.kind { true } else { false } }.flatMap { first in
             entries[..<first].contains { entry in
                 guard case .notice(let text, _) = entry.kind else { return false }
-                return text.hasPrefix(AgentPaneChat.trimmedNotePrefix) || text == ProjectChatStore.trimmedNotice
+                return text.hasPrefix(AgentPaneChat.trimmedNotePrefix) || ProjectChatStore.isTrimmedNotice(text)
                     || text.hasPrefix(RemoteChatView.cutNotePrefix)
             } ? nil : first
         }
@@ -1717,7 +1597,7 @@ final class AgentPaneTranscriptView: NSScrollView {
     private func waitingRow(_ entry: AgentPaneEntry, at index: Int) -> AgentPaneWaitingRow {
         let before = drawn[entry.id]
         var isOpen = false
-        if case .activity(let activity) = entry.kind { isOpen = expansion.activities[entry.id] ?? activity.isRunning }
+        if case .activity = entry.kind { isOpen = expansion.activities[entry.id] ?? false }
         let row = AgentPaneWaitingRow(entry: entry, isNote: isNote(entry), isHidden: hides(entry),
                                       isStart: index == firstMessage, isOpen: isOpen, known: before?.entry == entry ? before?.known : nil)
         row.style = style
@@ -1850,6 +1730,15 @@ final class AgentPaneTranscriptView: NSScrollView {
         order = Array(rows.indices)
         let width = rowWidth
         var run: [Int] = []
+        let live = liveIndex
+        for (index, row) in rows.enumerated() {
+            guard let step = row as? AgentPaneActivityRow, step.isInLine != (index == live) || index == live && step.isPartOfNote else { continue }
+            step.isInLine = index == live
+            if step.isInLine { step.isPartOfNote = false }
+            heights[index] = step.height(forWidth: width)
+        }
+        liveRow = live.flatMap { rows[$0] as? AgentPaneActivityRow }
+        sayWhetherOpen()
         func close() {
             defer { run = [] }
             let lead = run.first { (rows[$0] as? ProjectNoteLineRow)?.line != nil }
@@ -1868,6 +1757,8 @@ final class AgentPaneTranscriptView: NSScrollView {
         var above: AgentPaneRowView?
         for (index, row) in rows.enumerated() {
             switch row {
+            // (What the agent is at belongs to the line under the chat; once it is over it joins the note.)
+            case is AgentPaneActivityRow where index == live: close()
             case is ProjectNoteLineRow, is AgentPaneActivityRow: run.append(index)
             case let relay as AgentPaneRelayRow where relay.line == nil: continue
             case let waiting as AgentPaneWaitingRow where waiting.isNothing: continue
@@ -1884,6 +1775,22 @@ final class AgentPaneTranscriptView: NSScrollView {
         }
         close()
     }
+
+    /// The steps the agent is at: the last thing in the chat while the working line shows.
+    private(set) weak var liveRow: AgentPaneActivityRow?
+    private var liveIndex: Int? {
+        guard !working.isHidden else { return nil }
+        let last = rows.indices.last { index in
+            switch rows[index] {
+            case let relay as AgentPaneRelayRow: relay.line != nil
+            case let waiting as AgentPaneWaitingRow: !waiting.isNothing
+            default: true
+            }
+        }
+        return last.flatMap { (rows[$0] as? AgentPaneActivityRow)?.activity?.isRunning == true ? $0 : nil }
+    }
+
+    private func sayWhetherOpen() { working.stepsAreOpen = liveRow.flatMap { $0.hasTrail ? $0.isExpanded : nil } }
 
     private static func kind(of row: AgentPaneRowView) -> AgentPaneStyle.Part {
         switch row {
@@ -1972,7 +1879,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             guard let self, let row, let index = self.rows.firstIndex(where: { $0 === row }) else { return }
             // (One above what is in view, whose links got their state, say: nobody opened anything there.)
             let isAbove = row.frame.maxY <= self.contentView.bounds.minY
-            let follow = self.isAtBottom && (index == self.rows.count - 1 || isAbove)
+            let follow = self.isAtBottom && (index == self.rows.count - 1 || row === self.liveRow || isAbove)
             let held = isAbove && !follow ? self.rowInView() : nil
             self.heights[index] = row.height(forWidth: self.rowWidth)
             self.arranging {
@@ -2202,17 +2109,20 @@ final class AgentPaneTranscriptView: NSScrollView {
         heldPlace?.rowHeight = row.frame.height
     }
 
-    /// Shows the working mark with `phrase` (nil hides it).
-    func setWorking(phrase: String?, seconds: Int?, waiting: Bool = false) {
+    /// The line under the last row (nil hides it). `phrase`: what goes on, in short.
+    func setWorking(_ work: AgentStepLine.Work?, phrase: String = "") {
         let follow = isAtBottom
-        let hide = phrase == nil
-        working.isWaiting = waiting
-        if let phrase { working.show(phrase: phrase, seconds: waiting ? nil : seconds) }
+        let hide = work == nil
+        if let work { working.show(work, phrase: phrase) }
+        rows.forEach { ($0 as? AgentPaneActivityRow)?.tick() }
         guard working.isHidden != hide else { return }
         settling(hide ? working : nil) {
             working.isHidden = hide
-            place()
-            if follow { scrollToBottom() }
+            arranging {
+                joinSteps()
+                place()
+                if follow { scrollToBottom() }
+            }
         }
     }
 
