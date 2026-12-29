@@ -8,7 +8,7 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 
 | What | When it is in the prompt | Size (estimated) | Cache-safe because |
 |---|---|---|---|
-| Browser tools (`AgentMCPTools`, 21) | every request of every Aere chat | ≈ 1,800 tokens | fixed text; sorted JSON keys; one list per connection |
+| Browser tools (`browser_script`, `browser_act`) | every request of every Aere chat | ≤ 650 tokens with the base instructions (the 21 before 2026-12-17: ≈ 1,800) | fixed text; sorted JSON keys; one list per connection |
 | Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,600 (2026-12-18: `resolve_thread`; 2026-12-24: `message_thread`'s `project`, since 2026-12-29 in a thread's too), thread ≤ 850 (+ ask_person ≤ 300 for agents without their own question tool) | as above; the set depends only on the chat's role |
 | Project `memory` tool ([project-memory.md](project-memory.md)) | every request of a project chat | ≤ 300 | as above |
 | `memory` for chats outside projects ([earlier-chat-and-memory.md](earlier-chat-and-memory.md)) | every request of a chat outside projects, while "Remember across chats" is on | tool ≤ 300, its line in the instructions ≤ 65 | settled when the chat connects; the line changes once, with the first note |
@@ -25,7 +25,7 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | Messages between agents | appended user turns ("From thread t2 (an agent, not the person):") | the sender's words | appended |
 | Tool results (list_threads, read_thread …) | after the call, in the conversation | read_thread ≤ 12,000 characters | appended |
 
-Nothing is injected per turn: what an agent gets for a message is exactly what its bubble shows (`AgentPaneChat.sentText`),
+Nothing is added to a person's message: what an agent gets for a message is exactly what its bubble shows (`AgentPaneChat.sentText`),
 and Aere never edits system prompts, settings or launch flags. The one exception (Sanskar's pick, 2026-12-17): a Codex
 project chat gets a fixed two-sentence role note as `developerInstructions`, because Codex shows Aere's MCP notes but
 never acted on them (0 of 21 probe runs); see agents-redesign.md. A Codex coordinator's has one more sentence while the person
@@ -52,6 +52,15 @@ an agent's instructions. Switching it costs a Codex coordinator one uncached req
    anything, so it is for work that is worth that: changes to files, Aere's browser, more than a few minutes, another agent, or
    something the person may want to open or steer. A few lookups in the project's files are the coordinator's
    own: `lookup-cost.mjs` (below) measured that a thread or a subagent for each costs several times as much.
+8. **Facts, not orders** (2026-12-29, Sanskar: nothing we add may force how an agent works, so that Aere keeps fitting as agents change).
+   What Aere says to an agent (a tool's description and answers, a role, a note, a skill) says what there is and what happens: "their pick
+   comes as your next message", not "End your turn now". How it works, when it is done and how good it has to be is the agent's.
+   Limits that keep the person safe stay orders ("never ask for the key in the chat"). When an agent can't manage without an order, that
+   is Sanskar's choice: say which agent and what it did. So far that is the roles of a project's coordinator and threads, and Codex's note.
+9. **Aere never reads its own words back.** What the app does with a message (fold it, mark it) hangs on a value Aere keeps beside it, not on
+   a phrase in the text, so the text can change with the agents.
+10. **A tool with a big input says little up front.** Name the kinds in the list and tell the fields when it is called without them
+    (as `project_setup` does, PR 465), or put the detail in a file of the skill that only that work opens.
 
 ## How it is checked
 

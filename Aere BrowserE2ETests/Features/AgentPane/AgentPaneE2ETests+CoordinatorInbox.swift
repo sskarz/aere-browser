@@ -1185,7 +1185,7 @@ extension AgentPaneE2ETests {
         let asked = await projectCall(mcp, ProjectMCPTools.askTool, ["question": "Which database?", "options": ["Postgres", "SQLite"],
                                                                      "header": "Database"])
         XCTAssertFalse(asked.isError, asked.text)
-        XCTAssertTrue(asked.text.contains("End your turn now"), asked.text)
+        XCTAssertTrue(asked.text.contains("comes as your next message"), asked.text)
         XCTAssertEqual(thread.localQuestions.count, 1)
         XCTAssertEqual(thread.pendingPermission?.question?.text, "Which database?")
 
