@@ -116,7 +116,7 @@ nonisolated struct CodexPluginsHarness: AgentPluginsHarness {
         return Set(skills.filter { off.contains(Self.file(of: $0).resolvingSymlinksInPath().path) }.map(\.folder.path))
     }
 
-    private static func file(of skill: AgentToolsSkill) -> URL { skill.folder.appendingPathComponent("SKILL.md") }
+    static func file(of skill: AgentToolsSkill) -> URL { skill.folder.appendingPathComponent("SKILL.md") }
 
     /// The apps the person connected in ChatGPT.
     static func apps(_ answer: [String: Any], settings: [String: Any]) -> [AgentExtra] {

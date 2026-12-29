@@ -485,10 +485,13 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
     override func setUp() async throws {
         try await super.setUp()
         AereSettings.shared.setAgentsEnabled(true)
+        // (Never the skills of the Mac it runs on.)
+        AgentToolsServices.testHome = FileManager.default.temporaryDirectory.appendingPathComponent("plugins-board-\(UUID().uuidString)", isDirectory: true)
     }
 
     override func tearDown() async throws {
         AereSettings.shared.setAgentsEnabled(false)
+        AgentToolsServices.testHome = nil
         try await super.tearDown()
     }
 
@@ -561,5 +564,65 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         XCTAssertNil(board.plugin(of: listing, in: .codex))
         XCTAssertEqual(board.update(for: plugins[0], in: .claude, from: market)?.version, "1.1.0")
         XCTAssertNil(board.update(for: plugins[1], in: .claude, from: market), "another marketplace's of the same name")
+    }
+
+    // MARK: In a project
+
+    private func makeProject() -> AereProject {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-items-\(UUID().uuidString)", isDirectory: true)
+        ProjectKit.folderOverride = folder.appendingPathComponent("Kits", isDirectory: true)
+        let project = AereProjects.create(name: "Bakery", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: UUID())
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AereProjects.delete(project.id)
+                ProjectKit.resetForTests()
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        return project
+    }
+
+    /// (Context tab, 2026-12-29) What several agents have stands there once, with what each of them is told to leave out.
+    func testAProjectShowsWhatItsAgentsBringOnce() async throws {
+        let project = makeProject()
+        let claude = Agent(.claude, AgentPluginSetup(plugins: [.init(id: "github@m"), .init(id: "off@m", isOn: false)], serversOff: ["Old"],
+                                                     extras: [.init(kind: .command, key: "/c", name: "/stock")]), own: ["notes", "Old"])
+        let codex = Agent(.codex, AgentPluginSetup(extras: [.init(kind: .app, key: "drive-id", name: "Google Drive", isOn: true)]), own: ["GitHub"])
+        let antigravity = Agent(.antigravity, AgentPluginSetup(plugins: [.init(id: "github")]))
+        let agents: [AgentPaneAgentKind: Agent] = [.claude: claude, .codex: codex, .antigravity: antigravity]
+        let board = AgentPluginsBoard(plugins: { agents[$0] }, tools: { agents[$0] })
+        XCTAssertEqual(ProjectAgentItems.look(board).items, [])
+        for kind in agents.keys { board.load(kind); await board.settled(kind) }
+
+        let items = ProjectAgentItems.look(board).items
+        XCTAssertEqual(items.map(\.id), ["plugin/github", "plugin/notes", "plugin/google drive"], "nothing that is off in Settings, and no command")
+        let github = try XCTUnwrap(items.first)
+        XCTAssertEqual(Set(github.agents), [.claude, .codex, .antigravity])
+        XCTAssertEqual(github.parts(), [.claude: .init(plugins: ["github@m"]), .codex: .init(servers: ["GitHub"])], "Antigravity has no way to")
+        XCTAssertEqual(github.parts(for: .codex), [.codex: .init(servers: ["GitHub"])])
+        XCTAssertEqual(items[2].parts(), [.codex: .init(apps: ["drive-id"])])
+
+        XCTAssertTrue(ProjectSharedTools.turn(false, github.parts(for: .claude), in: project.id))
+        var off = ProjectSharedTools.leftOut(in: project.id)
+        XCTAssertEqual(github.agentsWithout(off), [.claude])
+        XCTAssertTrue(github.isOn(off), "Codex still has it")
+        XCTAssertTrue(ProjectSharedTools.turn(false, github.parts(), in: project.id))
+        off = ProjectSharedTools.leftOut(in: project.id)
+        XCTAssertFalse(github.isOn(off))
+        XCTAssertTrue(github.isOn(for: .antigravity, off))
+    }
+
+    /// A server or skill that its agent doesn't have any more is forgotten; one that only wasn't read isn't.
+    func testWhatIsGoneFromAnAgentIsForgottenInAProject() async throws {
+        let project = makeProject()
+        let board = board(Agent(.claude, AgentPluginSetup(serversOff: ["Old"]), own: ["notes", "Old"]))
+        let off = AgentChatLeftOut(servers: ["Old", "claude.ai Gmail", "gone", "notes"], plugins: ["gone@m"])
+        XCTAssertTrue(ProjectSharedTools.turn(false, [.claude: off], in: project.id))
+        ProjectAgentItems.tidy(project.id, board)
+        XCTAssertEqual(ProjectSharedTools.leftOut(for: .claude, in: project.id), off, "not read yet")
+        board.load(.claude)
+        await board.settled(.claude)
+        ProjectAgentItems.tidy(project.id, board)
+        XCTAssertEqual(ProjectSharedTools.leftOut(for: .claude, in: project.id), .init(servers: ["Old", "claude.ai Gmail", "notes"], plugins: ["gone@m"]))
     }
 }

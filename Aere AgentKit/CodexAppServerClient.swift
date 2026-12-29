@@ -294,7 +294,7 @@ public actor CodexAppServerClient: AgentChatClient {
         "This version of Codex can't load the project's skills. Update Codex to use them here.",
         "Codex didn't take the project's skills this time. This chat goes on without them.",
         "Aere couldn't read Codex's settings this time, so this chat goes on without the project's instructions.",
-        "Aere couldn't read Codex's settings this time, so the tools you turned off in this project are on in this chat.",
+        "Aere couldn't read Codex's settings this time, so what you turned off in this project is on in this chat.",
     ]
 
     /// (Project skills, 2026-12-22) The project's own skills, beside the ones Codex finds by itself. It holds for this
@@ -333,17 +333,18 @@ public actor CodexAppServerClient: AgentChatClient {
     ///   Codex 0.178 delegated 0/21 with the role in Aere's MCP notes only (it shows them cut off inside a tool namespace and
     ///   doesn't act on them), 3/3 with this note.
     /// - (2026-12-22, Sanskar's pick "Build all three") Between them, word for word, what the person wrote for the project.
-    /// - Only a server the settings name can be turned off for the thread: Codex refuses the whole thread for any other.
+    /// - Only a server the settings name can be turned off for the thread: Codex refuses the whole thread for any other. A plugin,
+    ///   too, only when it is there (2026-12-29); a skill goes by its file, an app by its ID.
     ///
     /// When the settings can't be read nothing is sent: the person's own instructions are never dropped for it.
     private func addKit(_ options: AgentChatSessionOptions, to params: inout [String: Any]) async {
         let project = options.projectInstructions.flatMap { $0.isEmpty ? nil : $0 }
-        guard options.roleNote != nil || project != nil || !options.hiddenServers.isEmpty else { return }
+        guard options.roleNote != nil || project != nil || !options.leftOut.isEmpty else { return }
         guard let answer = try? await call("config/read", params["cwd"].map { ["cwd": $0] } ?? [:], timeout: Self.requestTimeout),
               let config = answer.object?["config"] as? [String: Any] else {
             guard !closed else { return }
             if project != nil { continuation.yield(.notice(Self.kitNotices[2])) }
-            if !options.hiddenServers.isEmpty { continuation.yield(.notice(Self.kitNotices[3])) }
+            if !options.leftOut.isEmpty { continuation.yield(.notice(Self.kitNotices[3])) }
             return
         }
         let own = ((config["developer_instructions"] ?? config["developerInstructions"]) as? String)
@@ -351,10 +352,20 @@ public actor CodexAppServerClient: AgentChatClient {
         let words = [options.roleNote, project].compactMap { $0 }
         if !words.isEmpty { params["developerInstructions"] = (words + [own].compactMap { $0 }).joined(separator: "\n\n") }
         let known = (config["mcp_servers"] ?? config["mcpServers"]) as? [String: Any] ?? [:]
-        let hidden = options.hiddenServers.filter { known[$0] != nil }
-        guard !hidden.isEmpty, var settings = params["config"] as? [String: Any], var servers = settings["mcp_servers"] as? [String: Any] else { return }
-        for name in hidden where servers[name] == nil { servers[name] = ["enabled": false] }
+        let leftOut = options.leftOut, plugins = config["plugins"] as? [String: Any] ?? [:]
+        guard !leftOut.isEmpty, var settings = params["config"] as? [String: Any], var servers = settings["mcp_servers"] as? [String: Any] else { return }
+        for name in leftOut.servers where known[name] != nil && servers[name] == nil { servers[name] = ["enabled": false] }
         settings["mcp_servers"] = servers
+        func off(_ names: [String]) -> [String: Any] { Dictionary(names.map { ($0, ["enabled": false]) }, uniquingKeysWith: { first, _ in first }) }
+        let hidden = leftOut.plugins.filter { plugins[$0] != nil }
+        if !hidden.isEmpty { settings["plugins"] = off(hidden) }
+        if !leftOut.apps.isEmpty { settings["apps"] = off(leftOut.apps) }
+        if !leftOut.skills.isEmpty {
+            // (A list in the thread's config takes the place of the person's own, so theirs goes along: what is off stays off.)
+            let own = (config["skills"] as? [String: Any])?["config"] as? [[String: Any]] ?? []
+            settings["skills"] = ["config": own.filter { !leftOut.skills.contains($0["path"] as? String ?? "") }
+                + leftOut.skills.map { ["path": $0, "enabled": false] }]
+        }
         params["config"] = settings
     }
 

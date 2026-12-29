@@ -226,7 +226,12 @@ public actor ACPClient: AgentChatClient {
             var claude: [String: Any] = ["emitRawSDKMessages": Self.backgroundFeed]
             // For this session only, on top of the person's own settings and plugins.
             var own: [String: Any] = [:]
-            if !options.hiddenServers.isEmpty { own["settings"] = ["deniedMcpServers": options.hiddenServers.map { ["serverName": $0] }] }
+            let leftOut = options.leftOut
+            var settings: [String: Any] = [:]
+            if !leftOut.servers.isEmpty { settings["deniedMcpServers"] = leftOut.servers.map { ["serverName": $0] } }
+            if !leftOut.plugins.isEmpty { settings["enabledPlugins"] = Dictionary(leftOut.plugins.map { ($0, false) }, uniquingKeysWith: { first, _ in first }) }
+            if !leftOut.skills.isEmpty { settings["skillOverrides"] = Dictionary(leftOut.skills.map { ($0, "off") }, uniquingKeysWith: { first, _ in first }) }
+            if !settings.isEmpty { own["settings"] = settings }
             if !options.pluginFolders.isEmpty {
                 own["plugins"] = options.pluginFolders.map { ["type": "local", "path": $0.path, "skipMcpDiscovery": true] as [String: Any] }
             }

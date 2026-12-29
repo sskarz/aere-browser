@@ -54,7 +54,11 @@ final class ProjectMarketplace {
         watchers.append(({ [weak owner] in owner }, changed))
     }
 
+    /// Goes up with every change.
+    private(set) var revision = 0
+
     private func tell() {
+        revision += 1
         watchers.removeAll { $0.owner() == nil }
         watchers.forEach { $0.changed() }
     }

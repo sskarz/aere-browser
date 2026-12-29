@@ -58,6 +58,8 @@ final class AgentPluginsBoard {
         var setup = AgentPluginSetup()
         /// Its own servers and its account's; a plugin's are its plugin's.
         var servers: [AgentToolsServer] = []
+        /// Its settings could be read, so a server that isn't in `servers` isn't there.
+        var knowsServers = false
         /// The names of servers that came with a plugin, with what each says ("plugin:github:github").
         var pluginServers: [AgentToolsServer] = []
         var skills: [AgentToolsSkill] = []
@@ -88,6 +90,8 @@ final class AgentPluginsBoard {
     private let tools: @MainActor (AgentPaneAgentKind) async -> (any AgentToolsHarness)?
     private var loads: [AgentPaneAgentKind: Task<Void, Never>] = [:]
     private var changes: [AgentPaneAgentKind: Task<Void, Never>] = [:]
+    /// When each agent's plugins, skills and switches were last read.
+    private var readAt: [AgentPaneAgentKind: Date] = [:]
     private var watchers: [(owner: () -> AnyObject?, changed: () -> Void)] = []
 
     init(plugins: @escaping @MainActor (AgentPaneAgentKind) async -> (any AgentPluginsHarness)? = AgentPluginsServices.harness,
@@ -102,7 +106,11 @@ final class AgentPluginsBoard {
         watchers.append(({ [weak owner] in owner }, changed))
     }
 
+    /// Goes up with every change.
+    private(set) var revision = 0
+
     private func tell() {
+        revision += 1
         watchers.removeAll { $0.owner() == nil }
         watchers.forEach { $0.changed() }
     }
@@ -119,17 +127,30 @@ final class AgentPluginsBoard {
 
     func resetForTests() {
         (Array(loads.values) + Array(changes.values)).forEach { $0.cancel() }
-        (looks, loads, changes, watchers, detail, agent) = ([:], [:], [:], [], nil, .claude)
+        (looks, loads, changes, readAt, watchers, detail, agent) = ([:], [:], [:], [:], [], nil, .claude)
+        revision += 1
     }
 
     // MARK: Reading
 
     /// Reads `kind` again; what is known stays on the page meanwhile.
-    func load(_ kind: AgentPaneAgentKind) {
+    func load(_ kind: AgentPaneAgentKind) { load(kind, asksServers: true) }
+
+    private func load(_ kind: AgentPaneAgentKind, asksServers: Bool) {
         guard AereSettings.shared.agentsEnabled else { return }
         loads[kind]?.cancel()
         change(kind) { if $0.phase != .ready { $0.phase = .loading } }
-        loads[kind] = Task { @MainActor [weak self] in await self?.read(kind) }
+        loads[kind] = Task { @MainActor [weak self] in await self?.read(kind, asksServers: asksServers) }
+    }
+
+    /// Where what the agents have is one thing among others (a project's page): reads each that wasn't read in the last
+    /// `seconds`, without starting its servers to ask how they are. Only Claude Code is asked, the first time: nothing else
+    /// names the connectors of the person's account.
+    func glance(_ kinds: [AgentPaneAgentKind] = AgentPluginsBoard.kinds, after seconds: TimeInterval = 60) {
+        for kind in kinds where look(kind).phase != .loading {
+            if let read = readAt[kind], Date().timeIntervalSince(read) < seconds { continue }
+            load(kind, asksServers: kind == .claude && readAt[kind] == nil)
+        }
     }
 
     /// The first time its page is looked at.
@@ -143,7 +164,8 @@ final class AgentPluginsBoard {
         await loads[kind]?.value
     }
 
-    private func read(_ kind: AgentPaneAgentKind) async {
+    private func read(_ kind: AgentPaneAgentKind, asksServers: Bool = true) async {
+        defer { if !Task.isCancelled { readAt[kind] = Date() } }
         guard let harness = await plugins(kind), let tools = await tools(kind) else {
             guard !Task.isCancelled else { return }
             return change(kind) { $0 = Look(phase: .missing, busy: $0.busy) }
@@ -154,10 +176,12 @@ final class AgentPluginsBoard {
             async let own = tools.ownServers()
             let setup = try await harness.setup(skills: skills)
             // (Its file can't be read: then the agent's own list, below, says what there is.)
-            let servers = (try? await own)?.map(\.server) ?? []
+            let known = (try? await own)?.map(\.server), servers = known ?? []
             guard !Task.isCancelled else { return }
+            readAt[kind] = Date()
             change(kind) { look in
                 look.phase = .ready
+                look.knowsServers = known != nil
                 look.setup = setup
                 look.skills = skills
                 look.servers = Self.servers(servers, said: look.servers, off: setup.serversOff)
@@ -166,7 +190,7 @@ final class AgentPluginsBoard {
             guard !Task.isCancelled else { return }
             return change(kind) { look in look.phase = .failed(error.localizedDescription) }
         }
-        guard let said = try? await tools.servers(project: nil), !Task.isCancelled else { return }
+        guard asksServers, let said = try? await tools.servers(project: nil), !Task.isCancelled else { return }
         change(kind) { look in
             look.pluginServers = said.filter { $0.scope == .plugin }
             let own = look.servers.filter { $0.scope == .everywhere }

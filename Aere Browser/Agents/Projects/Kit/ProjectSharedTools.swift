@@ -2,13 +2,12 @@
 //  ProjectSharedTools.swift
 //  Aere Browser
 //
-//  (Project tools, 2026-12-22, part 3 of "Build all three") The MCP servers the person's agents have everywhere, seen from one
-//  project:
+//  (Project tools, 2026-12-22, part 3 of "Build all three") What the person's agents have everywhere, seen from one project:
 //
-//    - Off here (`turn(_:_:in:)`): the project's chats are started without it (`AgentChatSessionOptions.hiddenServers`). The
-//      agent's settings aren't touched, and its other chats have it. Kept as names in the project's `shared.json`.
-//      Antigravity has no way to leave one out for a single chat.
-//    - Moved here (`move(_:to:)`): it becomes a tool of the project's own and is taken out of the agents' settings, each with
+//    - Off here (`turn(_:_:in:)`): the project's chats are started without it (`AgentChatSessionOptions.leftOut`). The agent's
+//      settings aren't touched, and its other chats have it. Kept as names in the project's `shared.json`. Servers since
+//      2026-12-22, plugins, skills and apps since 2026-12-29 (`ProjectAgentItems` says what there is and what can be off).
+//    - An MCP server moved here (`move(_:to:)`): it becomes a tool of the project's own and is taken out of the agents' settings, each with
 //      that agent's own command. This is the only thing in a project's Context tab that changes an agent's settings, and it
 //      only happens when the person presses Move Here. It is tried first, and saved here before it is taken out there, so it
 //      is never in neither place. `moveBack` puts it back the same way.
@@ -44,9 +43,6 @@ nonisolated struct ProjectSharedTool: Equatable, Sendable, Identifiable {
 
 @MainActor
 enum ProjectSharedTools {
-    /// The agents that can leave a server out of one chat.
-    nonisolated static func canTurnOff(_ kind: AgentPaneAgentKind) -> Bool { [.claude, .codex, .opencode].contains(kind) }
-
     /// "Claude Code and Codex"
     static func names(_ kinds: [AgentPaneAgentKind]) -> String {
         let names = kinds.map { AereAgent(kind: $0).displayName }
@@ -59,8 +55,6 @@ enum ProjectSharedTools {
         var tools: [ProjectSharedTool] = []
         /// Agents whose settings couldn't be read.
         var unread: [AgentPaneAgentKind] = []
-        /// Every name in the settings that could be read, the ones that are off there too.
-        var names: [AgentPaneAgentKind: Set<String>] = [:]
     }
 
     /// What every agent on this Mac has in its own settings, read now. Aere's own server isn't one of them.
@@ -70,7 +64,6 @@ enum ProjectSharedTools {
             guard let harness = await AgentToolsServices.harness(for: kind) else { continue }
             do {
                 let servers = try await harness.ownServers()
-                found.names[kind] = Set(servers.map(\.name))
                 all += servers.filter { $0.isOn && $0.name != "aere" }.map { .init(kind: kind, server: $0) }
             } catch {
                 found.unread.append(kind)
@@ -96,17 +89,38 @@ enum ProjectSharedTools {
     // MARK: Off in a project
 
     private struct File: Codable {
-        /// The names that are off, by agent.
+        /// The servers that are off, by agent.
         var off: [String: [String]] = [:]
+        /// (2026-12-29) Everything else that is off, by agent. (An Aere from before reads the servers above and leaves this.)
+        var more: [String: AgentChatLeftOut]?
     }
 
     private static func file(for project: UUID) -> URL { ProjectKit.folder(for: project).appendingPathComponent("shared.json") }
 
-    private static func read(_ project: UUID) -> File {
-        (try? Data(contentsOf: file(for: project))).flatMap { try? JSONDecoder().decode(File.self, from: $0) } ?? File()
+    /// What `kind` has for every chat and this project's chats go without.
+    static func leftOut(for kind: AgentPaneAgentKind, in project: UUID) -> AgentChatLeftOut { leftOut(in: project)[kind.rawValue] ?? .init() }
+
+    /// What is off in the project, by agent (its raw value).
+    static func leftOut(in project: UUID) -> [String: AgentChatLeftOut] {
+        guard let data = try? Data(contentsOf: file(for: project)), let file = try? JSONDecoder().decode(File.self, from: data) else { return [:] }
+        var all = file.more ?? [:]
+        for (kind, servers) in file.off { all[kind, default: .init()].servers = servers }
+        return all
     }
 
-    private static func write(_ file: File, in project: UUID) -> Bool {
+    /// Turns each agent's part on or off here. False when it couldn't be saved.
+    @discardableResult
+    static func turn(_ isOn: Bool, _ parts: [AgentPaneAgentKind: AgentChatLeftOut], in project: UUID) -> Bool {
+        let before = leftOut(in: project)
+        var now = before
+        for (kind, part) in parts {
+            let old = now[kind.rawValue] ?? .init(), new = isOn ? old.removing(part) : old.adding(part)
+            now[kind.rawValue] = new.isEmpty ? nil : new
+        }
+        guard now != before else { return true }
+        var file = File(off: now.mapValues(\.servers).filter { !$0.value.isEmpty })
+        let more = now.mapValues { AgentChatLeftOut(plugins: $0.plugins, skills: $0.skills, apps: $0.apps) }.filter { !$0.value.isEmpty }
+        file.more = more.isEmpty ? nil : more
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
@@ -117,52 +131,6 @@ enum ProjectSharedTools {
         }
         ProjectSpaces.changed()
         return true
-    }
-
-    /// The names of `kind`'s own servers that this project's chats go without.
-    static func off(for kind: AgentPaneAgentKind, in project: UUID) -> [String] { off(in: project)[kind.rawValue] ?? [] }
-
-    /// The names that are off in the project, by agent (its raw value).
-    static func off(in project: UUID) -> [String: [String]] { read(project).off }
-
-    /// The agents that have it and go without it here.
-    nonisolated static func agentsWithout(_ tool: ProjectSharedTool, off: [String: [String]]) -> [AgentPaneAgentKind] {
-        tool.agents.filter { off[$0.rawValue]?.contains(tool.name) == true }
-    }
-
-    /// Off when every agent that can leave it out does.
-    nonisolated static func isOn(_ tool: ProjectSharedTool, off: [String: [String]]) -> Bool {
-        let able = tool.agents.filter(canTurnOff)
-        return able.isEmpty || agentsWithout(tool, off: off).count < able.count
-    }
-
-    /// False when it couldn't be saved.
-    static func turn(_ isOn: Bool, _ tool: ProjectSharedTool, in project: UUID) -> Bool {
-        var file = read(project)
-        for kind in tool.agents where canTurnOff(kind) {
-            let names = Set(file.off[kind.rawValue] ?? [])
-            let now = isOn ? names.subtracting([tool.name]) : names.union([tool.name])
-            file.off[kind.rawValue] = now.isEmpty ? nil : now.sorted()
-        }
-        return write(file, in: project)
-    }
-
-    private static func turnOn(_ name: String, for kinds: [AgentPaneAgentKind], in project: UUID) {
-        var file = read(project)
-        let before = file.off
-        for kind in kinds {
-            let now = (file.off[kind.rawValue] ?? []).filter { $0 != name }
-            file.off[kind.rawValue] = now.isEmpty ? nil : now
-        }
-        if file.off != before { _ = write(file, in: project) }
-    }
-
-    /// Forgets the names that are off here and that their agent doesn't have any more, so that another server given that name
-    /// later isn't off without the person knowing. An agent whose settings couldn't be read keeps its names.
-    static func tidy(_ found: Found, in project: UUID) {
-        for (kind, names) in found.names {
-            for name in off(for: kind, in: project) where !names.contains(name) { turnOn(name, for: [kind], in: project) }
-        }
     }
 
     // MARK: Moving
@@ -244,7 +212,7 @@ enum ProjectSharedTools {
         let origin = gone.isEmpty ? unsure : gone
         if origin != tool.agents { ProjectKit.setOrigin(.init(name: tool.name, agents: origin), of: made.id, in: project) }
         // (Off here meant this one. Moved back, or another one of that name, it starts on.)
-        turnOn(tool.name, for: gone, in: project)
+        turn(true, Dictionary(uniqueKeysWithValues: gone.map { ($0, AgentChatLeftOut(servers: [tool.name])) }), in: project)
         return (ProjectKit.tool(made.id, in: project) ?? made, left)
     }
 
