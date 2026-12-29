@@ -47,6 +47,21 @@ final class BrowserFirstRun {
     /// Where the slip, or the small phone, is right now.
     @ObservationIgnored var origin = CGRect.zero
 
+    /// A link that came while Spaces were coming in.
+    @ObservationIgnored private var waiting: URL?
+
+    /// A link from another app comes first. The Spaces are offered later (`lookForMacOnce`). False: it opens once this is over, a moment from now.
+    func stepAside(for url: URL) -> Bool {
+        guard let run else { return true }
+        guard !run.isBusy, flood == nil else {
+            waiting = url
+            return false
+        }
+        run.close()
+        self.run = nil
+        return true
+    }
+
     func finish() {
         guard let run, let model, flood == nil else { return }
         if run.isDeclined { model.declineSpaces() }
@@ -56,7 +71,10 @@ final class BrowserFirstRun {
             try? await Task.sleep(for: .milliseconds(480))
             model.showTabs()
             self.run = nil
-            model.teach(hasSpaces: run.broughtIn)
+            if let url = waiting {
+                waiting = nil
+                model.arrives(url)
+            } else { model.teach(hasSpaces: run.broughtIn) }
             try? await Task.sleep(for: .milliseconds(120))
             flood = nil
         }

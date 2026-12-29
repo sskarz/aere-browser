@@ -32,7 +32,7 @@ and a feed folder, which fills itself with what a site or a repository has new.
 
 Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), filter lists of one's own, extensions, an iPad layout.
 How it gets onto a real iPhone: [TestFlight](iphone-app.md#testflight).
-Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
+Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for: [Default browser](#default-browser).
 
 ## Rules
 
@@ -68,6 +68,8 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **What was chosen for search follows** (`PhoneChoices`): the search engine, who "Ask AI" asks, the words that search a site, and the Flight Paths, with the Mac's own rules and checks (`SiteSearchEngine`, `FlightPathRule`, `AskProvider`). Both sides can change them; Settings ▸ Sync ▸ "Search and Flight Paths" keeps this phone's own.
   **What nobody chose on the phone isn't sent** (`PhoneSync.spoken`): a Mac may start to sync its choices later, and the phone's untouched ones would win. Turned on later, what is here is matched with iCloud first (`meetChoices`), or deleted words would be back and the same ones there twice. A sidebar without choices (an older Aere wrote it, or they can't be read) takes them from iCloud again and never counts as "all deleted" (`fillInChoices`).
   A Flight Path counts for a page that comes from another device, and with "Also for Links in Pages" for a link that opens a tab of its own and leads to another site. One that leads to the Mac's Paper Plane does nothing here. "Ask AI" opens the provider's page with the question, or copies the question where a provider has no address for it. The person presses Send: the Mac's own pressing isn't here.
+- **A link from another app opens exactly that address, at once** (`BrowserModel.arrives`, since 2026-12-29; iOS sends them only to the [default browser](#default-browser)): in a tab of its own, in the Space a Flight Path says, never among private tabs, and whatever sheet or box is open goes first. Only http and https (`PhonePageRules.isFromOutside`).
+  The first run makes way for it, and the person's Spaces are offered the next time they open Aere. Only while Spaces are just coming in does the page wait until they are there. Handoff goes the same way.
 - **Handoff, both ways** (`PageHandoff`; the Mac's `Handoff.swift`): the page on screen is offered to the person's other devices, never a private one, never a local address, never a name and password in it. The activity is Aere's own, so Aere opens it where it is installed and the ordinary browser elsewhere.
 - **A Space or folder is shared as the Mac's own file** (`PhoneShare`, `SpaceSharing`; the format, its limits and its checks are the Mac's `SharedSpace.swift`): "Share" in the menu of its tile or row gives a web page or Markdown to iOS's share sheet, or copies the links. Nothing of a feed is in it, a pinned tab is in it as it was pinned (not the page the person went to from there), and private tabs have no such menu.
   A file from somebody else comes out of Files or a message ("Open in Aere Browser", a copy that goes once it is read) or as a page's download. The person is asked before anything is added, after the first run when they got Aere for it: a Space becomes a new one, a folder is pinned in the Space that is open, a Mac's Split View becomes tabs in Today.
@@ -139,6 +141,29 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - What stays as iOS has it: "Save Password?" comes over the second box after a wrong password, since iOS offers it as soon as the first box is gone and doesn't ask the app; and with the largest text a box scrolls inside, because an app can't set its text size.
 - iOS's box for Find in Page starts empty each time: with the old word in it, iOS writes the new one behind it.
 - http pages are tried with https first (`preferredHTTPSNavigationPolicy`), and say "Not private" when that didn't work.
+
+## Default browser
+
+Aere isn't in iOS's list of browsers yet, on TestFlight or anywhere: iOS offers only apps signed with `com.apple.developer.web-browser`, which Apple grants on request. No switch in the app, in App Store Connect or on the iPhone replaces it.
+[Apple's rules](https://developer.apple.com/documentation/xcode/preparing-your-app-to-be-the-default-browser), read 2026-12-29:
+
+| Apple asks for | Aere |
+|---|---|
+| `http` and `https` in the Info.plist | Since 2026-12-29 (`CFBundleURLTypes`) |
+| No `UIWebView` | WKWebView only |
+| On launch: a field for an address, a search, or bookmarks | The tabs with New Tab and Favorites, or the last page with its address |
+| A link goes straight to its page and shows what the site has | `BrowserModel.arrives`. Ads and trackers are blocked from the start, which the person can turn off, for one site too |
+| No universal links for domains of one's own | None claimed |
+| Not in the Info.plist: all photos, location always, HomeKit, Bluetooth always, Health | None (a test looks: `theAppCanBeTheDefaultBrowser`) |
+
+The Account Holder asks with [Apple's form](https://developer.apple.com/contact/request/default-browser-entitlement/).
+
+**Once Apple has granted it, not before** (signing fails with an entitlement the App ID doesn't have):
+
+1. Turn the capability on for the App ID `com.sanskarthapa.Aere-Browser-iPhone`.
+2. Add `com.apple.developer.web-browser` = `true` to `phone/Aere Browser/Aere Browser.entitlements`. Passkeys and service workers in pages come with it.
+3. Give Settings a row that leads to iOS's own choice (`UIApplication.openDefaultApplicationsSettingsURLString`).
+4. Upload to TestFlight, choose Aere in iOS's Settings ▸ Apps ▸ Default Apps ▸ Browser App, and press links in Mail and Messages: with Aere closed, in the background, with a sheet open, over private tabs, and before the first run.
 
 ## How it works
 

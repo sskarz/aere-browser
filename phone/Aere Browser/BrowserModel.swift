@@ -307,6 +307,7 @@ final class BrowserModel {
     /// What was just changed gets the time to be kept and to go out.
     func leave() {
         asking?.cancel()
+        cameForLink = false
         // (Its time would go on while the app sleeps.)
         if note?.comesAgain == true { dismissNote() }
         if screen == .space { keepSpaceName() }
@@ -345,6 +346,9 @@ final class BrowserModel {
     /// "I Don't Use a Mac": then nothing on screen speaks of one. Settings does, and Spaces that turn up are still offered once.
     var hasNoMac = UserDefaults.standard.bool(forKey: BrowserModel.noMacKey) { didSet { UserDefaults.standard.set(hasNoMac, forKey: Self.noMacKey) } }
 
+    /// Until the app is left: the person is reading what they pressed in another app.
+    @ObservationIgnored var cameForLink = false
+
     /// A Mac put Spaces into iCloud after the first run: offer them, once.
     private func lookForMacOnce() {
         guard !isDemo, firstRun?.run == nil, sheet != .join, !browser.sync.isOn, !UserDefaults.standard.bool(forKey: Self.askedKey) else { return }
@@ -353,7 +357,7 @@ final class BrowserModel {
             switch await browser.sync.look() {
             case .found:
                 // Not over what the person is doing.
-                guard isFree, !Self.isPresenting, !browser.sync.isOn else { return }
+                guard isFree, !cameForLink, !Self.isPresenting, !browser.sync.isOn else { return }
                 UserDefaults.standard.set(true, forKey: Self.askedKey)
                 sheet = .join
             // No Mac yet, or no answer: asked again the next time.

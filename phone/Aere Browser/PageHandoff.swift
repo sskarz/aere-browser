@@ -46,12 +46,17 @@ extension BrowserModel {
         return .init(url: url, title: PhoneHandoff.title(sidebar[page.id].map { name(of: $0) } ?? ""))
     }
 
-    /// A page from another device. In a tab of its own, where a Flight Path says, and never among private ones.
-    func continues(_ activity: NSUserActivity) {
-        guard let url = activity.webpageURL, ["http", "https"].contains(url.scheme?.lowercased()), firstRun?.run == nil else { return }
-        closePrivateThings { [self] in
+    /// A page from another device.
+    func continues(_ activity: NSUserActivity) { if let url = activity.webpageURL { arrives(url) } }
+
+    /// A link from another app (Aere is the iPhone's browser then) or a page from another device: exactly that address, at once. In a tab of its own, where a
+    /// Flight Path says, and never among private ones.
+    func arrives(_ url: URL) {
+        guard PhonePageRules.isFromOutside(url) else { return }
+        cameForLink = true
+        if let firstRun, !firstRun.stepAside(for: url) { return }
+        clearFront { [self] in
             if sidebar.isPrivate { go(to: sidebar.keptSpace.id) }
-            sheet = nil
             browser.change { _ = $0.open(url, in: $0.path(for: url)?.id) }
             showSelected()
             screen = .page
