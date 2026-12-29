@@ -6,8 +6,9 @@
 //  card that rises from its button inside the pane (`aere.agentPane.menu`), not an NSMenu: tests press its rows with
 //  real clicks, and it looks like the rest of Aere. A click outside it, Esc, or picking a row that isn't a toggle
 //  closes it. Rows: section headings, plain actions, choices with a red tick on the current one, toggles that stay open
-//  (page context), and tiles: a row of small drawn icons with a word under each (the add menu's Files · Photos ·
-//  Screenshot, 2026-12-12: smaller and quicker to read than a list). The usage menu has one row that unfolds what is under it
+//  (page context), and tiles: a row of small drawn icons with a word under each (the add menu's Files · Images ·
+//  Folder: smaller and quicker to read than a list). A menu can open another in its place, which has a way back at its top
+//  (`addHead`): the folders behind Folder, and a folder's own page. The usage menu has one row that unfolds what is under it
 //  (`fold`, `AgentUsageDetailsView`).
 //
 
@@ -17,7 +18,7 @@ import Foundation
 import SwiftUI
 
 struct AgentPaneMenuItem {
-    enum Kind { case heading, action, choice, toggle, note, tile, meter, separator, fold, usage }
+    enum Kind { case heading, action, choice, toggle, note, tile, meter, separator, fold, usage, folder }
     var kind: Kind
     /// The row's identifier (`aere.agentPane.add.files`, `aere.agentPane.option.model.2`); headings have none.
     var id: String
@@ -54,6 +55,11 @@ struct AgentPaneMenuItem {
         item.pay = pay
         return item
     }
+
+    /// Folder: `isOn`, the chat has it, and it opens a page of its own. It waits for the agent's answer to be done.
+    var isWaiting = false
+    /// Tile: how many the chat has (`isWaiting`: one of them waits).
+    var badge: Int?
 
     /// Usage: what the fold over it shows when it is open.
     var usage: RemoteUsage?
@@ -106,6 +112,8 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             if item.kind == .choice || item.kind == .toggle { setAccessibilityValue(item.isOn ? "on" : "off") }
             if item.kind == .meter { setAccessibilityValue(item.value) }
             if item.kind == .fold { sayFold() }
+            if item.kind == .folder || item.kind == .tile { sayFolder() }
+            if item.kind == .folder, oldValue.isWaiting, !item.isWaiting, item.isOn { ink() }
             toolTip = item.help ?? item.detail
             needsDisplay = true
         }
@@ -142,6 +150,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         if item.kind == .meter { setAccessibilityValue(item.value) }
         if item.kind == .heading || item.pay != nil { setAccessibilityLabel(headingWords) }
         if item.kind == .fold { sayFold() }
+        if item.kind == .folder || item.kind == .tile { sayFolder() }
         toolTip = item.help ?? item.detail
         if item.kind == .separator { setAccessibilityElement(false) }
         showUse()
@@ -202,6 +211,23 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    private func sayFolder() {
+        if item.kind == .tile {
+            if let badge = item.badge { setAccessibilityValue(badge) }
+        } else {
+            setAccessibilityValue(item.isWaiting ? "waiting" : item.isOn ? "on" : "off")
+        }
+    }
+
+    /// The folder that waited has joined: its tick is drawn, and the dashes go.
+    private var inking = InkTween(1)
+
+    private func ink() {
+        inking = InkTween(0)
+        inking.onStep = { [weak self] in self?.needsDisplay = true }
+        inking.go(to: 1, in: self)
+    }
+
     private func sayFold() {
         setAccessibilityValue(item.value)
         setAccessibilityExpanded(item.isOn)
@@ -235,7 +261,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
                 : item.detail.map { ($0 as NSString).size(withAttributes: [.font: Self.detailFont]).width } ?? 0
             let shortcut: CGFloat = item.shortcut == nil ? 0 : 44
             width = max(title + shortcut, detail) + 44 + (item.logo == nil ? 0 : 26) + (item.glyph == nil ? 0 : 20) + trailing
-                + (item.pay.map { AgentPayTag.width($0) + 10 } ?? 0)
+                + (item.pay.map { AgentPayTag.width($0) + 10 } ?? 0) + (item.kind == .folder && item.isOn ? 16 : 0)
         }
         measuredWidth = width
         return width
@@ -261,6 +287,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         case .tile: return 52
         case .meter: return item.fraction == nil ? 24 : 32
         case .fold: return 36
+        case .folder: return 30
         case .action where item.isApart: return 36
         case .toggle: return 28   // (2026-12-12) one line; what it sends is the tooltip
         default: return item.detail == nil ? 28 : 40
@@ -330,6 +357,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             ctx.fillPath()
         }
         if item.kind == .fold { return drawFold(ctx, dark: dark) }
+        if item.kind == .folder { return drawFolder(ctx, inked: min(1, max(0, inking.value)), dark: dark) }
         let ink = (!isEnabled ? AereTheme.Swatch.inkFaint : item.isRed ? .accent : .ink).resolved(dark: dark)
         if item.isApart { drawArrow(ctx, turned: 0, dark: dark) }
         var x: CGFloat = 10
@@ -416,9 +444,53 @@ extension AgentPaneMenuRow {
         source.draw(at: NSPoint(x: bounds.width - 10 - sourceSize.width, y: middle - sourceSize.height / 2), withAttributes: small)
     }
 
+    /// One of the chat's folders: a tick, its name, how it is worked in and an arrow, in dashes while it waits. Another folder: where it is.
+    fileprivate func drawFolder(_ ctx: CGContext, inked: CGFloat, dark: Bool) {
+        let middle = bounds.midY, dashes = item.isWaiting ? 1 : item.isOn ? 1 - inked : 0
+        if dashes > 0 {
+            ctx.saveGState()
+            ctx.addPath(CGPath(roundedRect: bounds.insetBy(dx: 5, dy: 2), cornerWidth: 7, cornerHeight: 7, transform: nil))
+            ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.resolved(dark: dark).withAlphaComponent(dashes).cgColor)
+            ctx.setLineWidth(1.2)
+            ctx.setLineDash(phase: 0, lengths: [4, 4])
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        if item.isOn, !item.isWaiting {
+            ctx.saveGState()
+            ctx.addPath(ScribblePen.checkmark(in: CGRect(x: 10, y: middle - 7, width: 14, height: 14), seed: AereTheme.seed(for: item.id)).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.setLineWidth(2)
+            if inked < 1 { ctx.setLineDash(phase: 0, lengths: [max(0.01, 26 * inked), 60]) }
+            ctx.strokePath()
+            ctx.restoreGState()
+        } else {
+            ctx.addPath(ScribbleGlyph.folder.path(in: CGRect(x: 10, y: middle - 7.5, width: 15, height: 15), seed: AereTheme.seed(for: item.title)))
+            ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+            ctx.setLineWidth(1.3)
+            ctx.strokePath()
+        }
+        if item.isOn { drawArrow(ctx, turned: 0, at: CGPoint(x: bounds.width - 16, y: middle), dark: dark) }
+        let cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = .byTruncatingTail
+        let end = bounds.width - (item.isOn ? 28 : 12), title = item.title as NSString, tag = (item.tag ?? "") as NSString
+        let bold: [NSAttributedString.Key: Any] = [.font: Self.titleFont, .paragraphStyle: cut,
+                                                   .foregroundColor: (item.isWaiting ? AereTheme.Swatch.inkSecondary : .ink).resolved(dark: dark)]
+        let small: [NSAttributedString.Key: Any] = [.font: Self.detailFont, .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark), .paragraphStyle: cut]
+        let size = title.size(withAttributes: bold), tagSize = tag.size(withAttributes: small)
+        // (The name goes first. Where a folder is gets what that leaves, how it is worked in is always whole.)
+        let room = max(0, end - 32), tagWidth = item.isOn ? ceil(tagSize.width) : min(ceil(tagSize.width), max(room * 0.35, room - ceil(size.width) - 12))
+        title.draw(with: NSRect(x: 32, y: middle - size.height / 2, width: max(0, room - (tagWidth > 0 ? tagWidth + 12 : 0)), height: size.height),
+                   options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: bold)
+        tag.draw(with: NSRect(x: end - tagWidth, y: middle - tagSize.height / 2, width: tagWidth, height: tagSize.height),
+                 options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: small)
+    }
+
     /// A small arrow at the row's end: to the right, or turned that far (clockwise on screen).
-    private func drawArrow(_ ctx: CGContext, turned angle: CGFloat, dark: Bool) {
-        let middle = CGPoint(x: bounds.width - 16, y: 5 + (bounds.height - 7) / 2)
+    private func drawArrow(_ ctx: CGContext, turned angle: CGFloat, at place: CGPoint? = nil, dark: Bool) {
+        let middle = place ?? CGPoint(x: bounds.width - 16, y: 5 + (bounds.height - 7) / 2)
         ctx.saveGState()
         ctx.translateBy(x: middle.x, y: middle.y)
         ctx.rotate(by: angle)
@@ -479,6 +551,23 @@ extension AgentPaneMenuRow {
         ctx.strokePath()
     }
 
+    /// How many, in a small red ring; in dashes while one waits.
+    private func drawBadge(_ count: Int, at middle: CGPoint, _ ctx: CGContext, dark: Bool) {
+        let words = "\(count)" as NSString
+        let font: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 9.5, weight: .bold), .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark)]
+        let size = words.size(withAttributes: font), width = max(15, ceil(size.width) + 8)
+        let ring = CGRect(x: middle.x - width / 2, y: middle.y - 7.5, width: width, height: 15)
+        ctx.saveGState()
+        ctx.addPath(CGPath(roundedRect: ring, cornerWidth: 7.5, cornerHeight: 7.5, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.field.cgColor(dark: dark))
+        ctx.setStrokeColor((item.isWaiting ? AereTheme.Swatch.inkSecondary : .accent).cgColor(dark: dark))
+        ctx.setLineWidth(1.3)
+        if item.isWaiting { ctx.setLineDash(phase: 0, lengths: [3, 3]) }
+        ctx.drawPath(using: .fillStroke)
+        ctx.restoreGState()
+        words.draw(at: NSPoint(x: ring.midX - size.width / 2, y: ring.midY - size.height / 2), withAttributes: font)
+    }
+
     /// A tile: a hand-drawn icon in a soft box, its word under it.
     fileprivate func drawTile(_ ctx: CGContext, dark: Bool) {
         let box = bounds.insetBy(dx: 3, dy: 2)
@@ -496,6 +585,7 @@ extension AgentPaneMenuRow {
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
             ctx.strokePath()
+            if let badge = item.badge { drawBadge(badge, at: CGPoint(x: icon.maxX + 1, y: icon.minY + 5), ctx, dark: dark) }
         }
         let style = NSMutableParagraphStyle()
         style.alignment = .center
@@ -519,6 +609,16 @@ final class AgentPaneMenuView: FlippedDrawnView {
     private(set) var searchBox: ScribbleFieldBox?
     private var onSearch: ((String) -> Void)?
     private static let searchRoom: CGFloat = 40
+    /// The way back to the menu it opened from, and what this one is of (`addHead`).
+    private(set) var backButton: ScribbleIconButton?
+    private var headLabel: NSTextField?
+    private var onBack: (() -> Void)?
+    /// Esc goes back too (else it closes the menu).
+    var escapes: (() -> Void)?
+    private var headRoom: CGFloat { searchBox == nil && backButton == nil ? 0 : Self.searchRoom }
+    /// Rows that changed places glide there (`glideFrom`: where they stood), and new ones fade in.
+    private var gliding = InkTween(1)
+    private var glideFrom: [ObjectIdentifier: CGFloat] = [:]
     var onPick: ((AgentPaneMenuItem) -> Void)?
     /// The button of a row (`AgentPaneMenuItem.use`).
     var onUse: ((AgentPaneMenuItem) -> Void)?
@@ -621,6 +721,16 @@ final class AgentPaneMenuView: FlippedDrawnView {
         // (What unfolds comes right after its row, for VoiceOver too.)
         let shown = rows.flatMap { row -> [NSView] in row.item.kind == .fold ? [row, details].compactMap { $0 } : [row] }
         content.subviews = content.subviews.filter { !oldRows.contains(ObjectIdentifier($0)) && $0 !== details } + shown
+        for row in rows { row.alphaValue = 1 }
+        // A folder came into the chat, or left it: it is seen going there.
+        func picked(_ items: [AgentPaneMenuItem]) -> Set<String> { Set(items.filter { $0.kind == .folder && $0.isOn }.map(\.id)) }
+        gliding.finish()
+        if window != nil, !old.isEmpty, picked(old.map(\.item)) != picked(items) {
+            glideFrom = Dictionary(old.map { (ObjectIdentifier($0), $0.frame.minY) }, uniquingKeysWith: { first, _ in first })
+            gliding = InkTween(0)
+            gliding.onStep = { [weak self] in self?.needsLayout = true }
+            gliding.go(to: 1, in: self)
+        }
         needsLayout = true
     }
 
@@ -649,9 +759,29 @@ final class AgentPaneMenuView: FlippedDrawnView {
         needsLayout = true
     }
 
+    /// A way back beside the search field, or beside `title`.
+    func addHead(_ title: String? = nil, back: @escaping () -> Void) {
+        let button = ScribbleIconButton(glyph: .back, identifier: "aere.agentPane.menu.back", label: "Back")
+        button.target = self
+        button.action = #selector(backPressed)
+        button.refusesFirstResponder = true
+        addSubview(button)
+        (backButton, onBack) = (button, back)
+        if let title {
+            let label = AgentPaneRowView.label(title, font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), swatch: .ink, selectable: false)
+            label.lineBreakMode = .byTruncatingMiddle
+            ScribbleLabels.identify(label, "aere.agentPane.menu.title", label: title)
+            addSubview(label)
+            headLabel = label
+        }
+        needsLayout = true
+    }
+
+    @objc private func backPressed() { onBack?() }
+
     /// The rows the keys go over.
     private var pickable: [AgentPaneMenuRow] {
-        rows.filter { [.action, .choice, .toggle].contains($0.item.kind) && $0.item.isEnabled }
+        rows.filter { [.action, .choice, .toggle, .folder].contains($0.item.kind) && $0.item.isEnabled }
     }
 
     @objc private func rowPressed(_ sender: AgentPaneMenuRow) { onPick?(sender.item) }
@@ -661,7 +791,7 @@ final class AgentPaneMenuView: FlippedDrawnView {
         // (The rows are narrower than the card by its shadow and its edges.)
         let widest = max(rows.filter { $0.item.kind != .tile }.map(\.wordsWidth).max() ?? 160, details.map { $0.fullWidth + AereTheme.compactShadowOffset + 6 } ?? 0)
         // (Inkwell) The usage menu is a little wider: its rows carry words on both sides.
-        let least: CGFloat = name == "usage" ? 280 : searchBox != nil ? 264 : 200
+        let least: CGFloat = name == "usage" ? 280 : searchBox != nil || backButton != nil ? 264 : 200
         return min(name == "usage" ? 340 : name == "permissions" ? 430 : 320, max(tiles > 0 ? 70 * tiles + 14 : 0, max(least, ceil(widest))))
     }
 
@@ -673,7 +803,7 @@ final class AgentPaneMenuView: FlippedDrawnView {
         let inset: CGFloat = 6  // the scroll view sits 3 pt inside the card
         guard name == "usage" else {
             // (Without the inset every menu was 6 pt short of its rows: a Mac that always shows scroll bars drew one over them.)
-            return min(Self.maxHeight, contentHeight + inset) + (searchBox == nil ? 0 : Self.searchRoom) + AereTheme.compactShadowOffset
+            return min(Self.maxHeight, contentHeight + inset) + headRoom + AereTheme.compactShadowOffset
         }
         return placed(width: width - AereTheme.compactShadowOffset - inset, apply: false) + 5 + inset + AereTheme.compactShadowOffset
     }
@@ -682,8 +812,10 @@ final class AgentPaneMenuView: FlippedDrawnView {
         super.layout()
         let off = AereTheme.compactShadowOffset
         let card = NSRect(x: 0, y: 0, width: bounds.width - off, height: bounds.height - off)
-        let inside = card.insetBy(dx: 3, dy: 3), head = searchBox == nil ? 0 : Self.searchRoom
-        searchBox?.frame = NSRect(x: 8, y: 8, width: card.width - 16, height: 30)
+        let inside = card.insetBy(dx: 3, dy: 3), head = headRoom, start: CGFloat = backButton == nil ? 8 : 38
+        backButton?.frame = NSRect(x: 8, y: 9, width: 28, height: 28)
+        searchBox?.frame = NSRect(x: start, y: 8, width: card.width - start - 8, height: 30)
+        headLabel?.frame = NSRect(x: start + 2, y: 15, width: card.width - start - 12, height: 17)
         scroll.frame = NSRect(x: inside.minX, y: inside.minY + head, width: inside.width, height: max(0, inside.height - head))
         func place(_ width: CGFloat) { content.frame = NSRect(x: 0, y: 0, width: width, height: placed(width: width, apply: true) + 5) }
         let width = scroll.contentSize.width
@@ -732,7 +864,11 @@ final class AgentPaneMenuView: FlippedDrawnView {
                 continue
             }
             let h = row.height(forWidth: width)
-            if apply { row.frame = NSRect(x: 0, y: y, width: width, height: h) }
+            if apply {
+                let gone = min(1, max(0, gliding.value)), from = glideFrom[ObjectIdentifier(row)]
+                row.frame = NSRect(x: 0, y: gone < 1 ? from.map { $0 + (y - $0) * gone } ?? y : y, width: width, height: h)
+                if from == nil, !glideFrom.isEmpty { row.alphaValue = gone }
+            }
             y += h
             index += 1
             if row.item.kind == .fold, let details {
@@ -777,7 +913,7 @@ extension AgentPaneMenuView: NSTextFieldDelegate {
             guard let row = keyedID.flatMap(row(_:)) ?? (isTyped ? pickable.first : nil) else { break }
             onPick?(row.item)
         case #selector(NSResponder.cancelOperation(_:)):
-            (superview as? AgentPaneView)?.closeMenu()
+            if let escapes { escapes() } else { (superview as? AgentPaneView)?.closeMenu() }
         default: return false
         }
         return true

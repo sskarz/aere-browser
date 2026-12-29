@@ -90,6 +90,8 @@ struct NewMessage: Codable, Equatable {
     var folderMac: UUID?
     /// Only for this chat: as in the one it is like. Nil: as `AppModel.ownsCopy`.
     var ownCopy: Bool?
+    /// The folders after that one, on the same Mac. Of a new thread all that were added to it. Never an empty list.
+    var more: [RemoteChatFolder]?
     /// Of a new thread: the model picked for it, for each agent. Never one for the chats after it.
     var models: [String: String]?
     /// The mode in which it never asks that the person was warned of and picked for this message alone, for each Mac and agent (as `picks`): the
@@ -332,7 +334,7 @@ final class AppModel {
 
     /// (Each writes only its own: while one is read back the other isn't there yet.)
     private func keepThreadMessages() {
-        let threads = threadMessages.filter { !$0.value.text.isEmpty || $0.value.files != nil || $0.value.folder != nil }
+        let threads = threadMessages.filter { !$0.value.text.isEmpty || $0.value.files != nil || $0.value.folder != nil || $0.value.more != nil }
         UserDefaults.standard.set(threads.isEmpty ? nil : try? JSONEncoder().encode(threads), forKey: Self.threadsKey)
     }
 
@@ -420,8 +422,54 @@ final class AppModel {
     func take(_ folder: RemoteFolders.Folder?, on mac: UUID, in box: MessageBox = .new) {
         holdAddressee(in: box)
         var message = self[box]
-        (message.folder, message.folderMac, message.ownCopy) = (folder, folder == nil ? nil : mac, nil)
+        (message.folder, message.folderMac, message.ownCopy, message.more) = (folder, folder == nil ? nil : mac, nil, nil)
         self[box] = message
+    }
+
+    /// All folders of a new chat, or those a new thread gets beside its project's.
+    func folders(in box: MessageBox) -> [RemoteChatFolder] {
+        switch box {
+        case .new:
+            guard let first = folder(in: box) else { return [] }
+            return [Self.chatFolder(first, ownCopy: takesOwnCopy)] + (message.more ?? [])
+        case .thread: return self[box].more ?? []
+        case .newProject, .chat: return []
+        }
+    }
+
+    private static func chatFolder(_ folder: RemoteFolders.Folder, ownCopy: Bool) -> RemoteChatFolder {
+        RemoteChatFolder(path: folder.path, name: folder.name, ownCopy: folder.isGit == true ? ownCopy : nil, isOpen: folder.isGit == true ? true : nil)
+    }
+
+    /// An Aere there that knows only one gets this one in its place.
+    func add(_ folder: RemoteFolders.Folder, on link: PhoneLink, in box: MessageBox) {
+        guard !folders(in: box).contains(where: { $0.path == folder.path }) else { return }
+        if box == .new, !link.takesFolders || self.folder(in: box) == nil { return take(folder, on: link.id, in: box) }
+        holdAddressee(in: box)
+        self[box].more = (self[box].more ?? []) + [Self.chatFolder(folder, ownCopy: ownsCopy)]
+    }
+
+    func remove(folder path: String, in box: MessageBox) {
+        guard box == .new, let first = folder(in: box), first.path == path else {
+            let rest = self[box].more?.filter { $0.path != path } ?? []
+            return self[box].more = rest.isEmpty ? nil : rest
+        }
+        put(message.more ?? [], on: message.folderMac)
+    }
+
+    func setOwnCopy(_ isOwn: Bool, of path: String, in box: MessageBox) {
+        if box == .new, folder(in: box)?.path == path {
+            message.ownCopy = nil
+            ownsCopy = isOwn
+        } else if let index = self[box].more?.firstIndex(where: { $0.path == path }) { self[box].more?[index].ownCopy = isOwn }
+    }
+
+    /// The folders of the next new chat, the first one first.
+    private func put(_ folders: [RemoteChatFolder], on mac: UUID?) {
+        guard let mac, let first = folders.first else { return (message.folder, message.folderMac, message.ownCopy, message.more) = (nil, nil, nil, nil) }
+        // (Without a copy of its own a chat worked in the folder itself, whether that is a git project or not.)
+        (message.folder, message.folderMac, message.ownCopy) = (.init(path: first.path, name: first.name, isGit: first.ownCopy != nil), mac, first.ownCopy ?? false)
+        message.more = folders.count > 1 ? folders.dropFirst().map { RemoteChatFolder(path: $0.path, name: $0.name, ownCopy: $0.ownCopy, isOpen: $0.ownCopy != nil ? true : nil) } : nil
     }
 
     /// From now on it is for this one, whoever comes or goes meanwhile.
@@ -564,9 +612,8 @@ final class AppModel {
         let state = chat.flatMap { link.chats[$0]?.state }
         if let kind = state?.agent, link.agents?.contains(where: { $0.kind == kind }) == true { address(.agent(mac: link.id, kind)) } else { address(link) }
         if let chat { for option in link.options(in: chat) ?? [] where RemotePhoneLimits.mayPick(option.value, for: option) { pick(option.value, for: option.id) } }
-        // Without a copy of its own it worked in the folder itself, whether that is a git project or not.
-        take(state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent, isGit: state?.isOwnCopy) }, on: link.id)
-        if message.folder != nil { message.ownCopy = state?.isOwnCopy ?? false }
+        holdAddressee()
+        put(chat.map(link.folders(in:)) ?? [], on: link.id)
         newChat()
     }
 
@@ -728,7 +775,7 @@ final class AppModel {
         switch to {
         case .agent(let mac, let kind):
             let folder = message.folderMac == mac ? message.folder : nil, picks = picked(in: .new)
-            page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: spelled(message.text, in: .new), files: message.files ?? [], folder: folder?.path, ownCopy: folder == nil ? nil : folder?.isGit == true ? takesOwnCopy : message.ownCopy, picks: picks, isSure: isSure(picks, of: to)))
+            page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: spelled(message.text, in: .new), files: message.files ?? [], folder: folder?.path, ownCopy: folder == nil ? nil : folder?.isGit == true ? takesOwnCopy : message.ownCopy, picks: picks, isSure: isSure(picks, of: to), more: folder == nil || !link.takesFolders ? [] : message.more ?? []))
         case .project(let mac, let id):
             guard let project = link.project(id) else { return }
             link.send(message.text, files: message.files ?? [], project: id, chat: project.coordinator?.id)
@@ -757,7 +804,7 @@ final class AppModel {
         let message = self[box]
         guard let to = addressee(in: box), case .agent(_, let kind) = to, !message.isEmpty, coming[box]?.isEmpty != false, let link = shown[mac] else { return }
         let picks = picked(in: box)
-        let thread = link.startThread(in: project, agent: kind, text: spelled(message.text, in: box), files: message.files ?? [], picks: picks, isSure: isSure(picks, of: to))
+        let thread = link.startThread(in: project, agent: kind, text: spelled(message.text, in: box), files: message.files ?? [], picks: picks, isSure: isSure(picks, of: to), more: link.takesFolders ? message.more ?? [] : [])
         last = to
         self[box] = NewMessage()
         writes = nil

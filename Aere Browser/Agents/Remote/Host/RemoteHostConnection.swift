@@ -280,7 +280,7 @@ final class RemoteHostConnection {
             guard let device, let host else { return }
             // After what came before it: the chat may only be about to start.
             carryOut(request, id, after: [host.work[device], host.picks[key]]) { host.picks[key] = $0 }
-        case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .queue, .alerts, .tryAlert, .changeNote, .changeSetting, .artifactEdit:
+        case .send, .answer, .card, .move, .register, .project, .newChat, .chatFolder, .edit, .queue, .alerts, .tryAlert, .changeNote, .changeSetting, .artifactEdit:
             guard let id = request.pressID, let device, let host else { return }
             let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _, _, _) = request { host.picks[chat] } else { nil }
             carryOut(request, id, after: [host.work[device], pick]) { host.work[device] = $0 }

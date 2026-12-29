@@ -64,9 +64,7 @@ nonisolated enum AgentWorkbench {
                    !(await AgentWorktrees.hasNoCommitsYet(top)) {
                     let copy = try await AgentWorktrees.makeCopy(of: top, agent: agent, in: bench, named: unique)
                     // A folder inside a bigger git project: the copy is of the whole project; the folder is inside it.
-                    let topPath = top.standardizedFileURL.resolvingSymlinksInPath().path
-                    let folderPath = folder.standardizedFileURL.resolvingSymlinksInPath().path
-                    if folderPath.hasPrefix(topPath + "/") { parts[index].subpath = String(folderPath.dropFirst(topPath.count + 1)) }
+                    parts[index].subpath = subpath(of: folder, in: top) ?? parts[index].subpath
                     parts[index].folder = top.standardizedFileURL
                     parts[index].entry = copy.copy
                     parts[index].branch = copy.branch
@@ -86,6 +84,13 @@ nonisolated enum AgentWorkbench {
         }
         made.parts = parts
         return made
+    }
+
+    /// The way from a git project's top folder down to `folder` (nil: it is that folder).
+    static func subpath(of folder: URL, in top: URL) -> String? {
+        let topPath = top.standardizedFileURL.resolvingSymlinksInPath().path
+        let folderPath = folder.standardizedFileURL.resolvingSymlinksInPath().path
+        return folderPath.hasPrefix(topPath + "/") ? String(folderPath.dropFirst(topPath.count + 1)) : nil
     }
 
     /// What `remove` found: the workbench went, or was kept because a copy in it holds changes.

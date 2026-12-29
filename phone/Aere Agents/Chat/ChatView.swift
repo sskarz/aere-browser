@@ -307,7 +307,7 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Group {
                 if let closed = shown?.state.closed { InkBar { Text(closed).font(.subheadline).soft().padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) }.standsAtBottom() }
-                else { WriteBox(link: link, box: box, chat: chat, before: before?.state, placeholder: placeholder, hasRoomAbove: isAtEnd, setup: $setup, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { send($0) } }
+                else { WriteBox(link: link, box: box, chat: chat, placeholder: placeholder, hasRoomAbove: isAtEnd, setup: $setup, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { send($0) } }
             }
             .overlay(alignment: .top) { if setup == nil { jump.transition(.opacity) } }
         }
@@ -550,8 +550,6 @@ private struct WriteBox: View {
     let box: MessageBox
     /// Nil: as `ChatView.chat`.
     let chat: UUID?
-    /// Of the chat this one goes on from, until its Mac has it.
-    let before: RemoteChatState?
     let placeholder: String
     /// Nothing stands right over it.
     let hasRoomAbove: Bool
@@ -582,11 +580,9 @@ private struct WriteBox: View {
     var body: some View {
         // `goes`: the agent that a message on its way brings to this chat of a project.
         let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), goes = chat.flatMap { link.nextAgent(in: $0)?.agent }, agent = nextKind(next) ?? goes ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
-        // Of a new chat its Mac hasn't got yet: what was picked for it here.
-        let start = state != nil ? nil : chat.flatMap { link.start(of: $0) }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy ?? before?.isOwnCopy
         // The agent that just took over here, until its Mac says how it works: the chips stay as they were.
         let its = chat.flatMap { link.options(in: $0) }, taking = next == nil && (goes != nil || its == nil && chat.map { (app.wentOn[$0] != nil || app.tookOver[$0] == agent) && !link.couldGoOn(from: $0) } == true) ? agent.map { Addressee.agent(mac: link.id, $0) } : nil
-        let options = next == nil && taking == nil ? its ?? [] : app.options(in: box, of: next ?? taking), folder = (state?.folder ?? start?.folder ?? before?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
+        let options = next == nil && taking == nil ? its ?? [] : app.options(in: box, of: next ?? taking)
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
         // On a phone on its side, over the keyboard, there is room for the files or for how it works.
         let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
@@ -596,7 +592,7 @@ private struct WriteBox: View {
         let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || (!options.isEmpty || couldGoOn || taking != nil) && ((isMine && keyboard > 0) || !isEmpty || setup == .who || setup == .mode))
         let name = next == nil && taking == nil ? state?.agentName ?? "" : app.name(of: next ?? taking)
         // An Aere there that takes no files: only who it is, and how it works.
-        let hasAdd = link.takesFiles || !options.isEmpty || next != nil || couldGoOn
+        let hasAdd = link.takesFiles || !options.isEmpty || next != nil || couldGoOn || chat.map(link.changesFolders(in:)) == true
         // The card has the room of the keyboard.
         let asks = Binding { setup } set: { new in
             if new != setup, new != nil || !isWriting { Keyboard.putAway() }
@@ -659,7 +655,7 @@ private struct WriteBox: View {
             }
             .setupCard(asks, link: link, chat: chat, box: box, isBelowTitle: true)
             .offersCommands(in: box, isWriting: isWriting, setup: $setup)
-            if !hasKeyboard, !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
+            if !hasKeyboard, !isOverKeyboard || height != .compact { WhereLine(link: link, chat: chat, setup: asks).transition(.leavesAtOnce) }
         }
         // (Behind the to-do list where there is one: that has some air above it.)
         .background(alignment: .topLeading) { if let cue { HomeCueView(view: cue.back, isAway: isCueAlone).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (steps.isEmpty || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).accessibilityHidden(true) } }

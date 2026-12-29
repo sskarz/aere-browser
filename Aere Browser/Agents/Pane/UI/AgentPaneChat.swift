@@ -197,6 +197,8 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
     var earlierSessions: [String]?
     /// (2026-12-27) The same of other agents: it went on from them because the person picked this one.
     var otherSessions: [ProjectChatRecord.Session]?
+    /// The folders added to it (`AgentPaneChat.addedFolders`).
+    var folders: [AgentChatFolder]?
 
     /// Both.
     var sessionsBefore: [ProjectChatRecord.Session] {
@@ -223,7 +225,7 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
 
     @MainActor
     static func load() -> AgentPaneLastChat? {
-        guard let data = AereSettings.shared.defaults.data(forKey: defaultsKey), data.count <= 16 * 1024,
+        guard let data = AereSettings.shared.defaults.data(forKey: defaultsKey), data.count <= 64 * 1024,
               let chat = try? JSONDecoder().decode(AgentPaneLastChat.self, from: data), !chat.sessionID.isEmpty else { return nil }
         return chat
     }
@@ -319,6 +321,33 @@ enum AgentPaneRecentChats {
         save(list)
     }
 
+    /// The chat goes on in another session of its agent.
+    @MainActor
+    static func move(_ sessionID: String, to newID: String, kind: AgentPaneAgentKind) {
+        if var last = AgentPaneLastChat.load(), last.sessionID == sessionID, last.kind == kind {
+            last.sessionID = newID
+            if let data = try? JSONEncoder().encode(last) { AereSettings.shared.defaults.set(data, forKey: AgentPaneLastChat.defaultsKey) }
+        }
+        var list = load()
+        guard let index = list.firstIndex(where: { $0.sessionID == sessionID && $0.kind == kind }) else { return }
+        list[index].sessionID = newID
+        save(list)
+    }
+
+    /// Folders were added to a saved chat, or taken out: in place, as a name is.
+    @MainActor
+    static func keepFolders(_ folders: [AgentChatFolder], of sessionID: String, kind: AgentPaneAgentKind) {
+        let folders = folders.isEmpty ? nil : folders
+        if var last = AgentPaneLastChat.load(), last.sessionID == sessionID, last.kind == kind, last.folders != folders {
+            last.folders = folders
+            if let data = try? JSONEncoder().encode(last) { AereSettings.shared.defaults.set(data, forKey: AgentPaneLastChat.defaultsKey) }
+        }
+        var list = load()
+        guard let index = list.firstIndex(where: { $0.sessionID == sessionID && $0.kind == kind }), list[index].folders != folders else { return }
+        list[index].folders = folders
+        save(list)
+    }
+
     /// The key of a session that isn't in the list: its own, unless the chat that went on from it has that one.
     @MainActor
     static func freeKey(of sessionID: String, kind: AgentPaneAgentKind) -> UUID {
@@ -400,6 +429,8 @@ final class AgentPaneChat {
         case permission
         /// (Chat redesign) The agent's settings (model, mode, thinking) or slash commands changed.
         case options
+        /// The folders added to the chat, or which of them its agent has (`addedFolders`).
+        case folders
         /// (Inkwell) What the agent reported about its usage changed (`usage`).
         case usage
         /// (Managing things) The person renamed it.
@@ -450,6 +481,10 @@ final class AgentPaneChat {
     let resumeIsLastChat: Bool
     /// (Project Spaces, step 1) Where the agent works: no folder, the picked folder, or its own copy (made in `start`).
     private(set) var workplace: AgentChatWorkplace
+    /// The folders the person added beside that, with those taken out again (`folders` are the chat's).
+    private(set) var addedFolders: [AgentChatFolder] = []
+    /// Those its agent has now, as it was last given them.
+    private var givenFolders: [URL] = []
     /// The very folder picked for it in the new chat box: an own copy's `workplace` has the top folder of its git project.
     var pickedFolder: URL?
     /// (Project Spaces, step 1) The chat's name (the pane's header, the sidebar's Chats), one line: the best there is (`AgentChatTitle`).
@@ -1792,6 +1827,7 @@ final class AgentPaneChat {
         (usedInSpace, usedBefore, pickedFolder) = (earlier.usedInSpace, earlier.lastUsedAt, earlier.pickedFolder)
         (personWroteAt, personWroteEntry, projectThreadNumber) = (earlier.personWroteAt, earlier.personWroteEntry, earlier.projectThreadNumber)
         ownFolder = earlier.ownFolder
+        takeFolders(of: earlier)
         if projectSpaceID != nil {
             earlierSessions = earlier.earlierSessions
         } else {
@@ -2704,6 +2740,12 @@ final class AgentPaneChat {
                 setStartingNote(nil)
                 if let note = AgentWorkbench.notes(for: made) { appendEntry(.notice(text: note, isProblem: false)) }
             }
+            if folders.contains(where: \.needsCopy) {
+                setStartingNote("making its own copy…")
+                await makeFolderCopies()
+                guard phase == .starting else { return }
+                setStartingNote(nil)
+            }
             if choice.kind == .claude, let folder = workplace.workingFolder {
                 // (PR MCP servers & skills) Claude Code asks about the folder's .mcp.json servers before it starts.
                 await askAboutProjectServers(in: folder, source: projectServersSource)
@@ -2730,6 +2772,7 @@ final class AgentPaneChat {
             let server = try launcher.mcpServer(for: handle.id, of: client)
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
             options.additionalDirectories = workplace.realFolders
+            options.addedFolders = foldersThere
             options.roleNote = ProjectMCPTools.roleNote(for: handle.id, kind: choice.kind)
             // (Project tools, 2026-12-22) The project's own tools; a chat outside a project gets none.
             options.projectServers = ProjectToolStarter.servers(for: projectSpaceID, beside: server)
@@ -2840,6 +2883,7 @@ final class AgentPaneChat {
             }
             guard phase == .starting else { return }
             agentSessionID = id
+            foldersWereGiven(options.addedFolders, isReopened: reopened)
             keepKey(of: id)
             if standsInFor == nil { keepName() }  // (Else with its first message: `remember`.)
             sessionOnDisk = reopened
@@ -2860,6 +2904,7 @@ final class AgentPaneChat {
                 last.profileID = profileID
                 last.key = projectKey
                 last.sessionsBefore = sessionsBefore
+                last.folders = addedFolders.isEmpty ? nil : addedFolders
                 if reopened, !isSetAside { AgentPaneLastChat.save(last, usedAt: lastUsedAt) } else { unsavedLastChat = last }
             } else if AgentPaneLastChat.load()?.kind == choice.kind {
                 // This agent's chats can't be reopened; another agent's last chat (another window) stays.
@@ -3340,6 +3385,8 @@ final class AgentPaneChat {
                 // (Instant agent switch) The chips may show picks the agent hasn't taken yet (the permission mode, a
                 // model picked while it started): the message waits for them, so it never runs on the agent's defaults.
                 await self?.waitForPicks()
+                // (Folders picked since the last message: its agent takes them only between two turns.)
+                let newFolders = await self?.joinFolders(client) ?? []
                 let isInItsMode = await self?.goBackToMode(client) ?? true
                 // (Review) Closed or failed meanwhile: nothing goes (the slot went back with it).
                 guard let chat = self, chat.phase == .running else { return }
@@ -3385,7 +3432,8 @@ final class AgentPaneChat {
                 tookOver = chat.takesOver()
                 chat.keepMode()
                 if let id = chat.agentSessionID { AgentChatProfiles.set(chat.profileID, of: id, kind: chat.choice.kind) }
-                let reason = try await client.prompt(chat.withoutTakenBackAnswer(content))
+                chat.wereTold(newFolders)
+                let reason = try await client.prompt(chat.withoutTakenBackAnswer(content) + newFolders.map { .attachment($0) })
                 await self?.drainEvents(expectTurnEnd: true, turnEndsBefore: turnEndsBefore)
                 self?.letGoOfBefore()
                 // (Smooth reveal) The answer's last line types out before the turn ends (at most `revealMaxDelay`);
@@ -5892,6 +5940,7 @@ final class AgentPaneChat {
                 let server = try launcher.mcpServer(for: sessionID, of: client)
                 var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
                 options.additionalDirectories = self.workplace.realFolders
+                options.addedFolders = self.foldersThere
                 options.roleNote = ProjectMCPTools.roleNote(for: sessionID, kind: self.choice.kind)
                 // (Project tools) As the project has them now: one added, changed or turned off while the chat rested counts.
                 options.projectServers = ProjectToolStarter.servers(for: self.projectSpaceID, beside: server)
@@ -5901,6 +5950,7 @@ final class AgentPaneChat {
                 let cwd = self.sessionCwd
                 _ = try await self.withoutSlowTools(&options) { try await client.loadSession(agentSessionID, cwd: cwd, options: $0) }
                 guard self.phase == .starting else { return }
+                self.foldersWereGiven(options.addedFolders, isReopened: true)
                 await self.waitForHistory()
                 self.isWaking = false
                 // The chat's own picks (model, mode…) come back too; the agent may start a reopened session on its defaults.
@@ -5944,6 +5994,145 @@ final class AgentPaneChat {
                 self.failWake("Couldn't pick this chat up again: \(why). Start a new chat to go on.")
             }
         }
+    }
+
+    // MARK: Folders added to it (docs/features/agent-chats-and-folders.md)
+
+    /// The chat's, beside the one it began in.
+    var folders: [AgentChatFolder] { addedFolders.filter { !$0.isOut } }
+
+    /// Those its agent can work in now.
+    private var foldersThere: [URL] { folders.compactMap(\.place) }
+
+    /// It joins with the next message: its agent takes no folder while it works.
+    func isWaiting(_ folder: AgentChatFolder) -> Bool { !folder.hasJoined && isAtWork }
+
+    /// The person picked a folder for this chat. One that was taken out comes back as it was.
+    func addFolder(_ folder: AgentChatFolder) {
+        if let index = addedFolders.firstIndex(where: { $0.isAt(folder.url) }) {
+            guard addedFolders[index].isOut else { return }
+            addedFolders[index].isOut = false
+        } else {
+            addedFolders.append(folder)
+        }
+        foldersChanged()
+    }
+
+    /// Its files stay where they are, and a copy until the chat ends (it may hold work, and the folder can come back).
+    func removeFolder(_ url: URL) {
+        guard let index = addedFolders.firstIndex(where: { !$0.isOut && $0.isAt(url) }) else { return }
+        if addedFolders[index].hasJoined || addedFolders[index].part.entry != nil {
+            addedFolders[index].isOut = true
+        } else {
+            addedFolders.remove(at: index)
+        }
+        foldersChanged()
+    }
+
+    /// Its own copy, or the person's files: until its agent has it.
+    func setFolder(_ url: URL, ownCopy: Bool) {
+        guard let index = addedFolders.firstIndex(where: { !$0.isOut && $0.isAt(url) }), addedFolders[index].isGit,
+              !addedFolders[index].hasJoined || isNewChat, addedFolders[index].part.ownCopy != ownCopy else { return }
+        addedFolders[index].part.ownCopy = ownCopy
+        addedFolders[index].hasJoined = false
+        foldersChanged()
+    }
+
+    /// What was added in the box before the chat started, or to the chat when it was open last.
+    func startWith(_ folders: [AgentChatFolder]) { addedFolders = folders }
+
+    /// It goes on from `earlier`, with its folders: another agent, which has yet to be given them.
+    func takeFolders(of earlier: AgentPaneChat) {
+        addedFolders = earlier.addedFolders.filter { !$0.isOut || $0.part.entry != nil }.map { folder in
+            var folder = folder
+            folder.hasJoined = false
+            return folder
+        }
+    }
+
+    private func foldersChanged() {
+        if let session = listedSessionID { AgentPaneRecentChats.keepFolders(addedFolders, of: session, kind: listedKind) }
+        if unsavedLastChat != nil { unsavedLastChat?.folders = addedFolders.isEmpty ? nil : addedFolders }
+        if projectSpaceID != nil { ProjectCoordinator.persist(self) }
+        onChange?(.folders)
+    }
+
+    /// The copies that aren't there yet. A folder whose copy can't be made is left out: the person said not to touch its files.
+    private func makeFolderCopies() async {
+        for folder in folders where folder.needsCopy {
+            do {
+                let made = try await folder.withCopy(for: choice.displayName)
+                guard phase != .closed, let index = addedFolders.firstIndex(where: { $0.url == folder.url }) else {
+                    if folder.part.entry == nil, let copy = made.copy { _ = try? await AgentWorktrees.removeCopy(copy, discardChanges: false) }
+                    continue
+                }
+                addedFolders[index].part = made.part
+                // (Changed while it was made: the copy isn't worked in, and ends with the chat.)
+                addedFolders[index].part.ownCopy = addedFolders[index].hasJoined || folder.part.ownCopy
+            } catch {
+                guard phase != .closed else { return }
+                addedFolders.removeAll { $0.url == folder.url }
+                appendEntry(.notice(text: "\(folder.name) couldn\u{2019}t be added. \(error.localizedDescription)", isProblem: true))
+            }
+            foldersChanged()
+        }
+    }
+
+    /// Its session was opened with `given`.
+    private func foldersWereGiven(_ given: [URL], isReopened: Bool) {
+        guard !addedFolders.isEmpty else { return }
+        guard agentInfo?.acceptsAdditionalDirectories == true || agentInfo?.changesFolders == true else { return }
+        // (One taken out before the chat was closed: its agent may still have it, and is told with the next message.)
+        givenFolders = given + (isReopened ? addedFolders.filter { $0.isOut && $0.hasJoined }.compactMap(\.place) : [])
+        joined(given)
+    }
+
+    private func joined(_ given: [URL]) {
+        let before = addedFolders, given = Set(given.map(\.standardizedFileURL.path))
+        for index in addedFolders.indices where !addedFolders[index].isOut {
+            if let place = addedFolders[index].place, given.contains(place.path) { addedFolders[index].hasJoined = true }
+        }
+        if addedFolders != before { foldersChanged() }
+    }
+
+    /// Before a message goes: its agent gets the folders as they are now. Returns those it couldn't be given, to be named with the message.
+    private func joinFolders(_ client: any AgentChatClient) async -> [AgentChatAttachment] {
+        guard !addedFolders.isEmpty || !givenFolders.isEmpty else { return [] }
+        await makeFolderCopies()
+        guard phase == .running, !stopAskedThisTurn else { return [] }
+        let wanted = foldersThere
+        // (What it runs in the background goes on: opening the session anew could end that. The next message tries again.)
+        if wanted != givenFolders, !agentInTurn, backgroundTasks == 0, !(await hasCommandsRunning()) {
+            let mode = owedMode ?? AgentPanePermissionDefault.option(in: configOptions)?.currentValue
+            if let change = try? await client.changeFolders(wanted) {
+                guard phase == .running else { return [] }
+                givenFolders = wanted
+                if let id = change.sessionID { sessionChanged(to: id) }
+                if !change.options.isEmpty { configOptions = change.options }
+                // (It started the session on a mode of its own: no message goes in that one.)
+                if let mode, let option = AgentPanePermissionDefault.option(in: configOptions), option.currentValue != mode { owedMode = mode }
+                addedFolders.removeAll { $0.isOut && $0.part.entry == nil }
+                for index in addedFolders.indices where addedFolders[index].isOut { addedFolders[index].hasJoined = false }
+                joined(wanted)
+                foldersChanged()
+            }
+        }
+        return folders.filter { !$0.hasJoined }.compactMap { folder in folder.place.map { .folder($0, name: folder.name) } }
+    }
+
+    /// Nothing was said in its session yet, so it has another one: all that is kept by the session's id moves there.
+    private func sessionChanged(to id: String) {
+        guard let earlier = agentSessionID, earlier != id else { return }
+        agentSessionID = id
+        if unsavedLastChat?.sessionID == earlier { unsavedLastChat?.sessionID = id }
+        AgentPaneRecentChats.move(earlier, to: id, kind: choice.kind)
+        if standsInFor == nil { keepName() }
+    }
+
+    /// The message with them goes now.
+    private func wereTold(_ told: [AgentChatAttachment]) {
+        guard !told.isEmpty else { return }
+        joined(told.map(\.fileURL))
     }
 
     /// (Project skills and instructions, 2026-12-22) What this chat's project has of its own beside its tools, made ready before

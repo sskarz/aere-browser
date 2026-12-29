@@ -24,6 +24,8 @@ final class RemoteWireUnitTests: XCTestCase {
             .notes(true), .note(id: "8", owner: project, file: "units.md"), .changeNote(id: "9", .save(owner: project, file: nil, name: "", text: "Metric.")),
             .changeNote(id: "10", .delete(owner: project, file: "units.md")), .changeNote(id: "11", .putBack(owner: project, file: "units.md")), .changeNote(id: "12", .remember(false)),
             .newChat(id: "13", chat: chat, folder: nil, agent: "codex", text: "Go on", setup: RemoteChatSetup(goesOnFrom: UUID())),
+            .newChat(id: "20", chat: chat, folder: "~/code/app", agent: "codex", text: "Go on", setup: RemoteChatSetup(ownCopy: true, folders: [RemoteChatFolder(path: "/a/b", name: "b", ownCopy: false)])),
+            .chatFolder(id: "21", chat: chat, path: "/a/b c", .add), .chatFolder(id: "24", chat: chat, path: "/a/b c", .ownCopy(false)), .chatFolder(id: "25", chat: chat, path: "/a/b c", .remove),
             .project(id: "5", .add(folder: "~/code/app", name: nil, agent: "codex")), .project(id: "6", .rename(project: project, name: "Site")), .project(id: "7", .remove(project: project)),
             .send(id: "8", project: project, chat: chat, text: "Look", files: [chat, project]),
             .send(id: "14", project: project, chat: chat, text: "Go on", next: RemoteNextAgent(agent: "codex", picks: ["mode": "auto"])), .project(id: "15", .makeFolder(path: "~/code/new")),
@@ -39,6 +41,7 @@ final class RemoteWireUnitTests: XCTestCase {
             XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: line), request)
         }
         var state = RemoteChatState(title: "Fix export", agent: "claude", agentName: "Claude Code")
+        state.folders = [RemoteChatFolder(path: "/a/b", name: "b", ownCopy: true, isFirst: true), RemoteChatFolder(path: "/c", name: "c", waits: true)]
         state.ask = RemoteAsk(id: "q", tool: RemoteTool(id: "t", title: "Run ls", kind: "execute", status: "pending"),
                               options: [.init(id: "a", name: "Allow", kind: "allow_once")],
                               question: AgentChatQuestion(text: "Which?", options: [.init(label: "A", detail: "first")]))
@@ -537,6 +540,7 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         XCTAssertNil(old?.switchesAgents)
         XCTAssertNil(old?.switchesProjectAgents)
         XCTAssertNil(old?.makesFolders)
+        XCTAssertNil(old?.takesFolders)
         XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: Data(#"{"send":{"id":"1","project":"\#(chat.uuidString)","chat":"\#(chat.uuidString)","text":"Hello"}}"#.utf8)),
                        .send(id: "1", project: chat, chat: chat, text: "Hello"))
         XCTAssertNil(old?.signIns)

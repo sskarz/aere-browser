@@ -121,7 +121,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panePressShortcut(in: window))
         try await panePickAgent(.claude, window: window)
         let panes = controller.agentPaneController
-        panes.chooseFolder()
+        panePickFolder(controller)
         _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready && panes.chat?.workplace.folder != nil }
         func waitingCard() -> AgentPaneEntry? {
             panes.chat?.entries.first { entry in

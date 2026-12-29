@@ -276,8 +276,12 @@ enum ProjectDeletion {
                 own.baseCommit = part.baseCommit
                 add(entry, label, [part.folder] + folders, own)
             }
+            for copy in chat.addedFolders.compactMap(\.copy) { copy.copy.map { add($0, label, [copy.folder].compactMap { $0 } + folders, copy) } }
         }
         for record in ProjectChatStore.records(in: project.id) where record.role == .thread && keys.contains(record.key) {
+            for copy in (record.folders ?? []).compactMap(\.copy) {
+                copy.copy.map { add($0, threadLabel(number: record.number, title: record.title ?? ""), [copy.folder].compactMap { $0 } + folders, nil) }
+            }
             guard let cwd = record.cwd else { continue }
             let folder = URL(fileURLWithPath: cwd, isDirectory: true)
             guard AgentWorktrees.isAereCopy(folder) else { continue }

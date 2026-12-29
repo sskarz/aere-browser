@@ -99,7 +99,7 @@ final class HostConnection {
         case .changeSetting(let id, _): send(.done(id: id, problem: "That machine can't do that."))
         case .changeKey(let id, _): send(.keyChanged(id: id, RemoteKeyAnswer(problem: "That machine keeps no keys.")))
         // Not offered (`RemoteProjects.chats`): every chat here is a project's.
-        case .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _, _): send(.done(id: id, problem: "Chats on that machine belong to a project."))
+        case .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _, _), .chatFolder(let id, _, _, _): send(.done(id: id, problem: "Chats on that machine belong to a project."))
         case .stop(let id, let chat):
             // Not behind a message that is still waking an agent.
             center.chats[chat]?.stop()
@@ -151,7 +151,7 @@ final class HostConnection {
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")
         case .edit, .queue, .alerts, .tryAlert, .signIn: return .init("That machine can't do that.")
-        case .watch, .unwatch, .seen, .stop, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .changeNote, .settings, .changeSetting, .changeKey, .artifactEdit, .newChat, .option, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping, .update: return nil
+        case .watch, .unwatch, .seen, .stop, .folders, .chatFolder, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .changeNote, .settings, .changeSetting, .changeKey, .artifactEdit, .newChat, .option, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping, .update: return nil
         }
     }
 

@@ -3,7 +3,7 @@
 //  Aere Agents
 //
 //  Something new for an agent: what it should do, who does it, and where. All of it is in the box and the line below it (`SetupCard`).
-//  A new thread works where its project's threads do.
+//  A new thread works where its project's threads do, and in the folders it is given.
 //
 
 import AereAgentKit
@@ -23,7 +23,7 @@ struct Composer: View {
     var body: some View {
         @Bindable var app = app
         let thread: (mac: UUID, project: UUID)? = if case .thread(let mac, let project) = box { (mac, project) } else { nil }
-        let to = app.addressee(in: box), link = thread.map { app.shown[$0.mac] } ?? app.addressedMac, options = app.options(in: box), folder = app.folder(in: .new)
+        let to = app.addressee(in: box), link = thread.map { app.shown[$0.mac] } ?? app.addressedMac, options = app.options(in: box), hasAdd = link?.takesFiles == true || (thread == nil ? link?.takesPicks : link?.takesFolders) == true
         let hint = thread == nil ? "Ask, or describe a job" : "What should it do?"
         let looks = link?.looksForAgents == true || app.shown.links.allSatisfy { !$0.isFresh && $0.trouble == nil }
         // On a phone on its side, over the keyboard, every point counts.
@@ -41,10 +41,10 @@ struct Composer: View {
                         .padding(.horizontal, 17).padding(.top, isTight ? 6 : 14).padding(.bottom, isTight ? 0 : 6).frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(.rect).onTapGesture { isFocused = true }
                     HStack(alignment: .bottom, spacing: 0) {
-                        if link?.takesFiles == true { AddButton(setup: $app.setup, height: 48).transition(.opacity) }
+                        if hasAdd { AddButton(setup: $app.setup, height: 48).transition(.opacity) }
                         SetupChips(name: to == nil ? looks ? "" : link.map(app.isWithoutAgents) == true ? "Sign in on your Mac" : "Pick an agent" : app.isSignedOut(to) ? "Sign in to \(app.name(of: to))" : app.name(of: to), options: options, setup: $app.setup) { if let to { WhoMark(to: to) } else if looks { LoopMark(side: 17) } }
                             .disabled(to == nil && (looks || link == nil || (thread == nil ? link.map { app.addressees(on: $0) } ?? [] : app.addressees(in: box)).isEmpty))
-                            .padding(.leading, link?.takesFiles == true ? 0 : 7)
+                            .padding(.leading, hasAdd ? 0 : 7)
                         Spacer(minLength: 4)
                         SendButton(isOn: maySend, height: 48, action: sendIt)
                     }
@@ -53,7 +53,7 @@ struct Composer: View {
             .place(thread == nil ? "composer" : "newThread")
             .setupCard($app.setup, link: link, box: box)
             .offersCommands(in: box, isWriting: isFocused, setup: $app.setup)
-            if thread == nil, !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: folder?.isGit == true ? app.takesOwnCopy : nil, isNew: true, setup: Binding { app.setup } set: { app.ask($0) }) }
+            if thread == nil, !isOverKeyboard || height != .compact { WhereLine(link: link, isNew: true, setup: Binding { app.setup } set: { app.ask($0) }) }
         }
         .standsAtBottom()
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)

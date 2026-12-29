@@ -41,6 +41,7 @@ struct Shell: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.verticalSizeClass) private var height
     @Environment(\.clockCorner) private var corner
     @Environment(\.clockStrip) private var strip
     @Environment(\.homeRoom) private var homeRoom
@@ -66,7 +67,7 @@ struct Shell: View {
 
                 TabPages(tab: app.tab)
                     .environment(\.rowButtons, buttons(ofPanel: false, on: plan.page.width, lead, acts))
-                    .environment(\.barLift, hasTabs ? TabMarks.room : 0)
+                    .environment(\.barLift, hasTabs ? TabMarks.room(hasNames) : 0)
                     .environment(\.barWidest, width == .regular ? 560 : Floating.widest)
                     // To the edge of the screen, below iOS's strip too: pushed aside, away from that edge, iOS would take the strip's width off it a second time,
                     // and all of it be laid out anew on the way.
@@ -93,7 +94,7 @@ struct Shell: View {
             }
             // All of it: beside each other none of them is as wide, and the buttons would be measured from the page's edge.
             .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
-            .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs, lead: lead, acts: acts).zIndex(4) }
+            .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs, hasNames: hasNames, lead: lead, acts: acts).zIndex(4) }
             // Until a bar on it is as low as it is without: a finger may pull it down slowly. With a real keyboard only iOS's small bar is there,
             // which stays. (Never at rest: some iPhones keep more room at the bottom than that.)
             .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })
@@ -102,7 +103,7 @@ struct Shell: View {
                 hasSmallBar = screen.coordinateSpace.bounds.maxY - frame.minY < 140
             }
             .environment(\.isOverKeyboard, space.safeAreaInsets.bottom > homeRoom + 1
-                && (space.safeAreaInsets.bottom + 8 > Floating.belowBar(homeRoom) + (hasTabs ? TabMarks.room : 0) + Floating.line || hasSmallBar))
+                && (space.safeAreaInsets.bottom + 8 > Floating.belowBar(homeRoom) + (hasTabs ? TabMarks.room(hasNames) : 0) + Floating.line || hasSmallBar))
             .environment(\.clockRoom, space.safeAreaInsets.top)
             .environment(\.keyboardHeight, max(0, space.safeAreaInsets.bottom - homeRoom))
             .gesture(FingerPan(begins: begins, moved: { _, by in moved(by.width / plan.side) }, ended: { _, _, speed in ended(speed.width) }))
@@ -141,6 +142,8 @@ struct Shell: View {
 
     /// In a row below the page. With iOS's strip they are always in there, in the same place closed and open, and on a wide phone without it the sidebar has the same.
     private var hasTabs: Bool { strip == nil && !app.hasSide }
+    /// An iPhone held upright has the width for them, and the height.
+    private var hasNames: Bool { width == .compact && height == .regular }
 
     /// What `ShellMarks` puts over each of them, and the clock.
     private func buttons(ofPanel: Bool, on width: CGFloat, _ lead: ShellAct?, _ acts: [ShellAct]) -> RowButtons {
@@ -338,6 +341,7 @@ private struct ShellMarks: View {
     let plan: ShellPlan
     let out: CGFloat
     let hasTabs: Bool
+    let hasNames: Bool
     let lead: ShellAct?
     let acts: [ShellAct]
     private let app = AppModel.shared
@@ -368,9 +372,9 @@ private struct ShellMarks: View {
                     .padding(.trailing, 14 + clock(isLeading: false))
                     .offset(x: shift)
                 }
-                TabMarks(isUpright: false)
+                TabMarks(isUpright: false, across: hasNames ? min(Floating.widest, plan.page.width - 28) : nil)
                     .frame(width: plan.page.width)
-                    .offset(x: plan.page.x + shift, y: space.size.height + safe.bottom - Floating.belowBar(safe.bottom) - TabMarks.height + (hasTabs || isCalm ? 0 : 70))
+                    .offset(x: plan.page.x + shift, y: space.size.height + safe.bottom - Floating.belowBar(safe.bottom) - TabMarks.height(hasNames) + (hasTabs || isCalm ? 0 : 90))
                     .opacity(hasTabs ? 1 : 0)
                     .allowsHitTesting(hasTabs)
                     .accessibilityHidden(!hasTabs)
@@ -476,25 +480,34 @@ private struct TabDot: View {
     var body: some View { Circle().fill(Color.signal).stroke(Color.card, lineWidth: 2).frame(width: 9, height: 9).accessibilityHidden(true) }
 }
 
-/// The three first pages. A blot of ink is behind the one on screen, and runs to the next.
+/// The three first pages. A blot of ink is behind the one on screen, and runs to the next. On an iPhone held upright they are as wide as the box
+/// above them, with their names.
 private struct TabMarks: View {
     let isUpright: Bool
+    /// With names: how wide all of it is.
+    var across: CGFloat?
     private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
-    static let height: CGFloat = 44
+    static func height(_ hasNames: Bool) -> CGFloat { hasNames ? 64 : 44 }
     /// How much a page's bar gives way.
-    static let room: CGFloat = 52
+    static func room(_ hasNames: Bool) -> CGFloat { height(hasNames) + 8 }
 
     var body: some View {
-        let size = isUpright ? CGSize(width: 46, height: 50) : CGSize(width: 58, height: Self.height), gap: CGFloat = isUpright ? 0 : 20
-        let at = CGFloat(Tab.allCases.firstIndex(of: app.tab) ?? 0), step = (isUpright ? size.height : size.width) + gap, inset: CGFloat = isUpright ? 4 : 0
+        let hasNames = across != nil, gap: CGFloat = isUpright ? 0 : hasNames ? 7 : 20
+        let size = isUpright ? CGSize(width: 46, height: 50) : CGSize(width: across.map { ($0 - 2 * gap) / 3 } ?? 58, height: Self.height(hasNames))
+        let blot = isUpright ? CGSize(width: 38, height: 42) : hasNames ? CGSize(width: 80, height: 40) : size
+        let at = CGFloat(Tab.allCases.firstIndex(of: app.tab) ?? 0), step = (isUpright ? size.height : size.width) + gap
         let layout = isUpright ? AnyLayout(VStackLayout(spacing: gap)) : AnyLayout(HStackLayout(spacing: gap))
         layout {
             ForEach(Tab.allCases, id: \.self) { tab in
                 Button { app.pick(tab) } label: {
-                    PenMark(tab.icon, side: 22).foregroundStyle(tab == app.tab ? Color.card : .inkSoft).frame(width: size.width, height: size.height)
-                        .overlay(alignment: .topTrailing) { if tab == .needs, app.needsSomething { TabDot().padding(isUpright ? 10 : 8).transition(.scale.combined(with: .opacity)) } }
+                    VStack(spacing: 0) {
+                        PenMark(tab.icon, side: hasNames ? 30 : 22).foregroundStyle(tab == app.tab ? Color.card : .inkSoft).frame(width: hasNames ? 58 : size.width, height: hasNames ? blot.height : size.height)
+                            .overlay(alignment: .topTrailing) { if tab == .needs, app.needsSomething { TabDot().padding(isUpright ? 10 : hasNames ? 6 : 8).transition(.scale.combined(with: .opacity)) } }
+                        if hasNames { Text(tab.name).font(.system(size: 12.5, weight: .heavy, design: .rounded)).foregroundStyle(tab == app.tab ? Color.ink : .inkSoft).lineLimit(1).frame(height: 20) }
+                    }
+                    .frame(width: size.width, height: size.height, alignment: .top)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.press)
@@ -505,8 +518,8 @@ private struct TabMarks: View {
         }
         .background(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.ink)
-                .frame(width: size.width - 2 * inset, height: size.height - 2 * inset)
-                .offset(x: inset + (isUpright ? 0 : at * step), y: inset + (isUpright ? at * step : 0))
+                .frame(width: blot.width, height: blot.height)
+                .offset(x: (size.width - blot.width) / 2 + (isUpright ? 0 : at * step), y: isUpright ? 4 + at * step : 0)
         }
         .background { if isUpright { InkSurface(corner: 23, shadow: 3) } }
         .dynamicTypeSize(.large)

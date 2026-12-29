@@ -167,7 +167,7 @@ extension FileSource {
     static var all: [FileSource] { Camera.isHere ? [.photos, .camera, .files] : [.photos, .files] }
     var name: String {
         switch self {
-        case .photos: "Photos"
+        case .photos: "Images"
         case .camera: "Camera"
         case .files: "Files"
         }

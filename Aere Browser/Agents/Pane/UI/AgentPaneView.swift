@@ -7,7 +7,7 @@
 //  `aere.agentPane.history`, open as a tab / back to the side `aere.agentPane.placement`, New Chat `aere.agentPane.newChat`,
 //  close `aere.agentPane.close`), other agents' sessions (MCP / command line) as condensed rows, then the chat: the transcript, the plan, the permission card and
 //  the composer card (`AgentPaneComposerView`: files, context tokens, message, + menu, the agent / model / permissions / thinking
-//  chips, Send / Stop), and under it the chat's folder (`AgentPaneFolderLine`). (Agents redesign PR 2) There is no agent chooser: before the first message the chat is
+//  chips, Send / Stop). (Agents redesign PR 2) There is no agent chooser: before the first message the chat is
 //  the new chat box — the heading (`aere.agentPane.empty`), the composer under it and "Recent" under that
 //  (`aere.agentPane.recent`); with no chat (no agent ready, or still looking) only the heading and its line show. The
 //  pane's pop-up menus (`AgentPaneMenuView`) open above their buttons. Files dropped anywhere on the chat attach to the
@@ -405,18 +405,6 @@ final class AgentPaneView: ScribbleDrawnView {
     let unavailableLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
     /// (2026-12-11) Under the off note: switches Agents on right here (the same switch as Settings ▸ Agents).
     let turnOnButton = ScribbleNSButton(frame: .zero)
-    /// Where the chat on screen works, under the message box.
-    let folderLine = AgentPaneFolderLine(frame: .zero)
-    var workplaceButton: AgentPaneLinkButton { folderLine.folderButton }
-    /// nil: no line (a project's chat; a chat that started without a folder).
-    var folderContent: AgentPaneFolderLine.Content? {
-        get { folderLine.content }
-        set {
-            guard newValue != folderLine.content else { return }
-            folderLine.content = newValue
-            needsLayout = true
-        }
-    }
     let transcript = AgentPaneTranscriptView(frame: .zero)
     /// Cue, over what stands under the transcript (docs/features/cue-mascot.md), and where he stands.
     let cue = CuePerchView()
@@ -546,7 +534,7 @@ final class AgentPaneView: ScribbleDrawnView {
         ScribbleLabels.identify(changeInContextButton, "aere.project.empty.changeInContext", label: "Change in Context")
 
         [projectHero, folderLineLabel, changeInContextButton, headerRule, headerLogo, nameView, usageButton, historyButton, placementButton, newChatButton, closeButton,
-         unavailableLabel, turnOnButton, transcript, cue, empty, recentList, plan, folderLine, composerCard, queueView].forEach(addSubview)
+         unavailableLabel, turnOnButton, transcript, cue, empty, recentList, plan, composerCard, queueView].forEach(addSubview)
         queueView.isHidden = true
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
         cue.pen = { [weak self] in
@@ -608,7 +596,9 @@ final class AgentPaneView: ScribbleDrawnView {
 
     /// Opens `newMenu` above `anchor` (a button in the pane), closing any other.
     func openMenu(_ newMenu: AgentPaneMenuView, from anchor: NSView) {
-        closeMenu()
+        // (One that opens another in its place: the paper stays, and what is on it changes.)
+        let earlier = menuAnchor === anchor ? popUpMenu?.frame : nil
+        closeMenu(isReplaced: earlier != nil)
         popUpMenu = newMenu
         menuAnchor = anchor
         menuShield.frame = bounds
@@ -622,7 +612,7 @@ final class AgentPaneView: ScribbleDrawnView {
             // Rises from its button.
             newMenu.alphaValue = 0
             let final = newMenu.frame
-            newMenu.frame = final.offsetBy(dx: 0, dy: 6)
+            newMenu.frame = earlier ?? final.offsetBy(dx: 0, dy: 6)
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.14
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -632,11 +622,13 @@ final class AgentPaneView: ScribbleDrawnView {
         }
     }
 
-    func closeMenu() {
+    func closeMenu() { closeMenu(isReplaced: false) }
+
+    private func closeMenu(isReplaced: Bool) {
         guard let open = popUpMenu else { return }
         (menuAnchor as? AgentPanePillButton)?.isOpen = false
         (menuAnchor as? AgentPaneLinkButton)?.isOpen = false
-        fadeMenu(open)
+        fadeMenu(open, rises: !isReplaced)
         open.removeFromSuperview()
         menuShield.removeFromSuperview()
         popUpMenu = nil
@@ -670,15 +662,6 @@ final class AgentPaneView: ScribbleDrawnView {
             }
             a.origin.y = composerCard.frame.minY + 4
             a.size.height = 0
-        }
-        if anchor.isDescendant(of: folderLine) {
-            // Under its words in a new chat, above them once they are at the bottom of the chat.
-            let wanted = menu.height(forWidth: width), below = bounds.height - a.maxY - 10, above = a.minY - bodyTop - 6
-            let x = min(max(8, a.minX - 6), bounds.width - width - 10), drops = wanted <= below || below >= above
-            let height = min(wanted, max(80, drops ? below : above))
-            menu.frame = NSRect(x: x, y: drops ? a.maxY + 2 : a.minY - 2 - height, width: width, height: height)
-            menuShield.frame = bounds
-            return
         }
         // (2026-12-12) A header button's menu (history) drops down below the header instead of rising off the top; so
         // does anything else in the top half of the pane.
@@ -839,16 +822,6 @@ final class AgentPaneView: ScribbleDrawnView {
         let boxWidth = isBox && isInTab && (!onPage || isHero) ? AgentPaneStyle.newChatWidth : .greatestFiniteMagnitude
         let composerWidth = min(shownWidth - 2 * side, boxWidth)
         let composerX = isBox ? floor(shownMidX - composerWidth / 2) : left + side
-        // Where the chat works, under the box: in a new chat right below it, else in the margin at the bottom.
-        // (`opening`: a saved chat that waits for its agent.)
-        let hasFolderLine = folderLine.content != nil && (mode == .chat || opening == .chat) && !onPage && showsComposer
-        folderLine.isHidden = !hasFolderLine
-        let lineX = composerX + 6, lineWidth = max(0, composerWidth - 12)
-        if hasFolderLine, !isBox {
-            let y = cardRect.maxY - (isInTab ? 10 : 6) - AgentPaneFolderLine.height
-            folderLine.frame = NSRect(x: lineX, y: y, width: lineWidth, height: AgentPaneFolderLine.height)
-            bottom = y - 4
-        }
         if showsComposer, !isBox, !boxIsTaken {
             let h = composerCard.height(forWidth: composerWidth)
             composerCard.frame = NSRect(x: composerX, y: bottom - h, width: composerWidth, height: h)
@@ -942,15 +915,14 @@ final class AgentPaneView: ScribbleDrawnView {
             let ch = showsComposer ? composerCard.height(forWidth: composerWidth) : 0
             // Cue stands on the box, or whole under the heading while there is no box. Not without room for him.
             let isWhole = ch == 0
-            let line = hasFolderLine ? 6 + AgentPaneFolderLine.height : 0
             let ledge = CuePerchView.Ledge(point: .zero, isNew: true, isLarge: isInTab, isWhole: isWhole)
             let (gap, standsHere): (CGFloat, Bool) = if isWhole {
                 hasCue && room - eh >= 24 + ledge.up + 16 ? (24 + ledge.up, true) : (0, false)
             } else {
-                hasCue ? CuePerchView.gap(isLarge: isInTab, in: room - eh - ch - line) : (24, false)
+                hasCue ? CuePerchView.gap(isLarge: isInTab, in: room - eh - ch) : (24, false)
             }
             // Recent shows the rows that fit under the box.
-            let fixed = eh + gap + ch + line
+            let fixed = eh + gap + ch
             var rows = min(recentList.rows.count, 5)
             while rows > 0, fixed + 22 + recentList.height(forRows: rows) > room - 16 { rows -= 1 }
             recentList.maxRows = rows
@@ -963,8 +935,7 @@ final class AgentPaneView: ScribbleDrawnView {
                                                     sides: isWhole ? nil : composerX...composerX + max(0, fieldWidth)) }
             if showsComposer {
                 composerCard.frame = NSRect(x: composerX, y: top, width: composerWidth, height: ch)
-                if hasFolderLine { folderLine.frame = NSRect(x: lineX, y: top + ch + 6, width: lineWidth, height: AgentPaneFolderLine.height) }
-                top += ch + line
+                top += ch
             }
             if !recentList.isHidden {
                 top += 22
@@ -972,7 +943,7 @@ final class AgentPaneView: ScribbleDrawnView {
             }
         }
         if popUpMenu != nil {
-            let isGone = !showsComposer || (menuAnchor.map { $0.isDescendant(of: composerCard) || $0.isDescendant(of: folderLine) } == true
+            let isGone = !showsComposer || (menuAnchor?.isDescendant(of: composerCard) == true
                 && menuAnchor?.isHiddenOrHasHiddenAncestor == true)
             if isGone { closeMenu() } else { placeMenu() }
         }

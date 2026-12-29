@@ -160,6 +160,38 @@ enum RemoteHostProjects {
         return nil
     }
 
+    // MARK: A chat's folders
+
+    /// As in + ▸ Folder here. A phone names only folders it is shown.
+    static func change(_ change: RemoteFolderChange, of path: String, inChat key: UUID, isPhone: Bool) async -> String? {
+        guard case .live(let chat) = RemoteHostChats.find(key), chat.phase != .closed else { return RemoteHostActions.gone }
+        let path = RemoteFolderLook.whole(path, home: home)
+        switch change {
+        case .add:
+            let (folder, problem) = await self.folder(at: path, isPhone: isPhone)
+            guard let folder else { return problem }
+            guard chat.phase != .closed else { return RemoteHostActions.gone }
+            if let project = chat.projectSpaceID.flatMap({ AereProjects.project($0) }), project.folders.contains(where: { folder.isAt($0.url) }) {
+                return "\(project.name) has \(folder.name) already."
+            }
+            if let first = chat.pickedFolder ?? chat.workplace.folder, folder.isAt(first) { return nil }
+            AgentWorkplaceMemory.noteRecent(folder.url)
+            chat.addFolder(folder)
+        case .remove: chat.removeFolder(URL(fileURLWithPath: path, isDirectory: true))
+        case .ownCopy(let isOwn): chat.setFolder(URL(fileURLWithPath: path, isDirectory: true), ownCopy: isOwn)
+        }
+        return nil
+    }
+
+    /// One for a chat, or why not. `ownCopy`: nil: as picked here last.
+    private static func folder(at typed: String, ownCopy: Bool? = nil, isPhone: Bool) async -> (AgentChatFolder?, String?) {
+        let home = home, recent = recentFolders(), path = RemoteFolderLook.whole(typed, home: home), url = URL(fileURLWithPath: path, isDirectory: true)
+        guard path != "/" else { return (nil, "A whole disk can\u{2019}t be in a chat.") }
+        if isPhone { guard await offMain({ RemoteFolderLook.isOffered(path, home: home, recent: recent) }) else { return (nil, "Pick that folder on the Mac itself.") } }
+        guard await offMain({ AgentWorkplaceMemory.isFolder(path) }) else { return (nil, "There is no folder \(RemoteFolderLook.short(path, home: home)) there.") }
+        return (await AgentChatFolder.picked(url, ownCopy: ownCopy), nil)
+    }
+
     // MARK: A new chat
 
     /// Outside projects, or a thread of `project`.
@@ -207,12 +239,20 @@ enum RemoteHostProjects {
         if let problem = RemoteHostCommands.problem(with: message, for: choice.kind) { return problem }
         let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind, mustAsk: true), of: choice.kind)
         if let problem = RemoteHostOptions.problem(with: picks, isSure: setup?.isSure == true, in: offered, agent: choice.displayName) { return problem }
+        var more: [AgentChatFolder] = []
+        for one in setup?.folders ?? [] {
+            let (folder, problem) = await self.folder(at: one.path, ownCopy: one.ownCopy, isPhone: isPhone)
+            guard let folder else { return problem }
+            more.append(folder)
+        }
         if let project {
             // As Start on the project's New thread card.
             await ProjectChatStore.waitUntilLoaded()
             guard RemoteHostChats.isOpen(project) else { return RemoteHostActions.noProject }
             switch await ProjectMCPTools.startThread(choice.kind, task: "", in: project, byCoordinator: nil, owner: pane, afar: message, key: key) {
-            case .success(let started): RemoteHostOptions.setUp(started.chat, with: picks, from: offered)
+            case .success(let started):
+                RemoteHostOptions.setUp(started.chat, with: picks, from: offered)
+                more.forEach(started.chat.addFolder)
             case .failure(let refusal): return refusal.text
             }
             return nil
@@ -238,6 +278,8 @@ enum RemoteHostProjects {
             if await offMain({ !isPhone || RemoteFolderLook.isOffered(path, home: home, recent: recent) }) { AgentWorkplaceMemory.noteRecent(url) }
         }
         guard let chat = pane.startChat(choice, workplace: place, shows: false) else { return RemoteHostActions.couldNotStart }
+        chat.startWith(more)
+        more.forEach { AgentWorkplaceMemory.noteRecent($0.url) }
         // Nothing went out under its first key yet: it starts with the next turn of the main loop.
         chat.keepGivenKey(key)
         guard chat.takeFromAfar(message) else {

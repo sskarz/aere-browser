@@ -56,6 +56,9 @@ public actor CodexAppServerClient: AgentChatClient {
     private var threadID: String?
     /// (Session history) The folder the thread runs in (as codex reported it, else as sent).
     private var sessionCwd: String?
+    /// The folders the person added to this chat, and whether Codex has yet to be told of a change.
+    private var addedFolders: [URL] = []
+    private var owesFolders = false
     private var started = false
     private var exitedEmitted = false
     private var closed = false
@@ -285,6 +288,7 @@ public actor CodexAppServerClient: AgentChatClient {
         // (2026-12-17, queueing) `turn/steer` is part of the stable v2 API.
         info.steering = .codexTurnSteer
         info.acceptsInstructions = true
+        info.changesFolders = true
         return info
     }
 
@@ -311,6 +315,7 @@ public actor CodexAppServerClient: AgentChatClient {
         }
         threadID = id
         threadIsNew = true
+        addedFolders = options.addedFolders
         let object = answer?.object ?? [:]
         sessionCwd = (object["cwd"] as? String) ?? folder?.path
         await adoptThread(object, options: options)
@@ -466,6 +471,7 @@ public actor CodexAppServerClient: AgentChatClient {
         let thread = object["thread"] as? [String: Any]
         if let resumed = thread?["id"] as? String, !resumed.isEmpty { threadID = resumed }
         sessionCwd = (object["cwd"] as? String) ?? (thread?["cwd"] as? String) ?? folder?.path
+        addedFolders = options.addedFolders
         replay(thread?["turns"])
         await adoptThread(object, options: options)
         await refreshCommands(reload: false)
@@ -474,6 +480,25 @@ public actor CodexAppServerClient: AgentChatClient {
     }
 
     public func sessionWorkingDirectory() async -> String? { sessionCwd }
+
+    /// Codex takes them with a turn, and keeps them until another list comes.
+    public func changeFolders(_ folders: [URL]) async throws -> AgentChatFolderChange {
+        guard threadID != nil else { throw AgentChatError.notReady("The chat hasn't started yet.") }
+        guard activeTurn == nil else { throw AgentChatError.notReady("It's still answering.") }
+        (addedFolders, owesFolders) = (folders, true)
+        return AgentChatFolderChange(options: configOptions)
+    }
+
+    private var addedPaths: [String] {
+        var seen = Set([sessionCwd].compactMap { $0 })
+        return addedFolders.map(\.standardizedFileURL.path).filter { seen.insert($0).inserted }
+    }
+
+    /// The folders of the chat, in `turn/start`: only when the person added some, or just took the last one out.
+    private func folderParams() -> [String: Any] {
+        guard let sessionCwd, owesFolders || !addedPaths.isEmpty else { return [:] }
+        return ["runtimeWorkspaceRoots": [sessionCwd] + addedPaths]
+    }
 
     /// A resumed thread's `turns[].items[]` as events: the person's messages (`userMessage`, its text parts joined) and
     /// the agent's (`agentMessage`); every other item is left out. Missing or odd fields are skipped.
@@ -736,6 +761,8 @@ public actor CodexAppServerClient: AgentChatClient {
         if let chosenModel, !models.isEmpty { params["model"] = chosenModel }
         if let chosenEffort, !models.isEmpty { params["effort"] = chosenEffort }
         params.merge(permissionParams()) { _, new in new }
+        params.merge(folderParams()) { _, new in new }
+        owesFolders = false
         return try await awaitTurn(turn, threadID: threadID, starting: "turn/start", params)
     }
 
@@ -744,7 +771,7 @@ public actor CodexAppServerClient: AgentChatClient {
         var params: [String: Any] = [:]
         if let chosenPermission, let preset = offeredPresets.first(where: { $0.value == chosenPermission }) {
             params["approvalPolicy"] = preset.approval
-            params["sandboxPolicy"] = preset.sandbox == "workspaceWrite" ? workspacePolicy ?? Self.workspacePolicy([:]) : ["type": preset.sandbox]
+            params["sandboxPolicy"] = preset.sandbox == "workspaceWrite" ? withAddedFolders(workspacePolicy ?? Self.workspacePolicy([:])) : ["type": preset.sandbox]
             if let reviewer = reviewers.contains(preset.reviewer) ? preset.reviewer : reviewers.first { params["approvalsReviewer"] = reviewer }
             presetSent = true
         } else if presetSent, let configApproval, let policy = Self.sandboxPolicy(configSandbox) {
@@ -755,6 +782,15 @@ public actor CodexAppServerClient: AgentChatClient {
             presetSent = false
         }
         return params
+    }
+
+    /// A mode says itself what may be written to: the folders the person added too.
+    private func withAddedFolders(_ policy: [String: Any]) -> [String: Any] {
+        guard !addedPaths.isEmpty else { return policy }
+        var policy = policy
+        let own = policy["writableRoots"] as? [String] ?? []
+        policy["writableRoots"] = own + addedPaths.filter { !own.contains($0) }
+        return policy
     }
 
     /// A review, a compaction and a goal's own turns take no mode with them: the thread is put in it first.

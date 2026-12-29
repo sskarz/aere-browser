@@ -203,6 +203,8 @@ public final class PhoneLink: Identifiable {
     private var picking: [UUID: [String: (value: String, press: Int)]] = [:]
     private var pickProblems: [UUID: String] = [:]
     @ObservationIgnored private var picks = 0
+    /// (PhoneFolders.swift) By chat, the first asked for first.
+    var folderPresses: [UUID: [PhoneFolderPress]] = [:]
     @ObservationIgnored private var lookings: [String: CheckedContinuation<RemoteFolders?, Never>] = [:]
     @ObservationIgnored private var settingsAsks: [String: (project: UUID, answer: CheckedContinuation<RemoteProjectSettings?, Never>)] = [:]
 
@@ -299,6 +301,8 @@ public final class PhoneLink: Identifiable {
     private var switchesProjectAgents = false
     /// A folder can be made there (`makeFolder`).
     public private(set) var makesFolders = false
+    /// (PhoneFolders.swift) Folders come and go in a chat there from here.
+    public private(set) var takesFolders = false
     /// A mode in which an agent never asks can be picked there from here, and what one asks allowed for good. The person is warned first.
     public private(set) var takesFreeModes = false
     /// (PhoneSettings.swift) How the agents there work can be seen and changed.
@@ -308,7 +312,7 @@ public final class PhoneLink: Identifiable {
     var goingSettings: [(id: UUID, change: RemoteSettingChange)] = []
     @ObservationIgnored var settingsPages = 0
 
-    @ObservationIgnored private let world: PhoneWorld
+    @ObservationIgnored let world: PhoneWorld
     /// How long a second of waiting takes.
     /// While it is being set up: the link's ten-minute key, and the lasting one that Mac is asked to take.
     @ObservationIgnored private var setupKey: Data?
@@ -903,6 +907,7 @@ public final class PhoneLink: Identifiable {
             switchesAgents = new.switchesAgents == true
             switchesProjectAgents = new.switchesProjectAgents == true
             makesFolders = new.makesFolders == true
+            takesFolders = new.takesFolders == true
             takesFreeModes = new.takesFreeModes == true
             takesSettings = new.takesSettings == true
             if !keepsNotes { notes = nil }
@@ -1123,6 +1128,8 @@ public final class PhoneLink: Identifiable {
     }
     /// Why the last pick in this chat didn't work. Gone with the next one.
     public func pickProblem(in chat: UUID) -> String? { pickProblems[chat] }
+    func clearPickProblem(in chat: UUID) { pickProblems[chat] = nil }
+    func showPickProblem(_ problem: String, in chat: UUID) { if watching[chat] != nil { pickProblems[chat] = problem } }
 
     /// The folders there. `path` nil: where to begin, with those used last in front. Nil: no answer.
     public func folders(_ path: String? = nil) async -> RemoteFolders? {
@@ -1582,10 +1589,10 @@ public final class PhoneLink: Identifiable {
     /// that its page can be opened at once. `agent`: one of `agents`; nil: that Mac picks. `folder`: a path there (`folders`); nil: none.
     /// `ownCopy`: for a git folder (`RemoteFolders.Folder.isGit`); nil: as that Mac did last. `picks`: what the person changed in
     /// `options(for:)`, by `RemoteOption.id`. All but the agent only where `takesPicks` is true. `goesOnFrom`: a chat of that Mac outside
-    /// projects that this one goes on from, where that one worked: only where `mayGoOn(from:)`. `isSure`: as in `pick`.
+    /// projects that this one goes on from, where that one worked: only where `mayGoOn(from:)`. `isSure`: as in `pick`. `more`: further folders, only where `takesFolders` is true.
     @discardableResult
-    public func startChat(agent: String?, text: String, files: [PhoneFile] = [], folder: String? = nil, ownCopy: Bool? = nil, picks: [String: String] = [:], isSure: Bool = false, goesOnFrom: UUID? = nil) -> UUID {
-        let chat = UUID(), setup = picks.isEmpty && ownCopy == nil && goesOnFrom == nil ? nil : RemoteChatSetup(picks: picks, ownCopy: ownCopy, goesOnFrom: goesOnFrom, isSure: isSure ? true : nil)
+    public func startChat(agent: String?, text: String, files: [PhoneFile] = [], folder: String? = nil, ownCopy: Bool? = nil, picks: [String: String] = [:], isSure: Bool = false, goesOnFrom: UUID? = nil, more: [RemoteChatFolder] = []) -> UUID {
+        let chat = UUID(), setup = picks.isEmpty && ownCopy == nil && goesOnFrom == nil && more.isEmpty ? nil : RemoteChatSetup(picks: picks, ownCopy: ownCopy, goesOnFrom: goesOnFrom, isSure: isSure ? true : nil, folders: more.isEmpty ? nil : more)
         wentOnFrom[chat] = goesOnFrom
         send(Outgoing(id: UUID(), project: RemoteWire.noProject, chat: chat, text: Self.said(text, with: files), files: files.isEmpty ? nil : files, startsChat: true,
                       start: Start(agent: agent, folder: folder, setup: setup)))
@@ -1641,10 +1648,10 @@ public final class PhoneLink: Identifiable {
 
     /// The same for a new thread of `project`, in its folder or a copy of its own, as the project says. Only where `startsThreads` is true.
     @discardableResult
-    public func startThread(in project: UUID, agent: String?, text: String, files: [PhoneFile] = [], picks: [String: String] = [:], isSure: Bool = false) -> UUID {
+    public func startThread(in project: UUID, agent: String?, text: String, files: [PhoneFile] = [], picks: [String: String] = [:], isSure: Bool = false, more: [RemoteChatFolder] = []) -> UUID {
         let chat = UUID()
         send(Outgoing(id: UUID(), project: project, chat: chat, text: Self.said(text, with: files), files: files.isEmpty ? nil : files, startsChat: true,
-                      start: Start(agent: agent, setup: picks.isEmpty ? nil : RemoteChatSetup(picks: picks, isSure: isSure ? true : nil), project: project)))
+                      start: Start(agent: agent, setup: picks.isEmpty && more.isEmpty ? nil : RemoteChatSetup(picks: picks, isSure: isSure ? true : nil, folders: more.isEmpty ? nil : more), project: project)))
         return chat
     }
 

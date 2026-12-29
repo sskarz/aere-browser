@@ -103,6 +103,8 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     /// (Agents redesign PR 3) The real folders of a project with several folders. Sent only to agents that advertise
     /// ACP `sessionCapabilities.additionalDirectories`; the working folder stays the thread's workbench.
     public var additionalDirectories: [URL] = []
+    /// (Folders in any chat) What the person added to this chat beside its own folder. For an agent that takes extra roots, and for Codex.
+    public var addedFolders: [URL] = []
     /// (2026-12-17, Sanskar's pick) A fixed note about the chat's role in an Aere project, for an agent that reads Aere's
     /// MCP notes but doesn't act on them (Codex): sent as its developer instructions, before the person's own. Nil for
     /// every other agent and outside a project. Never anything the person or a page wrote.
@@ -153,6 +155,9 @@ nonisolated public struct AgentChatAgentInfo: Sendable, Equatable {
     /// (Agents redesign PR 3) The agent takes extra workspace roots on `session/new` and `session/load` (ACP
     /// `sessionCapabilities.additionalDirectories`, an object when supported).
     public var acceptsAdditionalDirectories = false
+    /// (Folders in any chat) It takes other folders into a session that goes on, between two turns (ACP `session/resume` with
+    /// `additionalDirectories`, codex `runtimeWorkspaceRoots`).
+    public var changesFolders = false
     /// (2026-12-16) The agent deletes one of its own sessions from its history (ACP `sessionCapabilities.delete`, an
     /// object when supported, stable since June 2026; codex `thread/delete`).
     public var canDeleteSessions = false
@@ -273,6 +278,14 @@ nonisolated public struct AgentChatAttachment: Sendable, Equatable {
         self.text = text
     }
 
+    /// A folder the agent may work in, for one that takes no extra roots into a chat that goes on.
+    public static func folder(_ url: URL, name: String) -> AgentChatAttachment {
+        AgentChatAttachment(fileURL: URL(fileURLWithPath: url.path, isDirectory: true), name: name, mimeType: folderType, byteCount: 0)
+    }
+
+    public static let folderType = "application/x-directory"
+    public var isFolder: Bool { mimeType == Self.folderType }
+
     /// The picture types model APIs take inline (Claude, OpenAI, Gemini all accept these four).
     public static let inlineImageTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
 
@@ -282,7 +295,8 @@ nonisolated public struct AgentChatAttachment: Sendable, Equatable {
 
     /// For agents that take neither form: one line that names the file and where it is.
     public var textFallback: String {
-        "[Attached file: \(name) (\(mimeType), \(byteCount) bytes) at \(fileURL.path)]"
+        isFolder ? "[Attached folder: \(name) at \(fileURL.path)]"
+            : "[Attached file: \(name) (\(mimeType), \(byteCount) bytes) at \(fileURL.path)]"
     }
 }
 
@@ -673,6 +687,19 @@ nonisolated public enum AgentChatError: Error, Sendable, Equatable {
     case notReady(String)
 }
 
+/// The folders of a session were changed (`AgentChatClient.changeFolders`).
+nonisolated public struct AgentChatFolderChange: Sendable, Equatable {
+    /// The session is a new one, as nothing was said in the one before.
+    public var sessionID: String?
+    /// Its settings as they are now: what they were, where the agent still has that.
+    public var options: [AgentChatConfigOption]
+
+    public init(sessionID: String? = nil, options: [AgentChatConfigOption]) {
+        self.sessionID = sessionID
+        self.options = options
+    }
+}
+
 /// One chat with one agent program. Implementations are actors (or otherwise thread-safe); every call may be made
 /// from the main actor.
 public protocol AgentChatClient: AnyObject, Sendable {
@@ -703,6 +730,10 @@ public protocol AgentChatClient: AnyObject, Sendable {
     /// "false"). Returns the whole list as it is now (also sent as a `.configOptions` event). Throws when the agent
     /// refuses; the old value then stays.
     func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption]
+    /// (Folders in any chat) From the next message on the session has these folders beside its own (`addedFolders`): the whole list, so a
+    /// shorter one takes a folder out. Only when `AgentChatAgentInfo.changesFolders` (or before the first message, for an agent that
+    /// takes extra roots), and never while a turn runs: that would end it.
+    func changeFolders(_ folders: [URL]) async throws -> AgentChatFolderChange
     /// (Session history) One page of the agent's own sessions (ACP `session/list` with no folder filter, codex
     /// `thread/list`). Only when `AgentChatAgentInfo.canListSessions`; call after `start()`.
     func listSessions(cursor: String?) async throws -> AgentChatSessionPage
@@ -743,6 +774,10 @@ extension AgentChatClient {
     /// Clients without settings (test doubles) refuse every change.
     public func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
         throw AgentChatError.protocolError("This agent has no settings to change.")
+    }
+
+    public func changeFolders(_ folders: [URL]) async throws -> AgentChatFolderChange {
+        throw AgentChatError.protocolError("This agent can't take other folders into a chat that goes on.")
     }
 
     public func listSessions(cursor: String?) async throws -> AgentChatSessionPage {

@@ -932,6 +932,58 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertNil(link.options(in: chat))
     }
 
+    /// Bug class: a folder that jumps back, stays where the Mac didn't take it, or is asked for where nothing knows of it.
+    @MainActor func testFoldersComeAndGoInAChat() async throws {
+        let mac = FakeMac(), link = known(mac), first = RemoteChatFolder(path: "/Users/dana/code/app", name: "app", isFirst: true)
+        let new = RemoteChatFolder(path: "/Users/dana/notes", name: "notes")
+        func paths() -> [String] { link.folders(in: chat).map(\.path) }
+        func asked() -> [RemoteFolderChange] { mac.requests.compactMap { if case .chatFolder(_, chat, new.path, let change) = $0 { change } else { nil } } }
+        link.wake()
+        link.watch(chat)
+        await wait("chat") { link.isFresh && link.chats[chat] != nil }
+        var kept = try XCTUnwrap(link.chats[chat])
+        kept.state.folder = "~/code/app"
+        mac.send(.chat(kept))
+        await wait("an older Aere's one folder") { paths() == ["~/code/app"] }
+        link.change(new, .add, in: chat)
+        XCTAssertFalse(link.hasPresses || link.changesFolders(in: chat), "an Aere from before that")
+
+        link.sleep()
+        mac[\.takesFolders] = true
+        link.wake()
+        await wait("it can") { link.isFresh && link.takesFolders }
+        XCTAssertFalse(link.changesFolders(in: chat), "not while the chat is asleep")
+        func say(_ folders: [RemoteChatFolder]) {
+            kept.revision += 1
+            kept.state.folders = folders
+            mac.send(.chat(kept))
+        }
+        say([first])
+        await wait("awake") { link.changesFolders(in: chat) }
+
+        link.change(first, .remove, in: chat)
+        link.change(first, .add, in: chat)
+        link.change(first, .ownCopy(true), in: chat)
+        XCTAssertFalse(link.hasPresses, "the one it began in stays as it is")
+        link.change(new, .add, in: chat)
+        XCTAssertEqual(paths(), [first.path, new.path], "at once")
+        await wait("taken") { !link.hasPresses }
+        XCTAssertEqual(paths(), [first.path, new.path], "the answer comes before the chat says so")
+        say([first, new])
+        await wait("said") { link.chats[chat]?.state.folders?.count == 2 && link.folderPresses.isEmpty }
+        XCTAssertEqual(paths(), [first.path, new.path])
+
+        mac[\.refusal] = "Not now."
+        link.change(new, .remove, in: chat)
+        XCTAssertEqual(paths(), [first.path])
+        await wait("refused") { link.pickProblem(in: chat) == "Not now." }
+        XCTAssertEqual(paths(), [first.path, new.path], "it goes back")
+        XCTAssertEqual(asked(), [.add, .remove])
+
+        link.startChat(agent: "claude", text: "Hello", folder: first.path, more: [new])
+        await wait("a new one has both") { mac.requests.contains { if case .newChat(_, _, first.path, _, _, let setup, _, _) = $0 { setup?.folders == [new] } else { false } } }
+    }
+
     /// Bug class: an agent that never asks any more, and nobody was warned.
     @MainActor func testAModeThatNeverAsksIsOnlyPickedByWhoWasWarned() async {
         let mac = FakeMac(), link = known(mac)

@@ -24,27 +24,27 @@ names in code; plain-language settings; anything missing is set up for the perso
   sidebar's own scrolling. Opening one to read it doesn't move it. Closed and deleted chats and a project's threads aren't
   listed (`ProjectSpaces.savedChats`). Rows are made as they come into view (`ProjectSectionView.fillChats`).
   Pictures: [top](images/agent-chat-list/01-list-top.png), [end](images/agent-chat-list/02-list-end.png).
-- *(Gone: the "Work in" card, later + ▸ Folder; the folder line below has the same choices since 2026-12-25.)* **Work in** at the top of the picker (`AgentPaneWorkplacePicker`): a folder button (recent folders, "Choose a
-  folder…", "No folder"). For a git project, two choices: **Its own copy** (default) or **In this folder**. A plain
-  folder: the chat works in it. Without Apple's developer tools (no git), a git project can only be worked in
-  directly, and the picker offers Apple's own installer (`xcode-select --install`, no password). The recent folders and the
-  choice are remembered (`aere.agentPane.recentFolders`, `.workMode`: paths only).
 - **The chat's name** *(2026-12-25)*: the best there is wins (`AgentChatTitle.Source`): the name the person gave it, the title its
   agent gives it, a short one from the Mac's on-device model, else the first words of its first message, tidied ("can you
   please fix the login page. it…" → "Fix the login page"). While a better one is on its way a small pen stands for it, in the
   header and the sidebar, and then the name writes itself in. A new chat has no name, so its header is empty.
 - **No state in the header** *(2026-12-25)*: "ready", "working" and the clock are gone. The working line in the chat, Cue and the
   sidebar say it; VoiceOver has it as the pane's value.
-- **The folder line** *(2026-12-25; it was under the chat's name)* is under the message box (`AgentPaneFolderLine`). A new chat says
-  "Add folder"; Aere never picks one by itself, and the last one isn't used again unless it is picked (one picked
-  for words that aren't sent yet comes back with them). Its menu has "No folder", the
-  recent folders, "Open a Folder…" and a search of the folders on this Mac (Spotlight, `AgentFolderFinder`; in the play-tests it
-  found nothing in Documents, most likely because macOS hadn't let that copy of Aere see it, so the folders of the profile's projects and
-  earlier chats, and the folders those are in, are matched by name too; with nothing found, Return is "Open a Folder…"). For a git project a
-  second choice stands beside it: **Own copy** ("You merge it", the default) or **Your files** ("Changes them"); without Apple's
-  developer tools it offers them. Only how the agent works there is remembered.
-- **Once a chat has started its folder stays**: agents keep a session by the folder it ran in, so it can't be moved. The line then has
-  "Show in Finder" and "New Chat in Another Folder", and says when it is an own copy. A chat without a folder, and a project's chats, have no line.
+- **Folders are in one place, + ▸ Folder** *(2026-12-29, from a [mockup](https://claude.ai/artifact/9kE7irG2eNYdwTMxgmDdP4); before, a line
+  under the message box)*. Nothing under the box or in the header names one; the + menu's Folder tile counts them. The menu
+  (`AgentFolderPicker`, menu `workIn`) has the chat's folders on top, ticked, then the ones used last, "Open a Folder…" and a search of
+  the folders on this Mac (Spotlight, `AgentFolderFinder`; in the play-tests it found nothing in Documents, most likely because macOS
+  hadn't let that copy of Aere see it, so the folders of the profile's projects and earlier chats, and the folders those are in, are matched
+  by name too; with nothing found, Return is "Open a Folder…"). It stays open after a pick, and Esc or its arrow goes back a step.
+  Aere never picks a folder by itself, and the last one isn't used again unless it is picked (one picked for words that aren't sent
+  yet comes back with them).
+- **A ticked folder opens its own page** (menu `folder`): for a git project **Own copy** ("You merge it", the default) or **Your files**
+  ("Changes them") until its agent has it, without Apple's developer tools an offer of those; Show in Finder; Add to *project* in a project's chat; Remove.
+  Only the recent folders and how the agent works there are remembered (`aere.agentPane.recentFolders`, `.workMode`).
+- **Any chat takes more folders, also after it started**: plain chats, a project's threads and its coordinator. They are that chat's only.
+  One picked while the agent works is dashed and joins with the next message; nothing is said about it in the message.
+- **The folder a chat began in stays**: agents keep a session by the folder it ran in. Its page then has "Show in Finder" and "New Chat in
+  Another Folder". In a new chat the first folder picked is that one, and one that is removed gives its place to the next.
 - **A chat without a folder** works in an empty one of its own (`AgentChatFolders`, `~/.aere/chats/aere-agent-chat-<uuid>`), never among
   the person's files. What its agent makes there stays until the chat is deleted (it was gone with every close before); an empty
   folder goes when the chat closes. Its right-click menu in the sidebar has "Show Files in Finder" once there are some.
@@ -61,6 +61,18 @@ names in code; plain-language settings; anything missing is set up for the perso
   current directory and the folder in ACP `session/new` / codex `thread/start`. **Aere offers no file-system
   capability for it** (`AgentPaneLauncher` makes the client with `projectFolder: nil`), so the agent reads and writes
   with its own tools, exactly as in Terminal.
+- **Folders added to a chat** *(2026-12-29)*: `AgentPaneChat.addedFolders` (`AgentChatFolder`, kept with the chat in
+  `AgentPaneRecentChats` and, for a project's, in its file). Before a message goes, `joinFolders` makes the copies that are missing and
+  gives the agent the whole list as it is now, `AgentChatClient.changeFolders`, in the agent's own way:
+  - ACP agents that say they can: `session/resume` with `additionalDirectories`, in the same process. Tried 2026-12-29: Claude Code
+    2.1.352 and Antigravity 1.6.5 keep the conversation and read and write there. The answer has the agent's default settings, so the
+    chat's model and mode are set again before anyone sees them. Before the first message there is nothing to resume:
+    `session/new` once more.
+  - Codex: `runtimeWorkspaceRoots` with the next `turn/start` (0.179.0). It keeps a folder until a list without it comes.
+  - An agent that can't gets the folder's path once, with the next message, as a dropped folder is.
+  - **Never while a turn runs, nor while something it started still runs**: Claude Code and Antigravity end the turn as "cancelled".
+  - "Always allow" in a project doesn't reach an added folder. Taken out, a folder's copy stays until the chat ends, since it may hold
+    work; `AgentFolderUse` knows of it.
 - **Titles** *(2026-12-25)*: Aere never asks an agent for a title and starts none differently to get one.
   - Agents that name their sessions say so: ACP's `session_info_update` (Claude Code, OpenCode), Codex's `thread/name/updated`, which
     comes only when someone names the thread. They arrive as `AgentChatEvent.title`. Placeholders ("New session - …") and the message

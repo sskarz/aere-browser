@@ -7,13 +7,9 @@
 //    • (2026-12-16) No chat strip any more: the sidebar's Chats lists the chats (Sanskar: "we already have that in the
 //      sidebar"), the new chat box's Recent lists the open ones with their state, and the header says which chat is on
 //      screen (its name).
-//    • (2026-12-25) Where a new chat outside a project works is picked in the line under the message box
-//      (`AgentPaneFolderLine`); a project's folders are set in its Context tab.
+//    • Where a chat works is picked in + ▸ Folder (`AgentFolderPicker`); a project's own folders are set in its Context tab.
 //    • `AgentPaneChatStatus`: the one vocabulary for a chat's state (the Recent rows' and the sidebar's line, the tests'
 //      word): Working, Needs you, Waiting for memory to free up, Resting, Ready, Starting, Failed.
-//
-//  Identifiers (tests): the folder line `aere.agentPane.workplace` (+ `.mode`); its menus' rows
-//  `aere.agentPane.workIn.recent.<n>` / `.found.<n>` / `.choose` / `.none` / `.ownCopy` / `.sameFolder` / `.installTools`.
 //
 
 import AereAgentKit
