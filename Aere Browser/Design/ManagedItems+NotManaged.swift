@@ -18,7 +18,7 @@ nonisolated extension ManagedItems {
     ]
 
     static let notManagedRows: [NotManaged] = [
-        .init(source: .row("ProjectSharedToolRowView"), reason: "A switch for this project. The server itself is the agent’s (Agent's MCP server)."),
+        .init(source: .row("ProjectAgentItemRowView"), reason: "A switch for this project. The plugin, server or skill itself is the agent’s (Agent's plugin, Agent's MCP server, Agent's skill, command or helper agent)."),
         .init(source: .row("ProjectMovableToolRowView"), reason: "An agent’s own server in the “Add a tool” card, to move into the project. The server itself is the agent’s (Agent's MCP server)."),
         .init(source: .row("SettingsRowView"), reason: "A line of Settings: a setting with its switch, menu or button."),
         .init(source: .row("ProjectModelsView.Row"), reason: "A setting of the project: the coordinator’s model or the threads’, changed from its button’s menu."),

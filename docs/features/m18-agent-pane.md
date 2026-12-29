@@ -275,7 +275,7 @@ Copilot has clear, status, copy, help and exit. Codex's native calls: compact, r
 
 ## Tools & skills
 
-A sheet (`AgentToolsSheetController`, `aere.agentTools`) from an agent's row in Settings, or `/mcp` in a chat whose agent lists none. It
+(In Settings an agent's row opens [Plugins & Skills](agent-plugins.md) since 2026-12-29.) A sheet (`AgentToolsSheetController`, `aere.agentTools`) from `/mcp` in a chat whose agent lists none. It
 shows what the agent really has, read and changed through **the agent's own command line**, never a list of Aere's. The commands and skill
 folders per agent are in the headers of `AgentToolsHarnesses.swift` and `AgentToolsSkills.swift`. Copilot has none.
 
