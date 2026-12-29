@@ -62,7 +62,7 @@ extension AppModel {
         let pages = [path.last, panel.flatMap { _ in self.pages(of: tab).last }]
         switch box {
         case .new: return tab == .chats && path.isEmpty
-        case .newProject: return path.last == .newProject
+        case .newProject: if case .newProject? = path.last { return true } else { return false }
         case .thread(let mac, let project): return path.last == .newThread(mac: mac, project)
         case .chat(let mac, let project, let chat):
             let id = chat ?? shown[mac]?.project(project)?.coordinator?.id
