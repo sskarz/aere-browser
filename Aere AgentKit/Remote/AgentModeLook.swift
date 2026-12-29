@@ -20,8 +20,12 @@ nonisolated public enum AgentModeLook: String, CaseIterable, Sendable {
     /// Asks nothing.
     case free
 
+    /// Before the name of a mode the person made or Aere doesn't know (Codex's permission profiles): that says nothing of what it allows.
+    public static let ownProfile = "profile:"
+
     /// `value` and `name`: the mode's, as the agent lists it.
     public init?(value: String, name: String) {
+        if value.hasPrefix(Self.ownProfile) { return nil }
         let words = (value + " " + name).lowercased()
         func has(_ any: [String]) -> Bool { any.contains { words.contains($0) } }
         if has(["bypass", "autopilot", "yolo", "full", "danger", "never", "skip", "unrestricted"]) { self = .free }

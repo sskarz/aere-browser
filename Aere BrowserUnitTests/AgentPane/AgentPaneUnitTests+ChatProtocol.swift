@@ -300,6 +300,40 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    /// (2026-12-29) A Codex that lists its modes: what the organization rules out is gone, the person's own and one Aere never heard of are
+    /// there under their names, and Auto works in the person's own profile for a folder.
+    func testCodexsModesComeFromCodex() async throws {
+        let (client, log, _) = try await startFake(codex: true, ["--reviews", "--network", "--profiles"], scratch: try makeScratch())
+        let options = await waitOptions(log)
+        let permissions = try XCTUnwrap(options.first { $0.id == CodexAppServerClient.permissionOptionID })
+        XCTAssertEqual(permissions.choices.map(\.value), ["read-only", "ask", "auto", "profile:mine", "profile:auto-free", "profile::newer"])
+        XCTAssertEqual(permissions.choices.suffix(3).map(\.name), ["mine", "auto-free", "newer"])
+        XCTAssertEqual(permissions.choices[3].description, "Keeps the secrets out")
+        XCTAssertEqual(AgentPanePermissionDefault.auto.match(permissions), "auto")
+        for (mode, reviewer, limits) in [("auto", "auto_review", #""permissions": "mine""#), ("read-only", "user", #""type": "readOnly""#),
+                                         ("profile::newer", "user", #""permissions": ":newer""#)] {
+            _ = try await client.setConfigOption(CodexAppServerClient.permissionOptionID, value: mode)
+            let before = log.text.count
+            try await ask(client, "settings")
+            let isThere = await waitUntil { log.text.dropFirst(before).contains("settings: {") }
+            XCTAssertTrue(isThere)
+            let said = String(log.text.dropFirst(before))
+            for part in [#""approvalPolicy": "on-request""#, "\"approvalsReviewer\": \"\(reviewer)\"", limits] { XCTAssertTrue(said.contains(part), "\(mode): \(said)") }
+            XCTAssertFalse(said.contains("permissions") && said.contains("sandboxPolicy"), "Codex refuses both together: \(said)")
+        }
+        do {
+            _ = try await client.setConfigOption(CodexAppServerClient.permissionOptionID, value: "full-access")
+            XCTFail("the organization rules it out")
+        } catch {}
+        await client.close()
+    }
+
+    /// The person's settings for work in a folder go along whole, those Codex gets later too.
+    func testCodexsFolderSettingsGoAlongWhole() {
+        let policy = CodexAppServerClient.workspacePolicy(["network_access": true, "writable_roots": ["/tmp/a"], "exclude_slash_tmp": false, "some_later_key": 3, "unset": NSNull()])
+        XCTAssertEqual(policy as NSDictionary, ["type": "workspaceWrite", "networkAccess": true, "writableRoots": ["/tmp/a"], "excludeSlashTmp": false, "someLaterKey": 3] as NSDictionary)
+    }
+
     /// An organization that rules the reviewer out: Auto is again the mode that asks the person, and there is no second one.
     func testCodexWithoutItsReviewerAsksThePerson() async throws {
         let (client, log, _) = try await startFake(codex: true, ["--reviews", "--no-own-reviewer"], scratch: try makeScratch())

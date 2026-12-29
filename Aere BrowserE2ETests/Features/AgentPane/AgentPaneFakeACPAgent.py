@@ -171,6 +171,9 @@ DEV_INSTRUCTIONS = arg_value("--dev-instructions")
 # codex: it says who answers its requests, and has a reviewer of its own (0.180); --no-own-reviewer: the organization rules that out;
 # --network: the person's own config lets commands use the network.
 REVIEWS = "--reviews" in args
+# --profiles: it lists its permission modes (0.180), two pages of them, with one of the person's own, their default; the organization rules
+# out Full access.
+PROFILES = "--profiles" in args
 REVIEWER = {"approvalsReviewer": "user"} if REVIEWS else {}
 NO_CONFIG_READ = "--no-config-read" in args
 # codex: the names of the servers in the person's own config, comma separated. A thread that names another without saying
@@ -968,7 +971,7 @@ def cx_prompt(msg):
     thread = state["thread"]
     turn_id = "turn-%d" % state["turn"]
     text = " ".join(i.get("text", "") for i in msg["params"]["input"] if i.get("type") == "text")
-    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "approvalsReviewer", "sandboxPolicy")}
+    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "approvalsReviewer", "sandboxPolicy", "permissions")}
     cancelled.clear()
     send({"id": msg["id"], "result": {"turn": {"id": turn_id, "status": "inProgress", "items": []}}})
     cx_notify("turn/started", {"threadId": thread, "turn": {"id": turn_id, "status": "inProgress", "items": []}})
@@ -1307,6 +1310,7 @@ def codex_main():
         elif method == "config/read" and not NO_CONFIG_READ:
             state["config_read"] = msg.get("params") or {}
             send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "sandbox_workspace_write": {"network_access": True} if "--network" in args else None, "developer_instructions": DEV_INSTRUCTIONS,
+                                                         **({"default_permissions": "mine", "permissions": {"mine": {"extends": ":workspace"}}} if PROFILES else {}),
                                                          "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS}},
                                               "origins": {}}})
         elif method == "thread/start":
@@ -1323,7 +1327,13 @@ def codex_main():
             state["cwd"] = params.get("cwd")
             state["thread"] = new_session_id("thr") if SESSIONS_FILE else "thr-1"
             send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": params.get("cwd", "/"),
-                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER}})
+                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER,
+                                              **({"activePermissionProfile": {"id": "mine", "extends": ":workspace"}} if PROFILES else {})}})
+        elif method == "permissionProfile/list" and PROFILES:
+            first = not (msg.get("params") or {}).get("cursor")
+            named = [(":read-only", None, True), (":workspace", None, True), (":danger-full-access", None, False)] if first else [
+                ("mine", "Keeps the secrets out", True), ("auto-free", None, True), (":newer", None, True)]
+            send({"id": msg["id"], "result": {"data": [{"id": i, "description": d, "allowed": a} for i, d, a in named], "nextCursor": "2" if first else None}})
         elif method == "configRequirements/read" and REVIEWS:
             send({"id": msg["id"], "result": {"requirements": {"allowedApprovalsReviewers": ["user"]} if "--no-own-reviewer" in args else None}})
         elif method == "thread/approveGuardianDeniedAction" and REVIEWS:

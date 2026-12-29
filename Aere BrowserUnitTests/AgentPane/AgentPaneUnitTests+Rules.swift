@@ -38,6 +38,7 @@ extension AgentPaneUnitTests {
             ("default", "Default", .asks), ("acceptEdits", "Accept Edits", .edits), ("plan", "Plan Mode", .reads), ("bypassPermissions", "Bypass Permissions", .free),
             ("dontAsk", "Don\u{2019}t Ask", nil), ("accept-edits", "Accept edits", .edits), ("autopilot", "Autopilot", .free), ("build", "build", nil), ("config", "Your Codex config", nil),
         ]
+        XCTAssertNil(AgentModeLook(value: "profile:read-all", name: "read-all"))
         for (value, name, look) in modes { XCTAssertEqual(AgentModeLook(value: value, name: name), look, name) }
         for look in AgentModeLook.allCases { XCTAssertFalse(ScribbleGlyph(mode: look)?.path(in: CGRect(x: 0, y: 0, width: 18, height: 18), seed: 1).isEmpty ?? true, look.rawValue) }
     }
@@ -80,6 +81,7 @@ extension AgentPaneUnitTests {
                        ["read-only", "auto"], "Codex: its own settings may say never")
         XCTAssertEqual(allowed([("read-only", "Read only"), ("ask", "Ask for approval"), ("auto", "Auto"), ("full-access", "Full access")], usual: "full-access"),
                        ["read-only", "ask", "auto"], "a Codex with a reviewer")
+        XCTAssertEqual(allowed([("auto", "Auto"), ("profile:auto-read", "auto-read")], usual: "profile:auto-read"), ["auto"], "a name says nothing of what it allows")
         XCTAssertEqual(allowed([("build", "build"), ("plan", "plan"), ("mine", "mine")], usual: "build"), ["build", "plan"], "OpenCode's agents: back to the usual one")
         XCTAssertEqual(allowed([("agent", "Agent"), ("autopilot", "Autopilot"), ("plan", "Plan")], usual: "agent"), ["agent", "plan"])
         XCTAssertEqual(allowed([("yolo", "YOLO"), ("bypass", "Bypass")], usual: "bypass"), [], "not even as the usual one")
@@ -128,6 +130,7 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(AgentPanePermissionDefault.reopened("docs", in: option(["build", "plan", "docs"], now: "build")), "docs", "OpenCode's agents")
 
         XCTAssertEqual(AgentPanePermissionDefault.reopened("config", in: option(["config", "read-only", "auto"], now: "config")), "config", "the agent's own")
+        XCTAssertEqual(AgentPanePermissionDefault.reopened("profile:mine", in: option(["auto", "profile:mine"], now: "auto")), "profile:mine")
 
         AgentChatModes.clear()
         let few = AgentChatFacts(defaultsKey: AgentChatModes.defaultsKey, maxKept: 20)

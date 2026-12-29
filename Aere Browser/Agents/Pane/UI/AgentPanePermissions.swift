@@ -49,7 +49,7 @@ enum AgentPanePermissionDefault: String, CaseIterable {
     func match(_ option: AgentChatConfigOption) -> String? {
         guard !option.isBoolean else { return nil }
         func find(_ test: (String) -> Bool) -> String? {
-            option.choices.first { test(($0.value + " " + $0.name).lowercased()) }?.value
+            option.choices.first { !$0.value.hasPrefix(AgentModeLook.ownProfile) && test(($0.value + " " + $0.name).lowercased()) }?.value
         }
         let editWords = { (t: String) in t.contains("accept") || t.contains("edit") }
         switch self {
@@ -94,7 +94,7 @@ enum AgentPanePermissionDefault: String, CaseIterable {
             return option.currentValue == Self.plan.match(option) ? option.currentValue : nil
         }
         guard let choice = option.choices.first(where: { $0.value == last }), !neverAsks((choice.value + " " + choice.name).lowercased()) else { return nil }
-        return last == CodexAppServerClient.ownPermissionsID || Self.auto.match(option) == nil || allCases.contains { $0.match(option) == last }
+        return last == CodexAppServerClient.ownPermissionsID || last.hasPrefix(AgentModeLook.ownProfile) || Self.auto.match(option) == nil || allCases.contains { $0.match(option) == last }
             || mayBePickedFromAfar(choice, usual: nil) ? last : nil
     }
 
@@ -103,7 +103,7 @@ enum AgentPanePermissionDefault: String, CaseIterable {
     static func mayBePickedFromAfar(_ choice: AgentChatConfigOption.Choice, usual: String?) -> Bool {
         let text = (choice.value + " " + choice.name).lowercased()
         func has(_ words: [String]) -> Bool { words.contains { text.contains($0) } }
-        guard choice.value != CodexAppServerClient.ownPermissionsID,
+        guard choice.value != CodexAppServerClient.ownPermissionsID, !choice.value.hasPrefix(AgentModeLook.ownProfile),
               !neverAsks(text), !has(["full", "never", "allow", "dont", "don't", "don\u{2019}t", "danger", "skip", "unrestricted"]) else { return false }
         return choice.value == usual || has(["auto", "accept", "edit", "default", "ask", "manual", "read", "plan"])
     }

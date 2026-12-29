@@ -104,8 +104,13 @@ public actor CodexAppServerClient: AgentChatClient {
     public nonisolated static let permissionOptionID = "permissions"
     /// "Your Codex config": the person's own Codex settings, when none of the presets says the same.
     public nonisolated static let ownPermissionsID = "config"
-    /// `reviewer`: who answers what Codex asks for: the person (`user`), or Codex's own reviewer (`auto_review`).
-    private struct PermissionPreset { var value: String; var name: String; var detail: String; var approval: String; var sandbox: String; var reviewer: String }
+    /// `reviewer`: who answers what Codex asks for: the person (`user`), or Codex's own reviewer (`auto_review`). `profile`: which of
+    /// `permissionProfile/list` it works in.
+    private struct PermissionPreset {
+        var value: String, name: String, detail: String, approval: String, sandbox: String, reviewer: String
+        var profile: String { [Self.folder: ":workspace", "readOnly": ":read-only", "dangerFullAccess": ":danger-full-access"][sandbox] ?? "" }
+        static let folder = "workspaceWrite"
+    }
     /// (2026-12-27) As in Codex's own `/permissions`: "Ask for approval" and "Approve for me" (here "Auto") differ only in the
     /// reviewer. Auto used to leave the reviewer out, so it was one or the other by whether Codex trusted the folder.
     private nonisolated static let presets: [PermissionPreset] = [
@@ -121,7 +126,23 @@ public actor CodexAppServerClient: AgentChatClient {
     private nonisolated static let person = "user", ownReviewer = "auto_review"
     /// Who may answer Codex's requests here; empty with a Codex that has no reviewer. The person's organization can rule one out.
     private var reviewers: [String] = []
+    /// (2026-12-29) What Codex itself lists (`permissionProfile/list`), without what the person's organization rules out. Nil: a Codex that
+    /// doesn't know the question, and then `presets` are all there is.
+    private var profiles: [(id: String, detail: String?)]?
+    /// The profiles that aren't one of `presets`: the person's own, and any that Codex gets later.
+    private var ownProfiles: [(id: String, detail: String?)] {
+        (profiles ?? []).filter { profile in !Self.presets.contains { $0.profile == profile.id } }
+    }
+    private func ownProfile(_ value: String) -> String? { ownProfiles.first { AgentModeLook.ownProfile + $0.id == value }?.id }
+    /// The profile the thread came in, for the way back to the config; nil when it is in none that can be asked for by name.
+    private var configProfile: String?
+    /// The person's own profile for work in a folder, when their config names one: Auto and Ask for approval work in it, for a policy
+    /// would lose what it keeps out (a file nobody may read).
+    private var folderProfile: String?
     private var offeredPresets: [PermissionPreset] {
+        reviewedPresets.filter { preset in profiles?.contains { $0.id == preset.profile } ?? true }
+    }
+    private var reviewedPresets: [PermissionPreset] {
         guard reviewers.contains(Self.ownReviewer) else {
             // Without a reviewer of its own, Auto asks the person: that is "Ask for approval", under the name it had.
             return Self.presets.filter { $0.value != "ask" }.map { preset in
@@ -140,7 +161,7 @@ public actor CodexAppServerClient: AgentChatClient {
     private var chosenPermission: String?
     /// What `thread/start` reported (the person's Codex config), sent back when they return to "Your Codex config"
     /// after a preset: a turn's overrides stay for the turns after it, so leaving them out wouldn't undo the preset.
-    private var configApproval: String?
+    private var configApproval: Any?
     private var configSandbox: Any?
     private var configReviewer: String?
     /// A preset went out in a turn, so going back to the config has to be sent too.
@@ -513,9 +534,12 @@ public actor CodexAppServerClient: AgentChatClient {
     private func adoptThread(_ thread: [String: Any], options: AgentChatSessionOptions) async {
         chosenModel = (thread["model"] as? String) ?? options.model
         chosenEffort = thread["reasoningEffort"] as? String
-        configApproval = thread["approvalPolicy"] as? String
+        configApproval = thread["approvalPolicy"].flatMap { $0 is NSNull ? nil : $0 }
         configSandbox = thread["sandbox"]
         configReviewer = thread["approvalsReviewer"] as? String
+        await readProfiles()
+        let active = (thread["activePermissionProfile"] as? [String: Any])?["id"] as? String
+        configProfile = profiles?.contains { $0.id == active } == true ? active : nil
         await readLimits()
         configPermission = preset(approval: thread["approvalPolicy"], sandbox: thread["sandbox"], reviewer: configReviewer)
         await loadModels()
@@ -548,21 +572,67 @@ public actor CodexAppServerClient: AgentChatClient {
             let allowed = (answer?["requirements"] as? [String: Any])?["allowedApprovalsReviewers"] as? [String]
             reviewers = [Self.person, Self.ownReviewer].filter { allowed?.contains($0) ?? true }
         }
-        workspacePolicy = nil
+        (workspacePolicy, folderProfile) = (nil, nil)
         let reported = Self.sandboxPolicy(configSandbox)
-        if let answer = try? await call("config/read", sessionCwd.map { ["cwd": $0] } ?? [:], timeout: Self.requestTimeout)?.object,
-           let own = (answer["config"] as? [String: Any])?["sandbox_workspace_write"] as? [String: Any] {
+        let config = (try? await call("config/read", sessionCwd.map { ["cwd": $0] } ?? [:], timeout: Self.requestTimeout)?.object)?["config"] as? [String: Any]
+        if let own = config?["default_permissions"] as? String, ownProfiles.contains(where: { $0.id == own }),
+           Self.isForAFolder(own, in: config?["permissions"] as? [String: Any] ?? [:])
+            || (configProfile == own && reported?["type"] as? String == PermissionPreset.folder) {
+            folderProfile = own
+        }
+        if let own = config?["sandbox_workspace_write"] as? [String: Any] {
             workspacePolicy = Self.workspacePolicy(own)
         } else if reported?["type"] as? String == "workspaceWrite", reported?["networkAccess"] != nil {
             workspacePolicy = reported
         }
     }
 
-    /// Codex's `[sandbox_workspace_write]` as a turn's `sandboxPolicy`.
+    /// Whether a profile of the person's builds on Codex's own for work in a folder.
+    private nonisolated static func isForAFolder(_ profile: String, in config: [String: Any]) -> Bool {
+        var name = profile
+        for _ in 0..<10 {
+            guard let next = (config[name] as? [String: Any])?["extends"] as? String else { return false }
+            if next == ":workspace" { return true }
+            name = next
+        }
+        return false
+    }
+
+    /// `permissionProfile/list`, every page.
+    private func readProfiles() async {
+        profiles = nil
+        var found: [(id: String, detail: String?)] = [], cursor: String?
+        for page in 0..<10 {
+            var params: [String: Any] = [:]
+            if let sessionCwd { params["cwd"] = sessionCwd }
+            if let cursor { params["cursor"] = cursor }
+            guard let answer = try? await call("permissionProfile/list", params, timeout: Self.requestTimeout)?.object,
+                  let data = answer["data"] as? [[String: Any]] else {
+                if page == 0 { return }
+                break
+            }
+            for item in data {
+                guard let id = item["id"] as? String, !id.isEmpty, item["allowed"] as? Bool != false, !found.contains(where: { $0.id == id }) else { continue }
+                found.append((id, (item["description"] as? String).map { AgentChatText.line($0) }))
+            }
+            guard let next = answer["nextCursor"] as? String, !next.isEmpty, next != cursor else { break }
+            cursor = next
+        }
+        profiles = Array(found.prefix(AgentChatConfigParsing.maxChoices))
+    }
+
+    /// Codex's `[sandbox_workspace_write]` as a turn's `sandboxPolicy`: the same settings under the names a turn has for them
+    /// (`network_access` → `networkAccess`), those Codex gets later too. Asking for its `:workspace` by name would leave them out.
     nonisolated static func workspacePolicy(_ config: [String: Any]) -> [String: Any] {
-        func isOn(_ key: String) -> Bool { config[key] as? Bool ?? false }
-        return ["type": "workspaceWrite", "writableRoots": config["writable_roots"] as? [String] ?? [], "networkAccess": isOn("network_access"),
-                "excludeTmpdirEnvVar": isOn("exclude_tmpdir_env_var"), "excludeSlashTmp": isOn("exclude_slash_tmp")]
+        var policy: [String: Any] = [:]
+        for (key, value) in config where !(value is NSNull) { policy[camelCased(key, by: "_")] = value }
+        policy["type"] = PermissionPreset.folder
+        return policy
+    }
+
+    private nonisolated static func camelCased(_ name: String, by separator: Character) -> String {
+        let parts = name.split(separator: separator)
+        return (parts.first.map(String.init) ?? "") + parts.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
     }
 
     /// `model/list`, every page (Codex pages it), hidden models included so a hidden model the person's own Codex
@@ -603,9 +673,7 @@ public actor CodexAppServerClient: AgentChatClient {
     nonisolated static func sandboxPolicy(_ reported: Any?) -> [String: Any]? {
         if let object = reported as? [String: Any], object["type"] is String { return object }
         guard let mode = reported as? String, !mode.isEmpty else { return nil }
-        let parts = mode.split(separator: "-").map(String.init)
-        guard let first = parts.first else { return nil }
-        return ["type": first + parts.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()]
+        return ["type": camelCased(mode, by: "-")]
     }
 
     /// The preset matching what Codex reports (`approvalPolicy` string, `sandbox` policy object or mode string, `approvalsReviewer`).
@@ -621,6 +689,8 @@ public actor CodexAppServerClient: AgentChatClient {
 
     private func permissionOption() -> AgentChatConfigOption {
         var choices: [AgentChatConfigOption.Choice] = offeredPresets.map { .init(value: $0.value, name: $0.name, description: $0.detail) }
+        // (Codex's own are ":read-only"; one it gets later reads without the colon.)
+        choices += ownProfiles.map { .init(value: AgentModeLook.ownProfile + $0.id, name: AgentChatText.line($0.id.hasPrefix(":") ? String($0.id.dropFirst()) : $0.id), description: $0.detail) }
         let fromConfig = configPermission ?? Self.ownPermissionsID
         if fromConfig == Self.ownPermissionsID {
             choices.insert(.init(value: Self.ownPermissionsID, name: "Your Codex config", description: "However your Codex settings say"), at: 0)
@@ -676,7 +746,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 }
                 chosenPermission = nil
             } else {
-                guard offeredPresets.contains(where: { $0.value == value }) else {
+                guard offeredPresets.contains(where: { $0.value == value }) || ownProfile(value) != nil else {
                     throw AgentChatError.protocolError("\(value) isn't a Codex permission setting.")
                 }
                 chosenPermission = value
@@ -740,13 +810,25 @@ public actor CodexAppServerClient: AgentChatClient {
         var params: [String: Any] = [:]
         if let chosenPermission, let preset = offeredPresets.first(where: { $0.value == chosenPermission }) {
             params["approvalPolicy"] = preset.approval
-            params["sandboxPolicy"] = preset.sandbox == "workspaceWrite" ? workspacePolicy ?? Self.workspacePolicy([:]) : ["type": preset.sandbox]
+            if preset.sandbox != PermissionPreset.folder {
+                params["sandboxPolicy"] = ["type": preset.sandbox]
+            } else if let folderProfile {
+                params["permissions"] = folderProfile
+            } else {
+                params["sandboxPolicy"] = workspacePolicy ?? Self.workspacePolicy([:])
+            }
             if let reviewer = reviewers.contains(preset.reviewer) ? preset.reviewer : reviewers.first { params["approvalsReviewer"] = reviewer }
+            presetSent = true
+        } else if let chosenPermission, let profile = ownProfile(chosenPermission) {
+            // It says what Codex may reach. Who is asked is as in the person's config, whatever mode came before.
+            params["permissions"] = profile
+            if let configApproval { params["approvalPolicy"] = configApproval }
+            if let configReviewer { params["approvalsReviewer"] = configReviewer }
             presetSent = true
         } else if presetSent, let configApproval, let policy = Self.sandboxPolicy(configSandbox) {
             // Back to the person's own config after a preset: send what the thread started with.
             params["approvalPolicy"] = configApproval
-            params["sandboxPolicy"] = policy
+            if let configProfile { params["permissions"] = configProfile } else { params["sandboxPolicy"] = policy }
             if let configReviewer { params["approvalsReviewer"] = configReviewer }
             presetSent = false
         }
@@ -970,8 +1052,7 @@ public actor CodexAppServerClient: AgentChatClient {
         if let model = models.first(where: { $0.id == chosenModel })?.name ?? chosenModel {
             lines.append("- Model: \(model)" + (chosenEffort.map { " (\($0) reasoning)" } ?? ""))
         }
-        let permission = chosenPermission.flatMap { value in offeredPresets.first { $0.value == value }?.name }
-            ?? configPermission.flatMap { value in offeredPresets.first { $0.value == value }?.name } ?? "Your Codex config"
+        let permission = permissionOption().currentName
         lines.append("- Permissions: \(permission)")
         if let sessionCwd { lines.append("- Folder: \(sessionCwd)") }
         lines.append("- Account: " + (signedInWithChatGPT ? "ChatGPT" : "API key"))
