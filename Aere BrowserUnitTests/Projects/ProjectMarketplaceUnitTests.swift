@@ -190,11 +190,31 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         var all: [String] { lock.withLock { names } }
     }
 
-    private nonisolated final class Load: @unchecked Sendable {
+    /// Requests that are held until the test lets them go.
+    private nonisolated final class Held: @unchecked Sendable {
         private let lock = NSLock()
         private var began = 0, running = 0, most = 0
-        func begin() { lock.withLock { began += 1; running += 1; most = max(most, running) } }
-        func end() { lock.withLock { running -= 1 } }
+        private var isOpen = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        func pass() async {
+            lock.withLock { began += 1; running += 1; most = max(most, running) }
+            await withCheckedContinuation { one in
+                let goesOn = lock.withLock {
+                    if !isOpen { waiting.append(one) }
+                    return isOpen
+                }
+                if goesOn { one.resume() }
+            }
+            lock.withLock { running -= 1 }
+        }
+        func open() {
+            let all = lock.withLock {
+                isOpen = true
+                defer { waiting = [] }
+                return waiting
+            }
+            all.forEach { $0.resume() }
+        }
         var count: Int { lock.withLock { began } }
         var peak: Int { lock.withLock { most } }
     }
@@ -230,43 +250,37 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertEqual(reading.list.count, 40, "the others have their names")
     }
 
-    func testOpenAIsManifestsAreAskedForEightAtATime() async throws {
-        let file = manyPlugins(24), manifest = Data(#"{"version": "1"}"#.utf8), load = Load()
-        let reading = try await ProjectMarketplace.codexPublicList { path in
-            if path == ProjectPluginCatalog.codexFile { return file }
-            load.begin()
-            defer { load.end() }
-            try await Task.sleep(for: .milliseconds(20))
-            return manifest
-        }
-        XCTAssertTrue(reading.isWhole)
-        XCTAssertEqual(load.count, 24)
-        XCTAssertGreaterThan(load.peak, 1, "manifests are read side by side")
-        XCTAssertLessThanOrEqual(load.peak, 8, "eight at a time")
-    }
-
-    func testCancellingOpenAIsMarketplaceStopsAskingForManifests() async throws {
-        let file = manyPlugins(40), manifest = Data(#"{"version": "1"}"#.utf8), load = Load()
-        let task = Task {
+    private func readManifests(of count: Int, held: Held) -> Task<ProjectMarketplace.Reading, Error> {
+        let file = manyPlugins(count), manifest = Data(#"{"version": "1"}"#.utf8)
+        return Task {
             try await ProjectMarketplace.codexPublicList { path in
                 if path == ProjectPluginCatalog.codexFile { return file }
-                load.begin()
-                defer { load.end() }
-                try await Task.sleep(for: .seconds(10))
+                await held.pass()
                 return manifest
             }
         }
-        // (Wait until the eight on their way have started.)
-        var waits = 0
-        while load.count < 8 && waits < 500 {
-            try await Task.sleep(for: .milliseconds(10))
-            waits += 1
-        }
-        XCTAssertEqual(load.count, 8)
+    }
+
+    func testOpenAIsManifestsAreAskedForEightAtATime() async throws {
+        let held = Held(), task = readManifests(of: 24, held: held)
+        let areEight = await waitUntil { held.count == 8 }
+        held.open()
+        XCTAssertTrue(areEight, "eight are on their way at once")
+        let reading = try await task.value
+        XCTAssertTrue(reading.isWhole)
+        XCTAssertEqual(held.count, 24)
+        XCTAssertEqual(held.peak, 8, "never more than eight side by side")
+    }
+
+    func testCancellingOpenAIsMarketplaceStopsAskingForManifests() async throws {
+        let held = Held(), task = readManifests(of: 40, held: held)
+        let areEight = await waitUntil { held.count == 8 }
         task.cancel()
+        held.open()
+        XCTAssertTrue(areEight)
         let outcome = await task.result
         XCTAssertThrowsError(try outcome.get()) { XCTAssertTrue($0 is CancellationError, "cancelled, not failed: \($0)") }
-        XCTAssertEqual(load.count, 8, "no more are asked for after cancelling")
+        XCTAssertEqual(held.count, 8, "no more are asked for after cancelling")
     }
 
     /// A list that fails is asked for again by itself, not before two minutes, and the good ones stay for their hour.
