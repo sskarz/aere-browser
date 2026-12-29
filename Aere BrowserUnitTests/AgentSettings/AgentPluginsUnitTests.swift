@@ -850,9 +850,8 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         Odd: Aere can’t tell what it runs.
         Bare: Aere can’t tell what it runs.
         """)
-        let many = (1...10).map { AgentPluginsBoard.Runs(name: "P\($0)") }
-        XCTAssertTrue(AgentPluginsBoard.bringOverQuestion(many).hasSuffix("P8: Aere can’t tell what it runs.\nP9 and P10 may run something by themselves too."), "all are named")
 
+        board.agent = .antigravity
         let page = AgentPluginsPage(frame: .zero, board: board)
         func imports() -> Int { antigravity.calls.count { $0 == ["plugin", "import", "claude"] } }
         func over() async {
@@ -862,9 +861,18 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         page.bringOver()
         await over()
         XCTAssertEqual(imports(), 0, "not before the person said yes")
-        ItemDeleteConfirm.last?.cancel()
+        let asked = ItemDeleteConfirm.last
+        XCTAssertNotNil(asked?.onDelete)
+        asked?.cancel()
         await over()
         XCTAssertEqual(imports(), 0)
+
+        // Another agent's page was opened meanwhile.
+        page.bringOver()
+        board.agent = .claude
+        await over()
+        XCTAssertTrue(ItemDeleteConfirm.last === asked, "no question about Antigravity there")
+        board.agent = .antigravity
 
         // Another one came while the question was up: it is asked about too.
         has(["docs", "format"])

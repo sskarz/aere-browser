@@ -486,12 +486,12 @@ final class AgentPluginsPage: SettingsFormView {
     /// Their pages were never open here: what they run by themselves is said first.
     func bringOver() {
         guard bringing == nil, board.look(.antigravity).busy[AgentPluginsBoard.bringing] == nil else { return }
-        say("Looking inside Claude Code’s plugins…")
         bringOver(knowing: [])
     }
 
     /// `said`: what the person said yes to. Something else by now is asked about again.
     private func bringOver(knowing said: [AgentPluginsBoard.Runs]) {
+        say("Looking inside Claude Code’s plugins…")
         bringing = Task { @MainActor [weak self, board] in
             defer { self?.bringing = nil }
             let runs: [AgentPluginsBoard.Runs]
@@ -501,6 +501,8 @@ final class AgentPluginsPage: SettingsFormView {
             }
             guard let self else { return }
             guard runs.contains(where: { !said.contains($0) }) else { return self.bringThemOver() }
+            // (Another agent's page is open by now: a question about this one would come out of nowhere.)
+            guard self.kind == .antigravity else { return }
             ItemDeleteConfirm.ask(AgentPluginsBoard.bringOverQuestion(runs), identifier: "aere.plugins.bringAsk", deleteTitle: "Bring Over", destructive: false, at: self.plusButton) { [weak self] in
                 self?.bringOver(knowing: runs)
             }

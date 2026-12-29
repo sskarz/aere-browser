@@ -324,11 +324,9 @@ extension AgentPluginsBoard {
         return all == ProjectPluginContents() ? nil : Runs(name: plugin.name, contents: all)
     }
 
-    /// What the person is asked before they come: a line for each that does something by itself, and those after the first few by name.
+    /// What the person is asked before they come: a line for each that does something by itself.
     static func bringOverQuestion(_ runs: [Runs]) -> String {
-        let most = 8, rest = runs.dropFirst(most).map(\.name)
-        var lines = runs.prefix(most).map { "\($0.name): \($0.contents.map(ProjectPluginWords.byItself) ?? "Aere can’t tell what it runs")." }
-        if !rest.isEmpty { lines.append("\(rest.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) may run something by \(rest.count == 1 ? "itself" : "themselves") too.") }
+        let lines = runs.map { "\($0.name): \($0.contents.map(ProjectPluginWords.byItself) ?? "Aere can’t tell what it runs")." }
         return "Bring Claude Code’s plugins over to Antigravity? \n" + lines.joined(separator: "\n")
     }
 

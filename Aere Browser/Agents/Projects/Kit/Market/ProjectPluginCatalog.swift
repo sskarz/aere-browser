@@ -208,16 +208,30 @@ nonisolated enum ProjectPluginCatalog {
     }
 
     /// `claude plugin list --available --json`: how often each was installed, the wider directory, and marketplaces the person
-    /// added to Claude Code themselves.
-    static func claudeList(_ data: Data) -> [ProjectPluginListing] {
+    /// added to Claude Code themselves. `homes`: where those are.
+    static func claudeList(_ data: Data, homes: [String: ProjectPluginSource] = [:]) -> [ProjectPluginListing] {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
-        return (object["available"] as? [[String: Any]] ?? []).compactMap { plugin in
-            switch plugin["marketplaceName"] as? String ?? "" {
+        return (object["available"] as? [[String: Any]] ?? []).compactMap { plugin -> ProjectPluginListing? in
+            // (A bare name is in a folder that only the marketplace's file names.)
+            if let place = plugin["source"] as? String, !place.hasPrefix(".") { return nil }
+            return switch plugin["marketplaceName"] as? String ?? "" {
             case "claude-plugins-official": listing(plugin, market: .claude, repo: claudeRepo, base: nil)
             case "anthropic-plugin-directory": listing(plugin, market: .directory, repo: nil, base: nil)
-            case let name: listing(plugin, market: .own("claude", name), repo: nil, base: nil)
+            case let name:
+                // (What is in the marketplace's own repository is at the commit or branch it was added with.)
+                source(plugin["source"], repo: homes[name]?.repo, ref: homes[name]?.ref, base: nil).flatMap { listing(plugin, market: .own("claude", name), at: $0) }
             }
         }
+    }
+
+    /// `claude plugin marketplace list --json`: the repository of each marketplace that is one on GitHub, by its name.
+    static func claudeHomes(_ data: Data) -> [String: ProjectPluginSource] {
+        let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+        return Dictionary(list.compactMap { market -> (String, ProjectPluginSource)? in
+            guard ["github", "git"].contains(market["source"] as? String ?? ""), let name = words(market["name"]),
+                  let repo = (words(market["repo"]) ?? words(market["url"])).flatMap(ProjectPluginSource.repo) else { return nil }
+            return (name, ProjectPluginSource(repo: repo, ref: words(market["ref"])))
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     /// OpenAI's public repository of plugins, and its marketplace file for anyone: the plugins that need no ChatGPT account.
@@ -307,15 +321,16 @@ nonisolated enum ProjectPluginCatalog {
         return made
     }
 
-    private static func source(_ value: Any?, repo: String?, base: String?) -> ProjectPluginSource? {
+    private static func source(_ value: Any?, repo: String?, ref: String? = nil, base: String?) -> ProjectPluginSource? {
         if let path = value as? String {
             // In the marketplace's own repository.
             guard let repo else { return nil }
-            let whole = [base, path].compactMap { $0 }.joined(separator: "/")
-            return (try? ProjectPluginArchive.parts(whole)).map { ProjectPluginSource(repo: repo, path: $0.joined(separator: "/")) }
+            // (The folder a marketplace names for its plugins is for bare names: "./plugins/x" is whole already.)
+            let whole = path.hasPrefix(".") ? path : [base, path].compactMap { $0 }.joined(separator: "/")
+            return (try? ProjectPluginArchive.parts(whole)).map { ProjectPluginSource(repo: repo, ref: ref, path: $0.joined(separator: "/")) }
         }
         guard let object = value as? [String: Any], !["npm", "pip", "command"].contains(object["source"] as? String ?? "") else { return nil }
-        if object["source"] as? String == "local" { return source(object["path"], repo: repo, base: base) }
+        if object["source"] as? String == "local" { return source(object["path"], repo: repo, ref: ref, base: base) }
         guard let found = (words(object["repo"]) ?? words(object["url"])).flatMap(ProjectPluginSource.repo),
               let path = try? ProjectPluginArchive.parts(words(object["path"]) ?? "") else { return nil }
         return .init(repo: found, ref: words(object["sha"]) ?? words(object["ref"]), path: path.joined(separator: "/"))

@@ -226,9 +226,14 @@ final class ProjectMarketplace {
     /// Nil without Claude Code on this Mac.
     private static func claudeList() async throws -> [ProjectPluginListing]? {
         guard let program = await AgentToolsServices.program(for: .claude) else { return nil }
-        let answer = await AgentToolsCLI.run(program, ["plugin", "list", "--available", "--json"], nil, AgentToolsCLI.listTimeout)
+        async let plugins = AgentToolsCLI.run(program, ["plugin", "list", "--available", "--json"], nil, AgentToolsCLI.listTimeout)
+        async let markets = AgentToolsCLI.run(program, ["plugin", "marketplace", "list", "--json"], nil, AgentToolsCLI.listTimeout)
+        let (answer, homes) = await (plugins, markets)
         guard answer.succeeded else { throw AgentToolsFailure(answer.reason) }
-        return await AgentToolsFiles.offMain { ProjectPluginCatalog.claudeList(Data(answer.output.utf8)) }
+        // (Without the second, only plugins that say their whole address are listed.)
+        return await AgentToolsFiles.offMain {
+            ProjectPluginCatalog.claudeList(Data(answer.output.utf8), homes: homes.succeeded ? ProjectPluginCatalog.claudeHomes(Data(homes.output.utf8)) : [:])
+        }
     }
 
     /// Nil without Codex on this Mac.

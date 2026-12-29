@@ -25,7 +25,7 @@ Aere says a change is for new chats, and for an open one when its agent next sta
 
 | Marketplace | How Aere reads it |
 |---|---|
-| Claude Code | `.claude-plugin/marketplace.json` of `anthropics/claude-plugins-official`, and, when Claude Code is installed, `claude plugin list --available --json` (how often each was installed, and the wider directory) |
+| Claude Code | `.claude-plugin/marketplace.json` of `anthropics/claude-plugins-official`, and, when Claude Code is installed, `claude plugin list --available --json` (how often each was installed, the wider directory, and the marketplaces the person added to Claude Code). A plugin that is in its marketplace’s own repository ("./plugins/x") is found through `claude plugin marketplace list --json`, when that repository is on GitHub; one in a folder on this Mac isn’t listed |
 | Codex | OpenAI's public repository `openai/plugins`: `.agents/plugins/api_marketplace.json` (the plugins that need no ChatGPT account; 54 on 2026-12-27), and each plugin's `.codex-plugin/plugin.json` for its name, words and picture (50 small files, 90 KB together); with or without Codex installed. And, when Codex is installed, `plugin/list` of `codex app-server` with `marketplaceKinds: ["local"]`, for the marketplaces the person added to Codex |
 | Antigravity | its two files, Google's plugins and its partners' (`https://www.gstatic.com/antigravity/plugins/marketplace.json`, `…/plugins-partners/marketplace.json`; 170 plugins on 2026-12-22), with or without Antigravity installed. The ones it bundles (Gmail, Google Docs and the like) share a sign-in and programs only Antigravity has, so they are left out |
 | One the person added | the same file in that repository |

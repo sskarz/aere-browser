@@ -68,16 +68,18 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
     func testAMarketplaceFileIsRead() throws {
         let list = ProjectPluginCatalog.file(json("""
         {"name": "m", "metadata": {"pluginRoot": "./plugins"}, "plugins": [
-          {"name": "in-repo", "source": "./in-repo", "description": "One\\n two", "category": "design", "author": {"name": "Acme"}},
+          {"name": "in-repo", "source": "in-repo", "description": "One\\n two", "category": "design", "author": {"name": "Acme"}},
           {"name": "elsewhere", "displayName": "Else Where", "source": {"source": "git-subdir", "url": "https://github.com/acme/tools.git", "path": "a/b", "ref": "main", "sha": "\(commit)"}},
           {"name": "hub", "source": {"source": "github", "repo": "acme/hub", "ref": "v2"}, "homepage": "javascript:alert(1)"},
           {"name": "npm", "source": {"source": "npm", "package": "x"}},
           {"name": "out", "source": "../../etc"},
           {"name": "gitlab", "source": {"source": "url", "url": "https://gitlab.com/a/b.git"}},
-          {"name": "aere", "source": "./x"}
+          {"name": "aere", "source": "./x"},
+          {"name": "whole", "source": "./extra/whole"}
         ]}
         """), market: .claude, repo: "acme/market")
-        XCTAssertEqual(list.map(\.id), ["in-repo", "elsewhere", "hub"])
+        XCTAssertEqual(list.map(\.id), ["in-repo", "elsewhere", "hub", "whole"])
+        XCTAssertEqual(list[3].offers[0].source, .init(repo: "acme/market", path: "extra/whole"), "the folder is for bare names")
         XCTAssertEqual(list[0].offers[0].source, .init(repo: "acme/market", path: "plugins/in-repo"))
         XCTAssertEqual(list[0].summary, "One two")
         XCTAssertEqual(list[0].kind, .design)
@@ -499,6 +501,29 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertEqual(cards[0].maker, "Notion")
         XCTAssertEqual(cards[0].from, "From Claude Code · also in Codex")
         XCTAssertEqual(cards[1].from, "From my-team")
+    }
+
+    /// anthropics/skills keeps its plugins in its own repository, and all of them in one place.
+    func testAPluginInItsMarketplacesOwnRepositoryIsListed() {
+        let homes = ProjectPluginCatalog.claudeHomes(json("""
+        [{"name": "skills", "source": "github", "repo": "anthropics/skills", "installLocation": "/x"},
+         {"name": "pinned", "source": "git", "url": "https://github.com/team/market.git", "ref": "v2"},
+         {"name": "lab", "source": "git", "url": "https://gitlab.com/team/market.git"},
+         {"name": "file", "source": "url", "url": "https://github.com/team/market"},
+         {"name": "here", "source": "directory", "path": "/Users/me/market"}]
+        """))
+        XCTAssertEqual(homes, ["skills": .init(repo: "anthropics/skills"), "pinned": .init(repo: "team/market", ref: "v2")])
+        func plugin(_ name: String, _ market: String, _ source: String) -> String {
+            #"{"name": "\#(name)", "marketplaceName": "\#(market)", "source": "\#(source)", "strict": false, "skills": ["./skills/\#(name)"]}"#
+        }
+        let list = ProjectPluginCatalog.claudeList(json("{\"available\": [" + [
+            plugin("pdf", "skills", "./"), plugin("art", "skills", "./"), plugin("tidy", "pinned", "./plugins/tidy"), plugin("bare", "pinned", "bare"),
+            plugin("up", "pinned", "./../up"), plugin("b", "lab", "./b"), plugin("c", "file", "./c"), plugin("d", "here", "./d"),
+        ].joined(separator: ",") + "]}"), homes: homes)
+        XCTAssertEqual(list.map(\.id), ["pdf", "art", "tidy"])
+        XCTAssertEqual(list.map(\.offers[0].source), [.init(repo: "anthropics/skills"), .init(repo: "anthropics/skills"), .init(repo: "team/market", ref: "v2", path: "plugins/tidy")])
+        XCTAssertEqual(AgentPluginRules.id(of: list[2].offers[0], in: .claude), "tidy@pinned")
+        XCTAssertEqual(ProjectPluginCatalog.merged([list]).count, 3, "two in one place are two")
     }
 
     func testAnotherPluginOfTheSameNameIsNeverTakenForIt() throws {
