@@ -2918,15 +2918,21 @@ final class AgentPaneController {
         // Model and options: only what the agent itself offers ("Default model" until it says; none: no chip).
         if let model = chat?.modelOption, !model.choices.isEmpty {
             card.modelButton.isHidden = false
-            card.modelButton.title = Self.shortName(model.currentName)
+            let pay = model.currentPay
+            // (What pays says more than who it comes from, which the tooltip and the menu say.)
+            card.modelButton.title = pay == nil ? Self.shortName(model.currentName) : Self.shortModel(model.currentName)
+            card.modelButton.pay = pay
+            card.modelButton.setAccessibilityLabel(["Model", pay?.name].compactMap { $0 }.joined(separator: ", "))
             card.modelButton.shortTitle = Self.shortModel(model.currentName)
-            card.modelButton.toolTip = model.currentName
+            card.modelButton.toolTip = [model.currentName, pay?.name, pay?.source].compactMap { $0 }.joined(separator: "\n")
             card.modelButton.setAccessibilityValue(model.currentValue)
             card.modelButton.isBusy = chat?.changingOption == model.id
         } else if let chat, chat.phase == .idle || chat.phase == .starting {
             card.modelButton.isHidden = false
             card.modelButton.title = "Default model"
             card.modelButton.shortTitle = nil
+            card.modelButton.pay = nil
+            card.modelButton.setAccessibilityLabel("Model")
             card.modelButton.toolTip = "Default model"
             card.modelButton.setAccessibilityValue("default")
             card.modelButton.isBusy = false
@@ -3197,7 +3203,10 @@ final class AgentPaneController {
             let name = chat?.choice.displayName ?? "The agent"
             return [.heading("Model"), .note("\(name) lists its models once it has started. Until then it uses its default.")]
         }
-        var items: [AgentPaneMenuItem] = [.heading(option.name.isEmpty ? "Model" : option.name)]
+        let choices = option.grouped, isGrouped = choices.contains { $0.group != nil }
+        // One for all of them stands at the top.
+        let all = isGrouped ? nil : AgentPay.shared(choices.map(\.pay))
+        var items: [AgentPaneMenuItem] = [.models(of: option.name.isEmpty ? "Model" : option.name, pay: all)]
         // A new model may need a newer version of the agent. On top: a long list hides its end.
         if let chat, let note = Self.updateNote(chat) {
             items.append(.note(note))
@@ -3205,12 +3214,22 @@ final class AgentPaneController {
             items.append(AgentPaneMenuItem(kind: .action, id: Self.updateForModelsID, title: "Update \(chat.choice.displayName)"))
         }
         var group: String?
-        for (index, choice) in option.choices.enumerated() {
-            if let g = choice.group, g != group { items.append(.heading(g)); group = g }
-            let id = "aere.agentPane.option.\(option.id).\(index)"
+        var over = all
+        // (A row's identifier goes by the agent's own order.)
+        let places = Dictionary(option.choices.enumerated().map { ($1.value, $0) }, uniquingKeysWith: { first, _ in first })
+        for (index, choice) in choices.enumerated() {
+            if let g = choice.group, g != group {
+                over = AgentPay.shared(choices.filter { $0.group == g }.map(\.pay))
+                if index > 0 { items.append(.separator) }
+                items.append(.models(of: g, pay: over))
+                group = g
+            }
+            let id = "aere.agentPane.option.\(option.id).\(places[choice.value] ?? index)"
             menuChoices[id] = (option.id, choice.value)
-            items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
-                                           isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil))
+            var item = AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
+                                         isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil)
+            if choice.pay != over { item.pay = choice.pay }
+            items.append(item)
         }
         // (Project models) A thread on a model of its own can go back to the project's.
         if let chat, chat.projectSpaceID != nil, !chat.isCoordinator, chat.pickedModel != nil {

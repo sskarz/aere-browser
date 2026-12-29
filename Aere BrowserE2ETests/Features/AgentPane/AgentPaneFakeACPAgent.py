@@ -132,6 +132,10 @@ ALWAYS_CURSOR = "--always-cursor" in args
 # got a message can't be loaded or listed).
 LAZY_SESSIONS = "--lazy-sessions" in args
 OPENCODE = "--opencode" in args
+# (What pays) --opencode-models: models of several providers, as OpenCode names them; the first is on the Go plan.
+OPENCODE_MODELS = "--opencode-models" in args
+# With --usage: what `auth/status` says pays, as "kind/detail".
+PAYS = arg_value("--pays") or "account/"
 # (2026-12-16) Deleting a session from the history: ACP advertises `sessionCapabilities.delete` and answers session/delete,
 # codex answers thread/delete (both: an unknown id succeeds), unless --no-delete (no capability; codex: Method not found).
 DELETES = HISTORY and "--no-delete" not in args
@@ -242,6 +246,11 @@ print("hi")
 
 def config_options():
     v = state["values"]
+    if OPENCODE_MODELS:
+        models = [("opencode-go/glm", "OpenCode Go / GLM"), ("opencode/big", "OpenCode / Big"), ("opencode/pickle", "OpenCode / Pickle Free"),
+                  ("fake-plan/large", "Fake Plan / Large"), ("already/one", "Already / One")]
+        return [{"id": "model", "name": "Model", "category": "model", "type": "select",
+                 "currentValue": v["model"] if "/" in v["model"] else models[0][0], "options": [{"value": m, "name": n} for m, n in models]}]
     return [
         {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": v["model"],
          "options": [{"group": "claude", "name": "Claude", "options": [
@@ -927,8 +936,10 @@ def acp_main():
             state["quota_asked"] = state.get("quota_asked", 0) + 1
             send({"id": msg["id"], "result": fake_quota(31)})
         elif method == "auth/status" and USAGE:
+            kind, detail = PAYS.split("/", 1)
             send({"id": msg["id"], "result": {"state": "authenticated", "accounts": [
-                {"label": "Claude Max", "active": True, "email": "x@example.com", "_meta": {"claudeCode": {"kind": "account", "plan": "max"}}}]}})
+                {"label": "Claude Max" if kind == "account" else "API key", "active": True, "email": "x@example.com",
+                 "_meta": {"claudeCode": {"kind": kind, "plan": "max", "detail": detail or None}}}]}})
         elif method == "session/list" and HISTORY:
             acp_list(msg)
         elif method == "session/load" and HISTORY:
