@@ -26,6 +26,10 @@ final class RemoteWireUnitTests: XCTestCase {
             .newChat(id: "13", chat: chat, folder: nil, agent: "codex", text: "Go on", setup: RemoteChatSetup(goesOnFrom: UUID())),
             .project(id: "5", .add(folder: "~/code/app", name: nil, agent: "codex")), .project(id: "6", .rename(project: project, name: "Site")), .project(id: "7", .remove(project: project)),
             .send(id: "8", project: project, chat: chat, text: "Look", files: [chat, project]),
+            .send(id: "14", project: project, chat: chat, text: "Go on", next: RemoteNextAgent(agent: "codex", picks: ["mode": "auto"])), .project(id: "15", .makeFolder(path: "~/code/new")),
+            .option(id: "16", chat: chat, option: "mode", value: "bypass", isSure: true), .settings(true), .changeSetting(id: "17", .usual(agent: "codex", option: "mode", value: nil)),
+            .changeSetting(id: "18", .usual(agent: "codex", option: "mode", value: "full", isSure: true)), .changeSetting(id: "19", .answersProjects(true)),
+            .changeKey(id: "22", .put(agent: "opencode", service: "anthropic", key: "sk-ant-1", isSure: true)), .changeKey(id: "23", .remove(agent: "opencode", service: "local")),
             .file(id: "9", RemoteFilePart(file: chat, name: "a b.jpg", total: 5, from: 2, data: Data([0, 10, 255]))),
             .signIn(id: "10", run: chat, .start(agent: "claude")), .signIn(id: "11", run: chat, .pick("openai")), .signIn(id: "12", run: chat, .code("a#b")), .signIn(id: "13", run: chat, .stop),
         ]
@@ -45,10 +49,28 @@ final class RemoteWireUnitTests: XCTestCase {
                                                 .page(.init(address: URL(fileURLWithPath: "/"), takesCode: true, said: "No")), .checking, .done(account: nil), .otherAccount(was: nil, now: "b"), .failed("Why")]
         for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat), .browsingOpen(chats: [chat]), .file(id: "9", RemoteFileState(have: 5)), .file(id: "9", RemoteFileState(have: 0, problem: "Full")),
                       .notes(RemoteNotes(isOn: true, groups: [.init(id: project, name: "Work", notes: [RemoteNote(file: "units.md", name: "Units", line: "Metric.", by: "Saved by Codex", changed: Date(timeIntervalSince1970: 1_798_000_000))])])),
+                      .settings(RemoteAgentSettings(agents: [.init(kind: "codex", name: "Codex", options: [], keepsOwnMode: true)], answersProjects: true)),
+                      .settings(RemoteAgentSettings(agents: [.init(kind: "opencode", name: "OpenCode", options: [], keys: RemoteKeys(services: [.init(id: "local", name: "Ollama", shown: "http://127.0.0.1:11434", problem: "Not running", isAddress: true)], profile: "Work"))], answersProjects: false)),
+                      .keyChanged(id: "9", RemoteKeyAnswer(problem: "Busy.", mayInsist: true)),
                       .note(id: "8", text: nil), .note(id: "8", text: "Metric.")] + signInSteps.map({ .signIn(RemoteSignIn(run: chat, agent: "claude", step: $0)) }) {
             let sent = RemoteNumbered(n: 8, event: event)
             XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
         }
+    }
+
+    /// Bug class: a key in a log, or in the words of a test that failed.
+    func testAKeySaysNothingOfItself() {
+        let request = RemoteRequest.changeKey(id: "1", .put(agent: "opencode", service: "anthropic", key: "sk-ant-secret", address: "http://a"))
+        XCTAssertFalse("\(request) \(String(reflecting: request)) \(String(describing: Optional(request)))".contains("secret"))
+        let keys = RemoteKeys(services: [.init(id: "a", name: "A", shown: "sk-\u{2026}1"), .init(id: "b", name: "B"), .init(id: "c", name: "C", isOnlyThere: true)])
+        XCTAssertEqual([keys.kept.map(\.id), keys.offered.map(\.id)], [["a"], ["b"]])
+    }
+
+    /// Bug class: a press of the app from before a new part of it, which a newer Mac can't read.
+    func testAPressFromBeforeIsStillRead() {
+        let chat = UUID(), old = Data(#"{"option":{"id":"1","chat":"\#(chat.uuidString)","option":"mode","value":"plan"}}"#.utf8)
+        XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: old), .option(id: "1", chat: chat, option: "mode", value: "plan"))
+        XCTAssertFalse(String(decoding: RemoteWire.line(RemoteRequest.option(id: "1", chat: chat, option: "mode", value: "plan")), as: UTF8.self).contains("isSure"), "and an older Mac hears nothing new")
     }
 
     func testWhatANewerAereSaysIsSkippedNotAnError() {
@@ -490,13 +512,15 @@ final class RemoteHandshakeUnitTests: XCTestCase {
     }
 
     func testWhatAPhoneMayPress() {
-        for kind in ["allow_once", "reject_once", "reject_always"] { XCTAssertTrue(RemotePhoneLimits.mayAnswer(kind: kind)) }
-        for kind in ["allow_always", "allow_session", ""] { XCTAssertFalse(RemotePhoneLimits.mayAnswer(kind: kind)) }
+        for kind in ["allow_once", "allow_always", "reject_once", "reject_always"] { XCTAssertTrue(RemotePhoneLimits.mayAnswer(kind: kind)) }
+        for kind in ["allow_session", ""] { XCTAssertFalse(RemotePhoneLimits.mayAnswer(kind: kind)) }
         for action in [nil, "allowOnce", "deny", "start.0", "startAll", "choice.1"] { XCTAssertTrue(RemotePhoneLimits.mayPress(card: action)) }
         for action in ["allowAlways", "use"] { XCTAssertFalse(RemotePhoneLimits.mayPress(card: action)) }
         let mode = RemoteOption(id: "mode", name: "Mode", kind: "mode", value: "auto", choices: [.init(value: "auto", name: "Auto"), .init(value: "never", name: "Never asks", onlyThere: true)])
         XCTAssertTrue(RemotePhoneLimits.mayPick("auto", for: mode))
         XCTAssertFalse(RemotePhoneLimits.mayPick("never", for: mode))
+        XCTAssertTrue(RemotePhoneLimits.mayPick("never", for: mode, isSure: true), "the person was warned")
+        XCTAssertFalse(RemotePhoneLimits.mayPick("gone", for: mode, isSure: true))
         XCTAssertFalse(RemotePhoneLimits.mayPick("gone", for: mode))
         XCTAssertTrue(mode.takes("never") && !mode.takes("ask"))
     }
@@ -511,6 +535,10 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         XCTAssertNil(old?.takesPicks)
         XCTAssertNil(old?.keepsNotes)
         XCTAssertNil(old?.switchesAgents)
+        XCTAssertNil(old?.switchesProjectAgents)
+        XCTAssertNil(old?.makesFolders)
+        XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: Data(#"{"send":{"id":"1","project":"\#(chat.uuidString)","chat":"\#(chat.uuidString)","text":"Hello"}}"#.utf8)),
+                       .send(id: "1", project: chat, chat: chat, text: "Hello"))
         XCTAssertNil(old?.signIns)
     }
 

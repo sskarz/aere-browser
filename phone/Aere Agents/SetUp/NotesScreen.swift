@@ -13,13 +13,6 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// What opens from a Mac in `MacsScreen`.
-enum NotesPage: Hashable {
-    case notes(mac: UUID)
-    /// `by`: who wrote it. Nil: a new one.
-    case note(mac: UUID, PhoneNoteDraft, by: String?)
-}
-
 /// The note that was deleted last, to have it back.
 @Observable
 final class DeletedNote {
@@ -56,21 +49,20 @@ final class DeletedNote {
     }
 }
 
-/// In a Mac's card.
+/// On a Mac's page.
 struct NotesRow: View {
     let link: PhoneLink
 
     var body: some View {
         if link.keepsNotes {
-            NavigationLink(value: NotesPage.notes(mac: link.id)) {
+            NavigationLink(value: SettingsPage.notes(mac: link.id)) {
                 HStack(spacing: 11) {
-                    PenMark(.note, side: 20)
-                    Text("Notes").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Notes").bold().frame(maxWidth: .infinity, alignment: .leading)
                     if hasProblem { NeedDot() }
                     if let count = link.shownNotes?.count, count > 0 { Text(verbatim: "\(count)").soft().monospacedDigit().contentTransition(.numericText()).transition(.opacity) }
                     PenMark(.next, side: 13, weight: 2.8).soft()
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: 50)
                 .contentShape(.rect)
                 .animation(.fade, value: link.shownNotes?.count)
             }
@@ -87,7 +79,7 @@ struct NotesRow: View {
 struct MemorySheet: View {
     let link: PhoneLink
     let project: UUID
-    @State private var pages: [NotesPage] = []
+    @State private var pages: [SettingsPage] = []
     @State private var deleted = DeletedNote()
     @Environment(\.dismiss) private var dismiss
 
@@ -95,7 +87,7 @@ struct MemorySheet: View {
         NavigationStack(path: $pages) {
             NotesScreen(link: link, deleted: deleted, pages: $pages, project: project)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
-                .navigationDestination(for: NotesPage.self) { page in
+                .navigationDestination(for: SettingsPage.self) { page in
                     if case .note(_, let draft, let by) = page { NoteScreen(link: link, deleted: deleted, draft: draft, by: by) }
                 }
         }
@@ -119,22 +111,18 @@ private struct KeptNote: Codable {
 struct NotesScreen: View {
     let link: PhoneLink
     let deleted: DeletedNote
-    @Binding var pages: [NotesPage]
+    @Binding var pages: [SettingsPage]
     /// Whose memory it is. Nil: of the chats outside projects.
     var project: UUID?
-    /// What the switch was just set to, until that Mac says so.
-    @State private var wanted: Bool?
-    @State private var problem: String?
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        let notes = link.shownNotes, isOn = project != nil || (wanted ?? notes?.isOn ?? true), groups = notes.map { self.groups(of: $0) }, unsaved = link.unsavedNotes(of: project)
+        let notes = link.shownNotes, isOn = project != nil || notes?.isOn ?? true, groups = notes.map { self.groups(of: $0) }, unsaved = link.unsavedNotes(of: project)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 14) }
                 if let groups {
-                    if project == nil { Toggle(isOn: Binding { isOn } set: { remember($0) }) { Text("Remember across chats").bold() }.frame(minHeight: 50).disabled(!link.isOn) }
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(unsaved) { self.unsaved($0) }
                         let shown = shown(of: groups, without: unsaved)
@@ -161,12 +149,7 @@ struct NotesScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .primaryAction) { if let groups, let first = groups.first { new(in: groups, first) } } }
         .task { await link.followNotes() }
-        .onChange(of: notes?.isOn) { if notes?.isOn == wanted { wanted = nil } }
-        // (Behind it, so that only the question's button is in ink.)
-        .background {
-            let words = problem ?? deleted.problem
-            Color.clear.alert("That didn\u{2019}t work", isPresented: Binding { words != nil } set: { if !$0 { (problem, deleted.problem) = (nil, nil) } }) { Button("OK") {} } message: { Text(verbatim: words ?? "") }.inkQuestion()
-        }
+        .tells(Bindable(deleted).problem)
     }
 
     private func groups(of notes: RemoteNotes) -> [RemoteNotes.Group] { project.map { id in notes.projects?.filter { $0.id == id } ?? [] } ?? notes.groups }
@@ -178,17 +161,6 @@ struct NotesScreen: View {
             group.notes.removeAll { note in unsaved.contains { $0.owner == group.id && $0.file == note.file } }
             return group
         }.filter { !$0.notes.isEmpty }
-    }
-
-    private func remember(_ on: Bool) {
-        wanted = on
-        Task {
-            let why = await link.setRemembering(on)
-            // (Pressed again meanwhile: that one's to say.)
-            guard wanted == on else { return }
-            if why != nil || link.shownNotes?.isOn == on { wanted = nil }
-            problem = why
-        }
     }
 
     /// With several profiles there: in which.

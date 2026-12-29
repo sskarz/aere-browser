@@ -58,7 +58,7 @@ struct SettingsKey: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
-            Button("Your Macs") { if !app.isCovered, !app.shown.links.isEmpty { app.showMacs() } }.keyboardShortcut(",")
+            Button("Settings") { if !app.isCovered, !app.shown.links.isEmpty { app.showSettings() } }.keyboardShortcut(",")
         }
     }
 }

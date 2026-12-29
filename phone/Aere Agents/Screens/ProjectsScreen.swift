@@ -74,7 +74,7 @@ struct MacHeading: View {
             MacMark(link: link, side: 24)
             Text(link.name).font(.headline).accessibilityAddTraits(.isHeader)
             if link.trouble != nil {
-                Button { app.showMacs() } label: { Text("Away").font(.subheadline).soft().frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
+                Button { app.showSettings() } label: { Text("Away").font(.subheadline).soft().frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
                     .buttonStyle(.press).padding(.vertical, -11).accessibilityLabel("\(link.name) is away").transition(.opacity)
             }
         }

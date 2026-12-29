@@ -163,7 +163,7 @@ nonisolated private struct Cord: Shape {
     }
 }
 
-/// Only while something is wrong with it. Of a Mac that isn't in use here Your Macs says that.
+/// Only while something is wrong with it. Of a Mac that isn't in use here its page in Settings says that.
 struct MacTrouble: View {
     let link: PhoneLink
     var isInUse = true

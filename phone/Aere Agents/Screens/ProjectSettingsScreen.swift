@@ -393,16 +393,18 @@ struct FolderSheet: View {
     let link: PhoneLink
     let project: UUID
     @State private var path: [RemoteFolders.Folder] = []
+    /// That Mac's home folder, once it said where that is.
+    @State private var home: String?
     private let app = AppModel.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack(path: $path) {
-            FolderList(link: link, folder: nil) { path.append($0) }
+            FolderList(link: link, folder: nil, home: $home) { if path.isEmpty { path.append($0) } }
                 .navigationTitle("Add a Folder")
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
                 .navigationDestination(for: RemoteFolders.Folder.self) { folder in
-                    FolderList(link: link, folder: folder) { path.append($0) }
+                    FolderList(link: link, folder: folder, home: $home) { if path.last == folder { path.append($0) } }
                         .navigationTitle(folder.name)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Choose") { choose(folder) }.disabled(!link.isOn).accessibilityLabel("Choose \(folder.name)") } }
                 }
@@ -419,6 +421,7 @@ private struct FolderList: View {
     let link: PhoneLink
     /// Nil: where to begin.
     let folder: RemoteFolders.Folder?
+    @Binding var home: String?
     let open: (RemoteFolders.Folder) -> Void
     @State private var look: RemoteFolders?
     @State private var isSilent = false
@@ -434,6 +437,12 @@ private struct FolderList: View {
                     if !recent.isEmpty { Text(verbatim: link.name).font(.system(.subheadline, design: .rounded, weight: .heavy)).soft().padding(.top, 18).padding(.bottom, 4).accessibilityAddTraits(.isHeader) }
                     ForEach(look.folders.filter { one in !recent.contains { $0.path == one.path } }) { row($0) }
                     if let problem = look.problem { Text(verbatim: problem).soft().frame(minHeight: 46) } else if look.folders.isEmpty { Text("No folders").soft().frame(minHeight: 46) }
+                    if let place = look.path, NewFolderRow.isShown(in: look, home: home, on: link) {
+                        NewFolderRow(link: link, place: place, mark: 21) { new in
+                            self.look = look.with(new)
+                            open(new)
+                        }
+                    }
                 } else if isSilent {
                     Button("Try Again") { tries += 1 }.buttonStyle(.inkSmall).frame(maxWidth: .infinity, minHeight: 120)
                 } else if link.troubleText == nil { LoopMark(side: 26).frame(maxWidth: .infinity, minHeight: 120).accessibilityLabel("Loading") }
@@ -443,6 +452,7 @@ private struct FolderList: View {
             .padding(18)
             .animation(.fade, value: look)
         }
+        .showsNewFolder()
         .onPaper()
         .navigationBarTitleDisplayMode(.inline)
         // Again when that Mac is back.
@@ -450,6 +460,7 @@ private struct FolderList: View {
             guard look == nil, link.isOn else { return }
             isSilent = false
             look = await link.folders(folder?.path)
+            if folder == nil, let look, look.problem == nil { home = look.path }
             isSilent = look == nil && !Task.isCancelled
         }
     }

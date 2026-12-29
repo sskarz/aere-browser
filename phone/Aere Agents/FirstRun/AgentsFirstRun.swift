@@ -78,7 +78,7 @@ final class AgentsFirstRun {
             guard Alerts.areOut, !link.hasAlerts else { return false }
             // The Mac says so a moment after it let the phone in.
             for _ in 0..<15 where link.canAlert == nil { try? await Task.sleep(for: .milliseconds(100)) }
-            // After a No only the Settings app can change it, and Your Macs says so.
+            // After a No only the Settings app can change it, and the page Settings says so.
             guard link.canAlert == true else { return false }
             guard await UNUserNotificationCenter.current().notificationSettings().authorizationStatus != .denied else { return false }
             // Asked here, so not again over the projects.
