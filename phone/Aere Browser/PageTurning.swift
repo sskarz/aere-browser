@@ -2,7 +2,7 @@
 //  PageTurning.swift
 //  Aere Browser (iPhone)
 //
-//  Websites in the app's own look, System, Light or Dark (Settings), or the one chosen for a site ("Dark Appearance Here"). A site with both
+//  Websites in the app's own look, System, Light or Dark (Settings), or the one chosen for a site (Look, in the page's menu). A site with both
 //  shows the right one by itself, and one made in only one of them is turned over by `PhoneLookScript`. All of it changes where the page is,
 //  without a reload. docs/features/page-look.md, "On the iPhone".
 //

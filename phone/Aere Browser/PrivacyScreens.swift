@@ -117,6 +117,7 @@ struct ClearDataPage: View {
             show.play(.clear(chosen, isSwept: false))
         }
         .onChange(of: range) { isCleared = false }
+        .asksInSheet(isAsking)
         .background {
             Color.clear.alert(takesCookies ? "Clear browsing data? You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone." : "Clear browsing data?", isPresented: $isAsking) {
                 Button("Clear") { clear() }

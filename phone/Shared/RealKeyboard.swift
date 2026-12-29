@@ -1,6 +1,6 @@
 //
 //  RealKeyboard.swift
-//  For both iPhone apps; Aere Agents uses it.
+//  For both iPhone apps. Aere Browser's shortcuts are its own (`HardwareKeys.swift`).
 //
 //  A keyboard with keys, by Bluetooth or a cable: Return sends, Shift or Option with it makes a line, as on the Mac. The one on the screen isn't
 //  meant by any of this: its Return makes a line, and Send is beside it.
@@ -80,7 +80,7 @@ extension View {
 
 extension Keyboard {
     /// The field that is written in.
-    private static var field: UIView? {
+    static var field: UIView? {
         UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.compactMap { KeyboardFinger.written(in: $0) }.first
     }
 
