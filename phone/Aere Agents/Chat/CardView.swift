@@ -178,7 +178,7 @@ struct AskCard: View {
         .buttonStyle(.pressRow)
         .place(asking.place)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Needs you. Shows exactly what it asks")
+        .accessibilityHint("Needs you. Shows all of it")
     }
 }
 

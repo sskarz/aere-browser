@@ -317,7 +317,7 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(ask.tool.title, "git push")
         XCTAssertEqual(ask.tool.detail, "Nobody asked for it.")
         XCTAssertEqual(ask.options.map(\.kind), ["reject_once", "allow_once"])
-        XCTAssertTrue(mac.until { mac.first?.needsYou == 1 })
+        XCTAssertTrue(mac.until { mac.first?.needsYou == 1 && mac.first?.coordinator?.line == "Needs you · Held back: git push" })
 
         XCTAssertNil(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: "accept", words: nil) })
         XCTAssertTrue(mac.until { mac.texts(chat).last?.hasPrefix("approved: {") == true })
