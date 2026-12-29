@@ -29,6 +29,7 @@ picked "One button": the sidebar's shelf button opens this menu, and the Library
 
 "Show" on "Getting …" opens a short sheet (`NewestDownloads`, `BrowserModel.Sheet.downloads`) as high as what is in it, with the same
 five (`PhoneFiles.newest`) and "Library" below them, which goes on to the Library's Downloads. It closes with its last file.
+On a phone on its side iOS gives the sheet the whole screen and no handle: there it has a close button.
 
 ## Tests
 

@@ -44,7 +44,9 @@ struct DownloadsList: View {
 /// As high as what is in it. The rest is a tap away.
 struct NewestDownloads: View {
     @Environment(BrowserModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var height
     @State private var shown: URL?
     @State private var high = 320.0
 
@@ -52,7 +54,12 @@ struct NewestDownloads: View {
         let files = model.downloads.files.newest()
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                PenHeading(text: "Downloads", size: 24).padding(.leading, 6).accessibilityAddTraits(.isHeader)
+                HStack(spacing: 14) {
+                    PenHeading(text: "Downloads", size: 24).padding(.leading, 6).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    // (On its side a phone gives it the whole screen, without the handle.)
+                    if height == .compact { RoundButton(icon: .close, name: "Close") { dismiss() } }
+                }
                 SettingsCard {
                     ForEach(files) { FileRow(file: $0, shown: $shown).padding(.horizontal, 14).padding(.vertical, 8) }
                     library
@@ -64,6 +71,8 @@ struct NewestDownloads: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { high = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
+        // (Below a closed iPhone Duo's clock and camera: nothing to keep clear of at its side.)
+        .withoutStrip()
         .background(Color.paper.ignoresSafeArea())
         .quickLookPreview($shown)
         .onChange(of: files.filter { $0.isNew && $0.state == .here }.map(\.id), initial: true) { _, new in new.forEach(model.downloads.files.seen) }
