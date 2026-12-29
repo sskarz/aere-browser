@@ -54,6 +54,7 @@ final class BrowserModel {
     var screen: Screen {
         didSet {
             if screen == .page || screen == .tabs { under = screen }
+            if screen != oldValue { picked = nil }
             if screen != oldValue, !(isWide && screen == .tabs) { page?.putDown() }
             // The keyboard goes at once, in one movement: the field is still there while the search fades, and would hold it until then.
             // (Not in `willSet`: SwiftUI draws while the keyboard is let go, and would never hear that this is another screen.)
@@ -62,6 +63,10 @@ final class BrowserModel {
             if oldValue == .search && screen != .search || oldValue == .space && screen != .space && screen != .search { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         }
     }
+    /// In the list of tabs, where the arrows of a keyboard are (`HardwareKeys.swift`). Nil: at the tab on screen.
+    var picked: UUID?
+    /// The page over a pinned tab whose writing Esc ended last (`leaveWords`).
+    @ObservationIgnored var wordsLeft: (page: UUID, at: Date)?
     /// What the search or the menu is over, and goes back to.
     private var under = Screen.page
     /// During a search only the list beside it opens Settings: the search is over then.
@@ -71,6 +76,8 @@ final class BrowserModel {
             if case .library(let place) = sheet { library = place }
         }
     }
+    /// iOS's own question lies over the sheet.
+    var asksInSheet = false
     /// Where the Library was last. It opens there again.
     private(set) var library = LibraryPlace.reading
     /// A file that arrived and is on screen.
@@ -139,7 +146,9 @@ final class BrowserModel {
     /// A page's own box would be seen: it is on screen with nothing before it.
     var canAsk: Bool { !isBusy && !isOnTabs }
     /// The person writes, or has something open. (A page's own box: `isFree`.)
-    private var isBusy: Bool { screen == .search || screen == .menu || screen == .space || sheet != nil || file != nil || deleting != nil || deletingSpace != nil || renaming != nil || adding != nil }
+    private var isBusy: Bool { screen == .search || screen == .menu || screen == .space || hasBox }
+    /// Something with a place of its own is over all of it.
+    var hasBox: Bool { sheet != nil || file != nil || deleting != nil || deletingSpace != nil || renaming != nil || adding != nil }
     /// The box that a page on screen has open.
     var asked: UUID? { onScreen.lazy.compactMap { self.pages[$0]?.question?.id }.first }
     /// Something new may come up by itself.
@@ -298,6 +307,7 @@ final class BrowserModel {
     /// What was just changed gets the time to be kept and to go out.
     func leave() {
         asking?.cancel()
+        cameForLink = false
         // (Its time would go on while the app sleeps.)
         if note?.comesAgain == true { dismissNote() }
         if screen == .space { keepSpaceName() }
@@ -336,6 +346,14 @@ final class BrowserModel {
     /// "I Don't Use a Mac": then nothing on screen speaks of one. Settings does, and Spaces that turn up are still offered once.
     var hasNoMac = UserDefaults.standard.bool(forKey: BrowserModel.noMacKey) { didSet { UserDefaults.standard.set(hasNoMac, forKey: Self.noMacKey) } }
 
+    /// Until the app is left: the person is reading what they pressed in another app.
+    @ObservationIgnored var cameForLink = false
+    /// Links from other apps that aren't open yet, and whether what is in front of them is just going (`PageHandoff.swift`).
+    @ObservationIgnored var arriving: [URL] = []
+    @ObservationIgnored var isMakingRoom = false
+
+    func offerSpacesAgain() { UserDefaults.standard.removeObject(forKey: Self.askedKey) }
+
     /// A Mac put Spaces into iCloud after the first run: offer them, once.
     private func lookForMacOnce() {
         guard !isDemo, firstRun?.run == nil, sheet != .join, !browser.sync.isOn, !UserDefaults.standard.bool(forKey: Self.askedKey) else { return }
@@ -344,7 +362,7 @@ final class BrowserModel {
             switch await browser.sync.look() {
             case .found:
                 // Not over what the person is doing.
-                guard isFree, !Self.isPresenting, !browser.sync.isOn else { return }
+                guard isFree, !cameForLink, !Self.isPresenting, !browser.sync.isOn else { return }
                 UserDefaults.standard.set(true, forKey: Self.askedKey)
                 sheet = .join
             // No Mac yet, or no answer: asked again the next time.
@@ -566,6 +584,7 @@ final class BrowserModel {
     func go(to space: UUID) {
         // (They may be there only because no page was. The next Space's page doesn't take them away from under the finger.)
         if isBesideTabs { showsSidebar = true }
+        picked = nil
         browser.change { $0.go(to: space) }
         showSelected()
         // Its page is beside the tabs.
@@ -947,6 +966,17 @@ final class BrowserModel {
         sheet.popoverPresentationController?.sourceView = root.view
         sheet.popoverPresentationController?.sourceRect = CGRect(x: root.view.bounds.midX, y: root.view.bounds.maxY - 60, width: 1, height: 1)
         root.present(sheet, animated: true)
+    }
+
+    /// That one, and the one for printing.
+    func dismissSystemSheets() {
+        guard Self.isPresenting else { return }
+        UIPrintInteractionController.shared.dismiss(animated: false)
+        for scene in UIApplication.shared.connectedScenes {
+            for window in (scene as? UIWindowScene)?.windows ?? [] {
+                if let sheet = window.rootViewController?.presentedViewController as? UIActivityViewController { sheet.dismiss(animated: false) }
+            }
+        }
     }
 
     static var isPresenting: Bool {
@@ -1379,11 +1409,11 @@ final class BrowserModel {
     }
 
     func look(of url: URL?, on page: TabPage) -> SiteLook { browser.look(of: url, profile: profile(of: page)) }
-    func isDark(_ page: TabPage) -> Bool { look(of: page.url, on: page).isDark(app: isDark) }
 
-    func setDark(_ dark: Bool, on page: TabPage) {
+    /// For the site the page is of.
+    func setLook(_ look: AppLook, on page: TabPage) {
         guard let profile = profile(of: page) else { return }
-        browser.setDark(dark, on: page.url, profile: profile, app: isDark)
+        browser.setLook(look, of: page.url, profile: profile)
         followLook()
     }
 

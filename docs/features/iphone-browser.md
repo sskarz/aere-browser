@@ -20,7 +20,7 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 | The Library (`LibraryScreen`), in the gear's menu | Reading List, Highlights, Notes, Downloads and History, one beside the other. A row is swiped away, with Undo. "Show" as a file comes opens only the newest downloads, on a short sheet ([more](downloads-menu.md#iphone)) |
 | A note (`NoteScreen`) | The words on the whole sheet, and above the keyboard what they can be: heading, bold, list, things to tick. "Done" is all there is to press; it is saved while it is written |
 | The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes, or a color and some sites for who has none ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
-| Settings (`BrowserSettings`) | Sync, System, Light or Dark (also for websites), search engine, suggestions, Spotlight, when old tabs are put away, the small video window, History, ads and cookie banners, what sites keep here, clearing it for a time. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
+| Settings (`BrowserSettings`) | Sync, System, Light or Dark (also for websites), search engine, suggestions, Spotlight, when old tabs are put away, the small video window, the keys of a keyboard, History, ads and cookie banners, what sites keep here, clearing it for a time. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
 
 On an open iPhone Duo held on its side, and on a large iPhone on its side, the tabs stand beside the page; an open Duo held upright gives the page its whole width (2026-12-26), and the tabs come over it as on any iPhone ([the rules](iphone-app.md#iphone-duo)). How it looks and moves: [iphone-look.md](iphone-look.md).
 
@@ -32,7 +32,7 @@ and a feed folder, which fills itself with what a site or a repository has new.
 
 Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), filter lists of one's own, extensions, an iPad layout.
 How it gets onto a real iPhone: [TestFlight](iphone-app.md#testflight).
-Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
+Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for: [Default browser](#default-browser).
 
 ## Rules
 
@@ -68,6 +68,8 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **What was chosen for search follows** (`PhoneChoices`): the search engine, who "Ask AI" asks, the words that search a site, and the Flight Paths, with the Mac's own rules and checks (`SiteSearchEngine`, `FlightPathRule`, `AskProvider`). Both sides can change them; Settings ▸ Sync ▸ "Search and Flight Paths" keeps this phone's own.
   **What nobody chose on the phone isn't sent** (`PhoneSync.spoken`): a Mac may start to sync its choices later, and the phone's untouched ones would win. Turned on later, what is here is matched with iCloud first (`meetChoices`), or deleted words would be back and the same ones there twice. A sidebar without choices (an older Aere wrote it, or they can't be read) takes them from iCloud again and never counts as "all deleted" (`fillInChoices`).
   A Flight Path counts for a page that comes from another device, and with "Also for Links in Pages" for a link that opens a tab of its own and leads to another site. One that leads to the Mac's Paper Plane does nothing here. "Ask AI" opens the provider's page with the question, or copies the question where a provider has no address for it. The person presses Send: the Mac's own pressing isn't here.
+- **A link from another app opens its page at once** (`BrowserModel.arrives`, since 2026-12-29; iOS sends them only to the [default browser](#default-browser)): in a tab of its own, in the Space a Flight Path says, never among private tabs, and whatever sheet or box of Aere's is open goes first, as do iOS's for sharing and printing. The address is loaded as if it was typed: http is tried as https first, and with ad blocking on it loses what only follows the person around. Only http and https (`PhonePageRules.isFromOutside`).
+  The first run makes way for it and doesn't come again; if a Mac has put Spaces into iCloud, they are offered another time Aere is opened. While Spaces are just coming in the page waits for them, 8 seconds at most. Handoff goes the same way.
 - **Handoff, both ways** (`PageHandoff`; the Mac's `Handoff.swift`): the page on screen is offered to the person's other devices, never a private one, never a local address, never a name and password in it. The activity is Aere's own, so Aere opens it where it is installed and the ordinary browser elsewhere.
 - **A Space or folder is shared as the Mac's own file** (`PhoneShare`, `SpaceSharing`; the format, its limits and its checks are the Mac's `SharedSpace.swift`): "Share" in the menu of its tile or row gives a web page or Markdown to iOS's share sheet, or copies the links. Nothing of a feed is in it, a pinned tab is in it as it was pinned (not the page the person went to from there), and private tabs have no such menu.
   A file from somebody else comes out of Files or a message ("Open in Aere Browser", a copy that goes once it is read) or as a page's download. The person is asked before anything is added, after the first run when they got Aere for it: a Space becomes a new one, a folder is pinned in the Space that is open, a Mac's Split View becomes tabs in Today.
@@ -94,11 +96,16 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **How much was blocked isn't shown, as it is on the Mac:** WebKit only tells that through a call Apple doesn't document.
 - **Cookie banners are only ever rejected, never accepted**, by the Mac's own script (`CookieBannerScript`), which asks before it presses anything.
 - **Light and dark** (`PhoneAppLook`, `PageTurning`): Settings ▸ Look has System, Light and Dark for the app, and "Websites Match" (on) for the pages, also those made in only one look.
-  "Dark Appearance Here" (… ▸ More) is the answer for one site; chosen back to how the app is, the site follows it again. All of it changes where the page is, without a reload.
+  System in Settings is the device's own look, and follows it while a page is open. "Look" in "…" has the same three for one site (since 2026-12-29; before, "Dark Appearance Here" was hidden under More and knew only two): System, as the app is, or Light or Dark, whatever the app does. All of it changes where the page is, without a reload.
   What the app paints around a turned page (the clock's ground, the color above it) goes through `PhoneLookScript.seen`: a page only knows its colors without the filter. [How a page is turned](page-look.md#on-the-iphone).
 - **What the person chose for one site** counts for all of its hosts, in this profile, on this phone (`PhoneSites`). Turning ad blocking off in Settings turns it off everywhere; a site's answer about banners stands above Settings, as on the Mac.
 - **A feed folder is this phone's** (`PhoneFeed`, `PhoneFeeds`): sync leaves it out, as it leaves out the Mac's, so it goes on in another Space when a Mac deletes its own. It is asked over https only. What the person takes out of one is an ordinary tab that doesn't come
   again. What was opened stays when the feed drops it, until the folder has 25. Feeds are asked when the app comes to the front and half an hour has passed.
+- **A keyboard** (2026-12-29, `PhoneKeys`, `HardwareKeys`). The keys are the Mac's own, for all that the phone has too; `KeyTests` compares the two. An iPhone doesn't list them while ⌘ is held, as an iPad does, so Settings ▸ Tabs has "Keyboard Shortcuts" while a keyboard is there.
+  - ⌘W closes what is in front first: the search, a sheet, a page over a pinned tab, then the tab. Esc does the same, but never closes a tab of the list, and the page gets it when nothing of Aere's is there to close. Where something is written it only ends the writing first: in a sheet, and in a page over a pinned tab, whose words would be gone with it.
+  - In the search ↑ goes away from the field and ↓ back to it (the best row is right above it), Tab takes the site whose word is written, Return opens the marked row. In the list of tabs the arrows go through tabs and Spaces.
+  - A page is moved with Space and the arrows at once: it is given the keys when it comes on screen (`giveKeys`), but only with a keyboard there. Reader has the same keys of its own (`ReaderKeys`), and Ask About Page has its field ready.
+  - The keys are invisible buttons (`BrowserKeys`), gone while a sheet or a box is there, or its own fields would miss them; iOS's question over a sheet has Esc for itself (`asksInSheet`). ⌘, is a command of the scene (`SettingsKey`), since iOS would open its own Settings with it. Over locked private tabs only the way to other Spaces works.
 - **Another app opens only after a press and a question** (`PhonePageRules.answer`; a script may do it for three seconds after a tap, as "Launch Meeting" does), one question for each press. (A link pressed with a hardware keyboard is no touch, and looks like a script's: that one doesn't open another app.) A link to
   another site is loaded by Aere itself (`isLeft`), since iOS would open that site's app. `file:` never opens.
 - **The address in the bar is the page's that is there**, never one that was only asked for (`TabPage.refresh`), and it never goes away: while the person
@@ -134,6 +141,29 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - What stays as iOS has it: "Save Password?" comes over the second box after a wrong password, since iOS offers it as soon as the first box is gone and doesn't ask the app; and with the largest text a box scrolls inside, because an app can't set its text size.
 - iOS's box for Find in Page starts empty each time: with the old word in it, iOS writes the new one behind it.
 - http pages are tried with https first (`preferredHTTPSNavigationPolicy`), and say "Not private" when that didn't work.
+
+## Default browser
+
+Aere isn't in iOS's list of browsers yet, on TestFlight or anywhere: iOS offers only apps signed with `com.apple.developer.web-browser`, which Apple grants on request. No switch in the app, in App Store Connect or on the iPhone replaces it.
+[Apple's rules](https://developer.apple.com/documentation/xcode/preparing-your-app-to-be-the-default-browser), read 2026-12-29:
+
+| Apple asks for | Aere |
+|---|---|
+| `http` and `https` in the Info.plist | Since 2026-12-29 (`CFBundleURLTypes`) |
+| No `UIWebView` | WKWebView only |
+| On launch: a field for an address, a search, or bookmarks | The tabs with New Tab and Favorites, or the last page with its address |
+| A link goes straight to its page and shows what the site has | `BrowserModel.arrives`. Ads and trackers are blocked from the start, which the person can turn off, for one site too |
+| No universal links for domains of one's own | None claimed |
+| Not in the Info.plist: all photos, location always, HomeKit, Bluetooth always, Health | None (a test looks: `theAppCanBeTheDefaultBrowser`) |
+
+The Account Holder asks with [Apple's form](https://developer.apple.com/contact/request/default-browser-entitlement/).
+
+**Once Apple has granted it, not before** (signing fails with an entitlement the App ID doesn't have):
+
+1. Turn the capability on for the App ID `com.sanskarthapa.Aere-Browser-iPhone`.
+2. Add `com.apple.developer.web-browser` = `true` to `phone/Aere Browser/Aere Browser.entitlements`. Passkeys and service workers in pages come with it.
+3. Give Settings a row that leads to iOS's own choice (`UIApplication.openDefaultApplicationsSettingsURLString`).
+4. Upload to TestFlight, choose Aere in iOS's Settings ▸ Apps ▸ Default Apps ▸ Browser App, and press links in Mail and Messages: with Aere closed, in the background, with a sheet open, over private tabs, and before the first run. Handoff from Safari has to open one tab, not two.
 
 ## How it works
 

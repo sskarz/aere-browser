@@ -32,6 +32,7 @@ struct DownloadsList: View {
         .overlay { if files.isEmpty { Text("Nothing yet").soft().transition(.opacity) } }
         .animation(.fade, value: files.isEmpty)
         .quickLookPreview($shown)
+        .asksInSheet(shown != nil)
         // What is in the list has been seen.
         .onChange(of: model.downloads.files.unseen.map(\.id), initial: true) { _, new in new.filter { !model.downloads.files.isPrivate($0) }.forEach(model.downloads.files.seen) }
     }
@@ -75,6 +76,7 @@ struct NewestDownloads: View {
         .withoutStrip()
         .background(Color.paper.ignoresSafeArea())
         .quickLookPreview($shown)
+        .asksInSheet(shown != nil)
         .onChange(of: files.filter { $0.isNew && $0.state == .here }.map(\.id), initial: true) { _, new in new.forEach(model.downloads.files.seen) }
         // (The last one was deleted.)
         .onChange(of: files.isEmpty) { _, isEmpty in if isEmpty, model.sheet == .downloads { model.sheet = nil } }

@@ -227,10 +227,8 @@ public final class PhoneBrowser {
     #if !os(Linux)
     public func look(of url: URL?, profile: UUID?) -> SiteLook { SiteLook(url, answer: profile.flatMap { blocking.isDark(on: url, profile: $0) }, matches: websitesMatch) }
 
-    /// `app`: whether the app is dark now.
-    public func setDark(_ isDark: Bool, on url: URL?, profile: UUID, app: Bool) {
-        blocking.setDark(SiteLook.answer(for: isDark, on: url, matches: websitesMatch, app: app), on: url, profile: profile)
-    }
+    /// For all of the site's pages. System: as the app is.
+    public func setLook(_ look: AppLook, of url: URL?, profile: UUID) { blocking.setDark(look == .system ? nil : look == .dark, on: url, profile: profile) }
     #endif
 
     // MARK: Search

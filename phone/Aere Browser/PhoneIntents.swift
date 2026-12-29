@@ -96,7 +96,7 @@ enum SystemAsks {
     static func openSpace(_ id: UUID) throws { try start(in: id) { _ in } }
 
     static func open(_ url: URL, in space: UUID?) throws {
-        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host()?.isEmpty == false else { throw SystemAskProblem.noAddress }
+        guard PhonePageRules.isFromOutside(url) else { throw SystemAskProblem.noAddress }
         try start(in: space) { $0.open(url) }
     }
 

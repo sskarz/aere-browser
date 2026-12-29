@@ -49,7 +49,7 @@ enum AgentPanePermissionDefault: String, CaseIterable {
     func match(_ option: AgentChatConfigOption) -> String? {
         guard !option.isBoolean else { return nil }
         func find(_ test: (String) -> Bool) -> String? {
-            option.choices.first { test(($0.value + " " + $0.name).lowercased()) }?.value
+            option.choices.first { !$0.value.hasPrefix(AgentModeLook.ownProfile) && test(($0.value + " " + $0.name).lowercased()) }?.value
         }
         let editWords = { (t: String) in t.contains("accept") || t.contains("edit") }
         switch self {
@@ -87,7 +87,16 @@ enum AgentPanePermissionDefault: String, CaseIterable {
         if let picked, let choice = option.choices.first(where: { $0.value == picked }), !mustAsk || mayBePickedFromAfar(choice, usual: nil) {
             return picked
         }
+        if let picked, isGone(picked, in: option) { return ask.match(option) }
+        // A person whose own config names a profile of theirs, and who picked nothing here: that is their Auto.
+        if picked == nil, current == .auto, !mustAsk, option.currentValue.hasPrefix(AgentModeLook.ownProfile) { return nil }
         return picked == agentDefault.rawValue ? nil : current.match(option)
+    }
+
+    /// A profile the person picked that isn't there now (Codex lists a project's only in that project): what it held back nobody knows,
+    /// so the agent asks.
+    private static func isGone(_ mode: String, in option: AgentChatConfigOption) -> Bool {
+        mode.hasPrefix(AgentModeLook.ownProfile) && !option.choices.contains { $0.value == mode }
     }
 
     /// The mode a reopened chat goes back to: `last`, the one it was in (`AgentChatModes`), or without one the agent's own
@@ -99,8 +108,9 @@ enum AgentPanePermissionDefault: String, CaseIterable {
         guard let last else {
             return option.currentValue == Self.plan.match(option) ? option.currentValue : nil
         }
+        if isGone(last, in: option) { return ask.match(option) }
         guard let choice = option.choices.first(where: { $0.value == last }), !neverAsks((choice.value + " " + choice.name).lowercased()) else { return nil }
-        return last == CodexAppServerClient.ownPermissionsID || Self.auto.match(option) == nil || allCases.contains { $0.match(option) == last }
+        return last == CodexAppServerClient.ownPermissionsID || last.hasPrefix(AgentModeLook.ownProfile) || Self.auto.match(option) == nil || allCases.contains { $0.match(option) == last }
             || mayBePickedFromAfar(choice, usual: nil) ? last : nil
     }
 
@@ -109,7 +119,7 @@ enum AgentPanePermissionDefault: String, CaseIterable {
     static func mayBePickedFromAfar(_ choice: AgentChatConfigOption.Choice, usual: String?) -> Bool {
         let text = (choice.value + " " + choice.name).lowercased()
         func has(_ words: [String]) -> Bool { words.contains { text.contains($0) } }
-        guard choice.value != CodexAppServerClient.ownPermissionsID,
+        guard choice.value != CodexAppServerClient.ownPermissionsID, !choice.value.hasPrefix(AgentModeLook.ownProfile),
               !neverAsks(text), !has(["full", "never", "allow", "dont", "don't", "don\u{2019}t", "danger", "skip", "unrestricted"]) else { return false }
         return choice.value == usual || has(["auto", "accept", "edit", "default", "ask", "manual", "read", "plan"])
     }
