@@ -588,10 +588,10 @@ final class AgentPaneMenuView: FlippedDrawnView {
     /// (Inkwell) The usage menu is read, not picked from: it takes the height its rows need at the width they get (the
     /// pane still bounds it), so Details doesn't end in the middle with nothing to say there's more.
     func height(forWidth width: CGFloat) -> CGFloat {
-        guard name == "usage" else {
-            return min(Self.maxHeight, contentHeight) + (searchBox == nil ? 0 : Self.searchRoom) + AereTheme.compactShadowOffset
-        }
         let inset: CGFloat = 6  // the scroll view sits 3 pt inside the card
+        guard name == "usage" else {
+            return min(Self.maxHeight, contentHeight + inset) + (searchBox == nil ? 0 : Self.searchRoom) + AereTheme.compactShadowOffset
+        }
         return placed(width: width - AereTheme.compactShadowOffset - inset, apply: false) + 5 + inset + AereTheme.compactShadowOffset
     }
 
@@ -626,7 +626,7 @@ final class AgentPaneMenuView: FlippedDrawnView {
 
     /// A long list opens at what is picked, with the heading that says what pays for it.
     private func showPicked() {
-        guard !hasShownPicked, scroll.contentSize.height > 60, let at = rows.firstIndex(where: { $0.item.kind == .choice && $0.item.isOn }) else { return }
+        guard name == "model", !hasShownPicked, scroll.contentSize.height > 60, let at = rows.firstIndex(where: { $0.item.kind == .choice && $0.item.isOn }) else { return }
         hasShownPicked = true
         let row = rows[at].frame, top = rows[...at].last { $0.item.kind == .heading }?.frame.minY ?? row.minY
         content.scrollToVisible(row.maxY - top <= scroll.contentSize.height ? NSRect(x: 0, y: top, width: 1, height: row.maxY - top) : row)

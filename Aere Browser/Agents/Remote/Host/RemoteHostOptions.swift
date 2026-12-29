@@ -43,6 +43,8 @@ enum RemoteHostOptions {
 
     /// Being asked what they offer, or about to be.
     private(set) static var asking: Set<AgentPaneAgentKind> = []
+    /// Their unseen chat is open, or about to be: longer than `asking`, while one hasn't said what pays yet.
+    private(set) static var open: Set<AgentPaneAgentKind> = []
     private static var toAsk: [AgentPaneAgentChoice] = []
     private static var tries: [AgentPaneAgentKind: (times: Int, last: Date)] = [:]
     /// Those that said they aren't signed in.
@@ -60,6 +62,7 @@ enum RemoteHostOptions {
         let new = RemoteHostProjects.ready.filter { shouldAsk($0.kind) && !asking.contains($0.kind) && !($0.kind == .opencode && readsKeys) }
         guard !new.isEmpty else { return }
         asking.formUnion(new.map(\.kind))
+        open.formUnion(new.map(\.kind))
         toAsk += new
         RemoteHost.shared.projectsChanged()
         let second = Task { await askNext(profile) }
@@ -82,6 +85,7 @@ enum RemoteHostOptions {
             // Nobody waits for it any more, or somebody opened a chat with it meanwhile.
             if isAPhoneHere, shouldAsk(choice.kind) { await ask(choice, profile: profile) }
             asking.remove(choice.kind)
+            open.remove(choice.kind)
             RemoteHost.shared.projectsChanged()
         }
     }
@@ -138,6 +142,7 @@ enum RemoteHostOptions {
 
     static func resetForTests() {
         asking = []
+        open = []
         toAsk = []
         tries = [:]
         signedOut = []

@@ -555,6 +555,25 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(chat.runningTools, 2)
     }
 
+    /// What paid last time is shown until the agent says it, but not for ever: one that doesn't say it gets no tag.
+    func testAnOldTagGoesWhenTheAgentNeverSaysWhoPays() async {
+        AgentPaneOptionsMemory.clear()
+        AgentPaneChat.paySaidWithin = .milliseconds(300)
+        addTeardownBlock { @MainActor in
+            AgentPaneChat.paySaidWithin = .seconds(35)
+            AgentPaneOptionsMemory.clear()
+        }
+        let plan = AgentPay(.plan, "Max plan")
+        let bare = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "a", choices: [.init(value: "a", name: "A"), .init(value: "b", name: "B")])
+        AgentPaneOptionsMemory.remember([bare.paid { _ in plan }], for: .claude)
+        let chat = makeChat(.claude, steering: .none, agent: FakeAgent())
+        chat.handle(.configOptions([bare]))
+        XCTAssertEqual(chat.modelOption?.currentPay, plan, "last time's, meanwhile")
+        let isGone = await until { chat.modelOption?.currentPay == nil }
+        XCTAssertTrue(isGone)
+        XCTAssertNil(AgentPaneOptionsMemory.paying([bare], for: .claude)[0].currentPay, "nor in the next chat")
+    }
+
     private func makeChat(_ kind: AgentPaneAgentKind, steering: AgentChatSteering, agent: FakeAgent) -> AgentPaneChat {
         let choice = AgentPaneAgentChoice(kind: kind, displayName: "\(kind)", isAvailable: true, unavailableReason: nil, models: [])
         let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory))

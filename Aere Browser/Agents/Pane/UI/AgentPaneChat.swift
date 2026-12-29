@@ -530,6 +530,20 @@ final class AgentPaneChat {
     }
     /// What paid last time (`AgentPaneOptionsMemory.paying`) isn't needed any more.
     private(set) var hasSaidWhoPays = false
+    /// An agent that hasn't said it by then won't: no tag rather than an old one. (Its own questions about it end after 30 s.)
+    static var paySaidWithin: Duration = .seconds(35)
+    private var payWait: Task<Void, Never>?
+
+    private func waitForWhoPays() {
+        guard payWait == nil, !hasSaidWhoPays, AgentPaneOptionsMemory.saysPayLater(choice.kind) else { return }
+        payWait = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.paySaidWithin)
+            guard let self, !Task.isCancelled, !self.hasSaidWhoPays else { return }
+            self.hasSaidWhoPays = true
+            AgentPaneOptionsMemory.forgetPay(of: self.choice.kind)
+            self.onChange?(.options)
+        }
+    }
     /// (Chat redesign) The agent's slash commands.
     private(set) var commands: [AgentChatCommand] = []
     /// (PR 2, agent commands) Skills that appeared on disk while the chat runs and that the agent hasn't listed yet
@@ -5255,7 +5269,11 @@ final class AgentPaneChat {
 
     private func setPhase(_ phase: Phase) {
         guard phase != self.phase else { return }
-        if phase == .starting { hasSaidWhoPays = false }
+        if phase == .starting {
+            hasSaidWhoPays = false
+            payWait?.cancel()
+            payWait = nil
+        }
         // (Review 2026-12-16) Whatever ends a running turn (not only `endTurn`), the waiting text shows and the answer is
         // drawn as the agent sent it: a streaming answer left `isStreaming` would keep its last line held back.
         if self.phase == .running {
@@ -5264,6 +5282,7 @@ final class AgentPaneChat {
         }
         self.phase = phase
         if phase == .ready { idleSince = Date(); scheduleRest() } else { cancelRest() }
+        if phase == .ready { waitForWhoPays() }
         keepMode()
         onChange?(.phase)
         if takesProjectModelLater, phase == .ready || phase == .running {
