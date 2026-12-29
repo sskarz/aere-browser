@@ -253,7 +253,7 @@ struct SetupCard: View {
 
     /// Who the card is about when it isn't the chat's own agent: whoever gets a new chat, or this one's next message.
     private var to: Addressee? { chat == nil ? app.addressee(in: box) : app.nextAgent(of: chat) }
-    private var options: [RemoteOption] { chat.flatMap { app.nextAgent(of: $0) == nil ? link?.options(in: $0) ?? [] : nil } ?? (chat == nil ? app.options(in: box) : app.options(of: to)) }
+    private var options: [RemoteOption] { chat.flatMap { app.nextAgent(of: $0) == nil ? link?.options(in: $0) ?? [] : nil } ?? app.options(in: box, of: to) }
     private var wanted: String { words.trimmingCharacters(in: .whitespaces) }
     private func isWanted(_ name: String) -> Bool { wanted.isEmpty || name.localizedStandardContains(wanted) }
 
@@ -666,6 +666,14 @@ struct SetupCard: View {
                             Button { go(.folder(path: folder.path, name: folder.name)) } label: { deeper(folder.name) { PenMark(.folder, side: 21) } }.buttonStyle(.pressRow)
                         }
                         if let problem = look.problem { nothing(problem) } else if all.isEmpty { nothing(look.folders.isEmpty ? "No folders" : "Nothing found") }
+                        if let link, wanted.isEmpty, NewFolderRow.isShown(in: look, home: (looks[""] ?? nil)?.path, on: link) {
+                            NewFolderRow(link: link, place: look.path, inset: 9) { new in
+                                looks[path ?? ""] = look.with(new)
+                                // (There is nothing in it to ask that Mac for.)
+                                looks[new.path] = RemoteFolders(path: new.path, parent: look.path, folders: [])
+                                if folderOnScreen == path { go(.folder(path: new.path, name: new.name)) }
+                            }
+                        }
                     }
                 } else {
                     HStack {

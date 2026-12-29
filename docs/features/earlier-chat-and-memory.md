@@ -129,16 +129,19 @@ Agents run on the Mac, so a chat started on the phone has both parts already. Fr
   Keep This, Show Other. Leaving the page decides nothing.
 - With several profiles on that Mac the notes stand under their names, and + asks for which one.
 
-**Another agent in a chat that runs**, outside projects: the agents stand above the models in the card over its box, while nothing runs there. What is picked shows in the box, and the next
+**Another agent in a chat that runs**: the agents stand above the models in the card over its box, while nothing runs there. What is picked shows in the box, and the next
 message goes to it (`AppModel.goOn`). Each says who makes it, with the same line under them as on the Mac.
 
-- That is `newChat` with `RemoteChatSetup.goesOnFrom`. The Mac takes the place of the earlier chat (its folder, or the same copy), hands over its record, and sends the short
+- Outside projects that is `newChat` with `RemoteChatSetup.goesOnFrom`. The Mac takes the place of the earlier chat (its folder, or the same copy), hands over its record, and sends the short
   note in one turn with the message (`AgentPaneChat.openingNote`).
 - It is the same chat on the phone too: what was said stays on screen, and "Codex picks up" comes under it. The page stays the one it was, though the chat has another id from then on (`AppModel.goOn`, `shownAs`): the pen draws its stroke to the end and pictures stay (`PhoneMedia.moves`). The line opens to what the agent was told; from a Mac with an
   Aere older than 2026-12-27, where the earlier chat is one of its own, also to that chat (`RemoteChatState.earlier`).
+- In a project it is the message itself that says who goes on (`RemoteRequest.send`'s `next`, a `RemoteNextAgent` with what was picked for it): a thread and a coordinator stay the chat they are, with their key,
+  number and rows, and the project's coordinator agent changes as on the Mac (`RemoteHostActions.handOn`). What is written before the Mac said that it has it names the same agent, and if that one has the chat already it is
+  a plain message. One that sleeps is opened out of sight for it, without starting the agent it had, which needn't be there any more.
 - An earlier chat that isn't open on the Mac is opened there first, out of sight. Refused while it works or asks something, and when it can't be opened and Aere has no copy.
 
-A Mac with an older Aere says neither (`RemoteProjects.keepsNotes`, `switchesAgents`), and the phone shows neither.
+A Mac with an older Aere says neither (`RemoteProjects.keepsNotes`, `switchesAgents`, for a project's chats `switchesProjectAgents`), and the phone shows neither.
 
 ## Tests
 

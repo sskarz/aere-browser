@@ -20,9 +20,9 @@ enum RemoteHostActions {
     /// `isPhone`: held to `RemotePhoneLimits`.
     static func perform(_ request: RemoteRequest, device: String, isPhone: Bool = false) async -> String? {
         switch request {
-        case .send(_, let project, let chat, let text, let ids):
+        case .send(_, let project, let chat, let text, let ids, let next):
             guard let files = RemoteHostFiles.shared.files(ids, of: device) else { return RemoteHostFiles.notThere }
-            let problem = await send(AgentPaneAfar(text, files: files), to: chat, in: project)
+            let problem = await send(AgentPaneAfar(text, files: files), to: chat, in: project, next: next)
             if problem == nil { RemoteHostFiles.shared.areDone(ids, of: device) }
             return problem
         case .stop(_, let chat):
@@ -88,11 +88,13 @@ enum RemoteHostActions {
 
     // MARK: Writing
 
-    private static func send(_ message: AgentPaneAfar, to key: UUID?, in projectID: UUID) async -> String? {
+    private static func send(_ message: AgentPaneAfar, to key: UUID?, in projectID: UUID, next: RemoteNextAgent? = nil) async -> String? {
         guard !message.text.isEmpty else { return nil }
         guard message.text.count <= RemoteWire.maxMessageCharacters else { return "That message is too long." }
         await ProjectChatStore.waitUntilLoaded()
         if projectID == RemoteWire.noProject {
+            // (There it goes on as a new chat: `RemoteChatSetup.goesOnFrom`.)
+            guard next == nil else { return couldNotStart }
             switch key.flatMap(RemoteHostChats.find) {
             case .live(let chat) where chat.projectSpaceID == nil: return write(message, to: chat)
             case .asleep(let saved): return await RemoteHostProjects.wake(saved, for: message)
@@ -100,7 +102,8 @@ enum RemoteHostActions {
             }
         }
         guard let project = AereProjects.project(projectID), !project.isArchived else { return noProject }
-        guard let key else { return await writeToCoordinator(message, of: project) }
+        guard let key else { return next == nil ? await writeToCoordinator(message, of: project) : gone }
+        if let next { return await handOn(message, to: next, in: key, of: projectID) }
         switch RemoteHostChats.find(key) {
         case .live(let chat):
             guard chat.projectSpaceID == projectID else { return gone }
@@ -110,6 +113,52 @@ enum RemoteHostActions {
             return await wake(record, for: message)
         case .asleep, nil: return gone
         }
+    }
+
+    /// Another agent goes on with this thread or coordinator, as picked in its own agent menu here, and gets the message.
+    private static func handOn(_ message: AgentPaneAfar, to next: RemoteNextAgent, in key: UUID, of project: UUID) async -> String? {
+        /// Awake or asleep. Nil: not here (any more).
+        func find() -> (live: AgentPaneChat?, saved: ProjectChatRecord?)? {
+            switch RemoteHostChats.find(key) {
+            case .live(let chat)? where chat.projectSpaceID == project: (chat, nil)
+            case .saved(let record)? where record.projectID == project: (nil, record)
+            default: nil
+            }
+        }
+        guard let first = find() else { return gone }
+        guard let pane = first.live.flatMap(ProjectSpaces.controller) ?? pane(for: project) else { return noWindow }
+        guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
+        guard let now = find() else { return gone }
+        // It has the chat already: picked here meanwhile, or the message before this one brought it.
+        if let chat = now.live, chat.choice.kind.rawValue == next.agent { return write(message, to: chat) }
+        if let record = now.saved, record.kind.rawValue == next.agent { return await wake(record, for: message) }
+        guard let choice = pane.readyChoices.first(where: { $0.kind.rawValue == next.agent }) else { return RemoteHostProjects.missing(AgentPaneAgentKind(rawValue: next.agent)) }
+        if let problem = RemoteHostCommands.problem(with: message, for: choice.kind) { return problem }
+        let offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind), of: choice.kind)
+        if let problem = RemoteHostOptions.problem(with: next.picks, in: offered, agent: choice.displayName) { return problem }
+        // (A resolved thread counts as one more again.)
+        if now.live.map({ !$0.isCoordinator && ProjectCoordinator.isResolved($0) }) ?? (now.saved?.role == .thread), let full = threadsAreFull(project) { return full }
+        // Its own agent isn't started for that, and may be one that can't be: what was said is Aere's.
+        guard let chat = now.live ?? now.saved.flatMap({ pane.reopenProjectChat($0, shows: false, rests: true) }) else { return couldNotStart }
+        guard !chat.isBusy, chat.pendingPermission == nil else { return RemoteHostProjects.isAtWork(chat) }
+        guard let its = ProjectSpaces.controller(of: chat) else { return gone }
+        if chat.isTakingOver, chat.before?.choice.kind == choice.kind {
+            // Another one was picked here and got nothing yet: it is still this one's chat.
+            await its.goBack(from: chat)
+            guard let back = find()?.live else { return gone }
+            return write(message, to: back)
+        }
+        guard let taken = await its.handOver(chat, to: choice, key: key) else {
+            // Opened only for this: it sleeps again.
+            if now.live == nil, case .live(let still)? = RemoteHostChats.find(key), still === chat, still.wasOnlyRead, its.chat !== still { its.closeChat(still, ask: false, reselect: false) }
+            return couldNotStart
+        }
+        guard taken.takeFromAfar(message) else {
+            await its.goBack(from: taken)
+            return cantTake
+        }
+        RemoteHostOptions.setUp(taken, with: next.picks, from: offered)
+        return nil
     }
 
     /// As the person's own Return in this chat's box.

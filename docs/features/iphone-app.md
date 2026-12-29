@@ -83,10 +83,10 @@ The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHo
 - It reads and writes in every chat, also outside projects, starts new ones there in any folder or none, and new threads of a project where that project's threads work (`RemoteRequest.newChat`), picks their model, thinking and mode, stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
 - It sends files with a message, which only that message's chat gets ([limits](chat-media.md#from-the-iphone)). It can't say where on the Mac they go.
 - It renames, resolves, reopens and deletes a project's threads, and renames, closes and deletes chats outside projects (`RemoteHostEdits`). A project's own chat goes with its project, or starts over.
-- It renames, mutes, archives, brings back and deletes projects, and sets them up (`RemoteHostProjectSettings`): icon, instructions, models, folders, which of its tools, skills and plugins are on or gone, and it takes back what its threads may do without asking. It can add only a folder that the Mac's own list shows it.
+- It renames, mutes, archives, brings back and deletes projects, and sets them up (`RemoteHostProjectSettings`): icon, instructions, models, folders, which of its tools, skills and plugins are on or gone, and it takes back what its threads may do without asking. It can add only a folder that the Mac's own list shows it, and make a new one only beside those (`RemoteFolderLook.mayMake`).
 - It reads, writes, deletes and puts back the notes chats outside projects share, and turns them on and off ([more](earlier-chat-and-memory.md#aere-agents-on-iphone)), and those of each open project.
 - It says when a newer Aere that the Mac found itself goes in, and updates that Mac's Codex and OpenCode with their own updaters. It may start an update, not choose one ([more](update-from-iphone.md)).
-- "Always allow", a rule for a whole project, tools an agent didn't have, a mode that isn't known to ask (`RemoteOption.Choice.onlyThere`), any other option of an agent's, a new tool, skill or plugin, making folders and letting devices in: only at the Mac.
+- "Always allow", a rule for a whole project, tools an agent didn't have, a mode that isn't known to ask (`RemoteOption.Choice.onlyThere`), any other option of an agent's, a new tool, skill or plugin, a folder anywhere else and letting devices in: only at the Mac.
 - Sign-ins too, with one exception: it may **start, not choose**. An agent that was signed in on that Mac before can be signed in again, on the agent's own page and with the same account ([how, and what holds it to that](agent-sign-in-from-iphone.md)).
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
 - It gets no sites of the Mac (`RemoteProjects.opensPorts` is nil for it).
@@ -143,7 +143,7 @@ And in the app:
   chat (`RemoteEvent.options`) and only when it changed, since some agents list hundreds of models. A pick shows at once and goes back if the Mac
   refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, and a message to that chat waits for it (`RemoteHost.picks`). As on the
   Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Mac and
-  folder stay once a chat has started. So does the agent of a project's chat; outside projects [another one can go on](earlier-chat-and-memory.md#aere-agents-on-iphone).
+  folder stay once a chat has started. [Another agent can go on](earlier-chat-and-memory.md#aere-agents-on-iphone), in a project's threads and with its coordinator too.
   In the message box the thinking level stands beside the model by its own name, never as bars: those were read as the phone's signal. The agent's own
   default isn't named. Where it's narrow the arrows go first, then the level, and the model's name last.
   An agent nobody chatted with on that Mac yet has sent no list. When a phone connects, Aere starts each of those once, out of sight, two at a
@@ -158,6 +158,8 @@ And in the app:
 - **A new project** (`RemoteProjectChange.add`, + in Projects): a name, the agent that leads it and, if there is one, a folder. The Mac
   decides about the folder: one its own list shows a phone (`RemoteFolderLook.isOffered`: in the home folder wherever links lead, nothing hidden, no app's own), or one used there
   already. The phone picks the project's id, so that one asked for twice is made once.
+- **New Folder** stands in the lists of folders, for a new project, a project's Settings and a new chat: a name, and the Mac makes it (`RemoteProjectChange.makeFolder`, `RemoteProjects.makesFolders`),
+  in the home folder itself or in a folder it shows a phone, one level at a time and never over something that is there.
 - **Bringing a thread's work in** (`RemoteThread.merge`, `RemoteChatEdit.bringIn`): once git says that a thread's branch fits, its menu has Bring In, as on the Mac. The phone says how
   many commits go into which branch, and the Mac merges only that: the folder is still on the branch, and the thread did nothing since (`ProjectThreadMerge`). Where it doesn't fit, Fix Conflicts puts the words
   that ask for it into the thread's box; the person sends them.
@@ -208,7 +210,7 @@ Compared feature by feature on 2026-12-26.
 - **New tools, skills and plugins**, with the marketplace, their keys and sign-ins: they put programs and secrets on the Mac. Switching and removing a project's works from the phone. Servers from an agent's own settings aren't listed there.
 - **Tabs**: lending one to an agent, watching one work in the browser and taking over. The phone app shows no pages of the Mac.
 - **Comments pinned to an artifact**: they need the page's own elements under a pointer. On the phone the chat that made it takes the words ("Open Its Chat").
-- **Folders**: making one, one outside the home folder, "Locate…" for one that moved, Show in Finder.
+- **Folders**: one outside the home folder or in a hidden one, "Locate…" for one that moved, Show in Finder.
 - **An agent's first sign-in**, or one with another account: a phone only signs in again who was signed in.
 - **A picture as a project's icon** (the stamps can be picked), windows, tabs and Quick Look.
 - **An agent's own full history**, with its Terminal chats: the phone lists the chats open in Aere and the last ones.

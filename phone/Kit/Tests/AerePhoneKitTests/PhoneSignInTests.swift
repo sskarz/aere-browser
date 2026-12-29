@@ -42,7 +42,7 @@ final class PhoneSignInTests: XCTestCase {
     }
 
     private func asks(_ mac: FakeMac) -> [RemoteSignInAsk] { mac.requests.compactMap { if case .signIn(_, _, let ask) = $0 { ask } else { nil } } }
-    private func messages(_ mac: FakeMac) -> [String] { mac.requests.compactMap { if case .send(_, _, _, let text, _) = $0 { text } else { nil } } }
+    private func messages(_ mac: FakeMac) -> [String] { mac.requests.compactMap { if case .send(_, _, _, let text, _, _) = $0 { text } else { nil } } }
 
     @MainActor func testAMessageWaitsForTheSignInAndThenGoes() async throws {
         let mac = FakeMac(), link = known(mac, offers: [claude])

@@ -124,7 +124,7 @@ final class HostConnection {
     /// Nil: done.
     private static func perform(_ request: RemoteRequest, center: HostCenter) async -> HostRefusal? {
         switch request {
-        case .send(_, let project, let chat, let text, _): return await center.send(text, to: chat, in: project)
+        case .send(_, let project, let chat, let text, _, _): return await center.send(text, to: chat, in: project)
         case .answer(_, let key, let request, let option, let words):
             guard let chat = center.chats[key] else { return .goneChat }
             guard words?.allSatisfy({ $0.count <= RemoteWire.maxMessageCharacters }) ?? true else { return .init("That answer is too long.") }

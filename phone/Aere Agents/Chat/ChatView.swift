@@ -78,7 +78,7 @@ struct ChatView: View {
 
     /// Its agent has to be signed in first, or somebody does it right now. (Not where another one was picked to go on.)
     private var signsIn: String? {
-        guard let agent = chat.flatMap(link.agent(of:)) ?? link.project(project)?.coordinator?.agent, app.nextAgent(of: chat) == nil, shown?.state.closed == nil else { return nil }
+        guard let agent = chat.flatMap { link.nextAgent(in: $0)?.agent ?? link.agent(of: $0) } ?? link.project(project)?.coordinator?.agent, app.nextAgent(of: chat) == nil, shown?.state.closed == nil else { return nil }
         return link.needsSignIn(agent) || link.signIn(of: agent) != nil ? agent : nil
     }
 
@@ -147,7 +147,10 @@ struct ChatView: View {
                             Text("What should it do?").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.top, 70)
                         }
                         if there == nil, let chat, let earlier = link.earlier(of: chat) { PickUpLine(before: earlier.agentName, now: agentName(of: chat)) }
-                        if !outgoing.isEmpty { VStack(spacing: 8) { ForEach(outgoing) { OutgoingView(link: link, message: $0).environment(\.chatRow, $0.id) } }.padding(.top, spaceToMessage) }
+                        // The agent that goes on in a project's chat, until its Mac says that line. (22 is what `Row` has above it.)
+                        let next = chat.flatMap(link.nextAgent(in:))
+                        if let next, let there { PickUpLine(before: there.state.agentName, now: name(of: next.agent), isNew: true).padding(.top, 7) }
+                        if !outgoing.isEmpty { VStack(spacing: 8) { ForEach(outgoing) { OutgoingView(link: link, message: $0).environment(\.chatRow, $0.id) } }.padding(.top, next == nil ? spaceToMessage : 0) }
                         if let signsIn { SignInCard(link: link, agent: signsIn, chat: chat).id("sign in \(signsIn)").transition(.opacity) }
                         if let line = UpdateLine(link) { line.transition(.opacity) }
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
@@ -335,9 +338,9 @@ struct ChatView: View {
 
     /// Of a chat its Mac hasn't got yet.
     private func agentName(of chat: UUID) -> String? {
-        let kind = link.start(of: chat)?.agent
-        return link.agents?.first { $0.kind == kind }?.name ?? kind ?? link.thread(chat)?.agentName
+        link.start(of: chat)?.agent.map(name(of:)) ?? link.thread(chat)?.agentName
     }
+    private func name(of kind: String) -> String { link.agents?.first { $0.kind == kind }?.name ?? kind }
 
     private var jump: some View {
         Button { jumps += 1 } label: { PenMark(.down, side: 17, weight: 2.6).foregroundStyle(Color.ink).frame(width: 40, height: 40).onInk(corner: 20, shadow: 3).frame(width: 48, height: 48).contentShape(.rect) }
@@ -535,12 +538,13 @@ private struct WriteBox: View {
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && app.files(in: box).isEmpty }
 
     var body: some View {
-        let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), agent = nextKind(next) ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
+        // `goes`: the agent that a message on its way brings to this chat of a project.
+        let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), goes = chat.flatMap { link.nextAgent(in: $0)?.agent }, agent = nextKind(next) ?? goes ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
         // Of a new chat its Mac hasn't got yet: what was picked for it here.
         let start = state != nil ? nil : chat.flatMap { link.start(of: $0) }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy ?? before?.isOwnCopy
         // The agent that just took over here, until its Mac says how it works: the chips stay as they were.
-        let its = chat.flatMap { link.options(in: $0) }, taking = next == nil && its == nil && chat.map { app.wentOn[$0] != nil && !link.couldGoOn(from: $0) } == true ? agent.map { Addressee.agent(mac: link.id, $0) } : nil
-        let options = next == nil && taking == nil ? its ?? [] : app.options(of: next ?? taking), folder = (state?.folder ?? start?.folder ?? before?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
+        let its = chat.flatMap { link.options(in: $0) }, taking = next == nil && (goes != nil || its == nil && chat.map { (app.wentOn[$0] != nil || app.tookOver[$0] == agent) && !link.couldGoOn(from: $0) } == true) ? agent.map { Addressee.agent(mac: link.id, $0) } : nil
+        let options = next == nil && taking == nil ? its ?? [] : app.options(in: box, of: next ?? taking), folder = (state?.folder ?? start?.folder ?? before?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
         // On a phone on its side, over the keyboard, there is room for the files or for how it works.
         let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
@@ -596,7 +600,7 @@ private struct WriteBox: View {
                                 let text = app.spelled(draft, in: box)
                                 if let chat, next != nil {
                                     draft = ""
-                                    app.goOn(from: chat, with: text)
+                                    app.goOn(from: chat, in: box, with: text)
                                 } else {
                                     send(text)
                                     draft = ""

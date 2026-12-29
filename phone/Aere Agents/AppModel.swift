@@ -443,11 +443,12 @@ final class AppModel {
         }
     }
 
-    /// The same in a box. A thread starts with its project's model, not with the one of the last chat.
-    func options(in box: MessageBox) -> [RemoteOption] {
+    /// The same in a box. A project's thread starts with its project's model, not with the one of the last chat, and so does another agent that goes
+    /// on there. `next`: whoever was picked for that.
+    func options(in box: MessageBox, of next: Addressee? = nil) -> [RemoteOption] {
         // (A project's models are picked in the project.)
-        let to = addressee(in: box), all = box == .newProject ? [] : options(of: to)
-        guard case .agent(_, let kind)? = to, let model = self[box].models?[kind] ?? threadModel(in: box) else { return all }
+        let to = next ?? addressee(in: box), all = box == .newProject ? [] : options(of: to)
+        guard case .agent(_, let kind)? = to, let model = self[box].models?[kind] ?? projectsModel(in: box, of: kind) else { return all }
         return all.map { option in
             guard option.kind == "model", option.takes(model) else { return option }
             var option = option
@@ -457,10 +458,15 @@ final class AppModel {
     }
 
     /// What its project says. Nil: it leaves that open.
-    private func threadModel(in box: MessageBox) -> String? {
-        guard case .thread(let mac, let project) = box, case .agent(_, let kind)? = addressee(in: box) else { return nil }
-        return shown[mac]?.project(project)?.threadModels?[kind]
+    private func projectsModel(in box: MessageBox, of kind: String) -> String? {
+        switch box {
+        case .new, .newProject: nil
+        case .thread(let mac, let project): shown[mac]?.project(project)?.threadModels?[kind]
+        case .chat(let mac, let project, let chat): shown[mac]?.project(project).flatMap { chat == nil ? $0.coordinatorModels : $0.threadModels }?[kind]
+        }
     }
+
+    private func isProjects(_ box: MessageBox) -> Bool { if case .chat(_, let project, _) = box { project != RemoteWire.noProject } else { box != .new } }
 
     /// Its Mac is only now asking the agent what it offers.
     func looksForOptions(of to: Addressee?) -> Bool {
@@ -470,7 +476,7 @@ final class AppModel {
     /// `to`: whoever was picked for the next message of a chat that runs.
     func pick(_ value: String, for option: String, of to: Addressee? = nil, in box: MessageBox = .new) {
         guard case .agent(let mac, let kind)? = to ?? addressee(in: box) else { return }
-        if to == nil, box != .new, options(in: box).contains(where: { $0.id == option && $0.kind == "model" }) {
+        if isProjects(box), options(in: box, of: to).contains(where: { $0.id == option && $0.kind == "model" }) {
             self[box].models = (self[box].models ?? [:]).merging([kind: value]) { $1 }
             return
         }
@@ -487,11 +493,11 @@ final class AppModel {
     }
 
     /// Of a thread the model that was picked for it, and none if that was left to its project.
-    private func picked(in box: MessageBox) -> [String: String] {
-        guard let to = addressee(in: box), case .agent(_, let kind) = to else { return [:] }
-        let all = options(in: box), own = self[box].models?[kind]
+    private func picked(in box: MessageBox, of next: Addressee? = nil) -> [String: String] {
+        guard let to = next ?? addressee(in: box), case .agent(_, let kind) = to else { return [:] }
+        let all = options(in: box, of: to), own = self[box].models?[kind]
         var picked = self.picked(of: to, from: all)
-        guard own != nil || threadModel(in: box) != nil else { return picked }
+        guard own != nil || projectsModel(in: box, of: kind) != nil else { return picked }
         for option in all where option.kind == "model" { picked[option.id] = option.value == own && RemotePhoneLimits.mayPick(option.value, for: option) ? own : nil }
         return picked
     }
@@ -509,7 +515,7 @@ final class AppModel {
 
     // MARK: Another agent in a chat that runs
 
-    /// Who gets the next message of a chat outside projects in its agent's place. By the chat.
+    /// Who gets the next message of a chat in its agent's place. By the chat.
     private var nextAgents: [UUID: Addressee] = [:]
 
     /// Nil: its own agent.
@@ -524,6 +530,8 @@ final class AppModel {
 
     /// The chats that went on with another agent here, with the ones before: the line that says so stays the same on the page.
     private(set) var wentOn: [UUID: UUID] = [:]
+    /// The agent that a project's chat was given to here last: it stays the same chat.
+    private(set) var tookOver: [UUID: String] = [:]
     /// The one whose line draws itself right now.
     private(set) var picksUp: UUID?
     /// Such a page stays, with all that is on it: iOS knows it as the earlier chat's. By the page it is now. (What was left stays in it
@@ -542,8 +550,14 @@ final class AppModel {
     }
 
     /// The message goes to the agent that was picked: the chat goes on with it, on the same page.
-    func goOn(from chat: UUID, with text: String) {
+    func goOn(from chat: UUID, in box: MessageBox, with text: String) {
         guard let next = nextAgents[chat], case .agent(let mac, let kind) = next, let link = shown[mac] else { return }
+        if case .chat(_, let project, _) = box, project != RemoteWire.noProject {
+            link.send(text, files: link.draftFiles(project: project, chat: chat), project: project, chat: chat, next: RemoteNextAgent(agent: kind, picks: picked(in: box, of: next)))
+            link.setDraftFiles([], project: project, chat: chat)
+            (nextAgents[chat], tookOver[chat]) = (nil, kind)
+            return
+        }
         let old = Page.chat(mac: mac, project: RemoteWire.noProject, chat), files = link.draftFiles(project: RemoteWire.noProject, chat: chat)
         let new = link.startChat(agent: kind, text: text, files: files, picks: picked(of: next), goesOnFrom: chat)
         link.setDraftFiles([], project: RemoteWire.noProject, chat: chat)
@@ -561,6 +575,8 @@ final class AppModel {
     func takeBack(_ message: PhoneLink.Outgoing, on link: PhoneLink, edits: Bool = false) {
         let project = message.project
         guard message.startsChat == true, let chat = message.chat, link.outgoing(project: project, chat: chat).count == 1 else {
+            // (Its words are still for the agent that was picked with them.)
+            if edits, let chat = message.chat, let next = message.next, link.agent(of: chat) != next.agent { nextAgents[chat] = .agent(mac: link.id, next.agent) }
             return edits ? link.edit(message.id) : link.discard(message.id)
         }
         // Its chat is nowhere without it: back to the one it went on from, with what is still in the box.
@@ -747,7 +763,7 @@ final class AppModel {
         asking = nil
         writes = nil
         setup = nil
-        nextAgents = [:]
+        (nextAgents, tookOver) = ([:], [:])
         coming = [:]
         coach.stop()
         deck.clear()

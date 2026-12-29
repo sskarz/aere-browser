@@ -86,7 +86,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// The person here looked at this chat after its turn ended (`RemoteChatState.isUnseen`).
     case seen(chat: UUID)
     /// `chat` nil: the project's coordinator, started if the project has none yet. `files`: what goes with it, given with `file` before.
-    case send(id: String, project: UUID, chat: UUID?, text: String, files: [UUID]? = nil)
+    /// `next`: another agent goes on with this thread or coordinator, from this message on. Where that one has the chat already it is a message
+    /// like any other. Only where `RemoteProjects.switchesProjectAgents` is said.
+    case send(id: String, project: UUID, chat: UUID?, text: String, files: [UUID]? = nil, next: RemoteNextAgent? = nil)
     case stop(id: String, chat: UUID)
     /// The person's answer to a question on screen: one of its options, or their own words / several choices.
     case answer(id: String, chat: UUID, request: String, option: String?, words: [String]?)
@@ -168,7 +170,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// The press this is, for the ones that do something.
     public var pressID: String? {
         switch self {
-        case .send(let id, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
+        case .send(let id, _, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id), .update(let id, _),
              .changeNote(let id, _), .artifactEdit(let id, _, _, _), .signIn(let id, _, _): id
         case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
@@ -187,7 +189,8 @@ nonisolated public enum RemoteProjectChange: Codable, Equatable, Sendable {
     case rename(project: UUID, name: String)
     /// The project and its chats. Its folder stays.
     case remove(project: UUID)
-    /// A new empty folder, inside a folder that is there.
+    /// A new empty folder, inside a folder that is there. From a phone only where `RemoteProjects.makesFolders` is said, and only where
+    /// `RemoteFolderLook.mayMake`.
     case makeFolder(path: String)
     /// (A phone, and only where `RemoteProjects.changesProjects` is said) No alerts from it, or again.
     case mute(project: UUID, Bool)
@@ -272,6 +275,18 @@ nonisolated public struct RemoteChatSetup: Codable, Equatable, Sendable {
         self.picks = picks
         self.ownCopy = ownCopy
         self.goesOnFrom = goesOnFrom
+    }
+}
+
+/// The agent that goes on with a project's thread or its coordinator (`RemoteRequest.send`). The chat stays the same one, with all that was said.
+nonisolated public struct RemoteNextAgent: Codable, Equatable, Sendable {
+    /// `RemoteAgent.kind`.
+    public var agent: String
+    /// As `RemoteChatSetup.picks`. Without a model it gets the one its project says.
+    public var picks: [String: String]
+    public init(agent: String, picks: [String: String] = [:]) {
+        self.agent = agent
+        self.picks = picks
     }
 }
 
@@ -551,13 +566,20 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var keepsNotes: Bool?
     /// A chat outside projects can go on with another agent (`RemoteChatSetup.goesOnFrom`).
     public var switchesAgents: Bool?
+    /// And so can a project's thread or its coordinator (`RemoteRequest.send`).
+    public var switchesProjectAgents: Bool?
+    /// A phone can make a folder (`RemoteProjectChange.makeFolder`).
+    public var makesFolders: Bool?
     /// The agents that are signed out there, or soon will be, and can be signed in again from a phone (`RemoteRequest.signIn`). Nil: an Aere
     /// from before that, where it is done at the Mac.
     public var signIns: [RemoteSignInOffer]?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
                 keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
-                showsArtifacts: Bool? = nil, listsArtifacts: Bool? = nil, setsUpProjects: Bool? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil) {
+                showsArtifacts: Bool? = nil, listsArtifacts: Bool? = nil, setsUpProjects: Bool? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil,
+                switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil) {
+        self.makesFolders = makesFolders
+        self.switchesProjectAgents = switchesProjectAgents
         self.signIns = signIns
         self.setsUpProjects = setsUpProjects
         self.archived = archived
@@ -617,11 +639,15 @@ nonisolated public struct RemoteProject: Codable, Equatable, Sendable, Identifia
     public var threadAgent: String?
     /// The model a new thread starts with, for each agent (`RemoteAgent.kind`) the project has a say in.
     public var threadModels: [String: String]?
+    /// The same for its coordinator, when another agent goes on there.
+    public var coordinatorModels: [String: String]?
     /// It sends no alerts.
     public var isMuted: Bool?
 
     public init(id: UUID, name: String, icon: String? = nil, folderLine: String = "", profile: String? = nil, needsYou: Int = 0,
-                coordinator: RemoteThread? = nil, threads: [RemoteThread] = [], threadAgent: String? = nil, threadModels: [String: String]? = nil, isMuted: Bool? = nil) {
+                coordinator: RemoteThread? = nil, threads: [RemoteThread] = [], threadAgent: String? = nil, threadModels: [String: String]? = nil, isMuted: Bool? = nil,
+                coordinatorModels: [String: String]? = nil) {
+        self.coordinatorModels = coordinatorModels
         self.isMuted = isMuted
         self.id = id
         self.name = name

@@ -30,21 +30,22 @@ enum RemoteHostChats {
                 var thread = RemoteOut.thread(row)
                 if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == thread.id }) { sayProblem(of: chat, in: &thread) }
                 return thread
-            }, threadAgent: ProjectModels.threadAgent(of: project)?.rawValue, threadModels: threadModels(in: project.id), isMuted: ProjectSpaces.isMuted(project.id) ? true : nil)
+            }, threadAgent: ProjectModels.threadAgent(of: project)?.rawValue, threadModels: models(for: .thread, in: project.id), isMuted: ProjectSpaces.isMuted(project.id) ? true : nil,
+                                 coordinatorModels: models(for: .coordinator, in: project.id))
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
            about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true,
-           archived: archived(), signIns: RemoteHostSignIns.shared.offers)
+           archived: archived(), signIns: RemoteHostSignIns.shared.offers, switchesProjectAgents: true, makesFolders: true)
     }
 
     private static func archived() -> [RemoteProject] {
         (AereAppController.shared.workspace?.visibleProfiles ?? []).flatMap { AereProjects.list(profileID: $0.id, archived: true) }.map { RemoteProject(id: $0.id, name: $0.name, icon: RemoteOut.icon($0.icon)) }
     }
 
-    /// As the New thread card here would start one with each agent that is ready.
-    private static func threadModels(in project: UUID) -> [String: String]? {
+    /// As a new thread would start with each agent that is ready, or the coordinator go on with it.
+    private static func models(for role: ProjectModelRole, in project: UUID) -> [String: String]? {
         let all = (RemoteHostProjects.agents ?? []).compactMap { agent -> (String, String)? in
             guard let kind = AgentPaneAgentKind(rawValue: agent.kind), let option = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel) else { return nil }
-            return ProjectModels.model(for: .thread, kind, in: project, from: option).map { (agent.kind, $0) }
+            return ProjectModels.model(for: role, kind, in: project, from: option).map { (agent.kind, $0) }
         }
         return all.isEmpty ? nil : Dictionary(all) { $1 }
     }

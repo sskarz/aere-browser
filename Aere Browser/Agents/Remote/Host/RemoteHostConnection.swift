@@ -262,7 +262,7 @@ final class RemoteHostConnection {
             carryOut(request, id, after: [host.work[device], host.picks[key]]) { host.picks[key] = $0 }
         case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .queue, .alerts, .tryAlert, .changeNote, .artifactEdit:
             guard let id = request.pressID, let device, let host else { return }
-            let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _, _) = request { host.picks[chat] } else { nil }
+            let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _, _, _) = request { host.picks[chat] } else { nil }
             carryOut(request, id, after: [host.work[device], pick]) { host.work[device] = $0 }
         }
     }

@@ -51,6 +51,35 @@ final class PhoneDemoTests: XCTestCase {
         await wait("over") { macs.needs.count == 1 && link.thread(need.thread.id)?.group == "idle" }
     }
 
+    /// A thread and a coordinator go on with the other agent, as the chats they are, and a folder is made.
+    @MainActor func testItsProjectsChatsChangeTheirAgent() async throws {
+        let macs = PhoneDemo.macs(), link = macs.links[0]
+        func wait(_ what: String, _ isSo: () -> Bool) async {
+            let end = Date().addingTimeInterval(8)
+            while !isSo() { guard Date() < end else { return XCTFail("never: \(what)") }; try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        macs.wake()
+        await wait("projects") { link.isFresh && !link.projects.isEmpty }
+        let project = try XCTUnwrap(link.projects.first { $0.name == "Field Notes" })
+        for chat in [try XCTUnwrap(project.coordinator?.id), try XCTUnwrap(project.threads.first { $0.label == "t3" }?.id)] {
+            link.watch(chat)
+            await wait("it may") { link.mayGoOn(from: chat) }
+            link.send("Your turn", project: project.id, chat: chat, next: RemoteNextAgent(agent: "codex", picks: ["model": "small"]))
+            await wait("it has it") { link.chats[chat]?.state.agent == "codex" && link.outgoing.isEmpty && link.chats[chat]?.entries.contains { $0.text == "Your turn" } == true }
+            let entries = link.chats[chat]?.entries ?? [], line = entries.firstIndex { PhoneText.agentBefore($0) == "Claude Code" }
+            XCTAssertEqual(line.map { entries[$0 + 1].text }, "Your turn")
+            await wait("its options") { link.options(in: chat)?.first { $0.id == "model" }?.value == "small" }
+            XCTAssertEqual(link.thread(chat)?.agentName, "Codex")
+        }
+        let made = await link.makeFolder("Garden", in: "/Users/you/code"), again = await link.makeFolder("Garden", in: "/Users/you/code"), hidden = await link.makeFolder(".ssh", in: "/Users/you")
+        XCTAssertNil(made.problem)
+        XCTAssertNotNil(again.problem)
+        XCTAssertNotNil(hidden.problem)
+        let code = await link.folders("/Users/you/code")
+        XCTAssertEqual(code?.folders.map(\.name), ["bakery", "field-notes", "Garden", "home-server"])
+        macs.sleep()
+    }
+
     @MainActor func testItsChatsOutsideProjects() async throws {
         let macs = PhoneDemo.macs(), link = macs.links[0]
         func wait(_ what: String, _ isSo: () -> Bool) async {

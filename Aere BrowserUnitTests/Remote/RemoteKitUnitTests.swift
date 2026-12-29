@@ -26,6 +26,7 @@ final class RemoteWireUnitTests: XCTestCase {
             .newChat(id: "13", chat: chat, folder: nil, agent: "codex", text: "Go on", setup: RemoteChatSetup(goesOnFrom: UUID())),
             .project(id: "5", .add(folder: "~/code/app", name: nil, agent: "codex")), .project(id: "6", .rename(project: project, name: "Site")), .project(id: "7", .remove(project: project)),
             .send(id: "8", project: project, chat: chat, text: "Look", files: [chat, project]),
+            .send(id: "14", project: project, chat: chat, text: "Go on", next: RemoteNextAgent(agent: "codex", picks: ["mode": "auto"])), .project(id: "15", .makeFolder(path: "~/code/new")),
             .file(id: "9", RemoteFilePart(file: chat, name: "a b.jpg", total: 5, from: 2, data: Data([0, 10, 255]))),
             .signIn(id: "10", run: chat, .start(agent: "claude")), .signIn(id: "11", run: chat, .pick("openai")), .signIn(id: "12", run: chat, .code("a#b")), .signIn(id: "13", run: chat, .stop),
         ]
@@ -511,6 +512,10 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         XCTAssertNil(old?.takesPicks)
         XCTAssertNil(old?.keepsNotes)
         XCTAssertNil(old?.switchesAgents)
+        XCTAssertNil(old?.switchesProjectAgents)
+        XCTAssertNil(old?.makesFolders)
+        XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: Data(#"{"send":{"id":"1","project":"\#(chat.uuidString)","chat":"\#(chat.uuidString)","text":"Hello"}}"#.utf8)),
+                       .send(id: "1", project: chat, chat: chat, text: "Hello"))
         XCTAssertNil(old?.signIns)
     }
 

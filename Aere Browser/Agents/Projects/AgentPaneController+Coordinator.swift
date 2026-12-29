@@ -114,12 +114,14 @@ extension AgentPaneController {
     /// up here (any more). (2026-12-16) `shows`: the person opened it to read: it rests (no agent
     /// program) until a message goes to it. Out of sight (a message or comment on its way to it) it starts at once.
     @discardableResult
-    /// `model`: the model it starts on (Try again: the one the chat had; nil: the agent's first).
-    func reopenProjectChat(_ record: ProjectChatRecord, shows: Bool, model: String? = nil) -> AgentPaneChat? {
+    /// `model`: the model it starts on (Try again: the one the chat had; nil: the agent's first). `rests`: out of sight too, for another agent
+    /// to go on with it: then its own needn't be ready, or even be here.
+    func reopenProjectChat(_ record: ProjectChatRecord, shows: Bool, model: String? = nil, rests: Bool = false) -> AgentPaneChat? {
         // (Agent experience PR B) A thread being deleted (its Undo is still offered) is never woken.
         guard !ProjectDeletion.isHidden(thread: record.key),
               !ProjectSpaces.allChats.contains(where: { $0.projectKey == record.key && $0.phase != .closed }),
-              let project = AereProjects.project(record.projectID), let choice = choiceToReopen(record.kind)
+              let project = AereProjects.project(record.projectID),
+              let choice = choiceToReopen(record.kind) ?? (rests ? knownChoices.first { $0.kind == record.kind } : nil)
         else { return nil }
         let place: AgentChatWorkplace
         if record.role == .coordinator {
@@ -132,7 +134,7 @@ extension AgentPaneController {
         let start = AgentProjectStart(spaceID: record.projectID, isCoordinator: record.role == .coordinator,
                                       startedByCoordinator: record.startedByCoordinator, origin: record.origin)
         guard let chat = startChat(choice, model: model, resume: resume, workplace: place, project: start, shows: shows,
-                                   startsWhenWritten: shows) else { return nil }
+                                   startsWhenWritten: shows || rests) else { return nil }
         // Set before it starts (its start runs after this turn of the main actor).
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number
