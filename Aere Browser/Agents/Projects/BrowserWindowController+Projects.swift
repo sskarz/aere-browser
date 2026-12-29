@@ -414,11 +414,14 @@ extension BrowserWindowController {
         }
         // A chat that itself carried on from another: what that one was asked, not Aere's note about it.
         let notes = [AgentPaneChat.aereNoteSource, AgentPaneChat.aereAnswerSource, AgentPaneChat.codexAnswerSource]
-        var note: String?, asked: [String] = []
+        var note: String?, asked: [String] = [], wrote: [String] = []
         for entry in chat.entries {
             guard case .user(let text, _) = entry.kind else { continue }
-            if EarlierChats.isNote(from: entry.from) { note = text } else if !notes.contains(entry.from ?? "") { asked.append(text) }
+            // (Review 2026-12-29) What another project's agent wrote isn't what this chat was asked; only where nobody else wrote, and by name.
+            if let outsider = entry.from.flatMap(ProjectOutsider.init) { wrote.append("From \(outsider.name) (an agent, not the person): \(text)")
+            } else if EarlierChats.isNote(from: entry.from) { note = text } else if !notes.contains(entry.from ?? "") { asked.append(text) }
         }
+        if asked.isEmpty { asked = wrote }
         let start = note.flatMap { AgentPickUp(note: $0)?.asked }
         if let first = start ?? asked.first {
             parts.append(AgentPickUp.asked + clip(first, 800))

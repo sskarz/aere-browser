@@ -1066,6 +1066,12 @@ enum ProjectMessageGuard {
     /// A message that didn't get through may be sent again (it still counted against the limits).
     static func forgetLast(from sender: AgentPaneChat, to target: UUID) { last["\(sender.projectKey)>\(target)"] = nil }
 
+    /// What was sent to `target` before it had a key is known by the one it has `now`, so a repeat is still one.
+    static func move(from sender: AgentPaneChat, to target: UUID, now key: UUID) {
+        last["\(sender.projectKey)>\(key)"] = last.removeValue(forKey: "\(sender.projectKey)>\(target)")
+        received[key, default: []] += received.removeValue(forKey: target) ?? []
+    }
+
     // (Nightly SEC-C5) Reports: at most `reportsPerMinute` from one thread a minute, and an exact repeat of its last
     // one is dropped (each makes a card in the coordinator chat, whose saved history keeps only the latest entries).
     // Kept apart from messages: a report doesn't count toward `maxExchanges`.

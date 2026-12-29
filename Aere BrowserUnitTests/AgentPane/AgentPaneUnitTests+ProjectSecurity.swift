@@ -105,8 +105,9 @@ extension AgentPaneUnitTests {
         let all: [(ProjectOutsider, source: String, address: String)] = [
             (.coordinator(project: "Site"), "the coordinator of “Site”", "project “Site”"),
             (.coordinator(project: "Site", mayAnswer: true), "the coordinator of “Site” (answers allowed)", "project “Site”"),
-            (.thread("t3", project: "Site"), "thread t3 of “Site”", "project “Site” and thread t3"),
-            (.thread("t12", project: "A of “B”", mayAnswer: true), "thread t12 of “A of “B”” (answers allowed)", "project “A of “B”” and thread t12"),
+            (.thread("t3", project: "Site", id: "chat-1a2b3c4d"), "thread t3 of “Site” (chat-1a2b3c4d)", "thread chat-1a2b3c4d"),
+            (.thread("t12", project: "A of “B”", id: "chat-1a2b3c4d", mayAnswer: true), "thread t12 of “A of “B”” (chat-1a2b3c4d) (answers allowed)",
+             "thread chat-1a2b3c4d"),
             (.chat("chat-1a2b3c4d", title: "Plan (the) trip"), "the chat “Plan (the) trip” (chat-1a2b3c4d)", "thread chat-1a2b3c4d"),
             (.chat("chat-1a2b3c4d", title: ""), "the chat “” (chat-1a2b3c4d)", "thread chat-1a2b3c4d"),
         ]
@@ -121,8 +122,26 @@ extension AgentPaneUnitTests {
             XCTAssertTrue(sent.hasPrefix("From \(who.name) (an agent, not the person). "), sent)
             XCTAssertTrue(sent.contains("message_thread, \(address)."), sent)
             XCTAssertEqual(sent.contains(ProjectAnswers.permission), who.mayAnswer, sent)
+            // The iPhone, which has no `ProjectOutsider`, shows the same name.
+            XCTAssertEqual(RemoteEntry.senderName(source), who.name)
+            // An agent that brings a chat outside projects back tells it so; only coordinators write there.
+            guard case .coordinator(let project, _) = who else {
+                XCTAssertNil(ProjectOutsider.told(sent), sent)
+                continue
+            }
+            for text in ["Hi", "Two\n\nlines", sent] {
+                let told = ProjectOutsider.told(AgentPaneChat.sentText(text, from: source))
+                XCTAssertEqual(told?.from, .coordinator(project: project))
+                XCTAssertEqual(told?.text, text)
+            }
         }
-        for other in ["the coordinator", "the coordinator's plan", "thread t3", "thread t of “X”", "thread tx of “X”", "thread t3 of X", "the coordinator of “X",
+        for words in ["Hi", "From the coordinator of “Site”: hi", "From the coordinator of “Site” (an agent, not the person). It works for the same person",
+                      "Look: " + AgentPaneChat.sentText("Hi", from: "the coordinator of “Site”")] {
+            XCTAssertNil(ProjectOutsider.told(words), words)
+        }
+        for from in ["your chat with Codex", "thread t2", "Fix it (chat-1a2b3c4d)", "Fix it (answers allowed)"] { XCTAssertEqual(RemoteEntry.senderName(from), from) }
+        for other in ["the coordinator", "the coordinator's plan", "thread t3", "thread t of “X”", "thread tx of “X”", "thread t3 of X", "thread t3 of “X”",
+                      "thread t of “X” (chat-1a2b3c4d)", "the chat “X” (chat-1a2b3c4d) (answers allowed)", "the coordinator of “X",
                       "the chat “X” (chat-1a2b3c4)", "the chat “X” (chat-1a2b3c4g)", "the chat “X (chat-1a2b3c4d)", "the chat “", "thread pool fix (hand-off)",
                       "your chat with Codex", ""] {
             XCTAssertNil(ProjectOutsider(other), other)

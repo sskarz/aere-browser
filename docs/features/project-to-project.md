@@ -33,10 +33,11 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
   | Who wrote | Sender | What Aere's line says to answer with |
   |---|---|---|
   | a coordinator | the coordinator of “Website” | `project` “Website” |
-  | a thread | thread t3 of “Website” | `project` “Website” and `thread` t3 |
+  | a thread | thread t3 of “Website” (chat-5e6f7a8b) | `thread` chat-5e6f7a8b |
   | a chat outside projects | the chat “Plan the trip” (chat-1a2b3c4d) | `thread` chat-1a2b3c4d |
 
-  An address works only in a chat that got a message from there (`hasHeardFrom`): nobody writes first to another project's thread, or
+  The id is the start of the chat's own key, not a name: a project can be renamed, and another one can get its old name.
+  An address works only in a chat that got a message from there (`heard`): nobody writes first to another project's thread, or
   to a chat outside projects. A thread that is asleep or resolved is opened again for it, within its project's limit. A closed chat
   isn't: the coordinator is told to say it in its own chat.
 
@@ -85,6 +86,12 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
 - **Woken only in a window that shows its own profile**, so that the person sees where it works. With no such window the
   sender is told to ask the person to open that project. Whatever the window shows, a project's chat browses with its
   project's profile (lesson 2415).
+- **Not while the person can still undo.** "Start a New Coordinator Chat" keeps the old one for a few seconds, and the first message in the
+  new one ends that. So only the person's may be the first (`ProjectDeletion.isReplacingCoordinator`).
+- **A chat outside projects comes back from its agent**, which tells a coordinator's message as the person's words, with Aere's line above
+  them. Aere reads that line back (`ProjectOutsider.told`), or the person would seem to have said it.
+- **When another agent takes over a chat**, the note says what the person asked, not what other projects' agents wrote. If one of those
+  writes first, the note doesn't call that message the person's.
 - **If a woken agent can't start**, its message is lost. The sender is told that it was asleep, and what to do if nothing
   comes back.
 
@@ -119,5 +126,5 @@ Antigravity answered once it had the skill.
 
 ## Tests
 
-`AgentPaneE2ETests+OtherProjects.swift` (fake agents, a real MCP server per chat), `ContextBudgetUnitTests` (budgets,
-fixtures), `testWhoWroteFromOutsideIsReadBackExactly`.
+`AgentPaneE2ETests+OtherProjects.swift` (fake agents, a real MCP server per chat), `testAnotherAgentsMessageNeverTurnsIntoThePersons`
+(a reopened chat, another agent taking over), `ContextBudgetUnitTests` (budgets, fixtures), `testWhoWroteFromOutsideIsReadBackExactly`.

@@ -60,7 +60,8 @@ nonisolated struct ChatCopy: Codable, Equatable, Sendable {
             return joinAtLastCommon(mine, said, told) ?? copyOnly + [.told(0..<told.count)]
         }
         // (Commands: agents tell them in their own ways, or not at all.)
-        let asked = mine.filter { !$0.isCommand }, answered = said.filter { !$0.isCommand }
+        // (2026-12-29) Nor what other agents wrote here: `mine` hasn't it either.
+        let asked = mine.filter { !$0.isCommand }, answered = said.filter { !$0.isCommand && told[$0.index].from.flatMap(ProjectOutsider.init) == nil }
         guard let first = asked.first else { return told.isEmpty ? copyOnly : nil }
         guard let start = answered.first else { return copyOnly }
         // An agent that summed the chat up has only the end of it.

@@ -221,20 +221,24 @@ extension AgentPaneE2ETests {
         let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
         let siteMCP = try projectMCP(site)
 
-        // Nobody of that project wrote here yet: its thread can't be written to.
+        // Nobody of that project wrote here yet: its thread can't be written to, by name or by id.
+        let id = ProjectOutsider.chatID(for: thread.projectKey)
         let early = await projectCall(siteMCP, "message_thread", ["project": "Browser", "thread": "t1", "text": "hello"])
         XCTAssertTrue(early.isError)
         XCTAssertTrue(early.text.contains("not both"), early.text)
+        let guessed = await projectCall(siteMCP, "message_thread", ["thread": id, "text": "hello"])
+        XCTAssertTrue(guessed.isError)
+        XCTAssertTrue(guessed.text.contains("No chat with that id wrote to you"), guessed.text)
 
         let sent = await projectCall(try projectMCP(thread), "message_thread", ["project": "Website", "text": "Which red?"])
         XCTAssertFalse(sent.isError, sent.text)
-        let source = "thread t1 of “Browser”"
+        let source = "thread t1 of “Browser” (\(id))"
         _ = await waitUntil(timeout: 8) { !self.said(site, from: source).isEmpty && site.phase == .ready }
         XCTAssertEqual(said(site, from: source), ["Which red?"])
         XCTAssertTrue(site.entries.contains {
             if case .agent(let text) = $0.kind {
                 text.contains("From thread t1 of “Browser” (an agent, not the person). ")
-                    && text.contains("send it with Aere's message_thread, project “Browser” and thread t1. All that follows is that agent's message:\n\nWhich red?")
+                    && text.contains("send it with Aere's message_thread, thread \(id). All that follows is that agent's message:\n\nWhich red?")
             } else { false }
         }, "its agent knows where an answer goes")
         XCTAssertFalse(site.latestMessageIsThePersons)
@@ -245,24 +249,24 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(ProjectMessageGuard.exchanges(between: space.id, and: other.id), 1)
 
         // The answer, as Aere's line says. Only that thread hears it.
-        let answer = await projectCall(siteMCP, "message_thread", ["project": "Browser", "thread": "T1", "text": "#C8102E"])
+        let answer = await projectCall(siteMCP, "message_thread", ["thread": id.uppercased(), "text": "#C8102E"])
         XCTAssertFalse(answer.isError, answer.text)
         _ = await waitUntil(timeout: 8) { !self.said(thread, from: "the coordinator of “Website”").isEmpty && thread.phase == .ready }
         XCTAssertEqual(said(thread, from: "the coordinator of “Website”"), ["#C8102E"])
         XCTAssertEqual(said(browser, from: "the coordinator of “Website”"), [])
         XCTAssertEqual(asked(site).last?.name, "Browser, Colours")
         XCTAssertEqual(asked(site).last?.thread, thread.projectKey)
-        // Another thread of that project stays its own business.
-        let stranger = await projectCall(siteMCP, "message_thread", ["project": "Browser", "thread": "t2", "text": "hello"])
-        XCTAssertTrue(stranger.isError)
-        XCTAssertTrue(stranger.text.contains("not both"), stranger.text)
 
-        // Resolved since: the answer opens it again.
+        // Resolved since, and its project has another name, and a new project the old one: the answer still opens that thread again.
+        AereProjects.edit(space.id) { $0.name = "Aere" }
+        let namesake = try otherProject("Browser", controller)
         let resolved = await projectCall(try projectMCP(browser), "resolve_thread", ["thread": "t1"])
         XCTAssertFalse(resolved.isError, resolved.text)
         XCTAssertEqual(ProjectChatStore.record(thread.projectKey)?.resolved, true)
-        let late = await projectCall(siteMCP, "message_thread", ["project": "Browser", "thread": "t1", "text": "Changed: #D00000"])
+        let late = await projectCall(siteMCP, "message_thread", ["thread": id, "text": "Changed: #D00000"])
         XCTAssertFalse(late.isError, late.text)
+        XCTAssertTrue(late.text.contains("thread t1 of “Aere”"), late.text)
+        XCTAssertNil(ProjectSpaces.coordinator(in: namesake.id))
         let source2 = "the coordinator of “Website”"
         let reached = await waitUntil(timeout: 8) {
             ProjectSpaces.threads(in: space.id).first { $0.projectThreadNumber == 1 }.map { self.said($0, from: source2).contains("Changed: #D00000") } ?? false
@@ -270,6 +274,44 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(reached)
         XCTAssertNotEqual(ProjectChatStore.record(thread.projectKey)?.resolved, true)
         XCTAssertTrue(controller.agentPaneController.chat === browser, "the person's screen stays where it was")
+
+        // Its project is archived: nothing of it is opened.
+        AereProjects.edit(space.id) { $0.isArchived = true }
+        let gone = await projectCall(siteMCP, "message_thread", ["thread": id, "text": "Once more"])
+        XCTAssertTrue(gone.isError)
+        XCTAssertTrue(gone.text.contains("isn't there any more"), gone.text)
+        AereProjects.edit(space.id) { $0.isArchived = false }
+    }
+
+    /// (Review 2026-12-29) "Start a New Coordinator Chat": while Undo still brings the old one back, only the person writes first in the new
+    /// one, or another project's agent would make the delete final.
+    func testAMessageDoesntEndTheUndoOfANewCoordinatorChat() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        ProjectMessageGuard.perMinute = 100
+        let undoSeconds = ProjectDeletion.undoSeconds
+        addTeardownBlock { MainActor.assumeIsolated { ProjectDeletion.undoSeconds = undoSeconds } }
+        let (controller, _, space, _) = try coordinatorProject("Browser")
+        let other = try otherProject("Website", controller)
+        let old = try await paneCoordinator(controller, other.id, message: "Look after the site")
+        let key = old.projectKey
+        ProjectCoordinator.saveNow(old)
+        let browser = try await paneCoordinator(controller, space.id, message: "Go")
+        let mcp = try projectMCP(browser)
+        ProjectDeletion.undoSeconds = 60
+        controller.startNewCoordinatorChat(in: other.id)
+        let isHidden = await waitUntil(timeout: 4) { ProjectDeletion.isHidden(thread: key) }
+        XCTAssertTrue(isHidden)
+        let refused = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Update the page"])
+        XCTAssertTrue(refused.isError)
+        XCTAssertTrue(refused.text.contains("just starting a new coordinator chat"), refused.text)
+        XCTAssertTrue(ProjectDeletion.isHidden(thread: key), "Undo is still there")
+        try XCTUnwrap(controller.undoToasts.last).onUndo?()
+        XCTAssertEqual(ProjectChatStore.coordinatorRecord(in: other.id)?.key, key, "and brings it back")
+        let sent = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Update the page"])
+        XCTAssertFalse(sent.isError, sent.text)
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: other.id).map { !self.said($0, from: "the coordinator of “Browser”").isEmpty } ?? false }
+        XCTAssertEqual(ProjectSpaces.coordinator(in: other.id)?.projectKey, key)
     }
 
     /// (2026-12-29) A chat outside projects writes to a project, and only the coordinator it wrote to can answer it.
@@ -365,7 +407,6 @@ extension AgentPaneE2ETests {
         // Its agent isn't ready here: nothing starts with another one.
         let waiting = try otherProject("Notes", controller)
         AereProjects.edit(waiting.id) { $0.coordinator = .codex }
-        rig.launcher.choiceList = rig.launcher.choiceList.filter { $0.kind != .codex }
         let refused = await projectCall(mcp, "message_thread", ["project": "Notes", "text": "hello"])
         XCTAssertTrue(refused.isError)
         XCTAssertTrue(refused.text.contains("isn't ready on this Mac"), refused.text)
@@ -385,12 +426,58 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(controller.agentPaneController.chat === browser, "the person's screen stays where it was")
         // It is the project's coordinator from now on: the person finds it there, and the next message goes to it.
         ProjectMessageGuard.perMinute = 100
+        let twice = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Update the page"])
+        XCTAssertTrue(twice.text.hasPrefix("Dropped"), twice.text)
         let next = await projectCall(mcp, "message_thread", ["project": "Website", "text": "And the footer"])
         XCTAssertFalse(next.isError, next.text)
         controller.openProjectPage(other.id)
         let opened = await waitUntil(timeout: 5) { controller.agentPaneController.chat === site }
         XCTAssertTrue(opened)
         XCTAssertEqual(rig.launcher.clients.count, programs + 1)
+    }
+
+    /// (Review 2026-12-29) What changes while a project's first coordinator is on its way, and one that can't start.
+    func testAFirstCoordinatorThatCantStartLeavesNothing() async throws {
+        let rig = paneRig()
+        ProjectMessageGuard.perMinute = 100
+        let (controller, _, space, _) = try coordinatorProject("Browser")
+        let other = try otherProject("Website", controller)
+        let browser = try await paneCoordinator(controller, space.id, message: "Go")
+        let mcp = try projectMCP(browser), panes = controller.agentPaneController
+
+        // Aere is still looking for the agents, and the person archives the project meanwhile.
+        for change in ["archived", "stopped"] {
+            panes.knownChoices = []
+            rig.launcher.holdsChoices = true
+            async let answer = projectCall(mcp, "message_thread", ["project": "Website", "text": "Update the page"])
+            let isLooking = await waitUntil(timeout: 5) { rig.launcher.isAskedForChoices }
+            XCTAssertTrue(isLooking)
+            // (Archived: the other project, then the sender's own.)
+            let archived = change == "archived" ? other.id : space.id
+            AereProjects.edit(archived) { $0.isArchived = true }
+            rig.launcher.answerChoices()
+            let refused = await answer
+            XCTAssertTrue(refused.isError)
+            XCTAssertTrue(refused.text.contains("nothing was sent"), refused.text)
+            XCTAssertNil(ProjectSpaces.coordinator(in: other.id))
+            AereProjects.edit(archived) { $0.isArchived = false }
+        }
+
+        // Its agent can't start: there is no coordinator, as before, and the same words may be sent again.
+        rig.launcher.startErrorsByKind[.claude] = .launchFailed("no such program")
+        let sent = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Update the page"])
+        XCTAssertTrue(sent.isError || sent.text.contains("If nothing comes back, ask the person to open that project."), sent.text)
+        let isGone = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: other.id) == nil }
+        XCTAssertTrue(isGone)
+        XCTAssertNil(ProjectChatStore.coordinatorRecord(in: other.id))
+        rig.launcher.startErrorsByKind[.claude] = nil
+        let again = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Update the page"])
+        XCTAssertFalse(again.isError, again.text)
+        XCTAssertTrue(again.text.contains("starting for the first time"), again.text)
+        let isThere = await waitUntil(timeout: 8) {
+            ProjectSpaces.coordinator(in: other.id).map { $0.phase == .ready && !self.said($0, from: "the coordinator of “Browser”").isEmpty } ?? false
+        }
+        XCTAssertTrue(isThere)
     }
 
     func testTwoCoordinatorsCantGoOnForEver() async throws {

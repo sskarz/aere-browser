@@ -12,7 +12,7 @@
 //    - the first message goes to a coordinator only: another project's threads are its own business, and nothing of the
 //      other project can be read;
 //    - an answer goes back to whoever wrote (the coordinator, a thread, a chat outside projects): Aere's line above each
-//      message says the address, and the address works only in the chat that got such a message (`hasHeardFrom`);
+//      message says the address, and the address works only in the chat that got such a message (`heard`);
 //    - only projects of the same profile, on this Mac, that aren't archived; nothing from an Incognito window;
 //    - the message arrives as "From the coordinator of “X” (an agent, not the person)". It never counts as the person's
 //      OK or their own words, and the person's messages aren't forwarded across projects;
@@ -31,32 +31,35 @@ nonisolated enum ProjectOutsider: Equatable {
     /// to the agent (`AgentPaneChat.send` sets it). Part of the saved sender, so a message goes on showing what its agent
     /// was told after the switch changes or Aere restarts.
     case coordinator(project: String, mayAnswer: Bool = false)
-    /// "thread t3 of “Aere Keyboard”".
-    case thread(String, project: String, mayAnswer: Bool = false)
-    /// "the chat “Plan the trip” (chat-1a2b3c4d)", outside projects. The id is the start of its `projectKey`.
+    /// "thread t3 of “Aere Keyboard” (chat-1a2b3c4d)". An answer goes by the id, the start of its `projectKey`: a project can get
+    /// another name, and another project the old one.
+    case thread(String, project: String, id: String, mayAnswer: Bool = false)
+    /// "the chat “Plan the trip” (chat-1a2b3c4d)", outside projects.
     case chat(String, title: String)
 
     private static let coordinatorStart = "the coordinator of “", threadStart = "thread t", chatStart = "the chat “"
     private static let answersAllowed = " (answers allowed)"
 
     init?(_ source: String) {
-        /// The project in "…X”" or "…X” (answers allowed)".
-        func project(_ rest: Substring) -> (String, Bool)? {
-            let mayAnswer = rest.hasSuffix("”" + Self.answersAllowed)
-            let name = mayAnswer ? rest.dropLast(Self.answersAllowed.count) : rest
-            return name.last == "”" ? (String(name.dropLast()), mayAnswer) : nil
+        let mayAnswer = source.hasSuffix(Self.answersAllowed)
+        var rest = mayAnswer ? source.dropLast(Self.answersAllowed.count) : source[...]
+        /// "…” (chat-1a2b3c4d)": the id, which `rest` then no longer has.
+        func takeID() -> String? {
+            guard rest.hasSuffix(")"), let id = Self.chatID(in: String(rest.dropLast().suffix(13))), rest.dropLast(14).hasSuffix("” (") else { return nil }
+            rest = rest.dropLast(16)
+            return id
         }
-        if source.hasPrefix(Self.coordinatorStart) {
-            guard let (name, mayAnswer) = project(source.dropFirst(Self.coordinatorStart.count)) else { return nil }
-            self = .coordinator(project: name, mayAnswer: mayAnswer)
-        } else if source.hasPrefix(Self.threadStart) {
-            let rest = source.dropFirst(Self.threadStart.count), number = rest.prefix { $0.isASCII && $0.isNumber }
-            guard !number.isEmpty, rest.dropFirst(number.count).hasPrefix(" of “"),
-                  let (name, mayAnswer) = project(rest.dropFirst(number.count + 5)) else { return nil }
-            self = .thread("t" + number, project: name, mayAnswer: mayAnswer)
-        } else if source.hasPrefix(Self.chatStart), source.hasSuffix(")"),
-                  let id = Self.chatID(in: String(source.dropLast().suffix(13))), source.dropLast(14).hasSuffix("” (") {
-            self = .chat(id, title: String(source.dropFirst(Self.chatStart.count).dropLast(17)))
+        if rest.hasPrefix(Self.coordinatorStart) {
+            guard rest.hasSuffix("”") else { return nil }
+            self = .coordinator(project: String(rest.dropFirst(Self.coordinatorStart.count).dropLast()), mayAnswer: mayAnswer)
+        } else if rest.hasPrefix(Self.threadStart) {
+            guard let id = takeID() else { return nil }
+            let after = rest.dropFirst(Self.threadStart.count), number = after.prefix { $0.isASCII && $0.isNumber }
+            guard !number.isEmpty, after.dropFirst(number.count).hasPrefix(" of “"), after.hasSuffix("”") else { return nil }
+            self = .thread("t" + number, project: String(after.dropFirst(number.count + 5).dropLast()), id: id, mayAnswer: mayAnswer)
+        } else if rest.hasPrefix(Self.chatStart), !mayAnswer {
+            guard let id = takeID(), rest.count > Self.chatStart.count else { return nil }
+            self = .chat(id, title: String(rest.dropFirst(Self.chatStart.count).dropLast()))
         } else {
             return nil
         }
@@ -65,7 +68,8 @@ nonisolated enum ProjectOutsider: Equatable {
     /// The saved sender.
     var source: String {
         switch self {
-        case .coordinator(_, let mayAnswer), .thread(_, _, let mayAnswer): name + (mayAnswer ? Self.answersAllowed : "")
+        case .coordinator: name + (mayAnswer ? Self.answersAllowed : "")
+        case .thread(_, _, let id, _): "\(name) (\(id))" + (mayAnswer ? Self.answersAllowed : "")
         case .chat(let id, _): "\(name) (\(id))"
         }
     }
@@ -74,7 +78,7 @@ nonisolated enum ProjectOutsider: Equatable {
     func source(mayAnswer: Bool) -> String {
         switch self {
         case .coordinator(let project, _): Self.coordinator(project: project, mayAnswer: mayAnswer).source
-        case .thread(let id, let project, _): Self.thread(id, project: project, mayAnswer: mayAnswer).source
+        case .thread(let number, let project, let id, _): Self.thread(number, project: project, id: id, mayAnswer: mayAnswer).source
         case .chat: source
         }
     }
@@ -83,7 +87,7 @@ nonisolated enum ProjectOutsider: Equatable {
     var name: String {
         switch self {
         case .coordinator(let project, _): Self.coordinatorStart + project + "”"
-        case .thread(let id, let project, _): "thread \(id) of “\(project)”"
+        case .thread(let number, let project, _, _): "thread \(number) of “\(project)”"
         case .chat(_, let title): Self.chatStart + title + "”"
         }
     }
@@ -92,24 +96,50 @@ nonisolated enum ProjectOutsider: Equatable {
     var address: String {
         switch self {
         case .coordinator(let project, _): "project “\(project)”"
-        case .thread(let id, let project, _): "project “\(project)” and thread \(id)"
-        case .chat(let id, _): "thread \(id)"
+        case .thread, .chat: "thread \(id ?? "")"
+        }
+    }
+
+    /// "chat-1a2b3c4d". Nil: a coordinator, which its project's name reaches.
+    var id: String? {
+        switch self {
+        case .coordinator: nil
+        case .thread(_, _, let id, _), .chat(let id, _): id
         }
     }
 
     /// Nil: a chat outside projects.
     var project: String? {
         switch self {
-        case .coordinator(let project, _), .thread(_, let project, _): project
+        case .coordinator(let project, _), .thread(_, let project, _, _): project
         case .chat: nil
         }
     }
 
     var mayAnswer: Bool {
         switch self {
-        case .coordinator(_, let mayAnswer), .thread(_, _, let mayAnswer): mayAnswer
+        case .coordinator(_, let mayAnswer), .thread(_, _, _, let mayAnswer): mayAnswer
         case .chat: false
         }
+    }
+
+    private static let isAgent = " (an agent, not the person). It works for the same person", messageFollows = " All that follows is that agent's message:"
+
+    /// The first line of its message, as its agent gets it (`AgentPaneChat.sentText`).
+    func line(allows permission: String) -> String {
+        "From \(name)\(Self.isAgent), who can read both chats. That agent can't see this one: if it needs an answer, send it with Aere's "
+            + "message_thread, \(address)." + (mayAnswer ? " " + permission : "")
+            // (Review) Where Aere's words end, or a message could open with a sentence that reads as Aere's.
+            + Self.messageFollows
+    }
+
+    /// (Review 2026-12-29) A coordinator's message as an agent tells it when it brings a chat back: with Aere's line, which says who wrote.
+    /// Only coordinators write to chats outside projects, the ones that come back this way.
+    static func told(_ text: String) -> (from: ProjectOutsider, text: String)? {
+        guard text.hasPrefix("From " + coordinatorStart), let names = text.range(of: "”" + isAgent),
+              let line = text.range(of: messageFollows, range: names.upperBound..<text.endIndex) else { return nil }
+        let name = text[..<names.lowerBound].dropFirst(5 + coordinatorStart.count)
+        return (.coordinator(project: String(name)), String(text[line.upperBound...].drop(while: \.isWhitespace)))
     }
 
     /// "chat-1a2b3c4d".
@@ -181,7 +211,7 @@ extension ProjectMCPTools {
         guard !own.isArchived else { return .failure(Refusal(text: "Your project is archived, so it doesn't write to others. Tell the person.")) }
         if chat.isCoordinator { return .success(Side(id: space, project: own, profileID: own.profileID, sender: .coordinator(project: own.name))) }
         guard let id = ProjectSpaces.threadID(of: chat) else { return .failure(Refusal(text: "This thread can't write to other projects yet.")) }
-        return .success(Side(id: space, project: own, profileID: own.profileID, sender: .thread(id, project: own.name)))
+        return .success(Side(id: space, project: own, profileID: own.profileID, sender: .thread(id, project: own.name, id: ProjectOutsider.chatID(for: chat.projectKey))))
     }
 
     /// `text`, once it can go; the person's messages aren't forwarded across projects.
@@ -201,9 +231,9 @@ extension ProjectMCPTools {
         return .success(message)
     }
 
-    /// Whether `chat` got a message from the one `matches` describes: only then can it write to them by their address.
-    private static func hasHeardFrom(_ chat: AgentPaneChat, _ matches: (ProjectOutsider) -> Bool) -> Bool {
-        chat.entries.contains { $0.from.flatMap(ProjectOutsider.init).map(matches) ?? false }
+    /// Who wrote to `chat` from the address `id`: only then can it write there.
+    private static func heard(_ id: String, in chat: AgentPaneChat) -> ProjectOutsider? {
+        chat.entries.lazy.reversed().compactMap { $0.from.flatMap(ProjectOutsider.init) }.first { $0.id == id }
     }
 
     /// The limits' answer to a message; nil: it may go.
@@ -223,8 +253,7 @@ extension ProjectMCPTools {
 
     private static let comesBack = " If it answers, that comes as a message from it: don't wait for it in this turn."
 
-    /// `message_thread` with `project`: `text` goes to that project's coordinator, or with `thread` too to the thread of it that
-    /// wrote here.
+    /// `message_thread` with `project`: `text` goes to that project's coordinator.
     static func messageProject(_ name: String, from sender: AgentPaneChat, _ arguments: [String: Any]) async -> [String: Any] {
         await ProjectChatStore.waitUntilLoaded()
         let own: Side, project: AereProject, message: String
@@ -240,35 +269,29 @@ extension ProjectMCPTools {
         case .failure(let why): return error(why.text)
         case .success(let words): message = words
         }
-
-        // Its chat: in a window, or asleep since Aere restarted.
-        let live: AgentPaneChat?, record: ProjectChatRecord?, to: ProjectOutsider
-        let asked = (arguments["thread"] as? String ?? "").trimmingCharacters(in: .whitespaces).lowercased()
-        if asked.isEmpty {
-            to = .coordinator(project: project.name)
-            live = ProjectSpaces.coordinator(in: project.id)
-            record = live == nil ? ProjectChatStore.coordinatorRecord(in: project.id) : nil
-            if let record, let agent = project.coordinator, agent != record.kind {
-                return error("The person changed the agent of “\(project.name)”, and it starts when they open that project. Ask them to open it once.")
-            }
-        } else {
-            let id = asked.hasPrefix("t") ? asked : "t" + asked
-            to = .thread(id, project: project.name)
-            guard hasHeardFrom(sender, { $0.name == to.name }) else {
-                return error("Give thread or project, not both. Another project's coordinator hands things to its own threads.")
-            }
-            switch target(id, in: project.id) {
-            case .live(let chat): (live, record) = (chat, nil)
-            case .asleep(let saved): (live, record) = (nil, saved)
-            case nil: return error("Thread \(id) of “\(project.name)” isn't there any more. Leave thread out to write to its coordinator.")
-            }
-            // Opened again only within that project's limit on running threads.
-            if live.map(ProjectCoordinator.isResolved) ?? true, ProjectSpaces.activeThreads(in: project.id).count >= ProjectSpaces.maxThreadsForCoordinator {
-                return error("Thread \(id) of “\(project.name)” has ended, and that project has \(ProjectSpaces.maxThreadsForCoordinator) threads running. "
-                             + "Leave thread out to write to its coordinator.")
-            }
+        guard (arguments["thread"] as? String ?? "").allSatisfy(\.isWhitespace) else {
+            return error("Give thread or project, not both. Another project's coordinator hands things to its own threads.")
         }
+        // (Review) A message in the new chat would make the old one's delete final, and end the person's Undo.
+        guard !ProjectDeletion.isReplacingCoordinator(in: project.id) else { return error(isReplacing(project)) }
+        // Its chat: in a window, or asleep since Aere restarted.
+        let live = ProjectSpaces.coordinator(in: project.id)
+        let record = live == nil ? ProjectChatStore.coordinatorRecord(in: project.id) : nil
+        if let record, let agent = project.coordinator, agent != record.kind {
+            return error("The person changed the agent of “\(project.name)”, and it starts when they open that project. Ask them to open it once.")
+        }
+        return await write(message, to: .coordinator(project: project.name), live.map(Target.live) ?? record.map(Target.asleep), in: project, from: sender, own)
+    }
+
+    private static func isReplacing(_ project: AereProject) -> String {
+        "The person is just starting a new coordinator chat in “\(project.name)”. Try again in a minute."
+    }
+
+    /// `text` goes to `to`'s chat in `project`, which is woken, or started when it is the project's first coordinator (`target` nil).
+    private static func write(_ message: String, to: ProjectOutsider, _ target: Target?, in project: AereProject, from sender: AgentPaneChat,
+                              _ own: Side) async -> [String: Any] {
         let label = to.name, start = label.prefix(1).uppercased() + label.dropFirst()
+        let live: AgentPaneChat? = if case .live(let chat)? = target { chat } else { nil }
 
         // (Review) One that has no agent program yet gets its profile from the window it starts in, so only one that shows its own.
         func showsItsProfile(_ pane: AgentPaneController?) -> Bool { pane?.browser?.currentSpace.profileID == project.profileID }
@@ -290,16 +313,16 @@ extension ProjectMCPTools {
         }
 
         // The limits first: a message they stop wakes nothing. (A project's first coordinator has no key yet.)
-        let key = live?.projectKey ?? record?.key ?? project.id
+        let key = target?.key ?? project.id
         if let refused = refusal(ProjectMessageGuard.check(from: sender, to: key, text: message, project: own.id, otherProject: project.id),
                                  from: own, to: project.id, "“\(project.name)”", label: label) { return refused }
         ProjectMessageGuard.record(from: sender, to: key, text: message, project: own.id, otherProject: project.id)
 
         let chat: AgentPaneChat
         var woke = false
-        if let live {
-            chat = live
-        } else if let record {
+        switch target {
+        case .live(let there): chat = there
+        case .asleep(let record):
             guard let woken = owner.reopenProjectChat(record, shows: false) else {
                 ProjectMessageGuard.forgetLast(from: sender, to: key)  // (it may be sent again later)
                 return error("\(start) is asleep and couldn't be reopened. Ask the person to open that project.")
@@ -307,18 +330,20 @@ extension ProjectMCPTools {
             woken.wokenForMessage = true  // if its agent can't start, it goes back to sleep (AgentPaneChat.start)
             chat = woken
             woke = true
-        } else {
-            switch await firstCoordinator(of: project.id, in: owner) {
+        case nil:
+            switch await firstCoordinator(of: project.id, in: owner, for: sender) {
             case .failure(let why):
                 ProjectMessageGuard.forgetLast(from: sender, to: key)
                 return error(why.text)
             case .success(let first): (chat, woke) = first
             }
+            ProjectMessageGuard.move(from: sender, to: key, now: chat.projectKey)
         }
+        let isStarting = !woke && chat.phase == .starting
         let busy = !chat.queuedMessages.isEmpty || !(chat.phase == .ready || chat.phase == .resting)
         guard chat.deliver(message, from: own.sender.source) else {
             if woke { ProjectSpaces.controller(of: chat)?.closeChat(chat, ask: false, reselect: false) }
-            ProjectMessageGuard.forgetLast(from: sender, to: key)
+            ProjectMessageGuard.forgetLast(from: sender, to: chat.projectKey)
             switch chat.phase {
             case .failed, .closed: return error("\(start) has stopped; it can't take messages. Tell the person.")
             default: return error("\(start) has too many messages waiting. Try again later.")
@@ -335,7 +360,8 @@ extension ProjectMCPTools {
         sayWrote(message, to: chat, named: shown, in: sender)
         // (Review) An agent that can't start drops the message, and nothing says so here: the sender knows it was asleep.
         let ifNothing = " If nothing comes back, ask the person to open that project."
-        let state = live == nil && record == nil ? "Sent to \(label), which is starting for the first time." + ifNothing
+        let state = target == nil ? "Sent to \(label), which is starting for the first time." + ifNothing
+            : isStarting ? "Sent to \(label), which is still starting." + ifNothing
             : starts ? "Sent to \(label), which was asleep and is starting." + ifNothing
             : busy ? "\(start) is busy; your message waits and goes when its turn ends."
             : "Sent to \(label)."
@@ -344,13 +370,21 @@ extension ProjectMCPTools {
 
     /// (2026-12-29) The coordinator of a project nobody has written in yet, started out of sight for another agent's message, as
     /// for the person's from afar (`RemoteHostActions`). `woke` false: someone else started it meanwhile.
-    private static func firstCoordinator(of id: UUID, in pane: AgentPaneController) async -> Result<(AgentPaneChat, woke: Bool), Refusal> {
+    private static func firstCoordinator(of id: UUID, in pane: AgentPaneController, for sender: AgentPaneChat) async
+        -> Result<(AgentPaneChat, woke: Bool), Refusal> {
         guard await pane.findAgents(within: 15) else {
             return .failure(Refusal(text: "Aere is still looking for the agents on this Mac. Try again in a minute."))
         }
+        // (Review) A quarter of a minute can have gone by: the sender may have been stopped or closed, or either project archived.
+        guard !Task.isCancelled, sender.phase != .closed, case .success = side(of: sender) else {
+            return .failure(Refusal(text: "This chat was stopped, so nothing was sent."))
+        }
+        guard let project = AereProjects.project(id), !project.isArchived, pane.browser?.currentSpace.profileID == project.profileID else {
+            return .failure(Refusal(text: "That project changed while its coordinator was starting, so nothing was sent. Try again."))
+        }
+        guard !ProjectDeletion.isReplacingCoordinator(in: id) else { return .failure(Refusal(text: isReplacing(project))) }
         if let chat = ProjectSpaces.coordinator(in: id) { return .success((chat, false)) }
-        guard let project = AereProjects.project(id), !project.isArchived, ProjectChatStore.coordinatorRecord(in: id) == nil,
-              pane.browser?.currentSpace.profileID == project.profileID else {
+        guard ProjectChatStore.coordinatorRecord(in: id) == nil else {
             return .failure(Refusal(text: "That project changed while its coordinator was starting, so nothing was sent. Try again."))
         }
         let ready = pane.readyChoices
@@ -372,8 +406,10 @@ extension ProjectMCPTools {
         return .success((chat, true))
     }
 
-    /// (2026-12-29) `message_thread` with `thread` "chat-1a2b3c4d": the answer to a chat outside projects that wrote here.
+    /// (2026-12-29) `message_thread` with `thread` "chat-1a2b3c4d": the answer to a thread of another project, or a chat outside
+    /// projects, that wrote here.
     static func answerChat(_ id: String, from sender: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) async -> [String: Any] {
+        await ProjectChatStore.waitUntilLoaded()
         let own: Side, message: String
         switch side(of: sender) {
         case .failure(let why): return error(why.text)
@@ -383,8 +419,29 @@ extension ProjectMCPTools {
         case .failure(let why): return error(why.text)
         case .success(let words): message = words
         }
-        guard hasHeardFrom(sender, { if case .chat(id, _) = $0 { true } else { false } }) else {
+        guard let wrote = heard(id, in: sender) else {
             return error("No chat with that id wrote to you. Only the one that did can be answered.")
+        }
+        if case .thread(let number, let name, _, _) = wrote {
+            // By its id: its project can have another name by now.
+            func isIt(_ key: UUID) -> Bool { ProjectOutsider.chatID(for: key) == id }
+            for project in AereProjects.list(profileID: own.profileID) where project.id != space {
+                let target: Target
+                if let live = ProjectSpaces.threads(in: project.id).first(where: { isIt($0.projectKey) }) {
+                    target = .live(live)
+                } else if let record = ProjectDeletion.shownRecords(in: project.id).first(where: { $0.role == .thread && isIt($0.key) }),
+                          !ProjectSpaces.allChats.contains(where: { $0.projectKey == record.key }) {
+                    target = .asleep(record)
+                } else { continue }
+                // Opened again only within that project's limit on running threads.
+                let runs = if case .live(let chat) = target { !ProjectCoordinator.isResolved(chat) } else { false }
+                if !runs, ProjectSpaces.activeThreads(in: project.id).count >= ProjectSpaces.maxThreadsForCoordinator {
+                    return error("Thread \(number) of “\(project.name)” isn't running, and that project has \(ProjectSpaces.maxThreadsForCoordinator) "
+                                 + "others that are. Write to its coordinator instead: project “\(project.name)”.")
+                }
+                return await write(message, to: .thread(number, project: project.name, id: id), target, in: project, from: sender, own)
+            }
+            return error("Thread \(number) of “\(name)” isn't there any more. You can write to that project's coordinator instead.")
         }
         guard let chat = ProjectSpaces.allChats.first(where: {
             $0.projectSpaceID == nil && $0.phase != .closed && ProjectOutsider.chatID(for: $0.projectKey) == id
