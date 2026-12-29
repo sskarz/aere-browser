@@ -18,6 +18,8 @@ enum SettingsPage: Hashable {
     case agent(mac: UUID, String)
     /// One of its options with many choices.
     case option(mac: UUID, agent: String, String)
+    /// What its agents have for all of their chats (`PluginsScreen`).
+    case plugins(mac: UUID)
     case notes(mac: UUID)
     /// `by`: who wrote it. Nil: a new one.
     case note(mac: UUID, PhoneNoteDraft, by: String?)
@@ -70,6 +72,7 @@ struct SettingsScreen: View {
                 case .mac(let mac): there(mac) { MacScreen(link: $0) { pages = [] } }
                 case .agent(let mac, let kind): there(mac) { AgentSettingsScreen(link: $0, kind: kind) }
                 case .option(let mac, let kind, let option): there(mac) { AgentOptionScreen(link: $0, kind: kind, option: option) }
+                case .plugins(let mac): there(mac) { PluginsScreen(link: $0) }
                 case .notes(let mac): there(mac) { NotesScreen(link: $0, deleted: deleted, pages: $pages) }
                 case .note(let mac, let draft, let by): there(mac) { NoteScreen(link: $0, deleted: deleted, draft: draft, by: by) }
                 }

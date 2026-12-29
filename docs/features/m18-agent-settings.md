@@ -2,7 +2,7 @@
 
 What the page shows (the four blocks), its words and its rules for keys: [agents-redesign.md](agents-redesign.md), "PR 1:
 Settings". This page is what lies under it. **Ids are not listed here**: each file in `Aere Browser/Agents/Settings/` starts
-with the ids, setting keys and accessibility values of what it draws. Lessons #1500 to #1524, #1554, #1555, #1568, #1660 to
+with the ids, setting keys and accessibility values of what it draws. What an agent has (plugins, skills, tools) is a page of its own: [agent-plugins.md](agent-plugins.md). Lessons #1500 to #1524, #1554, #1555, #1568, #1660 to
 #1667, #1685 to #1694, #1940 and #1941 in `docs/bugs-and-lessons.md`.
 
 ## Rules of the page

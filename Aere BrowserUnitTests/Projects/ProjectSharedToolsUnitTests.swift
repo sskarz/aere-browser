@@ -218,48 +218,31 @@ final class ProjectSharedToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProjectSharedTools.names([.claude, .codex, .opencode]), "Claude Code, Codex and OpenCode")
     }
 
-    func testOneIsTurnedOffForAProjectAndNowhereElse() async throws {
+    func testWhatIsOffIsKeptForAProjectAndNowhereElse() throws {
         let project = makeProject(), other = makeProject()
-        let agents = useAgents([.claude: [own("GitHub"), own("notes")], .codex: [own("GitHub")], .antigravity: [own("GitHub")]])
-        let found = await ProjectSharedTools.find().tools
-        let tool = try XCTUnwrap(found.first)
-        XCTAssertEqual(tool.agents, [.claude, .codex, .antigravity])
-        XCTAssertTrue(ProjectSharedTools.isOn(tool, off: ProjectSharedTools.off(in: project)))
+        let github = AgentChatLeftOut(servers: ["GitHub"]), docs = AgentChatLeftOut(plugins: ["docs@market"], skills: ["tidy"])
+        XCTAssertTrue(ProjectSharedTools.turn(false, [.claude: github, .codex: github], in: project))
+        XCTAssertTrue(ProjectSharedTools.turn(false, [.claude: docs], in: project))
+        XCTAssertEqual(ProjectSharedTools.leftOut(in: project), ["claude": github.adding(docs), "codex": github])
+        XCTAssertEqual(ProjectSharedTools.leftOut(for: .antigravity, in: project), .init())
+        XCTAssertEqual(ProjectSharedTools.leftOut(in: other), [:])
 
-        XCTAssertTrue(ProjectSharedTools.turn(false, tool, in: project))
-        XCTAssertFalse(ProjectSharedTools.isOn(tool, off: ProjectSharedTools.off(in: project)))
-        XCTAssertEqual(ProjectSharedTools.off(for: .claude, in: project), ["GitHub"])
-        XCTAssertEqual(ProjectSharedTools.off(for: .codex, in: project), ["GitHub"])
-        XCTAssertEqual(ProjectSharedTools.off(for: .antigravity, in: project), [], "it can't leave one out")
-        XCTAssertEqual(ProjectSharedTools.off(for: .claude, in: other), [])
-        XCTAssertEqual(agents[.claude]?.servers.map(\.name), ["GitHub", "notes"], "the agent's settings stay")
-
-        XCTAssertTrue(ProjectSharedTools.turn(true, tool, in: project))
-        XCTAssertEqual(ProjectSharedTools.off(in: project), [:])
+        XCTAssertTrue(ProjectSharedTools.turn(true, [.claude: github, .codex: github], in: project))
+        XCTAssertEqual(ProjectSharedTools.leftOut(in: project), ["claude": docs])
+        XCTAssertTrue(ProjectSharedTools.turn(true, [.claude: docs], in: project))
+        XCTAssertEqual(ProjectSharedTools.leftOut(in: project), [:])
     }
 
-    func testAnAgentThatGetsItLaterStillLoadsItAndTheRowSaysSo() async throws {
-        let project = makeProject()
-        let agents = useAgents([.claude: [own("GitHub")], .codex: []])
-        var tools = await ProjectSharedTools.find().tools
-        XCTAssertTrue(ProjectSharedTools.turn(false, tools[0], in: project))
-        agents[.codex]?.servers = [own("GitHub")]
-        tools = await ProjectSharedTools.find().tools
-        let off = ProjectSharedTools.off(in: project)
-        XCTAssertTrue(ProjectSharedTools.isOn(tools[0], off: off), "Codex has it")
-        XCTAssertEqual(ProjectSharedTools.agentsWithout(tools[0], off: off), [.claude])
-    }
-
-    /// Another server that is given the name later isn't off without the person knowing.
-    func testANameItsAgentDoesntHaveAnyMoreIsForgotten() async throws {
-        let project = makeProject()
-        let agents = useAgents([.claude: [own("GitHub"), own("notes")], .codex: [own("GitHub")]])
-        for tool in await ProjectSharedTools.find().tools { XCTAssertTrue(ProjectSharedTools.turn(false, tool, in: project)) }
-        agents[.claude]?.servers = [own("notes", isOn: false)]
-        agents[.codex]?.listFails = true
-        ProjectSharedTools.tidy(await ProjectSharedTools.find(), in: project)
-        XCTAssertEqual(ProjectSharedTools.off(in: project), ["claude": ["notes"], "codex": ["GitHub"]],
-                       "one that is only off there, and one in settings that couldn't be read, stay")
+    /// The file of an Aere before 2026-12-29, which knew only servers; and that one reads today's.
+    func testServersThatWereOffBeforePluginsCouldBeStayOff() throws {
+        let project = makeProject(), file = ProjectKit.folder(for: project).appendingPathComponent("shared.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"off": {"claude": ["GitHub"]}}"#.utf8).write(to: file)
+        XCTAssertEqual(ProjectSharedTools.leftOut(in: project), ["claude": .init(servers: ["GitHub"])])
+        XCTAssertTrue(ProjectSharedTools.turn(false, [.claude: .init(plugins: ["docs@market"])], in: project))
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+        XCTAssertEqual(saved?["off"] as? [String: [String]], ["claude": ["GitHub"]])
+        XCTAssertEqual(ProjectSharedTools.leftOut(for: .claude, in: project), .init(servers: ["GitHub"], plugins: ["docs@market"]))
     }
 
     // MARK: Moving
@@ -341,12 +324,12 @@ final class ProjectSharedToolsUnitTests: AereUnitTestCase {
         let agents = useAgents([.claude: [own("discord", keys: secret)]])
         agents[.claude]?.failsAfterwards = true
         let tools = await ProjectSharedTools.find().tools
-        XCTAssertTrue(ProjectSharedTools.turn(false, tools[0], in: project))
+        XCTAssertTrue(ProjectSharedTools.turn(false, [.claude: .init(servers: [tools[0].name])], in: project))
         let (moved, left) = try await ProjectSharedTools.move(tools[0], to: project)
         XCTAssertEqual(left, [])
         XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [moved.id])
         XCTAssertEqual(keys.count, 1)
-        XCTAssertEqual(ProjectSharedTools.off(in: project), [:], "off here meant this one")
+        XCTAssertEqual(ProjectSharedTools.leftOut(in: project), [:], "off here meant this one")
 
         _ = try await ProjectSharedTools.moveBack(moved.id, from: project)
         XCTAssertEqual(agents[.claude]?.servers, [own("discord", keys: secret)])

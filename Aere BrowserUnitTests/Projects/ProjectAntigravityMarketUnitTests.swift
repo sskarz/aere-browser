@@ -57,7 +57,7 @@ final class ProjectAntigravityMarketUnitTests: AereUnitTestCase {
         XCTAssertEqual(notes.logo, "https://www.gstatic.com/antigravity/plugins/acme-notes/logo.svg")
         XCTAssertNil(found[1].logo, "only from its own server")
         XCTAssertEqual(notes.offers, [.init(market: .antigravity, source: .init(ref: sum, archive: "https://www.gstatic.com/antigravity/plugins/acme-notes/acme-notes.zip?v=abababababab"),
-                                            version: "1.2")])
+                                            version: "1.2", slug: "acme-notes")])
         XCTAssertEqual(found[1].kind, .data)
         XCTAssertNil(notes.offers[0].source.page)
     }
@@ -304,6 +304,25 @@ final class ProjectAntigravityMarketUnitTests: AereUnitTestCase {
     func testAProgramOfItsOwnStartsInItsFolder() async throws {
         let contents = try await servers(#"{"own": {"command": "node", "args": ["dist/server.js"]}, "other": {"command": "npx", "args": ["-y", "@acme/server"]}}"#, ["dist/server.js": "x"])
         XCTAssertEqual(contents.servers.map(\.recipe.folder), ["", nil].reversed())
+    }
+
+    /// (Settings ▸ Plugins & Skills) Antigravity itself gets the whole plugin, so all that it would run is in what the person sees.
+    func testAPluginForAntigravityItselfIsReadWhole() throws {
+        let folder = root.appendingPathComponent("whole")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, text) in ["binaries.json": #"{"tool": "1.0"}"#, "hooks.json": #"{"guard": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "sh check.sh"}]}]}, "log": {"Stop": [{"command": "sh log.sh"}]}}"#,
+                             "mcp_config.json": #"{"mcpServers": {"viewer": {"command": "agy-node", "args": ["x.js"]}, "old": {"type": "sse", "url": "https://a.com/sse"}, "fs": {"command": "npx"}}}"#] {
+            try Data(text.utf8).write(to: folder.appendingPathComponent(name))
+        }
+        let contents = try ProjectPluginContents.read(folder, isAntigravity: true, isWhole: true)
+        XCTAssertEqual(contents.hooks.map(\.event), ["PreToolUse", "Stop", ProjectPluginContents.Hook.fetched])
+        XCTAssertEqual(contents.hooks.map(\.command), ["sh check.sh", "sh log.sh", #"{"tool":"1.0"}"#])
+        XCTAssertEqual(contents.servers.map(\.name), ["fs"])
+        XCTAssertEqual(ProjectPluginWords.others(contents), "Also starts old and viewer")
+        XCTAssertEqual(contents.unusable["old"], #"{"type":"sse","url":"https://a.com/sse"}"#, "as it is written, so that another address is something new")
+        // Hooks in a shape Aere doesn't know are shown as they are, also beside ones it knows.
+        try Data(#"{"a": {"Stop": [{"command": "echo hi"}, {"run": "sh y.sh"}, {"command": ["sh", "z.sh"]}]}, "later": ["sh x.sh"], "none": {}}"#.utf8).write(to: folder.appendingPathComponent("hooks.json"))
+        XCTAssertEqual(try ProjectPluginContents.read(folder, isAntigravity: true, isWhole: true).hooks.dropLast().map(\.command), ["echo hi", #"{"run":"sh y.sh"}"#, #"{"command":["sh","z.sh"]}"#, "sh x.sh"])
     }
 
     func testWhatWorksOnlyInAntigravityIsLeftOut() async throws {

@@ -32,6 +32,9 @@ final class RemoteWireUnitTests: XCTestCase {
             .changeKey(id: "22", .put(agent: "opencode", service: "anthropic", key: "sk-ant-1", isSure: true)), .changeKey(id: "23", .remove(agent: "opencode", service: "local")),
             .file(id: "9", RemoteFilePart(file: chat, name: "a b.jpg", total: 5, from: 2, data: Data([0, 10, 255]))),
             .signIn(id: "10", run: chat, .start(agent: "claude")), .signIn(id: "11", run: chat, .pick("openai")), .signIn(id: "12", run: chat, .code("a#b")), .signIn(id: "13", run: chat, .stop),
+            .plugins(agent: "claude"), .plugins(agent: nil), .changePlugin(id: "14", agent: "claude", item: "plugin/a@b", .turn(on: false)),
+            .changePlugin(id: "15", agent: "codex", item: "plugin/a@b", .update(to: "2", knows: "Runs a script")), .changePlugin(id: "16", agent: "claude", item: "skill/c", .remove),
+            .project(id: "17", .agentItem(project: project, item: "plugin/a", on: false)),
         ]
         for request in requests {
             let line = RemoteWire.line(request)
@@ -49,6 +52,8 @@ final class RemoteWireUnitTests: XCTestCase {
                                                 .page(.init(address: URL(fileURLWithPath: "/"), takesCode: true, said: "No")), .checking, .done(account: nil), .otherAccount(was: nil, now: "b"), .failed("Why")]
         for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat), .browsingOpen(chats: [chat]), .file(id: "9", RemoteFileState(have: 5)), .file(id: "9", RemoteFileState(have: 0, problem: "Full")),
                       .notes(RemoteNotes(isOn: true, groups: [.init(id: project, name: "Work", notes: [RemoteNote(file: "units.md", name: "Units", line: "Metric.", by: "Saved by Codex", changed: Date(timeIntervalSince1970: 1_798_000_000))])])),
+                      .plugins(RemotePlugins(agent: "claude", items: [.init(id: "plugin/a", group: .plugin, name: "A", picture: .init(.letter, key: "k"), isOn: true, newer: "2", removal: .init(isToTrash: true, others: ["Codex"]))])),
+                      .kitPicture(key: "k", Data([0, 10, 255]), isWhole: false),
                       .settings(RemoteAgentSettings(agents: [.init(kind: "codex", name: "Codex", options: [], keepsOwnMode: true)], answersProjects: true)),
                       .settings(RemoteAgentSettings(agents: [.init(kind: "opencode", name: "OpenCode", options: [], keys: RemoteKeys(services: [.init(id: "local", name: "Ollama", shown: "http://127.0.0.1:11434", problem: "Not running", isAddress: true)], profile: "Work"))], answersProjects: false)),
                       .keyChanged(id: "9", RemoteKeyAnswer(problem: "Busy.", mayInsist: true)),
@@ -56,6 +61,16 @@ final class RemoteWireUnitTests: XCTestCase {
             let sent = RemoteNumbered(n: 8, event: event)
             XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
         }
+    }
+
+    /// An update that has to be asked about first travels as the words of a problem.
+    func testWhatAnUpdateAsksIsNoProblem() {
+        XCTAssertEqual(RemotePluginChange.asked(in: RemotePluginChange.asks("Runs a script\nTalks to a.example")), "Runs a script\nTalks to a.example")
+        XCTAssertNil(RemotePluginChange.asked(in: "It couldn\u{2019}t be updated."))
+        XCTAssertNil(RemotePluginChange.asked(in: nil))
+        // What a newer Aere names and this one doesn't know.
+        XCTAssertEqual(try? JSONDecoder().decode([RemoteKitGroup].self, from: Data(#"["skill","theme"]"#.utf8)), [.skill, .plugin])
+        XCTAssertEqual(try? JSONDecoder().decode([RemoteKitPicture.Drawing].self, from: Data(#"["plug","hat"]"#.utf8)), [.plug, .letter])
     }
 
     /// Bug class: a key in a log, or in the words of a test that failed.
@@ -540,6 +555,7 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: Data(#"{"send":{"id":"1","project":"\#(chat.uuidString)","chat":"\#(chat.uuidString)","text":"Hello"}}"#.utf8)),
                        .send(id: "1", project: chat, chat: chat, text: "Hello"))
         XCTAssertNil(old?.signIns)
+        XCTAssertNil(old?.pluginAgents)
     }
 
     /// A phone opens nothing else for an agent on a Mac, whatever that names.
