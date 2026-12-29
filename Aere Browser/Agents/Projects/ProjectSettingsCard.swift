@@ -109,8 +109,9 @@ final class ProjectSettingsCard: ProjectPanelCard {
     private let memoryEndGroup = SettingsGroupView([])
     // Tools and skills
     private let kitGroup = SettingsGroupView("Only in this project", [])
+    private lazy var agentsGroup = SettingsGroupView("From your agents", [agentItems])
     private let noKit = ProjectEmptyBlock("No tools or skills yet.", identifier: "aere.context.tools.none")
-    let sharedTools = ProjectSharedToolsBox()
+    let agentItems = ProjectAgentItemsBox()
     // Folders, Allowed
     private let foldersGroup = SettingsGroupView([])
     private let noFolders = ProjectEmptyBlock("No folders yet.", identifier: "aere.context.folders.none")
@@ -206,7 +207,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
         let groups: [Section: [SettingsGroupView]] = [
             .general: [SettingsGroupView([nameBlock]), SettingsGroupView("Instructions", [instructions]), modelsGroup, SettingsGroupView([notifications, archiveRow, delete])],
             .memory: [tidyGroup, notesGroup, memoryEndGroup],
-            .kit: [kitGroup, SettingsGroupView("From your agents", [sharedTools])],
+            .kit: [kitGroup, agentsGroup],
             .folders: [foldersGroup],
             .allowed: [allowedGroup],
         ]
@@ -229,13 +230,10 @@ final class ProjectSettingsCard: ProjectPanelCard {
         onSubmit = { [weak self] in self?.commitName() }
         instructions.save = { [weak self] text, before in self?.actions.onSaveInstructions?(text, before) }
         modelsView.onPress = { [weak self] role, view in self?.actions.onPressModel?(role, view) }
-        sharedTools.onOpen = { [weak self] in
-            guard let self else { return }
-            self.actions.onOpenShared?(self.sharedTools)
-        }
-        sharedTools.onSwitch = { [weak self] tool, isOn in
-            guard let self else { return }
-            self.actions.onSwitchShared?(tool, isOn, self.sharedTools)
+        agentItems.onOpen = { [weak self] in self?.actions.onLookAtAgents?() }
+        agentItems.onSwitch = { [weak self] item, isOn in
+            guard let self, self.actions.onSwitchAgentItem?(item, nil, isOn) != true else { return }
+            self.agentItems.showAgain()
         }
     }
 
@@ -276,7 +274,9 @@ final class ProjectSettingsCard: ProjectPanelCard {
         // The others
         let kit: [ProjectKitItemView] = rows.plugins as [ProjectKitItemView] + rows.tools + rows.skills
         kitGroup.setBlocks(kit.isEmpty ? [noKit] : kit.map { ProjectRowBlock.around($0) { ProjectKitItemView.preferredHeight } })
-        sharedTools.apply(project: model.project, off: model.sharedOff)
+        // (An archived project has no chats to go without anything.)
+        agentsGroup.isHidden = isArchived
+        agentItems.apply(project: model.project, model.agents, off: model.leftOut, isReadOnly: isArchived)
         foldersGroup.setBlocks(rows.folders.isEmpty ? [noFolders] : rows.folders.map { row in ProjectRowBlock.around(row) { row.preferredHeight } })
         allowedGroup.setBlocks(rows.allowed.isEmpty ? [noAllowed] : rows.allowed.map { ProjectRowBlock.around($0) { ProjectAllowedRowView.preferredHeight } })
         showButtons()
@@ -363,7 +363,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
         for (section, page) in pages { page.isHidden = section != self.section }
         showButtons()
         listRows()
-        if section == .kit { sharedTools.open() }
+        if section == .kit { agentItems.open() }
         needsLayout = true
         needsDisplay = true
     }

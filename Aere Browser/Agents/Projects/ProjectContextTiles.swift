@@ -6,6 +6,7 @@
 //  skill, and a line for each folder and note.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI
@@ -154,10 +155,15 @@ final class ProjectInstructionsSheetView: ProjectContextItemView {
 /// A tool or a skill of the project as a picture with its name, or the Marketplace.
 final class ProjectContextTileView: ProjectContextItemView {
     static let height: CGFloat = 104
+    /// With the logos of the agents that have it.
+    static let agentHeight: CGFloat = 124
     var key: String { "\(itemKind):\(itemID)" }
     private let picture = ProjectItemPictureView(.glyph(.puzzle))
     private let label = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .medium)
     private let isMarket: Bool
+    private var logos: [AgentBrandLogoView] = []
+    /// "Off here"
+    let offLabel = ScribbleLabels.body("", size: 11.5, weight: .medium)
 
     init(itemID: String, kind: String, isMarket: Bool = false) {
         self.isMarket = isMarket
@@ -168,7 +174,9 @@ final class ProjectContextTileView: ProjectContextItemView {
         label.lineBreakMode = .byTruncatingTail
         label.setAccessibilityElement(false)
         picture.isHidden = isMarket
-        [picture, label].forEach(addSubview)
+        offLabel.setAccessibilityElement(false)
+        offLabel.isHidden = true
+        [picture, label, offLabel].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -204,10 +212,47 @@ final class ProjectContextTileView: ProjectContextItemView {
         onDelete = row.onDelete
     }
 
+    /// Something the person's agents have for every chat, with their logos.
+    func show(_ item: ProjectAgentItem, off: [String: AgentChatLeftOut], at index: Int, open: @escaping () -> Void) {
+        let isOn = item.isOn(off), isPartlyOff = isOn && !item.agentsWithout(off).isEmpty
+        ScribbleLabels.identify(self, "aere.context.agentTile.\(index)", label: item.name)
+        label.stringValue = item.name
+        label.textColor = (isOn ? AereTheme.Swatch.ink : .inkSecondary).nsColor
+        picture.face = item.picture
+        picture.isDim = !isOn
+        offLabel.stringValue = isOn ? "" : "Off here"
+        offLabel.isHidden = isOn
+        let kinds = item.agents
+        if logos.count != kinds.count || !zip(logos, kinds).allSatisfy({ $0.logo == AereAgent(kind: $1).logo }) {
+            logos.forEach { $0.removeFromSuperview() }
+            logos = kinds.map { AgentBrandLogoView(logo: AereAgent(kind: $0).logo, size: 14) }
+            logos.forEach(addSubview)
+        }
+        // (One agent of several goes without it: only its logo is dim.)
+        for (logo, kind) in zip(logos, kinds) { logo.alphaValue = isPartlyOff && !item.isOn(for: kind, off) ? ScribbleFlat.dimmed : 1 }
+        setAccessibilityValue(ProjectAgentItemWords.line(item, off))
+        toolTip = item.name
+        onOpen = open
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         picture.place(NSRect(x: ((bounds.width - 50) / 2).rounded(), y: 10, width: 50, height: 50))
         label.frame = NSRect(x: 2, y: 69, width: bounds.width - 4, height: 18)
+        guard !logos.isEmpty else { return }
+        let words = offLabel.isHidden ? 0 : ceil(offLabel.attributedStringValue.size().width) + 4, gap: CGFloat = 4
+        let all = CGFloat(logos.count) * (14 + gap) - gap + (words == 0 ? 0 : words + gap)
+        // (No room for both: that it is off counts more.)
+        let fits = all <= bounds.width
+        var x = max(0, ((bounds.width - (fits ? all : words)) / 2).rounded())
+        for logo in logos {
+            logo.isHidden = !fits
+            guard fits else { continue }
+            logo.frame = NSRect(x: x, y: 92, width: 14, height: 14)
+            x += 14 + gap
+        }
+        offLabel.frame = NSRect(x: x, y: 91, width: words, height: 16)
     }
 
     override func draw(_ dirtyRect: NSRect) {

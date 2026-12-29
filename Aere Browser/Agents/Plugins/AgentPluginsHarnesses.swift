@@ -88,7 +88,7 @@ nonisolated struct ClaudePluginsHarness: AgentPluginsHarness {
     }
 
     /// A skill goes by its folder's name; one with another name in it answers to that too.
-    private static func names(of skill: AgentToolsSkill) -> [String] {
+    static func names(of skill: AgentToolsSkill) -> [String] {
         let folder = skill.folder.lastPathComponent
         return folder == skill.name ? [folder] : [folder, skill.name]
     }

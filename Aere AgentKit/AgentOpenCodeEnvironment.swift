@@ -22,7 +22,7 @@
 //
 //    • (Project skills and instructions, 2026-12-22) What a project has of its own, added to whatever that variable holds
 //      (`adding`): one more folder in the inline config's `skills`, one more file in its `instructions`, and the servers
-//      turned off for the project in its `mcp.servers`.
+//      turned off for the project in its `mcp.servers`, the skills in its `permissions`.
 //
 //  The keys are in OpenCode's environment, so the commands it runs can read them too, exactly like a key exported in
 //  the person's shell profile.
@@ -99,9 +99,9 @@ nonisolated public enum AgentOpenCodeEnvironment {
 
     /// (Project skills and instructions, 2026-12-22) `config` (what the inline config variable holds already: the person's own,
     /// or the local model's address) with what the chat's project has of its own: a folder of skills, a file of
-    /// instructions, and the names of servers to leave out. OpenCode adds the folders and files named here to the ones in the
+    /// instructions, and the names of servers and skills to leave out. OpenCode adds the folders and files named here to the ones in the
     /// person's files (checked with 2.6.1). Nil when `config` can't be read as JSON: it is the person's, so it stays as it is.
-    public static func adding(skills: URL?, instructions: URL?, hiding servers: [String], to config: String?) -> String? {
+    public static func adding(skills: URL?, instructions: URL?, hiding servers: [String], skills hiddenSkills: [String] = [], to config: String?) -> String? {
         var object: [String: Any] = [:]
         if let config, !isUnset(config) {
             guard let read = (try? JSONSerialization.jsonObject(with: Data(config.utf8))) as? [String: Any] else { return nil }
@@ -119,6 +119,11 @@ nonisolated public enum AgentOpenCodeEnvironment {
             for name in servers { listed[name] = ["type": "local", "command": ["true"], "disabled": true] as [String: Any] }
             mcp["servers"] = listed
             object["mcp"] = mcp
+        }
+        if !hiddenSkills.isEmpty {
+            // (The last rule that fits counts, and inline config comes last.)
+            guard let rules = (object["permissions"] ?? [Any]()) as? [Any] else { return nil }
+            object["permissions"] = rules + hiddenSkills.map { ["action": "skill", "resource": $0, "effect": "deny"] }
         }
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
             .map { String(decoding: $0, as: UTF8.self) }
