@@ -2,7 +2,7 @@
 //  UpdateStep.swift
 //  Aere Agents
 //
-//  (Update from the phone, 2026-12-26) A newer Aere on a Mac, on that Mac's card in "Your Macs": now, or once its agents are done
+//  (Update from the phone, 2026-12-26) A newer Aere on a Mac, on that Mac's page in Settings: now, or once its agents are done
 //  (docs/features/iphone-app.md). Each step takes the place of the one before, and the card grows or shrinks to it.
 //
 

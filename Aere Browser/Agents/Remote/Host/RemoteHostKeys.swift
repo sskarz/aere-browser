@@ -20,6 +20,7 @@ enum RemoteHostKeys {
 
     /// Reads them again, and tells the phones that look.
     static func look() async {
+        guard !RemoteHost.shared.connections.isEmpty else { return }
         // As the chats a phone begins here.
         if let profile = RemoteHostProjects.profile {
             let rows = await AgentCredentials.shared.keyRows(profileID: profile)

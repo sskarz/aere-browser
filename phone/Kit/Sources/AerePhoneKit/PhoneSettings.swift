@@ -22,7 +22,7 @@ extension PhoneLink {
     }
 
     /// With what was just changed here. Nil: that Mac hasn't said, or doesn't say it to a phone yet.
-    public var shownSettings: RemoteSettings? { settings.map { goingSettings.reduce($0) { $0.with($1.change) } } }
+    public var shownSettings: RemoteAgentSettings? { settings.map { goingSettings.reduce($0) { $0.with($1.change) } } }
 
     /// It is shown at once, and as it was if that Mac couldn't. Returns why.
     public func change(_ change: RemoteSettingChange) async -> String? {

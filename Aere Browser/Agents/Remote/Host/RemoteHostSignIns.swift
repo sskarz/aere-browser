@@ -114,7 +114,12 @@ final class RemoteHostSignIns {
         known[kind.rawValue] = it
         lookedAt[kind] = nil
         RemoteHost.shared.projectsChanged()
-        Task { await RemoteHostKeys.look() }
+        guard !RemoteHost.shared.connections.isEmpty else { return }
+        // (It may be one more that is ready.)
+        Task {
+            await RemoteHostProjects.lookForAgents()
+            await RemoteHostKeys.look()
+        }
     }
 
     func signedOutHere(_ kind: AgentPaneAgentKind) {

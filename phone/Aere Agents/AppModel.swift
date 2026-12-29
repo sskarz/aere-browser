@@ -62,7 +62,7 @@ struct Asking: Hashable {
 }
 
 enum Sheet: Identifiable, Hashable {
-    case setUp, macs
+    case setUp, settings
     /// What a project's chats remember, and a folder more for it.
     case memory(mac: UUID, project: UUID), folder(mac: UUID, project: UUID)
     var id: Self { self }
@@ -860,10 +860,17 @@ final class AppModel {
         case "write": write()
         case "usage": show([.usage(mac: link.id)])
         case "setUp": sheet = .setUp
-        case "macs": sheet = .macs
-        case "notes", "note":
-            MacsScreen.first = [.notes(mac: link.id)] + (name == "note" ? [.note(mac: link.id, PhoneNoteDraft(owner: RemoteWire.noProject), by: nil)] : [])
-            sheet = .macs
+        case "settings", "macSettings", "agent", "keys", "notes", "note":
+            let mac = SettingsPage.mac(link.id)
+            SettingsScreen.first = switch name {
+            case "macSettings": [mac]
+            case "agent": [mac, .agent(mac: link.id, "claude")]
+            case "keys": [mac, .agent(mac: link.id, "opencode")]
+            case "notes": [mac, .notes(mac: link.id)]
+            case "note": [mac, .notes(mac: link.id), .note(mac: link.id, PhoneNoteDraft(owner: RemoteWire.noProject), by: nil)]
+            default: []
+            }
+            sheet = .settings
         case "next": if let chat = link.plainChats?.first, let to = addressees(on: link).last { hand(chat.id, to: to); show([.chat(mac: link.id, project: RemoteWire.noProject, chat.id)]) }
         case "newProject": tab = .projects; newProject()
         case "artifacts": showArtifacts()
@@ -924,8 +931,7 @@ final class AppModel {
 
     func newChat() { show(.chats) }
 
-    /// The pretend one isn't one of them: there, the way to a real one.
-    func showMacs() { if demo == nil { sheet = .macs } else { AgentsFirstRun.shared.connect(self) } }
+    func showSettings() { sheet = .settings }
 
     /// It goes, and so do its pages.
     func leave(_ chat: UUID) {

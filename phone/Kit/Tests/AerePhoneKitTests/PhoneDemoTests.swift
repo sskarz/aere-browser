@@ -184,8 +184,8 @@ final class PhoneDemoTests: XCTestCase {
         defer { page.cancel() }
         macs.wake()
         await wait("settings") { link.shownSettings?.agents.count == link.agents?.count && link.shownSettings != nil }
-        func openCode() -> RemoteSettings.Agent? { link.shownSettings?.agent("opencode") }
-        XCTAssertEqual(link.shownSettings?.agents.compactMap { $0.keys == nil ? nil : $0.kind }, ["opencode"])
+        func openCode() -> RemoteAgentSettings.Agent? { link.shownSettings?.agent("opencode") }
+        XCTAssertEqual(link.shownSettings?.agents.compactMap { $0.keys?.isSignIn == true ? $0.kind : nil }, ["claude", "codex"])
         let itsOwn = await link.change(.usual(agent: "opencode", option: "mode", value: nil))
         XCTAssertNil(itsOwn)
         await wait("its own settings") { openCode()?.keepsOwnMode == true }
@@ -198,6 +198,14 @@ final class PhoneDemoTests: XCTestCase {
         await wait("there, but for its middle") { openCode()?.keys?.kept.last?.shown == "sk-ant-\u{2026}abcd" }
         for one in openCode()?.keys?.kept ?? [] { _ = await link.change(.remove(agent: "opencode", service: one.id)) }
         await wait("none any more") { openCode()?.keys?.kept.isEmpty == true }
+
+        // Codex keeps its key itself, and leaves ChatGPT for it.
+        func codex() -> RemoteKeys? { link.shownSettings?.agent("codex")?.keys }
+        XCTAssertEqual(codex()?.offered.first?.endsSignIn, "ChatGPT")
+        let own = await link.change(.put(agent: "codex", service: "openai", key: "sk-0123456789abcdef"))
+        XCTAssertNil(own.problem)
+        await wait("with the key") { codex()?.kept.first?.shown == "Kept by Codex" && codex()?.kept.first?.endsSignIn == nil }
+        XCTAssertEqual(link.shownSettings?.agent("claude")?.keys?.kept, [], "only that one's")
     }
 
     @MainActor func testItsNotesAndAnotherAgentInAChat() async throws {

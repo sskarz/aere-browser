@@ -2410,7 +2410,7 @@ extension AgentPaneE2ETests {
             AgentRunSlots.shared.chosenLimit = nil
         }
         let phone = try await allowedPhone()
-        func said() -> RemoteSettings? { phone.events.reversed().lazy.compactMap { if case .settings(let said) = $0 { said } else { nil } }.first }
+        func said() -> RemoteAgentSettings? { phone.events.reversed().lazy.compactMap { if case .settings(let said) = $0 { said } else { nil } }.first }
         func usual(_ id: String) -> String? { said()?.agent("claude")?.options.first { $0.id == id }?.value }
         func offered() -> RemoteOption? { phone.events.reversed().lazy.compactMap { if case .options(let said) = $0, said.agent == "claude", said.chat == nil { said.options.first { $0.kind == "mode" } } else { nil } }.first }
         func change(_ id: String, _ change: RemoteSettingChange) async -> String? {

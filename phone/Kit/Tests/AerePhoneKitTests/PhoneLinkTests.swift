@@ -980,7 +980,7 @@ final class PhoneLinkTests: XCTestCase {
 
         // The page is open while that Mac gets a newer Aere.
         link.sleep()
-        mac[\.agentSettings] = RemoteSettings(agents: [.init(kind: "claude", name: "Claude Code", options: offered())], answersProjects: false, atOnce: nil, automatic: 4)
+        mac[\.agentSettings] = RemoteAgentSettings(agents: [.init(kind: "claude", name: "Claude Code", options: offered())], answersProjects: false, atOnce: nil, automatic: 4)
         link.wake()
         await wait("settings") { link.shownSettings != nil }
         XCTAssertEqual(link.shownSettings?.limit, 4)
@@ -1027,7 +1027,7 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(sent(), 0)
 
         link.sleep()
-        mac[\.agentSettings] = RemoteSettings(agents: [], answersProjects: false, atOnce: nil, automatic: 4)
+        mac[\.agentSettings] = RemoteAgentSettings(agents: [], answersProjects: false, atOnce: nil, automatic: 4)
         link.wake()
         await wait("newer") { link.takesSettings }
         let saved = await link.change(key)

@@ -8,7 +8,7 @@
 
 import Foundation
 
-nonisolated public struct RemoteSettings: Codable, Equatable, Sendable {
+nonisolated public struct RemoteAgentSettings: Codable, Equatable, Sendable {
     /// One agent, as its new chats begin at that Mac.
     public struct Agent: Codable, Equatable, Sendable, Identifiable {
         /// `RemoteAgent.kind`.
@@ -48,7 +48,7 @@ nonisolated public struct RemoteSettings: Codable, Equatable, Sendable {
     public func agent(_ kind: String) -> Agent? { agents.first { $0.kind == kind } }
 
     /// As it is once `change` is made.
-    public func with(_ change: RemoteSettingChange) -> RemoteSettings {
+    public func with(_ change: RemoteSettingChange) -> RemoteAgentSettings {
         var new = self
         switch change {
         case .answersProjects(let on): new.answersProjects = on

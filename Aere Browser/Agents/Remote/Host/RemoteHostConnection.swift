@@ -69,7 +69,7 @@ final class RemoteHostConnection {
     private var saidNotes: RemoteNotes?
     /// The same of its settings page.
     private var followsSettings = false
-    private var saidSettings: RemoteSettings?
+    private var saidSettings: RemoteAgentSettings?
     /// The project a phone asked last how it is set up, and what was said.
     private var setup: (project: UUID, said: RemoteProjectSettings)?
     /// To go out with the next list.
@@ -276,7 +276,7 @@ final class RemoteHostConnection {
                 host.presses[device, default: RemotePresses()].note(id, problem: problem)
                 self?.send(.done(id: id, problem: problem))
             }
-        case .option(let id, let key, _, _):
+        case .option(let id, let key, _, _, _):
             guard let device, let host else { return }
             // After what came before it: the chat may only be about to start.
             carryOut(request, id, after: [host.work[device], host.picks[key]]) { host.picks[key] = $0 }

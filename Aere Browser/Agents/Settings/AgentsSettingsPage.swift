@@ -122,7 +122,7 @@ final class AgentsSettingsPageView: SettingsFormView {
         // OpenCode's row says how many services it can use, the others' whether they have a key of their own.
         keys.onRowsChanged = { [weak self] rows in
             self?.connect.openCodeServices = rows.count { $0.agent == nil }
-            self?.connect.keyed = Set(rows.compactMap(\.agent))
+            self?.connect.withOwnKey = Set(rows.compactMap(\.agent))
         }
         browse.onToggleSites = { [weak self] in self?.sitesPressed() }
         sites.onSitesCounted = { [weak self] count in

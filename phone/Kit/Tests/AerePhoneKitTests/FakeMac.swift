@@ -36,7 +36,7 @@ final class FakeMac: @unchecked Sendable {
         var makesFolders: Bool? = nil
         var takesFreeModes: Bool? = nil
         /// How its agents work. Nil: an Aere that doesn't say it.
-        var agentSettings: RemoteSettings? = nil
+        var agentSettings: RemoteAgentSettings? = nil
         var keyAnswer = RemoteKeyAnswer()
         var takesFiles: Bool? = nil
         var startsThreads: Bool? = nil

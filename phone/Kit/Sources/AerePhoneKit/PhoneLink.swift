@@ -304,7 +304,7 @@ public final class PhoneLink: Identifiable {
     /// (PhoneSettings.swift) How the agents there work can be seen and changed.
     public private(set) var takesSettings = false
     /// As that Mac said last. Shown with what was just changed here: `shownSettings`.
-    var settings: RemoteSettings?
+    var settings: RemoteAgentSettings?
     var goingSettings: [(id: UUID, change: RemoteSettingChange)] = []
     @ObservationIgnored var settingsPages = 0
 

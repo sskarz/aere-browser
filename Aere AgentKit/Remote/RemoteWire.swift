@@ -151,7 +151,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case settings(Bool)
     case changeSetting(id: String, RemoteSettingChange)
     /// (A phone) A key of the person's for an agent there. Answered once with `RemoteEvent.keyChanged`: no press, for those are kept and sent
-    /// again. Only for an agent whose `RemoteSettings.Agent.keys` are said.
+    /// again. Only for an agent whose `RemoteAgentSettings.Agent.keys` are said.
     case changeKey(id: String, RemoteKeyChange)
     /// (A phone) One step of signing an agent in again. `run`: made by the phone at the start, the same for all its steps. Answered as soon as
     /// that Mac has it; how it goes on is `RemoteEvent.signIn`. Only where `RemoteProjects.signIns` is said.
@@ -465,7 +465,7 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     /// (To a phone that asked) What the agents here remember across chats.
     case notes(RemoteNotes)
     /// (To a phone that asked) How the agents here work.
-    case settings(RemoteSettings)
+    case settings(RemoteAgentSettings)
     case keyChanged(id: String, RemoteKeyAnswer)
     /// `text` nil: there is none by that name any more.
     case note(id: String, text: String?)
@@ -593,7 +593,7 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     /// A phone that warned the person may pick a mode in which an agent never asks (`RemoteOption.Choice.onlyThere`), and allow what an agent
     /// asks for good (ACP's `allow_always`).
     public var takesFreeModes: Bool?
-    /// A phone sees and changes how the agents there work (`RemoteSettings`).
+    /// A phone sees and changes how the agents there work (`RemoteAgentSettings`).
     public var takesSettings: Bool?
     /// The agents that are signed out there, or soon will be, and can be signed in again from a phone (`RemoteRequest.signIn`). Nil: an Aere
     /// from before that, where it is done at the Mac.

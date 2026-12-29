@@ -156,7 +156,7 @@ struct SettingsLine<Mark: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            mark.frame(minWidth: 28)
+            if Mark.self != EmptyView.self { mark.frame(minWidth: 28) }
             // With very large letters one below the other: side by side both were cut.
             let isLarge = textSize.isAccessibilitySize, pair = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(spacing: 8))
             pair {

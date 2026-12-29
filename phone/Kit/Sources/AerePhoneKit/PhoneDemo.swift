@@ -44,10 +44,14 @@ public final class PhoneDemo: @unchecked Sendable {
     private var setups: [UUID: RemoteProjectSettings] = [:]
     /// What a new chat with each agent starts with, and what the chats are on.
     private var usual = ["claude": PhoneDemo.claude, "codex": PhoneDemo.codex, "opencode": PhoneDemo.openCode]
-    /// OpenCode's. (Whatever is typed here goes nowhere.)
-    private var keys = [RemoteKeys.Service(id: "openrouterKey", name: "OpenRouter", shown: "sk-or-\u{2026}9c1e"), .init(id: "anthropic", name: "Anthropic"), .init(id: "openai", name: "OpenAI"), .init(id: "gemini", name: "Google Gemini"), .init(id: "local", name: "Your own server", isAddress: true)]
+    /// (Whatever is typed here goes nowhere.)
+    private var keys = [
+        "claude": RemoteKeys(services: [.init(id: "anthropic", name: "Anthropic")], isSignIn: true),
+        "codex": RemoteKeys(services: [.init(id: "openai", name: "OpenAI", endsSignIn: "ChatGPT")], isSignIn: true),
+        "opencode": RemoteKeys(services: [.init(id: "openrouterKey", name: "OpenRouter", shown: "sk-or-\u{2026}9c1e"), .init(id: "anthropic", name: "Anthropic"), .init(id: "openai", name: "OpenAI"), .init(id: "gemini", name: "Google Gemini"), .init(id: "local", name: "Your own server", isAddress: true)]),
+    ]
     /// Its Settings: what isn't in `usual`, and the modes in which an agent never asks that new chats there start in.
-    private var settings = RemoteSettings(agents: [], answersProjects: false, atOnce: nil, automatic: 4)
+    private var settings = RemoteAgentSettings(agents: [], answersProjects: false, atOnce: nil, automatic: 4)
     private var freeModes: [String: String] = [:]
     private var followsSettings = false
     private var picked: [UUID: [RemoteOption]] = [:]
@@ -705,31 +709,31 @@ public final class PhoneDemo: @unchecked Sendable {
     private func options(of chat: UUID) -> [RemoteOption] { picked[chat] ?? usual[streams[chat]?.chat.state.agent ?? "claude"] ?? [] }
     private func sayOptions(of chat: UUID) { if let state = streams[chat]?.chat.state { line?.send(.options(RemoteOptions(agent: state.agent, chat: chat, options: options(of: chat)))) } }
     private func change(_ change: RemoteKeyChange) -> RemoteKeyAnswer {
+        let (agent, id) = switch change { case .put(let agent, let id, _, _, _), .remove(let agent, let id): (agent, id) }
+        guard var one = keys[agent]?.services.first(where: { $0.id == id }), let at = keys[agent]?.services.firstIndex(of: one) else { return RemoteKeyAnswer() }
         switch change {
-        case .remove(_, let id):
-            guard let at = keys.firstIndex(where: { $0.id == id }) else { break }
-            (keys[at].shown, keys[at].problem) = (nil, nil)
-        case .put(_, let id, let key, let address, _):
-            guard let at = keys.firstIndex(where: { $0.id == id }) else { break }
+        case .remove: (one.shown, one.problem) = (nil, nil)
+        case .put(_, _, let key, let address, _):
             let begins = ["openrouterKey": "sk-or-", "anthropic": "sk-ant-", "openai": "sk-"][id] ?? ""
-            if keys[at].isAddress == true {
+            if one.isAddress == true {
                 guard let address, address.hasPrefix("http://") || address.hasPrefix("https://") else { return RemoteKeyAnswer(problem: "Use an address that starts with http:// or https://, like http://127.0.0.1:11434.") }
-                keys[at].shown = address
+                one.shown = address
             } else {
-                guard let key, key.count >= 16, key.hasPrefix(begins) else { return RemoteKeyAnswer(problem: begins.isEmpty ? "That is too short to be a key." : "A key of \(keys[at].name) starts with \(begins).") }
-                keys[at].shown = begins + "\u{2026}" + key.suffix(4)
+                guard let key, key.count >= 16, key.hasPrefix(begins) else { return RemoteKeyAnswer(problem: begins.isEmpty ? "That is too short to be a key." : "A key of \(one.name) starts with \(begins).") }
+                (one.shown, one.endsSignIn) = (agent == "codex" ? "Kept by Codex" : begins + "\u{2026}" + key.suffix(4), nil)
             }
         }
+        keys[agent]?.services[at] = one
         return RemoteKeyAnswer()
     }
     private func saySettings() {
         guard followsSettings else { return }
         settings.agents = Self.agents.map { kind, name in
-            RemoteSettings.Agent(kind: kind, name: name, options: (usual[kind] ?? []).map { option in
+            RemoteAgentSettings.Agent(kind: kind, name: name, options: (usual[kind] ?? []).map { option in
                 var option = option
                 if option.kind == "mode", let free = freeModes[kind] { option.value = free }
                 return option
-            }, keepsOwnMode: settings.agent(kind)?.keepsOwnMode, keys: kind == "opencode" ? RemoteKeys(services: keys) : nil)
+            }, keepsOwnMode: settings.agent(kind)?.keepsOwnMode, keys: keys[kind])
         }
         line?.send(.settings(settings))
     }

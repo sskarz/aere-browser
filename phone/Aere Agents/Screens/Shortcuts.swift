@@ -34,7 +34,7 @@ struct Shortcuts: View {
             ShortcutKey(name: "Chats", key: "1") { app.pick(.chats) }
             ShortcutKey(name: "Projects", key: "2") { app.pick(.projects) }
             ShortcutKey(name: "Needs You", key: "3") { app.pick(.needs) }
-            ShortcutKey(name: "Your Macs", key: ",") { app.showMacs() }
+            ShortcutKey(name: "Settings", key: ",") { app.showSettings() }
             ShortcutKey(name: "Close", key: .escape, with: [], action: close)
         }
     }

@@ -49,8 +49,8 @@ final class RemoteWireUnitTests: XCTestCase {
                                                 .page(.init(address: URL(fileURLWithPath: "/"), takesCode: true, said: "No")), .checking, .done(account: nil), .otherAccount(was: nil, now: "b"), .failed("Why")]
         for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat), .browsingOpen(chats: [chat]), .file(id: "9", RemoteFileState(have: 5)), .file(id: "9", RemoteFileState(have: 0, problem: "Full")),
                       .notes(RemoteNotes(isOn: true, groups: [.init(id: project, name: "Work", notes: [RemoteNote(file: "units.md", name: "Units", line: "Metric.", by: "Saved by Codex", changed: Date(timeIntervalSince1970: 1_798_000_000))])])),
-                      .settings(RemoteSettings(agents: [.init(kind: "codex", name: "Codex", options: [], keepsOwnMode: true)], answersProjects: true, atOnce: nil, automatic: 4)),
-                      .settings(RemoteSettings(agents: [.init(kind: "opencode", name: "OpenCode", options: [], keys: RemoteKeys(services: [.init(id: "local", name: "Ollama", shown: "http://127.0.0.1:11434", problem: "Not running", isAddress: true)], profile: "Work"))], answersProjects: false, atOnce: 2, automatic: 4)),
+                      .settings(RemoteAgentSettings(agents: [.init(kind: "codex", name: "Codex", options: [], keepsOwnMode: true)], answersProjects: true, atOnce: nil, automatic: 4)),
+                      .settings(RemoteAgentSettings(agents: [.init(kind: "opencode", name: "OpenCode", options: [], keys: RemoteKeys(services: [.init(id: "local", name: "Ollama", shown: "http://127.0.0.1:11434", problem: "Not running", isAddress: true)], profile: "Work"))], answersProjects: false, atOnce: 2, automatic: 4)),
                       .keyChanged(id: "9", RemoteKeyAnswer(problem: "Busy.", mayInsist: true)),
                       .note(id: "8", text: nil), .note(id: "8", text: "Metric.")] + signInSteps.map({ .signIn(RemoteSignIn(run: chat, agent: "claude", step: $0)) }) {
             let sent = RemoteNumbered(n: 8, event: event)

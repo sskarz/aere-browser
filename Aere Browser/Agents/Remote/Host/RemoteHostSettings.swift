@@ -12,11 +12,13 @@ import Foundation
 
 @MainActor
 enum RemoteHostSettings {
-    static func now() -> RemoteSettings {
-        let slots = AgentRunSlots.shared
-        return RemoteSettings(agents: (RemoteHostProjects.agents ?? []).map { agent in
+    static func now() -> RemoteAgentSettings {
+        let slots = AgentRunSlots.shared, ready = RemoteHostProjects.agents ?? []
+        // One that is signed out offers nothing, but can be given a key.
+        let signedOut = RemoteHostSignIns.shared.offers.filter { offer in !ready.contains { $0.kind == offer.agent } }.map { RemoteAgent(kind: $0.agent, name: $0.name, isSignedOut: true) }
+        return RemoteAgentSettings(agents: (ready + signedOut).map { agent in
             guard let kind = AgentPaneAgentKind(rawValue: agent.kind) else { return .init(kind: agent.kind, name: agent.name, options: []) }
-            return .init(kind: agent.kind, name: agent.name, options: options(of: kind), keepsOwnMode: AgentPanePermissionDefault.keepsOwn(kind) ? true : nil, keys: RemoteHostKeys.now(of: kind))
+            return .init(kind: agent.kind, name: agent.name, options: agent.isSignedOut == true ? [] : options(of: kind), keepsOwnMode: AgentPanePermissionDefault.keepsOwn(kind) ? true : nil, keys: RemoteHostKeys.now(of: kind))
         }, answersProjects: ProjectAnswers.isAllowed, atOnce: slots.chosenLimit, automatic: slots.automaticLimit)
     }
 
@@ -30,7 +32,7 @@ enum RemoteHostSettings {
         switch change {
         case .answersProjects(let on): ProjectAnswers.isAllowed = on
         case .atOnce(let most):
-            guard most.map({ (1...RemoteSettings.mostAtOnce).contains($0) }) ?? true else { return notPossible }
+            guard most.map({ (1...RemoteAgentSettings.mostAtOnce).contains($0) }) ?? true else { return notPossible }
             AgentRunSlots.shared.chosenLimit = most
             // (Settings may be open here.)
             NotificationCenter.default.post(name: AereSettings.didChangeNotification, object: AereSettings.shared)

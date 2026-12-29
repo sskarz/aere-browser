@@ -1,0 +1,110 @@
+@testable import Aere_Browser
+import AereAgentKit
+import Foundation
+import XCTest
+
+/// (Own keys, 2026-12-29) An API key of the person's own for one agent: how it reaches each of them, against the fake agent as a real child
+/// process, and that it goes nowhere else. The buttons that add one: `AgentSettingsE2ETests+OwnKeys`.
+extension AgentPaneUnitTests {
+    private static let key = "AIza-own-key-for-tests-0123456789"
+
+    /// Says no to every question: what is read anyway was read without one.
+    private final class NoToEverything: AgentSecretAuthorizer {
+        func authorize(reason: String) async -> Bool { false }
+    }
+
+    /// A key given to an agent signs it in before the first chat is opened, for that process only.
+    func testAnOwnKeySignsAnACPAgentIn() async throws {
+        let scratch = try makeScratch()
+        let flags = ["--auth-required", "--own-key", Self.key]
+        var launch = try fakeLaunch(flags, scratch: scratch)
+        XCTAssertFalse(launch.arguments.contains("signInKey"))
+        launch.signInKey = Self.key
+        let options = AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]))
+        let client = ACPClient(launch: launch)
+        _ = try await client.start()
+        _ = try await client.newSession(options)
+        await client.close()
+
+        // Without it the same agent is signed out, as before.
+        let without = ACPClient(launch: try fakeLaunch(flags, scratch: scratch))
+        _ = try await without.start()
+        do {
+            _ = try await without.newSession(options)
+            XCTFail("it kept the key")
+        } catch let error as AgentChatError {
+            guard case .notSignedIn = error else { return XCTFail("\(error)") }
+        }
+        await without.close()
+    }
+
+    /// One it doesn't take ends the start, and the message never has the key in it (this fake says it back).
+    func testAKeyTheAgentRefusesIsNeverSaidBack() async throws {
+        let scratch = try makeScratch()
+        for flags in [["--own-key", "another-key-0123456789"], []] {
+            var launch = try fakeLaunch(flags, scratch: scratch)
+            launch.signInKey = Self.key
+            let client = ACPClient(launch: launch)
+            do {
+                _ = try await client.start()
+                XCTFail("it can't start with a key it doesn't take: \(flags)")
+            } catch let error as AgentChatError {
+                guard case .launchFailed(let words) = error else { return XCTFail("\(error)") }
+                XCTAssertFalse(words.contains(Self.key), words)
+                XCTAssertTrue(words.contains("API key"), words)
+            }
+            await client.close()
+        }
+    }
+
+    /// Codex keeps the key itself, in place of the ChatGPT account.
+    func testCodexTakesAKeyInPlaceOfItsAccount() async throws {
+        let scratch = try makeScratch()
+        let file = scratch.folder.appendingPathComponent("account.json")
+        try Data(#"{"account": {"type": "chatgpt", "email": "fixture@example.test", "planType": "plus"}}"#.utf8).write(to: file)
+        let launch = try fakeLaunch(codex: true, ["--account-file", file.path], scratch: scratch)
+        try await CodexAccount.signIn(launch: launch, key: Self.key)
+        let state = try await CodexAccount.read(launch: launch)
+        XCTAssertEqual(state, .apiKey)
+        try await CodexAccount.signOut(launch: launch)
+        let after = try await CodexAccount.read(launch: launch)
+        XCTAssertEqual(after, .signedOut)
+    }
+
+    /// An agent's own key is read without a question, whoever sits there; OpenCode's service keys still ask.
+    func testOnlyAnAgentsOwnKeyIsReadWithoutAQuestion() async throws {
+        let store = InMemoryAgentCredentialStore(authorizer: NoToEverything())
+        let profile = UUID()
+        await store.save(AgentCredential(secret: Self.key, metadata: [:]), provider: .anthropic, account: "default", profileID: profile)
+        await store.save(AgentCredential(secret: Self.key, metadata: [:]), provider: .anthropic,
+                         account: AgentAccountCatalog.account(ofAgent: "claude"), profileID: AgentAccountCatalog.thisMac)
+        let service = await store.credential(provider: .anthropic, account: "default", profileID: profile)
+        XCTAssertNil(service)
+        let own = await store.credential(provider: .anthropic, account: AgentAccountCatalog.account(ofAgent: "claude"), profileID: AgentAccountCatalog.thisMac)
+        XCTAssertEqual(own?.secret, Self.key)
+        XCTAssertFalse(AgentAccountCatalog.isAgentSignIn("default"))
+    }
+
+    /// What the person's own shell says wins, as in Terminal; only Claude Code reads a variable.
+    func testThePersonsOwnEnvironmentDecidesFirst() {
+        XCTAssertTrue(AgentOwnKey.isDecided(for: .claude, by: ["ANTHROPIC_API_KEY": "x"]))
+        XCTAssertTrue(AgentOwnKey.isDecided(for: .claude, by: ["ANTHROPIC_AUTH_TOKEN": "x"]))
+        XCTAssertFalse(AgentOwnKey.isDecided(for: .claude, by: ["ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": "x"]))
+        XCTAssertFalse(AgentOwnKey.isDecided(for: .antigravity, by: ["GEMINI_API_KEY": "x"]), "alone it does nothing there")
+        XCTAssertEqual(AgentOwnKey.kinds.filter(AgentOwnKey.isHandedOver), [.claude, .antigravity])
+        XCTAssertEqual(AgentOwnKey.variable(of: .claude), "ANTHROPIC_API_KEY")
+        XCTAssertNil(AgentOwnKey.variable(of: .antigravity))
+        for kind in [AgentPaneAgentKind.opencode, .copilot] { XCTAssertNil(AgentOwnKey.service(of: kind)) }
+    }
+
+    /// As the iPhone is told: Codex signs out of ChatGPT for a key, and never says which one it has.
+    func testWhatAPhoneIsToldOfCodexsKey() {
+        let chatGPT = RemoteHostKeys.codex(.chatGPT(email: "fixture@example.test", plan: "plus"))
+        XCTAssertEqual(chatGPT.services.map(\.endsSignIn), ["ChatGPT"])
+        XCTAssertTrue(chatGPT.kept.isEmpty)
+        let key = RemoteHostKeys.codex(.apiKey)
+        XCTAssertEqual(key.kept.map(\.id), ["openai"])
+        XCTAssertNil(key.services[0].endsSignIn)
+        XCTAssertEqual(key.isSignIn, true)
+    }
+}

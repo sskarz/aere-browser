@@ -792,7 +792,7 @@ struct SetupCard: View {
 // MARK: - How it works
 
 /// How much it thinks: a drawn line from little to much, with a stop for each step the agent has.
-private struct ThinkLine: View {
+struct ThinkLine: View {
     let option: RemoteOption
     let pick: (String) -> Void
     @State private var held: Int?

@@ -164,6 +164,7 @@ nonisolated enum PenIcon: String, CaseIterable {
     case back = "M15 4.5C12 7.3 9.6 9.8 7.8 12.1 9.9 14.7 12.3 17 15.2 19.5"
     case forward = "M9 4.5C12 7.3 14.4 9.8 16.2 12.1 14.1 14.7 11.7 17 8.8 19.5"
     case plus = "M12 4.5V19.5M4.5 12H19.5"
+    case minus = "M4.5 12.2C9.4 11.7 14.6 12.3 19.5 11.9"
     case close = "M6 6L18 18M18 6L6 18"
     case slash = "M15.6 4.4C13.1 9.3 10.8 14.3 8.5 19.6"
     case search = "M10.5 4A6.5 6.5 0 1 0 10.6 17 6.5 6.5 0 0 0 10.5 4M15.5 15.5L20.5 20.5"

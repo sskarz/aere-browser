@@ -118,7 +118,7 @@ struct MacScreen: View {
     }
 }
 
-extension RemoteSettings.Agent {
+extension RemoteAgentSettings.Agent {
     /// "Opus 5 · Auto": what its new chats start with.
     var usual: String? {
         let model = options.first { $0.kind == "model" }?.choice?.name, mode = keepsOwnMode == true ? nil : options.first { $0.kind == "mode" }?.choice?.name
@@ -129,7 +129,7 @@ extension RemoteSettings.Agent {
 
 /// How many agents work there at the same time. The others wait for their turn.
 private struct AtOnce: View {
-    let settings: RemoteSettings
+    let settings: RemoteAgentSettings
     let pick: (Int?) -> Void
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -154,7 +154,7 @@ private struct AtOnce: View {
             .accessibilityValue("\(now)")
             .accessibilityAdjustableAction { way in
                 let next = way == .increment ? now + 1 : now - 1
-                if (1...RemoteSettings.mostAtOnce).contains(next) { pick(next) }
+                if (1...RemoteAgentSettings.mostAtOnce).contains(next) { pick(next) }
             }
         }
         .padding(.vertical, 6)
@@ -165,6 +165,6 @@ private struct AtOnce: View {
 
     private func step(_ icon: PenIcon, _ name: String, _ next: Int) -> some View {
         Button { pick(next) } label: { PenMark(icon, side: 18, weight: 2.8).frame(width: 44, height: 44).contentShape(.rect) }
-            .buttonStyle(.press).disabled(!(1...RemoteSettings.mostAtOnce).contains(next)).accessibilityLabel(name)
+            .buttonStyle(.press).disabled(!(1...RemoteAgentSettings.mostAtOnce).contains(next)).accessibilityLabel(name)
     }
 }
