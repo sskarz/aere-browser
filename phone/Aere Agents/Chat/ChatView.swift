@@ -155,7 +155,7 @@ struct ChatView: View {
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
                         if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                     }
-                    .padding(.bottom, work == nil ? tail : room)
+                    .padding(.bottom, work == nil ? tail : there?.state.ask == nil ? room : 0)
                     // (Also as the page is made anew: the turn can end while another page is over this one.)
                     .onChange(of: work == nil, initial: true) { if work == nil { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { tail = 0 } } }
                     .motion(value: UpdateLine(link) == nil)
@@ -396,7 +396,7 @@ struct ChatView: View {
                 // (No `unfolding`: the page holds its end, so what was pressed stays under the finger and the steps open above it.)
                 if let id { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { openSteps.formSymmetricDifference([id]) } }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tail = $0 + 15 + room }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tail = $0 + 15 + (there.state.ask == nil ? room : 0) }
         }
         if let ask = there.state.ask {
             AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: there.id, place: "ask \(there.id)"))

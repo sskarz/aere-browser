@@ -33,6 +33,8 @@ private struct TurnLine: View {
     @State private var shown: AgentStepLine.Shown?
     @State private var clock: String?
     @State private var last: [String] = []
+    /// `what`, as it was when the words came: "Working" would flash up before a step is named.
+    @State private var inShort = ""
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.accessibilityReduceMotion) private var isCalm
@@ -78,7 +80,7 @@ private struct TurnLine: View {
         }
     }
 
-    private var said: String { shown.map { $0.isByHand ? AgentStepWords.capitalized(what) : $0.sentence } ?? "" }
+    private var said: String { shown.map { $0.isByHand ? AgentStepWords.capitalized(inShort) : $0.sentence } ?? "" }
 
     @ViewBuilder private var words: some View {
         if let shown {
@@ -100,9 +102,11 @@ private struct TurnLine: View {
                 .padding(.bottom, 6)
             } else {
                 // The start stays while only the name after it changes. Where there is little room "the web for" goes, and a long name is cut.
-                let start = [shown.verb, width == .regular ? shown.link : ""].filter { !$0.isEmpty }.joined(separator: " ")
-                if !start.isEmpty { Slot(text: start).fixedSize(horizontal: !shown.rest.isEmpty && shown.more == 0, vertical: false).layoutPriority(1) }
-                if !shown.rest.isEmpty { Slot(text: shown.rest) }
+                // (With others beside it there can be room for a letter or two of the name: one text then, cut at its end.)
+                let isWhole = shown.more > 0
+                let start = [shown.verb, width == .regular ? shown.link : "", isWhole ? shown.rest : ""].filter { !$0.isEmpty }.joined(separator: " ")
+                if !start.isEmpty { Slot(text: start).fixedSize(horizontal: !isWhole && !shown.rest.isEmpty, vertical: false).layoutPriority(1) }
+                if !isWhole, !shown.rest.isEmpty { Slot(text: shown.rest) }
                 // (How many more there are stays whole: the name is cut.)
                 if shown.more > 0 { Slot(text: shown.others(isShort: width != .regular)).fixedSize().layoutPriority(2).transition(.opacity).animation(nil, value: shown.sentence) }
             }
@@ -117,6 +121,7 @@ private struct TurnLine: View {
             last = (last + [next]).suffix(8)
             return next
         }
+        if new != shown || what != "working" { inShort = what }
         let time = new.clock(at: now)
         if new != shown || (time == nil) != (clock == nil) {
             withAnimation(isFirst ? nil : isCalm ? .fade : .easeOut(duration: 0.24)) { (shown, clock) = (new, time) }
@@ -144,7 +149,7 @@ private struct Slot: View {
     var body: some View {
         ZStack(alignment: .leading) {
             Text(verbatim: text).lineLimit(1).truncationMode(.tail).id(text)
-                .transition(isCalm ? .opacity : .asymmetric(insertion: .offset(y: 9).combined(with: .opacity), removal: .offset(y: -9).combined(with: .opacity).animation(.easeIn(duration: 0.14))))
+                .transition(isCalm ? .opacity : .asymmetric(insertion: .offset(y: 9).combined(with: .opacity), removal: .offset(y: -9).combined(with: .opacity).animation(.easeOut(duration: 0.12))))
         }
     }
 }
