@@ -1,0 +1,158 @@
+//
+//  TerminalPanelUnitTests.swift
+//  Aere BrowserUnitTests
+//
+//  (Screen and terminal, 2026-12-29) The tabs of terminals and what shows in their place, with a stand-in for the machine they are on.
+//
+
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import XCTest
+
+@MainActor
+final class TerminalPanelUnitTests: XCTestCase {
+    /// A machine that says yes or no.
+    private final class FakeTerminals: TerminalSource {
+        var obstacle: TerminalObstacle?
+        var terminals: [RemoteTerminal] = []
+        var opened: [RemoteTerminalOpening] = []
+        /// What the machine was told, in order.
+        var said: [String] = []
+        var asked = 0, locks = 0, isRight = true
+        private lazy var desk: RemoteBytesDesk = RemoteBytesDesk { [weak self] _, message in self?.said.append("\(message)") }
+
+        func open(_ opening: RemoteTerminalOpening) -> RemoteBytesEnd? {
+            guard obstacle == nil else { return nil }
+            opened.append(opening)
+            return desk.open(.terminal, opening)
+        }
+        func ask(done: @escaping (String?) -> Void) { asked += 1; done(nil) }
+        func unlock() async -> Bool { if isRight { obstacle = nil }; return isRight }
+        func lock() { locks += 1 }
+    }
+
+    private let chat = UUID(), other = UUID()
+    private var source: FakeTerminals!
+    private var window: NSWindow!
+
+    override func setUp() async throws {
+        source = FakeTerminals()
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+    }
+
+    override func tearDown() async throws {
+        window.close()
+        (window, source) = (nil, nil)
+    }
+
+    private func panel(chats: Set<UUID>? = nil) -> TerminalPanel {
+        let panel = TerminalPanel(source, scope: .init(page: .init(id: chat), chats: chats, chat: chat))
+        panel.frame = NSRect(x: 0, y: 0, width: 700, height: 400)
+        window.contentView?.addSubview(panel)
+        panel.layoutSubtreeIfNeeded()
+        return panel
+    }
+
+    private func terminal(_ name: String = "zsh", chat: UUID?, isBusy: Bool = false) -> RemoteTerminal {
+        var terminal = RemoteTerminal(id: UUID(), name: name, folder: "~/Code/site", chat: chat)
+        terminal.isBusy = isBusy
+        return terminal
+    }
+
+    func testTheFirstOneOpensInTheChatsFolder() {
+        let panel = panel(chats: [chat])
+        XCTAssertTrue(panel.tabs.isEmpty)
+        panel.comeUp()
+        XCTAssertEqual(source.opened.map(\.chat), [chat])
+        XCTAssertEqual(source.opened.map(\.isKnown), [false])
+        XCTAssertEqual(panel.tabs.count, 1)
+        XCTAssertEqual(panel.selected, panel.tabs.first?.id)
+        // Its machine lists it: still one.
+        source.terminals = [RemoteTerminal(id: panel.tabs[0].id, name: "zsh", folder: "~/Code/site", chat: chat)]
+        panel.refresh()
+        XCTAssertEqual(panel.tabs.count, 1)
+        // Shown again it isn't made anew.
+        panel.comeUp()
+        XCTAssertEqual(source.opened.count, 1)
+    }
+
+    func testOnlyThoseOfItsChats() {
+        source.terminals = [terminal(chat: chat), terminal(chat: other), terminal(chat: nil)]
+        XCTAssertEqual(panel(chats: [chat]).tabs.map(\.id), [source.terminals[0].id])
+        XCTAssertEqual(panel().tabs.count, 3)
+    }
+
+    func testClosingWhatRunsIsAskedAbout() {
+        source.terminals = [terminal(chat: chat), terminal("npm", chat: chat, isBusy: true)]
+        let panel = panel(), busy = source.terminals[1].id
+        var isEmpty = false
+        panel.onEmpty = { isEmpty = true }
+        panel.close(busy)
+        XCTAssertEqual(panel.tabs.count, 2)
+        ItemDeleteConfirm.last?.confirm()
+        XCTAssertEqual(panel.tabs.map(\.id), [source.terminals[0].id])
+        // Its list, from before it heard: the tab stays away.
+        panel.refresh()
+        XCTAssertEqual(panel.tabs.count, 1)
+        panel.close(source.terminals[0].id)
+        XCTAssertTrue(isEmpty)
+        XCTAssertTrue(source.said.contains { $0.contains("close") }, "\(source.said)")
+    }
+
+    func testTheOtherMacIsAskedOnce() {
+        source.obstacle = .asks(name: "Mac mini", isAsked: false, saidNo: false)
+        let panel = panel()
+        // Only looking at the page asks nothing.
+        XCTAssertEqual(source.asked, 0)
+        XCTAssertEqual(panel.button.title, "Ask Mac mini")
+        panel.comeUp()
+        XCTAssertEqual(source.asked, 1)
+        source.obstacle = .asks(name: "Mac mini", isAsked: true, saidNo: false)
+        panel.refresh()
+        XCTAssertTrue(panel.button.isHidden)
+        // No there: this one doesn't ask again by itself.
+        source.obstacle = .asks(name: "Mac mini", isAsked: false, saidNo: true)
+        panel.refresh()
+        panel.refresh()
+        XCTAssertEqual(source.asked, 1)
+        XCTAssertEqual(panel.button.title, "Ask Again")
+        XCTAssertTrue(source.opened.isEmpty)
+        // Yes: what was wanted opens.
+        source.obstacle = nil
+        panel.refresh()
+        XCTAssertEqual(source.opened.count, 1)
+    }
+
+    func testAwayItTakesNothingUp() {
+        source.terminals = [terminal(chat: chat)]
+        let panel = panel()
+        XCTAssertEqual(source.opened.count, 1)
+        panel.leave()
+        XCTAssertEqual(source.locks, 1)
+        XCTAssertTrue(panel.screens.isEmpty)
+        NotificationCenter.default.post(name: MacTerminals.didChange, object: nil)
+        XCTAssertEqual(source.opened.count, 1)
+    }
+
+    func testEachPageRemembersItsDrawer() {
+        let drawer = TerminalDrawer(frame: NSRect(x: 0, y: 0, width: 700, height: 300)), first = TerminalPanel.Page(id: chat), second = TerminalPanel.Page(id: other)
+        window.contentView?.addSubview(drawer)
+        func show(_ page: TerminalPanel.Page?) { drawer.show(page, scope: { .init(page: page!, chats: [page!.id!], chat: page!.id) }, source: { self.source }) }
+        show(first)
+        XCTAssertFalse(drawer.isOpen)
+        XCTAssertEqual(drawer.height(in: 600), 0)
+        drawer.toggle(scope: .init(page: first, chats: [chat], chat: chat), source: { self.source })
+        XCTAssertTrue(drawer.isOpen)
+        XCTAssertGreaterThanOrEqual(drawer.height(in: 600), TerminalDrawer.least)
+        XCTAssertLessThanOrEqual(drawer.height(in: 600), 450)
+        show(second)
+        XCTAssertFalse(drawer.isOpen)
+        XCTAssertEqual(drawer.height(in: 600), 0)
+        show(first)
+        XCTAssertTrue(drawer.isOpen)
+        show(nil)
+        XCTAssertEqual(drawer.height(in: 600), 0)
+    }
+}

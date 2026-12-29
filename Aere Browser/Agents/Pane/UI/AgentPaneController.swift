@@ -859,6 +859,8 @@ final class AgentPaneController {
         pane.newChatButton.action = #selector(newChatPressed)
         pane.historyButton.target = self
         pane.historyButton.action = #selector(historyPressed)
+        pane.terminalButton.target = self
+        pane.terminalButton.action = #selector(terminalPressed)
         pane.placementButton.target = self
         pane.placementButton.action = #selector(placementPressed)
         pane.sendButton.target = self
@@ -976,6 +978,7 @@ final class AgentPaneController {
         if isInTab { moveToSide() } else { openAsTab() }
     }
 
+    @objc private func terminalPressed() { browser?.toggleTerminal() }
     @objc private func historyPressed() { toggleMenu("history") }
 
     // MARK: Observing

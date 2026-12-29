@@ -65,6 +65,19 @@ nonisolated extension ManagedItems {
             sources: [.sidebarRow("agentChat"), .row("AgentChatRowView")]
         ),
         .init(
+            name: "Terminal",
+            found: "The terminal button on a project’s or a chat’s page, and beside another Mac’s name in the sidebar.",
+            made: "The terminal button, or + beside its tabs.",
+            opened: "Click its tab.",
+            renamed: nil,
+            closed: "The × in the corner puts them all away; they go on.",
+            removed: "The × on its tab, or ⌘W while typing in it. With something running in it, after a question.",
+            removal: .confirm(because: "What runs in it ends."),
+            sources: [],
+            noSource: "It lives as long as its shell, and nothing of it is saved.",
+            noRow: "It is a tab with a × of its own, and its keys are the shell’s."
+        ),
+        .init(
             name: "Report of a thread",
             found: "The coordinator’s chat.",
             made: "A thread sends one when it has something to say.",

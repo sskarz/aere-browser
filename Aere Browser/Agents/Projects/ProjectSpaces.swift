@@ -727,6 +727,10 @@ struct ProjectSectionModel: Equatable {
         var chats: [MachineChat] = []
         /// Something new can be asked for there: it has a +.
         var hasPlus = false
+        /// (Screen and terminal) It has terminals to offer.
+        var hasTerminal = false
+        /// The page of the machine itself is open.
+        var isOpen = false
         /// Only its name shows.
         var isFolded = false
         /// All its chats are listed, not only the first few.

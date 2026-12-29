@@ -371,17 +371,18 @@ final class RemoteHostConnection {
         guard let device, !isEnded else { return }
         let now = RemoteHostGrants.shared.state(for: device)
         for kind in RemoteBytesKind.allCases where !now.grants.allows(kind) { bytes.endAll(kind, .notAllowed) }
-        if now != saidGrants {
-            saidGrants = now
-            send(.grants(now))
-        }
+        // The list first: a device that may from now on knows which ones there are, and doesn't start one more.
         sayTerminals()
+        guard now != saidGrants else { return }
+        saidGrants = now
+        send(.grants(now))
     }
 
     func sayTerminals() {
         guard let device, !isEnded else { return }
-        let now = RemoteHostGrants.shared.grants(of: device).terminal ? MacTerminals.shared.list : []
-        guard now != saidTerminals ?? [] else { return }
+        let may = RemoteHostGrants.shared.grants(of: device).terminal, now = may ? MacTerminals.shared.list : []
+        // (It may still have the list from before the line was gone.)
+        guard may || saidTerminals != nil, now != saidTerminals else { return }
         saidTerminals = now
         send(.terminals(now))
     }

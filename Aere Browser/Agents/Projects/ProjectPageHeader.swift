@@ -40,6 +40,9 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
     let usageButton = AgentInkwellButton(identifier: "aere.project.header.usage")
     var onUsage: ((NSView) -> Void)?
     let panelButton = ProjectPanelToggleButton()
+    /// (Screen and terminal)
+    let terminalButton = ScribbleIconButton(glyph: .terminal, identifier: "aere.project.header.terminal", label: "Terminal")
+    var onTerminal: (() -> Void)?
     /// The rename field (shown while renaming in place).
     let renameField = NSTextField(string: "")
     private(set) var isRenaming = false
@@ -63,11 +66,14 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         usageButton.onPress = { [weak self] view in self?.onUsage?(view) }
         panelButton.target = self
         panelButton.action = #selector(panelPressed)
+        terminalButton.toolTip = "Terminal"
+        terminalButton.target = self
+        terminalButton.action = #selector(terminalPressed)
         ScribbleLabels.makePlain(renameField, font: AereTheme.nsTitleFont(size: 17, weight: .semibold), multiline: false)
         ScribbleLabels.identify(renameField, "aere.project.header.rename", label: "Name")
         renameField.delegate = self
         renameField.isHidden = true
-        [stamp, nameButton, needsYouPill, usageButton, panelButton, renameField]
+        [stamp, nameButton, needsYouPill, usageButton, terminalButton, panelButton, renameField]
             .forEach(addSubview)
         apply(model)
     }
@@ -90,6 +96,7 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
     }
 
     @objc private func panelPressed() { onPanel?() }
+    @objc private func terminalPressed() { onTerminal?() }
 
     // MARK: Renaming in place
 
@@ -134,9 +141,10 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         super.layout()
         let pad = Self.sidePadding
         let mid = Self.height / 2
-        // Right side: the panel button (the panel is hidden), then the ring and the pill.
+        // Right side: the panel button (the panel is hidden), the terminal, then the ring and the pill.
         panelButton.frame = NSRect(x: bounds.width - 14 - 28, y: mid - 14, width: 28, height: 28)
-        var right = panelButton.isHidden ? bounds.width - pad : panelButton.frame.minX - 12
+        terminalButton.frame = NSRect(x: (panelButton.isHidden ? bounds.width - 14 : panelButton.frame.minX - 4) - 28, y: mid - 14, width: 28, height: 28)
+        var right = terminalButton.frame.minX - 12
         if usageButton.hasUsage {
             let w = usageButton.preferredWidth
             usageButton.frame = NSRect(x: right - w, y: mid - 12, width: w, height: 24)

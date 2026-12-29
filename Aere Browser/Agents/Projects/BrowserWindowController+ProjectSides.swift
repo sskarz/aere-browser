@@ -245,6 +245,7 @@ extension BrowserWindowController {
         let desk = ProjectDeskView()
         desk.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
         wireProjectPage(desk)
+        wireTerminal(desk)
         projectDeskStorage = desk
         return desk
     }
@@ -277,5 +278,6 @@ extension BrowserWindowController {
             agentPaneController.refreshProjectPage()
             agentPaneController.threadPane?.refreshProjectPage()
         }
+        refreshTerminal(desk)
     }
 }

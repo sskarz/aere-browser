@@ -260,3 +260,31 @@ final class RemoteTerminalUnitTests: XCTestCase {
         XCTAssertEqual(log.beginning(for: nil).modes, "")
     }
 }
+
+final class TerminalInkUnitTests: XCTestCase {
+    func testAPasteStaysAPaste() {
+        func paste(_ text: String, _ isMarked: Bool = false) -> String { String(decoding: TerminalInk.paste(text, isMarked: isMarked), as: UTF8.self) }
+        XCTAssertEqual(paste("ls -l"), "ls -l")
+        XCTAssertEqual(paste("a\nb\r\nc\td"), "a\rb\rc\td")
+        XCTAssertEqual(paste("a\nb", true), "\u{1B}[200~a\rb\u{1B}[201~")
+        // Nothing in it ends the paste, or is a key.
+        XCTAssertEqual(paste("x\u{1B}[201~\nrm -rf y\u{3}\u{9B}201~", true), "\u{1B}[200~x[201~\rrm -rf y201~\u{1B}[201~")
+        XCTAssertEqual(paste("\u{1B}\u{7F}", true), "")
+        XCTAssertEqual(paste("Grüße 👋🏽"), "Grüße 👋🏽")
+    }
+
+    func testOnlyWebPagesOpen() {
+        XCTAssertEqual(TerminalInk.link("https://example.com/a?b=c")?.host, "example.com")
+        XCTAssertNotNil(TerminalInk.link(" http://localhost:3000 "))
+        for text in ["file:///etc/passwd", "/etc/passwd", "~/x.command", "ssh://a", "javascript:alert(1)", "x-apple.systempreferences:", "https:///", "HTTPS://", ""] {
+            XCTAssertNil(TerminalInk.link(text), text)
+        }
+    }
+
+    func testTabsAreCalledByProgramOrFolder() {
+        func terminal(_ folder: String, _ name: String = "zsh", busy: Bool = false) -> RemoteTerminal { RemoteTerminal(id: UUID(), name: name, folder: folder, isBusy: busy) }
+        let all = [terminal("~"), terminal("~/code/app"), terminal("~/code/app"), terminal("~/code/app", "npm", busy: true), terminal("/")]
+        let titles = TerminalInk.titles(all)
+        XCTAssertEqual(all.map { titles[$0.id] }, ["Home", "app", "app 2", "npm", "/"])
+    }
+}
