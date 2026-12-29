@@ -43,7 +43,7 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
 
   The id is the start of the chat's own key, not a name: a project can be renamed, and another one can get its old name.
   An address works only in a chat that got a message from there (`heard`): nobody writes first to another project's thread, or
-  to a chat outside projects. A thread that is asleep or resolved is opened again for it, within its project's limit. A closed chat
+  to a chat outside projects. A thread that is asleep or resolved is opened again for it. A closed chat
   isn't: the coordinator is told to say it in its own chat.
 
 ## Answers without asking
@@ -69,7 +69,7 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
   person's OK.
 - **Off, the default:** the first time Codex gets another project's message, its chat says once where the switch is.
 - The switch counts when a message goes to its agent, not when it came: turned off, a waiting message goes without it, also one
-  that waits for a free slot or for its agent to wake (`withoutTakenBackAnswer`).
+  that waits for memory or for its agent to wake (`withoutTakenBackAnswer`).
 - What a message told its agent is kept with it (`ProjectOutsider.mayAnswer`), so its bubble stays true later
   ("· may be answered without asking").
   Where it is quoted (read_thread, the summary after a restart, memory) only the sender is named.
@@ -81,7 +81,7 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
 - **Never the person's OK.** The message counts as an agent's everywhere (`AgentPaneChat.isAgentSource`), and the
   person's own messages aren't forwarded across projects (`pass_on` is refused).
 - **At most 20 messages between two sides, both ways together**, until the person writes in one of them
-  (`ProjectMessageGuard.maxAcross`), on top of 3 a minute and dropped repeats. A side is a project with all its chats, or a chat outside
+  (`ProjectMessageGuard.maxAcross`), on top of 3 a minute from one agent to another and dropped repeats. A side is a project with all its chats, or a chat outside
   projects. And at most 60 between one side and all the others (`maxAcrossInAll`), until the person writes there. A coordinator isn't stopped
   inside its own project, so without these they could go on for ever. A thread's messages to other projects don't count toward the 6
   inside its own.

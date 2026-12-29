@@ -54,14 +54,20 @@ final class HostChat {
     static let maxTools = 200
     /// The person's messages that wait. Other agents' have places of their own, so they never lock the person out.
     static let maxWaiting = 20
-    static let maxAgentsWaiting = 40
+    /// From each of them.
+    static let maxFromEach = 40
     /// So much of them in one turn.
     static let maxTaken = 60_000
     static let maxAsks = 20
     /// How long an agent's program stays with nothing to do.
     static var napAfter: TimeInterval = 15 * 60
-    /// Turns that other agents' messages may start after the person last wrote, so that two agents can't talk all night.
-    static let maxTurnsAlone = 40
+    /// Turns that other agents' messages may start after the person last wrote, so that two agents can't talk all night: this many,
+    /// or three for each thread there was, or that the coordinator started, while it did what the person wrote.
+    static let maxTurnsAlone = ProcessInfo.processInfo.environment["AERE_TEST_TURNS_ALONE"].flatMap { Int($0) } ?? 40
+    private var mostTurnsAlone: Int { max(Self.maxTurnsAlone, 3 * threadsAsked) }
+    private var threadsAsked = 0
+    /// Not one started while it works through what others wrote, or it could go on for ever.
+    func startedThread() { if turnsAlone == 0 { threadsAsked += 1 } }
 
     private(set) var record: HostRecord
     private unowned let center: HostCenter
@@ -73,6 +79,8 @@ final class HostChat {
     private var askedAt: TimeInterval = 0
     private(set) var turnStartedAt: Date?
     private(set) var isStarting = false
+    /// Its turn has not begun: the machine is short of memory and another agent works.
+    private(set) var waitsForMemory = false
     /// It works on its own, outside a turn of Aere's (a command it left running ended, say).
     private(set) var isWorkingAlone = false
     private var backgroundTasks = 0
@@ -121,11 +129,15 @@ final class HostChat {
     @discardableResult
     func write(_ message: HostMessage, always: Bool = false) -> String? {
         let isThePersons = message.from == nil && !message.isHidden
-        let alike = record.waiting.filter { ($0.from == nil && !$0.isHidden) == isThePersons }.count
-        guard always || alike < (isThePersons ? Self.maxWaiting : Self.maxAgentsWaiting) else {
+        let alike = record.waiting.filter { ($0.from == nil && !$0.isHidden) == isThePersons && $0.from == message.from }.count
+        guard always || alike < (isThePersons ? Self.maxWaiting : Self.maxFromEach) else {
             return "Too many messages wait for this agent already."
         }
-        if isThePersons { turnsAlone = 0 }
+        if isThePersons {
+            turnsAlone = 0
+            saidItStopped = false
+            if record.isCoordinator { threadsAsked = center.threads(of: record.project).filter { !$0.record.isResolved }.count }
+        }
         if record.isResolved {
             record.isResolved = false
             record.resolvedNote = nil
@@ -147,15 +159,26 @@ final class HostChat {
 
     private var mayGoOn: Bool {
         guard !center.isClosing, let next = record.waiting.first else { return false }
-        return turnsAlone < Self.maxTurnsAlone || (next.from == nil && !next.isHidden)
+        return turnsAlone < mostTurnsAlone || (next.from == nil && !next.isHidden)
     }
+    private var saidItStopped = false
+    /// It went on by itself for long enough: what other agents write to it waits.
+    var waitsForThePerson: Bool { saidItStopped && !record.waiting.isEmpty }
 
     private func go() {
-        guard running == nil, mayGoOn else { return }
+        guard running == nil else { return }
+        guard mayGoOn else {
+            if !center.isClosing, !record.waiting.isEmpty, !saidItStopped {
+                saidItStopped = true
+                say(problem: "The agents went on by themselves for \(turnsAlone) turns. They wait for you to write.")
+            }
+            return
+        }
         running = Task {
             while mayGoOn { await turn() }
             running = nil
             changed()
+            go()
         }
     }
 
@@ -193,6 +216,8 @@ final class HostChat {
         changed()
         var outcome = "Finished"
         do {
+            await waitForRoom()
+            guard !stopAsked, !center.isClosing else { return endTurn("Stopped") }
             let summary = try await wake()
             guard !stopAsked else { return endTurn("Stopped") }
             // Its mode first (at most two seconds): a turn that began before it was set ran in the agent's own default. An agent
@@ -284,13 +309,37 @@ final class HostChat {
 
     // MARK: The agent's program
 
+    /// Whether it uses the machine now: not while it waits for memory, or for the person's answer.
+    var isAtWork: Bool { turnStartedAt != nil && !waitsForMemory && asks.isEmpty }
+
+    /// Until the machine can take one more agent at work, and one more program that starts (`HostRoom`).
+    private func waitForRoom() async {
+        while !stopAsked, !center.isClosing {
+            let answer = center.room.ask(for: self, among: center.chats.values)
+            if waitsForMemory != (answer == .shortOfMemory) {
+                waitsForMemory = answer == .shortOfMemory
+                changed()
+            }
+            guard answer != .go else { return }
+            try? await Task.sleep(for: answer == .soon ? .milliseconds(100) : HostRoom.lookAgain)
+        }
+        center.room.gaveUp(self)
+        if waitsForMemory {
+            waitsForMemory = false
+            changed()
+        }
+    }
+
     /// Starts the program if it isn't there. Returns what an agent without its old session has to be told first.
     private func wake() async throws -> String? {
         guard client == nil else { return nil }
         guard let project = center.project(record.project) else { throw HostAgents.Failure.because("This project isn't there any more.") }
         isStarting = true
         changed()
-        defer { isStarting = false }
+        defer {
+            isStarting = false
+            center.room.started(self)
+        }
         let folder = try await workplace(of: project)
         // Stopped or resolved before there was a program to stop.
         guard !stopAsked else { throw AgentChatError.closed }
@@ -382,8 +431,10 @@ final class HostChat {
         if let old { Task { await old.close() } }
     }
 
-    func napIfIdle(_ now: Date) {
-        guard client != nil, running == nil, !isBusy, asks.isEmpty, backgroundTasks == 0, now.timeIntervalSince(idleSince) > Self.napAfter else { return }
+    /// While memory is short, nobody's program stays open for nothing.
+    func napIfIdle(_ now: Date, isShortOfMemory: Bool = false) {
+        guard client != nil, running == nil, !isBusy, asks.isEmpty, backgroundTasks == 0,
+              now.timeIntervalSince(idleSince) > (isShortOfMemory ? min(5, Self.napAfter) : Self.napAfter) else { return }
         letGo()
         changed()
     }

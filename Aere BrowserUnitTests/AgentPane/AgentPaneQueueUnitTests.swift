@@ -355,6 +355,17 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(notices(chat).contains { $0.hasPrefix("\(AgentPaneChat.maxQueuedMessages) waiting messages") }, "\(notices(chat))")
     }
 
+    /// (2026-12-29) Forty threads may each ask a busy coordinator something: one that wrote a lot takes nobody else's place.
+    func testEachSenderHasItsOwnPlacesInTheLine() async throws {
+        let agent = FakeAgent()
+        agent.answerSteers(.refused(nil))
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        for number in 0..<AgentPaneChat.maxQueuedMessages { XCTAssertTrue(chat.deliver("\(number)", from: "thread t1")) }
+        XCTAssertFalse(chat.deliver("one more", from: "thread t1"))
+        for number in 2...40 { XCTAssertTrue(chat.deliver("from t\(number)", from: "thread t\(number)")) }
+        XCTAssertEqual(chat.queuedMessages.count, AgentPaneChat.maxQueuedMessages + 39)
+    }
+
     /// A chat whose agent ended: what was asked and not answered is text again.
     func testAFailedChatShowsItsOpenQuestionsAsText() async throws {
         let agent = FakeAgent()

@@ -155,12 +155,11 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(try XCTUnwrap(echoed("Which size?")).contains(ProjectAnswers.permission))
         XCTAssertTrue(try XCTUnwrap(echoed("Which font?")).contains(ProjectAnswers.permission), "an earlier one stays as it was sent")
 
-        // (Review) Turned off while a message waits for its resting agent and then for a slot: the agent never hears it.
+        // (Review) Turned off while a message waits for its resting agent and then for memory: the agent never hears it.
         ProjectAnswers.isAllowed = true
-        let slots = AgentRunSlots.shared.chosenLimit
-        AgentRunSlots.shared.chosenLimit = 1
-        defer { AgentRunSlots.shared.chosenLimit = slots }
-        XCTAssertTrue(browser.send("[slow] Hold the slot", context: [], contextNames: nil))
+        AgentRunSlots.shared.setPressure(true)
+        defer { AgentRunSlots.shared.setPressure(false) }
+        XCTAssertTrue(browser.send("[slow] Keep working", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 8) { browser.phase == .running }
         XCTAssertTrue(site.rest())
         let third = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Which logo?"])

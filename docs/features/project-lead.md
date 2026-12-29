@@ -18,7 +18,7 @@ injected prompt, no forced mode or permissions; Aere adds tools and a skill file
 ## What people see
 
 - **Add a Lead…** under LEAD in the project section: a menu of the agents set up on this Mac. The Lead starts in the
-  project folder (not a copy) and opens in the pane; a notice says it can start up to 6 threads and that only the
+  project folder (not a copy) and opens in the pane; a notice says it can start threads and that only the
   person answers their questions. Its row (`aere.project.lead`) sits above the threads; one Lead per project.
 - **Threads the Lead started** say "from the Lead · …" in the sidebar and don't take the screen when they start.
 - **"From the Lead"** under a message the Lead sent (`aere.agentPane.messageFrom.<entry id>`); a hand-off's first
@@ -34,7 +34,7 @@ injected prompt, no forced mode or permissions; Aere adds tools and a skill file
 | Tool | Who | What |
 | --- | --- | --- |
 | `list_threads` | Lead | ids (t1, t2…), agent, name, state line, where each works, started by the Lead, latest report |
-| `start_thread(agent, task, workplace?)` | Lead | starts a thread in the Lead's window without showing it; own copy in a git project unless `project_folder`; refuses past `ProjectSpaces.maxThreadsForLead` (6) |
+| `start_thread(agent, task, workplace?)` | Lead | starts a thread in the Lead's window without showing it; own copy in a git project unless `project_folder`; no limit on how many (2026-12-29) |
 | `message_thread(thread, text)` | Lead | `AgentPaneChat.deliver(_:from: "the Lead")`: now if ready, else queued (at most 5) |
 | `read_thread(thread, last?)` | Lead | the last 1–40 entries, newest last, each ≤ 1,500 characters, ≤ 12,000 in all; says when it waits for the person |
 | `report(text)` | Lead and threads | `ProjectSpaces.addReport`: the inbox and `list_threads` (no message is pushed into the Lead's chat, so nothing loops) |
