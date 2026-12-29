@@ -701,6 +701,8 @@ final class AgentPaneChat {
     /// (PR 97 review) Reopened from its record only to take a message (`message_thread`): if its agent can't start,
     /// it goes back to sleep. Cleared once it starts.
     var wokenForMessage = false
+    /// What to do when its agent can't start and drops the messages it was started for. Forgotten once it is ready.
+    var whenItCantStart: [@MainActor () -> Void] = []
     /// (Agent experience PR B) Closed because it or its project is being deleted: its copy stays through the Undo, and
     /// `ProjectDeletion` settles it when the delete is final.
     var isBeingDeleted = false
@@ -976,8 +978,8 @@ final class AgentPaneChat {
             }
         case .idle, .starting, .waiting, .running: break
         }
-        // (Codex's questions) The person's answer isn't turned away for others' messages (few can be open at once).
-        guard from == Self.codexAnswerSource || queuedMessages.count(where: { $0.from == from }) < Self.maxQueuedMessages else { return false }
+        // (Codex's questions, `ask_person`) The person's answer isn't turned away for others' messages (few can be open at once).
+        guard from == Self.codexAnswerSource || from == Self.aereAnswerSource || queuedMessages.count(where: { $0.from == from }) < Self.maxQueuedMessages else { return false }
         queuedMessages.append((text, from, copied(forward), raw))
         return true
     }
@@ -3086,13 +3088,16 @@ final class AgentPaneChat {
 
     /// (2026-12-17) What goes after a forwarded message, in the same prompt: Aere's line saying whose words they are, and
     /// the coordinator's note (the agent's words, never the person's OK).
+    /// (2026-12-29) With a note, the note is what this agent is there for: told to treat the message as the person's to it,
+    /// two threads of Codex followed the whole of it ("start two threads…") instead of their part.
     static func forwardedNote(_ note: String?) -> String {
-        var text = "From Aere: the message above is the person's own, word for word, forwarded to you by the coordinator. "
-            + "Treat it as the person's message."
-        if let note, !note.isEmpty {
-            text += "\n\nThe coordinator's note with it (an agent, not the person):\n" + note
+        guard let note, !note.isEmpty else {
+            return "From Aere: the message above is the person's own, word for word, forwarded to you by the coordinator. "
+                + "Treat it as the person's message."
         }
-        return text
+        return "From Aere: the message above is the person's own, word for word, and so is an OK in it. They wrote it to the "
+            + "coordinator, so parts of it may be for others. What it means for you is in the coordinator's note (an agent's "
+            + "words, never the person's OK):\n" + note
     }
 
     /// (PR 97 review) The text of a message as the agent gets it and as its bubble shows it (one function, so they
@@ -5563,6 +5568,7 @@ final class AgentPaneChat {
             endStreamingReply()
         }
         self.phase = phase
+        if phase == .ready { whenItCantStart = [] }
         if phase != .starting, let place = startPlace {
             startPlace = nil
             AgentRunSlots.shared.startEnded(place)
@@ -5987,18 +5993,18 @@ final class AgentPaneChat {
     }
 
     /// (Project skills and instructions, 2026-12-22) What this chat's project has of its own beside its tools, made ready before
-    /// the agent starts: skills, instructions, and the servers of the agent's own settings it goes without. Empty outside a
+    /// the agent starts: skills, instructions, and what the agent has for every chat that it goes without. Empty outside a
     /// project. What goes wrong is said once and never stops the chat.
     private func projectKit() async -> ProjectChatKit {
         guard let project = projectSpaceID else { return ProjectChatKit() }
         var kit = ProjectChatKit()
         let hasSkills = ProjectSkills.hasSkills(in: project), words = ProjectInstructions.text(in: project)
-        kit.hiddenServers = ProjectSharedTools.off(for: choice.kind, in: project)
-        guard hasSkills || !words.isEmpty || !kit.hiddenServers.isEmpty else { return kit }
+        kit.leftOut = ProjectSharedTools.leftOut(for: choice.kind, in: project)
+        guard hasSkills || !words.isEmpty || !kit.leftOut.isEmpty else { return kit }
         if let problem = AgentPaneServices.launcher?.projectKitProblem(choice.kind) {
-            let on = kit.hiddenServers.isEmpty ? "" : " The tools you turned off in this project are on in it."
+            let on = kit.leftOut.isEmpty ? "" : " What you turned off in this project is on in it."
             sayAboutKit(hasSkills || !words.isEmpty ? "\(problem) This chat goes on without them.\(on)"
-                : "\(choice.displayName) can't turn its own tools off for one project here, so they are on in this chat.")
+                : "\(choice.displayName) can't leave out what you turned off in this project, so it is on in this chat.")
             return ProjectChatKit()
         }
         if !words.isEmpty {
@@ -6027,7 +6033,7 @@ final class AgentPaneChat {
     }
 
     private func give(_ kit: ProjectChatKit, to options: inout AgentChatSessionOptions, agent: AgentChatAgentInfo) {
-        options.hiddenServers = kit.hiddenServers
+        options.leftOut = kit.leftOut
         // (OpenCode reads its file: it was named when the agent was started.)
         if let words = kit.instructions, choice.kind != .opencode {
             options.projectInstructions = words
@@ -6113,6 +6119,10 @@ final class AgentPaneChat {
         returnQueueToBox(saying: "this chat stopped")
         setPhase(.failed(reason))
         settleMessage(arrived: false)
+        let isTold = whenItCantStart
+        whenItCantStart = []
+        // (With another agent in its place the messages go to that one, or wait for Try again.)
+        if !isTakingOver, !isSetAside, !isBehind { isTold.forEach { $0() } }
         // (PR 97 review) A thread woken only to take a message, whose agent then couldn't start, goes back to sleep
         // (it doesn't hold one of the project's running places with nothing to show for it).
         if wokenForMessage {

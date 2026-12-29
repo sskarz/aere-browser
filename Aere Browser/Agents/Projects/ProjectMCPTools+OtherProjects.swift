@@ -265,7 +265,7 @@ extension ProjectMCPTools {
         }
     }
 
-    private static let comesBack = " If it answers, that comes as a message from it: don't wait for it in this turn."
+    private static let comesBack = " If it answers, that comes as a message from it."
 
     /// `message_thread` with `project`: `text` goes to that project's coordinator.
     static func messageProject(_ name: String, from sender: AgentPaneChat, _ arguments: [String: Any]) async -> [String: Any] {
@@ -372,11 +372,10 @@ extension ProjectMCPTools {
         }
         // The person sees it in the sender's chat ("Wrote to X: …"), and as a labelled message in the other one.
         sayWrote(message, to: chat, named: shown, in: sender)
-        // (Review) An agent that can't start drops the message, and nothing says so here: the sender knows it was asleep.
-        let ifNothing = " If nothing comes back, ask the person to open that project."
-        let state = target == nil ? "Sent to \(label), which is starting for the first time." + ifNothing
-            : isStarting ? "Sent to \(label), which is still starting." + ifNothing
-            : starts ? "Sent to \(label), which was asleep and is starting." + ifNothing
+        sayIfItCantStart(chat, named: start, in: sender)
+        let state = target == nil ? "Sent to \(label), which is starting for the first time."
+            : isStarting ? "Sent to \(label), which is still starting."
+            : starts ? "Sent to \(label), which was asleep and is starting."
             : busy ? "\(start) is busy; your message waits and goes when its turn ends."
             : "Sent to \(label)."
         return text(state + comesBack)
@@ -466,12 +465,30 @@ extension ProjectMCPTools {
             return error("That chat can't take messages now. If the person needs the answer, say it here.")
         }
         sayWrote(message, to: chat, named: title, in: sender)
+        sayIfItCantStart(chat, named: "The chat “\(title)”", in: sender)
         return text((busy ? "That chat is busy; your message waits and goes when its turn ends." : "Sent to \(label).") + comesBack)
     }
 
     private static func sayWrote(_ message: String, to chat: AgentPaneChat, named name: String, in sender: AgentPaneChat) {
         sender.appendCard(AgentPaneCard(kind: .asked(thread: chat.projectKey, name: name, text: AgentAttentionCaption.singleLine(message, limit: 300))))
         ProjectSpaces.changed()
+    }
+
+    /// An agent that can't start drops the message. (2026-12-29) The person reads that in the sender's chat when it happens. Told beforehand
+    /// "if nothing comes back, ask the person to open that project", a thread that only waited called itself stuck. A quiet line: as a
+    /// problem, it would count as the sender's own turn having failed.
+    private static func sayIfItCantStart(_ chat: AgentPaneChat, named name: String, in sender: AgentPaneChat) {
+        guard chat.phase == .idle || chat.phase == .starting else { return }
+        chat.whenItCantStart.append { [weak sender, key = chat.projectKey] in
+            guard let sender, sender.phase != .closed else { return }
+            ProjectMessageGuard.forgetLast(from: sender, to: key)
+            let line = "\(name) couldn't start, so the message to it wasn't sent."
+            // (Several messages waited for it: once is enough.)
+            if case .notice(line, _)? = sender.entries.last?.kind { return }
+            sender.appendAereNotice(line)
+            sender.stillUnseen()
+            ProjectSpaces.changed()
+        }
     }
 
     /// The other project of the profile called `name` (upper and lower case alike), or why there is none, with the names. `own`: the

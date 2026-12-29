@@ -122,9 +122,9 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     /// person's exception to "no injected prompts": only words they typed in the project's Context tab. Nil outside a project.
     /// (OpenCode reads them from a file named in its environment.)
     public var projectInstructions: String?
-    /// (Project tools) MCP servers from the agent's own settings, by name, that the person turned off in this project. Only
-    /// this session is told; the agent's settings stay as they are.
-    public var hiddenServers: [String] = []
+    /// (Project tools, Plugins & Skills) What the agent has for every chat and the person turned off in this project. Only this
+    /// session is told; the agent's settings stay as they are.
+    public var leftOut = AgentChatLeftOut()
 
     /// Aere's own server first, then the project's.
     public var allServers: [AgentChatMCPServer] { ([mcpServer] + projectServers).filter { !$0.command.isEmpty } }
@@ -135,6 +135,37 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
         self.projectFolder = projectFolder
         self.model = model
         self.additionalDirectories = additionalDirectories
+    }
+}
+
+/// What an agent has for every chat and one session goes without, each by the agent's own name for it.
+nonisolated public struct AgentChatLeftOut: Codable, Sendable, Equatable {
+    /// MCP servers of its settings.
+    public var servers: [String]
+    /// "github@claude-plugins-official"
+    public var plugins: [String]
+    /// Claude Code and OpenCode: the skill's name. Codex: its SKILL.md.
+    public var skills: [String]
+    /// Codex: apps of the person's ChatGPT account.
+    public var apps: [String]
+
+    public init(servers: [String] = [], plugins: [String] = [], skills: [String] = [], apps: [String] = []) {
+        (self.servers, self.plugins, self.skills, self.apps) = (servers, plugins, skills, apps)
+    }
+
+    public var isEmpty: Bool { servers.isEmpty && plugins.isEmpty && skills.isEmpty && apps.isEmpty }
+
+    private static let parts: [WritableKeyPath<AgentChatLeftOut, [String]>] = [\.servers, \.plugins, \.skills, \.apps]
+
+    public func adding(_ other: AgentChatLeftOut) -> AgentChatLeftOut { merged(other) { $0.union($1) } }
+    public func removing(_ other: AgentChatLeftOut) -> AgentChatLeftOut { merged(other) { $0.subtracting($1) } }
+    /// All of `other` is in it.
+    public func contains(_ other: AgentChatLeftOut) -> Bool { adding(other) == adding(.init()) }
+
+    private func merged(_ other: AgentChatLeftOut, _ how: (Set<String>, Set<String>) -> Set<String>) -> AgentChatLeftOut {
+        var all = AgentChatLeftOut()
+        for part in Self.parts { all[keyPath: part] = how(Set(self[keyPath: part]), Set(other[keyPath: part])).sorted() }
+        return all
     }
 }
 
