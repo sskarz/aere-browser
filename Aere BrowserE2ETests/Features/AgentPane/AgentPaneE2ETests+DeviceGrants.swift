@@ -1,0 +1,170 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import XCTest
+
+/// (Screen and terminal) What a device may on this Mac besides its projects, from the question on this Mac's screen to the shell. Bug class: a
+/// terminal that opens without the yes of the person here, goes on after they took it back, or a yes that something else than this Mac gave.
+extension AgentPaneE2ETests {
+    /// A phone's side of its streams.
+    @MainActor
+    private final class Reach {
+        let phone: Phone
+        private(set) lazy var desk = RemoteBytesDesk { [weak self] stream, message in self?.phone.ask(.stream(stream, message)) }
+        private(set) var problem: RemoteBytesProblem?
+        private(set) var isOver = false
+        private(set) var text = ""
+        private var reader = RemoteTerminalReader()
+
+        init(_ phone: Phone) {
+            self.phone = phone
+            phone.onEvent = { [weak self] event in if case .stream(let stream, let message) = event { self?.desk.hear(message, on: stream) } }
+        }
+        /// The last that was said about what it may.
+        var state: RemoteGrantState? { phone.events.lazy.compactMap { if case .grants(let state) = $0 { state } else { nil } }.last }
+        var terminals: [RemoteTerminal] { phone.events.lazy.compactMap { if case .terminals(let list) = $0 { list } else { nil } }.last ?? [] }
+
+        @discardableResult
+        func openTerminal(_ id: UUID = UUID()) -> RemoteBytesEnd {
+            (problem, isOver, text) = (nil, false, "")
+            reader = RemoteTerminalReader()
+            let end = desk.open(.terminal, RemoteTerminalOpening(terminal: id, size: .init(80, 24)))
+            reader.onBytes = { [weak self] in self?.text += String(decoding: $0, as: UTF8.self) }
+            reader.onLost = { [weak self] problem in
+                self?.problem = problem
+                self?.isOver = true
+            }
+            // (Its shell ended, which is said before the stream is over.)
+            reader.onExit = { [weak self] _ in self?.isOver = true }
+            reader.take(up: end)
+            return end
+        }
+        func type(_ text: String) { reader.type(Data(text.utf8)) }
+    }
+
+    /// Without the guard's half second, and with nothing left behind.
+    private func grantsRig() async throws -> (NSWindow, Reach) {
+        let (_, _, window, _, _, _) = try await machinesRig()
+        let delay = RemoteGrantCardView.answerGuardDelay
+        RemoteGrantCardView.answerGuardDelay = 0
+        addTeardownBlock { MainActor.assumeIsolated {
+            RemoteGrantCardView.answerGuardDelay = delay
+            MacTerminals.shared.closeAll()
+        } }
+        return (window, Reach(try await allowedPhone()))
+    }
+
+    private func press(_ id: String, _ window: NSWindow) throws {
+        window.layoutIfNeeded()
+        try XCTUnwrap(driver.findView(identifier: id, in: window) as? NSButton, id).performClick(nil)
+    }
+
+    func testATerminalOpensOnlyAfterAYesAtThisMac() async throws {
+        let (window, reach) = try await grantsRig()
+        let phone = reach.phone, device = phone.identity.id
+        _ = await waitUntil(timeout: 5) { reach.state != nil }
+        XCTAssertEqual(reach.state?.grants, RemoteGrants.none, "letting a phone in allows nothing of this")
+        reach.openTerminal()
+        _ = await waitUntil(timeout: 5) { reach.isOver }
+        XCTAssertEqual(reach.problem, .notAllowed)
+        XCTAssertTrue(MacTerminals.shared.list.isEmpty)
+
+        // It asks, and the person here says no.
+        RemoteHostGrants.coolDown = 60
+        phone.ask(.askGrant(id: "1", .terminal))
+        _ = await waitUntil(timeout: 5) { RemoteHostGrants.shared.shownCard != nil && reach.state?.asking == .terminal }
+        XCTAssertEqual(reach.state?.asking, .terminal)
+        await paneSnapshot(window, "machines-grant-card-light")
+        try press("aere.remoteGrantCard.deny", window)
+        _ = await waitUntil(timeout: 5) { reach.state?.saidNo == .terminal }
+        XCTAssertEqual(reach.state?.saidNo, .terminal)
+        phone.ask(.askGrant(id: "2", .terminal))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "2") != nil }
+        XCTAssertNotNil(phone.answer(to: "2") ?? nil, "it can't go on asking")
+        XCTAssertNil(RemoteHostGrants.shared.shownCard)
+
+        // A yes, given in Settings: the shell is the person's own.
+        RemoteHostGrants.shared.set(.init(terminal: true), for: device)
+        _ = await waitUntil(timeout: 5) { reach.state?.grants.terminal == true }
+        reach.openTerminal()
+        reach.type("echo $((6 * 7))-fern\n")
+        _ = await waitUntil(timeout: 15) { reach.text.contains("42-fern") }
+        XCTAssertTrue(reach.text.contains("42-fern"), reach.text)
+        _ = await waitUntil(timeout: 5) { reach.terminals.count == 1 }
+        XCTAssertEqual(reach.terminals.count, 1)
+
+        // Taken back: the shell is over at once, there too.
+        RemoteHostGrants.shared.set(.none, for: device)
+        XCTAssertTrue(MacTerminals.shared.list.isEmpty)
+        _ = await waitUntil(timeout: 5) { reach.isOver && reach.terminals.isEmpty }
+        XCTAssertTrue(reach.isOver)
+        XCTAssertTrue(reach.terminals.isEmpty)
+        reach.openTerminal()
+        _ = await waitUntil(timeout: 5) { reach.isOver }
+        XCTAssertEqual(reach.problem, .notAllowed)
+    }
+
+    /// The card is answered with Allow, and the phone's next try gets in.
+    func testAllowOnTheCardLetsItIn() async throws {
+        let (window, reach) = try await grantsRig()
+        reach.phone.ask(.askGrant(id: "1", .terminal))
+        _ = await waitUntil(timeout: 5) { RemoteHostGrants.shared.shownCard != nil }
+        try press("aere.remoteGrantCard.allow", window)
+        _ = await waitUntil(timeout: 5) { reach.state?.grants.terminal == true }
+        XCTAssertEqual(reach.state?.grants, RemoteGrants(terminal: true), "and nothing it didn't ask for")
+        XCTAssertNil(reach.state?.asking)
+        XCTAssertNil(RemoteHostGrants.shared.shownCard)
+    }
+
+    /// Presses that were meant for what was there before the card don't count.
+    func testACardThatJustCameTakesNoPress() async throws {
+        let (window, reach) = try await grantsRig()
+        RemoteGrantCardView.answerGuardDelay = 30
+        reach.phone.ask(.askGrant(id: "1", .terminal))
+        _ = await waitUntil(timeout: 5) { RemoteHostGrants.shared.shownCard != nil }
+        try press("aere.remoteGrantCard.allow", window)
+        XCTAssertNotNil(RemoteHostGrants.shared.asking)
+        XCTAssertEqual(RemoteHostGrants.shared.grants(of: reach.phone.identity.id), RemoteGrants.none)
+    }
+
+    /// The list of devices is a setting that any program of this user can write.
+    func testAYesThatThisMacDidntGiveDoesntCount() async throws {
+        let (_, reach) = try await grantsRig()
+        let device = reach.phone.identity.id, host = RemoteHost.shared, grants = RemoteHostGrants.shared
+        var forged = host.devices
+        let place = try XCTUnwrap(forged.firstIndex { $0.id == device })
+        forged[place].grants = RemoteGrants(terminal: true)
+        forged[place].grantVoucher = "yes"
+        host.setDevices(forged)
+        XCTAssertEqual(grants.grants(of: device), RemoteGrants.none)
+
+        // Nor does one it gave and took back, put there again.
+        grants.set(.init(terminal: true), for: device)
+        XCTAssertTrue(grants.grants(of: device).terminal)
+        let before = host.devices
+        grants.set(.none, for: device)
+        host.setDevices(before)
+        XCTAssertEqual(grants.grants(of: device), RemoteGrants.none, "an old yes stays over")
+        reach.openTerminal()
+        _ = await waitUntil(timeout: 5) { reach.isOver }
+        XCTAssertEqual(reach.problem, .notAllowed)
+    }
+
+    /// One device's yes is its own, and stays when another's changes; a device that was removed has none when it is back.
+    func testAYesIsForOneDeviceUntilItIsRemoved() async throws {
+        let (_, reach) = try await grantsRig()
+        let other = try await allowedPhone(), grants = RemoteHostGrants.shared
+        let first = reach.phone.identity.id, second = other.identity.id
+        grants.set(.init(terminal: true), for: first)
+        XCTAssertEqual(grants.grants(of: second), RemoteGrants.none)
+        grants.set(.init(terminal: true), for: second)
+        grants.set(.none, for: second)
+        XCTAssertTrue(grants.grants(of: first).terminal)
+
+        let old = try XCTUnwrap(RemoteHost.shared.devices.first { $0.id == first })
+        RemoteHost.shared.remove(first)
+        XCTAssertEqual(grants.grants(of: first), RemoteGrants.none)
+        RemoteHost.shared.setDevices(RemoteHost.shared.devices + [old])
+        XCTAssertEqual(grants.grants(of: first), RemoteGrants.none)
+    }
+}
