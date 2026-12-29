@@ -203,6 +203,16 @@ final class RemoteHostConnection {
             followsSettings = follows
             saidSettings = nil
             saySettings()
+            if follows { Task { await RemoteHostKeys.look() } }
+        case .changeKey(let id, let change):
+            guard isPhone, id.count <= 100, let device, let host, host.isStillAllowed(device) else { return }
+            guard lookings < Self.maxLookings else { return send(.keyChanged(id: id, RemoteKeyAnswer(problem: "That Mac is busy. Try again in a moment."))) }
+            lookings += 1
+            Task { @MainActor [weak self] in
+                let answer = await RemoteHostKeys.change(change)
+                self?.lookings -= 1
+                self?.send(.keyChanged(id: id, answer))
+            }
         case .note(let id, let owner, let file):
             guard isPhone, id.count <= 100 else { return }
             send(.note(id: id, text: RemoteHostNotes.text(of: file, owner: owner)))
@@ -270,7 +280,7 @@ final class RemoteHostConnection {
             guard let device, let host else { return }
             // After what came before it: the chat may only be about to start.
             carryOut(request, id, after: [host.work[device], host.picks[key]]) { host.picks[key] = $0 }
-        case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .queue, .alerts, .tryAlert, .changeNote, .artifactEdit:
+        case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .queue, .alerts, .tryAlert, .changeNote, .changeSetting, .artifactEdit:
             guard let id = request.pressID, let device, let host else { return }
             let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _, _, _) = request { host.picks[chat] } else { nil }
             carryOut(request, id, after: [host.work[device], pick]) { host.work[device] = $0 }

@@ -37,6 +37,7 @@ final class FakeMac: @unchecked Sendable {
         var takesFreeModes: Bool? = nil
         /// How its agents work. Nil: an Aere that doesn't say it.
         var agentSettings: RemoteSettings? = nil
+        var keyAnswer = RemoteKeyAnswer()
         var takesFiles: Bool? = nil
         var startsThreads: Bool? = nil
         var makesProjects: Bool? = nil
@@ -158,6 +159,7 @@ final class FakeMac: @unchecked Sendable {
             case .folders(let id, _): if let folders = kept.folders { line.send(.folders(id: id, folders)) }
             case .notes(let follows): if follows, let notes = kept.notes { line.send(.notes(notes)) }
             case .settings(let follows): if follows, let settings = kept.agentSettings { line.send(.settings(settings)) }
+            case .changeKey(let id, _): if !kept.isMute { line.send(.keyChanged(id: id, kept.keyAnswer)) }
             case .note(let id, _, let file): if !kept.isMute { line.send(.note(id: id, text: kept.noteTexts[file])) }
             case .projectSettings(let id, _): if !kept.isMute { line.send(.projectSettings(id: id, kept.settings)) }
             case .usage: for usage in kept.usage ?? [] { line.send(.usage(usage)) }

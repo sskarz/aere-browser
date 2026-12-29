@@ -150,6 +150,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// `RemoteProjects.takesSettings` is said, and so for the next one.
     case settings(Bool)
     case changeSetting(id: String, RemoteSettingChange)
+    /// (A phone) A key of the person's for an agent there. Answered once with `RemoteEvent.keyChanged`: no press, for those are kept and sent
+    /// again. Only for an agent whose `RemoteSettings.Agent.keys` are said.
+    case changeKey(id: String, RemoteKeyChange)
     /// (A phone) One step of signing an agent in again. `run`: made by the phone at the start, the same for all its steps. Answered as soon as
     /// that Mac has it; how it goes on is `RemoteEvent.signIn`. Only where `RemoteProjects.signIns` is said.
     case signIn(id: String, run: UUID, RemoteSignInAsk)
@@ -178,7 +181,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
         case .send(let id, _, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id), .update(let id, _),
              .changeNote(let id, _), .changeSetting(let id, _), .artifactEdit(let id, _, _, _), .signIn(let id, _, _): id
-        case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .settings, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
+        case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .settings, .changeKey, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
     }
 }
@@ -463,6 +466,7 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case notes(RemoteNotes)
     /// (To a phone that asked) How the agents here work.
     case settings(RemoteSettings)
+    case keyChanged(id: String, RemoteKeyAnswer)
     /// `text` nil: there is none by that name any more.
     case note(id: String, text: String?)
     /// (To the phone that started it) How far signing in an agent is.

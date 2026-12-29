@@ -1015,6 +1015,42 @@ final class PhoneLinkTests: XCTestCase {
         await wait("nobody looks any more") { if case .settings(false)? = mac.requests.last { true } else { false } }
     }
 
+    /// Bug class: a key that is kept here and sent again later, or a page that waits for its answer for ever.
+    @MainActor func testAKeyGoesToThatMacOnce() async {
+        let mac = FakeMac(), link = known(mac)
+        let key = RemoteKeyChange.put(agent: "opencode", service: "anthropic", key: "sk-ant-0123456789")
+        func sent() -> Int { mac.requests.count { if case .changeKey = $0 { true } else { false } } }
+        link.wake()
+        await wait("there") { link.isFresh }
+        let old = await link.change(key)
+        XCTAssertNotNil(old.problem, "an Aere from before that")
+        XCTAssertEqual(sent(), 0)
+
+        link.sleep()
+        mac[\.agentSettings] = RemoteSettings(agents: [], answersProjects: false, atOnce: nil, automatic: 4)
+        link.wake()
+        await wait("newer") { link.takesSettings }
+        let saved = await link.change(key)
+        XCTAssertEqual(saved, RemoteKeyAnswer())
+        mac[\.keyAnswer] = RemoteKeyAnswer(problem: "Busy.", mayInsist: true)
+        let unsure = await link.change(key)
+        XCTAssertEqual(unsure, RemoteKeyAnswer(problem: "Busy.", mayInsist: true))
+
+        // The line goes while that Mac still tries it.
+        mac[\.isMute] = true
+        let waiting = Task { await link.change(key) }
+        await wait("sent") { sent() == 3 }
+        XCTAssertFalse(link.hasPresses, "nothing waits here to go again")
+        link.sleep()
+        let lost = await waiting.value
+        XCTAssertNotNil(lost.problem)
+        XCTAssertNil(lost.mayInsist)
+        mac[\.isMute] = false
+        link.wake()
+        await wait("back") { link.isFresh }
+        XCTAssertEqual(sent(), 3)
+    }
+
     /// Bug class: a name that jumps back until the Mac's list comes, or a chat that is gone here and still there.
     @MainActor func testWhatIsDoneToAChatShowsAtOnceAndGoesBackIfRefused() async {
         let mac = FakeMac(), link = known(mac), plain = RemoteThread(id: UUID(), title: "Trip", agent: "codex", agentName: "Codex")

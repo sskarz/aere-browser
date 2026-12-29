@@ -43,7 +43,9 @@ public final class PhoneDemo: @unchecked Sendable {
     /// How the projects are set up, where that was changed.
     private var setups: [UUID: RemoteProjectSettings] = [:]
     /// What a new chat with each agent starts with, and what the chats are on.
-    private var usual = ["claude": PhoneDemo.claude, "codex": PhoneDemo.codex]
+    private var usual = ["claude": PhoneDemo.claude, "codex": PhoneDemo.codex, "opencode": PhoneDemo.openCode]
+    /// OpenCode's. (Whatever is typed here goes nowhere.)
+    private var keys = [RemoteKeys.Service(id: "openrouterKey", name: "OpenRouter", shown: "sk-or-\u{2026}9c1e"), .init(id: "anthropic", name: "Anthropic"), .init(id: "openai", name: "OpenAI"), .init(id: "gemini", name: "Google Gemini"), .init(id: "local", name: "Your own server", isAddress: true)]
     /// Its Settings: what isn't in `usual`, and the modes in which an agent never asks that new chats there start in.
     private var settings = RemoteSettings(agents: [], answersProjects: false, atOnce: nil, automatic: 4)
     private var freeModes: [String: String] = [:]
@@ -113,6 +115,15 @@ public final class PhoneDemo: @unchecked Sendable {
             .init(value: "read-only", name: "Read only", line: "Asks before any change"), .init(value: "ask", name: "Ask for approval", line: "Works in its folder, asks you for the rest"),
             .init(value: "auto", name: "Auto", line: "Works in its folder, Codex checks the rest"), .init(value: "full-access", name: "Full access", line: "Everything on this computer, never asks", onlyThere: true),
         ]),
+    ]
+
+    private static let agents = [("claude", "Claude Code"), ("codex", "Codex"), ("opencode", "OpenCode")]
+    private static func name(of agent: String?) -> String { agents.first { $0.0 == agent }?.1 ?? "Claude Code" }
+    private static let openCode = [
+        RemoteOption(id: "model", name: "Model", kind: "model", value: "opencode/big-pickle", choices: [
+            .init(value: "opencode/big-pickle", name: "OpenCode / Big Pickle"), .init(value: "openrouter/auto", name: "OpenRouter / Auto"),
+        ]),
+        RemoteOption(id: "mode", name: "Mode", kind: "mode", value: "build", choices: [.init(value: "plan", name: "Plan", line: "Changes nothing"), .init(value: "build", name: "Build", line: "Works as its own settings say")]),
     ]
 
     private static let home = "/Users/you"
@@ -258,7 +269,7 @@ public final class PhoneDemo: @unchecked Sendable {
             project(Self.server, "Home server", "stamp:bolt:blue", "home-server", thread(Self.serverLead, "Home server", minutes: 0)),
             project(Self.recipes, "Recipe cards", "stamp:book:red", "Documents/Letters", nil),
         ]).filter { !deleted.contains($0.id) }
-        return RemoteProjects(all.filter { !archived.contains($0.id) }, agents: [RemoteAgent(kind: "claude", name: "Claude Code"), RemoteAgent(kind: "codex", name: "Codex")], chats: plain.compactMap { one in
+        return RemoteProjects(all.filter { !archived.contains($0.id) }, agents: Self.agents.map { RemoteAgent(kind: $0.0, name: $0.1) }, chats: plain.compactMap { one in
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
@@ -291,7 +302,7 @@ public final class PhoneDemo: @unchecked Sendable {
         }
         change(chat) {
             $0.entries.append(Self.pickUp(from: before, id: ($0.entries.map(\.id).max() ?? 0) + 1, ending: AgentPickUp.messageFollows))
-            ($0.state.agent, $0.state.agentName) = (next.agent, next.agent == "codex" ? "Codex" : "Claude Code")
+            ($0.state.agent, $0.state.agentName) = (next.agent, Self.name(of: next.agent))
         }
         sayOptions(of: chat)
         sayProjects()
@@ -479,11 +490,18 @@ public final class PhoneDemo: @unchecked Sendable {
             if case .usual(let agent, let id, let value, _) = change, let index = usual[agent]?.firstIndex(where: { $0.id == id }), let option = usual[agent]?[index] {
                 let isFree = option.choices.contains { $0.value == value && $0.onlyThere == true }
                 if option.kind == "mode" { freeModes[agent] = isFree ? value : nil }
-                usual[agent]?[index].value = isFree || value == nil ? "auto" : value ?? option.value
+                if isFree || value == nil { usual[agent]?[index].value = option.takes("auto") ? "auto" : option.value } else { usual[agent]?[index].value = value ?? option.value }
                 sayUsual()
             }
             saySettings()
             done(press)
+        case .changeKey(let id, let change):
+            // As long as a service takes to try it.
+            queue.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+                guard let self else { return }
+                line?.send(.keyChanged(id: id, self.change(change)))
+                saySettings()
+            }
         case .folders(let id, let path): line?.send(.folders(id: id, Self.folders(path, with: newFolders)))
         case .media(let id, let chat, let ask):
             if ask.press == .show { pressed.insert(ask.target) }
@@ -607,7 +625,7 @@ public final class PhoneDemo: @unchecked Sendable {
         case .newChat(let press, let chat, let folder, let agent, let text, let setup, let files, let project):
             done(press)
             guard streams[chat] == nil else { return }
-            var state = RemoteChatState(title: RemoteNames.oneLine(text, limit: 60), agent: agent ?? "claude", agentName: agent == "codex" ? "Codex" : "Claude Code")
+            var state = RemoteChatState(title: RemoteNames.oneLine(text, limit: 60), agent: agent ?? "claude", agentName: Self.name(of: agent))
             if let folder {
                 state.folder = RemoteFolderLook.short(RemoteFolderLook.whole(folder, home: Self.home), home: Self.home)
                 if setup?.ownCopy == true { state.isOwnCopy = true }
@@ -686,14 +704,32 @@ public final class PhoneDemo: @unchecked Sendable {
 
     private func options(of chat: UUID) -> [RemoteOption] { picked[chat] ?? usual[streams[chat]?.chat.state.agent ?? "claude"] ?? [] }
     private func sayOptions(of chat: UUID) { if let state = streams[chat]?.chat.state { line?.send(.options(RemoteOptions(agent: state.agent, chat: chat, options: options(of: chat)))) } }
+    private func change(_ change: RemoteKeyChange) -> RemoteKeyAnswer {
+        switch change {
+        case .remove(_, let id):
+            guard let at = keys.firstIndex(where: { $0.id == id }) else { break }
+            (keys[at].shown, keys[at].problem) = (nil, nil)
+        case .put(_, let id, let key, let address, _):
+            guard let at = keys.firstIndex(where: { $0.id == id }) else { break }
+            let begins = ["openrouterKey": "sk-or-", "anthropic": "sk-ant-", "openai": "sk-"][id] ?? ""
+            if keys[at].isAddress == true {
+                guard let address, address.hasPrefix("http://") || address.hasPrefix("https://") else { return RemoteKeyAnswer(problem: "Use an address that starts with http:// or https://, like http://127.0.0.1:11434.") }
+                keys[at].shown = address
+            } else {
+                guard let key, key.count >= 16, key.hasPrefix(begins) else { return RemoteKeyAnswer(problem: begins.isEmpty ? "That is too short to be a key." : "A key of \(keys[at].name) starts with \(begins).") }
+                keys[at].shown = begins + "\u{2026}" + key.suffix(4)
+            }
+        }
+        return RemoteKeyAnswer()
+    }
     private func saySettings() {
         guard followsSettings else { return }
-        settings.agents = [("claude", "Claude Code"), ("codex", "Codex")].map { kind, name in
+        settings.agents = Self.agents.map { kind, name in
             RemoteSettings.Agent(kind: kind, name: name, options: (usual[kind] ?? []).map { option in
                 var option = option
                 if option.kind == "mode", let free = freeModes[kind] { option.value = free }
                 return option
-            }, keepsOwnMode: settings.agent(kind)?.keepsOwnMode)
+            }, keepsOwnMode: settings.agent(kind)?.keepsOwnMode, keys: kind == "opencode" ? RemoteKeys(services: keys) : nil)
         }
         line?.send(.settings(settings))
     }

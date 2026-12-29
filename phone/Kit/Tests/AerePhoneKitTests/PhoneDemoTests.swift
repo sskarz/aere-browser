@@ -173,6 +173,33 @@ final class PhoneDemoTests: XCTestCase {
         XCTAssertEqual(usage?.whole?.addsUp, true)
     }
 
+    /// Bug class: a page of the settings that looks dead on the pretend Mac, which is where they are seen first.
+    @MainActor func testHowItsAgentsWorkCanBeChanged() async throws {
+        let macs = PhoneDemo.macs(), link = macs.links[0]
+        func wait(_ what: String, _ isSo: () -> Bool) async {
+            let end = Date().addingTimeInterval(8)
+            while !isSo() { guard Date() < end else { return XCTFail("never: \(what)") }; try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        let page = Task { await link.followSettings() }
+        defer { page.cancel() }
+        macs.wake()
+        await wait("settings") { link.shownSettings?.agents.count == link.agents?.count && link.shownSettings != nil }
+        func openCode() -> RemoteSettings.Agent? { link.shownSettings?.agent("opencode") }
+        XCTAssertEqual(link.shownSettings?.agents.compactMap { $0.keys == nil ? nil : $0.kind }, ["opencode"])
+        let itsOwn = await link.change(.usual(agent: "opencode", option: "mode", value: nil))
+        XCTAssertNil(itsOwn)
+        await wait("its own settings") { openCode()?.keepsOwnMode == true }
+        XCTAssertEqual(openCode()?.options.first { $0.kind == "mode" }?.value, "build", "it has no Auto")
+
+        let wrong = await link.change(.put(agent: "opencode", service: "anthropic", key: "hello"))
+        XCTAssertNotNil(wrong.problem)
+        let right = await link.change(.put(agent: "opencode", service: "anthropic", key: "sk-ant-0123456789abcd"))
+        XCTAssertNil(right.problem)
+        await wait("there, but for its middle") { openCode()?.keys?.kept.last?.shown == "sk-ant-\u{2026}abcd" }
+        for one in openCode()?.keys?.kept ?? [] { _ = await link.change(.remove(agent: "opencode", service: one.id)) }
+        await wait("none any more") { openCode()?.keys?.kept.isEmpty == true }
+    }
+
     @MainActor func testItsNotesAndAnotherAgentInAChat() async throws {
         let macs = PhoneDemo.macs(), link = macs.links[0]
         func wait(_ what: String, _ isSo: () -> Bool) async {

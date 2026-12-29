@@ -974,6 +974,7 @@ public final class PhoneLink: Identifiable {
             }
         case .notes(let new): notes = new
         case .settings(let new): settings = new
+        case .keyChanged(let id, let answer): keyAsks.removeValue(forKey: id)?.resume(returning: answer)
         case .note(let id, let text): readings.removeValue(forKey: id)?.resume(returning: text.map(PhoneNoteText.text) ?? .gone)
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
         case .projectSetup(let project, let settings): setups[project] = settings
@@ -1138,13 +1139,14 @@ public final class PhoneLink: Identifiable {
     }
 
     private func endLookings() {
-        let waiting = lookings.values, settings = settingsAsks.values, media = mediaAsks.values, files = fileAsks.values, made = artifactAsks.values
-        (lookings, settingsAsks, mediaAsks, fileAsks, artifactAsks) = ([:], [:], [:], [:], [:])
+        let waiting = lookings.values, settings = settingsAsks.values, media = mediaAsks.values, files = fileAsks.values, made = artifactAsks.values, keys = keyAsks.values
+        (lookings, settingsAsks, mediaAsks, fileAsks, artifactAsks, keyAsks) = ([:], [:], [:], [:], [:], [:])
         waiting.forEach { $0.resume(returning: nil) }
         settings.forEach { $0.answer.resume(returning: nil) }
         media.forEach { $0.answer.resume(returning: nil) }
         files.forEach { $0.resume(returning: nil) }
         made.forEach { $0.answer.resume(returning: nil) }
+        keys.forEach { $0.resume(returning: nil) }
     }
 
     /// That Mac says what its agents made.
@@ -1865,6 +1867,7 @@ public final class PhoneLink: Identifiable {
     /// That Mac takes files with a message from here.
     public var takesFiles: Bool { mac.takesFiles == true }
     public nonisolated var files: PhoneFiles { PhoneFiles(folder: world.files) }
+    @ObservationIgnored var keyAsks: [String: CheckedContinuation<RemoteKeyAnswer?, Never>] = [:]
     @ObservationIgnored private var fileAsks: [String: CheckedContinuation<RemoteFileState?, Never>] = [:]
     /// How much of a message's files is there, from 0 to 1.
     private var progress: [UUID: Double] = [:]

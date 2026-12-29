@@ -18,12 +18,15 @@ nonisolated public struct RemoteSettings: Codable, Equatable, Sendable {
         public var options: [RemoteOption]
         /// The mode is left to the agent's own settings.
         public var keepsOwnMode: Bool?
+        /// The person's own keys it gets there. Nil: it has none of its own, each of its chats goes by its sign-in.
+        public var keys: RemoteKeys?
         public var id: String { kind }
-        public init(kind: String, name: String, options: [RemoteOption], keepsOwnMode: Bool? = nil) {
+        public init(kind: String, name: String, options: [RemoteOption], keepsOwnMode: Bool? = nil, keys: RemoteKeys? = nil) {
             self.kind = kind
             self.name = name
             self.options = options
             self.keepsOwnMode = keepsOwnMode
+            self.keys = keys
         }
     }
     public var agents: [Agent]
@@ -74,5 +77,71 @@ nonisolated public enum RemoteSettingChange: Codable, Equatable, Sendable {
         case (.answersProjects, .answersProjects), (.atOnce, .atOnce): true
         default: false
         }
+    }
+}
+
+/// The keys an agent there gets from its person. Never one of them itself: only what that Mac's own Settings show of it.
+nonisolated public struct RemoteKeys: Codable, Equatable, Sendable {
+    /// A service it can use, with a key or an address of the person's.
+    public struct Service: Codable, Equatable, Sendable, Identifiable {
+        public var id: String
+        public var name: String
+        /// "sk-ant-\u{2026}4f2a", or the address. Nil: there is none, one can be added.
+        public var shown: String?
+        /// The last time that Mac tried it, it didn't work: why, in two or three words.
+        public var problem: String?
+        /// The person's own server: an address, and a key only if it wants one.
+        public var isAddress: Bool?
+        /// It was connected on that Mac in another way, and is changed there. It can be removed from here.
+        public var isOnlyThere: Bool?
+
+        public init(id: String, name: String, shown: String? = nil, problem: String? = nil, isAddress: Bool? = nil, isOnlyThere: Bool? = nil) {
+            self.id = id
+            self.name = name
+            self.shown = shown
+            self.problem = problem
+            self.isAddress = isAddress
+            self.isOnlyThere = isOnlyThere
+        }
+    }
+    public var services: [Service]
+    /// Whose they are, where there are several profiles there.
+    public var profile: String?
+
+    public init(services: [Service], profile: String? = nil) {
+        self.services = services
+        self.profile = profile
+    }
+
+    public var kept: [Service] { services.filter { $0.shown != nil } }
+    public var offered: [Service] { services.filter { $0.shown == nil && $0.isOnlyThere != true } }
+}
+
+/// `.put` has a key in it: it goes over the line and into that Mac's Keychain, and is written down nowhere else. It says nothing of itself in
+/// a log or a test's words.
+nonisolated public enum RemoteKeyChange: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    /// Saved once that Mac tried it. `service`: `RemoteKeys.Service.id`. `address`: only for one that `isAddress`. `isSure`: although it
+    /// couldn't be tried (`RemoteKeyAnswer.mayInsist`).
+    case put(agent: String, service: String, key: String?, address: String? = nil, isSure: Bool? = nil)
+    case remove(agent: String, service: String)
+
+    public var description: String {
+        switch self {
+        case .put(let agent, let service, _, _, _): "put(\(agent), \(service), hidden)"
+        case .remove(let agent, let service): "remove(\(agent), \(service))"
+        }
+    }
+    public var debugDescription: String { description }
+}
+
+nonisolated public struct RemoteKeyAnswer: Codable, Equatable, Sendable {
+    /// Nil: done.
+    public var problem: String?
+    /// That Mac couldn't find out whether it works. It is saved all the same if the person wants it.
+    public var mayInsist: Bool?
+
+    public init(problem: String? = nil, mayInsist: Bool? = nil) {
+        self.problem = problem
+        self.mayInsist = mayInsist
     }
 }

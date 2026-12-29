@@ -29,6 +29,7 @@ final class RemoteWireUnitTests: XCTestCase {
             .send(id: "14", project: project, chat: chat, text: "Go on", next: RemoteNextAgent(agent: "codex", picks: ["mode": "auto"])), .project(id: "15", .makeFolder(path: "~/code/new")),
             .option(id: "16", chat: chat, option: "mode", value: "bypass", isSure: true), .settings(true), .changeSetting(id: "17", .usual(agent: "codex", option: "mode", value: nil)),
             .changeSetting(id: "18", .usual(agent: "codex", option: "mode", value: "full", isSure: true)), .changeSetting(id: "19", .answersProjects(true)), .changeSetting(id: "20", .atOnce(nil)), .changeSetting(id: "21", .atOnce(3)),
+            .changeKey(id: "22", .put(agent: "opencode", service: "anthropic", key: "sk-ant-1", isSure: true)), .changeKey(id: "23", .remove(agent: "opencode", service: "local")),
             .file(id: "9", RemoteFilePart(file: chat, name: "a b.jpg", total: 5, from: 2, data: Data([0, 10, 255]))),
             .signIn(id: "10", run: chat, .start(agent: "claude")), .signIn(id: "11", run: chat, .pick("openai")), .signIn(id: "12", run: chat, .code("a#b")), .signIn(id: "13", run: chat, .stop),
         ]
@@ -49,10 +50,20 @@ final class RemoteWireUnitTests: XCTestCase {
         for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat), .browsingOpen(chats: [chat]), .file(id: "9", RemoteFileState(have: 5)), .file(id: "9", RemoteFileState(have: 0, problem: "Full")),
                       .notes(RemoteNotes(isOn: true, groups: [.init(id: project, name: "Work", notes: [RemoteNote(file: "units.md", name: "Units", line: "Metric.", by: "Saved by Codex", changed: Date(timeIntervalSince1970: 1_798_000_000))])])),
                       .settings(RemoteSettings(agents: [.init(kind: "codex", name: "Codex", options: [], keepsOwnMode: true)], answersProjects: true, atOnce: nil, automatic: 4)),
+                      .settings(RemoteSettings(agents: [.init(kind: "opencode", name: "OpenCode", options: [], keys: RemoteKeys(services: [.init(id: "local", name: "Ollama", shown: "http://127.0.0.1:11434", problem: "Not running", isAddress: true)], profile: "Work"))], answersProjects: false, atOnce: 2, automatic: 4)),
+                      .keyChanged(id: "9", RemoteKeyAnswer(problem: "Busy.", mayInsist: true)),
                       .note(id: "8", text: nil), .note(id: "8", text: "Metric.")] + signInSteps.map({ .signIn(RemoteSignIn(run: chat, agent: "claude", step: $0)) }) {
             let sent = RemoteNumbered(n: 8, event: event)
             XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
         }
+    }
+
+    /// Bug class: a key in a log, or in the words of a test that failed.
+    func testAKeySaysNothingOfItself() {
+        let request = RemoteRequest.changeKey(id: "1", .put(agent: "opencode", service: "anthropic", key: "sk-ant-secret", address: "http://a"))
+        XCTAssertFalse("\(request) \(String(reflecting: request)) \(String(describing: Optional(request)))".contains("secret"))
+        let keys = RemoteKeys(services: [.init(id: "a", name: "A", shown: "sk-\u{2026}1"), .init(id: "b", name: "B"), .init(id: "c", name: "C", isOnlyThere: true)])
+        XCTAssertEqual([keys.kept.map(\.id), keys.offered.map(\.id)], [["a"], ["b"]])
     }
 
     /// Bug class: a press of the app from before a new part of it, which a newer Mac can't read.

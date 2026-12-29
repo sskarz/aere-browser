@@ -16,7 +16,7 @@ enum RemoteHostSettings {
         let slots = AgentRunSlots.shared
         return RemoteSettings(agents: (RemoteHostProjects.agents ?? []).map { agent in
             guard let kind = AgentPaneAgentKind(rawValue: agent.kind) else { return .init(kind: agent.kind, name: agent.name, options: []) }
-            return .init(kind: agent.kind, name: agent.name, options: options(of: kind), keepsOwnMode: AgentPanePermissionDefault.keepsOwn(kind) ? true : nil)
+            return .init(kind: agent.kind, name: agent.name, options: options(of: kind), keepsOwnMode: AgentPanePermissionDefault.keepsOwn(kind) ? true : nil, keys: RemoteHostKeys.now(of: kind))
         }, answersProjects: ProjectAnswers.isAllowed, atOnce: slots.chosenLimit, automatic: slots.automaticLimit)
     }
 
