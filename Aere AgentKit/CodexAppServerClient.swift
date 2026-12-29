@@ -885,11 +885,13 @@ public actor CodexAppServerClient: AgentChatClient {
                     let named = (config["default_permissions"] as? String).flatMap { $0.hasPrefix(":") ? nil : $0 }
                     guard named != closedBy else { throw error }
                     if let named { try await putIn(named) }
+                    // (One that was there before is another one, not the same under a new name: a pick of the old one is then a pick of none.)
+                    let isNew = !ownProfiles.contains { $0.id == named }
                     await readProfiles()
                     let was = AgentModeLook.ownProfile + closedBy, now = named.map { AgentModeLook.ownProfile + $0 }
                     if configProfile == closedBy { configProfile = named }
                     if configPermission == was { configPermission = now ?? Self.ownPermissionsID }
-                    if chosenPermission == was, let now { chosenPermission = now }
+                    if chosenPermission == was, isNew, let now { chosenPermission = now }
                     self.closedBy = named
                     rebuildOptions()
                     continuation.yield(.configOptions(configOptions))

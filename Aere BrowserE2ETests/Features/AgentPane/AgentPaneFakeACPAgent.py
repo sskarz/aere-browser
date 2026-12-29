@@ -176,7 +176,7 @@ REVIEWS = "--reviews" in args
 # --profiles: it lists its permission modes (0.180), two pages of them, with one of the person's own, their default; the organization rules
 # out Full access. --was-free: a thread it opens again was in Full access; --profile-gone: in a profile that is gone.
 # --renames: the person gives theirs another name once the thread had Full access; --renames-only: and their settings still name the old
-# one; --network-refused: the organization doesn't allow it; --modes-refused: nor any mode told without a turn.
+# one; --other-is-usual (with it): it is gone, and they name another they had before; --network-refused: the organization doesn't allow it; --modes-refused: nor any mode told without a turn.
 PROFILES = "--profiles" in args
 REVIEWER = {"approvalsReviewer": "user"} if REVIEWS else {}
 NO_CONFIG_READ = "--no-config-read" in args
@@ -984,7 +984,7 @@ def cx_prompt(msg):
     text = " ".join(i.get("text", "") for i in msg["params"]["input"] if i.get("type") == "text")
     state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "approvalsReviewer", "sandboxPolicy", "permissions")}
     if ("--renames" in args or "--renames-only" in args) and (state["turn_params"].get("sandboxPolicy") or {}).get("type") == "dangerFullAccess":
-        state["renamed"] = "new"
+        state["renamed"] = "auto-free" if "--other-is-usual" in args else "new"
     cancelled.clear()
     send({"id": msg["id"], "result": {"turn": {"id": turn_id, "status": "inProgress", "items": []}}})
     cx_notify("turn/started", {"threadId": thread, "turn": {"id": turn_id, "status": "inProgress", "items": []}})

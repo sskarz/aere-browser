@@ -374,8 +374,9 @@ extension AgentPaneUnitTests {
         await client.close()
         XCTAssertEqual(said().map { $0.contains("put in mine first; ") }, [false, true, false, false], "once, after Full access")
         // They gave it another name while the thread had Full access: it is closed again under that one, which a pick of the old one means, too.
-        for (renames, mode, said) in [("--renames", "auto", "put in new first; settings: {"), ("--renames", "profile:mine", #""permissions": "new""#), ("--renames-only", "auto", nil)] {
-            let other = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--reviews", "--sessions", store, "--profiles", "--was-free", renames], scratch: scratch))
+        for (renames, mode, said) in [(["--renames"], "auto", "put in new first; settings: {"), (["--renames"], "profile:mine", #""permissions": "new""#),
+                                      (["--renames-only"], "auto", nil), (["--renames", "--other-is-usual"], "profile:mine", nil)] as [([String], String, String?)] {
+            let other = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--reviews", "--sessions", store, "--profiles", "--was-free"] + renames, scratch: scratch))
             let otherLog = AgentChatLog(other)
             _ = try await other.start()
             _ = try await other.loadSession(thread, cwd: nil, options: AgentChatSessionOptions(mcpServer: mcp))
@@ -389,7 +390,7 @@ extension AgentPaneUnitTests {
                 let options = await waitOptions(otherLog)
                 XCTAssertEqual(options.first { $0.id == CodexAppServerClient.permissionOptionID }?.choices.map(\.value).contains("profile:mine"), false)
             } else {
-                do { try await ask(other, "settings"); XCTFail("its settings still name it, so what it keeps out would be open") } catch {}
+                do { try await ask(other, "settings"); XCTFail("\(renames): what the picked one keeps out would be open") } catch {}
             }
             await other.close()
         }
