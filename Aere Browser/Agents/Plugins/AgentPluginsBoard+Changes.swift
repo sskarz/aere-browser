@@ -286,6 +286,47 @@ extension AgentPluginsBoard {
         }
     }
 
+    /// A plugin that runs something by itself. `times`: when; nil: Aere can't tell what it runs.
+    nonisolated struct Runs: Equatable, Sendable {
+        var name: String
+        var times: String?
+    }
+
+    /// What Antigravity would run by itself once it has Claude Code's plugins.
+    func runsFromClaude() async throws -> [Runs] {
+        guard AereSettings.shared.agentsEnabled else { throw AgentToolsFailure(Self.areOff) }
+        guard let claude = await plugins(.claude) else { throw AgentToolsFailure("Claude Code isn’t on this Mac.") }
+        var found: [Runs] = []
+        for plugin in try await claude.allPlugins() {
+            let runs = await Self.runs(plugin)
+            if let runs, !found.contains(runs) { found.append(runs) }
+        }
+        return found
+    }
+
+    /// Its files as both agents read them: each has lists that mean something only to it. Nil: it runs nothing by itself.
+    private static func runs(_ plugin: AgentPlugin) async -> Runs? {
+        guard let folder = plugin.folder else { return Runs(name: plugin.name) }
+        var all = ProjectPluginContents()
+        for kind in [AgentPaneAgentKind.claude, .antigravity] {
+            guard let copy = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: kind)) else { return Runs(name: plugin.name) }
+            all.hooks += copy.contents.hooks
+            copy.erase()
+        }
+        return ProjectPluginWords.times(all).map { Runs(name: plugin.name, times: $0) }
+    }
+
+    /// What the person is asked before they come. The first few with when they run, the rest by name.
+    nonisolated static func bringOverQuestion(_ runs: [Runs]) -> String {
+        let known = runs.filter { $0.times != nil }, most = 5
+        var lines = known.prefix(most).map { "\($0.name) runs a script by itself \($0.times ?? "")." }
+        func names(_ runs: some Sequence<Runs>) -> String { runs.map(\.name).formatted(.list(type: .and).locale(Locale(identifier: "en_US"))) }
+        if known.count > most { lines.append("So \(known.count == most + 1 ? "does" : "do") \(names(known.dropFirst(most))).") }
+        let unknown = runs.filter { $0.times == nil }
+        if !unknown.isEmpty { lines.append("Aere can’t tell what \(names(unknown)) \(unknown.count == 1 ? "runs" : "run").") }
+        return "Bring Claude Code’s plugins over to Antigravity? " + lines.joined(separator: " ")
+    }
+
     /// `then`: how many came.
     func bringOverFromClaude(onProblem: @escaping (String) -> Void, then done: @escaping (Int) -> Void) {
         var count = 0

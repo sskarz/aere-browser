@@ -103,6 +103,9 @@ nonisolated protocol AgentPluginsHarness: Sendable {
     /// `skills`: the agent's skill folders, as `AgentToolsSkills` lists them.
     func setup(skills: [AgentToolsSkill]) async throws -> AgentPluginSetup
 
+    /// Every plugin it has, those of a single project too.
+    func allPlugins() async throws -> [AgentPlugin]
+
     func install(_ pick: AgentPluginPick) async throws
     func turn(_ isOn: Bool, plugin: AgentPlugin) async throws
     /// `pick`: what its marketplace has now.
@@ -120,6 +123,7 @@ nonisolated protocol AgentPluginsHarness: Sendable {
 nonisolated extension AgentPluginsHarness {
     var canSwitchSkills: Bool { true }
     private var name: String { AereAgent(kind: kind).displayName }
+    func allPlugins() async throws -> [AgentPlugin] { try await setup(skills: []).plugins }
     func turn(_ isOn: Bool, skill: AgentToolsSkill) async throws { throw AgentToolsFailure("\(name) can’t turn one skill off.") }
     func turn(_ isOn: Bool, extra: AgentExtra) async throws { throw AgentToolsFailure("\(name) can’t turn that off.") }
     func addMarketplace(_ source: String) async throws { throw AgentToolsFailure("\(name) has only its own marketplace.") }
@@ -148,6 +152,14 @@ nonisolated enum AgentPluginRules {
 
     static func offer(_ listing: ProjectPluginListing, for kind: AgentPaneAgentKind) -> ProjectPluginListing.Offer? {
         listing.offers.first { id(of: $0, in: kind) != nil }
+    }
+
+    /// `listing` as the marketplace of `kind` describes it; nil: that has no such plugin.
+    static func said(_ listing: ProjectPluginListing, for kind: AgentPaneAgentKind) -> ProjectPluginListing? {
+        guard let offer = offer(listing, for: kind) else { return nil }
+        var listing = listing
+        listing.summary = listing.words?[offer.market.rawValue] ?? listing.summary
+        return listing
     }
 
     /// Whether the marketplace has a newer one: only when both say a version that can be compared.

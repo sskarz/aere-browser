@@ -14,11 +14,11 @@ A row has a switch where the agent has one, **Update** when its marketplace has 
 
 **Marketplace** shows what *this agent's* marketplaces have. A card opens the plugin's page: a switch for each agent that can have it, what is in it, and **what it runs by itself**. Aere fetches the files to say that, and it can't be added before they were read. Hooks, servers and programs that only the agent itself can use are named too. OpenCode has no marketplace, only npm packages: the person types a name (a version may follow it), and the page has what npm says of it.
 
-**+** is for the person's own: a tool by its address or command, a skill's folder, another marketplace (a repository on GitHub), OpenCode's plugin folder, and for Antigravity bringing over Claude Code's plugins.
+**+** is for the person's own: a tool by its address or command, a skill's folder, another marketplace (a repository on GitHub), OpenCode's plugin folder, and for Antigravity bringing over Claude Code's plugins. Those come all at once, without their pages: when any of them runs something by itself, or can't be read, a question names it and says when it runs, and nothing comes before the person says yes.
 
 ### In a project
 
-The Context tab and the project's settings have **From your agents**: everything that is on in Settings, each once, with the agents that have it. Off there means that this project's chats start without it. The agent's settings stay as they are, and its other chats have it.
+The Context tab and the project's settings have **From your agents**: everything that is on in Settings, each once, with the agents that have it. Off there means that this project's chats start without it. The agent's settings stay as they are, and its other chats have it. A picture says "Off here" only when no agent has it here any more; when one that can't leave it out (Antigravity) still does, only the others' logos are dim.
 
 ### On the iPhone
 
@@ -42,6 +42,9 @@ Aere has no list of its own. It asks the agent and changes things the way the ag
 - **Antigravity installs from a folder only**, so Aere fetches the very files the person was shown, checks them and hands it that folder.
 - **Claude Code and Codex fetch a plugin themselves**, a moment after the person saw what is in it. Aere then reads the copy the agent runs (Codex's is in `plugins/cache` of its folder): one that does more by itself than its page said, or that can't be read, is turned off, and the person is told. Codex installs from its own copy of a marketplace, so a marketplace of the person's own is refreshed first.
 - **The page shows whatever any of the plugin's lists says** (`ProjectPluginContents.read(isWhole:)`): each agent has its own order of the manifests, and of two servers with one name. A server entry with a word Aere doesn't know is listed as it is written, and a command that makes a server's headers, or draws the line under a helper agent, counts as a script that runs by itself.
+- **A marketplace the person adds in a terminal** shows the next time a marketplace opens: the lists the agents on this Mac give are asked for again then, unless they were read in the last 30 seconds. The others are kept for an hour.
+- **A plugin that several marketplaces have is one card**, and on an agent's page it is described in the words of that agent's marketplace (`ProjectPluginListing.words`).
+- **OpenCode lists a skill as a command** even in a chat that goes without it, so Aere takes it out of the chat's "/" list.
 - An "Only in a Project" that would bring another version than the one here is refused: nobody saw what that one does.
 - **One change at a time for each agent**: two of its commands at once could write the same file. A switch moves at once and goes back, with the reason, when the agent says no. A sign-in, which takes as long as the person does, and asking the servers how they are hold nothing up.
 - **What a plugin runs by itself** is read by the marketplace's own reader (`ProjectPluginContents`), always from a copy: it writes its lists beside what it reads, and an installed plugin's folder is the agent's.

@@ -214,22 +214,22 @@ final class ProjectContextTileView: ProjectContextItemView {
 
     /// Something the person's agents have for every chat, with their logos.
     func show(_ item: ProjectAgentItem, off: [String: AgentChatLeftOut], at index: Int, open: @escaping () -> Void) {
-        let isOn = item.isOn(off), isPartlyOff = isOn && !item.agentsWithout(off).isEmpty
+        let isGone = item.isGone(off)
         ScribbleLabels.identify(self, "aere.context.agentTile.\(index)", label: item.name)
         label.stringValue = item.name
-        label.textColor = (isOn ? AereTheme.Swatch.ink : .inkSecondary).nsColor
+        label.textColor = (isGone ? AereTheme.Swatch.inkSecondary : .ink).nsColor
         picture.face = item.picture
-        picture.isDim = !isOn
-        offLabel.stringValue = isOn ? "" : "Off here"
-        offLabel.isHidden = isOn
+        picture.isDim = isGone
+        offLabel.stringValue = isGone ? "Off here" : ""
+        offLabel.isHidden = !isGone
         let kinds = item.agents
         if logos.count != kinds.count || !zip(logos, kinds).allSatisfy({ $0.logo == AereAgent(kind: $1).logo }) {
             logos.forEach { $0.removeFromSuperview() }
             logos = kinds.map { AgentBrandLogoView(logo: AereAgent(kind: $0).logo, size: 14) }
             logos.forEach(addSubview)
         }
-        // (One agent of several goes without it: only its logo is dim.)
-        for (logo, kind) in zip(logos, kinds) { logo.alphaValue = isPartlyOff && !item.isOn(for: kind, off) ? ScribbleFlat.dimmed : 1 }
+        // (Some of its agents go without it: only their logos are dim.)
+        for (logo, kind) in zip(logos, kinds) { logo.alphaValue = !isGone && !item.isOn(for: kind, off) ? ScribbleFlat.dimmed : 1 }
         setAccessibilityValue(ProjectAgentItemWords.line(item, off))
         toolTip = item.name
         onOpen = open

@@ -283,6 +283,34 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertEqual(held.count, 8, "no more are asked for after cancelling")
     }
 
+    /// A marketplace added to an agent in a terminal is there when the marketplace is opened again.
+    func testAnAgentsOwnListIsReadAgainWhenTheMarketplaceOpens() async {
+        let market = ProjectMarketplace(), asked = Count()
+        var time = Date(timeIntervalSince1970: 1_000_000)
+        market.now = { time }
+        market.testAsks = ["claude", "claude-list", "codex-own"].map { key in
+            .init(key: key, market: .claude) { _ in
+                asked.add(key)
+                return .init(list: [])
+            }
+        }
+        func open(after seconds: TimeInterval) async -> [String] {
+            let before = asked.all.count
+            time += seconds
+            market.open()
+            await market.task?.value
+            return asked.all.dropFirst(before).sorted()
+        }
+        var now = await open(after: 0)
+        XCTAssertEqual(now, ["claude", "claude-list", "codex-own"])
+        now = await open(after: 30)
+        XCTAssertEqual(now, [], "back from a card")
+        now = await open(after: 1)
+        XCTAssertEqual(now, ["claude-list", "codex-own"], "GitHub isn't asked again")
+        now = await open(after: 10)
+        XCTAssertEqual(now, [])
+    }
+
     /// A list that fails is asked for again by itself, not before two minutes, and the good ones stay for their hour.
     func testEachListIsKeptByItself() async {
         let market = ProjectMarketplace(), asked = Count()

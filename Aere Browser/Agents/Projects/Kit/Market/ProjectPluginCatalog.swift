@@ -141,6 +141,8 @@ nonisolated struct ProjectPluginListing: Codable, Equatable, Identifiable, Senda
     var logo: String?
     /// The preferred one first.
     var offers: [Offer]
+    /// What the other marketplaces say it does, where that isn't `summary`, by the marketplace.
+    var words: [String: String]?
 
     var markets: [ProjectMarket] { offers.map(\.market) }
 
@@ -402,6 +404,7 @@ nonisolated enum ProjectPluginCatalog {
             card.offers[index].manifest = card.offers[index].manifest ?? offer.manifest
         } else {
             card.offers.append(offer)
+            if !card.summary.isEmpty, !other.summary.isEmpty, other.summary != card.summary { card.words = (card.words ?? [:]).merging([offer.market.rawValue: other.summary]) { $1 } }
         }
         // Codex's catalog has names and words for people; the others' are often for the agent.
         if offer.market == .codex, card.name == title(card.id) { card.name = other.name }

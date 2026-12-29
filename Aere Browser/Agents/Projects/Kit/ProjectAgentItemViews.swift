@@ -57,11 +57,10 @@ final class ProjectAgentItemRowView: FlippedDrawnView {
 
     func show(_ item: ProjectAgentItem, off: [String: AgentChatLeftOut], isReadOnly: Bool) {
         self.item = item
-        let isOn = item.isOn(off)
         toggle.isHidden = isReadOnly || item.owners.allSatisfy { $0.leftOut == nil }
-        toggle.isOn = isOn
+        toggle.isOn = item.isOn(off)
         picture.face = item.picture
-        picture.isDim = !isOn
+        picture.isDim = item.isGone(off)
         nameLabel.stringValue = item.name
         lineLabel.stringValue = ProjectAgentItemWords.line(item, off)
         lineLabel.toolTip = lineLabel.stringValue

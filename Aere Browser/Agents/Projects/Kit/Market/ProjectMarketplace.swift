@@ -15,7 +15,8 @@
 //                  `<storage folder>/Project Kits/marketplaces.json`, for every project
 //
 //  The lists arrive one by one, so the first can be used while a slower one is on its way. One that can't be read is said by
-//  name, and the others stay. Each is kept for an hour; one that couldn't be read is asked again by itself, two minutes later at
+//  name, and the others stay. Each is kept for an hour, the agents' own until a marketplace is
+//  opened again; one that couldn't be read is asked again by itself, two minutes later at
 //  the earliest.
 //
 
@@ -126,9 +127,21 @@ final class ProjectMarketplace {
         return readAt[ask.key].map { now().timeIntervalSince($0) > Self.keptFor } ?? true
     }
 
+    /// The lists the agents on this Mac give: the person may add a marketplace to one of them in a terminal.
+    private static let ownLists = ["claude-list", "codex-own"]
+    static let ownKeptFor: TimeInterval = 30
+
+    /// A marketplace is opened: asks for the lists that are due, and for the agents' own unless they were read just now.
+    func open() {
+        if !isLoading {
+            for key in Self.ownLists where readAt[key].map({ now().timeIntervalSince($0) > Self.ownKeptFor }) ?? false { readAt[key] = nil }
+        }
+        load()
+    }
+
     /// Asks for the agents' own lists now: one of them has another marketplace.
     func reload() {
-        ["claude-list", "codex-own"].forEach { readAt[$0] = nil }
+        Self.ownLists.forEach { readAt[$0] = nil }
         guard let task, isLoading else { return load() }
         Task { @MainActor [weak self] in
             await task.value

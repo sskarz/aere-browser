@@ -91,7 +91,7 @@ final class AgentPluginsBoard {
     /// The page's order.
     nonisolated static let kinds: [AgentPaneAgentKind] = [.claude, .codex, .antigravity, .opencode]
 
-    private let plugins: @MainActor (AgentPaneAgentKind) async -> (any AgentPluginsHarness)?
+    let plugins: @MainActor (AgentPaneAgentKind) async -> (any AgentPluginsHarness)?
     private let tools: @MainActor (AgentPaneAgentKind) async -> (any AgentToolsHarness)?
     /// Whether an agent that wasn't on this Mac is now, and is found from here on.
     private let appeared: @MainActor (AgentPaneAgentKind) async -> Bool
@@ -412,6 +412,6 @@ final class AgentPluginsBoard {
     }
 
     func listing(of plugin: AgentPlugin, in kind: AgentPaneAgentKind, from market: ProjectMarketplace? = nil) -> ProjectPluginListing? {
-        (market ?? .shared).listings.first { $0.offers.contains { AgentPluginRules.id(of: $0, in: kind) == plugin.id } }
+        (market ?? .shared).listings.first { $0.offers.contains { AgentPluginRules.id(of: $0, in: kind) == plugin.id } }.flatMap { AgentPluginRules.said($0, for: kind) }
     }
 }

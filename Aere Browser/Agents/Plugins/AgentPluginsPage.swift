@@ -453,7 +453,12 @@ final class AgentPluginsPage: SettingsFormView {
         form.onAdd = { [weak self, weak form] texts in
             guard let self, let form else { return }
             guard let repo = ProjectPluginSource.repo(texts[0]) else { return form.say("Type a repository on GitHub, like owner/name.") }
-            self.run(form) { board.add(marketplace: repo, to: kind, onProblem: $0, then: $1) }
+            self.run(form) { onProblem, done in
+                board.add(marketplace: repo, to: kind, onProblem: onProblem, then: { [weak self] in
+                    done()
+                    self?.say("\(repo) is in Marketplace now.")
+                })
+            }
         }
         open(form, "Another marketplace")
     }
@@ -476,7 +481,24 @@ final class AgentPluginsPage: SettingsFormView {
         }
     }
 
-    private func bringOver() {
+    /// Their pages were never open here: what they run by itself is said first.
+    @discardableResult
+    func bringOver() -> Task<Void, Never> {
+        Task { @MainActor [weak self, board] in
+            let runs: [AgentPluginsBoard.Runs]
+            do { runs = try await board.runsFromClaude() } catch {
+                self?.say(error.localizedDescription)
+                return
+            }
+            guard let self else { return }
+            guard !runs.isEmpty else { return self.bringThemOver() }
+            ItemDeleteConfirm.ask(AgentPluginsBoard.bringOverQuestion(runs), identifier: "aere.plugins.bringAsk", deleteTitle: "Bring Over", destructive: false, at: self.plusButton) { [weak self] in
+                self?.bringThemOver()
+            }
+        }
+    }
+
+    private func bringThemOver() {
         board.bringOverFromClaude(onProblem: { [weak self] in self?.say($0) }, then: { [weak self] count in
             self?.say(count == 0 ? "Claude Code has nothing new for Antigravity." : "Brought over \(count) \(count == 1 ? "plugin" : "plugins").")
         })

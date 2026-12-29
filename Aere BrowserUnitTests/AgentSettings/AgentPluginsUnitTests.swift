@@ -468,6 +468,18 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
         XCTAssertEqual(AgentPluginMarketPage.found(cards, typed: "odd", for: .claude).map(\.id), ["odd"])
         XCTAssertEqual(AgentPluginMarketPage.found(cards, typed: "", for: .codex).map(\.id), ["figma"])
         XCTAssertEqual(AgentPluginMarketPage.found(cards, typed: "theirs", for: .claude), [], "a project's own marketplace isn't the agent's")
+
+        // One that several have is a card in the words of the agent whose page it is.
+        func words(_ market: ProjectMarket, _ summary: String) -> ProjectPluginListing {
+            var listing = card("github", market)
+            listing.summary = summary
+            return listing
+        }
+        let both = ProjectPluginCatalog.merged([[words(.codex, "For Codex")], [words(.claude, "For Claude")], [words(.antigravity, "")]])
+        XCTAssertEqual(both.map(\.summary), ["For Claude"])
+        func said(_ kind: AgentPaneAgentKind) -> [String] { AgentPluginMarketPage.found(both, typed: "", for: kind).map(\.summary) }
+        XCTAssertEqual([said(.claude), said(.codex), said(.antigravity)], [["For Claude"], ["For Codex"], ["For Claude"]], "one without words has the card's")
+        XCTAssertEqual(AgentPluginMarketPage.found(both, typed: "for codex", for: .codex).count, 1, "and is found by them")
     }
 
     func testWhatCountsAsAnUpdateAndAsAName() {
@@ -626,18 +638,19 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
 
     func testAnAgentInstalledMeanwhileIsFound() async throws {
         let agent = Agent(.codex, AgentPluginSetup(plugins: [.init(id: "docs@own")]))
-        var isFound = false, looks = 0, isThere = false
-        let board = AgentPluginsBoard(plugins: { _ in isFound ? agent : nil }, tools: { _ in isFound ? agent : nil },
-                                      appeared: { _ in looks += 1; isFound = isThere; return isThere })
+        final class Mac { var isFound = false, looks = 0, isThere = false }
+        let mac = Mac()
+        let board = AgentPluginsBoard(plugins: { _ in mac.isFound ? agent : nil }, tools: { _ in mac.isFound ? agent : nil },
+                                      appeared: { _ in mac.looks += 1; mac.isFound = mac.isThere; return mac.isThere })
         board.load(.codex)
         await board.settled(.codex)
         XCTAssertEqual(board.look(.codex).phase, .missing)
-        XCTAssertEqual(looks, 1, "one look each time")
-        isThere = true
+        XCTAssertEqual(mac.looks, 1, "one look each time")
+        mac.isThere = true
         AereSettings.shared.setAgentsEnabled(false)
         board.load(.codex)
         await board.settled(.codex)
-        XCTAssertEqual(looks, 1, "nothing is looked for while Agents are off")
+        XCTAssertEqual(mac.looks, 1, "nothing is looked for while Agents are off")
         AereSettings.shared.setAgentsEnabled(true)
         board.load(.codex)
         await board.settled(.codex)
@@ -645,7 +658,7 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         XCTAssertEqual(board.pluginItems(.codex).map(\.name), ["Docs"])
         board.load(.codex)
         await board.settled(.codex)
-        XCTAssertEqual(looks, 2, "it is there: nothing to look for")
+        XCTAssertEqual(mac.looks, 2, "it is there: nothing to look for")
     }
 
     func testASwitchMovesAtOnceAndGoesBackWhenTheAgentSaysNo() async throws {
@@ -793,6 +806,69 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         XCTAssertEqual(problems, [])
     }
 
+    /// Antigravity takes all of Claude Code's plugins at once: what they run by itself is said before that.
+    func testWhatComesOverFromClaudeCodeSaysWhatItRunsFirst() async throws {
+        final class Mac { var hasClaude = true }
+        let mac = Mac(), home = FileManager.default.temporaryDirectory
+        let program = AgentToolsProgram(executable: URL(fileURLWithPath: "/usr/bin/false"), environment: ["HOME": home.path])
+        let claude = AgentPluginsUnitTests.Recorder(), antigravity = AgentPluginsUnitTests.Recorder(), agent = Agent(.antigravity, AgentPluginSetup())
+        func has(_ plugins: String) { claude.outputs["plugin list"] = .init(status: 0, output: "[\(plugins)]", errors: "") }
+        antigravity.outputs["plugin list"] = .init(status: 0, output: "[]", errors: "")
+        let board = AgentPluginsBoard(plugins: { kind in
+            if kind == .antigravity { return AntigravityPluginsHarness(program: program, run: antigravity.runner) }
+            return mac.hasClaude ? ClaudePluginsHarness(tools: ClaudeToolsHarness(program: program, run: claude.runner)) : nil
+        }, tools: { _ in agent })
+        AgentPluginInside.testFetch = { asked in
+            var contents = ProjectPluginContents()
+            switch asked.source.path {
+            case "/c/format" where asked.market != .antigravity: contents.hooks = [.init(event: "PostToolUse", command: "node a.js")]
+            // (Only Antigravity knows this list.)
+            case "/c/maps" where asked.market == .antigravity: contents.hooks = [.init(event: ProjectPluginContents.Hook.fetched, command: "x")]
+            case "/c/odd": throw AgentToolsFailure("Aere can’t read it.")
+            default: break
+            }
+            return ProjectPluginDownload(folder: home.appendingPathComponent("over-\(UUID().uuidString)/plugin", isDirectory: true), source: asked.source, contents: contents)
+        }
+        addTeardownBlock { MainActor.assumeIsolated { AgentPluginInside.testFetch = nil } }
+
+        has(#"""
+        {"id":"docs@own","scope":"user","installPath":"/c/docs"}, {"id":"format@own","scope":"project","installPath":"/c/format"},
+        {"id":"format@own","scope":"user","installPath":"/c/format"}, {"id":"maps@own","scope":"user","installPath":"/c/maps"},
+        {"id":"odd@own","scope":"user","installPath":"/c/odd"}, {"id":"verbs@builtin","scope":"user"}
+        """#)
+        let runs = try await board.runsFromClaude()
+        XCTAssertEqual(runs, [.init(name: "Format", times: "after the agent does something"), .init(name: "Maps", times: "when Antigravity fetches programs for it"), .init(name: "Odd")])
+        XCTAssertEqual(AgentPluginsBoard.bringOverQuestion(runs), "Bring Claude Code’s plugins over to Antigravity? Format runs a script by itself after the agent does something. "
+            + "Maps runs a script by itself when Antigravity fetches programs for it. Aere can’t tell what Odd runs.")
+        let many = (1...7).map { AgentPluginsBoard.Runs(name: "P\($0)", times: "when a chat starts") }
+        XCTAssertTrue(AgentPluginsBoard.bringOverQuestion(many).hasSuffix("P5 runs a script by itself when a chat starts. So do P6 and P7."), "all are named")
+
+        let page = AgentPluginsPage(frame: .zero, board: board)
+        func imports() -> Int { antigravity.calls.count { $0 == ["plugin", "import", "claude"] } }
+        await page.bringOver().value
+        await board.settled(.antigravity)
+        XCTAssertEqual(imports(), 0, "not before the person said yes")
+        ItemDeleteConfirm.last?.cancel()
+        await board.settled(.antigravity)
+        XCTAssertEqual(imports(), 0)
+        await page.bringOver().value
+        ItemDeleteConfirm.last?.confirm()
+        await board.settled(.antigravity)
+        XCTAssertEqual(imports(), 1)
+
+        // Nothing runs by itself: no question.
+        has(#"{"id":"docs@own","scope":"user","installPath":"/c/docs"}"#)
+        await page.bringOver().value
+        await board.settled(.antigravity)
+        XCTAssertEqual(imports(), 2)
+
+        mac.hasClaude = false
+        do {
+            _ = try await board.runsFromClaude()
+            XCTFail("it isn't there")
+        } catch { XCTAssertEqual(error.localizedDescription, "Claude Code isn’t on this Mac.") }
+    }
+
     func testTheMarketplacesCardsAreReadInTheirOrder() {
         let grid = AgentPluginGridView(), listings = ["b", "a", "c"].map { ProjectPluginListing(id: $0, name: $0, summary: "", offers: []) }
         func read() -> [String] {
@@ -882,6 +958,15 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         off = ProjectSharedTools.leftOut(in: project.id)
         XCTAssertFalse(github.isOn(off))
         XCTAssertTrue(github.isOn(for: .antigravity, off))
+        XCTAssertFalse(github.isGone(off), "Antigravity still has it")
+        let tile = ProjectContextTileView(itemID: "x", kind: "agentItem"), notes = items[1]
+        tile.show(github, off: off, at: 0) {}
+        XCTAssertTrue(tile.offLabel.isHidden, "so it isn't off here")
+        XCTAssertTrue(ProjectSharedTools.turn(false, notes.parts(), in: project.id))
+        off = ProjectSharedTools.leftOut(in: project.id)
+        XCTAssertTrue(notes.isGone(off))
+        tile.show(notes, off: off, at: 1) {}
+        XCTAssertFalse(tile.offLabel.isHidden)
     }
 
     /// What a phone is told before an update: only what the new version does by itself and the one that is here doesn't.
