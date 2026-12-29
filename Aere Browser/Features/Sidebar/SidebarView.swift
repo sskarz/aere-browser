@@ -1257,6 +1257,34 @@ final class ChromeHeaderView: NSView {
     let reloadStopButton = ScribbleIconButton(glyph: .reload, identifier: "aere.navReloadStopButton", label: "Reload")
     private var binding: ObservationLoop?
 
+    /// (2026-12-27) While the Library is open the window's buttons stay in its corner, at this row's start, and the others are
+    /// over the sidebar beside it.
+    struct Spread: Equatable {
+        /// The row over the sidebar (this view's coordinates).
+        var buttons: NSRect
+        /// How far the two are apart (0...1): the sidebar button takes the window's buttons' place.
+        var part: CGFloat
+        /// 0: there is no sidebar to be over.
+        var alpha: CGFloat
+    }
+    var spread: Spread? {
+        didSet {
+            guard spread != oldValue else { return }
+            let alpha = spread?.alpha ?? 1
+            for button in [sidebarToggle, backButton, forwardButton, reloadStopButton] where button.alphaValue != alpha {
+                button.alphaValue = alpha
+                button.isHidden = alpha <= 0
+            }
+            needsLayout = true
+        }
+    }
+
+    /// Between its two parts the row is the Library's.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self && spread != nil ? nil : hit
+    }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         [trafficLights, sidebarToggle, backButton, forwardButton, reloadStopButton].forEach(addSubview)
@@ -1300,12 +1328,14 @@ final class ChromeHeaderView: NSView {
         let h = bounds.height
         trafficLights.frame = NSRect(x: 0, y: (h - 16) / 2, width: TrafficLightsView.fittingWidth, height: 16)
         // (ui-fixes) A narrow sidebar (the resizable minimum) tightens the buttons so they still fit side by side.
-        let tight = bounds.width < 200
+        let row = spread?.buttons ?? bounds
+        let tight = row.width < 200
         let size: CGFloat = tight ? 24 : 28
         let gap: CGFloat = tight ? 0 : 2
         let y = (h - size) / 2
-        sidebarToggle.frame = NSRect(x: trafficLights.frame.maxX + (tight ? 6 : 12), y: y, width: size, height: size)
-        reloadStopButton.frame = NSRect(x: bounds.width - size, y: y, width: size, height: size)
+        let besideLights = trafficLights.frame.maxX + (tight ? 6 : 12)
+        sidebarToggle.frame = NSRect(x: row.minX + besideLights * (1 - (spread?.part ?? 0)), y: y, width: size, height: size)
+        reloadStopButton.frame = NSRect(x: row.maxX - size, y: y, width: size, height: size)
         forwardButton.frame = NSRect(x: reloadStopButton.frame.minX - size - gap, y: y, width: size, height: size)
         backButton.frame = NSRect(x: forwardButton.frame.minX - size - gap, y: y, width: size, height: size)
     }

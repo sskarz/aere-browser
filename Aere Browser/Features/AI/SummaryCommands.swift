@@ -412,7 +412,10 @@ extension BrowserWindowController {
                                                name: AIService.statusDidChangeNotification, object: nil)
         findSession.bar.onToggleAsk = { [weak self] on in self?.findAskModeChanged(on) }
         findSession.bar.onAsk = { [weak self] question in self?.askPage(question) }
-        rootView.sidebar.onAI = { [weak self] in self?.summarisePage() }
+        rootView.sidebar.onAI = { [weak self] in
+            self?.leaveLibrary()
+            self?.summarisePage()
+        }
         updatePageAIControls()
     }
 }

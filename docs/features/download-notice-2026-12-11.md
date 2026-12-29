@@ -26,7 +26,7 @@ When the run lands (the last download stops and one of them finished in it, the 
 
 (2026-12-13) The tag also carries a button for one download: Pause while it runs, Resume once paused ("Paused"), Try Again after a failure; see `download-pause-retry-2026-12-13.md`.
 
-Clicking the tag (or VoiceOver's press) opens the Downloads card (`showDownloads()`), which folds the tag.
+(2026-12-27) Clicking the tag (or VoiceOver's press) opens the [recent downloads](downloads-menu.md), and the tag grows into them.
 
 With the sidebar collapsed and not slid in, the tag waits at the page card's **bottom corner on the sidebar's side** with its tail pointing at the window edge the sidebar comes from, and the slip flies there.
 
@@ -41,7 +41,7 @@ With the sidebar collapsed and not slid in, the tag waits at the page card's **b
 ## Tests
 
 `BrowserShellE2ETests+DownloadActivity.swift`:
-- `testDownloadStartFliesIntoButtonAndTagFollowsItToDone`: a real slow download → one flight, one gulp, the tag `running` over the button with the file and `BIN`, its tail at the button; progress follows; a small file finishes and the slow one is cancelled → `done`, "Saved to Downloads", `aere-sample.txt`; pressing the tag opens the Downloads card and hides the tag.
+- `testDownloadStartFliesIntoButtonAndTagFollowsItToDone`: a real slow download → one flight, one gulp, the tag `running` over the button with the file and `BIN`, its tail at the button; progress follows; a small file finishes and the slow one is cancelled → `done`, "Saved to Downloads", `aere-sample.txt`; pressing the tag opens the recent downloads in its place.
 - `testDownloadTagSitsAtCardCornerWithSidebarCollapsedAndFoldsAfterHold`: collapsed sidebar → tail `.leading`, the tag inside the page card's bottom-left; it folds by itself after the hold.
 - `testDownloadNoticeMotionCurves`: flight / spring / fold / gulp curves start and end at rest, the spring overshoots, badges.
 

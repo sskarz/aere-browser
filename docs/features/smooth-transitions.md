@@ -12,6 +12,8 @@ throughout the browser and make sure they have smooth animations." Of two mockup
 | The panel fills the page (⤢) and goes back | Its left edge runs over the page and stops there (what is at its edges would leave the card past the mark); its buttons stay where they are. |
 | Threads, Context and Artifacts; a thread opened in the panel and ‹ | The old list goes 36 pt one way and the new one comes from the other; the tab's underline is written again. |
 | Rows that come, go or change places (threads, Resolved folded, a filter, the sidebar, Favorites, Spaces, projects) | The ones that stay glide, new ones come in, gone ones fade where they were. |
+| The Library | Comes in at the window's edge and pushes the sidebar and the page aside ([more](library-push.md)). |
+| Recent downloads | Open out of the shelf button, or the download's note grows into them ([more](downloads-menu.md)). |
 | Tabs \| Agents | The switch's ink face slides, each word turning as it passes; the list goes along. |
 | Now playing, the update card, developer bar, page tools | Rise in or sink out; the list between them makes room. |
 | A web page, the start page, a chat, a Sketchbook or a note in the page card; another project's page | Cross-fade (0.13 s). |
@@ -26,7 +28,7 @@ Reduce Motion: things fade (at most 0.1 s), nothing moves.
 ## How
 
 - **`InkSettle`** (`Design/InkSettle.swift`, tokens in `AereMotion.Timing.InkSettle`): note where things are
-  (`place(of:)`), make the change and lay out, `glide` each view from its old place, `arrive` or `fadeIn` what is new, let an
+  (`place(of:)`), make the change and lay out, `glide` each view from its old place, `arrive` or `fadeIn` what is new (`grow` it out of a point), let an
   `InkGhostView` `leave` for what is gone, `start()`. Four feels: `.page` (0.98: no overshoot) for a panel that fills the page, `.far` (0.80) for the message box on its way down, `.panel` (damping 0.70, 20 rad/s, 0.55 s) for what is as tall as
   the page, `.quiet` (0.86, 24 rad/s, 0.34 s) for the rest.
 - **The model never waits.** Frames, hidden flags and accessibility are final at once. Only layers move, on keyframes of a

@@ -20,7 +20,7 @@ extension BrowserShellE2ETests {
         let downloads = browser.engine.downloads
         let button = try XCTUnwrap(driver.findView(identifier: "aere.sidebar.libraryButton", in: window) as? DownloadsActivityButton)
         XCTAssertEqual(button.accessibilityValue() as? String, "idle")
-        XCTAssertEqual(button.toolTip, "Library")
+        XCTAssertEqual(button.toolTip, "Downloads and Library")
         XCTAssertFalse(button.isHidden, "(2026-12-14) The Library button is always in the footer")
 
         // Running: the button says so (value, tooltip, VoiceOver label); under the test host it never ticks.
@@ -30,7 +30,7 @@ extension BrowserShellE2ETests {
         browser.rootView.layoutSubtreeIfNeeded()
         XCTAssertLessThan(button.frame.maxX, browser.rootView.sidebar.newSpaceButton.frame.minX + 0.5, "just left of the +")
         XCTAssertTrue(button.toolTip?.hasPrefix("Downloading") == true, "tooltip: \(button.toolTip ?? "nil")")
-        XCTAssertEqual(button.accessibilityLabel(), "Library")
+        XCTAssertEqual(button.accessibilityLabel(), "Downloads and Library")
         XCTAssertEqual(button.accessibilityHelp(), button.toolTip)
         XCTAssertFalse(button.isClockRunning, "No animation clock under the XCTest host")
         let slow = try XCTUnwrap(downloads.items.first { $0.filename == "slow-large.bin" })
@@ -50,13 +50,13 @@ extension BrowserShellE2ETests {
         let unseen = await waitUntil { button.accessibilityValue() as? String == "unseen" }
         XCTAssertTrue(unseen, "A finished file not yet seen leaves the red dot")
         XCTAssertEqual(button.landingRequests, landingsBefore + 1)
-        XCTAssertEqual(button.toolTip, "Library — 1 new download")
+        XCTAssertEqual(button.toolTip, "1 new download")
         saveSnapshot(window: window, "download-activity-unseen")
 
-        // Opening the card marks it seen; the finished row's folder button says what it does.
+        // Opening the menu marks it seen; the finished row's folder button says what it does.
         XCTAssertTrue(driver.pressElement(identifier: "aere.sidebar.libraryButton", in: window))
         let seen = await waitUntil { button.accessibilityValue() as? String == "idle" }
-        XCTAssertTrue(seen, "Seeing Downloads in the drawer clears the dot")
+        XCTAssertTrue(seen, "Seeing it in the menu clears the dot")
         XCTAssertFalse(button.isHidden, "The Library button stays")
         let reveal = try XCTUnwrap(driver.findView(identifier: self.downloadID(.reveal, "aere-sample.txt"), in: window))
         XCTAssertEqual(reveal.toolTip, "Show in Finder", "A finished download never offers to cancel on hover")
@@ -103,7 +103,7 @@ extension BrowserShellE2ETests {
 extension BrowserShellE2ETests {
     /// A download that starts flies into the Downloads button (landing at once under the host), which gulps it, and
     /// the tag springs out above the button with the file; when it lands the tag says "Saved to Downloads"; clicking
-    /// the tag opens the Downloads card and folds the tag.
+    /// the tag opens the recent downloads, which take its place.
     func testDownloadStartFliesIntoButtonAndTagFollowsItToDone() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
@@ -148,8 +148,10 @@ extension BrowserShellE2ETests {
         XCTAssertGreaterThanOrEqual(tag.stampCount, 1)
         saveSnapshot(window: window, "download-notice-done")
 
-        // The tag opens the Downloads card and folds.
+        // The tag opens the recent downloads and is gone.
         XCTAssertTrue(tag.accessibilityPerformPress())
+        XCTAssertNotNil(browser.downloadsMenu)
+        XCTAssertNil(browser.libraryCard, "Not the whole Library")
         XCTAssertNotNil(driver.findView(identifier: self.downloadID(.reveal, "aere-sample.txt"), in: window))
         XCTAssertEqual(tag.stateDescription, "hidden")
         browser.dismissOverlay()
