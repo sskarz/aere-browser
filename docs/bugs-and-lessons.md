@@ -7079,7 +7079,16 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testAMessageUnderAnAskPersonQuestionIsTheOnlyAnswer`, `testAMessageUnderCodexsQuestionGoesBackInItsForm`, `testAMessageUnderAQuestionThatHoldsTheTurnAnswersIt`, `testWhatAMessageDoesNotAnswer`, `testAMessageUnderAskPersonsCardAnswersIt` (Mac), `testAMessageUnderAQuestionIsItsAnswer` (Linux).
 - **Lesson:** Two places to write on one screen are one conversation to the person. Whatever is asked there can be answered in either.
 
-### 2477. Nobody could tell whether a chat ran on a plan or on an API key (2026-12-27)
+### 2477. Opening the marketplace crashed Aere, only in a released build (2026-12-29)
+- **Area:** Swift concurrency, Release builds
+- **Symptom:** Issues #451 and #454: `__cxa_pure_virtual`, or a bad access in `swift::TaskGroup::offer`, on a background thread with no frame of Aere's in it. Every test passed. An optimized `main` crashed in 3 of 5 fresh starts, with both stacks.
+- **Root Cause:** Swift 6.4.4 with `-O`. A task group's child returned a tuple from both its `do` and its `catch`, with the same value first (`(path, .success(…))`, `(path, .failure(…))`). The optimizer dropped the store of `path` where nothing was thrown. A tuple whose `String` is empty memory reads as nil, which is how a group says that it is done: the group was taken down while its other children still ran, and their answers went to a group that was gone. With an `Int` first nothing crashes, but the number is wrong. It isn't only groups: a plain `Task` or `Task.detached` of that shape loses the value too.
+- **Files / Symbols:** `ProjectMarketplace.codexPublicList`, `CodexManifestReads`.
+- **Fix / Mitigation:** The children return nothing and leave what they read behind a lock. No other task in the app or the iPhone apps has that shape.
+- **Verification:** A copy of the old code built with `-O` ended early in 300 of 300 rounds and stopped 10 of 17 runs; the new one lost nothing. `testOpenAIsManifestsAreAskedForEightAtATime`, `testCancellingOpenAIsMarketplaceStopsAskingForManifests` (unit tests are built without `-O`, so they can't see the fault itself).
+- **Lesson:** Don't return a tuple from both a `do` and its `catch` in a task: put the outcome in a variable and return once. A crash that no test sees may be the optimizer's: `tools/playtest/pt build --release` is optimized like the one people get.
+
+### 2478. Nobody could tell whether a chat ran on a plan or on an API key (2026-12-27)
 - **Area:** the agents' message box and model menu, Aere Agents
 - **Symptom:** The same model on the OpenCode Go plan and on a key looked the same; Claude Code used a key from the shell instead of the subscription without a word.
 - **Root Cause:** The narrow box cut the provider off the model's name, and what the agents say about the account was read for the usage meter only.
