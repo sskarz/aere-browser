@@ -156,6 +156,15 @@ struct LookTests {
         #expect(try await ask(both, "return window.__aereLook.mode + getComputedStyle(document.documentElement).filter") == "nativenone")
     }
 
+    /// sentry.io's menu: black by its color, white by the gradient that lies over it.
+    @Test func aWhiteGradientOverBlackTurnsWithItsWords() async throws {
+        let web = try await page(Self.light + "<style nonce=a>nav{color:#181225;background:#000 linear-gradient(to right,#fff,#fff)}</style><nav>Pricing</nav>", isDark: true)
+        #expect(try await ask(web, "return String(document.querySelector('nav').getAttribute('data-aere-look'))") == "null")
+        // Its words come out light.
+        let ink = try #require(try await ask(web, "return getComputedStyle(document.querySelector('nav')).color.match(/\\d+/g).slice(0, 3).join(' ')")).split(separator: " ").compactMap { Double($0) }
+        #expect(PhoneLookScript.seen(red: ink[0] / 255, green: ink[1] / 255, blue: ink[2] / 255, soft: PhoneLookScript.soft).green > 0.6)
+    }
+
     /// apple.com says "only light". What a person chooses for one site counts more.
     @Test(arguments: ["<meta name=color-scheme content='only light'>", "<style nonce=a>:root{color-scheme:light only}</style>"]) func aPageThatAsksToStayLightTurnsOnlyWhenChosen(asks: String) async throws {
         let web = try await page(asks + Self.light, isDark: true)

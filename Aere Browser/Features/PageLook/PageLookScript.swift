@@ -304,13 +304,22 @@ nonisolated enum PageLookScript {
       //</walk>
       /// An icon cut out of its block by a mask: the block's ground is its ink, and turns like one.
       const isMask = (el, style) => (style.maskImage || style.webkitMaskImage || 'none') !== 'none' && style.backgroundImage === 'none' && el.childElementCount === 0 && !el.textContent.trim();
+      /// The same of a gradient that hides the ground under it, if all of its colours say the same: a menu written white over
+      /// black (Sentry). null: it doesn't say.
+      const shadeState = (style) => {
+        const image = style.backgroundImage;
+        if (!image.includes('gradient(') || !/^(auto|cover|100% 100%)$/.test(style.backgroundSize) || /text/.test(style.webkitBackgroundClip)) { return null; }
+        const parts = image.split('gradient(').length === 2 && !image.includes('url(') ? image.match(/(?:rgba?|hsla?|color|lab|lch|oklab|oklch)\([^()]*\)/g) || [] : [];
+        const all = parts.map(parse);
+        return all.length && all.every((c) => c && c.a > 0.95 && groundFits(c) === groundFits(all[0])) ? groundFits(all[0]) : null;
+      };
       /// Whether `el` stays as its makers coloured it: by its own ground, else as what it stands on (`kept`).
       const keeps = (el, style, color, kept, ink) => {
         // Body's ground is the page's, unless the root has one of its own.
         if (el === document.body && (veiled || !ground(getComputedStyle(document.documentElement)))) { return kept; }
         // What stands on a picture of its own stays as it was made, whatever colour is under the picture.
         if (isCovered(style)) { return true; }
-        const fits = groundState(style.backgroundColor);
+        const own = groundState(style.backgroundColor), fits = own === null ? null : shadeState(style) ?? own;
         // A see-through box on a picture (a field on Netflix's first screen) is part of how that was made.
         if (fits !== null) { return fits || (kept && parse(style.backgroundColor).a < 0.95 && el.offsetWidth < innerWidth / 2 && el.offsetHeight < innerHeight / 2); }
         // Light words on a ground that turns dark stand on something we can't see: a picture behind them. (Not a button's
