@@ -1,5 +1,5 @@
 @testable import Aere_Browser
-import AereAgentKit
+@testable import AereAgentKit
 import Foundation
 import XCTest
 
@@ -18,7 +18,6 @@ extension AgentPaneUnitTests {
         let scratch = try makeScratch()
         let flags = ["--auth-required", "--own-key", Self.key]
         var launch = try fakeLaunch(flags, scratch: scratch)
-        XCTAssertFalse(launch.arguments.contains("signInKey"))
         launch.signInKey = Self.key
         let options = AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]))
         let client = ACPClient(launch: launch)
@@ -95,6 +94,41 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(AgentOwnKey.variable(of: .claude), "ANTHROPIC_API_KEY")
         XCTAssertNil(AgentOwnKey.variable(of: .antigravity))
         for kind in [AgentPaneAgentKind.opencode, .copilot] { XCTAssertNil(AgentOwnKey.service(of: kind)) }
+    }
+
+    /// What each start gets of what is saved: Claude Code its variable, Antigravity its sign-in, nobody else anything.
+    func testAStartGetsTheKeyThatWasSaved() async throws {
+        func plan(_ kind: AgentPaneAgentKind, _ environment: [String: String] = ["PATH": "/usr/bin"]) -> AgentPaneLauncher.Plan {
+            .init(kind: kind, protocolKind: .acp, executable: URL(fileURLWithPath: "/usr/bin/true"), arguments: [], keyVariable: nil, loginPath: nil, environment: environment)
+        }
+        AgentCredentials.shared.resetForTests(store: InMemoryAgentCredentialStore(authorizer: NoToEverything()))
+        addTeardownBlock { await MainActor.run { AgentCredentials.shared.resetForTests() } }
+        let nothing = try await AgentPaneLauncher.ownKey(for: plan(.claude))
+        XCTAssertNil(nothing, "it goes on with its own sign-in")
+        let store = AgentCredentials.shared.store
+        for (kind, provider) in [(AgentPaneAgentKind.claude, AgentProvider.anthropic), (.antigravity, .gemini)] {
+            let saved = await store.save(AgentCredential(secret: Self.key, metadata: [:]), provider: provider, account: AgentAccountCatalog.account(ofAgent: kind.rawValue), profileID: AgentAccountCatalog.thisMac)
+            XCTAssertTrue(saved)
+            let own = try await AgentPaneLauncher.ownKey(for: plan(kind))
+            XCTAssertEqual(own, Self.key, kind.rawValue)
+        }
+        let decided = try await AgentPaneLauncher.ownKey(for: plan(.claude, ["ANTHROPIC_API_KEY": "the person's own"]))
+        XCTAssertNil(decided)
+        for kind in [AgentPaneAgentKind.codex, .opencode, .copilot] {
+            let own = try await AgentPaneLauncher.ownKey(for: plan(kind))
+            XCTAssertNil(own, kind.rawValue)
+        }
+        XCTAssertEqual(AgentPaneLauncher.handing(Self.key, to: plan(.claude)).environment, ["PATH": "/usr/bin", "ANTHROPIC_API_KEY": Self.key])
+        XCTAssertEqual(AgentPaneLauncher.handing(Self.key, to: plan(.antigravity)), plan(.antigravity))
+        XCTAssertEqual(AgentPaneLauncher.handing(nil, to: plan(.claude)), plan(.claude))
+    }
+
+    /// Cut in the middle by the length an agent's words may have, it is still found.
+    func testAKeyIsFoundInWordsThatWereCut() {
+        let words = AgentChatText.line(String(repeating: "x", count: 280) + " " + Self.key)
+        XCTAssertFalse(words.contains(Self.key))
+        XCTAssertTrue(AgentChatText.mayHold(Self.key, in: words))
+        XCTAssertFalse(AgentChatText.mayHold(Self.key, in: "That key isn't valid."))
     }
 
     /// As the iPhone is told: Codex signs out of ChatGPT for a key, and never says which one it has.

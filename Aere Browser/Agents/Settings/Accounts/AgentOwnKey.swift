@@ -21,6 +21,9 @@ import AereAgentKit
 import Foundation
 
 nonisolated enum AgentOwnKey {
+    /// An agent got a key, another one or none, here or from a phone. `object`: its `AgentPaneAgentKind.rawValue`.
+    static let didChange = Notification.Name("aere.agentOwnKey.didChange")
+
     /// The agents that take one, as Settings lists them.
     static let kinds: [AgentPaneAgentKind] = [.claude, .codex, .antigravity]
 
@@ -92,7 +95,7 @@ extension AgentCredentials {
             guard outcome == .saved else { return outcome }
         }
         AgentPaneSignInMemory.set(kind, needsSignIn: false)
-        RemoteHostSignIns.shared.keyChanged(kind)
+        keyChanged(kind)
         return .saved
     }
 
@@ -100,15 +103,20 @@ extension AgentCredentials {
     func removeOwnKey(of kind: AgentPaneAgentKind) async -> Bool {
         guard let service = AgentOwnKey.service(of: kind) else { return false }
         if kind == .codex {
-            // Signed in with ChatGPT meanwhile: that stays.
-            guard case .state(.apiKey) = await codexAccount() else { return true }
+            // Signed in with ChatGPT meanwhile: that stays. No answer isn't one: it may still have the key.
+            guard case .state(let state) = await codexAccount() else { return false }
+            guard state == .apiKey else { return true }
             guard let launch = await codexLaunch(), (try? await CodexAccount.signOut(launch: launch)) != nil else { return false }
             AgentPaneSignInMemory.set(.codex, needsSignIn: true)
         } else {
             _ = await store.remove(provider: service.provider, account: AgentAccountCatalog.account(ofAgent: kind.rawValue), profileID: AgentAccountCatalog.thisMac)
             if await ownKeyInfo(of: kind) != nil { return false }
+            // It may never have had an account. (Antigravity doesn't say, only when a chat starts.)
+            if kind == .claude, let route = await AgentPaneServices.launcher?.signInRoute(kind), await RemoteHostSignIns.account(route) == .signedOut {
+                AgentPaneSignInMemory.set(kind, needsSignIn: true)
+            }
         }
-        RemoteHostSignIns.shared.keyChanged(kind)
+        keyChanged(kind)
         return true
     }
 
@@ -116,7 +124,14 @@ extension AgentCredentials {
     func forgetOwnKey(of kind: AgentPaneAgentKind) async {
         guard let info = await ownKeyInfo(of: kind) else { return }
         _ = await store.remove(provider: info.provider, account: info.account, profileID: AgentAccountCatalog.thisMac)
-        await RemoteHostKeys.look()
+        NotificationCenter.default.post(name: AgentOwnKey.didChange, object: kind.rawValue)
+        // (Not waited for: Codex is asked too, and the person is waiting.)
+        Task { await RemoteHostKeys.look() }
+    }
+
+    private func keyChanged(_ kind: AgentPaneAgentKind) {
+        RemoteHostSignIns.shared.keyChanged(kind)
+        NotificationCenter.default.post(name: AgentOwnKey.didChange, object: kind.rawValue)
     }
 
     /// The agents' own keys as rows of "Your own keys". `codex`: what Codex says about its account, where somebody asked it already.

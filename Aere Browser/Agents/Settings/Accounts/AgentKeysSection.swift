@@ -56,7 +56,7 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
     /// Ollama / LM Studio answering on this Mac (the menu offers them).
     private(set) var foundServers: [AgentLocalServer] = []
     /// What Codex said of its account (the page passes it on from Codex's own line: asking starts Codex).
-    var codex: CodexAccountState? { didSet { if codex != oldValue, keyRows != nil { reload() } } }
+    var codex: CodexAccountState? { didSet { if codex != oldValue, loadedAt != nil { reload() } } }
     /// Codex got a key or lost it: its line asks it again.
     var onCodexChanged: (() -> Void)?
     private var target: AgentCredentials.Target?
@@ -87,6 +87,7 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             ScribbleLabels.identify(label, "aere.settings.agents.keys.column.\(key)", label: title)
             columnLabels.append(label)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(ownKeyChanged), name: AgentOwnKey.didChange, object: nil)
         card.onAdd = { [weak self] in self?.cardAddPressed() }
         card.onSaveAnyway = { [weak self] in self?.cardAddPressed(saveAnyway: true) }
         card.onCancel = { [weak self] in self?.closeCard() }
@@ -95,6 +96,15 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         card.addressKeyField.delegate = self
         ([noteLabel, profileLabel, addPicker, emptyLabel, card] + columnLabels).forEach(addSubview)
         render()
+    }
+
+    /// Here, in an agent's sign-in sheet or from a phone.
+    @objc private func ownKeyChanged(_ note: Notification) {
+        guard loadedAt != nil, let kind = (note.object as? String).flatMap(AgentPaneAgentKind.init(rawValue:)) else { return }
+        // Checked anew since, or gone.
+        liveChecks[kind.rawValue] = nil
+        if kind == .codex { onCodexChanged?() }
+        reload()
     }
 
     // MARK: Loading
@@ -317,10 +327,7 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
                 // A fresh answer replaces whatever an earlier check of this service showed (a stale "Key was refused").
                 self.liveChecks[id] = nil
                 self.closeCard()
-                if kind.agent == .codex {
-                    self.onCodexChanged?()
-                    self.codex = .apiKey
-                }
+                if kind.agent == .codex { self.codex = .apiKey }
                 // Saved for `target`; a newer profile's load (if the window changed meanwhile) is left alone.
                 if self.target == target { self.reload() }
             }
@@ -378,11 +385,11 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             guard let self, self.agentsOn, self.target == target || row.agent != nil else { return }
             Task { [weak self] in
                 if let kind = row.agent {
-                    let isGone = await AgentCredentials.shared.removeOwnKey(of: kind)
-                    if kind == .codex, isGone {
-                        self?.onCodexChanged?()
-                        self?.codex = .signedOut
+                    guard await AgentCredentials.shared.removeOwnKey(of: kind) else {
+                        ItemUndoToast.say("\(AereAgent(kind: kind).displayName)’s key couldn’t be removed. Try again.", in: self?.window)
+                        return
                     }
+                    if kind == .codex { self?.codex = .signedOut }
                 } else {
                     await AgentCredentials.shared.remove(service.option, profileID: target.id)
                 }

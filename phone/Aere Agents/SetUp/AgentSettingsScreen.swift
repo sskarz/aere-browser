@@ -8,6 +8,7 @@
 
 import AereAgentKit
 import AerePhoneKit
+import Foundation
 import SwiftUI
 
 struct AgentSettingsScreen: View {
@@ -40,12 +41,16 @@ struct AgentSettingsScreen: View {
                 if let mode = options.first(where: { $0.kind == "mode" }) { modes(of: mode, keepsOwn: agent?.keepsOwnMode == true, name: name).disabled(!link.isOn).transition(.opacity) }
             } else if !signsIn, link.troubleText == nil, app.looksForOptions(of: .agent(mac: link.id, kind)) {
                 LoopMark(side: 26).frame(maxWidth: .infinity, minHeight: 92).accessibilityLabel("Loading").transition(.opacity)
+            } else if agent == nil, link.isOn, link.shownSettings != nil {
+                Text("It isn\u{2019}t on that Mac any more.").soft().frame(maxWidth: .infinity, minHeight: 92).transition(.opacity)
             }
             if let keys = agent?.keys {
-                if keys.isSignIn == true { account(keys, name: name, isSignedOut: signsIn).transition(.opacity) } else { self.keys(keys, name: name).transition(.opacity) }
+                if keys.isSignIn == true { account(keys, name: name).transition(.opacity) } else { self.keys(keys, name: name).transition(.opacity) }
             }
         }
         .motion(value: signsIn)
+        .motion(value: link.troubleText == nil)
+        .motion(value: link.isSignedOut(kind))
         .motion(value: options.map(\.id))
         .motion(value: agent?.keys)
         .task { await link.followSettings() }
@@ -72,13 +77,14 @@ struct AgentSettingsScreen: View {
                 let look = AgentModeLook(value: choice.value, name: choice.name), isPicked = !keepsOwn && choice.value == option.value
                 let isFree = choice.onlyThere == true && !isPicked, isThere = isFree && !link.takesFreeModes
                 SettingsChoice(name: RemoteOption.short(choice.name), line: isThere ? "Only on the Mac" : choice.line, isPicked: isPicked) { ModeMark(look: look ?? .asks, side: 24).opacity(look == nil ? 0 : 1) } action: {
+                    guard !isPicked else { return }
                     guard isFree else { return set(choice.value, for: option) }
                     warning = FreeMode(link: link, agent: name, value: choice.value, name: choice.name) { set(choice.value, for: option, isSure: true) }
                 }
                 .foregroundStyle(look == .free ? Color.signal : .ink)
                 .disabled(isThere)
             }
-            SettingsChoice(name: "\(name)\u{2019}s own default", isPicked: keepsOwn) { PenMark(.gear, side: 22).frame(width: 24) } action: { set(nil, for: option) }
+            SettingsChoice(name: "\(name)\u{2019}s own default", isPicked: keepsOwn) { PenMark(.gear, side: 22).frame(width: 24) } action: { if !keepsOwn { set(nil, for: option) } }
         }
     }
 
@@ -89,10 +95,12 @@ struct AgentSettingsScreen: View {
     // MARK: Its account and keys
 
     /// An agent has one account, or a key in its place.
-    private func account(_ keys: RemoteKeys, name: String, isSignedOut: Bool) -> some View {
+    private func account(_ keys: RemoteKeys, name: String) -> some View {
         SettingsGroup(title: "Account") {
             if let key = keys.kept.first { self.key(key, in: keys, name: name, called: "Your API key") } else {
-                if !isSignedOut { SettingsLine(name: "Signed in", note: link.usage(of: kind)?.plan, leads: false) { PenMark(.check, side: 20) } }
+                if !link.isSignedOut(kind) { SettingsLine(name: "Signed in", note: link.usage(of: kind)?.plan, leads: false) { PenMark(.check, side: 20) } }
+                // (Otherwise its card is above, with Sign In.)
+                else if link.signInOffer(kind) == nil, link.isFresh { SettingsLine(name: "Signed out", note: "Sign in on the Mac", leads: false) { AgentMark(kind: kind, side: 20) } }
                 if let service = keys.offered.first { add("Use an API Key", KeyAsk(link: link, kind: kind, agent: name, keys: keys, service: service)) }
             }
         }
@@ -155,7 +163,9 @@ struct AgentOptionScreen: View {
                 .padding(.vertical, 3)
                 .onInk()
                 .disabled(!link.isOn)
-            } else if option != nil { Text("Nothing found").soft().frame(maxWidth: .infinity, minHeight: 92) }
+            } else if option != nil { Text("Nothing found").soft().frame(maxWidth: .infinity, minHeight: 92) } else if link.isOn, link.shownSettings != nil {
+                Text("There is nothing to choose here now.").soft().multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 92)
+            }
         }
         .task { await link.followSettings() }
         .tells($problem)

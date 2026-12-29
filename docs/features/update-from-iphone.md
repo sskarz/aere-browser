@@ -5,7 +5,7 @@ nobody sits at. Aere updates itself there too, when nobody would notice: [update
 
 ## What the person sees
 
-On that Mac's card in "Your Macs":
+On that Mac's page in Settings:
 
 - "Connected · Beta 53": which Aere runs there. A build doesn't know what people call it, so it is there only for a version that came as an
   update (`AereUpdateCenter.runningName`).

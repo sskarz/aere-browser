@@ -123,10 +123,11 @@ struct AskScreen: View {
     private var agent: String { link.chats[chat]?.state.agentName ?? "The agent" }
 
     private func allow(_ option: RemoteAsk.Option) {
-        // What comes after a plan may be a mode in which the agent never asks.
-        if shown?.tool.plan != nil, AgentModeLook(value: option.id, name: option.name) == .free {
+        // What comes after a plan may be a mode in which the agent never asks, and anything else may be allowed for good.
+        let isPlan = shown?.tool.plan != nil
+        if isPlan ? AgentModeLook(value: option.id, name: option.name) == .free : PhoneAsk.lasts(option) {
             let asked = shown?.id
-            return warning = FreeMode(link: link, agent: agent, value: option.id, name: option.name, isAnswer: true) { if !isOver, shown?.id == asked { answer(option.id, nil, as: option.id) } }
+            return warning = FreeMode(link: link, agent: agent, value: option.id, name: option.name, way: isPlan ? .plan : .forGood) { if !isOver, shown?.id == asked { answer(option.id, nil, as: option.id) } }
         }
         guard Owner.isAsked else { return answer(option.id, nil, as: option.id) }
         // (A key that is held down comes again and again.)

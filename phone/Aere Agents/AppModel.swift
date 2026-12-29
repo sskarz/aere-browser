@@ -92,7 +92,8 @@ struct NewMessage: Codable, Equatable {
     var ownCopy: Bool?
     /// Of a new thread: the model picked for it, for each agent. Never one for the chats after it.
     var models: [String: String]?
-    /// The mode in which it never asks that the person was warned of and picked for this message alone, for each agent.
+    /// The mode in which it never asks that the person was warned of and picked for this message alone, for each Mac and agent (as `picks`): the
+    /// warning was about that Mac.
     var modes: [String: String]?
     /// Of a new project that was asked for: what it is to be known by, and what was asked. The same when that is tried again.
     var asked: AskedProject?
@@ -463,7 +464,7 @@ final class AppModel {
         // (A project's models are picked in the project.)
         let to = next ?? addressee(in: box)
         var all = box == .newProject ? [] : options(of: to)
-        if case .agent(let mac, let kind)? = to, let mode = self[box].modes?[kind], shown[mac]?.takesFreeModes == true {
+        if case .agent(let mac, let kind)? = to, let mode = self[box].modes?["\(mac) \(kind)"], shown[mac]?.takesFreeModes == true {
             all = all.map { option in
                 guard option.kind == "mode", option.takes(mode) else { return option }
                 var option = option
@@ -503,7 +504,7 @@ final class AppModel {
             let isFree = !RemotePhoneLimits.mayPick(value, for: mode)
             guard !isFree || (isSure && mode.takes(value) && shown[mac]?.takesFreeModes == true) else { return }
             var own = self[box].modes ?? [:]
-            own[kind] = isFree && value != mode.usual ? value : nil
+            own["\(mac) \(kind)"] = isFree && value != mode.usual ? value : nil
             self[box].modes = own.isEmpty ? nil : own
             if isFree {
                 // The next chat starts in it only where that is what the Mac's chats do.
@@ -525,7 +526,10 @@ final class AppModel {
 
     /// How the chats of a Mac begin was changed in its settings: here it counts too, whatever was picked for the last one. `isSure`: as in `pick`.
     func usualChanged(_ value: String?, for option: String, of kind: String, on mac: UUID, isSure: Bool) {
-        if isSure, let value { startsFreely(value, option: option, of: kind, on: mac) } else { picks["\(mac) \(kind)"]?[option] = nil }
+        if isSure, let value { return startsFreely(value, option: option, of: kind, on: mac) }
+        picks["\(mac) \(kind)"]?[option] = nil
+        // It asks again: the next time it is told not to, the person is warned again.
+        if shown[mac]?.options(for: kind)?.first(where: { $0.id == option })?.kind == "mode" { sureModes = sureModes.filter { !$0.hasPrefix("\(mac) \(kind) ") } }
     }
 
     /// One of them only goes with a warning, which the person had: nothing else brings such a mode on screen here.
@@ -574,6 +578,12 @@ final class AppModel {
 
     func hand(_ chat: UUID, to next: Addressee, isItsOwn: Bool = false) {
         nextAgents[chat] = isItsOwn ? nil : next
+        if isItsOwn {
+            for box in Array(threadMessages.keys) {
+                guard case .chat(let mac, let project, let its) = box, its == chat || (its == nil && shown[mac]?.project(project)?.coordinator?.id == chat) else { continue }
+                self[box].modes = nil
+            }
+        }
         // What waits there for another agent to be signed in is for this one now.
         guard case .agent(let mac, _) = next else { return }
         shown[mac]?.takeBackWaiting(in: chat, forAnother: isItsOwn)
@@ -699,6 +709,12 @@ final class AppModel {
         if isWriting, !isGone { Keyboard.putAway() }
         writes = nil
         if self[box].isEmpty { self[box].addressee = nil }
+    }
+
+    /// The page goes, and nothing was written there: a mode in which an agent never asks was picked for a message that isn't coming.
+    private func dropFreeModes() {
+        if message.isEmpty { message.modes = nil }
+        for (box, written) in threadMessages where written.isEmpty && written.modes != nil { self[box].modes = nil }
     }
 
     func sendMessage() {
@@ -907,6 +923,7 @@ final class AppModel {
         (tabNow, pathsNow[new]) = (new, pages)
         pagesChanged()
         stopWriting()
+        dropFreeModes()
         isSideOut = false
         setup = nil
         searchesPage = false
@@ -918,6 +935,7 @@ final class AppModel {
         tabNow = new
         pagesChanged()
         stopWriting()
+        dropFreeModes()
         isSideOut = false
         setup = nil
         searchesPage = false

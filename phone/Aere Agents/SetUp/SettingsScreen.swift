@@ -58,6 +58,8 @@ struct SettingsScreen: View {
                 }
                 .padding(.horizontal, 6)
             }
+            .motion(value: links.map(\.id))
+            .motion(value: alerting.map(\.id))
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(for: SettingsPage.self) { page in
                 // (Taken off, on this page or by that Mac: there is nothing more to show of it.)

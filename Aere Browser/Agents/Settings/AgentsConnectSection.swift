@@ -430,7 +430,6 @@ final class AgentsConnectSection: AgentsSectionView {
             // Only a finished sign-in clears "Signed out": closing the sheet early leaves the row as it was.
             if signedIn {
                 AgentPaneSignInMemory.set(agent.paneKind, needsSignIn: false)
-                RemoteHostSignIns.shared.signedInHere(agent.paneKind)
                 self.onSignInsChanged?()
             }
             self.setMessage(signedIn ? Self.signedInLine(agent) : "")

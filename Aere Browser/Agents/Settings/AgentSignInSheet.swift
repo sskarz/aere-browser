@@ -101,6 +101,8 @@ final class AgentSignInSheetController: NSObject {
     private var codeTask: Task<Void, Never>?
     /// The agent finished signing in (Cancel while Aere still asks who it is still counts as signed in).
     private var didSignIn = false
+    /// With a key of the person's own, not with an account.
+    private var usedKey = false
     /// OpenCode sign-ins that failed in this sheet ("<integration>/<method>"): Try again offers that provider's next way.
     private var failedOpenCodeWays: Set<String> = []
     /// The OpenCode providers as last read (to tell whether a failed provider has another way).
@@ -183,7 +185,7 @@ final class AgentSignInSheetController: NSObject {
     func load() {
         stop()
         choices = []
-        didSignIn = false
+        (didSignIn, usedKey) = (false, false)
         stage = .asking("Asking \(agentName) how it signs in…")
         task = Task { [weak self] in
             guard let self else { return }
@@ -346,13 +348,15 @@ final class AgentSignInSheetController: NSObject {
 
     /// Tried with its service first. The field keeps what was pasted until it is taken.
     private func addKey(_ key: String, isSure: Bool) {
-        guard case .key(_, _, false) = stage else { return }
+        guard panel != nil, case .key(_, _, false) = stage else { return }
         stage = .key(problem: "", mayInsist: false, isChecking: true)
         task = Task { [weak self, kind] in
             let outcome = await AgentCredentials.shared.addOwnKey(key, of: kind, saveAnyway: isSure)
             guard let self, !Task.isCancelled else { return }
             switch outcome {
-            case .saved: self.stage = .done(account: "With your API key")
+            case .saved:
+                self.usedKey = true
+                self.stage = .done(account: "With your API key")
             case .notSaved(let why): self.stage = .key(problem: why, mayInsist: false, isChecking: false)
             case .unsure(let why): self.stage = .key(problem: why, mayInsist: true, isChecking: false)
             case .cancelled: self.stage = .key(problem: "", mayInsist: false, isChecking: false)
@@ -616,6 +620,8 @@ final class AgentSignInSheetController: NSObject {
         panel?.orderOut(nil)
         panel = nil
         if Self.current === self { Self.current = nil }
+        // (A key says nothing of whose account a phone may sign in with: `keyChanged`.)
+        if signedIn, !usedKey { RemoteHostSignIns.shared.signedInHere(kind) }
         let done = self.done
         self.done = nil
         done?(signedIn)
@@ -696,6 +702,8 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
         keyField.delegate = self
         keyField.target = self
         keyField.action = #selector(addKeyPressed)
+        // Only Return adds it, not leaving the field or closing the sheet.
+        keyField.cell?.sendsActionOnEndEditing = false
         addKeyButton.target = self
         addKeyButton.action = #selector(addKeyPressed)
         saveKeyAnywayButton.target = self

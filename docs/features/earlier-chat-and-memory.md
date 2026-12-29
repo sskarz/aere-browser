@@ -117,7 +117,7 @@ profile, in `<storage>/Project Memory/<profile id>/`. A profile that is deleted 
 Agents run on the Mac, so a chat started on the phone has both parts already. From a
 [playable mockup](https://claude.ai/artifact/HhTe6jouCTZKnvGkf2skVX), the phone also has:
 
-**Notes**, under each Mac in Your Macs (`NotesScreen`): read, write, delete with Undo, and the switch. They stay on that Mac.
+**Notes**, on each Mac's page in Settings (`NotesScreen`): read, write, delete with Undo, and the switch. They stay on that Mac.
 
 - `RemoteRequest.notes(true)` asks for the list, and the Mac sends it again after each change (`RemoteHostConnection.sayNotes`). A note's text comes when it is
   opened (`.note`). `.changeNote` is a press like any other: it has an id and is done once.

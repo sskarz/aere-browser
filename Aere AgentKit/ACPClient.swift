@@ -227,7 +227,7 @@ public actor ACPClient: AgentChatClient {
             _ = try await call("authenticate", ["methodId": methodID, "_meta": ["apiKey": key]], timeout: Self.requestTimeout)
         } catch let error as AgentRPCError {
             let words = AgentChatText.line(error.message)
-            throw AgentChatError.launchFailed(words.isEmpty || words.contains(key) ? "The agent didn't take the API key." : "The agent didn't take the API key: \(words)")
+            throw AgentChatError.launchFailed(words.isEmpty || AgentChatText.mayHold(key, in: words) ? "The agent didn't take the API key." : "The agent didn't take the API key: \(words)")
         }
     }
 

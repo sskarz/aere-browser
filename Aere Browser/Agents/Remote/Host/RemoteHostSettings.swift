@@ -15,7 +15,8 @@ enum RemoteHostSettings {
     static func now() -> RemoteAgentSettings {
         let slots = AgentRunSlots.shared, ready = RemoteHostProjects.agents ?? []
         // One that is signed out offers nothing, but can be given a key.
-        let signedOut = RemoteHostSignIns.shared.offers.filter { offer in !ready.contains { $0.kind == offer.agent } }.map { RemoteAgent(kind: $0.agent, name: $0.name, isSignedOut: true) }
+        let signedOut = AgentPaneAgentKind.allCases.filter { kind in AgentPaneSignInMemory.signedOutInSettings.contains(kind) && !ready.contains { $0.kind == kind.rawValue } }
+            .map { RemoteAgent(kind: $0.rawValue, name: AereAgent(kind: $0).displayName, isSignedOut: true) }
         return RemoteAgentSettings(agents: (ready + signedOut).map { agent in
             guard let kind = AgentPaneAgentKind(rawValue: agent.kind) else { return .init(kind: agent.kind, name: agent.name, options: []) }
             return .init(kind: agent.kind, name: agent.name, options: agent.isSignedOut == true ? [] : options(of: kind), keepsOwnMode: AgentPanePermissionDefault.keepsOwn(kind) ? true : nil, keys: RemoteHostKeys.now(of: kind))

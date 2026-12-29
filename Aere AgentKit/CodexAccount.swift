@@ -112,7 +112,7 @@ nonisolated public enum CodexAccount {
             if Task.isCancelled { throw AgentSignInError.cancelled }
             do {
                 _ = try await connection.call("account/login/start", ["type": "apiKey", "apiKey": key])
-            } catch AgentSignInError.badResponse(let text) where text.contains(key) {
+            } catch AgentSignInError.badResponse(let text) where AgentChatText.mayHold(key, in: text) {
                 throw AgentSignInError.badResponse("Codex didn't take the key.")
             }
             guard try await connection.readAccount() == .apiKey else { throw AgentSignInError.badResponse("Codex didn't take the key.") }

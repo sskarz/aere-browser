@@ -19,13 +19,15 @@ struct FreeMode: Identifiable {
     /// The mode's value and name, or those of an answer that leads to it.
     let value: String
     let name: String
-    /// It is an answer to a plan: its words say more than the mode's name.
-    var isAnswer = false
+    /// What was pressed: a mode; the answer to a plan, whose words say more than the mode's name; or "Always allow", which is about one thing.
+    enum Way { case mode, plan, forGood }
+    var way = Way.mode
     let act: () -> Void
 
     /// What the agent may do then. One that Aere doesn't know may be anything.
     var words: String {
-        AgentModeLook(value: value, name: name) == .free ? "\(agent) can change and delete anything on \(link.name) without asking." : "\(agent) may do things on \(link.name) without asking."
+        if way == .forGood { return "\(agent) won\u{2019}t ask you about this again, and does it on \(link.name) by itself." }
+        return AgentModeLook(value: value, name: name) == .free ? "\(agent) can change and delete anything on \(link.name) without asking." : "\(agent) may do things on \(link.name) without asking."
     }
 }
 
@@ -38,6 +40,7 @@ private struct FreeModeSheet: View {
     private let app = AppModel.shared
     @State private var tall: CGFloat = 320
     @State private var isConfirming = false
+    @State private var isSure = false
     @State private var problem: String?
     @AppStorage(Owner.key) private var asksOwner = true
     @Environment(\.dismiss) private var dismiss
@@ -46,14 +49,14 @@ private struct FreeModeSheet: View {
         ScrollView {
             VStack(spacing: 13) {
                 ModeMark(look: .free, side: 42).foregroundStyle(Color.signal).padding(.top, 6)
-                Text(verbatim: mode.isAnswer ? "Without asking you?" : "\(RemoteOption.short(mode.name))?").font(.display).fontDesign(.serif).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                Text(verbatim: title).font(.display).fontDesign(.serif).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 Text(verbatim: mode.words).fixedSize(horizontal: false, vertical: true)
                 if let problem { Text(verbatim: problem).font(.subheadline.bold()).foregroundStyle(Color.signal).fixedSize(horizontal: false, vertical: true).transition(.opacity) }
                 VStack(spacing: 4) {
                     Button { confirm() } label: {
                         HStack(spacing: 10) {
                             if asksOwner { PenMark(.face, side: 21) }
-                            Text(verbatim: mode.isAnswer ? mode.name : "Use \(RemoteOption.short(mode.name))")
+                            Text(verbatim: mode.way == .mode ? "Use \(RemoteOption.short(mode.name))" : mode.name)
                         }
                         .frame(minHeight: 26)
                     }
@@ -74,6 +77,16 @@ private struct FreeModeSheet: View {
         .presentationDetents([.height(tall)])
         .presentationDragIndicator(.hidden)
         .presentationBackground(Color.card)
+        // Once it is gone: what a Mac that refuses says comes over the page below, and can't while this one is still there.
+        .onDisappear { if isSure { mode.act() } }
+    }
+
+    private var title: String {
+        switch mode.way {
+        case .mode: "\(RemoteOption.short(mode.name))?"
+        case .plan: "Without asking you?"
+        case .forGood: "Always allow this?"
+        }
     }
 
     private func confirm() {
@@ -92,7 +105,7 @@ private struct FreeModeSheet: View {
     }
 
     private func done() {
-        mode.act()
+        isSure = true
         dismiss()
     }
 }

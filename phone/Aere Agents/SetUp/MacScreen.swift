@@ -51,7 +51,7 @@ struct MacScreen: View {
                 SettingsGroup(title: "Agents") {
                     ForEach(agents) { agent in
                         NavigationLink(value: SettingsPage.agent(mac: link.id, agent.kind)) {
-                            SettingsLine(name: agent.name, note: link.needsSignIn(agent.kind) ? "Signed out" : settings?.agent(agent.kind)?.usual, needsLook: link.needsSignIn(agent.kind)) { AgentMark(kind: agent.kind, side: 24) }
+                            SettingsLine(name: agent.name, note: link.isSignedOut(agent.kind) ? "Signed out" : settings?.agent(agent.kind)?.usual, needsLook: link.needsSignIn(agent.kind)) { AgentMark(kind: agent.kind, side: 24) }
                         }
                         .buttonStyle(.pressRow)
                     }
@@ -82,6 +82,8 @@ struct MacScreen: View {
         .motion(value: link.hasUpdateToShow)
         .motion(value: agents.map(\.id))
         .motion(value: settings == nil)
+        .motion(value: link.isWaiting)
+        .motion(value: link.update == nil)
         .task { await link.followSettings() }
         // (An older Aere there would never answer.)
         .task(id: link.isOn && link.update != nil && !link.isUpdating) { link.lookForUpdate() }
@@ -102,7 +104,7 @@ struct MacScreen: View {
     }
 
     /// Of an older Aere only those that have to be signed in: it says nothing more about them.
-    private var agents: [RemoteAgent] { (link.agentsAndSignedOut ?? []).filter { link.takesSettings || link.needsSignIn($0.kind) } }
+    private var agents: [RemoteAgent] { link.agentsInSettings.filter { link.takesSettings || link.needsSignIn($0.kind) } }
 
     private func change(_ change: RemoteSettingChange) { Task { if let why = await link.change(change) { problem = why } } }
 

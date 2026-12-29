@@ -1015,6 +1015,24 @@ final class PhoneLinkTests: XCTestCase {
         await wait("nobody looks any more") { if case .settings(false)? = mac.requests.last { true } else { false } }
     }
 
+    /// Bug class: "Signed in" at an agent that isn't, because it can't be signed in from here.
+    @MainActor func testWhoIsSignedOutThere() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.agents] = [.init(kind: "claude", name: "Claude Code"), .init(kind: "codex", name: "Codex", isSignedOut: true)]
+        mac[\.agentSettings] = RemoteAgentSettings(agents: ["claude", "codex", "antigravity"].map { .init(kind: $0, name: $0, options: []) }, answersProjects: false, atOnce: nil, automatic: 4)
+        link.wake()
+        let page = Task { await link.followSettings() }
+        await wait("settings") { link.isFresh && link.shownSettings != nil }
+        XCTAssertEqual(link.agentsInSettings.map(\.kind), ["claude", "codex", "antigravity"])
+        XCTAssertFalse(link.isSignedOut("claude"))
+        XCTAssertTrue(link.isSignedOut("codex"))
+        XCTAssertFalse(link.needsSignIn("codex"), "only on that Mac")
+        XCTAssertTrue(link.isSignedOut("antigravity"), "its Mac leaves it out for that")
+        link.sleep()
+        XCTAssertTrue(link.isSignedOut("codex"), "it isn't signed in because the line is down")
+        page.cancel()
+    }
+
     /// Bug class: a key that is kept here and sent again later, or a page that waits for its answer for ever.
     @MainActor func testAKeyGoesToThatMacOnce() async {
         let mac = FakeMac(), link = known(mac)
