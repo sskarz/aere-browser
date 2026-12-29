@@ -2081,11 +2081,11 @@ final class AgentPaneChat {
     /// (2026-12-29) Whether the agent's shell is still in that folder.
     private(set) var shellPlace = ProjectShellPlace()
 
-    /// (2026-12-29) In a mode that only reads or plans, or on the way from one to another.
+    /// (2026-12-29) In a mode that only reads or plans, on the way from one to another, or in a profile of the person's, which may.
     var onlyReads: Bool {
         let modes = [AgentPanePermissionDefault.option(in: configOptions), permissionOption].compactMap { $0 }
         return modes.contains { mode in
-            mode.id == changingOption || AgentModeLook(value: mode.currentValue, name: mode.currentName) == .reads
+            mode.id == changingOption || mode.currentValue.hasPrefix(AgentModeLook.ownProfile) || AgentModeLook(value: mode.currentValue, name: mode.currentName) == .reads
                 || mode.choices.contains { $0.value == mode.currentValue && $0.description == CodexAppServerClient.ownReadOnlyDetail }
         }
     }

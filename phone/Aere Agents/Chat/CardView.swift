@@ -23,7 +23,7 @@ struct CardView: View {
 
     var body: some View {
         switch card.kind {
-        case .permission(let thread, let title, let tool, let answer): waiting(thread, title, tool, answer)
+        case .permission(let thread, let title, let tool, let answer, let isHeld): waiting(thread, title, isHeld ? "Held back: \(tool)" : tool, answer)
         case .question(let thread, let title, let question, let answer): waiting(thread, title, question.text, answer)
         case .plan(let steps): plan(steps)
         case .answered(let answers):
@@ -179,7 +179,7 @@ struct AskCard: View {
         .buttonStyle(.pressRow)
         .place(asking.place)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Needs you. Shows exactly what it asks")
+        .accessibilityHint("Needs you. Shows all of it")
     }
 }
 
