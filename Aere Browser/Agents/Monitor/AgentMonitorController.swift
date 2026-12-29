@@ -145,6 +145,11 @@ final class AgentMonitorController {
         isRefreshing = true
         defer { isRefreshing = false }
         let entries = displayEntries()
+        // (Also while nothing shows: given back on the page, a tab the agent hands over again is not the person's yet.)
+        for (session, wasPaused) in takenOver {
+            let isPaused = entries.first { $0.sessionID == session }?.isPaused
+            if isPaused == true { takenOver[session] = true } else if isPaused == nil || wasPaused { takenOver[session] = nil }
+        }
         guard !entries.isEmpty else { return tearDown() }
         observeSettings()
         // (Your Machines, step 3) Aere was quit and stayed for its agents: nothing of it is on the screen.
@@ -168,10 +173,6 @@ final class AgentMonitorController {
             thumbnailEntries[session] = nil
             blankThumbnails.remove(session)
             blankAttempts[session] = nil
-        }
-        for (session, wasPaused) in takenOver {
-            let isPaused = entries.first { $0.sessionID == session }?.isPaused
-            if isPaused == true { takenOver[session] = true } else if isPaused == nil || wasPaused { takenOver[session] = nil }
         }
         let names = Self.displayNames(entries)
 
@@ -201,7 +202,9 @@ final class AgentMonitorController {
         let card = panel.card
         let listed = thumbnailList(entries, shown: entry.sessionID)
         let ended = Self.hasEnded(entry.sessionID)
-        let mode = AgentMonitorDockMode(entry, ended: ended, taken: takenOver[entry.sessionID] != nil)
+        // It needs the person, and they have the tab already, however they got there: nothing left to take over.
+        let isWithPerson = entry.state.needsUser && tab?.state.agentControl?.personHasControl == true
+        let mode = AgentMonitorDockMode(entry, ended: ended, taken: takenOver[entry.sessionID] != nil || isWithPerson)
         let hasStop = entry.tabID != nil && mode != .over
         let moved = card.layout(aspect: AgentMonitorLayout.viewportAspect(for: pageSize), thumbnailCount: listed.count,
                                 mode: mode, ended: ended, hasPage: entry.tabID != nil,

@@ -193,7 +193,12 @@ final class AgentGrantCardView: AgentAskingCardView {
     /// (2026-12-23) A checkout asked about in another window than its page has "Show page": the person can look at the order
     /// before they answer (its tab comes in front, and the card with it).
     var onShowPage: (() -> Void)?
-    var offersShowPage = false { didSet { showButton.isHidden = !offersShowPage } }
+    var offersShowPage = false {
+        didSet {
+            showButton.isHidden = !offersShowPage
+            needsLayout = true
+        }
+    }
 
     static let cardWidth: CGFloat = 400
     static let alwaysNote = "Always allow is for every agent on this Mac."

@@ -78,6 +78,20 @@ final class CardButtonsUnitTests: AereUnitTestCase {
         XCTAssertTrue(dock.hitTest(middle) === main)
     }
 
+    /// Bug class (review of PR 475): a hidden button gets no frame, so one that shows later needs the row laid out again.
+    func testShowPageComesWithARealFrameWhenItIsOfferedLater() throws {
+        let card = AgentGrantCardView(question: .checkout(origin: "https://shop.example"), agentName: "Claude Code", offersAlways: false)
+        card.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+        card.layoutSubtreeIfNeeded()
+        let show = try XCTUnwrap(card.subviews.first { $0.identifier?.rawValue == "aere.agentGrant.showPage" })
+        XCTAssertTrue(show.isHidden)
+        card.offersShowPage = true
+        card.layoutSubtreeIfNeeded()
+        XCTAssertFalse(show.isHidden)
+        XCTAssertGreaterThan(show.frame.width, 40)
+        XCTAssertTrue(card.bounds.contains(show.frame))
+    }
+
     func testAMenuCardsRowsAreAsWideAsTheCard() {
         let rows = [button("New Space", .row, icon: .plus), button("Downloads", .row, icon: .download)]
         ScribbleButtonRow.stack(rows, x: 14, width: 200, top: 10)

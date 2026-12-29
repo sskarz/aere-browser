@@ -53,7 +53,7 @@ arrive: trash, Edit, Send Again. A page that doesn't open: Try Again, Go Back.
 ## Keep
 
 - An answer's words are the agent's own and are never cut to fit: a row wraps.
-- The press guards of the agent cards hold for every button here, the dock's too: a press in the first 0.5 s after something moved or
-  changed does nothing.
+- The press guards of the agent cards hold for every button here, the dock's too: a press in the first 0.5 s after the card came,
+  moved or got other buttons does nothing. The dock coming under the pointer doesn't start it: the person moved there.
 - The dock's shadow is soft, as a question's sheets are. Everything else keeps the hard checker shadow.
 - `CardButtonsUnitTests` covers the row, the dock, the sizes and `flashDone`.
