@@ -1275,7 +1275,8 @@ public actor ACPClient: AgentChatClient {
     private func merged(_ id: String, from update: [String: Any]) -> AgentChatToolCall {
         var call = toolCalls[id] ?? AgentChatToolCall(id: id, title: "", kind: "other", status: .pending)
         if let title = update["title"] as? String { call.title = AgentChatText.line(title) }
-        if let kind = update["kind"] as? String { call.kind = kind }
+        // (Review) Two are Aere's own words on a card (`RemoteHostCard`): no agent calls its step that.
+        if let kind = update["kind"] as? String { call.kind = ["held", "plan"].contains(kind) ? "other" : kind }
         // (Claude Code) A helper it sends, and which steps are a helper's.
         if let claude = (update["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any] {
             if let tool = claude["toolName"] as? String { call.isHelper = ["Agent", "Task"].contains(tool) }

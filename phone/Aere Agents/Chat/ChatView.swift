@@ -423,7 +423,8 @@ struct ChatView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tail = $0 + 15 + (there.state.ask == nil ? room : 0) }
         }
         if let ask = there.state.ask {
-            AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: there.id, place: "ask \(there.id)"))
+            let words = PhoneText.waiting(ask, agent: there.state.agentName)
+            AskCard(title: words.title, line: words.line, asking: Asking(mac: link.id, project: project, chat: there.id, place: "ask \(there.id)"))
         } else if let what = PhoneText.waitsAtTheMac(there.state) {
             NeedNote(title: "Needs you on \(link.name)", line: what)
         }

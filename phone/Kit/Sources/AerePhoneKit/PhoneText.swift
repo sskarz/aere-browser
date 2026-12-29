@@ -101,6 +101,13 @@ public enum PhoneText {
         return RemoteNames.oneLine(text ?? "Used a tool")
     }
 
+    /// What the card in a chat says while something waits for the person; all of it is on the page the card opens. What the agent's own
+    /// reviewer refused isn't a question like the others: the agent went on without it.
+    public static func waiting(_ ask: RemoteAsk, agent: String) -> (title: String, line: String) {
+        if let question = ask.question { return (question.text, "") }
+        return ask.isHeld == true ? ("\(agent.isEmpty ? "The agent" : agent) held this back", step(ask.tool)) : (step(ask.tool), "")
+    }
+
     /// The same among the steps of a chat, with how the person's permission for it stands: in the Mac's words, where it says them.
     public static func line(_ tool: RemoteTool) -> String {
         let ours = handedOn(tool)

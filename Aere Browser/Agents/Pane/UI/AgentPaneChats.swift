@@ -28,6 +28,12 @@ struct AgentPaneChatStatus: Equatable {
 
     var word: String { kind.rawValue }
 
+    /// What the agent held back by itself isn't a question like the others: it went on without it.
+    @MainActor
+    static func needsYouWhat(_ request: AgentChatPermissionRequest) -> String {
+        (request.isHeld ? "Held back: " : "") + needsYouWhat(request.toolCall)
+    }
+
     /// What a waiting question asks, in a few words: the tool call's title ("Run npm test?"), or for one of Aere's own
     /// tools its sentence ("Report back to the coordinator", not Antigravity's "MCP Tool report"). (Beta 34 fix)
     @MainActor
@@ -54,7 +60,7 @@ struct AgentPaneChatStatus: Equatable {
         case .ready where chat.pendingPermission != nil, .resting where chat.pendingPermission != nil:
             // (Decision cards) A question Aere asked for the agent (`ask_person`) waits between turns.
             let question = chat.pendingPermission!
-            return AgentPaneChatStatus(kind: .needsYou, line: "Needs you · " + needsYouWhat(question.toolCall))
+            return AgentPaneChatStatus(kind: .needsYou, line: "Needs you · " + needsYouWhat(question))
         case .ready where chat.isWorkingInBackground:
             return AgentPaneChatStatus(kind: .working, line: "Working in the background")
         case .ready:
@@ -63,7 +69,7 @@ struct AgentPaneChatStatus: Equatable {
             return AgentPaneChatStatus(kind: .waiting, line: "Waiting for memory to free up")
         case .running:
             if let question = chat.pendingPermission {
-                return AgentPaneChatStatus(kind: .needsYou, line: "Needs you · " + needsYouWhat(question.toolCall))
+                return AgentPaneChatStatus(kind: .needsYou, line: "Needs you · " + needsYouWhat(question))
             }
             if needsYou { return AgentPaneChatStatus(kind: .needsYou, line: "Needs you") }
             let minutes = chat.turnStartedAt.map { max(0, Int(now.timeIntervalSince($0) / 60)) } ?? 0

@@ -678,7 +678,7 @@ enum ProjectCoordinator {
         let prefix = thread.projectKey.uuidString + "|"
         // (Away mode) A new question notifies at once while Aere is in the background; an answered one's goes.
         for request in thread.permissionQueue {
-            ProjectInbox.questionWaiting(thread, requestID: request.id, what: AgentPanePlanText.asked(request.toolCall))
+            ProjectInbox.questionWaiting(thread, requestID: request.id, what: (request.isHeld ? "Held back: " : "") + AgentPanePlanText.asked(request.toolCall))
         }
         for key in ProjectInbox.notifiedQuestions(of: thread) where !waiting.contains(key) {
             ProjectInbox.questionDone(thread, requestID: String(key.dropFirst(prefix.count)))
