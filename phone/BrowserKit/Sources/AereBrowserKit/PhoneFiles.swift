@@ -108,6 +108,13 @@ public final class PhoneFiles {
     /// Those that go on as soon as they can.
     public var cut: [PhoneFile] { files.filter { $0.wasCut && $0.state == .paused && $0.canGoOn } }
 
+    /// The newest few, as they stand in the list. What is on its way is always among them, however much came after it.
+    public func newest(_ count: Int = 5) -> [PhoneFile] {
+        let moving = files.filter { $0.state == .coming || $0.state == .paused }, rest = files.filter { $0.state != .coming && $0.state != .paused }
+        let chosen = Set((moving + rest).prefix(count).map(\.id))
+        return files.filter { chosen.contains($0.id) }
+    }
+
     public func url(of id: UUID) -> URL? { self[id].flatMap { $0.state == .here ? place(of: $0, $0.name) : nil } }
 
     // MARK: On its way
