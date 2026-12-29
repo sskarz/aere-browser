@@ -160,6 +160,15 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
 
     @objc private func usePressed() { onUse?() }
 
+    /// (VoiceOver doesn't look inside a button: the row has the one in it as an action.)
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        guard let words = item.use else { return nil }
+        return [NSAccessibilityCustomAction(name: words) { [weak self] in
+            self?.usePressed()
+            return self != nil
+        }]
+    }
+
     override func layout() {
         super.layout()
         guard let useButton else { return }
@@ -597,7 +606,7 @@ final class AgentPaneMenuView: FlippedDrawnView {
         let widest = max(rows.filter { $0.item.kind != .tile }.map(\.wordsWidth).max() ?? 160, details.map { $0.fullWidth + AereTheme.compactShadowOffset + 6 } ?? 0)
         // (Inkwell) The usage menu is a little wider: its rows carry words on both sides.
         let least: CGFloat = name == "usage" ? 280 : searchBox != nil ? 264 : 200
-        return min(name == "usage" ? 340 : name == "permissions" ? 400 : 320, max(tiles > 0 ? 70 * tiles + 14 : 0, max(least, ceil(widest))))
+        return min(name == "usage" ? 340 : name == "permissions" ? 430 : 320, max(tiles > 0 ? 70 * tiles + 14 : 0, max(least, ceil(widest))))
     }
 
     private var contentHeight: CGFloat { placed(width: 200, apply: false) + 5 }
@@ -605,10 +614,11 @@ final class AgentPaneMenuView: FlippedDrawnView {
     /// (Inkwell) The usage menu is read, not picked from: it takes the height its rows need at the width they get (the
     /// pane still bounds it), so Details doesn't end in the middle with nothing to say there's more.
     func height(forWidth width: CGFloat) -> CGFloat {
-        guard name == "usage" else {
-            return min(Self.maxHeight, contentHeight) + (searchBox == nil ? 0 : Self.searchRoom) + AereTheme.compactShadowOffset
-        }
         let inset: CGFloat = 6  // the scroll view sits 3 pt inside the card
+        guard name == "usage" else {
+            // (Without the inset every menu was 6 pt short of its rows: a Mac that always shows scroll bars drew one over them.)
+            return min(Self.maxHeight, contentHeight + inset) + (searchBox == nil ? 0 : Self.searchRoom) + AereTheme.compactShadowOffset
+        }
         return placed(width: width - AereTheme.compactShadowOffset - inset, apply: false) + 5 + inset + AereTheme.compactShadowOffset
     }
 

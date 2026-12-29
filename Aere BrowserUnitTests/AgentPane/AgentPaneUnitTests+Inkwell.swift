@@ -672,6 +672,25 @@ extension AgentPaneUnitTests {
         XCTAssertLessThanOrEqual(AgentPaneMenuView(name: "options", items: items).height(forWidth: 340), AgentPaneMenuView.maxHeight + 10)
     }
 
+    /// Whole at its own height, so a Mac that always shows scroll bars draws none; and VoiceOver reaches a row's own button.
+    func testAMenuIsAsTallAsItsRowsAndItsButtonIsAnAction() throws {
+        var row = AgentPaneMenuItem(kind: .choice, id: "ask", title: "Ask for approval", detail: "Asks", isOn: true)
+        row.use = "Use for new chats"
+        let menu = AgentPaneMenuView(name: "permissions", items: [.heading("What it may do"), row, .init(kind: .choice, id: "auto", title: "Auto")])
+        menu.frame = NSRect(x: 0, y: 0, width: menu.preferredWidth, height: menu.height(forWidth: menu.preferredWidth))
+        menu.layoutSubtreeIfNeeded()
+        let rows = try XCTUnwrap(menu.row("ask")?.superview), room = try XCTUnwrap(rows.enclosingScrollView)
+        XCTAssertLessThanOrEqual(rows.frame.height, room.contentView.bounds.height)
+
+        var pressed: [String] = []
+        menu.onUse = { pressed.append($0.id) }
+        let actions = try XCTUnwrap(menu.row("ask")?.accessibilityCustomActions())
+        XCTAssertEqual(actions.map(\.name), ["Use for new chats"])
+        XCTAssertEqual(actions[0].handler?(), true)
+        XCTAssertEqual(pressed, ["ask"])
+        XCTAssertNil(menu.row("auto")?.accessibilityCustomActions())
+    }
+
     func testInkwellFormatting() {
         XCTAssertEqual(AgentInkwell.count(950), "950")
         XCTAssertEqual(AgentInkwell.count(1_500), "1.5k")
