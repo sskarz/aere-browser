@@ -61,8 +61,8 @@ final class KeepWorking {
     private var observers: [NSObjectProtocol] = []
     private let mark = KeepWorkingMark()
 
-    /// How long nothing may be at work before Aere quits, or a closed window goes: longer than the coordinator waits before it
-    /// reads its threads' reports (`ProjectInbox.maxHold`), so a project isn't cut off between two of its steps.
+    /// How long nothing may be at work before Aere quits, or a closed window goes: much longer than the coordinator waits
+    /// before it reads its threads' reports (`ProjectInbox.maxHold`), so a project isn't cut off between two of its steps.
     static var idleTime: TimeInterval = 180
     /// Aere becomes active for a moment while it leaves the Dock: that isn't the person coming back.
     private static let leavingTime: TimeInterval = 1

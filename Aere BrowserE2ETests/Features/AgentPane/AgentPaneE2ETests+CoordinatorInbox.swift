@@ -787,6 +787,16 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(told().count, 5, "\(told())")
         XCTAssertTrue(told().last?.hasPrefix("4 thread updates.") == true, "what waited goes with them: \(told())")
         XCTAssertEqual(waiting(), 0)
+
+        // A routine note doesn't wait for the other thread for long either.
+        XCTAssertEqual(ProjectInbox.maxHold, 20, "as the app has it")
+        ProjectInbox.tellCoordinator(about: second, what: "reported", text: "The second piece is done.")
+        _ = await waitUntil(timeout: 0.8) { waiting() == 0 }
+        XCTAssertEqual(waiting(), 1, "held for the first thread")
+        ProjectInbox.maxHold = 1
+        _ = await waitUntil(timeout: 5) { told().count == 6 && coordinator.phase == .ready }
+        XCTAssertEqual(told().count, 6, "\(told())")
+        XCTAssertTrue(thread.isBusy, "it still works")
         thread.cancel()
         _ = await waitUntil(timeout: 5) { !thread.isBusy }
     }

@@ -58,10 +58,11 @@ enum ProjectInbox {
     /// Away this long or more: a catch-up card on return.
     static var minAway: TimeInterval = 60
     /// (Context budget, 2026-12-15) Each delivered batch is one more coordinator turn, which re-reads its whole
-    /// conversation: while other threads of the project are still working, routine notes wait for them (at most this
-    /// long after the first one), so threads finishing a minute apart cost the coordinator one turn, not several.
+    /// conversation: while other threads of the project are still working, routine notes wait for them, at most this
+    /// long after the first one: threads that finish together cost one turn. (2026-12-29, the owner's choice: 20 s, before
+    /// 2 min. A finished thread is heard of soon also while others work, for a few more turns.)
     /// A note that needs the person (a thread waiting on them, or failed) doesn't wait for them (`urgentQuiet`).
-    static var maxHold: TimeInterval = 120
+    static var maxHold: TimeInterval = 20
     /// How often a held batch looks again whether the threads are done.
     static var holdRecheck: Duration = .seconds(1)
     /// A note's outcome text is shortened to this.
@@ -703,7 +704,7 @@ enum ProjectInbox {
         heldFrom = [:]
         checks = [:]
         urgent = [:]
-        maxHold = 120
+        maxHold = 20
         maxSettle = 20
         urgentQuiet = 5
         holdRecheck = .seconds(1)
