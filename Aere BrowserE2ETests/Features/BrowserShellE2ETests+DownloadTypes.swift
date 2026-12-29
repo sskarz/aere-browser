@@ -285,16 +285,18 @@ extension BrowserShellE2ETests {
         fixtureServer.registerRoute("/dl/framed") { _ in
             .html("<!doctype html><title>Framed</title><iframe src=\"/dl/report.pdf\"></iframe>")
         }
-        let downloads = try browser.engine.downloads
+        let browser = try browser
+        let downloads = browser.engine.downloads
         let count = downloads.items.count
-        let tab = try await openTabAndWait(fixtureURL("/dl/framed"))
+        // (Not `openTabAndWait`: the page isn't done loading while the question waits.)
+        let tab = browser.openTab(url: fixtureURL("/dl/framed"))
         let asked = await waitUntil { tab.state.pendingPrompt != nil }
         XCTAssertTrue(asked)
         XCTAssertEqual(tab.state.pendingPrompt?.title, "Download “report.pdf”?")
         tab.state.pendingPrompt?.resolve(accepted: false, answered: true)
-        try await Task.sleep(for: .milliseconds(500))
+        let loaded = await waitUntil { !tab.state.isLoading && tab.state.title == "Framed" }
+        XCTAssertTrue(loaded, "the page goes on without the file")
         XCTAssertEqual(downloads.items.count, count)
-        XCTAssertEqual(tab.state.title, "Framed")
     }
 
     /// (Owner 2026-12-24) A file nobody asked for: the page starts it itself, by a timer. Aere asks, once for all of them.
