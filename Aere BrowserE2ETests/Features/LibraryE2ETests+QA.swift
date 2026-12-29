@@ -609,6 +609,18 @@ extension LibraryE2ETests {
             collect(card)
             XCTAssertEqual(ids.count, Set(ids).count, "Duplicate ids in \(section.title): \(ids.filter { id in ids.filter { $0 == id }.count > 1 })")
         }
+        // History's three filters keep their words apart, also at the smallest size.
+        choose(.history, in: window)
+        window.layoutIfNeeded()
+        let filters = try LibraryHistoryFilter.allCases.map { option in
+            try XCTUnwrap(driver.findView(identifier: "aere.library.historyFilter.\(option.rawValue)", in: window) as? LibrarySegmentButton)
+        }
+        for filter in filters {
+            // (`preferredWidth` is the words and 12 pt on each side of them.)
+            XCTAssertGreaterThanOrEqual(filter.frame.width - (filter.preferredWidth - 24), 8, "Room round the words of \(filter.accessibilityLabel() ?? "")")
+            XCTAssertLessThanOrEqual(filter.frame.maxX, (filter.superview?.bounds.width ?? 0) + 0.5)
+        }
+        saveSnapshot(window: window, "library-narrow-history-dark")
         choose(.easels, in: window)
         let rowView = try XCTUnwrap(row(.easels, easel, in: window))
         XCTAssertFalse((rowView.accessibilityLabel() ?? "").isEmpty)

@@ -264,6 +264,7 @@ final class LibraryRailView: FlippedDrawnView {
     override func layout() {
         super.layout()
         var size = LibraryTabButton.size
+        size.width = min(size.width, bounds.width)
         var gap: CGFloat = 6
         // (PR C) Too many sections for a short window: they close up, so none sits under the back arrow.
         let room = bounds.height - top - 48
@@ -329,12 +330,16 @@ final class LibraryFilterControl: FlippedDrawnView {
     override func layout() {
         super.layout()
         var x: CGFloat = 0
-        let widths = LibraryHistoryFilter.allCases.map { buttons[$0]?.preferredWidth ?? 80 }
-        let total = widths.reduce(0, +)
-        let scale = total > bounds.width ? bounds.width / total : 1
-        for (option, width) in zip(LibraryHistoryFilter.allCases, widths) {
-            buttons[option]?.frame = NSRect(x: x, y: 0, width: floor(width * scale), height: bounds.height)
-            x += floor(width * scale)
+        let options = LibraryHistoryFilter.allCases.compactMap { buttons[$0] }
+        func total() -> CGFloat { options.reduce(0) { $0 + $1.preferredWidth } }
+        options.forEach { $0.isTight = false }
+        // In a narrow Library the words are smaller, and what room is left is the same round each of them.
+        if total() > bounds.width { options.forEach { $0.isTight = true } }
+        let less = max(0, total() - bounds.width) / CGFloat(max(1, options.count))
+        for option in options {
+            let width = floor(option.preferredWidth - less)
+            option.frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
+            x += width
         }
     }
 
@@ -380,7 +385,10 @@ final class LibrarySegmentButton: ScribbleDrawnButton {
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    private var textFont: NSFont { AereTheme.nsBodyFont(size: 11.5, weight: isChosen ? .semibold : .medium) }
+    /// Smaller words, where there is little room.
+    var isTight = false { didSet { if isTight != oldValue { needsDisplay = true } } }
+
+    private var textFont: NSFont { AereTheme.nsBodyFont(size: isTight ? 10 : 11.5, weight: isChosen ? .semibold : .medium) }
     var preferredWidth: CGFloat { ceil((text as NSString).size(withAttributes: [.font: textFont]).width) + 24 }
 
     override func accessibilityPerformPress() -> Bool {

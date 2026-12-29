@@ -1036,7 +1036,8 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
 
     override func layout() {
         super.layout()
-        rail.frame = NSRect(x: isTrailing ? bounds.width - LibraryRailView.width : 0, y: 0, width: LibraryRailView.width, height: bounds.height)
+        // (Between the window's frame and the pane: its longest names would touch the frame.)
+        rail.frame = NSRect(x: isTrailing ? bounds.width - LibraryRailView.width : Self.inset, y: 0, width: LibraryRailView.width - Self.inset, height: bounds.height)
         let pane = paneRect
         // The create pill on the title row, right-aligned (the title gives it room); under the empty line when empty.
         let createSize = createButton.intrinsicContentSize
