@@ -72,6 +72,23 @@ final class RemoteHostSignInsUnitTests: AereUnitTestCase {
         for kind in ["copilot", "codex", "", "nobody"] { XCTAssertNotNil(signIns.take(.start(agent: kind), run: UUID(), from: phone), kind) }
     }
 
+    /// A key is nobody's account: once it is gone, a phone may sign in only who was signed in here, and with the same account.
+    func testAKeyOpensNoSignInFromAPhone() {
+        for wasSignedOut in [true, false] {
+            signIns.resetForTests()
+            if wasSignedOut { signIns.signedOutHere(.codex) }
+            signIns.keyChanged(.codex)
+            signIns.worked(.codex)
+            signIns.keyChanged(.codex)
+            AgentPaneSignInMemory.messageNeedsSignIn(.codex)
+            XCTAssertEqual(signIns.offers, [], wasSignedOut ? "the person signed it out here" : "never signed in here")
+        }
+        signIns.signedInHere(.codex)
+        signIns.keyChanged(.codex)
+        AgentPaneSignInMemory.messageNeedsSignIn(.codex)
+        XCTAssertEqual(signIns.offers.map(\.agent), ["codex"])
+    }
+
     func testItIsStillSignedOutAfterAereStartsAgain() {
         signIns.worked(.codex)
         signedOut(.claude)

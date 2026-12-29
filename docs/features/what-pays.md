@@ -17,7 +17,7 @@ on the iPhone. Picked from two mockups (the other had it beside the usage ring).
 | balance | a dashed outline | "Balance", "Account", "AWS Bedrock" |
 | free | words alone | "Free", "Local" |
 
-- Where a key comes from is in the menu's heading and the tooltip: "From your shell", "Saved in Aere", "Saved in OpenCode". Never any part of the key.
+- Where a key comes from is in the menu's heading and the tooltip: "From your shell", "Saved in Aere", "Saved in OpenCode", "Saved in Codex". Never any part of the key.
 - The tag is always whole; the model's name gives way.
 - The menu lists models under who they come from (`AgentChatConfigOption.grouped`), each heading with its tag. Free models of somebody who charges say so themselves.
 - Not known: no tag. Never a guess.
@@ -28,9 +28,9 @@ It belongs to each model choice (`Choice.pay`), so it travels with the agent's s
 
 | Agent | Asked | Notes |
 |---|---|---|
-| Claude Code | ACP `auth/status` | A key in the shell beats the subscription. The adapter (0.120.1) calls `ANTHROPIC_AUTH_TOKEN` a "Claude subscription": with that variable set and "OAuth token" as the detail it is a token |
+| Claude Code | ACP `auth/status` | A key beats the subscription, from the shell or the person's own in Aere (`docs/features/own-api-keys.md`). The adapter (0.120.1) calls `ANTHROPIC_AUTH_TOKEN` a "Claude subscription": with that variable set and "OAuth token" as the detail it is a token |
 | Codex | `account/read`, again at `account/updated` | A key in the environment is ignored by `app-server`. No tag with another `modelProvider`: Codex doesn't say who pays there |
-| Antigravity | the tier in its session answer | |
+| Antigravity | the tier in its session answer | With the person's own key from Aere: "API key" |
 | OpenCode | `/api/integration` and `/api/model` of its own local service (`OpenCodePayLook`) | By provider: the start of the model's id. The first of a provider's `connections` is the one it uses |
 | Copilot | nothing says it | no tag |
 
@@ -38,7 +38,7 @@ It belongs to each model choice (`Choice.pay`), so it travels with the agent's s
 minutes; it looks again after a sign-in or a sign-out in Aere, and when a chat lists models of a provider it hadn't.
 
 What paid last time is kept while Aere runs (`AgentPaneOptionsMemory.paying`), so that a new chat's tag doesn't come late. It is forgotten when somebody signs
-in or out of OpenCode in Aere, and when a chat that had a tag hears that nobody knows any more.
+in or out of OpenCode in Aere, when an own key is added or removed, and when a chat that had a tag hears that nobody knows any more.
 
 OpenCode's own models cost something or nothing by the price in `/api/model`: without one there is no tag. Settings' local model is "Local", or "API key" where it
 was saved with one: that may be anybody's server.

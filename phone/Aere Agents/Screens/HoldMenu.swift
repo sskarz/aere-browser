@@ -172,6 +172,7 @@ struct HoldCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
+        .closesByEscape { close() }
         .onChange(of: isPast) { if isPast { close() } }
         // An alert that was tapped opens its thread.
         .onChange(of: app.path) { close() }

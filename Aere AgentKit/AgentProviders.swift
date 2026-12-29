@@ -84,6 +84,17 @@ nonisolated public enum AgentAccountCatalog {
         option.id == "openrouterKey" ? "key" : defaultAccount
     }
 
+    // MARK: An agent's own key (2026-12-29)
+
+    /// The account name of the key that one agent is signed in with (`agent`: its raw value). Such a key is never given to another agent.
+    public static func account(ofAgent agent: String) -> String { agentPrefix + agent }
+    /// Where those keys are kept: an agent's sign-in counts for this Mac, not for one of Aere's profiles. Never change it.
+    public static let thisMac = UUID(uuidString: "A3E5C0DE-0000-4000-8000-00000000A6E7")!
+    private static let agentPrefix = "agent."
+    /// Whether `account` is how an agent is signed in. It is read whenever the agent starts, also by a chat nobody sits in front of, so it
+    /// isn't asked about: the agents' own sign-ins aren't either.
+    static func isAgentSignIn(_ account: String) -> Bool { account.hasPrefix(agentPrefix) }
+
     /// The accounts that may hold `provider`'s API key, in the order they are tried (OpenRouter: the key Connect made,
     /// then one pasted by hand).
     public static func keyAccounts(for provider: AgentProvider) -> [String] {

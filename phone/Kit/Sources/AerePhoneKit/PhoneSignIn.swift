@@ -32,6 +32,20 @@ extension PhoneLink {
     /// Of `agent` (`RemoteAgent.kind`). Nil: it is signed in, or has to be signed in on that Mac.
     public func signInOffer(_ agent: String) -> RemoteSignInOffer? { signInOffers.first { $0.agent == agent } }
 
+    /// That Mac says it is signed out, whether or not it can be signed in from here (`needsSignIn`). As it was last heard, while the line is down.
+    public func isSignedOut(_ agent: String) -> Bool {
+        if needsSignIn(agent) { return true }
+        guard let agents else { return false }
+        // (One that its Mac leaves out for that reason still stands in its settings.)
+        return agents.first { $0.kind == agent }.map { $0.isSignedOut == true } ?? (settings?.agent(agent) != nil)
+    }
+
+    /// All that its settings can show: also those that are signed out there and can only get a key from here.
+    public var agentsInSettings: [RemoteAgent] {
+        let all = agentsAndSignedOut ?? []
+        return all + (settings?.agents ?? []).filter { agent in !all.contains { $0.kind == agent.kind } }.map { RemoteAgent(kind: $0.kind, name: $0.name, isSignedOut: true) }
+    }
+
     /// It was signed in a moment ago, and says so.
     func saysDone(_ agent: String) -> Bool { if case .done? = signIns[agent]?.step { true } else { false } }
 

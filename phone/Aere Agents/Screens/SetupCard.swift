@@ -301,6 +301,8 @@ struct SetupCard: View {
     @State private var headTall: CGFloat = 0
     /// Whether there was a folder to go without when one was taken: the list stays as it is until the card is gone.
     @State private var hadFolder: Bool?
+    /// A mode in which the agent never asks was pressed.
+    @State private var warning: FreeMode?
     @FocusState private var hasKeyboard: Bool
     private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
@@ -308,7 +310,7 @@ struct SetupCard: View {
 
     /// Who the card is about when it isn't the chat's own agent: whoever gets a new chat, or this one's next message.
     private var to: Addressee? { chat == nil ? app.addressee(in: box) : app.nextAgent(of: chat) }
-    private var options: [RemoteOption] { chat.flatMap { app.nextAgent(of: $0) == nil ? link?.options(in: $0) ?? [] : nil } ?? (chat == nil ? app.options(in: box) : app.options(of: to)) }
+    private var options: [RemoteOption] { chat.flatMap { app.nextAgent(of: $0) == nil ? link?.options(in: $0) ?? [] : nil } ?? app.options(in: box, of: to) }
     private var wanted: String { words.trimmingCharacters(in: .whitespaces) }
     private func isWanted(_ name: String) -> Bool { wanted.isEmpty || name.localizedStandardContains(wanted) }
 
@@ -334,8 +336,11 @@ struct SetupCard: View {
                         .putsKeyboardAway(byTap: false)
                 }
                 .defaultScrollAnchor(start)
+                .showsNewFolder()
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
+                // (No further than it has to.)
+                .onChange(of: app.keyedCommand) { if asks == .commands, let name = app.keyedCommand { scroll.scrollTo(name) } }
                 .onChange(of: app.showsTokens) { reveals = asks == .usage && app.showsTokens }
                 // On a small phone what unfolds is below the card's edge: its row goes to the top.
                 .onChange(of: tall) {
@@ -367,6 +372,7 @@ struct SetupCard: View {
         .onChange(of: hasSearch) { if !hasSearch { words = "" } }
         // Asked for again before it was gone.
         .onChange(of: setup) { if setup == asks { hadFolder = nil } }
+        .warns(of: $warning)
         // Asked again when that Mac is back.
         .task(id: "\(link?.isOn == true) \(folderOnScreen ?? "")") { if asks == .folder { await look(in: folderOnScreen) } }
         // (The words that look for a command are written in the box.)
@@ -520,12 +526,14 @@ struct SetupCard: View {
     // MARK: "/"
 
     private var commands: some View {
-        let found = PhoneCommands.found(PhoneCommands.query(app.words(in: box)) ?? "", in: app.offeredCommands(in: box))
+        let found = app.foundCommands(in: box)
         return LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(found) { command in
                 row("/" + command.name, note: command.inNewChat == true ? "In a new chat" : nil, below: command.line.isEmpty ? command.hint : command.line, isPicked: false) { EmptyView() } action: {
                     app.take(command, in: box) { setup = $0 }
                 }
+                .background { if command.name == app.keyedCommand { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.ink.opacity(0.08)) } }
+                .id(command.name)
             }
             if found.isEmpty { nothing("Nothing by that name") }
         }
@@ -593,9 +601,10 @@ struct SetupCard: View {
         }
     }
 
-    private func pick(_ value: String, for option: RemoteOption) {
+    /// `isSure`: the person was warned of it.
+    private func pick(_ value: String, for option: RemoteOption, isSure: Bool = false) {
         guard value != option.value else { return }
-        if let chat, to == nil { link?.pick(value, for: option.id, in: chat) } else { app.pick(value, for: option.id, of: chat == nil ? nil : to, in: box) }
+        if let chat, to == nil { link?.pick(value, for: option.id, isSure: isSure, in: chat) } else { app.pick(value, for: option.id, of: chat == nil ? nil : to, in: box, isSure: isSure) }
     }
 
     private func tile(_ to: Addressee) -> some View {
@@ -630,7 +639,7 @@ struct SetupCard: View {
     /// Without more to pick or to say that was all.
     private func choose(_ to: Addressee) {
         if let chat {
-            withAnimation(.fade) { app.hand(chat, to: to == ownAgent ? nil : to) }
+            withAnimation(.fade) { app.hand(chat, to: to, isItsOwn: to == ownAgent) }
         } else { withAnimation(.fade) { app.address(to, in: box) } }
         if box == .newProject || (app.options(of: to).isEmpty && !app.looksForOptions(of: to) && !app.isSignedOut(to)) { close() }
     }
@@ -682,11 +691,19 @@ struct SetupCard: View {
 
     private var agentName: String { chat.flatMap { to == nil ? link?.chats[$0]?.state.agentName : nil } ?? app.name(of: to) }
 
-    /// Each with its symbol and the agent's words for it. Those only the Mac may pick stand there too, so that nobody looks for them.
+    /// Each with its symbol and the agent's words for it. Those in which it never asks come after a warning. (An older Aere there takes them only
+    /// at the Mac: they stand here all the same, so that nobody looks for them.)
     private func modes(of option: RemoteOption) -> some View {
         ForEach(option.choices) { choice in
-            let look = AgentModeLook(value: choice.value, name: choice.name), isPicked = choice.value == option.value, isThere = choice.onlyThere == true && !isPicked
+            let look = AgentModeLook(value: choice.value, name: choice.name), isPicked = choice.value == option.value, isFree = choice.onlyThere == true && !isPicked, isThere = isFree && link?.takesFreeModes != true
             row(RemoteOption.short(choice.name), note: isThere ? "On the Mac" : nil, below: choice.line, isPicked: isPicked) { if let look { ModeMark(look: look, side: 22) } } action: {
+                if isFree, let link {
+                    warning = FreeMode(link: link, agent: agentName, value: choice.value, name: choice.name) {
+                        pick(choice.value, for: option, isSure: true)
+                        if asks == .mode { close() }
+                    }
+                    return
+                }
                 pick(choice.value, for: option)
                 if asks == .mode { close() }
             }
@@ -747,6 +764,14 @@ struct SetupCard: View {
                             Button { go(.folder(path: folder.path, name: folder.name)) } label: { deeper(folder.name) { PenMark(.folder, side: 21) } }.buttonStyle(.pressRow)
                         }
                         if let problem = look.problem { nothing(problem) } else if all.isEmpty { nothing(look.folders.isEmpty ? "No folders" : "Nothing found") }
+                        if let link, wanted.isEmpty, let place = look.path, NewFolderRow.isShown(in: look, home: (looks[""] ?? nil)?.path, on: link) {
+                            NewFolderRow(link: link, place: place, inset: 9) { new in
+                                looks[path ?? ""] = look.with(new)
+                                // (There is nothing in it to ask that Mac for.)
+                                looks[new.path] = RemoteFolders(path: new.path, parent: look.path, folders: [])
+                                if folderOnScreen == path { go(.folder(path: new.path, name: new.name)) }
+                            }
+                        }
                     }
                 } else {
                     HStack {
@@ -826,7 +851,7 @@ struct SetupCard: View {
 // MARK: - How it works
 
 /// How much it thinks: a drawn line from little to much, with a stop for each step the agent has.
-private struct ThinkLine: View {
+struct ThinkLine: View {
     let option: RemoteOption
     let pick: (String) -> Void
     @State private var held: Int?
