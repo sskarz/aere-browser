@@ -22,10 +22,11 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
   coordinator can do (`pass_on`). A name Aere doesn't know is answered with the names of the other projects.
 - **A chat outside projects** gets `message_thread` with only `project` and `text` (≤ 150 tokens), and only in a profile that has a
   project when the chat connects. No other project tool: it can't list or read threads. A project's agents see of it what it wrote, and its title.
-- **A thread and a chat outside projects are told of it in their instructions too**, in one line (`otherProjectsRole`, ≈ 60 tokens). In the
+- **A thread and a chat outside projects are told of it in their instructions too**, in one line each (`otherProjectsRole`, `outsideLine`, ≈ 60 tokens). In the
   play-test of 2026-12-29 OpenCode, which shows no MCP tool until it searches for one, never found `message_thread` in either: asked for "my
   Website project" it searched the home folder and its own sessions. Whatever role gets a tool needs the words for it, not only the tool.
-  The line says what is so and forbids nothing: "my Website project" can be a folder too.
+  A thread's line also says not to look for a folder: without that, OpenCode searched the disk again. A plain chat's (`outsideLine`)
+  forbids nothing, because there "my Garden project" can just as well be a folder.
 - **Names.** Upper and lower case don't matter. Two projects with the same name are refused: the agent asks the person.
 - **What arrives.** "From the coordinator of “Website” (an agent, not the person). It works for the same person,
   who can read both chats. That agent can't see this one: if it needs an answer, send it with Aere's message_thread, project

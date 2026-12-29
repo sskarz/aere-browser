@@ -50,7 +50,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         /// (2026-12-29) `message_thread` for a chat outside projects, in a profile that has projects.
         static let outsideMessage = 150
         /// (Play-test 2026-12-29) And its line in the instructions, for agents that load tools only when they think of them. A
-        /// thread's role has the same line, within `roleInstructions`.
+        /// thread's role has one like it, within `roleInstructions`.
         static let outsideRole = 65
     }
 
@@ -146,7 +146,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         XCTAssertLessThanOrEqual(earlier, Budget.earlierChatTool)
         XCTAssertLessThanOrEqual(earlierRole, Budget.earlierChatRole)
         let outside = tokens([ProjectMCPTools.outsideDefinition])
-        let outsideRole = tokens(ProjectMCPTools.otherProjectsRole)
+        let outsideRole = tokens(ProjectMCPTools.outsideLine)
         print("AGENT-METRIC context.tools outsideMessage=\(outside) role=\(outsideRole)")
         XCTAssertLessThanOrEqual(outside, Budget.outsideMessage)
         XCTAssertLessThanOrEqual(outsideRole, Budget.outsideRole)

@@ -161,11 +161,13 @@ extension ProjectMCPTools {
     /// What `message_thread` tells a project's chats about `project`.
     static let otherProjects = "Or `project` (another Aere project's name) instead of `thread`: its coordinator gets `text` and "
         + "can answer; a wrong name lists them. "
-    /// (Play-test 2026-12-29) The same for a thread's role and a chat outside projects (`outsideRole(for:)`), as a coordinator's
-    /// role has it. OpenCode shows no MCP tool until it searches for one: asked for "my Website project", it looked for a folder
-    /// of that name in the home folder and for a session of its own. It says what is so, and forbids nothing: "my Website project" can
-    /// be a folder too.
-    static let otherProjectsRole = "The person's Aere projects have agents you can ask: message_thread with project, its name (load the "
+    /// (Play-test 2026-12-29) The same in a thread's role, as a coordinator's role has it. OpenCode shows no MCP tool until it searches
+    /// for one: asked for "my Website project", it looked for a folder of that name in the home folder and for a session of its own.
+    /// It has to be told not to: with the words of `outsideLine`, which only say what is so, it searched the disk all the same.
+    static let otherProjectsRole = "The person's projects are in Aere: to ask another one, call message_thread with project, its "
+        + "name (load the tool first if it is deferred). Don't look for its folder or among your own sessions."
+    /// And to a chat outside projects. It forbids nothing: there "my Garden project" can just as well be a folder.
+    static let outsideLine = "The person's Aere projects have agents you can ask: message_thread with project, its name (load the "
         + "tool first if it is deferred). No search of folders or of your own sessions finds them."
     static let maxListedProjects = 40
 
@@ -186,7 +188,7 @@ extension ProjectMCPTools {
     /// What the server's instructions say of it to such a chat, only where it is offered.
     static func outsideRole(for id: AgentSessionID?) -> String? {
         guard let id, !ProjectMemoryTidy.isTidy(id), let chat = ProjectSpaces.chat(withSession: id), reachesProjects(chat) else { return nil }
-        return otherProjectsRole
+        return outsideLine
     }
 
     /// `message_thread` as such a chat is offered it.
