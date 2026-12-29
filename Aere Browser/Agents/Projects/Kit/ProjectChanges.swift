@@ -8,8 +8,9 @@
 //
 //    - The person decides, for each project, in its settings ▸ Allowed: "Ask me" (from the start), "By themselves" or "Never".
 //      Asked, a card shows the whole change (`AgentProjectChangeCard`), and only that card can say yes.
-//    - "By themselves" never covers a tool that runs a program on this Mac, nor one that needs a key: those always ask. A program an
-//      agent chose would run outside its harness's sandbox and permissions, in every chat of the project from then on.
+//    - "By themselves" is for skills, instructions and models. A tool always asks: a program an agent chose would run outside its harness's
+//      sandbox and permissions, and Aere itself would talk to an address it chose. So does a skill with commands that run as it is read.
+//      And after a few in a row that nobody was asked about, the next one asks (`maxAlone`).
 //    - Everything made is in `<storage folder>/Project Kits/<project>/changes.json` with what it takes to undo it. Undo takes back only what
 //      the agent did: instructions or a model somebody changed since stay as they are.
 //    - The keys of a tool are typed on the card and go to the Keychain. They are never in that file, the chat or what the agent is told.
@@ -53,6 +54,18 @@ enum ProjectChanges {
         /// As text: a rule from a newer Aere is "Ask me" here, and nothing else in the file is lost.
         var rule: String?
         var records: [Record] = []
+
+        init() {}
+        /// One that can't be read (from a newer Aere) is left out, and takes neither the rule nor the others with it.
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            rule = try? values.decodeIfPresent(String.self, forKey: .rule)
+            records = ((try? values.decodeIfPresent([Readable].self, forKey: .records)) ?? []).compactMap(\.record)
+        }
+        private struct Readable: Decodable {
+            var record: Record?
+            init(from decoder: any Decoder) throws { record = try? Record(from: decoder) }
+        }
     }
 
     /// The oldest go first.
@@ -91,8 +104,17 @@ enum ProjectChanges {
 
     /// Whether the person is asked about `change`.
     static func asks(_ change: AgentProjectChange, in project: UUID) -> Bool {
-        rule(in: project) != .alone || change.tool?.isProgram == true || !change.keys.isEmpty
+        rule(in: project) != .alone || change.tool != nil || change.skill.map(runsCommands) == true || alone[project, default: 0] >= maxAlone
     }
+
+    /// Claude Code runs what stands behind such a mark when it reads the skill, before its model sees it and in whatever mode that chat is.
+    static func runsCommands(_ skill: AgentProjectChange.Skill) -> Bool { skill.text.contains("!`") || skill.text.contains("```!") }
+
+    /// Changes nobody was asked about since the person last wrote in the project. Each one gives its agent another turn, so there is an end to it.
+    private static var alone: [UUID: Int] = [:]
+    static let maxAlone = 5
+    static func madeAlone(in project: UUID) { alone[project, default: 0] += 1 }
+    static func personWrote(in project: UUID) { alone[project] = nil }
 
     /// The newest first.
     static func records(in project: UUID) -> [Record] { read(project).records.reversed() }
@@ -243,7 +265,7 @@ enum ProjectChanges {
             show(record, in: project)
             return nil
         }
-        guard busy.insert(id).inserted else { return nil }
+        guard busy.insert(id).inserted else { return "That is being done just now." }
         defer { busy.remove(id) }
         if let problem = isUndone ? await takeBack(record, in: project) : await putBack(record, in: project) { return problem }
         // (What Put back made may have other ids.)
@@ -257,6 +279,8 @@ enum ProjectChanges {
         return nil
     }
 
+    private static func changedSince(_ name: String) -> String { "\(name) was changed since. Remove it in the project’s settings." }
+
     private static func takeBack(_ record: Record, in project: UUID) async -> String? {
         let change = record.change
         if let wanted = change.instructions, ProjectInstructions.text(in: project) != wanted.new {
@@ -264,12 +288,16 @@ enum ProjectChanges {
         }
         if let models = change.models, !isStill(models, in: project) { return "Another model was picked since. Pick one in the project’s settings." }
         if let tool = record.undo.tool {
+            if let now = ProjectKit.tool(tool, in: project), let made = change.tool,
+               now.name != made.name || now.target != made.target || now.keyNames != made.keys { return changedSince(made.name) }
             guard let removed = ProjectKit.remove(tool, in: project) else {
                 return ProjectKit.tool(tool, in: project) == nil ? "\(change.added ?? "It") isn’t in the project any more." : ProjectKit.saveFailure
             }
             kept[record.id] = (removed, await ProjectKit.takeKeys(of: tool, in: project), nil)
         }
         if let skill = record.undo.skill {
+            let file = ProjectSkills.folder(for: project).appendingPathComponent(skill, isDirectory: true).appendingPathComponent("SKILL.md")
+            if let now = try? String(contentsOf: file, encoding: .utf8), let made = change.skill, now != self.file(of: made) { return changedSince(made.name) }
             guard let removed = ProjectSkills.remove(skill, in: project) else {
                 let isThere = ProjectSkills.skills(in: project).contains { $0.id == skill }
                 return isThere ? "Aere couldn’t move that skill to the Trash." : "\(change.added ?? "It") isn’t in the project any more."
@@ -299,7 +327,8 @@ enum ProjectChanges {
                 return "Another model was picked since. Pick one in the project’s settings."
             }
         }
-        let had = kept.removeValue(forKey: record.id)
+        // (Kept until it is back: what fails now can be tried again.)
+        let had = kept[record.id]
         if let wanted = change.tool {
             if ProjectKit.tools(in: project).contains(where: { $0.name.localizedCaseInsensitiveCompare(wanted.name) == .orderedSame }) {
                 return "This project already has a tool called \(wanted.name)."
@@ -325,6 +354,7 @@ enum ProjectChanges {
         if let wanted = change.instructions, !ProjectInstructions.save(wanted.new, in: project) { return ProjectKit.saveFailure }
         if let models = change.models { now.undo.models = models.compactMap { use($0, in: project) } }
         redone[record.id] = now
+        kept[record.id] = nil
         return nil
     }
 
@@ -356,6 +386,7 @@ enum ProjectChanges {
         kept = [:]
         busy = []
         redone = [:]
+        alone = [:]
     }
 }
 

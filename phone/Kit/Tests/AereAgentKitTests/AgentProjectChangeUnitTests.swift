@@ -12,7 +12,7 @@ final class AgentProjectChangeUnitTests: XCTestCase {
 
     func testItSaysWhatAYesDoes() {
         XCTAssertEqual([tool.question, tool.yes, tool.no, tool.title], ["Add Parcels to Kettle shop?", "Add", "Don\u{2019}t add", "Parcels, a tool"])
-        XCTAssertEqual(tool.hint(forKey: "PARCELS_KEY"), "Parcels key")
+        XCTAssertEqual(tool.hint(forKey: "PARCELS_KEY"), "Parcels key (PARCELS_KEY)")
         XCTAssertEqual([tool.line(.done), tool.line(.undone)], ["Parcels added to Kettle shop", "Parcels removed"])
         let both = AgentProjectChange(project: "Kettle shop", instructions: .init(old: "", new: "Metric."),
                                       models: [.init(role: "thread", agent: "claude", value: "sonnet", old: "Opus 5.6", new: "Sonnet 5.6")])
@@ -49,14 +49,19 @@ final class AgentProjectChangeUnitTests: XCTestCase {
 
     func testWordsNobodyCanSeeAreFound() {
         XCTAssertFalse(tool.hidesAnyText)
-        for hidden in ["a\u{200B}b", "a\u{202E}b", "a\u{E0041}b", "a\u{2028}b", "a\u{0007}b", "a\u{200D}b", "\u{FEFF}a"] {
+        for hidden in ["a\u{200B}b", "a\u{202E}b", "a\u{E0041}b", "a\u{2028}b", "a\u{0007}b", "a\u{200D}b", "\u{FEFF}a", "a\u{E0119}\u{E0120}b", "a\u{FE01}b", "a\u{FE0F}b", "\u{2764}\u{FE0F}\u{FE0F}", "a\u{3164}b", "a\u{2800}b", "a\u{034F}b"] {
             var change = tool
             change.tool?.target = hidden
             XCTAssertTrue(change.hidesAnyText, hidden.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " "))
             XCTAssertTrue(AgentProjectChange(project: "K", skill: .init(name: "a", summary: "b", text: hidden)).hidesAnyText)
             XCTAssertTrue(AgentProjectChange(project: "K", instructions: .init(old: "", new: hidden)).hidesAnyText)
         }
-        for fine in ["Größe, 日本語, naïve", "\u{1F469}\u{200D}\u{1F4BB} ship it", "a\tb\nc"] { XCTAssertFalse(AgentProjectChange.hidesText(fine), fine) }
+        for fine in ["Größe, 日本語, naïve", "\u{1F469}\u{200D}\u{1F4BB} ship it", "a\tb\nc", "\u{2764}\u{FE0F} 1\u{FE0F}\u{20E3}"] { XCTAssertFalse(AgentProjectChange.hidesText(fine), fine) }
+    }
+
+    /// What was in the project before can't keep it from being changed.
+    func testHiddenWordsThatWereThereDontCount() {
+        XCTAssertFalse(AgentProjectChange(project: "K\u{200B}", instructions: .init(old: "a\u{200B}\nb", new: "a\u{200B}\nc")).hidesAnyText)
     }
 
     /// The question carries all of it to another device; one from an older Aere, which has none, still reads.

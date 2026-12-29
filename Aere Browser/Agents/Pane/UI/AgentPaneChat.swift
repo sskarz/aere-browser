@@ -2598,9 +2598,9 @@ final class AgentPaneChat {
         // (Review) A .mcp.json card saved while it waited: nothing waits on it after a relaunch (a new start asks again).
         case .projectServers(let folder, let servers, nil):
             card.kind = .projectServers(folder: folder, servers: servers, answer: "notAnswered")
-        // Aere quit while it was made.
+        // Aere quit, or the chat was closed, while it was made: it may have been made all the same.
         case .projectChange(let project, nil, _, .working):
-            card.kind = .projectChange(project: project, record: nil, words: "Aere quit before the project was changed", state: .failed)
+            card.kind = .projectChange(project: project, record: nil, words: "This chat closed before Aere was done. The project’s settings list what was changed", state: .failed)
         default: return saved
         }
         return .card(card)

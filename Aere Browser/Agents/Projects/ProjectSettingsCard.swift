@@ -17,6 +17,7 @@
 //  (`BrowserWindowController.projectSettingsReturn`).
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 

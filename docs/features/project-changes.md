@@ -15,7 +15,7 @@ One tool, `project_setup` (`ProjectMCPTools+Setup.swift`), for the coordinator a
 
 | Called with | It |
 |---|---|
-| nothing | says which tools, skills, models and instructions there are, and whether the person is asked. Never what a tool runs: a person may have put a key there |
+| nothing | says which tools, skills, models and instructions there are, and whether the person is asked. Never what a tool runs, or what it said when it failed: a person may have put a key there |
 | `tool {name, run, keys}` | asks for an MCP server. `keys` are only names |
 | `skill {name, description, text}` | asks for a skill of one SKILL.md |
 | `instructions`, `models {coordinator, threads, threads_agent}` | asks for either or both on one card |
@@ -25,13 +25,13 @@ It asks for one thing a call. The question holds no turn, like `ask_person`'s: t
 ## Rules
 
 - **Only a card that shows all of it can say yes** (`AgentPaneChat.approveChange`, `RemoteRequest.approve`). Everything else that can answer a question, a row under "Needs you", a key, an older app, can only say no.
-- **"By themselves" never covers a tool that runs a program, nor one that needs a key.** Those always ask. A program an agent picked would run outside that agent's own sandbox and permissions, in every chat of the project.
+- **"By themselves" is for skills, instructions and models. A tool always asks.** A program an agent picked would run outside that agent's own sandbox and permissions, in every chat of the project, and Aere itself would talk to a web address it picked. A skill with commands that Claude Code runs as it reads it (``!`…` ``) asks too. After five changes in a row that nobody was asked about, the next one asks, until the person writes in the project again: each change gives its agent another turn.
 - **Keys are typed on the card** and go to the Keychain. They are never in the chat, in `changes.json`, or in what the agent is told.
 - **An agent never changes its permission mode, nor this setting.** The tool has no word for either.
 - **What the card shows is what is done.** Text with characters that don't show is refused (`AgentProjectChange.hidesText`). Instructions or models that changed while the card waited are left alone, and the agent hears so.
 - **A skill's front matter is only a name and a description**, written by Aere (`ProjectChanges.file(of:)`), so a skill can't bring along what an agent may do unasked. Names of Aere's own skills are refused.
 - **A tool is started once before it is added.** One that doesn't answer isn't added, and the agent hears why. One that wants a sign-in is added, and the person signs in to it in the project's settings.
-- **Undo takes back only what the agent did.** Instructions or a model that somebody changed since stay.
+- **Undo takes back only what the agent did.** What somebody changed since stays: instructions, a model, a tool's address or keys, a skill's text. An agent that runs keeps an undone tool until it starts next.
 
 ## Where things are
 

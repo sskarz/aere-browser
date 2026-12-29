@@ -86,16 +86,45 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
 
     // MARK: Who is asked
 
-    func testProgramsAndKeysAlwaysAsk() {
+    func testToolsAlwaysAsk() {
         let project = makeProject()
         XCTAssertEqual(ProjectChanges.rule(in: project), .ask, "from the start")
         XCTAssertTrue(ProjectChanges.asks(notes, in: project))
         XCTAssertTrue(ProjectChanges.setRule(.alone, in: project))
         XCTAssertFalse(ProjectChanges.asks(notes, in: project))
-        XCTAssertFalse(ProjectChanges.asks(parcels(), in: project))
-        XCTAssertTrue(ProjectChanges.asks(parcels(["PARCELS_KEY"]), in: project), "nobody else can type its key")
+        XCTAssertTrue(ProjectChanges.asks(parcels(), in: project), "Aere itself would talk to that address")
         XCTAssertTrue(ProjectChanges.asks(parcels(run: "npx -y parcels-mcp"), in: project), "it would run outside the agent's own sandbox")
+        for text in ["!`git status`", "```!\ngit status\n```"] {
+            let skill = AgentProjectChange(project: "Shop", skill: .init(name: "x", summary: "y", text: text))
+            XCTAssertTrue(ProjectChanges.asks(skill, in: project), "Claude Code runs that as it reads the skill")
+        }
         XCTAssertEqual(ProjectChanges.rule(in: makeProject()), .ask, "another project keeps its own")
+    }
+
+    func testAfterAFewInARowItAsksAgain() {
+        let project = makeProject()
+        ProjectChanges.setRule(.alone, in: project)
+        for _ in 0..<ProjectChanges.maxAlone {
+            XCTAssertFalse(ProjectChanges.asks(notes, in: project))
+            ProjectChanges.madeAlone(in: project)
+        }
+        XCTAssertTrue(ProjectChanges.asks(notes, in: project), "an agent could go on for ever")
+        ProjectMessageGuard.personWrote(in: project)
+        XCTAssertFalse(ProjectChanges.asks(notes, in: project))
+    }
+
+    /// "Never" must not turn into "Ask me" because one change can't be read.
+    func testAChangeFromANewerAereTakesNothingWithIt() async throws {
+        let project = makeProject(), file = ProjectKit.folder(for: project).appendingPathComponent("changes.json")
+        _ = try await make(notes, in: project)
+        ProjectChanges.setRule(.never, in: project)
+        var all = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        all["records"] = [["id": 7]] + (try XCTUnwrap(all["records"] as? [[String: Any]]))
+        try JSONSerialization.data(withJSONObject: all).write(to: file)
+        XCTAssertEqual(ProjectChanges.rule(in: project), .never)
+        XCTAssertEqual(ProjectChanges.listed(in: project).map(\.title), ["release-notes, a skill"])
+        try Data(#"{"rule":"never"}"#.utf8).write(to: file)
+        XCTAssertEqual(ProjectChanges.rule(in: project), .never)
     }
 
     // MARK: Make, Undo, Put back
@@ -139,6 +168,38 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
         let again = await ProjectChanges.setUndone(true, record.id, in: project)
         XCTAssertNil(again, "Undo finds the one that Put back made")
         XCTAssertEqual(ProjectKit.tools(in: project), [])
+    }
+
+    func testPutBackThatCouldntBeDoneKeepsTheKeyForTheNextTry() async throws {
+        let project = makeProject()
+        let record = try await make(parcels(["PARCELS_KEY"]), ["PARCELS_KEY": "s3cret-value"], in: project)
+        _ = await ProjectChanges.setUndone(true, record.id, in: project)
+        let other = ProjectTool(name: "Parcels", target: "https://other.example.com/mcp")
+        _ = await ProjectKit.save(other, keys: [:], in: project)
+        var problem = await ProjectChanges.setUndone(false, record.id, in: project)
+        XCTAssertEqual(problem, "This project already has a tool called Parcels.")
+        _ = ProjectKit.remove(other.id, in: project)
+        problem = await ProjectChanges.setUndone(false, record.id, in: project)
+        XCTAssertNil(problem)
+        let tool = try XCTUnwrap(ProjectKit.tools(in: project).first)
+        let saved = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(saved, ["PARCELS_KEY": "s3cret-value"])
+    }
+
+    func testUndoLeavesAToolOrSkillThePersonChangedSince() async throws {
+        let project = makeProject()
+        let record = try await make(parcels(), in: project), skill = try await make(notes, in: project)
+        var tool = try XCTUnwrap(ProjectKit.tools(in: project).first)
+        tool.target = "https://mine.example.com/mcp"
+        _ = await ProjectKit.save(tool, keys: [:], in: project)
+        try Data("---\nname: release-notes\ndescription: Mine.\n---\nMine.\n".utf8)
+            .write(to: ProjectSkills.folder(for: project).appendingPathComponent("release-notes/SKILL.md"))
+        for id in [record.id, skill.id] {
+            let problem = await ProjectChanges.setUndone(true, id, in: project)
+            XCTAssertEqual(problem?.contains("changed since"), true)
+        }
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.target), ["https://mine.example.com/mcp"])
+        XCTAssertEqual(ProjectSkills.skills(in: project).count, 1)
     }
 
     func testAToolThatDoesntStartIsntAdded() async {
@@ -320,8 +381,11 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
         let tool = ProjectTool(name: "Discord", target: "npx -y mcp-discord --token abc123")
         let problem = await ProjectKit.save(tool, keys: [:], in: project)
         XCTAssertNil(problem)
+        var broken = tool
+        broken.problem = "invalid token abc123"
+        _ = await ProjectKit.save(broken, keys: [:], in: project)
         let answer = try await setup(chat, [:])
-        XCTAssertTrue(answer.text.contains("Tools: Discord"), answer.text)
+        XCTAssertTrue(answer.text.contains("Tools: Discord (doesn't work)"), answer.text)
         XCTAssertFalse(answer.text.contains("abc123"))
     }
 }

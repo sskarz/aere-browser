@@ -441,12 +441,14 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         guard card != nil || new != nil else { return }
         let responder = window?.firstResponder as? NSView
         let hadKeyboard = responder.map { view in view.isDescendant(of: composerCard) || (card.map { view.isDescendant(of: $0) } ?? false) } ?? false
+        // (A key that is typed when another card takes this one's place must not go on in the message box.)
+        let isTypingKey = (card as? AgentProjectChangeCard)?.isSettled == false
         card?.removeFromSuperview()
         card = new
         questionTakesBox = (new as? AgentPaneQuestionCard)?.holdsTurn == true && !composerCard.hasContent
         if let new { addSubview(new) }
         needsLayout = true
-        guard hadKeyboard else { return }
+        guard hadKeyboard, !isTypingKey else { return }
         layoutSubtreeIfNeeded()
         if let asked = new as? AgentPaneQuestionCard, questionTakesBox { window?.makeFirstResponder(asked.keyboardTarget) }
         else if !composerCard.isHidden { window?.makeFirstResponder(composerCard.textView) }

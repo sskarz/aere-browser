@@ -155,7 +155,7 @@ nonisolated public struct AgentProjectChange: Codable, Equatable, Sendable {
     /// What is added; nil: something that is there is changed.
     public var added: String? { tool?.name ?? skill?.name }
     /// What the field for key `name` says.
-    public func hint(forKey name: String) -> String { keys.count == 1 ? "\(tool?.name ?? "") key" : name }
+    public func hint(forKey name: String) -> String { keys.count == 1 ? "\(tool?.name ?? "") key (\(name))" : name }
     /// The names of the keys the person has to type for a yes.
     public var keys: [String] { tool?.keys ?? [] }
 
@@ -197,16 +197,18 @@ nonisolated public struct AgentProjectChange: Codable, Equatable, Sendable {
     /// All of a skill is on its card, so it can't be a long one.
     public static let maxSkillCharacters = 8_000
 
-    /// Any of its words holds characters that don't show, so the card would say something else than what is done.
+    /// Any of the words it brings holds characters that don't show, so the card would say something else than what is done. (Not those
+    /// that were there before: nobody could change them any more.)
     public var hidesAnyText: Bool {
-        var words = [project] + (models ?? []).flatMap { [$0.old, $0.new, $0.value ?? ""] }
+        var words = (models ?? []).flatMap { [$0.new, $0.value ?? ""] }
         if let tool { words += [tool.name, tool.target] + tool.keys }
         if let skill { words += [skill.name, skill.summary, skill.text] }
-        if let instructions { words.append(instructions.new) }
+        if let instructions { words += instructions.lines.filter { $0.kind == .new }.map(\.text) }
         return words.contains(where: Self.hidesText)
     }
 
-    /// Stricter than for a question: this text stays, and agents read it as orders. (The emoji joiner is allowed between two emoji only.)
+    /// Stricter than for a question: this text stays, and agents read it as orders. (The emoji joiner is allowed between two emoji only,
+    /// and the sign that makes a character an emoji once after one that can be.)
     public static func hidesText(_ text: String) -> Bool {
         var before: Unicode.Scalar?
         let all = Array(text.unicodeScalars)
@@ -219,6 +221,12 @@ nonisolated public struct AgentProjectChange: Codable, Equatable, Sendable {
                 if isEmoji(before), isEmoji(next) { continue }
                 return true
             }
+            if scalar.value == 0xFE0F, let before, before.properties.isEmoji {
+                if before.value > 0x7F || all.indices.contains(index + 1) && all[index + 1].value == 0x20E3 { continue }
+                return true
+            }
+            // (Whole sentences can be written in variation selectors. The empty Braille sign is a space that isn't one.)
+            if scalar.properties.isDefaultIgnorableCodePoint || scalar.properties.isVariationSelector || scalar.value == 0x2800 { return true }
             switch scalar.properties.generalCategory {
             case .format, .control, .privateUse, .unassigned, .surrogate, .lineSeparator, .paragraphSeparator: return true
             default: continue

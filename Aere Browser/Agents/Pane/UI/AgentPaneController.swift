@@ -2580,7 +2580,9 @@ final class AgentPaneController {
             pane.layoutSubtreeIfNeeded()
             asked.arrive(fromBehind: old.map { $0.request.form != nil && $0.request.form == asked.request.form } ?? false)
         } else {
-            if wasOnCard {
+            // (A key that is typed when another card takes this one's place must not go on in the message box.)
+            let isTypingKey = old is AgentProjectChangeCard && chat?.permissionQueue.contains { $0.id == old?.request.id } == true
+            if wasOnCard, !isTypingKey {
                 pane.layoutSubtreeIfNeeded()  // the message box is back first
                 browserWindowFocus(pane.composer)
             }

@@ -9,6 +9,7 @@
 
 import AereAgentKit
 import AerePhoneKit
+import Foundation
 import SwiftUI
 
 struct ChangeAskView: View {
@@ -33,7 +34,7 @@ struct ChangeAskView: View {
                 if let tool = change.tool {
                     CodeView(text: tool.target)
                     if tool.isProgram { Text("A program that runs on your Mac").font(.subheadline).soft() }
-                    ForEach(tool.keys, id: \.self) { name in KeyField(hint: change.hint(forKey: name), text: Binding { keys[name] ?? "" } set: { keys[name] = $0 }) }
+                    ForEach(tool.keys, id: \.self) { name in KeyField(name: name, hint: change.hint(forKey: name), text: Binding { keys[name] ?? "" } set: { keys[name] = $0 }) }
                 }
                 if let skill = change.skill {
                     Text(verbatim: skill.summary)
@@ -62,6 +63,8 @@ struct ChangeAskView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fits.content = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
+        // There may be more of it than shows.
+        .scrollIndicatorsFlash(onAppear: true)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             AskBar {
                 Button { yes(typed) } label: { AskButton(key: Self.yes, words: change.yes, icon: .face, phase: phase) }.buttonStyle(.inkPrimary).disabled(typed.values.contains(""))
@@ -84,11 +87,12 @@ struct ChangeAskView: View {
 }
 
 private struct KeyField: View {
+    let name: String
     let hint: String
     @Binding var text: String
     @FocusState private var isWriting: Bool
 
     var body: some View {
-        WritingBox(hint: hint, text: $text, lines: 1...1, isSecret: true, isWriting: $isWriting).textInputAutocapitalization(.never).autocorrectionDisabled()
+        WritingBox(hint: hint, text: $text, lines: 1...1, isSecret: true, isWriting: $isWriting, place: "key.\(name)").textInputAutocapitalization(.never).autocorrectionDisabled()
     }
 }

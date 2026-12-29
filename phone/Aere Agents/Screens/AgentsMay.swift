@@ -78,9 +78,13 @@ struct AgentsMay: View {
             .opacity(one.isUndone ? 0.6 : 1)
             .accessibilityElement(children: .combine)
             Button(one.isUndone ? "Put Back" : "Undo") {
-                change({ settings in
-                    if let index = settings.changes?.firstIndex(where: { $0.id == one.id }) { settings.changes?[index].isUndone = !one.isUndone }
-                }, { await link.change(agentChange: one.id, of: project, isUndone: !one.isUndone) })
+                let send = {
+                    change({ settings in
+                        if let index = settings.changes?.firstIndex(where: { $0.id == one.id }) { settings.changes?[index].isUndone = !one.isUndone }
+                    }, { await link.change(agentChange: one.id, of: project, isUndone: !one.isUndone) })
+                }
+                // (Put back, its program runs again.)
+                if one.isUndone { ifOwner(send) } else { send() }
             }
             .buttonStyle(.word)
             .accessibilityLabel("\(one.isUndone ? "Put back" : "Undo") \(one.title)")
@@ -93,7 +97,11 @@ struct AgentsMay: View {
         guard rule != now else { return }
         let send = { change({ $0.agentsMay = rule.rawValue }, { await link.change(agentsMay: rule, of: project) }) }
         // (The one that asks the person less.)
-        guard rule == .alone, AppModel.shared.demo == nil else { return send() }
+        if rule == .alone { ifOwner(send) } else { send() }
+    }
+
+    private func ifOwner(_ send: @escaping () -> Void) {
+        guard AppModel.shared.demo == nil else { return send() }
         Task {
             switch await Owner.confirm("Allow this on \(link.name)") {
             case .yes: send()

@@ -743,7 +743,9 @@ enum ProjectCoordinator {
     static func answerQuestion(thread key: UUID, requestID: String, optionID: String) -> Bool {
         guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key }),
               let request = thread.permissionQueue.first, request.id == requestID, request.question != nil,
-              request.options.contains(where: { $0.id == optionID }) else { return false }
+              request.options.contains(where: { $0.id == optionID }),
+              // (Only the card that shows all of a change of the project can say yes to it.)
+              request.question?.change == nil || optionID == AgentChatQuestion.skipID else { return false }
         thread.answerPermission(requestID: requestID, optionID: optionID)
         return true
     }
@@ -950,7 +952,7 @@ enum ProjectCoordinator {
             case "user" where entry.from == AgentPaneChat.aereAnswerSource:
                 line = AgentAttentionCaption.singleLine("(Aere passed on the person's pick on your question card: \(entry.text))", limit: 300)
             case "user" where entry.from == AgentPaneChat.codexAnswerSource:
-                line = AgentAttentionCaption.singleLine("(The person answered your questions: \(entry.text))", limit: 300)
+                line = AgentAttentionCaption.singleLine("(Aere passed on the person's answers to your questions, or how a change of the project went: \(entry.text))", limit: 300)
             case "user" where entry.from == AgentPaneChat.forwardedSource:
                 line = AgentAttentionCaption.singleLine("The person (forwarded by the coordinator): " + entry.text, limit: 600)
                 if let note = entry.note {
@@ -1132,6 +1134,7 @@ enum ProjectMessageGuard {
         writers[project] = nil
         across = across.filter { !$0.key.contains(project) }
         ProjectInbox.personWrote(in: project)
+        ProjectChanges.personWrote(in: project)
     }
 
     /// The person wrote in `chat`, in a project or not.

@@ -73,6 +73,7 @@ extension ProjectMCPTools {
         guard !change.hidesAnyText else { return error("It has characters that don't show on the person's card. Write it in plain text.") }
         guard ProjectChanges.asks(change, in: space) else {
             guard !chat.isChangingProject else { return error("Aere is still making your last change. End your turn; you hear when it's done.") }
+            ProjectChanges.madeAlone(in: space)
             chat.makeProjectChange(change, isAllowed: false)
             return text("Aere is making the change. End your turn now; it tells you how it went in your next message.")
         }
@@ -175,10 +176,10 @@ extension ProjectMCPTools {
 
     // MARK: What is there
 
-    /// Not what a tool runs: a person may have put a key into its command.
+    /// Not what a tool runs, nor what it said when it failed: a person may have put a key into its command.
     static func setupNow(of project: AereProject) -> String {
         func line(_ text: String, limit: Int = 200) -> String { AgentAttentionCaption.singleLine(text, limit: limit) }
-        func state(_ isOn: Bool, _ problem: String?) -> String { !isOn ? " (off)" : problem.map { " (doesn't work: \(line($0)))" } ?? "" }
+        func state(_ isOn: Bool, _ problem: String?) -> String { !isOn ? " (off)" : problem != nil ? " (doesn't work)" : "" }
         var out: [String] = []
         let tools = ProjectKit.tools(in: project.id)
         out.append("Tools: " + (tools.isEmpty ? "none" : tools.map { line($0.name, limit: 60) + state($0.isOn, $0.problem) }.joined(separator: ", ")))
@@ -193,7 +194,7 @@ extension ProjectMCPTools {
         }
         let rule = switch ProjectChanges.rule(in: project.id) {
         case .ask: "Changes: the person is asked about each."
-        case .alone: "Changes: you may make them; the person is asked about programs and keys, and sees and can undo all."
+        case .alone: "Changes: you may make them; the person is asked about tools, and sees and can undo all."
         case .never: "Changes: the person doesn't let agents make any."
         }
         out.append(rule)

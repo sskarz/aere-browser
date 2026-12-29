@@ -14,7 +14,7 @@ struct ChangeLine: View {
     let state: AgentProjectChange.State
     let link: PhoneLink
     let chat: UUID
-    let card: String
+    let card: UUID
     @State private var isSending = false
     @State private var problem: String?
 

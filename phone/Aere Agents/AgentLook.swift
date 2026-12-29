@@ -86,7 +86,7 @@ struct WritingPage<Content: View>: View {
         ScrollViewReader { page in
             ScrollView { content.putsKeyboardAway().id(WritingPlace.top) }
                 .scrollDismissesKeyboard(.interactively)
-                .environment(\.writingPage, WritingPlace(frame: frame, show: { page.scrollTo(WritingPlace.box, anchor: .bottom) }))
+                .environment(\.writingPage, WritingPlace(frame: frame, show: { page.scrollTo($0, anchor: .bottom) }))
                 // Without what the keyboard and the buttons take: they are safe area, which this ends at.
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
                 .onChange(of: toTop) { withAnimation { page.scrollTo(WritingPlace.top, anchor: .top) } }
@@ -107,7 +107,8 @@ struct WritingPlace {
     static let box = "box", top = "top"
     /// The page's, on the screen.
     var frame = CGRect.zero
-    var show: () -> Void = {}
+    /// Brings the box of that name into sight.
+    var show: (String) -> Void = { _ in }
 }
 
 extension EnvironmentValues { @Entry var writingPage = WritingPlace() }
@@ -120,6 +121,8 @@ struct WritingBox: View {
     let lines: ClosedRange<Int>
     var isSecret = false
     let isWriting: FocusState<Bool>.Binding
+    /// Its own, where a page has more than one.
+    var place = WritingPlace.box
     @Environment(\.writingPage) private var page
     @Environment(\.verticalSizeClass) private var room
     @State private var seen = Seen()
@@ -153,7 +156,7 @@ struct WritingBox: View {
             KeyboardFinger.wrote = .now
             isWriting.wrappedValue = true
         }
-        .id(WritingPlace.box)
+        .id(place)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in show() }
         .onChange(of: isWriting.wrappedValue) { show() }
         // The keyboard came, or the phone was turned.
@@ -168,7 +171,7 @@ struct WritingBox: View {
         .onChange(of: text) { showIfAway() }
     }
 
-    private func show() { if isWriting.wrappedValue { page.show() } }
+    private func show() { if isWriting.wrappedValue { page.show(place) } }
     private func showIfAway() { if !page.frame.insetBy(dx: 0, dy: -2).contains(seen.frame) { show() } }
 }
 
