@@ -338,6 +338,9 @@ extension AgentPaneE2ETests {
         let tools = ((list?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
         let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "message_thread" })
         XCTAssertEqual(Set(((tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any] ?? [:]).keys), ["project", "text"])
+        // And is told of it, for agents that show no tool until they search for one. Codex still sees what comes first.
+        let told = await instructions(mcp)
+        XCTAssertTrue(told.contains(AgentMCPServer.chatShows + "\n\n" + ProjectMCPTools.otherProjectsRole + "\n\n"), told)
         for name in ["list_threads", "read_thread", "start_thread"] {
             XCTAssertFalse(tools.contains { $0["name"] as? String == name }, name)
             let tried = await projectCall(mcp, name, ["thread": "t1", "task": "x"])

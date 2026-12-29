@@ -28,7 +28,7 @@ extension AgentPaneE2ETests {
         }
     }
 
-    private func instructions(_ probe: ProjectMCPProbe) async -> String {
+    func instructions(_ probe: ProjectMCPProbe) async -> String {
         let hello = await projectRequest(probe, "initialize", ["protocolVersion": "2025-06-18"])
         return ((hello?["result"] as? [String: Any])?["instructions"] as? String) ?? ""
     }

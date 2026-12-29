@@ -134,7 +134,7 @@ enum ProjectMCPTools {
 
     static let threadRole = "You are a thread of an Aere project: another agent (the coordinator) or the person gave "
         + "you one piece of the work. First read the aere-projects skill. Do your piece, and call report when you finish, "
-        + "get blocked or need the person's decision (with done: true once nothing is left for you). " + memoryRole
+        + "get blocked or need the person's decision (with done: true once nothing is left for you). " + otherProjectsRole + " " + memoryRole
 
     /// (2026-12-17, Sanskar's pick on the card "Let Aere give Codex its coordinator role as a short instruction?":
     /// "Yes, Codex project chats only") The one exception to "no injected prompts": Codex reads Aere's MCP notes but

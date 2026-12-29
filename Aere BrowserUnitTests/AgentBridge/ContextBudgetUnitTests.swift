@@ -49,6 +49,9 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         static let earlierChatTool = 200
         /// (2026-12-29) `message_thread` for a chat outside projects, in a profile that has projects.
         static let outsideMessage = 150
+        /// (Play-test 2026-12-29) And its line in the instructions, for agents that load tools only when they think of them. A
+        /// thread's role has the same line, within `roleInstructions`.
+        static let outsideRole = 65
     }
 
     /// JSON's estimate; text by its UTF-8 bytes / 3.5 (JSONSerialization refuses a bare string).
@@ -143,8 +146,13 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         XCTAssertLessThanOrEqual(earlier, Budget.earlierChatTool)
         XCTAssertLessThanOrEqual(earlierRole, Budget.earlierChatRole)
         let outside = tokens([ProjectMCPTools.outsideDefinition])
-        print("AGENT-METRIC context.tools outsideMessage=\(outside)")
+        let outsideRole = tokens(ProjectMCPTools.otherProjectsRole)
+        print("AGENT-METRIC context.tools outsideMessage=\(outside) role=\(outsideRole)")
         XCTAssertLessThanOrEqual(outside, Budget.outsideMessage)
+        XCTAssertLessThanOrEqual(outsideRole, Budget.outsideRole)
+        // Each of the three says once that message_thread reaches the person's other projects.
+        XCTAssertTrue(ProjectMCPTools.threadRole.contains(ProjectMCPTools.otherProjectsRole))
+        XCTAssertTrue(ProjectMCPTools.coordinatorRole.contains("write to it with message_thread's project"))
         // (Your Machines) A project's chat where another Mac was let in.
         let withOtherMac = tokens(AgentMCPTools.definitions(otherMacs: ["MacBook Pro"])) - browser
         print("AGENT-METRIC context.tools otherMac=\(withOtherMac)")

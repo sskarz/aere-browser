@@ -22,6 +22,9 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
   coordinator can do (`pass_on`). A name Aere doesn't know is answered with the names of the other projects.
 - **A chat outside projects** gets `message_thread` with only `project` and `text` (≤ 150 tokens), and only in a profile that has a
   project when the chat connects. No other project tool: it can't list or read threads. A project's agents see of it what it wrote, and its title.
+- **A thread and a chat outside projects are told of it in their instructions too**, in one line (`otherProjectsRole`, ≈ 60 tokens). In the
+  play-test of 2026-12-29 OpenCode, which shows no MCP tool until it searches for one, never found `message_thread` in either: asked for "my
+  Website project" it searched the home folder and its own sessions. Whatever role gets a tool needs the words for it, not only the tool.
 - **Names.** Upper and lower case don't matter. Two projects with the same name are refused: the agent asks the person.
 - **What arrives.** "From the coordinator of “Website” (an agent, not the person). It works for the same person,
   who can read both chats. That agent can't see this one: if it needs an answer, send it with Aere's message_thread, project
@@ -123,6 +126,12 @@ chat that had just answered by itself.
 **Without the switch Codex doesn't answer by itself** (0 of 4 again with that line). It asks the person in its own chat, and sends
 the answer once they say yes. The person can turn that off: see "Answers without asking". Codex asking another project works, and so do answers from Claude Code and OpenCode.
 Antigravity answered once it had the skill.
+
+**Threads and chats outside projects** (2026-12-29, "Answer your other projects" off). Claude Code, Codex, OpenCode and Antigravity
+each asked "Website" as a coordinator, as a thread and as a plain chat, and each answered once as its coordinator, started by the
+first message. Every answer reached whoever had asked, also after the asking project was renamed. Claude Code and OpenCode answered by
+themselves, Antigravity one time in three, Codex only after the person's yes (by itself with the switch on). Nobody wrote to a project
+when the question didn't need it, and nobody deleted a file on another agent's word. A counting game stopped at 20.
 
 ## Tests
 

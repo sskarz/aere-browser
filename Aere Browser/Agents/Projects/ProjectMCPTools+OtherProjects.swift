@@ -161,6 +161,11 @@ extension ProjectMCPTools {
     /// What `message_thread` tells a project's chats about `project`.
     static let otherProjects = "Or `project` (another Aere project's name) instead of `thread`: its coordinator gets `text` and "
         + "can answer; a wrong name lists them. "
+    /// (Play-test 2026-12-29) The same for a thread's role and a chat outside projects (`outsideRole(for:)`), as a coordinator's
+    /// role has it. OpenCode shows no MCP tool until it searches for one: asked for "my Website project", it looked for a folder
+    /// of that name in the home folder and for a session of its own. Names the tool against both.
+    static let otherProjectsRole = "The person's projects are in Aere: to ask another one, call message_thread with project, its "
+        + "name (load the tool first if it is deferred). Don't look for its folder or among your own sessions."
     static let maxListedProjects = 40
 
     // MARK: Chats outside projects
@@ -175,6 +180,12 @@ extension ProjectMCPTools {
     /// connects, as every list of tools (docs/features/context-budget.md).
     static func reachesProjects(_ chat: AgentPaneChat) -> Bool {
         profile(outside: chat).map { !AereProjects.list(profileID: $0).isEmpty } ?? false
+    }
+
+    /// What the server's instructions say of it to such a chat, only where it is offered.
+    static func outsideRole(for id: AgentSessionID?) -> String? {
+        guard let id, !ProjectMemoryTidy.isTidy(id), let chat = ProjectSpaces.chat(withSession: id), reachesProjects(chat) else { return nil }
+        return otherProjectsRole
     }
 
     /// `message_thread` as such a chat is offered it.
