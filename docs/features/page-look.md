@@ -82,6 +82,7 @@ are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides wh
 
 - A page that says `color-scheme: only light` (apple.com) stays light while Aere is dark: its makers asked for that. Frames of other sites in it stay light too where Adaptive Dark Mode makes the dark look, and turn where Aere's script does. An answer for the site wins over it.
 - The answer is for a whole site. Where only some of its pages say "only light", switching Dark on and off on one of those forgets an earlier Light for the others too.
+- On the iPhone, bankofamerica.com turned back to light far down the page keeps a black strip behind the app's bar. Seen in the simulator, cause not found.
 - Aere's script leaves some things alone on purpose: pages whose background is only a picture, players in a frame, and what is inside a text editor (its marks would be saved with the text), so a dark code block there turns light.
 - A block that holds a whole page and has a picture of its own (Discord's home page) stays as made, with everything in it.
 - Violet links right on the page's ground stay a bit dark under Adaptive Dark Mode: only blues are helped.

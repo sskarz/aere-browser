@@ -258,7 +258,8 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
             LocalHTTPFixtureServer.HTTPResponse(body: Data("<!doctype html><title>Late</title><body style='margin:0;background:#fff'><h1 id='h'>Late</h1>".utf8), delay: 1.5)
         }
         tab.load(slow)
-        try await Task.sleep(for: .milliseconds(600))
+        let asked = await fixtureServer.waitForRequest(matchingPath: "/sm/late")
+        XCTAssertTrue(asked, "The next page is on its way")
         let waiting = try await tones(of: "#h", in: tab)
         XCTAssertTrue(waiting.darkest < 0.3 && waiting.mean > 0.6, "Dark words on white while the next page loads (\(waiting))")
         let next = await waitUntilAsync(timeout: 10) { if tab.webView?.url?.path() == "/sm/late" { await self.isDark(tab) } else { false } }
