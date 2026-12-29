@@ -731,7 +731,7 @@ extension AgentPaneE2ETests {
 
         // Mid-turn it waits: the thread may have more to say. It goes once the turn is over.
         ProjectSpaces.addReport(from: thread, text: "The first piece is done.")
-        try? await Task.sleep(for: .milliseconds(2500))
+        _ = await waitUntil(timeout: 2.5) { waiting() == 0 }
         XCTAssertNotNil(ProjectInbox.holdTime(space.id), "its turn still runs")
         XCTAssertEqual(waiting(), 1)
         XCTAssertEqual(told(), [])
@@ -747,7 +747,7 @@ extension AgentPaneE2ETests {
         ProjectInbox.holdRecheck = .milliseconds(100)
         let check = ProjectInbox.checkStarted(in: space.id)
         ProjectSpaces.addReport(from: thread, text: "And its tests.")
-        try? await Task.sleep(for: .milliseconds(600))
+        _ = await waitUntil(timeout: 0.6) { waiting() == 0 }
         XCTAssertEqual(told().count, 1, "the check goes on")
         ProjectInbox.tellCoordinator(about: thread, what: "has its branch checked", text: "Merges cleanly into main.")
         ProjectInbox.checkEnded(check, in: space.id)
@@ -767,7 +767,7 @@ extension AgentPaneE2ETests {
         // While another thread works, a routine note waits for it.
         let second = try await startPersonThread(controller, space.id, task: "Second piece")
         _ = await waitUntil(timeout: 8) { second.phase == .ready && waiting() == 1 }
-        try? await Task.sleep(for: .milliseconds(800))
+        _ = await waitUntil(timeout: 0.8) { waiting() == 0 }
         XCTAssertEqual(waiting(), 1, "held for the first thread")
         XCTAssertEqual(told().count, 3)
 
@@ -776,7 +776,7 @@ extension AgentPaneE2ETests {
         ProjectInbox.urgentQuiet = 1
         for _ in 1...3 {
             ProjectInbox.tellCoordinator(about: second, what: "failed", text: "Its plan is used up.")
-            try? await Task.sleep(for: .milliseconds(300))
+            _ = await waitUntil(timeout: 0.3) { waiting() == 0 }
         }
         _ = await waitUntil(timeout: 5) { told().count == 4 && coordinator.phase == .ready }
         XCTAssertEqual(told().count, 4, "\(told())")

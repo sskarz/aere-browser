@@ -417,11 +417,12 @@ enum ProjectInbox {
               coordinator.queuedMessages.isEmpty, coordinator.pendingPermission == nil,
               (notesSincePerson[project] ?? 0) < maxNotesWithoutPerson else { return false }
         guard coordinator.deliver(noteMessage(lines), from: AgentPaneChat.aereNoteSource) else { return false }
+        let waited = heldSince[project].map { Date().timeIntervalSince($0) } ?? 0
         notes[project] = held.isEmpty ? nil : held
         noNotesWait(project)
         notesSincePerson[project, default: 0] += 1
         saveSoon(project)
-        AgentPaneLog.notice("told the coordinator about \(lines.count) thread update(s)")
+        AgentPaneLog.notice("told the coordinator about \(lines.count) thread update(s), \(Int(waited.rounded())) s after the first")
         return true
     }
 
