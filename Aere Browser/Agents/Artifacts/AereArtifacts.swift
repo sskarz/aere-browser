@@ -347,19 +347,22 @@ enum AereArtifacts {
     }
 
     /// A new version with `payload` (nil: only the title or summary changes, which makes no new version).
-    /// `into`: as in `updateNow`.
-    static func update(_ id: UUID, payload: ArtifactPayload?, note: String, title: String?, summary: String?,
-                       by maker: ArtifactMaker, into: Int? = nil) async throws -> UpdateResult {
+    /// `into`: as in `updateNow`. `check` may refuse it; what it saw is still so when the version is written.
+    static func update(_ id: UUID, payload: ArtifactPayload?, note: String, title: String?, summary: String?, by maker: ArtifactMaker, into: Int? = nil,
+                       check: () async throws -> Void = {}) async throws -> UpdateResult {
         try await serially(id) {
-            try await updateNow(id, payload: payload, note: note, title: title, summary: summary, by: maker, into: into)
+            try await check()
+            return try await updateNow(id, payload: payload, note: note, title: title, summary: summary, by: maker, into: into)
         }
     }
 
     /// A new version made by `change` (off the main thread: the files may be large) from the latest one's files, and
     /// nothing lands in between.
     static func edit(_ id: UUID, note: String, title: String? = nil, summary: String? = nil, by maker: ArtifactMaker, into: Int? = nil,
+                     check: () async throws -> Void = {},
                      change: @escaping @Sendable (ArtifactPayload, AereArtifactVersion) throws -> ArtifactPayload) async throws -> UpdateResult {
         try await serially(id) {
+            try await check()
             guard let artifact = artifact(id) else { throw ArtifactRefusal(goneText(id)) }
             guard let latest = version(artifact.latestVersion, of: id) else { throw ArtifactRefusal("\(artifact.handle)'s files are missing.") }
             let storage = storage

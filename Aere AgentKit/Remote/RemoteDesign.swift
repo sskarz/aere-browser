@@ -60,6 +60,13 @@ nonisolated public enum RemoteDesignEdit: Codable, Equatable, Sendable {
             (both.base, both.on) = (base, on)
             return both
         }
+
+        /// The same, sent anew: it may have come there the first time.
+        public var again: Change {
+            var again = self
+            (again.id, again.on) = (UUID(), "")
+            return again
+        }
     }
 
     case change(Change)

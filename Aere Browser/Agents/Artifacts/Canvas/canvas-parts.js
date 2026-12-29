@@ -95,7 +95,7 @@
     const shown = make('em', '', {}, `${value}${unit}`);
     const input = make('input', '', { type: 'range', min: String(low), max: String(high), step: String(step), value: String(value), 'aria-label': name, 'data-id': id });
     let isOn = false;
-    input.addEventListener('input', () => { if (!isOn) { isOn = true; begin(); } shown.textContent = `${Number(input.value)}${unit}`; change(Number(input.value)); });
+    input.addEventListener('input', () => { if (!isOn || !it.step) { isOn = true; begin(); } shown.textContent = `${Number(input.value)}${unit}`; change(Number(input.value)); });
     input.addEventListener('change', () => { if (isOn) { isOn = false; commit(); } });
     return make('label', 'sl', {}, make('span', '', {}, name, shown), input);
   };
@@ -143,6 +143,7 @@
     const end = (keeps) => {
       if (isOver) return;
       isOver = true;
+      it.field = null;
       const name = Design.line(field.value, Design.most.name);
       part.label = null;
       if (keeps && name && name !== frame.name) it.change([], () => { frame.name = name; });
@@ -154,6 +155,7 @@
     field.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Enter') end(true); if (event.key === 'Escape') end(false); });
     field.focus();
     field.select();
+    it.field = () => end(true);
   };
 
   // MARK: The tools
@@ -223,15 +225,28 @@
     else el.removeAttribute('data-goes-to');
   };
 
+  /// `field` holds the words of `el`: all that is typed in it is one step.
+  const typesInto = (field, frame, el) => {
+    const begin = () => { const words = it.beginWords(frame, el); it.field = end; return words; }, end = () => { if (it.field !== end) return; it.field = null; it.endWords(); };
+    field.addEventListener('focus', () => { field.value = begin(); });
+    field.addEventListener('input', () => { if (it.field !== end) begin(); it.setWords(el, field.value); });
+    field.addEventListener('blur', end);
+  };
+  /// What is in `field` counts when it is left.
+  const writes = (field, write) => {
+    const end = () => { it.field = null; write(); };
+    field.addEventListener('change', write);
+    field.addEventListener('focus', () => { it.field = end; });
+    field.addEventListener('blur', () => { if (it.field === end) it.field = null; });
+  };
+
   const drawThing = (pick) => {
     const { el, frame } = pick, style = it.styleOf(el), hasWords = Page.hasWords(el), isControl = Page.isControl(el), colours = palette(frame);
     const parts = [make('div', 'who', {}, Page.kind(el))];
     if (hasWords) {
       const words = make('textarea', 'wt', { rows: '3', 'aria-label': 'Words', 'data-id': 'words' });
       words.value = Page.text(el).replace(/[ \t\r\f]*\n[ \t\r\f]*/g, el.querySelector('br') ? '\n' : ' ').trim();
-      words.addEventListener('focus', () => { words.value = it.beginWords(frame, el); });
-      words.addEventListener('input', () => it.setWords(el, words.value));
-      words.addEventListener('blur', () => it.endWords());
+      typesInto(words, frame, el);
       words.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Escape') words.blur(); });
       parts.push(words);
     }
@@ -262,9 +277,9 @@
     const { frame } = pick, sizes = [['Phone', 390, 844], ['Tablet', 820, 1180], ['Computer', 1280, 800]];
     const set = (width, height) => it.change([], () => { [frame.width, frame.height] = [width, height]; });
     const name = make('input', 'wt', { 'aria-label': 'Name', 'data-id': 'frame.name', value: frame.name, maxlength: String(Design.most.name) });
-    name.addEventListener('change', () => { const next = Design.line(name.value, Design.most.name); if (next) it.change([], () => { frame.name = next; }); });
+    writes(name, () => { const next = Design.line(name.value, Design.most.name); if (next && next !== frame.name) it.change([], () => { frame.name = next; }); });
     name.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Enter' || event.key === 'Escape') name.blur(); });
-    const side = (id, label, value, put) => { const field = make('input', 'wt', { type: 'number', min: '40', max: String(Design.most.side), 'aria-label': label, 'data-id': id, value: String(value) }); field.addEventListener('change', () => { const now = Math.round(Number(field.value)); if (now >= 40 && now <= Design.most.side) put(now); else field.value = String(value); }); field.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Enter' || event.key === 'Escape') field.blur(); }); return make('label', 'nu', {}, label, field); };
+    const side = (id, label, value, put) => { const field = make('input', 'wt', { type: 'number', min: '40', max: String(Design.most.side), 'aria-label': label, 'data-id': id, value: String(value) }); writes(field, () => { const now = Math.round(Number(field.value)); if (now === value) return; if (now >= 40 && now <= Design.most.side) put(now); else field.value = String(value); }); field.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Enter' || event.key === 'Escape') field.blur(); }); return make('label', 'nu', {}, label, field); };
     const ground = it.pageOf(frame)?.body, colours = palette(frame);
     const parts = [make('div', 'who', {}, 'Frame'), name, make('div', 'two', {}, side('frame.width', 'Width', frame.width, (now) => set(now, frame.height)), side('frame.height', 'Height', it.heightOf(frame), (now) => set(frame.width, now))),
       make('div', 'chips', {}, sizes.map(([label, width, height]) => button(`frame.${label.toLowerCase()}`, label, label, () => set(width, height), 'chip' + (frame.width === width && frame.height === height ? ' on' : ''))),
@@ -308,7 +323,7 @@
   const versionOf = () => {
     const isUsed = panel.contains(document.activeElement) && ['TEXTAREA', 'INPUT'].includes(document.activeElement.tagName) && it.step;
     if (isUsed || it.step) return version;
-    const now = [it.pick?.el ?? it.pick?.frame ?? it.pick?.note, it.past.length, it.next.length, it.past.at(-1), it.pages.size, [...it.pages.values()].map((part) => part.shown?.length).join()];
+    const now = [it.loads, it.pick?.el ?? it.pick?.frame ?? it.pick?.note, it.past.length, it.next.length, it.past.at(-1), it.pages.size, [...it.pages.values()].map((part) => part.shown?.length).join()];
     if (!seen || now.some((value, k) => value !== seen[k])) { seen = now; version++; }
     return version;
   };
@@ -378,9 +393,7 @@
       if (hasWords) {
         const words = make('textarea', 'wt', { rows: '1', 'aria-label': 'Words', 'data-id': 'words' });
         words.value = Page.words(el, 2000);
-        words.addEventListener('focus', () => { words.value = it.beginWords(frame, el); });
-        words.addEventListener('input', () => it.setWords(el, words.value));
-        words.addEventListener('blur', () => it.endWords());
+        typesInto(words, frame, el);
         parts.push(words);
       }
       const start = it.sizeStart(el);
@@ -503,7 +516,7 @@
   });
 
   window.aereCanvas = {
-    load: it.load, undo: it.undo, redo: it.redo, fit: () => it.fit(), view: it.view, flush: () => { if (it.typing) it.typing.end(); if (it.step) it.commit(); it.flush(); },
+    load: it.load, undo: it.undo, redo: it.redo, fit: () => it.fit(), view: it.view, flush: () => { it.finish(); it.flush(); }, waits: it.waits,
     tool: (name) => it.setTool(name), panel: (name) => it.openPanel(name), dropPick: it.dropPick, say: it.say, change: () => it.pick && it.described(),
     comments: (list) => { it.comments = list; it.draw(); }, openComment: (id) => { it.openComment = id; it.draw(); },
     zoom: (by) => it.zoomAt(by),

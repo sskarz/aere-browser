@@ -17,8 +17,8 @@ public final class PhoneDesign {
     public private(set) var version: Int
     /// It is the newest one's, and stays it. An older one is only looked at.
     public let isLatest: Bool
-    /// Runs `aereCanvas.<name>` with what the JSON says, and then `then`.
-    @ObservationIgnored public var call: (_ name: String, _ json: String, _ then: @escaping @MainActor () -> Void) -> Void = { $2() }
+    /// Runs `aereCanvas.<name>` with what the JSON says, and then `then`: false when the canvas said no.
+    @ObservationIgnored public var call: (_ name: String, _ json: String, _ then: @escaping @MainActor (Bool) -> Void) -> Void = { $2(true) }
     /// Why something couldn't be done there.
     @ObservationIgnored public var onProblem: (String) -> Void = { _ in }
     /// The frame's id: the person wants to try it.
@@ -36,6 +36,9 @@ public final class PhoneDesign {
     /// How often it was given another state.
     @ObservationIgnored private var loads = 0
     @ObservationIgnored private var loading: String?
+    /// The person is in the middle of something: another state waits until the canvas says that they are done.
+    @ObservationIgnored private var isHeld = false
+    @ObservationIgnored private var hasLeft = false
     @ObservationIgnored private var waiting: (change: RemoteDesignEdit.Change, load: Int)?
     @ObservationIgnored public private(set) var isSaving = false
     @ObservationIgnored private var mine = Set<UUID>()
@@ -51,7 +54,9 @@ public final class PhoneDesign {
 
     /// Its page, from which the canvas begins (again).
     public func begins(from page: PhoneArtifactFile) {
-        (known, isReady, loading) = (page.stamp ?? "", false, nil)
+        (known, isReady, loading, isHeld) = (page.stamp ?? "", false, nil, false)
+        // (What is on its way isn't on this page.)
+        mine.removeAll()
         // (What waits was made on what was shown before.)
         loads += 1
     }
@@ -76,6 +81,7 @@ public final class PhoneDesign {
         var fix: Fix?
         var comment: Comment?
         var play: Play?
+        var free: Bool?
     }
     private struct Part: Decodable {
         var ask: RemoteDesignPart?
@@ -98,6 +104,10 @@ public final class PhoneDesign {
             return follow()
         }
         if let changed = told.changed { return take(changed) }
+        if told.free != nil {
+            isHeld = false
+            return follow()
+        }
         if let play = told.play { return onPlay(play.frame) }
         let part = try? JSONDecoder().decode(Part.self, from: message)
         if let text = told.ask?.text { return send(.say(text, about: part?.ask)) }
@@ -152,8 +162,8 @@ public final class PhoneDesign {
             if let problem = await link.edit(artifact: artifact.id, of: project, .design(.change(change))) {
                 goesOn = self.waiting != nil
                 // It goes with the next one, and is another change then.
-                self.waiting = self.waiting.map { (change.then($0.change), min(load, $0.load)) } ?? (Self.again(change), load)
-                onProblem(problem)
+                self.waiting = self.waiting.map { (change.then($0.change), min(load, $0.load)) } ?? (change.again, load)
+                if hasLeft, !goesOn { keepRest() } else { onProblem(problem) }
             } else {
                 await artifact.look()
                 follow()
@@ -163,10 +173,15 @@ public final class PhoneDesign {
         }
     }
 
-    private static func again(_ change: RemoteDesignEdit.Change) -> RemoteDesignEdit.Change {
-        var change = change
-        change.id = UUID()
-        return change
+    /// The screen goes, after `settled`. What that Mac doesn't have by then is sent when it can be reached.
+    public func leaves() {
+        hasLeft = true
+        if !isSaving { keepRest() }
+    }
+    private func keepRest() {
+        guard let waiting, let link else { return }
+        self.waiting = nil
+        link.keep(waiting.change, of: artifact.id, in: project)
     }
 
     /// All that the canvas told is stored there, or can't be. (After `aereCanvas.flush`.)
@@ -202,11 +217,11 @@ public final class PhoneDesign {
         load(now)
         if let new = now.comments.last(where: { $0.text == written && !had.contains($0.id) }) {
             written = nil
-            call("openComment", "\"\(new.id.uuidString)\"") {}
+            call("openComment", "\"\(new.id.uuidString)\"") { _ in }
         }
     }
-    private func load(_ state: some Encodable, then: @escaping @MainActor () -> Void = {}) {
-        guard let json = try? JSONEncoder().encode(state) else { return then() }
+    private func load(_ state: some Encodable, then: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        guard let json = try? JSONEncoder().encode(state) else { return then(false) }
         call("load", String(decoding: json, as: UTF8.self), then)
     }
 
@@ -215,15 +230,16 @@ public final class PhoneDesign {
         guard isReady, !artifact.isGone, let about = artifact.about else { return }
         say()
         if !isSaving, waiting != nil, link?.isOn == true { save() }
-        guard isLatest, let stamp = about.stamp, let newest = about.version, stamp != known, stamp != loading else { return }
+        guard isLatest, !isHeld, let stamp = about.stamp, let newest = about.version, stamp != known, stamp != loading else { return }
         // Its own change, and it shows that already.
         if let change = about.change, mine.contains(change) { return (known, version) = (stamp, newest) }
         loading = stamp
         Task {
             let file = await artifact.file(ArtifactRules.designFile, version: newest)
             guard let file, isReady, let state = try? JSONDecoder().decode(RemoteDesignState.self, from: file.data) else { return loading = nil }
-            // (A change the person is in the middle of is told first, and saved on top of this.)
-            load(state) { [self] in
+            // (A change that wasn't told yet is told first, and saved on top of this.)
+            load(state) { [self] isShown in
+                guard isShown else { return (loading, isHeld) = (nil, true) }
                 loads += 1
                 (base, known, version, loading) = (state.design, file.stamp ?? stamp, newest, nil)
                 follow()

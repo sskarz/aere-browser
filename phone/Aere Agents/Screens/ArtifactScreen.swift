@@ -261,10 +261,12 @@ final class ArtifactPage: NSObject, Identifiable {
             web.isOpaque = false
             web.backgroundColor = .clear
             design.call = { [weak web] name, json, then in
-                guard let web else { return then() }
-                web.callAsyncJavaScript("window.aereCanvas?.[name](JSON.parse(value))", arguments: ["name": name, "value": json], in: nil, in: .page) { _ in then() }
+                guard let web else { return then(true) }
+                web.callAsyncJavaScript("return window.aereCanvas?.[name](JSON.parse(value)) !== false", arguments: ["name": name, "value": json], in: nil, in: .page) { found in
+                    then((try? found.get()) as? Bool != false)
+                }
             }
-            design.onReady = { [weak self, weak design] in design?.call("view", "null") { self?.isDrawn() } }
+            design.onReady = { [weak self, weak design] in design?.call("view", "null") { _ in self?.isDrawn() } }
         }
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -298,7 +300,13 @@ final class ArtifactPage: NSObject, Identifiable {
         if let design, isThere, !hasEnded, let web {
             hasEnded = true
             (asks, comes, design.onPlay) = ({ _ in }, { _ in }, { _ in })
-            return design.call("flush", "null") { [self] in Task { await design.settled(); withExtendedLifetime(web) { stop() } } }
+            return design.call("flush", "null") { [self] _ in
+                Task {
+                    await design.settled()
+                    design.leaves()
+                    withExtendedLifetime(web) { stop() }
+                }
+            }
         }
         hasEnded = true
         stop()
@@ -307,7 +315,7 @@ final class ArtifactPage: NSObject, Identifiable {
     /// What was changed on the canvas is stored on that Mac, or can't be.
     func settled() async {
         guard let design else { return }
-        await withCheckedContinuation { go in design.call("flush", "null") { go.resume() } }
+        await withCheckedContinuation { go in design.call("flush", "null") { _ in go.resume() } }
         await design.settled()
     }
 

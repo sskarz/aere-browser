@@ -480,6 +480,81 @@ test('on a phone: what stands at the bottom, and comments in the sheet', async (
   assert.equal(await lab.page.locator('.dock button').count(), 1);
 }, { phone: true });
 
+// MARK: What the person is in the middle of stays theirs
+
+const agents = { ...files, 'phone.html': '<!doctype html><body><p>By the agent</p></body>' };
+const heading = (lab) => lab.js(() => canvas.pageOf(canvas.frame('page')).doc.querySelector('h1')?.textContent ?? null);
+
+test('typing goes on while the app says something, and a new state waits for its end', async (lab) => {
+  await lab.click('page', 'h1');
+  await lab.key('Enter');
+  await lab.page.keyboard.type('Slow m');
+  assert.equal(await lab.js(() => aereCanvas.load({ isWorking: true, comments: [] })), true);
+  assert.equal(await lab.js(([files, design]) => aereCanvas.load({ files, design }), [agents, design]), false);
+  assert.equal(await lab.js(() => aereCanvas.waits()), true);
+  await lab.key('Backspace');
+  await lab.page.keyboard.type('nights');
+  assert.equal(await heading(lab), 'Slow nights');
+  assert.ok(!(await lab.js(() => sent.some((item) => item.free))));
+  await lab.key('Escape');
+  await lab.page.waitForTimeout(30);
+  // What was typed is told before the app hears that the canvas can take another state.
+  const order = await lab.js(() => sent.filter((item) => item.changed || item.free).map((item) => Object.keys(item)[0]));
+  assert.deepEqual(order, ['changed', 'free']);
+  assert.equal(await lab.js(() => aereCanvas.waits()), false);
+  assert.equal(await lab.js(([files, design]) => aereCanvas.load({ files, design }), [agents, design]), true);
+  await lab.settle();
+  assert.ok((await lab.file('phone.html')).includes('By the agent'));
+});
+
+test('a note, a name and the panel keep what is typed when the app says something or takes it', async (lab) => {
+  await lab.key('n');
+  await lab.page.mouse.click(900, 650);
+  await lab.settle();
+  await lab.page.keyboard.type('Make it ');
+  await lab.js(() => aereCanvas.load({ isWorking: false }));
+  assert.equal(await lab.js(([files, design]) => aereCanvas.load({ files, design }), [agents, design]), false);
+  await lab.page.keyboard.type('warmer');
+  // The app takes it as it is: the canvas goes, or a message leaves.
+  assert.equal(JSON.parse((await lab.told('changed')).at(-1).design).notes.at(-1).text, 'Make it warmer');
+  await lab.page.locator('.nm[data-frame="phone"] b').dblclick();
+  await lab.page.keyboard.type('Han');
+  await lab.js(() => aereCanvas.load({ isWorking: true, problems: {} }));
+  await lab.page.keyboard.type('dy');
+  await lab.key('Enter');
+  assert.equal(await lab.js(() => canvas.frame('phone').name), 'Handy');
+  await lab.click('page', '.cta');
+  await lab.press('panel');
+  const words = lab.page.locator('.panel [data-id="words"]');
+  await words.click();
+  await lab.key('Control+a');
+  await lab.page.keyboard.type('Take ');
+  await lab.js(() => aereCanvas.flush());
+  await lab.page.keyboard.type('this one');
+  await words.blur();
+  assert.match((await lab.told('changed')).at(-1).files['page.html'], /class="cta"[^>]*>Take this one</);
+});
+
+test('the panel shows a dial as it is after a new state', async (lab) => {
+  const given = JSON.parse(await lab.js(() => aereCanvas.flush() ?? JSON.stringify(canvas.design.dials)));
+  const dial = given.find((item) => item.kind === 'range');
+  await lab.js(() => aereCanvas.panel('dials'));
+  await lab.settle();
+  const next = JSON.parse(design);
+  next.dials.find((item) => item.id === dial.id).value = dial.max;
+  await lab.js(([files, design]) => aereCanvas.load({ files, design }), [files, JSON.stringify(next)]);
+  await lab.settle();
+  assert.equal(await lab.page.locator(`[data-id="dial.${dial.id}"]`).inputValue(), String(dial.max));
+});
+
+test('words nobody sees are not part of what is picked', async (lab) => {
+  const page = `<!doctype html><body style="background:#fff"><p id="p">Pay now<span style="display:none"> one</span><span style="opacity:0"> two</span><span style="font-size:1px"> three</span><span style="color:#fff"> four</span><span style="position:absolute;left:-900px"> five</span><span style="color:transparent"> six</span> <b>today</b></p></body>`;
+  await lab.js(([files, design]) => aereCanvas.load({ files, design }), [{ ...files, 'page.html': page }, design]);
+  await lab.settle();
+  await lab.click('page', '#p', {}, 0.02);
+  assert.equal((await lab.picked()).words, 'Pay now today');
+});
+
 // MARK: Running them
 
 const browser = await chromium.launch();

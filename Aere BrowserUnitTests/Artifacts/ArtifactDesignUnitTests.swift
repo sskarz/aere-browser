@@ -81,6 +81,29 @@ final class ArtifactDesignUnitTests: XCTestCase {
         XCTAssertEqual(ArtifactDesign(reading: less[ArtifactDesign.file]).frames.map(\.file), ["page.html"])
     }
 
+    func testWhatBothDidAtOnceStays() throws {
+        func design(_ frames: String, _ notes: String = "") -> Data { Data("{\"frames\":[\(frames)],\"notes\":[\(notes)]}".utf8) }
+        let a = #"{"id":"a","name":"A","file":"a.html","width":100,"x":0,"y":0}"#, b = #"{"id":"b","name":"B","file":"b.html","width":100,"x":200,"y":0}"#
+        func note(_ x: Int, _ text: String) -> String { "{\"id\":\"note\",\"x\":\(x),\"y\":0,\"width\":100,\"height\":100,\"text\":\"\(text)\"}" }
+        let base = design(a + "," + b), page = Data("p".utf8)
+        // A frame that waits for its page stays when the person moves something.
+        let waits = ArtifactDesign.applying(.init(design: design(a + "," + b.replacingOccurrences(of: "200", with: "300"))), base: base, to: ["a.html": page, ArtifactDesign.file: base])
+        XCTAssertEqual(ArtifactDesign(reading: waits[ArtifactDesign.file]).frames.map(\.x), [0, 300])
+        // The agent took a frame away while the person wrote in it: it stays. One they only moved goes.
+        let less = [ArtifactDesign.file: design(a), "a.html": page]
+        let written = ArtifactDesign.applying(.init(design: base, files: ["b.html": Data("mine".utf8)]), base: base, to: less)
+        XCTAssertEqual(ArtifactDesign(reading: written[ArtifactDesign.file]).frames.map(\.file), ["a.html", "b.html"])
+        XCTAssertEqual(written["b.html"], Data("mine".utf8))
+        let moved = ArtifactDesign.applying(.init(design: design(a + "," + b.replacingOccurrences(of: "200", with: "300"))), base: base, to: less)
+        XCTAssertEqual(ArtifactDesign(reading: moved[ArtifactDesign.file]).frames.map(\.file), ["a.html"])
+        // Two new notes by the same name are two; the same one told twice is one.
+        let theirs = design(a, note(10, "theirs")), files = [ArtifactDesign.file: theirs, "a.html": page]
+        let two = ArtifactDesign(reading: ArtifactDesign.applying(.init(design: design(a, note(500, "mine"))), base: design(a), to: files)[ArtifactDesign.file]).notes
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: two.map { ($0.id, $0.text) }), ["note": "mine", "note-2": "theirs"])
+        let one = ArtifactDesign(reading: ArtifactDesign.applying(.init(design: design(a, note(10, "theirs, and more"))), base: design(a), to: files)[ArtifactDesign.file]).notes
+        XCTAssertEqual(one.map(\.text), ["theirs, and more"])
+    }
+
     func testANewPageStandsToTheRightOfTheOthers() {
         var design = ArtifactDesign(reading: ArtifactDesign.files(page: Data())[ArtifactDesign.file])
         XCTAssertEqual(design.frames.map(\.name), ["Page"])

@@ -36,7 +36,45 @@ const Page = (() => {
     return el;
   };
 
-  const words = (el, limit = 80) => (el.innerText ?? el.textContent ?? '').replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim().slice(0, limit);
+  /// Whether a person can see the words in `node`: what an agent reads as theirs must be what they picked.
+  const isSeen = (node) => {
+    const doc = node.ownerDocument, view = doc.defaultView, range = doc.createRange(), page = doc.documentElement;
+    range.selectNodeContents(node);
+    const box = range.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2 || box.right <= 0 || box.bottom <= 0 || box.left >= Math.max(page.clientWidth, page.scrollWidth)) return false;
+    const clear = (colour) => /^rgba\(.*, 0(\.0\d*)?\)$/.test(colour);
+    const own = view.getComputedStyle(node.parentElement);
+    if (own.visibility !== 'visible' || parseFloat(own.fontSize) < 6) return false;
+    const isInk = own.webkitBackgroundClip === 'text' || own.backgroundClip === 'text';
+    if (!isInk && clear(own.color)) return false;
+    let isOnPaper = isInk;
+    for (let at = node.parentElement; at; at = at.parentElement) {
+      const style = view.getComputedStyle(at);
+      if (parseFloat(style.opacity) < 0.1 || (style.clip !== 'auto' && style.position === 'absolute') || /^inset\((50|100)%/.test(style.clipPath)) return false;
+      if (style.overflowX !== 'visible' || style.overflowY !== 'visible') { const r = at.getBoundingClientRect(); if (r.width < 2 || r.height < 2 || (at !== page && at !== doc.body && (box.right <= r.left || box.left >= r.right || box.bottom <= r.top || box.top >= r.bottom))) return false; }
+      // Ink in the very colour of its paper.
+      if (!isOnPaper && style.backgroundImage !== 'none') isOnPaper = true;
+      if (!isOnPaper && !clear(style.backgroundColor)) { if (style.backgroundColor === own.color) return false; isOnPaper = true; }
+    }
+    return true;
+  };
+  /// The words of `el` that can be seen, in one line.
+  const seenWords = (el, limit = 80) => {
+    const walker = el.ownerDocument.createTreeWalker(el, 4);
+    let found = '', count = 0;
+    for (let node = walker.nextNode(), last = null; node && found.length < limit * 4 && count < 400; node = walker.nextNode()) {
+      if (!node.data.trim() || silent.has(node.parentElement.tagName)) { if (node.data) found += ' '; continue; }
+      count++;
+      if (!isSeen(node)) continue;
+      const home = node.parentElement.closest('p, li, div, h1, h2, h3, h4, h5, h6, td, th, button, section, label, a');
+      found += (last && last !== home ? ' ' : '') + node.data;
+      last = home;
+    }
+    return line(found, limit);
+  };
+
+  const line = (text, limit) => text.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim().slice(0, limit);
+  const words = (el, limit = 80) => line(el.innerText ?? el.textContent ?? '', limit);
 
   const kind = (el) => {
     const tag = el.tagName, given = Design.line(el.getAttribute('data-name') ?? '', 40);
@@ -351,5 +389,5 @@ const Page = (() => {
     }
   }
 
-  return Object.assign(Page, { unit, kind, words, selector, hasWords, isControl, tidy, text, setText, point, offset, runs, pictures, silent, own });
+  return Object.assign(Page, { unit, kind, words, seenWords, selector, hasWords, isControl, tidy, text, setText, point, offset, runs, pictures, silent, own });
 })();

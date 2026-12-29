@@ -39,14 +39,14 @@ const canvas = (() => {
     root, world, over,
     design: Design.read({}), files: {}, pages: new Map(), notes: new Map(),
     canEdit: true, isWorking: false, isPhone: false, colours: [], problems: {},
-    x: 0, y: 0, zoom: 1, tool: 'select', pick: null, hover: null, typing: null, comments: [], draft: null, openComment: null,
+    x: 0, y: 0, zoom: 1, loads: 0, tool: 'select', pick: null, hover: null, typing: null, comments: [], draft: null, openComment: null,
     past: [], next: [], step: null, inset: 0, isFitted: true,
   };
   const listeners = [];
   it.changed = (listener) => listeners.push(listener);
   let isDue = false;
   /// Everything around the frames is drawn again, once per frame of the screen.
-  it.draw = () => { if (!isDue) { isDue = true; soon(() => { isDue = false; place(); for (const listener of listeners) listener(); stand(); }); } };
+  it.draw = () => { if (!isDue) { isDue = true; soon(() => { isDue = false; place(); for (const listener of listeners) listener(); stand(); it.catchUp(); }); } };
 
   /// Says on the page that everything stands (`aereReady`): who takes a picture of it waits for that.
   const stand = () => {
@@ -226,7 +226,7 @@ const canvas = (() => {
     if (pick.kind === 'note') return { name: 'Note', note: pick.note.id, words: Design.line(pick.note.text, 80) };
     const { id, name, file } = pick.frame, frame = { frame: id, frameName: name, file };
     if (pick.kind === 'frame') return { ...frame, name };
-    return { ...frame, name: `${Page.kind(pick.el)} on ${name}`, kind: Page.kind(pick.el), words: Page.words(pick.el), selector: Page.selector(pick.el) };
+    return { ...frame, name: `${Page.kind(pick.el)} on ${name}`, kind: Page.kind(pick.el), words: Page.seenWords(pick.el), selector: Page.selector(pick.el) };
   };
 
   let told = 'null';
@@ -270,6 +270,19 @@ const canvas = (() => {
     steps = 0;
   };
   it.flush = flush;
+
+  // What the person is in the middle of: words they type, a field they are in, something they hold. It is never taken from under
+  // their hands: another state waits until they are done, and the app hears `free` then.
+  /// Ends the field that is typed in, with its words kept. (Set while one is.)
+  it.field = null;
+  const isWriting = () => { const el = document.activeElement; return root.contains(el) && el.matches('textarea, input:not([type=range]):not([type=color])'); };
+  const isBusy = () => (!!it.step && !it.typing && !it.field) || (document.hasFocus() && (!!it.typing || isWriting()));
+  let isBehind = false;
+  it.waits = () => { isBehind = it.isLoaded && isBusy(); return isBehind; };
+  it.finish = () => { if (it.typing) it.typing.end(); it.field?.(); if (it.step) it.commit(); };
+  it.catchUp = () => { if (isBehind) setTimeout(() => { if (!isBehind || isBusy()) return; isBehind = false; it.finish(); flush(); send({ free: true }); }); };
+  root.addEventListener('focusout', it.catchUp);
+  addEventListener('blur', it.catchUp);
   const tell = (files, by = 1) => {
     for (const file of files) toSend.add(file);
     steps += by;
@@ -443,7 +456,9 @@ const canvas = (() => {
     el.append(area);
     it.begin([]);
     let isOver = false;
-    const end = () => { if (isOver) return; isOver = true; el.classList.remove('typing'); const now = it.design.notes.find((item) => item.id === note.id); if (now) now.text = area.value; area.remove(); it.commit(); it.draw(); };
+    const end = () => { if (isOver) return; isOver = true; it.field = null; el.classList.remove('typing'); const now = it.design.notes.find((item) => item.id === note.id); if (now) now.text = area.value; area.remove(); it.commit(); it.draw(); };
+    it.field = end;
+    area.addEventListener('input', () => { const now = it.design.notes.find((item) => item.id === note.id); if (now) now.text = area.value; });
     area.addEventListener('blur', end);
     area.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Escape') { end(); root.focus({ preventScroll: true }); } });
     area.focus({ preventScroll: true });
@@ -476,12 +491,15 @@ const canvas = (() => {
 
   // MARK: State from the app
 
+  /// `state`: what is stored now, or only what changed around it. False: the person is in the middle of something, so its design isn't shown;
+  /// the app hears `free` when they are done, and gives what is stored then.
   it.load = (state) => {
-    const isFirst = !it.isLoaded, way = wayOf(it.pick), wasTyping = it.typing;
-    // What the person is in the middle of goes first: the app gives the new state again once it was told.
-    if (wasTyping) wasTyping.end();
-    if (it.step) it.commit();
-    if (isUntold && !state.isTheirs) flush();
+    const isFirst = !it.isLoaded, isNew = !!state.files && !it.waits(), could = it.canEdit;
+    if (isNew || (state.canEdit === false && could)) {
+      it.finish();
+      if (isUntold && !state.isTheirs) flush();
+    }
+    const way = wayOf(it.pick);
     it.isLoaded = true;
     if (state.isPhone !== undefined) { it.isPhone = !!state.isPhone; document.documentElement.classList.toggle('phone', it.isPhone); }
     // Only to be looked at, without a tool in sight: a small picture, a file that is saved.
@@ -490,7 +508,8 @@ const canvas = (() => {
     if (state.canEdit !== undefined) it.canEdit = !!state.canEdit;
     if (state.isWorking !== undefined) it.isWorking = !!state.isWorking;
     if (state.problems) it.problems = state.problems;
-    if (state.files) {
+    if (isNew) {
+      it.loads++;
       it.files = { ...state.files };
       it.design = Design.read(state.design ?? '');
       it.past = [];
@@ -498,14 +517,15 @@ const canvas = (() => {
       it.pick = null;
       send({ undo: { canUndo: false, canRedo: false } });
     }
-    for (const part of it.pages.values()) part.label = null;
+    if (isNew || it.canEdit !== could) for (const part of it.pages.values()) part.label = null;
     it.show();
-    for (const { page } of it.pages.values()) page.dial(it.design.dials);
+    if (isNew) for (const { page } of it.pages.values()) page.dial(it.design.dials);
     if (state.view) it.setView(state.view.x, state.view.y, state.view.zoom, !state.view.isFitted);
     if (isFirst || it.isFitted) { if (!state.view || state.view.isFitted) it.fit(); }
-    if (state.files) it.setPick(it.canEdit ? pickAt(state.pick ?? way) : null);
+    if (isNew) it.setPick(it.canEdit ? pickAt(state.pick ?? way) : null);
     if (state.comments) it.comments = state.comments;
     it.draw();
+    return isNew || !state.files;
   };
   it.view = () => ({ x: it.x, y: it.y, zoom: it.zoom, isFitted: it.isFitted, pick: wayOf(it.pick) });
 

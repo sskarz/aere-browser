@@ -192,7 +192,7 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
     @discardableResult
     public mutating func add(_ file: String, name: String? = nil, width: Double = 1_280, height: Double? = nil) -> Bool {
         guard Self.isFile(file), !frames.contains(where: { $0.file == file }), frames.count < Most.frames else { return false }
-        var taken = Set(frames.map(\.id) + notes.map(\.id) + lines.map(\.id))
+        var taken = Set(ids)
         let plain = Self.plainName(file)
         let given = Self.line(.string(name ?? ""), Most.name)
         frames.append(Frame(id: Self.free(Self.id(from: plain), &taken), name: given.isEmpty ? plain.prefix(1).uppercased() + plain.dropFirst() : given, file: file,
@@ -216,13 +216,24 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         var files = files
         for (name, data) in change.files where isFile(name) { files[name] = data }
         var design = Self(reading: change.design)
-        if let base, let theirs = files[file], theirs != base { design = merged(base: Self(reading: base), mine: design, theirs: Self(reading: theirs)) }
-        design.frames.removeAll { files[$0.file] == nil }
+        if let base, let theirs = files[file], theirs != base {
+            let (old, new) = (Self(reading: base), Self(reading: theirs))
+            let written = Set(change.files.compactMap { $0.value == nil ? nil : $0.key })
+            design = merged(base: old, mine: design, theirs: new, written: written)
+            // (Somebody else took its page away: a frame that was only moved here goes too.)
+            design.frames.removeAll { frame in
+                files[frame.file] == nil && old.frames.contains { $0.file == frame.file } && !new.frames.contains { $0.file == frame.file }
+            }
+        }
+        // (One that has no page yet stays: its agent is still drawing it.)
+        design.frames.removeAll { frame in files[frame.file] == nil && change.files.contains { $0.key == frame.file && $0.value == nil } }
         files[file] = design.data
         return files
     }
 
-    static func merged(base: Self, mine: Self, theirs: Self) -> Self {
+    /// `written`: the pages the person changed. A frame somebody else took away meanwhile stays with such a page.
+    static func merged(base: Self, mine: Self, theirs: Self, written: Set<String> = []) -> Self {
+        let theirs = theirs.apart(from: mine, since: base)
         var raw: [String: JSON] = [:]
         for ((old, own), new) in zip(zip(base.fields, mine.fields), theirs.fields) {
             func byID(_ items: [Fields]) -> [String: [String: JSON]] {
@@ -231,7 +242,10 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             let before = byID(old.items), ours = byID(own.items), after = byID(new.items)
             func both(_ id: String) -> [String: JSON]? {
                 guard let mine = ours[id] else { return before[id] == nil ? after[id] : nil }  // (gone: the person deleted it)
-                guard var result = after[id] else { return mine == before[id] ? nil : mine }  // (the agent deleted it, and the person didn't touch it)
+                guard var result = after[id] else {
+                    // The agent deleted it, and the person didn't touch it.
+                    return mine != before[id] || mine["file"]?.text.map(written.contains) == true ? mine : nil
+                }
                 for key in Set(mine.keys).union(before[id]?.keys ?? [:].keys) where mine[key] != before[id]?[key] { result[key] = mine[key] }
                 return result
             }
@@ -240,6 +254,25 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         }
         return Self(raw)
     }
+
+    /// Both added something since `base` and called it the same ("note"): these are two things, and this one's gets another id.
+    private func apart(from mine: Self, since base: Self) -> Self {
+        var own = self
+        let known = Set(base.ids)
+        var taken = Set(base.ids + mine.ids + ids)
+        for (k, frame) in own.frames.enumerated() where !known.contains(frame.id) && mine.frames.contains(where: { $0.id == frame.id && $0.file != frame.file }) {
+            own.frames[k].id = Self.free(frame.id, &taken)
+        }
+        for (k, note) in own.notes.enumerated() where !known.contains(note.id) && mine.notes.contains(where: { $0.id == note.id && ($0.x, $0.y) != (note.x, note.y) }) {
+            own.notes[k].id = Self.free(note.id, &taken)
+        }
+        for (k, line) in own.lines.enumerated() where !known.contains(line.id) && mine.lines.contains(where: { $0.id == line.id && $0.points != line.points }) {
+            own.lines[k].id = Self.free(line.id, &taken)
+        }
+        return own
+    }
+
+    private var ids: [String] { frames.map(\.id) + notes.map(\.id) + lines.map(\.id) }
 
     // MARK: Dials on a page
 

@@ -226,7 +226,9 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         guard let artifactID, isDesign || playing != nil else { return }
         withdrawPart()
         playing = nil
-        ArtifactDesignEdits.endSitting(artifactID)
+        // (What was changed last still belongs to it.)
+        guard let canvas = surface.canvas else { return ArtifactDesignEdits.endSitting(artifactID) }
+        canvas.saved { ArtifactDesignEdits.endSitting(artifactID) }
     }
 
     override func viewDidMoveToWindow() {
@@ -296,9 +298,11 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         if version == nil {
             followsLatest = true  // (also back after an undone delete)
             present(artifact.latestVersion)
-        } else if followsLatest, let before = version, before != artifact.latestVersion {
-            present(artifact.latestVersion, keepingScroll: true)
-            if !isDesign || shownVersion?.madeByAgent.isEmpty == false { announceUpdate(artifact, from: before) }
+        } else if followsLatest, version != artifact.latestVersion {
+            // (Never from under the person's hands.)
+            if isDesign, let canvas = surface.canvas, canvas.isReady {
+                canvas.whenFree { [weak self, weak canvas] in if let self, surface.canvas === canvas { goOn() } }
+            } else { goOn() }
         } else if followsLatest, isDesign, let row = shownVersion, row.sha256 != shownHash {
             // The same version, written again: an agent that draws one frame after the other, or the person in another view.
             if let canvas = surface.canvas, canvas.isReady, canvas.served == row.version {
@@ -311,6 +315,14 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         }
         refreshBar()
         refreshCanvas()
+    }
+
+    /// To the newest version.
+    private func goOn() {
+        guard followsLatest, let artifact, let before = version, before != artifact.latestVersion else { return }
+        present(artifact.latestVersion, keepingScroll: true)
+        if !isDesign || shownVersion?.madeByAgent.isEmpty == false { announceUpdate(artifact, from: before) }
+        refreshBar()
     }
 
     // MARK: "Updated to v4 · Undo"

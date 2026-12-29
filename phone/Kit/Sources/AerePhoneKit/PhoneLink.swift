@@ -245,6 +245,8 @@ public final class PhoneLink: Identifiable {
         var isName: Bool { if case .rename = what { true } else { false } }
     }
     @ObservationIgnored private var editCount = 0
+    /// Changes of designs that wait for this Mac, by the artifact.
+    @ObservationIgnored private var keptChanges: [UUID: (project: UUID, change: RemoteDesignEdit.Change)] = [:]
     /// Of artifacts, on their way.
     private var artifactEdits: [(artifact: UUID, what: RemoteArtifactEdit, number: Int)] = []
     /// That Mac lets a phone open what its agents made.
@@ -650,6 +652,7 @@ public final class PhoneLink: Identifiable {
                 artifacts.lookAgain(key)
             }
             sendWaitingPresses()
+            sendKept()
             if digits == nil || isAdded { beat() }
         }
     }
@@ -1157,6 +1160,23 @@ public final class PhoneLink: Identifiable {
         artifactEdits.removeAll { $0.number == mine }
         return problem
     }
+
+    /// What was changed on a design whose screen went before this Mac had it.
+    func keep(_ change: RemoteDesignEdit.Change, of artifact: UUID, in project: UUID) {
+        keptChanges[artifact] = (project, keptChanges[artifact]?.change.then(change) ?? change.again)
+        if isOn { sendKept() }
+    }
+    private func sendKept() {
+        for (artifact, (project, change)) in keptChanges {
+            keptChanges[artifact] = nil
+            Task {
+                guard await edit(artifact: artifact, of: project, .design(.change(change))) != nil else { return }
+                // (The next time it can be reached.)
+                keptChanges[artifact] = (project, keptChanges[artifact].map { change.then($0.change) } ?? change.again)
+            }
+        }
+    }
+
     public func mayEditArtifacts(of project: UUID) -> Bool { isFresh && listsArtifacts && isList(project) }
     /// It is a project here, and no chat.
     private func isList(_ place: UUID) -> Bool { place == RemoteWire.noProject || project(place) != nil }
