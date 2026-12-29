@@ -263,8 +263,12 @@ struct AskFace: View {
                 .onSubmit {
                     asking.ask(text)
                     text = ""
+                    // (iOS ends the writing with Return. The next question may follow.)
+                    if HardwareKeyboard.shared.isThere { isWriting = true }
                 }
                 .frame(minHeight: 56)
+                // (Without a keyboard of its own the page stays in sight until the field is touched.)
+                .onAppear { if HardwareKeyboard.shared.isThere { isWriting = true } }
             Button {
                 isWriting = false
                 // (The address has its "…" there.)

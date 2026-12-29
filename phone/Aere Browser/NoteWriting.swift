@@ -198,6 +198,10 @@ final class NoteWriting: UITextView, UITextViewDelegate {
         settle()
     }
 
+    /// As on the Mac.
+    override var keyCommands: [UIKeyCommand]? { (super.keyCommands ?? []) + (isEditable ? [UIKeyCommand(title: "Bold", action: #selector(pressBold), input: "b", modifierFlags: .command)] : []) }
+    @objc private func pressBold() { toggleBold() }
+
     func toggleBold() {
         let place = selectedRange, isBold = isBold
         guard place.length > 0 else {
@@ -319,7 +323,11 @@ final class NoteWriting: UITextView, UITextViewDelegate {
         guard selectedRange.length == 0 else { return }
         let now = typingAttributes
         guard now[.noteKind] as? String != current.kind.rawValue || current.kind == .check && now[.noteChecked] as? Bool != current.checked || now[.link] != nil else { return }
-        typingAttributes = NoteStyle.attributes(kind: current.kind, checked: current.checked)
+        // (iOS forgets what is only ours with every letter: bold goes on from the one before, in the same line.)
+        let place = selectedRange.location
+        var before = place > paragraph(at: place).location ? words.attributes(at: place - 1, effectiveRange: nil) : [:]
+        before[.link] = nil
+        typingAttributes = Self.style(before, as: current)
     }
 
     private func settle(says: Bool = true) {
