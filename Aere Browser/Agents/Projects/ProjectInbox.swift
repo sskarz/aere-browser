@@ -230,11 +230,14 @@ enum ProjectInbox {
             // (One that failed isn't asked again right away: it would fail again. The next thread that ends, the person's next message or
             // Try again does.)
             let failed = chat.lastTurnFailed
+            var told = failed ? nil : wordsForThePerson(chat)
             if telling.remove(project) != nil, !failed {
+                // (It wrote nothing now: what it wrote last stands there then.)
+                if told == nil, owedSince[project] != nil { told = unfoldNewest(chat) }
                 owedSince[project] = nil
                 saveSoon(project)
             }
-            awayDigestIfQuiet(project, told: failed ? nil : wordsForThePerson(chat), isLast: failed)
+            awayDigestIfQuiet(project, told: told, isLast: failed)
             if !failed { checkOwed(project, after: tellSettle) }
             return
         }
@@ -492,7 +495,7 @@ enum ProjectInbox {
         let last = "No other thread is working. " + seen
         if hasProblem { return ((isLast && owes ? "No other thread is working. " : still) + seen, isLast, false) }
         // (A question: its card is in front of the person already.)
-        if isUrgent { return (still + noteIsInformation + (isLast && owes ? " " + last : ""), isLast, false) }
+        if isUrgent { return ((isLast && owes ? last + " " : still) + noteIsInformation, isLast, false) }
         if isLast { return (owes ? last : noteIsInformation, true, false) }
         if owes, isDue { return (still + seen, true, false) }
         return (still + "What you write now is folded away; the person sees what you write once no thread works. Question cards show at once. "
@@ -628,8 +631,7 @@ enum ProjectInbox {
         guard let coordinator = liveCoordinator(in: project),
               coordinator.phase == .ready || coordinator.phase == .resting, coordinator.queuedMessages.isEmpty, !coordinator.needsAnswer else { return }
         // (All ended: what it wrote last stands there now, without a turn for it.)
-        if !isWorking, let (note, words) = newestFolded(coordinator) {
-            coordinator.setFoldsAnswer(false, to: note)
+        if !isWorking, !coordinator.lastTurnFailed, let words = unfoldNewest(coordinator) {
             owedSince[project] = nil
             saveSoon(project)
             return awayDigestIfQuiet(project, told: words)
@@ -639,9 +641,9 @@ enum ProjectInbox {
         saveSoon(project)
     }
 
-    /// The note whose folded answer is the newest thing the coordinator wrote, and that answer. nil: it wrote nothing, or something was said
-    /// in the open since (then it would stand too far up to be seen).
-    private static func newestFolded(_ coordinator: AgentPaneChat) -> (note: Int, words: String)? {
+    /// Unfolds the newest thing the coordinator wrote, and returns it. nil: it wrote nothing, or something was said in the open since (then
+    /// it would stand too far up to be seen).
+    private static func unfoldNewest(_ coordinator: AgentPaneChat) -> String? {
         let folded = ProjectNoteLine.foldedAnswers(coordinator.entries)
         var words: String?
         for entry in coordinator.entries.reversed() {
@@ -651,7 +653,10 @@ enum ProjectInbox {
                 words = words ?? text
             case .user:
                 if entry.joinedTurn { continue }
-                if entry.foldsAnswer { if let words { return (entry.id, words) } } else if entry.from == nil || entry.from == AgentPaneChat.aereNoteSource { return nil }
+                if entry.from == nil { return nil }
+                guard entry.foldsAnswer, let words else { continue }
+                coordinator.setFoldsAnswer(false, to: entry.id)
+                return words
             default: continue
             }
         }

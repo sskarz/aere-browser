@@ -145,6 +145,20 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertFalse(transcript.rows[3].isHidden)
         XCTAssertEqual(transcript.noteRows.first?.answers.count, 0)
         XCTAssertEqual(transcript.noteRows.first?.steps.count, 1)
+        // Who reads further down stays where they are.
+        late[1].foldsAnswer = true
+        late += (0..<80).map { said("Line \($0)") }
+        transcript.reload(late)
+        transcript.layoutSubtreeIfNeeded()
+                transcript.contentView.scroll(to: NSPoint(x: 0, y: transcript.rows[40].frame.minY))
+        transcript.reflectScrolledClipView(transcript.contentView)
+        transcript.layoutSubtreeIfNeeded()
+        let place = transcript.rows[40].convert(NSPoint.zero, to: transcript).y
+        late[1].foldsAnswer = false
+        transcript.apply(late, changed: IndexSet(1..<late.count))
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(transcript.rows[3].frame.height, 0)
+        XCTAssertEqual(transcript.rows[40].convert(NSPoint.zero, to: transcript).y, place, accuracy: 1)
         // It is Aere's mark that folds, never words in a note.
         let words = reported("t1"), note = told("t1")
         XCTAssertEqual(ProjectNoteLine.foldedAnswers([words, note, said("What you write now is folded away")]), [])
@@ -164,6 +178,7 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual(now(["t2"], urgent: true, problem: true), "t2 still works. The person sees what you write now.")
         XCTAssertEqual(now(owes: true, urgent: true, problem: true), now(owes: true), "the last one failed: the same")
         XCTAssertEqual(now(["t2"], urgent: true), "t2 still works. " + information, "a question: its card is there already")
+        XCTAssertEqual(now(owes: true, urgent: true), now(owes: true) + " " + information)
         // One that waits for the person has more to come.
         let waits = ProjectInbox.tellNow(atWork: ["t1"], waiting: ["t2"], owes: true, isUrgent: false, hasProblem: false, isDue: false)
         XCTAssertTrue(waits.words.hasPrefix("t1 still works. t2 waits for the person's answer. What you write now is folded away"), waits.words)
