@@ -96,6 +96,39 @@ extension AgentPaneE2ETests {
                       ProjectInbox.waitingNotes(in: space.id).joined(separator: "\n"))
     }
 
+    /// (2026-12-29) What the check of its branch finds reaches the coordinator with the thread's report, in one message.
+    func testAReportAndTheCheckOfItsBranchGoTogether() async throws {
+        _ = paneRig()
+        useTestCopies()
+        let git = try makeGitProject("merge-together")
+        let (controller, _, space, _) = try coordinatorProject("merge-together-coord")
+        paneMakeProject(controller, space.id, folder: git, ownCopy: true)
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["pass_on": "none", "agent": "claude", "task": "Add a licence"])
+        XCTAssertFalse(started.isError, started.text)
+        let thread = try XCTUnwrap(ProjectSpaces.thread("t1", in: space.id))
+        _ = await waitUntil(timeout: 20) { thread.workplace.copy != nil && thread.session != nil && thread.phase == .ready }
+        _ = await waitUntil(timeout: 5) { !ProjectInbox.waitingNotes(in: space.id).isEmpty }
+        XCTAssertTrue(ProjectInbox.deliverNotes(space.id), "the end of its first turn")
+        _ = await waitUntil(timeout: 8) { coordinator.phase == .ready }
+        func told() -> [String] {
+            coordinator.entries.compactMap { entry in
+                if entry.from == AgentPaneChat.aereNoteSource, case .user(let text, _) = entry.kind { text } else { nil }
+            }
+        }
+        let before = told().count
+
+        try commit("MIT\n", to: "LICENSE", in: try XCTUnwrap(thread.workplace.copy), message: "Add a licence")
+        ProjectInbox.batchDelay = .zero
+        ProjectInbox.holdRecheck = .milliseconds(20)
+        let report = await projectCall(try projectMCP(thread), "report", ["text": "Licence added and committed."])
+        XCTAssertFalse(report.isError, report.text)
+        _ = await waitUntil(timeout: 15) { told().count > before && coordinator.phase == .ready }
+        XCTAssertEqual(told().count, before + 1)
+        XCTAssertTrue(told().last?.contains("Licence added and committed.") == true, "\(told())")
+        XCTAssertTrue(told().last?.contains("Merges cleanly into main") == true, "\(told())")
+    }
+
     func testAThreadsBranchIsCheckedAndBroughtIn() async throws {
         _ = paneRig()
         useTestCopies()
