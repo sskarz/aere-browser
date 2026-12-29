@@ -524,6 +524,27 @@ final class HostTests: XCTestCase {
         XCTAssertTrue(mac.until { cards("ended") == 1 })
     }
 
+    /// One that asks and says in the same turn that it is done stays open until the person has answered: resolving it would take the
+    /// question away.
+    func testAThreadThatAsksAndSaysItIsDoneKeepsItsQuestion() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, #"tool start_thread {"agent":"opencode","title":"Paint","pass_on":"none","task":"say ready"}"#)
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.first?.threads.first != nil })
+        let thread = try XCTUnwrap(mac.first?.threads.first).id
+        _ = mac.watch(thread)
+        XCTAssertTrue(mac.until { mac.isIdle(thread) && mac.texts(thread).last == "ready" })
+        let both = #"tools [["ask_person",{"question":"Which colour?","options":["Red","Blue"]}],["report",{"text":"All done","done":true}]]"#
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: thread, text: both) })
+        XCTAssertTrue(mac.until { mac.texts(thread).last?.hasPrefix("Reported.") == true && mac.chats[thread]?.state.turn == nil },
+                      "\(String(describing: mac.chats[thread]))")
+        sleep(1)
+        XCTAssertNotEqual(mac.first?.threads.first?.group, "resolved")
+        let ask = try XCTUnwrap(mac.chats[thread]?.state.ask, "its question is still there")
+        XCTAssertNil(mac.press { .answer(id: $0, chat: thread, request: ask.id, option: "choice.0", words: nil) })
+        XCTAssertTrue(mac.until { mac.texts(thread).last == "The person's answer to your question \"Which colour?\": Red" })
+    }
+
     func testAsksThePersonAndGetsTheAnswerAsAMessage() throws {
         machine = try Machine()
         let mac = try allowedMac()

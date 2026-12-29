@@ -265,7 +265,7 @@ extension ProjectMCPTools {
         }
     }
 
-    private static let comesBack = " If it answers, that comes as a message from it: don't wait for it in this turn."
+    private static let comesBack = " If it answers, that comes as a message from it."
 
     /// `message_thread` with `project`: `text` goes to that project's coordinator.
     static func messageProject(_ name: String, from sender: AgentPaneChat, _ arguments: [String: Any]) async -> [String: Any] {
