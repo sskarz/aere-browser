@@ -2283,7 +2283,7 @@ extension AgentPaneE2ETests {
 
     /// (iPhone, 2026-12-25) A project's menu and its settings, from a phone.
     func testThePhoneChangesAProject() async throws {
-        let (rig, controller, _, space, coordinator, _) = try await machinesRig()
+        let (rig, controller, _, space, coordinator, _) = try await machinesRig(hasCodex: true)
         let phone = try await allowedPhone(), old = try XCTUnwrap(AereProjects.project(space))
         // (An agent that hasn't said its models yet has none to pick.)
         AgentPaneOptionsMemory.remember(FakePaneChatClient.sampleOptions, for: .claude)
@@ -2347,6 +2347,20 @@ extension AgentPaneE2ETests {
         let automatic = await done("o4")
         XCTAssertNil(automatic)
         XCTAssertNil(ProjectModels.picked(.thread, coordinator.choice.kind, in: space))
+        // Another agent's: from then on it is the one threads start with, also when that model was picked there before.
+        XCTAssertEqual(now()?.threadAgent, coordinator.choice.kind.rawValue)
+        AgentPaneOptionsMemory.remember(FakePaneChatClient.sampleOptions, for: .codex)
+        ProjectModels.pick(other.value, for: .thread, .codex, in: space)
+        phone.ask(.project(id: "o5", .model(project: space, option: "thread.codex", value: other.value)))
+        let moved = await done("o5")
+        XCTAssertNil(moved)
+        _ = await waitUntil(timeout: 5) { now()?.threadAgent == "codex" }
+        XCTAssertEqual(now()?.threadAgent, "codex")
+        phone.ask(.projectSettings(id: "s3", project: space))
+        _ = await waitUntil(timeout: 5) { phone.settings["s3"] != nil }
+        let threads = (phone.settings["s3"] ?? nil)?.models.filter { $0.id.hasPrefix("thread.") }
+        XCTAssertEqual(threads?.first?.id, "thread.codex")
+        XCTAssertEqual(threads?.first?.name, "Threads")
 
         // Put away: out of the phone's list, and all of it still here.
         phone.ask(.project(id: "a1", .archive(project: space)))
@@ -3022,11 +3036,17 @@ extension AgentPaneE2ETests {
         XCTAssertNotEqual(rig.launcher.folders.last??.path, AgentChatFolders.unseen.path, "a chat somebody talks in has a folder of its own")
         var now = usage(82, account: "sam@example.com")
         (now.contextUsed, now.contextSize) = (84_200, 200_000)
+        (now.cost, now.costCurrency) = (4.82, "USD")
+        now.lastTurn = .init(total: 90_000, input: 2_000, output: 6_000, thought: 1_500, cacheRead: 80_000, cacheWrite: 2_000)
         client.emitForTests(.usage(now))
         _ = await waitUntil(timeout: 5) { said("claude", in: key)?.full != nil && said("claude")?.limits.first?.meters.first?.used == 0.82 }
         XCTAssertEqual(said("claude", in: key)?.full, 0.42)
         XCTAssertEqual(said("claude")?.limits.first?.meters.first?.used, 0.82)
         XCTAssertNil(said("claude")?.plan)
+        XCTAssertEqual(said("claude", in: key)?.reply, .init(total: 90_000, cacheRead: 80_000, cacheWrite: 2_000, newInput: 2_000, answer: 4_500, thinking: 1_500))
+        XCTAssertNil(said("claude", in: key)?.whole)
+        XCTAssertEqual(said("claude", in: key)?.atRates, "$4.82")
+        XCTAssertNil(said("claude")?.reply, "what a chat used isn't the plan's")
         // The same limits again with a fuller chat: what another chat heard meanwhile isn't undone.
         RemoteHostUsage.heard(usage(90), before: AgentChatUsage(), from: .claude)
         now.contextUsed = 100_000

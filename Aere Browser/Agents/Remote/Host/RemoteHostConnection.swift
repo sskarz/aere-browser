@@ -427,11 +427,13 @@ final class RemoteHostConnection {
         send(.options(RemoteOptions(agent: agent, chat: chat, options: AgentPaneAgentKind(rawValue: agent).map { RemoteHostOptions.wire(options, of: $0) } ?? [], isComing: isComing ? true : nil)))
     }
 
-    /// How full a chat is that it looks at.
+    /// How full a chat is that it looks at, and its tokens.
     func sayUsage(of key: UUID) {
         guard isPhone, case .live(let chat) = RemoteHostChats.find(key) else { return }
-        let full = chat.usage.contextFraction.map(RemoteUsageText.inSteps)
-        if full != nil || saidUsage[key.uuidString] != nil { say(RemoteUsage(agent: chat.choice.kind.rawValue, chat: key, full: full)) }
+        let agent = chat.choice.kind.rawValue
+        var usage = AgentInkwell.report(chat.usage, of: agent, chat: key)
+        usage.full = chat.usage.contextFraction.map(RemoteUsageText.inSteps)
+        if usage != RemoteUsage(agent: agent, chat: key) || saidUsage[key.uuidString] != nil { say(usage) }
     }
 
     /// The limits of every agent that is ready here, and of those whose chats it looks at: one that was signed out meanwhile isn't ready.

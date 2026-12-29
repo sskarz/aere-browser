@@ -703,6 +703,23 @@ final class FakePaneLauncher: AgentPaneLaunching {
         return !installedLater.isDisjoint(with: kinds)
     }
 
+    /// (2026-12-27) The programs on "this Mac" (none: nobody can tell one version from another).
+    private var programs: [AgentPaneAgentKind: URL] = [:]
+    func programStamp(for kind: AgentPaneAgentKind) -> AgentProgramStamp? { programs[kind].flatMap { AgentProgramStamp([$0.path]) } }
+
+    /// Another version of `kind` takes the place of the one that is there.
+    func install(_ kind: AgentPaneAgentKind, _ version: String) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-programs-\(ObjectIdentifier(self).hashValue)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(kind.rawValue)
+        try version.write(to: file, atomically: true, encoding: .utf8)
+        programs[kind] = file
+    }
+
+    func removePrograms() {
+        for file in programs.values { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+    }
+
     /// (Project Spaces, step 1) The working folder each client was made with (nil: none).
     private(set) var folders: [URL?] = []
     /// (Nightly security review) The profile each client was made for (its saved keys come only from there).
@@ -842,6 +859,9 @@ extension AgentPaneE2ETests {
                 AgentPaneFeature.resetForTests()
                 AgentChatFolders.rootOverride = nil
                 try? FileManager.default.removeItem(at: chatFolders)
+                launcher.removePrograms()
+                AgentNewVersions.resetForTests()
+                AgentPaneChat.newVersionWait = .seconds(2)
                 AgentPaneServices.launcher = savedLauncher
                 AgentPaneServices.keys = savedKeys
                 agentRig.restore()

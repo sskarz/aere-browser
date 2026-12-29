@@ -147,6 +147,7 @@ extension RemoteTool {
         let limit = RemoteWire.maxToolCharacters
         tool.title = RemoteWire.clipped(title, to: 1_000)
         tool.words = words.map { RemoteWire.clipped($0, to: 300) }
+        tool.line = line.map { RemoteWire.clipped($0, to: 300) }
         tool.detail = detail.map { RemoteWire.clipped($0, to: limit) }
         tool.output = output.map { RemoteWire.clipped($0, to: limit) }
         tool.plan = plan.map { RemoteWire.clipped($0, to: RemoteWire.maxTextCharacters) }
@@ -162,7 +163,7 @@ extension RemoteTool {
 
     nonisolated var roughBytes: Int {
         var bytes = 120
-        for part in [title, words, detail, output, summary, input, plan] { bytes += part?.utf8.count ?? 0 }
+        for part in [title, words, line, detail, output, summary, input, plan] { bytes += part?.utf8.count ?? 0 }
         for path in paths ?? [] { bytes += path.utf8.count + 4 }
         for one in media ?? [] { bytes += one.roughBytes }
         for change in changes ?? [] {

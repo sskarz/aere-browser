@@ -711,7 +711,7 @@ final class ProjectAllowedRowView: KeyedItemView {
 
 // MARK: - New thread card
 
-/// The card under the panel's +: "What should this thread do?", the agent chip (last used), Start. Return starts,
+/// The card under the panel's +: "What should this thread do?", the agent chip (the project's agent for threads), Start. Return starts,
 /// Esc closes it.
 final class ProjectNewThreadCard: FlippedDrawnView, NSTextFieldDelegate {
     var onStart: ((AgentPaneAgentKind, String) -> Void)?

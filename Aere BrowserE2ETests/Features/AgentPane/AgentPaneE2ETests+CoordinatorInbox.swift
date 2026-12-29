@@ -122,6 +122,20 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(older == nil || older!.isHiddenOrHasHiddenAncestor, "the older line has no link")
     }
 
+    /// The project's page has words of its own for the box: while the coordinator's question is up they say that it is the answer.
+    func testTheCoordinatorsBoxSaysThatItAnswersItsQuestion() async throws {
+        _ = paneRig()
+        let (controller, _, space) = try inboxProject("answer-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        _ = await waitUntil(timeout: 8) { coordinator.phase == .ready }
+        let pane = try paneView(controller)
+        XCTAssertTrue(coordinator.askPerson(AgentChatQuestion(text: "Which colour?", options: [.init(label: "Red")], allowsOther: true)))
+        controller.agentPaneController.refreshProjectPage()
+        XCTAssertEqual(pane.composer.placeholder, "Answer \(coordinator.choice.displayName)…")
+        coordinator.answerPermission(requestID: coordinator.pendingPermission?.id, optionID: "choice.0")
+        XCTAssertFalse(pane.composer.placeholder.hasPrefix("Answer "), pane.composer.placeholder)
+    }
+
     /// A thread that asked the person something (its question waits without a turn) isn't finished without a report.
     func testAThreadWhoseQuestionStillWaitsIsNotCalledFinished() async throws {
         let rig = paneRig()

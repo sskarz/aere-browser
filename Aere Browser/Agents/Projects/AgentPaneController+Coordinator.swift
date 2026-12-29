@@ -197,6 +197,12 @@ extension AgentPaneController {
     /// and the coordinator's first box is the project's empty state ("What should we work on in Aere Docs?").
     func refreshProjectPage() {
         guard let pane = view else { return }
+        // (2026-12-27) A question is up, and what is written here answers it: said last, whatever else the box would say.
+        defer {
+            if let chat = self.chat, chat.questionForMessage != nil, !pane.composerCard.isArchivedOff {
+                pane.composer.placeholder = "Answer \(chat.choice.displayName)…"
+            }
+        }
         if isThreadPane { return refreshThreadPage(pane) }
         // (2026-12-16) With no chat yet (it is starting, or in another window) the page has its one header all the same.
         guard isDesk, let browser, let space = browser.openProjectID, chat.map({ $0.projectSpaceID == space }) ?? true,

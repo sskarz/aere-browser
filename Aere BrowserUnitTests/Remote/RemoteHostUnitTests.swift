@@ -107,6 +107,19 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertNil(RemoteIn.tool(odd).words)
     }
 
+    /// The phone says a step as this Mac's chat does.
+    @MainActor
+    func testAStepComesWithTheWordsOfThisMacsChat() {
+        var call = AgentChatToolCall(id: "c", title: "swift test", kind: "execute", status: .pending, summary: "Run the tests")
+        call.permission = .waiting
+        XCTAssertEqual(RemoteOut.step(call).line, "Waiting to run the tests")
+        let start = AgentChatToolCall(id: "d", title: "mcp__aere__start_thread", kind: "other", status: .completed, detail: #"{"agent":"claude","task":"Fix the export"}"#)
+        XCTAssertEqual(RemoteOut.step(start).line, "Aere: start a thread \u{00B7} claude: Fix the export")
+        call.plan = "1. Look"
+        XCTAssertNil(RemoteOut.step(call).line)
+        XCTAssertNil(RemoteOut.tool(start).line, "a question's own words stay")
+    }
+
     /// The ends of a real connection of this process, as the check reads them from `sshd`.
     func testTheEndsOfAConnectionAreRead() throws {
         let server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0)

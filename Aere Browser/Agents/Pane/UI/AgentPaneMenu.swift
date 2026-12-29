@@ -7,7 +7,8 @@
 //  real clicks, and it looks like the rest of Aere. A click outside it, Esc, or picking a row that isn't a toggle
 //  closes it. Rows: section headings, plain actions, choices with a red tick on the current one, toggles that stay open
 //  (page context), and tiles: a row of small drawn icons with a word under each (the add menu's Files · Photos ·
-//  Screenshot, 2026-12-12: smaller and quicker to read than a list).
+//  Screenshot, 2026-12-12: smaller and quicker to read than a list). The usage menu has one row that unfolds what is under it
+//  (`fold`, `AgentUsageDetailsView`).
 //
 
 import AereAgentKit
@@ -16,7 +17,7 @@ import Foundation
 import SwiftUI
 
 struct AgentPaneMenuItem {
-    enum Kind { case heading, action, choice, toggle, note, tile, meter, separator }
+    enum Kind { case heading, action, choice, toggle, note, tile, meter, separator, fold, usage }
     var kind: Kind
     /// The row's identifier (`aere.agentPane.add.files`, `aere.agentPane.option.model.2`); headings have none.
     var id: String
@@ -45,6 +46,19 @@ struct AgentPaneMenuItem {
         var item = heading(name)
         item.pay = pay
         return item
+    }
+
+    /// Usage: what the fold over it shows when it is open.
+    var usage: RemoteUsage?
+    var span = RemoteUsage.Span.reply
+    /// It is set off from what is over it by a line. An action: with an arrow at its end, since it goes somewhere.
+    var isApart = false
+
+    /// A row that unfolds the `usage` under it.
+    static func fold(_ id: String, _ title: String, value: String, isOpen: Bool, usage: RemoteUsage, span: RemoteUsage.Span) -> [AgentPaneMenuItem] {
+        var fold = AgentPaneMenuItem(kind: .fold, id: id, title: title, isOn: isOpen, isApart: true)
+        fold.value = value
+        return [fold, AgentPaneMenuItem(kind: .usage, id: "", title: "", usage: usage, span: span)]
     }
 
     static func meter(_ id: String, _ title: String, value: String, fraction: Double?, tone: AereTheme.Swatch) -> AgentPaneMenuItem {
@@ -79,6 +93,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             isEnabled = item.isEnabled
             if item.kind == .choice || item.kind == .toggle { setAccessibilityValue(item.isOn ? "on" : "off") }
             if item.kind == .meter { setAccessibilityValue(item.value) }
+            if item.kind == .fold { sayFold() }
             toolTip = item.help ?? item.detail
             needsDisplay = true
         }
@@ -93,6 +108,8 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             needsDisplay = true
         }
     }
+    /// Fold: how far it is open (0…1); its arrow turns with it.
+    var unfolded: CGFloat = 0 { didSet { if unfolded != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
     /// (Perf) `wordsWidth`, measured once per item.
     private var measuredWidth: CGFloat?
@@ -112,11 +129,17 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         }
         if item.kind == .meter { setAccessibilityValue(item.value) }
         if item.kind == .heading { setAccessibilityLabel(headingWords) }
+        if item.kind == .fold { sayFold() }
         toolTip = item.help ?? item.detail
         if item.kind == .separator { setAccessibilityElement(false) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private func sayFold() {
+        setAccessibilityValue(item.value)
+        setAccessibilityExpanded(item.isOn)
+    }
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -134,7 +157,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
     var wordsWidth: CGFloat {
         if let measuredWidth { return measuredWidth }
         let width: CGFloat
-        if item.kind == .meter {
+        if item.kind == .meter || item.kind == .fold {
             let value = ((item.value ?? "") as NSString).size(withAttributes: [.font: AereTheme.nsBodyFont(size: 11.5)]).width
             width = (item.title as NSString).size(withAttributes: [.font: Self.titleFont]).width + value + 40
         } else if item.kind == .heading, let pay = item.pay {
@@ -171,6 +194,8 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             return max(22, ceil(rect.height) + 10)
         case .tile: return 52
         case .meter: return item.fraction == nil ? 24 : 32
+        case .fold: return 36
+        case .action where item.isApart: return 36
         case .toggle: return 28   // (2026-12-12) one line; what it sends is the tooltip
         default: return item.detail == nil ? 28 : 40
         }
@@ -221,13 +246,19 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             drawMeter(ctx, dark: dark)
             return
         }
+        if item.isApart {
+            ctx.setFillColor(AereTheme.Swatch.rule.cgColor(dark: dark))
+            ctx.fill(CGRect(x: 10, y: 2, width: max(0, bounds.width - 20), height: 1))
+        }
         if (isHovering || isHighlighted || isKeyed) && isEnabled {
-            let box = bounds.insetBy(dx: 3, dy: 1)
+            let box = item.isApart ? CGRect(x: 3, y: 5, width: max(0, bounds.width - 6), height: bounds.height - 7) : bounds.insetBy(dx: 3, dy: 1)
             ctx.addPath(CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil))
             ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
             ctx.fillPath()
         }
+        if item.kind == .fold { return drawFold(ctx, dark: dark) }
         let ink = (isEnabled ? AereTheme.Swatch.ink : AereTheme.Swatch.inkFaint).resolved(dark: dark)
+        if item.isApart { drawArrow(ctx, turned: 0, dark: dark) }
         var x: CGFloat = 10
         if item.kind == .choice || item.kind == .toggle {
             // A box for toggles, room for a tick for choices.
@@ -263,7 +294,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         }
         let shortcutWidth: CGFloat = item.shortcut.map { ($0 as NSString).size(withAttributes: [.font: Self.detailFont]).width + 14 }
             ?? item.pay.map { AgentPayTag.width($0) + 10 } ?? (item.glyph != nil && item.isOn ? 18 : 0)
-        let titleRect = NSRect(x: x, y: 6, width: max(0, bounds.width - x - 10 - shortcutWidth), height: 17)
+        let titleRect = NSRect(x: x, y: item.isApart ? 11 : 6, width: max(0, bounds.width - x - (item.isApart ? 28 : 10) - shortcutWidth), height: 17)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
         (item.title as NSString).draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
@@ -304,21 +335,48 @@ extension AgentPaneMenuRow {
         source.draw(at: NSPoint(x: bounds.width - 10 - sourceSize.width, y: middle - sourceSize.height / 2), withAttributes: small)
     }
 
+    /// A small arrow at the row's end: to the right, or turned that far (clockwise on screen).
+    private func drawArrow(_ ctx: CGContext, turned angle: CGFloat, dark: Bool) {
+        let middle = CGPoint(x: bounds.width - 16, y: 5 + (bounds.height - 7) / 2)
+        ctx.saveGState()
+        ctx.translateBy(x: middle.x, y: middle.y)
+        ctx.rotate(by: angle)
+        ScribbleFlat.stroke(ctx, ScribbleChevronShape(seed: 31).path(in: CGRect(x: -2.4, y: -4.5, width: 4.8, height: 9)).cgPath, .inkSecondary, width: 1.6, dark: dark)
+        ctx.restoreGState()
+    }
+
+    /// Its name, the number that stands for all of it, and an arrow: down, and up once it is open.
+    fileprivate func drawFold(_ ctx: CGContext, dark: Bool) {
+        let value = (item.value ?? "") as NSString, valueFont = AereTheme.nsBodyFont(size: 11.5)
+        let width = ceil(value.size(withAttributes: [.font: valueFont]).width)
+        (item.title as NSString).draw(at: NSPoint(x: 10, y: 11), withAttributes: [
+            .font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
+        ])
+        value.draw(at: NSPoint(x: bounds.width - 28 - width, y: 12), withAttributes: [
+            .font: valueFont, .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+        ])
+        drawArrow(ctx, turned: .pi / 2 - .pi * min(1, max(0, unfolded)), dark: dark)
+    }
+
     /// (Inkwell) A meter: its words, the value on the right, and a thin bar under them.
     fileprivate func drawMeter(_ ctx: CGContext, dark: Bool) {
         let secondary = AereTheme.Swatch.inkSecondary.resolved(dark: dark)
         let valueFont = AereTheme.nsBodyFont(size: 11.5)
         let value = (item.value ?? "") as NSString
-        let valueWidth = min(bounds.width * 0.62, ceil(value.size(withAttributes: [.font: valueFont]).width))
+        let titleFont = AereTheme.nsBodyFont(size: 12.5)
+        let titleWidth = ceil((item.title as NSString).size(withAttributes: [.font: titleFont]).width)
+        // The value may take what its name leaves free: a narrow pane has room for "24% used · resets Sat 5:36 PM".
+        let valueWidth = min(max(bounds.width * 0.62, bounds.width - 26 - titleWidth), ceil(value.size(withAttributes: [.font: valueFont]).width))
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
-        (item.title as NSString).draw(with: NSRect(x: 10, y: 4, width: max(0, bounds.width - 30 - valueWidth), height: 17),
+        (item.title as NSString).draw(with: NSRect(x: 10, y: 4, width: max(0, bounds.width - 26 - valueWidth), height: 17),
                                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
-            .font: AereTheme.nsBodyFont(size: 12.5), .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark), .paragraphStyle: style,
+            .font: titleFont, .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark), .paragraphStyle: style,
         ])
         let right = NSMutableParagraphStyle()
         right.alignment = .right
-        right.lineBreakMode = .byTruncatingHead
+        right.lineBreakMode = .byTruncatingTail   // How much is used comes first, and stays.
+        right.allowsDefaultTighteningForTruncation = true
         value.draw(with: NSRect(x: bounds.width - 10 - valueWidth, y: 5, width: valueWidth, height: 16),
                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
             .font: valueFont, .foregroundColor: secondary, .paragraphStyle: right,
@@ -384,6 +442,12 @@ final class AgentPaneMenuView: FlippedDrawnView {
     /// The right-click menu of a row.
     var rowMenu: ((AgentPaneMenuRow) -> NSMenu?)?
     static let maxHeight: CGFloat = 380
+    /// (Inkwell) What is under the `fold` row, and how far that is open.
+    private(set) var details: AgentUsageDetailsView?
+    private let unfolding = InkTween(0)
+    /// It unfolds after a press: what comes is scrolled into view, in a pane too short for all of it.
+    private var isRevealing = false
+    var onSpan: ((RemoteUsage.Span) -> Void)?
 
     /// `name` says which menu it is (`add`, `model`, `options`); the card's identifier is `aere.agentPane.menu`.
     init(name: String, items: [AgentPaneMenuItem]) {
@@ -399,7 +463,37 @@ final class AgentPaneMenuView: FlippedDrawnView {
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         addSubview(scroll)
+        unfolding.onStep = { [weak self] in self?.resized() }
         setItems(items)
+    }
+
+    /// Another height, as something in it unfolds: the pane makes room for it.
+    private func resized() {
+        rows.first { $0.item.kind == .fold }?.unfolded = unfolding.value
+        needsLayout = true
+        needsDisplay = true
+        if let pane = superview as? AgentPaneView { pane.placeMenu() }
+    }
+
+    /// Takes the details out of `items`: they aren't a row that is pressed.
+    private func showDetails(of items: [AgentPaneMenuItem]) -> [AgentPaneMenuItem] {
+        if let item = items.first(where: { $0.kind == .usage }), let usage = item.usage {
+            let view = details ?? AgentUsageDetailsView()
+            if details == nil {
+                details = view
+                view.onSpan = { [weak self] in self?.onSpan?($0) }
+                view.onResize = { [weak self] in self?.resized() }
+                content.addSubview(view)
+            }
+            view.show(usage, span: item.span)
+        } else {
+            details?.removeFromSuperview()
+            details = nil
+        }
+        let isOpen = details != nil && items.contains { $0.kind == .fold && $0.isOn }
+        isRevealing = isOpen && (isRevealing || (unfolding.target == 0 && superview != nil))
+        unfolding.go(to: isOpen ? 1 : 0, in: self)
+        return items.filter { $0.kind != .usage }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -407,6 +501,8 @@ final class AgentPaneMenuView: FlippedDrawnView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func setItems(_ items: [AgentPaneMenuItem]) {
+        let items = showDetails(of: items)
+        defer { rows.first { $0.item.kind == .fold }?.unfolded = unfolding.value }
         // The same rows (a toggle flipped, a choice changed): updated in place, so the menu doesn't flicker.
         if items.map(\.id) == rows.map(\.item.id), items.map(\.title) == rows.map(\.item.title) {
             // (What pays came: its heading is higher.)
@@ -438,7 +534,9 @@ final class AgentPaneMenuView: FlippedDrawnView {
         }
         // The rows in their order after anything else in the list, as removing the old ones and adding these did.
         let oldRows = Set(old.map { ObjectIdentifier($0) })
-        content.subviews = content.subviews.filter { !oldRows.contains(ObjectIdentifier($0)) } + rows
+        // (What unfolds comes right after its row, for VoiceOver too.)
+        let shown = rows.flatMap { row -> [NSView] in row.item.kind == .fold ? [row, details].compactMap { $0 } : [row] }
+        content.subviews = content.subviews.filter { !oldRows.contains(ObjectIdentifier($0)) && $0 !== details } + shown
         needsLayout = true
     }
 
@@ -476,7 +574,8 @@ final class AgentPaneMenuView: FlippedDrawnView {
 
     var preferredWidth: CGFloat {
         let tiles = CGFloat(rows.filter { $0.item.kind == .tile }.count)
-        let widest = rows.filter { $0.item.kind != .tile }.map(\.wordsWidth).max() ?? 160
+        // (The rows are narrower than the card by its shadow and its edges.)
+        let widest = max(rows.filter { $0.item.kind != .tile }.map(\.wordsWidth).max() ?? 160, details.map { $0.fullWidth + AereTheme.compactShadowOffset + 6 } ?? 0)
         // (Inkwell) The usage menu is a little wider: its rows carry words on both sides.
         let least: CGFloat = name == "usage" ? 280 : searchBox != nil ? 264 : 200
         return min(name == "usage" ? 340 : 320, max(tiles > 0 ? 70 * tiles + 14 : 0, max(least, ceil(widest))))
@@ -504,8 +603,14 @@ final class AgentPaneMenuView: FlippedDrawnView {
         let width = scroll.contentSize.width
         let y = placed(width: width, apply: true)
         content.frame = NSRect(x: 0, y: 0, width: width, height: y + 5)
+        if isRevealing, let details, let fold = rows.first(where: { $0.item.kind == .fold }) {
+            // Its end, but never past the row that was pressed.
+            let room = scroll.contentSize.height, top = fold.frame.minY, bottom = min(details.frame.maxY, top + room)
+            content.scrollToVisible(NSRect(x: 0, y: max(top, bottom - room), width: 1, height: min(room, bottom - top)))
+            isRevealing = unfolding.isMoving
+        }
         // (Inkwell) In a pane too short for all of it, the scroller shows for a moment: there's more below.
-        if name == "usage", content.frame.height > scroll.contentSize.height + 1, flashedHeight != content.frame.height {
+        if name == "usage", !unfolding.isMoving, content.frame.height > scroll.contentSize.height + 1, flashedHeight != content.frame.height {
             flashedHeight = content.frame.height
             scroll.flashScrollers()
         }
@@ -533,6 +638,15 @@ final class AgentPaneMenuView: FlippedDrawnView {
             if apply { row.frame = NSRect(x: 0, y: y, width: width, height: h) }
             y += h
             index += 1
+            if row.item.kind == .fold, let details {
+                let open = min(1, max(0, unfolding.value)), h = details.height(forWidth: width) * open
+                if apply {
+                    details.frame = NSRect(x: 0, y: y, width: width, height: h)
+                    details.alphaValue = open
+                    details.isHidden = open == 0
+                }
+                y += h
+            }
         }
         return y
     }
