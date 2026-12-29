@@ -1070,6 +1070,8 @@ def cx_prompt(msg):
             cancelled.wait(30)
             status = "interrupted"
     elif "settings" in text:
+        if state.get("put_in"):
+            delta("put in %s first; " % state.pop("put_in"))
         delta("settings: " + json.dumps(state["turn_params"], sort_keys=True))
     elif "echo" in text:
         for item in msg["params"]["input"]:
@@ -1329,6 +1331,9 @@ def codex_main():
             send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": params.get("cwd", "/"),
                                               "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER,
                                               **({"activePermissionProfile": {"id": "mine", "extends": ":read-only"}} if PROFILES else {})}})
+        elif method == "thread/settings/update" and PROFILES:
+            state["put_in"] = msg["params"].get("permissions")
+            send({"id": msg["id"], "result": {}})
         elif method == "permissionProfile/list" and PROFILES:
             first = not (msg.get("params") or {}).get("cursor")
             named = [(":read-only", None, True), (":workspace", None, True), (":danger-full-access", None, "--was-free" in args)] if first else [
@@ -1361,7 +1366,7 @@ def codex_main():
             send({"id": msg["id"], "error": {"code": -32600, "message": "Invalid request: unknown variant `thread/delete`, expected one of `initialize`, `thread/start`"}})
         elif method == "thread/resume":
             params = msg.get("params") or {}
-            if "--profile-gone" in args and params.get("permissions") != ":read-only":
+            if "--profile-gone" in args and params.get("permissions") != ("mine" if PROFILES else ":read-only"):
                 send({"id": msg["id"], "error": {"code": -32600, "message": "Could not load saved permission profile `gone`. Select a permission profile explicitly to continue."}})
                 continue
             entry = find_session(load_store(), params.get("threadId"))

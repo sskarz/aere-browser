@@ -82,6 +82,8 @@ enum AgentPanePermissionDefault: String, CaseIterable {
             return picked
         }
         if let picked, isGone(picked, in: option) { return ask.match(option) }
+        // A person whose own config names a profile of theirs, and who picked nothing here: that is their Auto.
+        if picked == nil, current == .auto, !mustAsk, option.currentValue.hasPrefix(AgentModeLook.ownProfile) { return nil }
         return picked == agentDefault.rawValue ? nil : current.match(option)
     }
 

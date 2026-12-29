@@ -301,7 +301,7 @@ extension AgentPaneUnitTests {
     }
 
     /// (2026-12-29) A Codex that lists its modes: what the organization rules out is gone, the person's own and one Aere never heard of are
-    /// there under their names. In one of those the person's config says who is asked, whatever mode came before.
+    /// there under their names.
     func testCodexsModesComeFromCodex() async throws {
         let (client, log, _) = try await startFake(codex: true, ["--reviews", "--network", "--profiles"], scratch: try makeScratch())
         let options = await waitOptions(log)
@@ -312,7 +312,7 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(permissions.currentValue, "profile:mine", "it may allow more than Read only")
         XCTAssertEqual(AgentPanePermissionDefault.auto.match(permissions), "auto")
         for (mode, approval, reviewer, limits) in [("auto", "on-request", "auto_review", #""type": "workspaceWrite""#), ("read-only", "on-request", "user", #""type": "readOnly""#),
-                                                   ("profile::newer", "untrusted", "user", #""permissions": ":newer""#)] {
+                                                   ("profile::newer", "on-request", "user", #""permissions": ":newer""#)] {
             _ = try await client.setConfigOption(CodexAppServerClient.permissionOptionID, value: mode)
             let before = log.text.count
             try await ask(client, "settings")
@@ -358,8 +358,25 @@ extension AgentPaneUnitTests {
         XCTAssertFalse(auto.said.contains("writableRoots") || auto.said.contains("networkAccess"), auto.said)
         let own = try await reopen(["--profiles", "--was-free"], picking: "profile:mine").said
         XCTAssertTrue(own.contains(#""approvalPolicy": "untrusted""#) && own.contains(#""approvalsReviewer": "user""#), own)
-        // The profile it was in has another name now.
-        let gone = try await reopen(["--profiles", "--profile-gone"], picking: "read-only").said
+        // Full access ends what the person's profile keeps out: the thread is put back into it before the next mode.
+        let client = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--reviews", "--sessions", store, "--profiles", "--was-free"], scratch: scratch))
+        let log = AgentChatLog(client)
+        _ = try await client.start()
+        _ = try await client.loadSession(thread, cwd: nil, options: AgentChatSessionOptions(mcpServer: mcp))
+        let before = log.text.count  // (what was said before is shown again)
+        func said() -> [String] { String(log.text.dropFirst(before)).components(separatedBy: "settings: {") }
+        for mode in ["full-access", "auto", "ask"] {
+            _ = try await client.setConfigOption(CodexAppServerClient.permissionOptionID, value: mode)
+            try await ask(client, "settings")
+        }
+        let isThere = await waitUntil { said().count == 4 }
+        XCTAssertTrue(isThere)
+        await client.close()
+        XCTAssertEqual(said().map { $0.contains("put in mine first; ") }, [false, true, false, false], "once, after Full access")
+        // The profile it was in has another name now, or the config has none.
+        let renamed = try await reopen(["--profiles", "--profile-gone"], picking: "auto")
+        XCTAssertTrue(renamed.said.contains(#""type": "workspaceWrite""#), renamed.said)
+        let gone = try await reopen(["--profile-gone"], picking: "read-only").said
         XCTAssertTrue(gone.contains(#""type": "readOnly""#), gone)
     }
 

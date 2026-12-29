@@ -136,6 +136,13 @@ extension AgentPaneUnitTests {
         defer { AereSettings.shared.defaults.removeObject(forKey: AgentPanePermissionDefault.usualKey(.codex)) }
         XCTAssertEqual(AgentPanePermissionDefault.usual(for: .codex, in: option(["read-only", "ask", "auto"], now: "auto")), "read-only")
         XCTAssertEqual(AgentPanePermissionDefault.usual(for: .codex, in: option(["read-only", "auto", "profile:gone"], now: "auto")), "profile:gone")
+        AereSettings.shared.defaults.removeObject(forKey: AgentPanePermissionDefault.usualKey(.codex))
+        let was = AgentPanePermissionDefault.current
+        AgentPanePermissionDefault.current = .auto
+        defer { AgentPanePermissionDefault.current = was }
+        let theirs = option(["read-only", "auto", "profile:mine"], now: "profile:mine")
+        XCTAssertNil(AgentPanePermissionDefault.usual(for: .codex, in: theirs), "their own config's")
+        XCTAssertEqual(AgentPanePermissionDefault.usual(for: .codex, in: theirs, mustAsk: true), "auto")
 
         AgentChatModes.clear()
         let few = AgentChatFacts(defaultsKey: AgentChatModes.defaultsKey, maxKept: 20)

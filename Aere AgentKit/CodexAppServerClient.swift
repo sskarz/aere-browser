@@ -139,6 +139,9 @@ public actor CodexAppServerClient: AgentChatClient {
     /// Who is asked in a profile of the person's: as their config says. What a reopened thread came with is the mode it was in last.
     private var profileApproval: Any?
     private var profileReviewer: String?
+    /// The person's profile whose `deny` holds in this thread. Codex keeps that under every policy but Full access, which ends it.
+    private var closedBy: String?
+    private var fullAccessSent = false
     private var offeredPresets: [PermissionPreset] {
         reviewedPresets.filter { preset in profiles?.contains { $0.id == preset.profile } ?? true }
     }
@@ -164,7 +167,7 @@ public actor CodexAppServerClient: AgentChatClient {
     private var configApproval: Any?
     private var configSandbox: Any?
     private var configReviewer: String?
-    /// A preset went out in a turn, so going back to the config has to be sent too.
+    /// A preset went out in a turn, so from then on the config has to be sent too when it is the mode.
     private var presetSent = false
     private var toolOrder: [String] = []
     private nonisolated static let maxTrackedTools = 500
@@ -475,9 +478,16 @@ public actor CodexAppServerClient: AgentChatClient {
             do {
                 answer = try await call("thread/resume", params, timeout: Self.requestTimeout)
             } catch let error as AgentRPCError where error.message.contains("permission profile") {
-                // The profile it was in has another name now, or none: it opens in Codex's most careful one.
-                params["permissions"] = ":read-only"
-                answer = try await call("thread/resume", params, timeout: Self.requestTimeout)
+                // The profile it was in has another name now, or none: it opens in the one the config names (what that keeps out stays out,
+                // whatever mode comes next), or in Codex's most careful one.
+                let usual = await readConfig(params["cwd"] as? String)?["default_permissions"] as? String
+                params["permissions"] = usual ?? ":read-only"
+                do {
+                    answer = try await call("thread/resume", params, timeout: Self.requestTimeout)
+                } catch let error as AgentRPCError where usual != nil && error.message.contains("permission profile") {
+                    params["permissions"] = ":read-only"
+                    answer = try await call("thread/resume", params, timeout: Self.requestTimeout)
+                }
             }
         } catch let error as AgentRPCError {
             threadID = nil
@@ -546,7 +556,7 @@ public actor CodexAppServerClient: AgentChatClient {
         await readProfiles()
         let active = (thread["activePermissionProfile"] as? [String: Any])?["id"] as? String
         configProfile = profiles?.contains { $0.id == active } == true ? active : nil
-        await readLimits()
+        await readLimits(activeProfile: active)
         configPermission = preset(approval: thread["approvalPolicy"], sandbox: thread["sandbox"], reviewer: configReviewer)
         await loadModels()
         if let model = options.model, !model.isEmpty, models.contains(where: { $0.id == model }) { chosenModel = model }
@@ -571,25 +581,49 @@ public actor CodexAppServerClient: AgentChatClient {
     }
 
     /// Who may answer Codex's requests, and what the person's own settings say about work in a folder.
-    private func readLimits() async {
+    private func readLimits(activeProfile: String?) async {
         reviewers = []
+        var policies: [Any]?
         if configReviewer != nil {
             let answer = try? await call("configRequirements/read", [:], timeout: Self.requestTimeout)?.object
-            let allowed = (answer?["requirements"] as? [String: Any])?["allowedApprovalsReviewers"] as? [String]
+            let required = answer?["requirements"] as? [String: Any]
+            let allowed = required?["allowedApprovalsReviewers"] as? [String]
+            policies = required?["allowedApprovalPolicies"] as? [Any]
             reviewers = [Self.person, Self.ownReviewer].filter { allowed?.contains($0) ?? true }
         }
         workspacePolicy = nil
-        let config = (try? await call("config/read", sessionCwd.map { ["cwd": $0] } ?? [:], timeout: Self.requestTimeout)?.object)?["config"] as? [String: Any]
+        let config = await readConfig(sessionCwd)
         func said(_ key: String) -> Any? { config?[key].flatMap { $0 is NSNull ? nil : $0 } }
-        profileApproval = said("approval_policy") ?? (threadIsNew ? configApproval : nil) ?? "on-request"
-        profileReviewer = configReviewer == nil ? nil : said("approvals_reviewer") as? String ?? (threadIsNew ? configReviewer : nil) ?? Self.person
+        let named = said("default_permissions") as? String
+        closedBy = [configProfile, named].compactMap { $0 }.first { id in ownProfiles.contains { $0.id == id } }
+        if threadIsNew {
+            (profileApproval, profileReviewer) = (configApproval, configReviewer)
+        } else {
+            // (Where the config says nothing: as Codex starts a thread in this folder.)
+            let policy = said("approval_policy") ?? (Self.isUntrusted(sessionCwd, in: said("projects") as? [String: Any]) ? "untrusted" : "on-request")
+            let isAllowed = policies.map { all in (policy as? String).map { name in all.contains { $0 as? String == name } } ?? true } ?? true
+            profileApproval = isAllowed ? policy : policies?.first
+            let reviewer = said("approvals_reviewer") as? String ?? Self.person
+            profileReviewer = reviewers.contains(reviewer) ? reviewer : reviewers.first
+        }
         // (Codex leaves the table out as soon as the config names a profile.)
-        if let own = said("sandbox_workspace_write") as? [String: Any], said("default_permissions") == nil {
+        if let own = said("sandbox_workspace_write") as? [String: Any], named == nil {
             workspacePolicy = Self.workspacePolicy(own)
-        } else if threadIsNew, let reported = Self.sandboxPolicy(configSandbox), reported["type"] as? String == PermissionPreset.folder,
+        } else if threadIsNew, activeProfile?.hasPrefix(":") ?? true, let reported = Self.sandboxPolicy(configSandbox), reported["type"] as? String == PermissionPreset.folder,
                   reported["networkAccess"] != nil, !Self.isEverywhere(reported) {
             workspacePolicy = reported
         }
+    }
+
+    private func readConfig(_ folder: String?) async -> [String: Any]? {
+        (try? await call("config/read", folder.map { ["cwd": $0] } ?? [:], timeout: Self.requestTimeout)?.object)?["config"] as? [String: Any]
+    }
+
+    /// Whether the person told Codex not to trust the folder, or one it is in.
+    private nonisolated static func isUntrusted(_ folder: String?, in projects: [String: Any]?) -> Bool {
+        guard let folder, let projects else { return false }
+        let nearest = projects.keys.filter { folder == $0 || folder.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }.max { $0.count < $1.count }
+        return nearest.flatMap { (projects[$0] as? [String: Any])?["trust_level"] as? String } == "untrusted"
     }
 
     /// Codex says Full access like that when something stays closed to it (a profile's `deny`): work in a folder, and the folder is the disk.
@@ -679,8 +713,8 @@ public actor CodexAppServerClient: AgentChatClient {
     private func preset(approval: Any?, sandbox: Any?, reviewer: String?) -> String {
         let mode = ((sandbox as? [String: Any])?["type"] as? String) ?? (sandbox as? String)
         let normalized = Self.isEverywhere(sandbox) ? "dangerfullaccess" : mode.map { $0.replacingOccurrences(of: "-", with: "").lowercased() }
-        // A profile of the person's may allow more than what Codex calls its kind (`readOnly`, and yet the network).
-        if let configProfile, normalized != PermissionPreset.folder.lowercased(), ownProfiles.contains(where: { $0.id == configProfile }) {
+        // A profile of the person's may allow more than what Codex calls its kind (`readOnly`, and yet the network): it is none of the presets.
+        if let configProfile, ownProfiles.contains(where: { $0.id == configProfile }) {
             return AgentModeLook.ownProfile + configProfile
         }
         return offeredPresets.first { preset in
@@ -804,6 +838,7 @@ public actor CodexAppServerClient: AgentChatClient {
         ]
         if let chosenModel, !models.isEmpty { params["model"] = chosenModel }
         if let chosenEffort, !models.isEmpty { params["effort"] = chosenEffort }
+        try await closeAgain(threadID)
         params.merge(permissionParams()) { _, new in new }
         return try await awaitTurn(turn, threadID: threadID, starting: "turn/start", params)
     }
@@ -813,7 +848,6 @@ public actor CodexAppServerClient: AgentChatClient {
         var params: [String: Any] = [:]
         if let chosenPermission, let preset = offeredPresets.first(where: { $0.value == chosenPermission }) {
             params["approvalPolicy"] = preset.approval
-            // (What a profile of the person's keeps out, Codex goes on keeping out under a policy.)
             params["sandboxPolicy"] = preset.sandbox == PermissionPreset.folder ? workspacePolicy ?? Self.workspacePolicy([:]) : ["type": preset.sandbox]
             if let reviewer = reviewers.contains(preset.reviewer) ? preset.reviewer : reviewers.first { params["approvalsReviewer"] = reviewer }
             presetSent = true
@@ -828,19 +862,31 @@ public actor CodexAppServerClient: AgentChatClient {
             params["approvalPolicy"] = configApproval
             if let configProfile { params["permissions"] = configProfile } else { params["sandboxPolicy"] = policy }
             if let configReviewer { params["approvalsReviewer"] = configReviewer }
-            presetSent = false
         }
         return params
     }
 
+    /// After Full access, before a policy that is less: what the person's profile keeps out is closed again.
+    private func closeAgain(_ threadID: String) async throws {
+        if chosenPermission.map({ value in Self.presets.contains { $0.value == value && $0.sandbox == "dangerFullAccess" } }) == true {
+            fullAccessSent = true
+        } else if fullAccessSent {
+            if let closedBy {
+                do { _ = try await call("thread/settings/update", ["threadId": threadID, "permissions": closedBy], timeout: Self.requestTimeout) }
+                catch let error as AgentRPCError { throw error.chatError }
+            }
+            fullAccessSent = false
+        }
+    }
+
     /// A review, a compaction and a goal's own turns take no mode with them: the thread is put in it first.
     private func settleMode(_ threadID: String) async throws {
+        try await closeAgain(threadID)
         let params = permissionParams()
         guard !params.isEmpty else { return }
         // An older Codex can't be told now: the next message tells it.
         do { _ = try await call("thread/settings/update", params.merging(["threadId": threadID]) { _, new in new }, timeout: Self.requestTimeout) }
         catch {
-            presetSent = true
             // A profile that is gone from the config: not on in the mode before, which may allow more.
             if params["permissions"] != nil { throw (error as? AgentRPCError)?.chatError ?? error }
         }
