@@ -122,7 +122,7 @@ enum EarlierChats {
             // note: its agent never started, so all of them are.
             if let note = entries.lastIndex(where: { $0.type == "user" && isNote(from: $0.from) }) {
                 own = entries[note...]
-            } else if isInProject, entries.first?.text != ProjectChatStore.trimmedNotice {
+            } else if isInProject, !(entries.first.map { ProjectChatStore.isTrimmedNotice($0.text) } ?? false) {
                 own = []
             }
         }

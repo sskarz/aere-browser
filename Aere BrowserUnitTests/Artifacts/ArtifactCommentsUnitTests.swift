@@ -528,11 +528,11 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         let artifact = try await make(), agent = FakeAgent(), chat = makeChat()
         ArtifactComments.add(anchor("heading", "One"), body: "a", to: artifact.id, version: 1)
         chat.becomeReadyForTests(agent)
-        let limit = AgentRunSlots.shared.chosenLimit
-        AgentRunSlots.shared.chosenLimit = 1
+        // Another chat works and memory is tight: the message waits.
         let other = AgentRunSlots.Ticket {}
         AgentRunSlots.shared.enqueue(other)
-        addTeardownBlock { MainActor.assumeIsolated { AgentRunSlots.shared.finish(other); AgentRunSlots.shared.chosenLimit = limit } }
+        AgentRunSlots.shared.setPressure(true)
+        addTeardownBlock { MainActor.assumeIsolated { AgentRunSlots.shared.finish(other); AgentRunSlots.shared.setPressure(false) } }
 
         XCTAssertEqual(sendOne(chat, artifact), .sent(count: 1, to: "t1"))
         XCTAssertEqual(chat.phase, .waiting)

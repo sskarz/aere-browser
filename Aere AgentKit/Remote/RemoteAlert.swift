@@ -4,7 +4,7 @@
 //
 //  (iPhone, 2026-12-23) "An agent needs you", from a Mac to a locked phone (docs/features/iphone-app.md, "Alerts"). It goes through
 //  the person's own iCloud, so it is sealed first: only the phones it is for can read it, each with a key it got over its own
-//  line to that Mac. Whatever carries it sees a random name and a block of bytes, so another carrier could take its place.
+//  line to that Mac. Whatever carries it sees sealed bytes under names that say nothing, so another carrier could take its place.
 //
 //  When one goes out is `RemoteAlertPlan`'s to say. How: `RemoteHostAlerts` on the Mac, the notification extension on the phone.
 //
@@ -43,12 +43,26 @@ nonisolated public struct RemoteAlert: Codable, Equatable, Sendable {
     public static let maxLineCharacters = 240
 }
 
+/// One alert as it is carried: sealed for each phone it is for, under the name of that phone's key. All in one, because iCloud
+/// rings every iPhone of the person for every alert, whoever it was written for: one alert is one ring on each.
+nonisolated public struct RemoteAlertPost: Codable, Equatable, Sendable {
+    public var sealed: [String: Data]
+
+    public init(sealed: [String: Data]) { self.sealed = sealed }
+
+    /// Nil: it couldn't be sealed for anybody.
+    public init?(_ alert: RemoteAlert, for keys: [RemoteAlertKey], id: String) {
+        sealed = Dictionary(keys.compactMap { key in key.seal(alert, id: id).map { (key.name, $0) } }, uniquingKeysWith: { first, _ in first })
+        if sealed.isEmpty { return nil }
+    }
+}
+
 /// What one phone opens a Mac's alerts with.
 nonisolated public struct RemoteAlertKey: Codable, Equatable, Sendable {
     public var secret: Data
     public init(secret: Data) { self.secret = secret }
 
-    /// Says nothing about the key. The alert is addressed to it, and the phone finds the key by it.
+    /// Says nothing about the key. An alert is addressed to it, and the phone finds the key by it.
     public var name: String { SHA256.hash(data: Data("aere-alert-name ".utf8) + secret).prefix(8).map { String(format: "%02x", $0) }.joined() }
 
     /// All alerts are a multiple of this long, so their length says little.
@@ -90,8 +104,8 @@ nonisolated public enum RemoteAlertAccount {
     public static let container = "iCloud.com.sanskarthapa.Aere-Browser"
     public static let zone = "Alerts"
     public static let recordType = "AereAlert"
-    /// The alert, and the name of the key it is for: each phone is subscribed to its own only.
-    public static let field = "sealed", address = "to"
+    /// The one field: a `RemoteAlertPost`.
+    public static let field = "sealed"
 }
 
 /// Where a phone stands with a Mac's alerts. Sent to phones only, after the welcome and when it changed.
@@ -100,11 +114,20 @@ nonisolated public struct RemoteAlertOffer: Codable, Equatable, Sendable {
     public var isPossible: Bool
     /// The key, once this phone asked for them. Nil: off.
     public var key: RemoteAlertKey?
+    /// The way they come. Nil: an Aere up to beta 55, which writes one for each phone.
+    public var way: Int?
 
-    public init(isPossible: Bool, key: RemoteAlertKey? = nil) {
+    /// A `RemoteAlertPost` in each record.
+    public static let way = 2
+
+    public init(isPossible: Bool, key: RemoteAlertKey? = nil, way: Int? = RemoteAlertOffer.way) {
         self.isPossible = isPossible
         self.key = key
+        self.way = way
     }
+
+    /// Whether alerts from there can get to this phone.
+    public var arrives: Bool { isPossible && way == Self.way }
 }
 
 /// Which questions are worth an alert, and when. A person at the Mac, or with the chat open on another device, sees them there.

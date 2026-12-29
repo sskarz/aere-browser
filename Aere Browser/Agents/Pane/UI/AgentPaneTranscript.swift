@@ -124,7 +124,10 @@ final class AgentPaneUserRow: AgentPaneRowView {
         guard case .user(let message, let names) = entry.kind else { return }
         // (PR 97 review) Exactly the text the agent got (an agent's message starts with Aere's "From …" line).
         // (Aere's thread updates are a quiet line: `ProjectNoteLineRow`.)
-        let full = AgentPaneChat.sentText(message, from: entry.from)
+        // (Play-test 2026-12-29) Of one from another project the words alone, and who wrote under them: Aere's line above it is long, and
+        // is there for the agent.
+        let outsider = entry.from.flatMap(ProjectOutsider.init)
+        let full = outsider == nil ? AgentPaneChat.sentText(message, from: entry.from) : message
         // (2026-12-17) A long message (a pasted terminal output, a log) shows its first lines and "Show all".
         // (Perf) Folded once per text: `apply` runs again on every update and memory change.
         let fold: (shown: String, hiddenLines: Int)?
@@ -155,7 +158,8 @@ final class AgentPaneUserRow: AgentPaneRowView {
         let fromLine: String? = isForwarded
             ? (["Forwarded by the coordinator"] + (entry.alsoIn.isEmpty ? [] : ["also in " + entry.alsoIn.joined(separator: ", ")]))
                 .joined(separator: " · ")
-            : AgentPaneChat.isAgentSource(entry.from) ? nil : entry.from.map { "From \($0)" }
+            : outsider.map { "From \($0.name)" + ($0.mayAnswer ? " · may be answered without asking" : "") }
+            ?? (AgentPaneChat.isAgentSource(entry.from) ? nil : entry.from.map { "From \($0)" })
         context.stringValue = [fromLine, names.map { "with \($0)" }].compactMap { $0 }.joined(separator: " · ")
         context.isHidden = context.stringValue.isEmpty
         context.setAccessibilityIdentifier(entry.from == nil ? nil : "aere.agentPane.messageFrom.\(entry.id)")
@@ -1330,7 +1334,7 @@ final class AgentPaneWorkingView: FlippedView {
         let hand: String
         let detail: String
         if isWaiting {
-            // Waiting on the person (or a free slot) is said plainly.
+            // Waiting on the person (or for memory) is said plainly.
             playfulPhrase = nil
             hand = phrase
             detail = ""
@@ -1645,7 +1649,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         firstMessage = entries.firstIndex { if case .user = $0.kind { true } else { false } }.flatMap { first in
             entries[..<first].contains { entry in
                 guard case .notice(let text, _) = entry.kind else { return false }
-                return text.hasPrefix(AgentPaneChat.trimmedNotePrefix) || text == ProjectChatStore.trimmedNotice
+                return text.hasPrefix(AgentPaneChat.trimmedNotePrefix) || ProjectChatStore.isTrimmedNotice(text)
                     || text.hasPrefix(RemoteChatView.cutNotePrefix)
             } ? nil : first
         }

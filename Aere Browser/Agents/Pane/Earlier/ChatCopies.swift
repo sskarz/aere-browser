@@ -57,10 +57,11 @@ nonisolated struct ChatCopy: Codable, Equatable, Sendable {
                 guard !since.isEmpty || !mine.contains(where: { $0.index > begins }) else { return copyOnly }
                 return [.copy(0..<begins)] + (filled(told, from: note, since, after: begins) ?? [.told(note..<told.count)])
             }
-            return joinAtLastCommon(mine, said, told) ?? copyOnly + [.told(0..<told.count)]
+            return joinAtLastCommon(mine, said.filter { !Self.isAnAgents(told[$0.index].from) }, told) ?? copyOnly + [.told(0..<told.count)]
         }
         // (Commands: agents tell them in their own ways, or not at all.)
-        let asked = mine.filter { !$0.isCommand }, answered = said.filter { !$0.isCommand }
+        // (2026-12-29) Nor what other agents wrote here: `mine` hasn't it either.
+        let asked = mine.filter { !$0.isCommand }, answered = said.filter { !$0.isCommand && !Self.isAnAgents(told[$0.index].from) }
         guard let first = asked.first else { return told.isEmpty ? copyOnly : nil }
         guard let start = answered.first else { return copyOnly }
         // An agent that summed the chat up has only the end of it.
@@ -74,6 +75,9 @@ nonisolated struct ChatCopy: Codable, Equatable, Sendable {
         }
         return joinAtLastCommon(asked, answered, told) ?? copyOnly
     }
+
+    /// (2026-12-29) Another project's coordinator wrote it, not the person.
+    private static func isAnAgents(_ from: String?) -> Bool { from.flatMap(ProjectOutsider.init) != nil }
 
     /// At the last message that both have: what was said to it is told in the agent's own words, if it has them.
     private func joinAtLastCommon(_ mine: [Message], _ said: [Message], _ told: [AgentPaneEntry]) -> [Part]? {
@@ -95,8 +99,11 @@ nonisolated struct ChatCopy: Codable, Equatable, Sendable {
     private func filled(_ told: [AgentPaneEntry], from start: Int, _ said: [Message], after begins: Int) -> [Part]? {
         let heard = Set(said.map(\.words))
         let rows = entries.indices.filter { entries[$0].type == "user" && $0 > begins }.filter { $0 + 1 == entries.count || entries[$0 + 1].text != AgentPaneChat.stoppedBeforeItStarted }
-        // Commands, and what came from elsewhere (an answer on a card), only where the agent has them in the same words.
-        let mine = rows.compactMap { Message($0, entries[$0].text) }.filter { heard.contains($0.words) || entries[$0.index].from == nil && !$0.isCommand }
+        // Commands, and what came from elsewhere (an answer on a card), only where the agent has them in the same words. What another
+        // project's coordinator wrote is a message like the person's: the agent has it, or it is missing.
+        let mine = rows.compactMap { Message($0, entries[$0].text) }.filter {
+            heard.contains($0.words) || Self.isAnAgents(entries[$0.index].from) || entries[$0.index].from == nil && !$0.isCommand
+        }
         let known = Set(mine.map(\.words)), said = said.filter { !$0.isCommand || known.contains($0.words) }
         var parts: [Part] = [], at = start
         /// The copy's `rows`, after what was told up to `end`, and on with what was told from `next`.
