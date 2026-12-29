@@ -1378,7 +1378,7 @@ extension AgentPaneE2ETests {
 
     /// (iPhone) What the app on a phone says and hears, without the app.
     private final class Phone {
-        let identity = RemoteIdentity()
+        let identity: RemoteIdentity
         private(set) var events: [RemoteEvent] = []
         private(set) var code: String?
         private(set) var isIn = false
@@ -1388,6 +1388,8 @@ extension AgentPaneE2ETests {
         private(set) var numbersSeen = 0
         private var handshake: RemoteDeviceHandshake?
         private var connection: RemoteHostConnection?
+
+        init(_ identity: RemoteIdentity = RemoteIdentity()) { self.identity = identity }
 
         func connect(as kind: RemoteDeviceKind = .phone) {
             connection?.closed()
@@ -1414,6 +1416,7 @@ extension AgentPaneE2ETests {
             }
         }
         func leave() { connection?.closed() }
+        var hasEnded: RemoteEnding? { events.lazy.compactMap { if case .ended(let why) = $0 { why } else { nil } }.first }
         func ask(_ request: RemoteRequest) { connection?.receive(RemoteWire.line(request)) }
         func answer(to id: String) -> String?? { events.lazy.compactMap { if case .done(id, let problem) = $0 { problem as String?? } else { nil } }.first }
         var chat: RemoteChat? { events.lazy.compactMap { if case .chat(let chat) = $0 { chat } else { nil } }.last }
@@ -1499,6 +1502,51 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { phone.answer(to: "after") != nil }
         XCTAssertFalse(RemoteHost.shared.connections.contains { $0.offersBrowser })
         XCTAssertEqual(RemoteHostBrowsers.shared.macs, [])
+    }
+
+    /// The yes was to one kind of device: another kind is asked about like a new one.
+    func testAnotherKindOfDeviceIsAskedAboutAgain() async throws {
+        _ = try await machinesRig()
+        let mac = Phone(), again = Phone(mac.identity)
+        mac.connect(as: .mac)
+        _ = await waitUntil(timeout: 5) { mac.code != nil }
+        XCTAssertNil(RemoteHost.shared.answer(allow: true, code: try XCTUnwrap(mac.code)))
+        _ = await waitUntil(timeout: 5) { mac.isIn }
+        XCTAssertTrue(mac.isIn)
+
+        again.connect(as: .phone)
+        _ = await waitUntil(timeout: 5) { again.code != nil }
+        XCTAssertEqual(RemoteHost.shared.asking?.isPhone, true, "the card says what a phone may do")
+        XCTAssertFalse(again.isIn)
+        // Nothing came of it: it is the Mac it was, and comes in as one.
+        again.leave()
+        XCTAssertNil(RemoteHost.shared.asking)
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.isPhone), [false])
+        XCTAssertNil(mac.hasEnded)
+        again.connect(as: .mac)
+        _ = await waitUntil(timeout: 5) { again.isIn }
+        XCTAssertTrue(again.isIn, "no second question")
+        XCTAssertNil(RemoteHost.shared.asking)
+
+        // The person says yes: a phone from now on, and no Mac any more. What it asked for as one and still waits isn't done.
+        let (earlier, goesOn) = AsyncStream<Void>.makeStream()
+        let device = mac.identity.id
+        RemoteHost.shared.work[device] = Task { for await _ in earlier {} }
+        mac.ask(.card(id: "late", chat: UUID(), card: UUID(), action: "allowAlways", words: nil))
+        let late = try XCTUnwrap(RemoteHost.shared.work[device])
+        again.connect(as: .phone)
+        _ = await waitUntil(timeout: 5) { again.code != nil }
+        XCTAssertNil(RemoteHost.shared.answer(allow: true, code: try XCTUnwrap(again.code)))
+        _ = await waitUntil(timeout: 5) { again.isIn && mac.hasEnded != nil }
+        XCTAssertTrue(again.isIn)
+        XCTAssertEqual(mac.hasEnded, .removed)
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.id), [mac.identity.id])
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.isPhone), [true])
+        XCTAssertNil(again.hasEnded)
+        goesOn.finish()
+        await late.value
+        XCTAssertNil(RemoteHost.shared.presses[device]?.answer(to: "late"))
+        XCTAssertNil(again.answer(to: "late"))
     }
 
     /// Only so many new devices may begin within a while. One that is allowed isn't counted, and an Allow clears the count.

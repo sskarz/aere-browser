@@ -491,7 +491,7 @@ final class RemoteSettingsView: SettingsFormView {
     private func refreshDevices() {
         // One that is connected both ways is in the list above.
         let both = Set(RemoteMachines.shared.list.compactMap(\.host)), waiting = RemoteHost.shared.unconfirmed?.device
-        let list = RemoteHost.shared.devices.filter { !both.contains($0.id) && $0.id != waiting }
+        let list = RemoteHost.shared.devices.filter { ($0.isPhone || !both.contains($0.id)) && $0.id != waiting }
         devicesGroup.isHidden = list.isEmpty
         if list.map(\.id) != devices {
             devices = list.map(\.id)

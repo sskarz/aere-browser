@@ -78,11 +78,11 @@ final class BugReportCard: OverlayCardView {
         detailsScroll.borderType = .noBorder
         detailsScroll.isHidden = true
 
-        detailsButton = .make("Show What's Sent", identifier: "aere.bugReport.details", target: self, action: #selector(toggleDetails))
+        detailsButton = .bare("Show What's Sent", icon: nil, identifier: "aere.bugReport.details", target: self, action: #selector(toggleDetails))
         cancelButton = .make(report.kind == .manual ? "Cancel" : "Don't Send", identifier: "aere.bugReport.cancel", target: self,
                              action: #selector(cancelPressed))
         sendButton = .make("Send Report", identifier: "aere.bugReport.send", style: .primary, target: self, action: #selector(sendPressed))
-        copyButton = .make("Copy Report", identifier: "aere.bugReport.copy", target: self, action: #selector(copyPressed))
+        copyButton = .icon(.copy, label: "Copy Report", identifier: "aere.bugReport.copy", target: self, action: #selector(copyPressed))
         githubButton = .make("Open on GitHub", identifier: "aere.bugReport.openGitHub", style: .primary, target: self,
                              action: #selector(githubPressed))
         viewIssueButton = .make("View Issue", identifier: "aere.bugReport.viewIssue", target: self, action: #selector(viewIssuePressed))
@@ -225,20 +225,15 @@ final class BugReportCard: OverlayCardView {
     private let boxHeight: CGFloat = 84
     private let detailsHeight: CGFloat = 170
 
-    private var visibleButtons: [ScribbleNSButton] {
-        [cancelButton, copyButton, sendButton, githubButton, viewIssueButton, doneButton].filter { !$0.isHidden }
-    }
-
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         let cardWidth = min(width, maxWidth)
         let inner = cardWidth - 2 * Self.padding - AereTheme.shadowOffset - 2
         introLabel.preferredMaxLayoutWidth = inner
         statusLabel.preferredMaxLayoutWidth = inner
-        var h = 16 + titleLabel.fittingSize.height + 14 + introLabel.fittingSize.height + 12 + boxHeight + 10
-            + detailsButton.intrinsicContentSize.height
+        var h = 16 + titleLabel.fittingSize.height + 14 + introLabel.fittingSize.height + 12 + boxHeight
         if showsDetails { h += 8 + detailsHeight }
         if !statusLabel.stringValue.isEmpty { h += 10 + statusLabel.fittingSize.height }
-        h += 16 + (visibleButtons.map(\.intrinsicContentSize.height).max() ?? 0) + Self.padding + AereTheme.shadowOffset + 2
+        h += 16 + ScribbleNSButton.solidHeight + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: cardWidth, height: h)
     }
 
@@ -251,10 +246,7 @@ final class BugReportCard: OverlayCardView {
         introLabel.frame = NSRect(x: rect.minX, y: y, width: rect.width, height: intro)
         y += intro + 12
         descriptionBox.frame = NSRect(x: rect.minX, y: y, width: rect.width, height: boxHeight)
-        y += boxHeight + 10
-        let details = detailsButton.intrinsicContentSize
-        detailsButton.frame = NSRect(x: rect.minX, y: y, width: details.width, height: details.height)
-        y += details.height
+        y += boxHeight
         if showsDetails {
             y += 8
             detailsScroll.frame = NSRect(x: rect.minX, y: y, width: rect.width, height: detailsHeight)
@@ -274,13 +266,9 @@ final class BugReportCard: OverlayCardView {
             statusLabel.frame = .zero
         }
         y += 16
-        var x = rect.maxX
-        for button in visibleButtons.reversed() {
-            let size = button.intrinsicContentSize
-            x -= size.width
-            button.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
-            x -= 10
-        }
+        ScribbleButtonRow.layout(leading: [detailsButton, copyButton],
+                                 trailing: [cancelButton, sendButton, githubButton, viewIssueButton, doneButton],
+                                 in: NSRect(x: rect.minX, y: y, width: rect.width, height: ScribbleNSButton.solidHeight))
     }
 
     override func draw(_ dirtyRect: NSRect) {

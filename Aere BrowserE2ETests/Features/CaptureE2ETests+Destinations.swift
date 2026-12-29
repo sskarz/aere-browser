@@ -125,6 +125,12 @@ extension CaptureE2ETests {
         XCTAssertEqual(browser.capture.card?.notice, "Copied to the clipboard")
         let notice = try XCTUnwrap(driver.findView(identifier: "aere.captureNotice", in: window))
         XCTAssertEqual(notice.accessibilityValue() as? String, "Copied to the clipboard")
+        XCTAssertTrue(notice.isHidden, "the button says it")
+        let copy = try XCTUnwrap(browser.capture.card?.copyButton)
+        XCTAssertEqual(copy.title, "Copied")
+        XCTAssertEqual(copy.icon, .check)
+        let settled = await waitUntil(timeout: AereMotion.Timing.doneStays + 2) { copy.title == "Copy" }
+        XCTAssertTrue(settled, "and is Copy again")
         XCTAssertFalse(browser.capture.card?.isBusy ?? true, "The buttons wake up again")
     }
 
@@ -193,9 +199,11 @@ extension CaptureE2ETests {
         XCTAssertEqual(try XCTUnwrap(clip.height), expectedHeight, accuracy: 1)
         XCTAssertEqual(browser.capture.card?.notice, "Added to “\(workspace.items[firstEasel]?.title ?? "")”")
 
-        // 2. The "Add to Easel" button goes to the most recently used one.
+        // 2. The Sketchbook just made is in the menu, first.
         finished = browser.capture.finishedCount
-        XCTAssertTrue(driver.pressElement(identifier: "aere.captureEaselButton", in: window))
+        XCTAssertEqual(pickerItems("aere.captureEaselPicker", in: window),
+                       ["aere.captureEaselPicker.new", "aere.captureEaselPicker.\(firstEasel.uuidString)"])
+        try choose("aere.captureEaselPicker.\(firstEasel.uuidString)", inPicker: "aere.captureEaselPicker", in: window)
         outcome = await waitForCaptureOutcome(after: finished, in: browser)
         XCTAssertEqual(outcome, .addedToEasel(firstEasel))
         document = workspace.easelDocument(firstEasel)
@@ -296,7 +304,6 @@ extension CaptureE2ETests {
         let outcome = await waitForCaptureOutcome(after: finished, in: incognito)
         XCTAssertNotNil(outcome)
         XCTAssertNotNil(driver.findView(identifier: "aere.captureCard", in: window))
-        XCTAssertNil(driver.findView(identifier: "aere.captureEaselButton", in: window), "No Sketchbook button")
         XCTAssertNil(driver.findView(identifier: "aere.captureEaselPicker", in: window), "No Sketchbook picker")
         XCTAssertNotNil(driver.findView(identifier: "aere.captureCopyButton", in: window))
         XCTAssertNotNil(driver.findView(identifier: "aere.captureSaveButton", in: window))

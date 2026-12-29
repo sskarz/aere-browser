@@ -267,7 +267,7 @@ extension LibraryE2ETests {
                 XCTAssertTrue(pressDelete(.notes, archivedNote, in: window))
                 choose(.captures, in: window)
                 card.selectCapture(capture.id)
-                XCTAssertTrue(driver.pressElement(identifier: "aere.libraryCaptureDeleteButton", in: window))
+                try choose("aere.library.menu.delete", inPicker: "aere.libraryCaptureMoreButton", in: window)
                 browser.dismissOverlay()
             }
             AereMotion.finishAll()

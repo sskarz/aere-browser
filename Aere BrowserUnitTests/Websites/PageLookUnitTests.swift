@@ -16,13 +16,13 @@ final class PageLookUnitTests: AereUnitTestCase {
     }
 
     func testTheScriptIsFilledIn() {
-        let both = PageLookScript.source(on: true, makesDark: true), light = PageLookScript.source(on: true, makesDark: false)
-        let off = PageLookScript.source(on: false, makesDark: true)
-        XCTAssertTrue(both.contains("const ON = true;") && both.contains("'dark light'"))
-        XCTAssertTrue(light.contains("'light'.split"))
-        XCTAssertTrue(off.contains("const ON = false;") && off.count < 1_000, "\(off.count)")
+        let both = PageLookScript.source(on: true, isChosen: true, makesDark: true), light = PageLookScript.source(on: true, isChosen: false, makesDark: false)
+        let off = PageLookScript.source(on: false, isChosen: true, makesDark: true)
+        XCTAssertTrue(both.contains("const ON = true, CHOSEN = true;") && both.contains("'dark light'"))
+        XCTAssertTrue(light.contains("const ON = true, CHOSEN = false;") && light.contains("'light'.split"))
+        XCTAssertTrue(off.contains("const ON = false, CHOSEN = false;") && off.count < 1_000, "\(off.count)")
         for source in [both, light, off] {
-            XCTAssertFalse(source.contains("__ON__") || source.contains("__MAKES__"))
+            XCTAssertFalse(source.contains("__ON__") || source.contains("__MAKES__") || source.contains("__CHOSEN__"))
             XCTAssertTrue(source.hasSuffix("})();"))
         }
     }
