@@ -23,10 +23,28 @@ public struct PhoneAlert: Codable, Equatable, Sendable {
         self.id = id
     }
 
-    /// Nil: not for this phone, or not in order.
-    public init?(_ sealed: Data, to key: String, id: String, keys: any PhoneKeys) {
-        guard case .success(let secret?) = keys.secret(key), let alert = RemoteAlertKey(secret: secret).open(sealed, id: id) else { return nil }
-        self.init(alert, key: key, id: id)
+    public enum Found: Equatable, Sendable {
+        case opened(PhoneAlert)
+        /// iCloud rings every iPhone of the person, and this one is for others of them, or from a Mac that was taken off this one.
+        case forAnother
+        /// It may be for this one: the keychain can't be read yet, or it isn't in order.
+        case unreadable
+    }
+
+    /// What a record that came under the name `id` holds for this phone.
+    public static func find(in record: Data, id: String, keys: any PhoneKeys) -> Found {
+        guard let post = RemoteWire.read(RemoteAlertPost.self, from: record) else { return .unreadable }
+        var found = Found.forAnother
+        for (key, sealed) in post.sealed {
+            switch keys.secret(key) {
+            case .success(nil): continue
+            case .success(let secret?):
+                if let alert = RemoteAlertKey(secret: secret).open(sealed, id: id) { return .opened(PhoneAlert(alert, key: key, id: id)) }
+                found = .unreadable
+            case .failure: found = .unreadable
+            }
+        }
+        return found
     }
 
     private static let infoKey = "aereAlert"
