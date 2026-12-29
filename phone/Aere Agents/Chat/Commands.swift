@@ -33,7 +33,7 @@ extension AppModel {
     }
 
     /// Whoever was picked to take over the chat of this box: from then on it is about that one.
-    private func nextAgent(in box: MessageBox) -> Addressee? { if case .chat(_, _, let chat) = box { nextAgent(of: chat) } else { nil } }
+    private func nextAgent(in box: MessageBox) -> Addressee? { if case .chat = box { nextAgent(of: place(of: box)?.chat) } else { nil } }
 
     private func commands(in box: MessageBox) -> [RemoteAgentCommand] {
         guard let place = place(of: box) else { return [] }
@@ -70,7 +70,7 @@ extension AppModel {
     private func option(for act: RemoteAgentCommand.Act, in box: MessageBox) -> RemoteOption? {
         guard let place = place(of: box) else { return nil }
         let next = nextAgent(in: box)
-        let all = if next != nil { options(of: next) } else if case .chat = box { place.link.isOn ? place.chat.flatMap { place.link.options(in: $0) } ?? [] : [] } else { options(in: box) }
+        let all = if next != nil { options(in: box, of: next) } else if case .chat = box { place.link.isOn ? place.chat.flatMap { place.link.options(in: $0) } ?? [] : [] } else { options(in: box) }
         return all.first { $0.kind == (act == .model ? "model" : act == .permissions ? "mode" : "thought_level") }
     }
 

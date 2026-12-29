@@ -69,7 +69,7 @@ struct RootView: View {
                 Group {
                     switch sheet {
                     case .setUp: SetUpScreen()
-                    case .macs: MacsScreen()
+                    case .settings: SettingsScreen()
                     case .memory(let mac, let project): if let link = app.shown[mac] { MemorySheet(link: link, project: project) }
                     case .folder(let mac, let project): if let link = app.shown[mac] { FolderSheet(link: link, project: project) }
                     }

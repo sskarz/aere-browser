@@ -84,7 +84,8 @@ nonisolated public enum AgentSecretQuestion {
 }
 
 nonisolated public protocol AgentCredentialStore: AnyObject, Sendable {
-    /// The credential, or nil when there is none (or the user declined the confirmation).
+    /// The credential, or nil when there is none (or the user declined the confirmation; nothing is asked for an agent's own key,
+    /// `AgentAccountCatalog.isAgentSignIn`).
     func credential(provider: AgentProvider, account: String, profileID: UUID) async -> AgentCredential?
     /// Adds the credential or replaces the one that exists, in one step. False if it could not be written.
     @discardableResult
@@ -109,7 +110,8 @@ nonisolated public final class InMemoryAgentCredentialStore: AgentCredentialStor
     public init(authorizer: (any AgentSecretAuthorizer)? = nil) { self.authorizer = authorizer }
 
     public func credential(provider: AgentProvider, account: String, profileID: UUID) async -> AgentCredential? {
-        if let authorizer, !(await authorizer.authorize(reason: "use your \(provider.displayName) sign-in")) { return nil }
+        if let authorizer, !AgentAccountCatalog.isAgentSignIn(account),
+           !(await authorizer.authorize(reason: "use your \(provider.displayName) sign-in")) { return nil }
         secretReads.withLock { $0 += 1 }
         return items.withLock { $0[Key(profileID: profileID, provider: provider, account: account)] }
     }
@@ -222,7 +224,8 @@ nonisolated public final class KeychainAgentCredentialStore: AgentCredentialStor
 
     public func credential(provider: AgentProvider, account: String, profileID: UUID) async -> AgentCredential? {
         guard Self.isAllowed else { return nil }
-        if let authorizer, !(await authorizer.authorize(reason: "use your \(provider.displayName) sign-in")) { return nil }
+        if let authorizer, !AgentAccountCatalog.isAgentSignIn(account),
+           !(await authorizer.authorize(reason: "use your \(provider.displayName) sign-in")) { return nil }
         var query = query(profileID, accountName: Self.accountName(provider, account))
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         query[kSecReturnData as String] = true

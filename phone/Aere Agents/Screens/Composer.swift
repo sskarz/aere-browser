@@ -72,7 +72,7 @@ struct Composer: View {
 extension AppModel {
     /// With one Mac there is nothing to pick: all there is to know about it, then.
     func ask(_ asks: Setup?, in box: MessageBox = .new) {
-        if asks == .mac, shown.links.count(where: { box == .new || $0.makesProjects }) < 2 { if demo == nil { sheet = .macs } } else { setup = asks }
+        if asks == .mac, shown.links.count(where: { box == .new || $0.makesProjects }) < 2 { sheet = .settings } else { setup = asks }
     }
 
     func name(of to: Addressee?) -> String {
