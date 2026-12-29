@@ -13,7 +13,7 @@ import Foundation
 enum RemoteHostOptions {
     static func wire(_ options: [AgentChatConfigOption], of kind: AgentPaneAgentKind) -> [RemoteOption] {
         let permission = AgentPanePermissionDefault.option(in: options)?.id
-        let usual = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.predicted(for: kind))?.currentValue
+        let usual = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.predicted(for: kind, mustAsk: true))?.currentValue
         return options.compactMap { option in
             guard !option.isBoolean, !option.choices.isEmpty else { return nil }
             let kind = option.isModel ? "model" : option.id == permission ? "mode" : option.category
@@ -150,6 +150,7 @@ enum RemoteHostOptions {
     }
 
     static func setUp(_ chat: AgentPaneChat, with picks: [String: String], from offered: [RemoteOption]) {
+        chat.isBegunElsewhere = true
         for option in offered { if let value = picks[option.id], option.takes(value) { set(value, for: option, in: chat) } }
     }
 

@@ -1433,6 +1433,7 @@ final class AgentPaneController {
             carriedAttachments = nil
         }
         chat.homeWindow = browser
+        chat.isBegunElsewhere = takingOver?.chat.isBegunElsewhere ?? false
         // (Git says a project's real place, also when the folder was picked through a link: /tmp is /private/tmp.)
         if isNewChatBox, project == nil, let pickedFolder, let folder = place.folder,
            (pickedFolder.resolvingSymlinksInPath().path + "/").hasPrefix(folder.resolvingSymlinksInPath().path + "/") {
@@ -2942,6 +2943,10 @@ final class AgentPaneController {
         if let permission = chat?.permissionOption {
             card.permissionButton.isHidden = false
             card.permissionButton.title = Self.shortName(permission.currentName)
+            let look = AgentModeLook(value: permission.currentValue, name: permission.currentName)
+            card.permissionButton.glyph = ScribbleGlyph(mode: look)
+            card.permissionButton.isRed = look == .free
+            card.permissionButton.shortTitle = Self.shortMode(permission.currentName, look: look)
             card.permissionButton.toolTip = permission.currentName
             card.permissionButton.setAccessibilityValue(permission.currentValue)
             card.permissionButton.isBusy = chat?.changingOption == permission.id
@@ -3160,6 +3165,7 @@ final class AgentPaneController {
         }
         let menu = AgentPaneMenuView(name: name, items: items)
         menu.onPick = { [weak self] item in self?.menuPicked(item) }
+        menu.onUse = { [weak self] item in self?.useForNewChats(item) }
         menu.rowMenu = { [weak self] row in self?.historyRowMenu(row) }
         menu.onSpan = { [weak self] span in
             self?.usageSpan = span
@@ -4151,15 +4157,39 @@ final class AgentPaneController {
     private func permissionMenuItems() -> [AgentPaneMenuItem] {
         menuChoices = [:]
         guard let option = chat?.permissionOption else { return [] }
-        var items: [AgentPaneMenuItem] = [.heading(option.name.isEmpty ? "Permissions" : option.name)]
+        var items: [AgentPaneMenuItem] = [.heading("What \(chat?.choice.displayName ?? "it") may do")]
+        let usual = chat.flatMap { AgentPanePermissionDefault.usual(for: $0.choice.kind, in: option) }
         for (index, choice) in option.choices.enumerated() {
-            let id = "aere.agentPane.option.\(option.id).\(index)"
+            let id = "aere.agentPane.option.\(option.id).\(index)", look = AgentModeLook(value: choice.value, name: choice.name)
             menuChoices[id] = (option.id, choice.value)
-            items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
-                                           isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil))
+            var item = AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
+                                         isOn: choice.value == option.currentValue, glyph: ScribbleGlyph(mode: look))
+            item.isLitWhenOn = true
+            item.isRed = look == .free
+            if choice.value == usual { item.tag = "New chats" } else if item.isOn { item.use = "Use for new chats" }
+            items.append(item)
         }
-        items.append(.note(AgentPanePermissionDefault.current.newChatsLine(option, agent: chat?.choice.displayName ?? "the agent")))
         return items
+    }
+
+    /// The mode's own button: this agent's new chats start in it from now on.
+    private func useForNewChats(_ item: AgentPaneMenuItem) {
+        guard let chat, let pick = menuChoices[item.id], pick.option == chat.permissionOption?.id else { return }
+        AgentPanePermissionDefault.setUsual(pick.value, for: chat.choice.kind)
+        reopenMenu("permissions")
+    }
+
+    /// Where the box has no room for "Ask for approval".
+    private static func shortMode(_ name: String, look: AgentModeLook?) -> String? {
+        guard name.count > 11 else { return nil }
+        return switch look {
+        case .reads: "Read"
+        case .asks: "Ask"
+        case .edits: "Edit"
+        case .checks: "Auto"
+        case .free: "Full"
+        case nil: nil
+        }
     }
 
     private func optionsMenuItems() -> [AgentPaneMenuItem] {
@@ -4272,7 +4302,11 @@ final class AgentPaneController {
                 return
             }
             if let pick = menuChoices[item.id] {
+                // (One change at a time. The rows of the modes stay lit meanwhile.)
+                if openMenuName == "permissions", chat?.changingOption != nil { return }
                 chat?.setOption(pick.option, value: pick.value)
+                // Another mode than new chats have: it stays, for its button.
+                if openMenuName == "permissions", item.tag == nil, !item.isOn { return reopenMenu("permissions") }
                 if item.kind == .toggle { reopenMenu(openMenuName ?? "options") } else { pane.closeMenu() }
             }
         }

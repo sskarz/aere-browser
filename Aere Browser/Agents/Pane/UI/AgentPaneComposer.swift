@@ -364,6 +364,9 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     var isOpen = false { didSet { if isOpen != oldValue { needsDisplay = true } } }
     /// (Agents redesign PR 2) A logo before the label (the agent chip).
     var logo: AgentBrandLogo? { didSet { if logo != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    /// (Permission modes) A symbol before the label, not when it is short. The whole of it red for a mode that asks nothing.
+    var glyph: ScribbleGlyph? { didSet { if glyph != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    var isRed = false { didSet { if isRed != oldValue { needsDisplay = true } } }
     /// What it says when the bar has no room for all four choices on one line ("High" for "Think: high", a model without its
     /// provider). One with a logo shows the logo alone. The whole words stay in the tooltip and for VoiceOver.
     var shortTitle: String? { didSet { if shortTitle != oldValue { needsDisplay = true } } }
@@ -407,7 +410,7 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     func width(short: Bool, tight: Bool = false, countingBusy: Bool = true) -> CGFloat {
         let shown = words(short: short, countingBusy: countingBusy), side = side(tight: tight), partGap = partGap(tight: tight)
         let text = shown.isEmpty ? 0 : ceil((shown as NSString).size(withAttributes: [.font: style.pillFont]).width) + 1 + partGap
-        return 2 * side + (logo == nil ? 0 : Self.logoSide + partGap) + text + payWidth(tight: tight) + Self.chevronWidth
+        return 2 * side + (logo == nil && (glyph == nil || short) ? 0 : Self.logoSide + partGap) + text + payWidth(tight: tight) + Self.chevronWidth
     }
 
     fileprivate func payWidth(tight: Bool) -> CGFloat { pay.map { AgentPayTag.width($0) + partGap(tight: tight) + 1 } ?? 0 }
@@ -434,16 +437,26 @@ final class AgentPanePillButton: ScribbleDrawnButton {
             ctx.fillPath()
         }
         let side = side(tight: isTight), partGap = partGap(tight: isTight)
+        let face: AereTheme.Swatch = !isEnabled ? .inkFaint : isRed ? .accent : .ink
         var x = side
         if let logo {
             logo.draw(in: CGRect(x: x, y: (bounds.height - Self.logoSide) / 2, width: Self.logoSide, height: Self.logoSide), ctx: ctx, dark: dark)
+            x += Self.logoSide + partGap
+        } else if let glyph, !isShort {
+            let box = CGRect(x: x, y: (bounds.height - Self.logoSide) / 2, width: Self.logoSide, height: Self.logoSide)
+            ctx.addPath(glyph.path(in: box, seed: AereTheme.seed(for: glyph.rawValue)))
+            ctx.setStrokeColor(face.cgColor(dark: dark))
+            ctx.setLineWidth(1.3)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
             x += Self.logoSide + partGap
         }
         let shown = words(short: isShort)
         let cut = NSMutableParagraphStyle()
         cut.lineBreakMode = .byTruncatingTail
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: style.pillFont, .foregroundColor: (isEnabled ? AereTheme.Swatch.ink : .inkFaint).resolved(dark: dark), .paragraphStyle: cut,
+            .font: style.pillFont, .foregroundColor: face.resolved(dark: dark), .paragraphStyle: cut,
         ]
         let size = (shown as NSString).size(withAttributes: attributes)
         let right = bounds.width - side - Self.chevronWidth
