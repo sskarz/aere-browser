@@ -38,7 +38,8 @@ the same and lets it in. Someone who installs an agent afterwards presses **Look
   theirs, and older copies go at the next start (`AgentAdapterCopies`, shared with the Mac). The person's own
   Claude Code runs the chats when it is newer and has opened one (`AgentOwnClaudeCode`).
 - **Limits:** an agent sleeps after 15 minutes without work and picks its session up again; at most 40 turns of a chat start without
-  the person; 10 messages a minute from each agent to others; the last 400 entries of a chat are kept; 20 messages of the person's wait
+  the person (for a coordinator three for each open thread, those it started for the person's message included, when that is more),
+  then the chat says that its agents wait for the person; 10 messages a minute from one agent to another; the last 400 entries of a chat are kept; 20 messages of the person's wait
   for one agent, and other agents' never take their place.
 - **A copy goes when its thread is resolved**, but only if nothing is only in it, as on the Mac: a change that isn't committed, a file git
   ignores (`.env`), a commit on no branch, a merge under way, a repository inside keep it (`HostGit.isSafeToRemove`). Its branch

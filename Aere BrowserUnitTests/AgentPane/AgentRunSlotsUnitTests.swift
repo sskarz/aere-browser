@@ -138,6 +138,25 @@ final class AgentRunSlotsUnitTests: AereUnitTestCase {
         starts.places.forEach(slots.startEnded)
     }
 
+    /// (2026-12-29, review) macOS warns its apps one by one: memory that is tight already counts though nobody told Aere yet.
+    func testMemoryThatIsTightAlreadyIsNoticed() async {
+        let slots = AgentRunSlots.shared, starts = Starts()
+        var level: MemoryPressureLevel = .normal
+        slots.kernelLevelOverride = { level }
+        let turn = AgentRunSlots.Ticket {}
+        slots.enqueue(turn)
+        XCTAssertFalse(slots.isUnderPressure)
+        level = .warning
+        starts.ask(1)
+        _ = await waitUntil { slots.startLine.count == 1 }
+        XCTAssertTrue(slots.isUnderPressure)
+        XCTAssertEqual(starts.went, [])
+        slots.finish(turn)
+        _ = await waitUntil { starts.went == [0] }
+        XCTAssertEqual(starts.went, [0])
+        slots.startEnded(starts.places[0])
+    }
+
     /// The recheck of a "normal" that macOS never sent runs for a start that waits too.
     func testAStartThatWaitsForMemoryIsNotForgotten() async {
         let slots = AgentRunSlots.shared, starts = Starts()

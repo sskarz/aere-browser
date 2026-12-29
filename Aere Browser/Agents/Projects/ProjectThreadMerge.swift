@@ -37,10 +37,14 @@ enum ProjectThreadMerge {
         var line: String {
             var line = conflicts.isEmpty ? "Merges cleanly into \(target)" : "Conflicts with \(target) in \(names(conflicts))"
             if !others.isEmpty {
-                line += "; conflicts with " + others.map { "\($0.thread) in \(names($0.files))" }.joined(separator: ", ")
+                line += "; conflicts with " + others.prefix(Self.maxNamed).map { "\($0.thread) in \(names($0.files))" }.joined(separator: ", ")
+                if others.count > Self.maxNamed { line += " and \(others.count - Self.maxNamed) more threads" }
             }
             return line
         }
+
+        /// Of many threads that clash only the first are named: the line stands in every row, note and list.
+        private static let maxNamed = 6
 
         private func names(_ files: [String]) -> String {
             files.prefix(3).joined(separator: ", ") + (files.count > 3 ? ", …" : "")
@@ -198,7 +202,10 @@ enum ProjectThreadMerge {
         let others = (space.map(ProjectSpaces.activeThreads) ?? []).filter { $0.projectKey != key }.compactMap(Self.source(of:))
             .filter { $0.root.standardizedFileURL == root.standardizedFileURL }
         let tips = await tips(of: [target, source.branch] + others.map(\.branch), in: root)
-        guard let ours = tips[target], let tip = tips[source.branch],
+        // (A tag of the same name: git then calls the branch "heads/main".)
+        var ours = tips[target]
+        if ours == nil { ours = await hash("HEAD", in: root) }
+        guard let ours, let tip = tips[source.branch],
               let count = await knownAhead(tip, of: ours, in: root), count > 0,
               let files = await knownConflicts(merging: tip, into: ours, in: root) else { return nil }
         var check = Check(target: target, ahead: count, tip: tip, conflicts: files)
@@ -257,11 +264,29 @@ enum ProjectThreadMerge {
     }
 
     /// Every open copy thread of `space` checked again (after Bring In moved the folder's branch).
+    /// One round at a time: forty reports at once would else run forty rounds of git side by side.
     static func recheckThreads(in space: UUID, except key: UUID? = nil) async {
-        for other in ProjectSpaces.activeThreads(in: space) where other.projectKey != key && source(of: other) != nil {
-            await recheck(other)
+        if let round = rounds[space] {
+            looksAgain.insert(space)
+            return await round.value
         }
+        let round = Task { @MainActor in
+            var skipped = key
+            repeat {
+                looksAgain.remove(space)
+                for other in ProjectSpaces.activeThreads(in: space) where other.projectKey != skipped && source(of: other) != nil {
+                    await recheck(other)
+                }
+                skipped = nil
+            } while looksAgain.contains(space)
+            rounds[space] = nil
+        }
+        rounds[space] = round
+        await round.value
     }
+    private static var rounds: [UUID: Task<Void, Never>] = [:]
+    /// Something changed while a round ran: another one follows.
+    private static var looksAgain: Set<UUID> = []
 
     /// One thread's check again; the row, list_threads and (when it changed) the coordinator get it.
     static func recheck(_ chat: AgentPaneChat) async {
@@ -278,7 +303,7 @@ enum ProjectThreadMerge {
         ProjectSpaces.changed()
         // (Review) The coordinator hears only when what it says changes (a new commit alone doesn't).
         if let found, found.line != before?.line {
-            ProjectInbox.tellCoordinator(about: chat, what: "has its branch \(source.branch) checked", text: found.line + ".")
+            ProjectInbox.tellCoordinator(about: chat, what: ProjectInbox.branchChecked(source.branch), text: found.line + ".", isBranch: true)
         }
     }
 
@@ -439,6 +464,9 @@ enum ProjectThreadMerge {
     /// (Tests) Forgets the checks.
     static func resetForTests() {
         checks = [:]
+        rounds.values.forEach { $0.cancel() }
+        rounds = [:]
+        looksAgain = []
         generations = [:]
         merging = [:]
         counts = [:]

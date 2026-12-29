@@ -135,11 +135,12 @@ names in code; plain-language settings; anything missing is set up for the perso
   `kern.memorystatus_vm_pressure_level` on each event) chats take turns one at a time: a lone message still starts, a second
   waits ("waiting for memory", `AgentPaneChat.Phase.waiting`), oldest first; a running one is never stopped, and Stop takes a
   waiting message back. macOS sends "normal" only to apps it warned since its last 25 s re-warning round, so a tight reading is
-  checked against the kernel's level on each new message and every 5 s while one waits for memory (`recheckKernel`).
+  checked against the kernel's level on each new message and every 5 s while one waits for memory (`recheckKernel`); the same
+  check finds memory that is tight before macOS told Aere (it warns its apps one by one).
   (2026-12-19: pressure used to stop every turn and a missed "normal" was never noticed, so a friend's beta 42 sat on "waiting
   for memory" with plenty free.) A project's threads load their agents' programs four at a time (`waitToStart`, each for 10 s
-  at most, so one that hangs holds nobody up), and under pressure only while nothing works. Chats the person talks to
-  directly never wait to load.
+  at most, so one that hangs holds nobody up), and under pressure only while nothing works. What the person
+  opens or writes to loads at once; under pressure their message then waits for its turn like any other, where Stop takes it back.
 - **What many at once need:** 512 connections to the bridge (`AgentBridgeLimits.maxConnections`) and room for as many open files
   (`AgentOpenFiles.makeRoom`: macOS gives an app 256). Past eight idle agents in a window the ones used longest ago rest.
 - **Resting** (`AgentPaneChat.rest()` / `wake()`): a ready chat idle for 10 minutes (`restAfter`) closes its agent's

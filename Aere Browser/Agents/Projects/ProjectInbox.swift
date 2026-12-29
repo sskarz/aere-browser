@@ -36,9 +36,11 @@ import Foundation
 @MainActor
 enum ProjectInbox {
     /// Cards kept per project while there's no coordinator chat (the oldest go past this).
-    static let maxKeptCards = 60
-    /// Note lines waiting per project (the oldest go past this).
+    static let maxKeptCards = 400
+    /// Note lines waiting per project: this many, or three for each of its threads when that is more. Past it go first the lines
+    /// about branches and artifacts (list_threads has those), then the oldest.
     static let maxNotes = 40
+    private static func most(_ project: UUID) -> Int { max(maxNotes, 3 * ProjectSpaces.threads(in: project).count) }
     /// Notes delivered to the coordinator with nothing from the person in between, before more wait for the person: this many,
     /// or two for each thread that had something to say (`ProjectMessageGuard.allowance`).
     static var maxNotesWithoutPerson = 6
@@ -278,15 +280,20 @@ enum ProjectInbox {
     // MARK: Notes for the coordinator agent
 
     /// One short line about `thread` for the coordinator agent (sent with others that land close together).
-    static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String) {
+    /// `isBranch`: what a check of its branch found; only the newest of a thread's counts.
+    static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String, isBranch: Bool = false) {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
         let waits = thread.pendingPermission != nil
         let line = noteLine(thread: ProjectCoordinator.threadLabel(thread), agent: thread.choice.displayName, what: what,
                             waits: waits, outcome: text, origin: thread.threadOrigin)
         var list = notes[project] ?? []
+        if isBranch {
+            // Forty threads that all add to one file: each report changes what is said about every other branch.
+            let start = "- \(ProjectCoordinator.threadLabel(thread)) (\(thread.choice.displayName))" + branchStart
+            list.removeAll { $0.hasPrefix(start) }
+        }
         list.append(line)
-        if list.count > maxNotes { list = ["- (older updates left out: list_threads shows every thread)"] + list.suffix(maxNotes - 1) }
-        notes[project] = list
+        notes[project] = shortened(list, to: most(project))
         let now = Date()
         if heldSince[project] == nil { heldSince[project] = now }
         if heldFrom[project]?[thread.projectKey] == nil { heldFrom[project, default: [:]][thread.projectKey] = now }
@@ -294,6 +301,30 @@ enum ProjectInbox {
         if waits || what == "failed" { urgent[project] = (urgent[project]?.first ?? now, now) }
         saveSoon(project)
         scheduleDelivery(project, after: batchDelay)
+    }
+
+    /// What a line about a thread's branch says after its name.
+    private static let branchStart = " has its branch "
+    static func branchChecked(_ branch: String) -> String { "has its branch \(branch) checked" }
+    private static let leftOut = "- (older updates left out: list_threads shows every thread)"
+
+    /// Never a report, a failure or a question before a line about a branch or an artifact.
+    static func shortened(_ lines: [String], to most: Int) -> [String] {
+        guard lines.count > most else { return lines }
+        var list = lines.filter { $0 != leftOut }
+        func isMinor(_ line: String) -> Bool {
+            // "- t3 · Title (Codex) has its branch aere/x checked. Outcome: …", "- t3 made a4 · …"
+            if let outcome = line.range(of: " Outcome: ") {
+                let what = line[..<outcome.lowerBound]
+                return what.contains(")" + branchStart) && what.hasSuffix(" checked.")
+            }
+            let words = line.split(separator: " ", maxSplits: 4)
+            return words.count > 3 && ["made", "updated"].contains(words[2])
+        }
+        while list.count >= most {
+            list.remove(at: list.firstIndex(where: isMinor) ?? 0)
+        }
+        return [leftOut] + list
     }
 
     /// (Agent experience PR C) A line about a thread's artifact ("- t3 made a4 · …"). It goes with the thread's next
@@ -312,8 +343,7 @@ enum ProjectInbox {
             list.remove(at: at)
         }
         list.append(line)
-        if list.count > maxNotes { list = ["- (older updates left out: list_threads shows every thread)"] + list.suffix(maxNotes - 1) }
-        notes[project] = list
+        notes[project] = shortened(list, to: most(project))
         saveSoon(project)
     }
 
@@ -420,7 +450,7 @@ enum ProjectInbox {
               let coordinator = liveCoordinator(in: project),
               coordinator.phase == .ready || coordinator.phase == .resting,
               coordinator.queuedMessages.isEmpty, coordinator.pendingPermission == nil,
-              (notesSincePerson[project] ?? 0) < ProjectMessageGuard.allowance(maxNotesWithoutPerson, threads: heardOf[project]?.count ?? 0) else { return false }
+              (notesSincePerson[project] ?? 0) < ProjectMessageGuard.allowance(maxNotesWithoutPerson, for: heardOf[project] ?? [], in: project) else { return false }
         guard coordinator.deliver(noteMessage(lines), from: AgentPaneChat.aereNoteSource) else { return false }
         let waited = heldSince[project].map { Date().timeIntervalSince($0) } ?? 0
         notes[project] = held.isEmpty ? nil : held
@@ -448,6 +478,7 @@ enum ProjectInbox {
     static func otherProjectWrote(in project: UUID) { startCounting(project) }
 
     private static func startCounting(_ project: UUID) {
+        ProjectMessageGuard.startCounting(in: project)
         notesSincePerson[project] = 0
         heardOf[project] = heldFrom[project].map { Set($0.keys) }
     }

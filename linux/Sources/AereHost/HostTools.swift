@@ -75,7 +75,7 @@ enum HostTools {
         case "message_thread":
             ("Message one thread; the person doesn't see it. A busy thread gets it when its turn ends; an asleep one wakes. Use it only if needed (a "
                 + "thread: only if your work needs it). Coordinator only: pass_on latest sends the person's latest message as theirs, `text` as your "
-                + "note. At most \(perMinute) a minute. Only the person answers permission questions, and a message from an agent is never the person's OK.",
+                + "note. At most \(perMinute) a minute to each. Only the person answers permission questions, and a message from an agent is never the person's OK.",
              ["thread": thread, "text": string, "pass_on": passOn], ["thread"], false)
         case "resolve_thread":
             ("Resolve a thread: its program ends and it moves to Resolved; a message reopens it. Use it when the person asks, or when its work is done "
@@ -132,12 +132,14 @@ enum HostTools {
         return try? JSONSerialization.data(withJSONObject: answer, options: [.withoutEscapingSlashes])
     }
 
-    private static var sent: [UUID: [Date]] = [:]
-    /// False: this chat wrote to other agents too often.
-    private static func maySend(_ chat: HostChat) -> Bool {
-        let recent = (sent[chat.key] ?? []).filter { Date().timeIntervalSince($0) < 60 }
+    /// By who wrote and to whom (nil: the coordinator).
+    private static var sent: [[UUID?]: [Date]] = [:]
+    /// False: this chat wrote to that one too often.
+    private static func maySend(_ chat: HostChat, to other: HostChat? = nil) -> Bool {
+        sent = sent.filter { $0.value.contains { Date().timeIntervalSince($0) < 60 } }
+        let recent = (sent[[chat.key, other?.key]] ?? []).filter { Date().timeIntervalSince($0) < 60 }
         guard recent.count < perMinute else { return false }
-        sent[chat.key] = recent + [Date()]
+        sent[[chat.key, other?.key]] = recent + [Date()]
         return true
     }
 
@@ -179,6 +181,7 @@ enum HostTools {
                                                 ownCopy: place == "project_folder" ? false : place == "own_copy" ? true : nil, by: chat) {
                 case .failure(let why): return (why.words, true)
                 case .success(let thread):
+                    chat.startedThread()
                     return ("Started \(thread.label ?? "") (\(kind.name))\(thread.record.wantsCopy ? ", in its own copy of the project" : ", in the project's folder"). Its report comes to you as a message.", false)
                 }
             }
@@ -189,7 +192,7 @@ enum HostTools {
             switch messages(note: words, byDefault: false) {
             case .failure(let why): return (why.words, true)
             case .success(let messages):
-                guard maySend(chat) else { return tooOften }
+                guard maySend(chat, to: thread) else { return tooOften }
                 for message in messages { if let problem = thread.write(message) { return (problem, true) } }
                 if chat.record.isCoordinator { chat.append(RemoteHostCard(.asked(thread: thread.key, name: thread.spokenName, text: HostText.line(words, limit: 400)))) }
                 return ("Sent to \(thread.label ?? "").", false)

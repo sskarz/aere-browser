@@ -360,18 +360,29 @@ enum ProjectSpaces {
         let seen = coordinator(in: space)?.isOnScreen() ?? false
         list.append(Report(chatKey: chat.projectKey, from: "\(title(of: chat)) · \(chat.choice.displayName)", text: clean, at: Date(),
                            isRead: seen))
-        if list.count > maxReports { list.removeFirst(list.count - maxReports) }
-        reports[space] = list
+        reports[space] = shortened(list)
         chat.reportedThisTurn = true
         ProjectCoordinator.reported(chat, text: clean)
         ProjectInbox.saveSoon(space)
         changed()
     }
 
+    /// Past `maxReports` the oldest go, but never a thread's latest one.
+    static func shortened(_ list: [Report]) -> [Report] {
+        guard list.count > maxReports else { return list }
+        var over = list.count - maxReports, seen: Set<UUID?> = []
+        let isLatest = list.reversed().map { seen.insert($0.chatKey).inserted }.reversed()
+        return zip(list, isLatest).filter { _, isLatest in
+            guard over > 0, !isLatest else { return true }
+            over -= 1
+            return false
+        }.map(\.0)
+    }
+
     /// (Coordinator inbox) Reports kept on disk from before Aere restarted (newest last).
     static func restoreReports(_ list: [Report], in spaceID: UUID) {
         guard reports[spaceID] == nil, !list.isEmpty else { return }
-        reports[spaceID] = Array(list.suffix(maxReports))
+        reports[spaceID] = shortened(list)
         changed()
     }
 

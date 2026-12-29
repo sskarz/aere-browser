@@ -57,7 +57,8 @@ public final class HostCenter {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
                 guard let self else { return }
-                for chat in self.chats.values { chat.napIfIdle(Date()) }
+                let isShort = HostRoom.isShortOfMemory()
+                for chat in self.chats.values { chat.napIfIdle(Date(), isShortOfMemory: isShort) }
             }
         }
     }
@@ -240,7 +241,8 @@ public final class HostCenter {
     func aboutThread(_ text: String, _ thread: HostChat) -> HostMessage { HostMessage(text: text, from: "thread \(thread.label ?? "")", isHidden: true) }
 
     func report(_ text: String, from thread: HostChat, isDone: Bool) -> String? {
-        if let problem = tellCoordinator((isDone ? "(report, done) " : "(report) ") + text, about: thread) { return problem }
+        // (Always taken: a thread can send only so many a minute.)
+        if let problem = tellCoordinator((isDone ? "(report, done) " : "(report) ") + text, about: thread, always: true) { return problem }
         thread.reported(text)
         coordinator(of: thread.record.project)?.append(RemoteHostCard(.report(thread: thread.key, from: thread.spokenName, text: text)))
         return nil

@@ -41,7 +41,7 @@ final class HostRoom {
     func started(_ chat: HostChat) { starting[chat.key] = nil }
     func gaveUp(_ chat: HostChat) { line.removeAll { $0 == chat.key } }
 
-    /// Less than a tenth of the memory, or than 400 MB (about what one agent needs), can still be had. False where the system doesn't say.
+    /// Less than a tenth of the memory (on a big machine, less than 2 GB), or than 400 MB (about what one agent needs), can still be had. False where the system doesn't say.
     static func isShortOfMemory() -> Bool {
         let file = ProcessInfo.processInfo.environment[testFile] ?? "/proc/meminfo"
         guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return false }
@@ -53,6 +53,6 @@ final class HostRoom {
             meminfo.split(separator: "\n").first { $0.hasPrefix(name + ":") }?.split(separator: " ").dropFirst().first.flatMap { Int($0) }
         }
         guard let all = kilobytes("MemTotal"), let free = kilobytes("MemAvailable") else { return false }
-        return free < max(all / 10, min(400 * 1_024, all / 4))
+        return free < max(min(all / 10, 2 * 1_024 * 1_024), min(400 * 1_024, all / 4))
     }
 }

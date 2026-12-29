@@ -140,6 +140,8 @@ final class AgentRunSlots {
         starting.removeAll { $0 === place }
         startLine.removeAll { $0 === place }
         waited?.resume(returning: false)
+        // (What the last ones took shows now.)
+        if !startLine.isEmpty { recheckKernel() }
         pumpStarts()
         changed()
     }
@@ -160,6 +162,7 @@ final class AgentRunSlots {
                 try? await Task.sleep(for: Self.startPace)
                 guard !Task.isCancelled, let self, let next else { return }
                 self.starting.removeAll { $0 === next }
+                if !self.startLine.isEmpty { self.recheckKernel() }
                 self.pumpStarts()
                 self.changed()
             }
@@ -178,6 +181,8 @@ final class AgentRunSlots {
 
     /// The tight reading came from macOS (not a test's `setPressure`): the kernel's level is read again to see it end.
     private var pressureFromKernel = false
+    /// (Tests) `setPressure` holds until `resetForTests` or the next word from macOS.
+    private var isSetByTest = false
     /// Reads the kernel's level again while a message or a start waits for memory (only then: nothing ticks otherwise).
     private var recheckTimer: Timer?
     static let recheckInterval: TimeInterval = 5
@@ -200,6 +205,7 @@ final class AgentRunSlots {
         }
         source.resume()
         pressureSource = source
+        recheckKernel()
     }
 
     /// macOS's source said the pressure changed. Its flags can hold several changes at once (normal and warning both
@@ -214,6 +220,7 @@ final class AgentRunSlots {
     /// (2026-12-20) A tight reading taken only from the flags (the kernel's level can't be read) arms no recheck: the
     /// recheck reads that same level, so it could never end the wait. The next "normal" from macOS ends it instead.
     func kernelReported(_ event: DispatchSource.MemoryPressureEvent = []) {
+        isSetByTest = false
         let known = kernelLevel
         let level = known ?? (event.contains(.critical) ? .critical : event.contains(.warning) ? .warning : .normal)
         let tight = Self.isTight(level)
@@ -221,11 +228,14 @@ final class AgentRunSlots {
         apply(tight: tight)
     }
 
-    /// A tight reading from macOS is read again from the kernel (a missed "normal" ends here).
+    /// The kernel's level is read again (a missed "normal" ends here).
+    /// (2026-12-29) And the other way round: macOS warns its apps one by one, so memory may be tight before Aere hears of it.
     func recheckKernel() {
-        guard pressureFromKernel, let level = kernelLevel, !Self.isTight(level) else { return }
-        pressureFromKernel = false
-        apply(tight: false)
+        guard !isSetByTest, let level = kernelLevel else { return }
+        let tight = Self.isTight(level)
+        guard tight || pressureFromKernel else { return }
+        pressureFromKernel = tight
+        apply(tight: tight)
     }
 
     private static func isTight(_ level: MemoryPressureLevel) -> Bool { level == .warning || level == .critical }
@@ -259,6 +269,7 @@ final class AgentRunSlots {
 
     /// (Tests) Memory got tight / eased, as if macOS said so and the kernel agreed until told otherwise.
     func setPressure(_ tight: Bool) {
+        isSetByTest = true
         pressureFromKernel = false
         apply(tight: tight)
     }
@@ -279,6 +290,7 @@ final class AgentRunSlots {
         (line + starting).forEach(startEnded)
         Self.startPace = .seconds(10)
         pressureFromKernel = false
+        isSetByTest = false
         kernelLevelOverride = nil
         recheckTimer?.invalidate()
         recheckTimer = nil

@@ -179,7 +179,7 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var allSessions: [Session] { (earlierSessions ?? []) + (sessionID.map { [Session(kind: kind, id: $0)] } ?? []) }
 
     static let maxEarlierSessions = 50
-    static let maxEntries = 200
+    static let maxEntries = 400
     static let maxEntryCharacters = 20_000
 }
 
@@ -335,14 +335,18 @@ enum ProjectChatStore {
 
     // MARK: Entries
 
-    static let trimmedNotice = "Earlier messages aren't kept: Aere keeps the last \(ProjectChatRecord.maxEntries) of a project chat."
+    private static let trimmedStart = "Earlier messages aren't kept: "
+    static let trimmedNotice = trimmedStart + "Aere keeps the last \(ProjectChatRecord.maxEntries) of a project chat."
+
+    /// Also one saved when it kept fewer.
+    static func isTrimmedNotice(_ text: String) -> Bool { text.hasPrefix(trimmedStart) }
 
     static func stored(_ entries: [AgentPaneEntry], limit: Int = ProjectChatRecord.maxEntries) -> [ProjectChatRecord.Entry] {
         // (PR 97 review) Past the cap, the oldest go, and the chat says so where they were.
         let isTrimmed = entries.count > limit
         let head: [ProjectChatRecord.Entry] = isTrimmed ? [.init(type: "notice", text: trimmedNotice, problem: false)] : []
         let kept = entries.suffix(limit - head.count).filter { entry in
-            if case .notice(let text, _) = entry.kind { text != trimmedNotice } else { true }
+            if case .notice(let text, _) = entry.kind { !isTrimmedNotice(text) } else { true }
         }
         return head + kept.map { entry in
             func clip(_ text: String) -> String { String(text.prefix(ProjectChatRecord.maxEntryCharacters)) }
@@ -1028,6 +1032,8 @@ enum ProjectMessageGuard {
     private static var exchanges: [UUID: Int] = [:]
     /// The threads that sent those.
     private static var writers: [UUID: Set<UUID>] = [:]
+    /// The threads started since then without the person (`threadStarted`).
+    private static var startedAlone: [UUID: Set<UUID>] = [:]
     /// (2026-12-24) Messages between two projects' coordinators, both ways together, since the person last wrote in either.
     private static var across: [Set<UUID>: Int] = [:]
 
@@ -1039,14 +1045,26 @@ enum ProjectMessageGuard {
         // (2026-12-24) A coordinator isn't stopped in its own project, but two of them could go on for ever.
         if let otherProject, exchanges(between: project, and: otherProject) >= maxExchanges { return .stopped }
         if !sender.isCoordinator,
-           (exchanges[project] ?? 0) >= allowance(maxExchanges, threads: (writers[project] ?? []).union([sender.projectKey]).count) { return .stopped }
+           (exchanges[project] ?? 0) >= allowance(maxExchanges, for: (writers[project] ?? []).union([sender.projectKey]), in: project) { return .stopped }
         let recent = (sent["\(sender.projectKey)>\(target)"] ?? []).filter { now.timeIntervalSince($0) < 60 }
         if recent.count >= perMinute { return .tooMany("you've sent it \(perMinute) messages in the last minute") }
         return .ok
     }
 
-    /// How many times agents may go on without the person: `least`, or twice for each of the threads that take part.
-    static func allowance(_ least: Int, threads: Int) -> Int { max(least, 2 * threads) }
+    /// How many times agents may go on without the person: `least`, or twice for each of the `threads` that take part. Those
+    /// the coordinator started on its own meanwhile don't count: one that answers every note with a new thread would never stop.
+    static func allowance(_ least: Int, for threads: Set<UUID>, in project: UUID) -> Int {
+        max(least, 2 * threads.subtracting(startedAlone[project] ?? []).count)
+    }
+
+    /// A thread started. What its coordinator does about its threads' notes and questions, it does on its own.
+    static func threadStarted(_ thread: UUID, by coordinator: AgentPaneChat, in project: UUID) {
+        guard let from = coordinator.newestMessage?.from, from == AgentPaneChat.aereNoteSource || from.hasPrefix("thread ") else { return }
+        startedAlone[project, default: []].insert(thread)
+    }
+
+    /// The person, or another project's coordinator, wrote: what is there now is part of what they want.
+    static func startCounting(in project: UUID) { startedAlone[project] = nil }
 
     static func record(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, otherProject: UUID? = nil,
                        now: Date = Date()) {
@@ -1098,6 +1116,7 @@ enum ProjectMessageGuard {
         last = [:]
         exchanges = [:]
         writers = [:]
+        startedAlone = [:]
         across = [:]
         reports = [:]
         lastReport = [:]

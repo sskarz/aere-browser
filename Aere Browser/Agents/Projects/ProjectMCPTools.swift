@@ -545,6 +545,7 @@ enum ProjectMCPTools {
         }
         // Before its chip is made (that waits for this turn of the main actor); no title: its first message names it.
         if let title { thread.rename(title) }
+        if let coordinator { ProjectMessageGuard.threadStarted(thread.projectKey, by: coordinator, in: space) }
         AgentPaneLog.notice("thread \(id) started (\(kind.rawValue), by \(coordinator == nil ? "the person" : "the coordinator"))")
         let where_ = place.mode == .ownCopy ? "its own copy of the project"
             : place.mode == .workbench ? "its own workbench, with an entry for each of the project's folders"

@@ -1645,7 +1645,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         firstMessage = entries.firstIndex { if case .user = $0.kind { true } else { false } }.flatMap { first in
             entries[..<first].contains { entry in
                 guard case .notice(let text, _) = entry.kind else { return false }
-                return text.hasPrefix(AgentPaneChat.trimmedNotePrefix) || text == ProjectChatStore.trimmedNotice
+                return text.hasPrefix(AgentPaneChat.trimmedNotePrefix) || ProjectChatStore.isTrimmedNotice(text)
                     || text.hasPrefix(RemoteChatView.cutNotePrefix)
             } ? nil : first
         }

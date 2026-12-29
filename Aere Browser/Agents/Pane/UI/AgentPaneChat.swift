@@ -5286,8 +5286,13 @@ final class AgentPaneChat {
 
     /// A project's coordinator may start any number of threads: their programs load a few at a time, and while memory is tight
     /// only when nothing works. False when the start was called off meanwhile. `setPhase` gives the place back.
+    ///
+    /// What the person writes or opens starts at once: their message then waits for its turn, where Stop takes it back.
     private func mayStartNow() async -> Bool {
-        guard projectSpaceID != nil, !isCoordinator, startPlace == nil else { return true }
+        let isThePersons = contentAfterWake != nil
+            ? textAfterWake != nil || !afarAfterWake.isEmpty || !filesAfterWake.isEmpty || answerAfterWake
+            : queuedMessages.first.map { Self.isThePersons($0.from) || $0.from == Self.codexAnswerSource } ?? true
+        guard projectSpaceID != nil, !isCoordinator, !isThePersons, startPlace == nil else { return true }
         let place = AgentRunSlots.StartPlace()
         startPlace = place
         guard await AgentRunSlots.shared.waitToStart(place) else { return false }

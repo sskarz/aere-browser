@@ -127,10 +127,11 @@ final class HostSafetyTests: XCTestCase {
         machine = try Machine()
         let memory = machine.home.path + "/meminfo"
         func free(_ megabytes: Int) throws {
-            try "MemTotal:       16000000 kB\nMemFree:           10000 kB\nMemAvailable:   \(megabytes * 1_000) kB\n".write(toFile: memory, atomically: true, encoding: .utf8)
+            try "MemTotal:       128000000 kB\nMemFree:           10000 kB\nMemAvailable:   \(megabytes * 1_000) kB\n".write(toFile: memory, atomically: true, encoding: .utf8)
         }
         machine.environment["AERE_TEST_MEMINFO"] = memory
-        try free(8_000)
+        // (Not short for a machine this big, though it is less than a tenth.)
+        try free(6_000)
         let mac = try connect()
         let at = try start(mac, "say hi")
         mac.until { mac.isIdle(at.chat) }
@@ -145,7 +146,7 @@ final class HostSafetyTests: XCTestCase {
         XCTAssertEqual(mac.first?.threads.filter { $0.group == "working" }.count, 3)
         // The next one goes though memory stays short.
         XCTAssertTrue(mac.until(30) { count("Waiting for memory to free up") == 1 }, "\(mac.first?.threads.map(\.line) ?? [])")
-        try free(8_000)
+        try free(6_000)
         XCTAssertTrue(mac.until(5) { count("Waiting for memory to free up") == 0 })
         XCTAssertTrue(mac.until(30) { mac.first!.threads.allSatisfy { $0.group != "working" } }, "\(mac.first?.threads.map(\.line) ?? [])")
     }

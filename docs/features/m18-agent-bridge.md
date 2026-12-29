@@ -108,7 +108,7 @@ session), Always, Deny.
 - **Budgets,** estimated as bytes / 3.5: instructions 250 tokens, both tools and instructions together 650.
 - Calls run at the same time and are answered by id. A cancelled call stops the work as well as the answer (#1556); a second call
   with the same id cancels the first. An id must be text or a number (#1573, #1665).
-- At most 2 scripts per connection and 16 in all, since each holds one of the connections.
+- At most 2 scripts per connection and 64 in all, since each holds one of the connections.
 - **A `batch` step** is a tool's arguments plus `"tool"`; the shapes agents write first (`{"click":{…}}`, `"type"` for `"tool"`) are
   understood too. An unknown key refuses the whole batch and names the step: silently dropped keys made steps that did nothing
   (#1553).

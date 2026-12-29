@@ -4,7 +4,7 @@
 //
 //  (Your Machines, step 1, 2026-12-22) What an allowed device may do here: write to a project's chats, stop a turn, answer
 //  what an agent asks and press the buttons of Aere's cards. Each one is what the person's own press on this Mac does, with
-//  the same rules (an archived project takes nothing, at most so many threads at once), and nothing on this Mac's screen
+//  the same rules (an archived project takes nothing), and nothing on this Mac's screen
 //  changes for it: no window comes forward, no chat is opened, and what is typed or waits in a box here stays there.
 //
 

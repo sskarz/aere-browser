@@ -805,6 +805,7 @@ extension AgentPaneE2ETests {
     /// something, every one's report reaches it, and none is lost.
     func testFortyThreadsWorkAtOnce() async throws {
         let rig = paneRig()
+        AgentRunSlots.shared.kernelLevelOverride = { .normal }  // (whatever this Mac's memory is like)
         rig.launcher.claudeKeepsSessions()
         rig.launcher.chunkDelay = 0.002
         let many = 40
@@ -827,8 +828,11 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(listed.text.contains("\(many) threads:"), listed.text)
 
         // Each of them asks the coordinator while it is busy: no question is turned away.
+        let mind = try XCTUnwrap(rig.launcher.clients.first { $0.allSentText.contains("Go") })
+        mind.chunkDelay = 0.2
         XCTAssertTrue(coordinator.send("[slow] Think", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { coordinator.isRunning }
+        mind.chunkDelay = 0.002
         for thread in threads {
             let asked = await projectCall(try projectMCP(thread), "ask_coordinator", ["question": "Which colour for \(thread.title ?? "")?"])
             XCTAssertFalse(asked.isError, asked.text)
@@ -849,13 +853,87 @@ extension AgentPaneE2ETests {
         coordinator.cancel()
         let allAsked = await waitUntil(timeout: 60) { coordinator.queuedMessages.isEmpty && coordinator.phase == .ready }
         XCTAssertTrue(allAsked, "\(coordinator.queuedMessages.count) wait")
-        XCTAssertTrue(ProjectInbox.deliverNotes(space.id))
+        ProjectInbox.deliverNotes(space.id)  // (unless they went by themselves meanwhile)
         _ = await waitUntil(timeout: 10) { coordinator.phase == .ready }
         XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).isEmpty)
+        let told = coordinator.entries.compactMap { entry -> String? in
+            if entry.from == AgentPaneChat.aereNoteSource, case .user(let text, _) = entry.kind { text } else { nil }
+        }.joined(separator: "\n")
+        XCTAssertEqual((1...many).filter { !told.contains("Done with Part \($0).") }, [], "every report")
 
         // Idle ones rest, so that forty programs don't stay open.
         let allRest = await waitUntil(timeout: 20) { threads.filter { $0.phase == .ready }.count <= AgentPaneController.maxAwake }
         XCTAssertTrue(allRest, "\(threads.filter { $0.phase == .ready }.count) are awake")
+    }
+
+    /// (2026-12-29, review) While memory is tight a thread that rests comes back for a coordinator's message only once nothing
+    /// works, and for the person's at once: that message then waits for its turn, where Stop takes it back.
+    func testAThreadThatRestsLoadsAtOnceForThePerson() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        let slots = AgentRunSlots.shared
+        slots.kernelLevelOverride = { .normal }
+        let (controller, _, space, _) = try coordinatorProject("tight-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Go")
+        let mcp = try projectMCP(coordinator)
+        for task in ["One", "Two"] {
+            let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "title": task, "task": task])
+            XCTAssertFalse(started.isError, started.text)
+        }
+        let threads = ProjectSpaces.threads(in: space.id)
+        XCTAssertEqual(threads.count, 2)
+        _ = await waitUntil(timeout: 15) { threads.allSatisfy { $0.phase == .ready && $0.agentSessionID != nil } }
+        for thread in threads { XCTAssertTrue(thread.rest()) }
+
+        let other = AgentRunSlots.Ticket {}
+        slots.enqueue(other)
+        slots.setPressure(true)
+        let before = rig.launcher.clients.count
+        XCTAssertTrue(threads[0].deliver("Go on", from: "the coordinator"))
+        _ = await waitUntil(timeout: 5) { slots.startLine.count == 1 }
+        XCTAssertEqual(threads[0].phase, .starting)
+        XCTAssertEqual(rig.launcher.clients.count, before, "its program isn't loaded yet")
+
+        XCTAssertTrue(threads[1].deliver("How is it going?", from: nil))
+        let waits = await waitUntil(timeout: 8) { threads[1].phase == .waiting }
+        XCTAssertTrue(waits, "\(threads[1].phase)")
+        XCTAssertEqual(rig.launcher.clients.count, before + 1)
+        threads[1].cancel()
+        _ = await waitUntil(timeout: 5) { threads[1].phase == .ready }
+
+        slots.setPressure(false)
+        slots.finish(other)
+        _ = await waitUntil(timeout: 8) { threads[0].phase == .ready }
+        XCTAssertEqual(threads[0].phase, .ready)
+        XCTAssertEqual(rig.launcher.clients.count, before + 2)
+    }
+
+    /// (2026-12-29, review) A coordinator that answers every note with a new thread stops: only threads that are part of what the
+    /// person asked for let it go on for longer.
+    func testAThreadForEveryNoteDoesNotGoOnForEver() async throws {
+        _ = paneRig()
+        let (controller, _, space, _) = try coordinatorProject("loop-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Go")
+        let mcp = try projectMCP(coordinator)
+        func startOne(_ number: Int) async throws {
+            let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "title": "Try \(number)", "task": "Try \(number)"])
+            XCTAssertFalse(started.isError, started.text)
+            _ = await waitUntil(timeout: 10) { ProjectInbox.waitingNotes(in: space.id).contains { $0.contains("Try \(number)") } }
+        }
+        var rounds = 0
+        try await startOne(1)
+        while rounds < 12, ProjectInbox.deliverNotes(space.id) {
+            rounds += 1
+            _ = await waitUntil(timeout: 10) { coordinator.phase == .ready }
+            try await startOne(rounds + 1)
+        }
+        XCTAssertEqual(rounds, ProjectInbox.maxNotesWithoutPerson)
+        // The person writes: it goes on.
+        XCTAssertTrue(coordinator.send("Keep going", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 10) { coordinator.phase == .ready }
+        ProjectInbox.deliverNotes(space.id)
+        _ = await waitUntil(timeout: 10) { ProjectInbox.waitingNotes(in: space.id).isEmpty }
+        XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).isEmpty)
     }
 
     func testMessagesBetweenAgentsAreLimited() async throws {
