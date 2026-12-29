@@ -10,7 +10,7 @@
 //    • (2026-12-25) Where a new chat outside a project works is picked in the line under the message box
 //      (`AgentPaneFolderLine`); a project's folders are set in its Context tab.
 //    • `AgentPaneChatStatus`: the one vocabulary for a chat's state (the Recent rows' and the sidebar's line, the tests'
-//      word): Working, Needs you, Waiting for a free slot, Resting, Ready, Starting, Failed.
+//      word): Working, Needs you, Waiting for memory to free up, Resting, Ready, Starting, Failed.
 //
 //  Identifiers (tests): the folder line `aere.agentPane.workplace` (+ `.mode`); its menus' rows
 //  `aere.agentPane.workIn.recent.<n>` / `.found.<n>` / `.choose` / `.none` / `.ownCopy` / `.sameFolder` / `.installTools`.
@@ -27,7 +27,7 @@ struct AgentPaneChatStatus: Equatable {
         case starting, ready, working, needsYou = "needs you", waiting, resting, failed, ended
     }
     var kind: Kind
-    /// "Working · 6 min", "Needs you · Run npm test?", "Waiting for a free slot (2nd in line)".
+    /// "Working · 6 min", "Needs you · Run npm test?", "Waiting for memory to free up".
     var line: String
 
     var word: String { kind.rawValue }
@@ -64,9 +64,7 @@ struct AgentPaneChatStatus: Equatable {
         case .ready:
             return AgentPaneChatStatus(kind: .ready, line: "Ready")
         case .waiting:
-            let place = chat.queuePosition.map { $0 == 1 ? " (next in line)" : " (\(ordinal($0)) in line)" } ?? ""
-            let why = AgentRunSlots.shared.isHeldByMemory ? "Waiting for memory to free up" : "Waiting for a free slot"
-            return AgentPaneChatStatus(kind: .waiting, line: why + place)
+            return AgentPaneChatStatus(kind: .waiting, line: "Waiting for memory to free up")
         case .running:
             if let question = chat.pendingPermission {
                 return AgentPaneChatStatus(kind: .needsYou, line: "Needs you · " + needsYouWhat(question.toolCall))
@@ -83,11 +81,6 @@ struct AgentPaneChatStatus: Equatable {
         case .closed:
             return AgentPaneChatStatus(kind: .ended, line: "Ended")
         }
-    }
-
-    static func ordinal(_ n: Int) -> String {
-        let suffix = (11...13).contains(n % 100) ? "th" : (n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th")
-        return "\(n)\(suffix)"
     }
 }
 

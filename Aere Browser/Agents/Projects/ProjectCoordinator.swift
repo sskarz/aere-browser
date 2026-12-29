@@ -179,7 +179,7 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var allSessions: [Session] { (earlierSessions ?? []) + (sessionID.map { [Session(kind: kind, id: $0)] } ?? []) }
 
     static let maxEarlierSessions = 50
-    static let maxEntries = 200
+    static let maxEntries = 400
     static let maxEntryCharacters = 20_000
 }
 
@@ -335,14 +335,18 @@ enum ProjectChatStore {
 
     // MARK: Entries
 
-    static let trimmedNotice = "Earlier messages aren't kept: Aere keeps the last \(ProjectChatRecord.maxEntries) of a project chat."
+    private static let trimmedStart = "Earlier messages aren't kept: "
+    static let trimmedNotice = trimmedStart + "Aere keeps the last \(ProjectChatRecord.maxEntries) of a project chat."
+
+    /// Also one saved when it kept fewer.
+    static func isTrimmedNotice(_ text: String) -> Bool { text.hasPrefix(trimmedStart) }
 
     static func stored(_ entries: [AgentPaneEntry], limit: Int = ProjectChatRecord.maxEntries) -> [ProjectChatRecord.Entry] {
         // (PR 97 review) Past the cap, the oldest go, and the chat says so where they were.
-        let isTrimmed = entries.count > limit
+        let isTrimmed = entries.count > limit || entries.contains { if case .notice(let text, _) = $0.kind { isTrimmedNotice(text) } else { false } }
         let head: [ProjectChatRecord.Entry] = isTrimmed ? [.init(type: "notice", text: trimmedNotice, problem: false)] : []
         let kept = entries.suffix(limit - head.count).filter { entry in
-            if case .notice(let text, _) = entry.kind { text != trimmedNotice } else { true }
+            if case .notice(let text, _) = entry.kind { !isTrimmedNotice(text) } else { true }
         }
         return head + kept.map { entry in
             func clip(_ text: String) -> String { String(text.prefix(ProjectChatRecord.maxEntryCharacters)) }
@@ -507,6 +511,7 @@ enum ProjectCoordinator {
         case "fetch": "Fetch from the web"
         case "mcp": "Use tools"
         case RemoteHostCard.planKind: "Approve its plan"
+        case RemoteHostCard.heldKind: "Held back"
         case memoryRule: "Use the project’s memory"
         case "", "other": "Other actions"
         default: kind.prefix(1).uppercased() + kind.dropFirst()
@@ -518,7 +523,7 @@ enum ProjectCoordinator {
     /// the project's settings ▸ Allowed) works at once. Nil: the person is asked. Never for the coordinator's
     /// own questions (those are always asked).
     static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
-        guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
+        guard !request.isHeld, let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
               allowedKinds(in: project).contains(rule) else { return nil }
         // (Project memory) Only Aere's memory: no files and no web, so it doesn't wait for the person's own words.
         if rule == memoryRule { return request.options.first { $0.kind == "allow_once" }?.id }
@@ -536,7 +541,8 @@ enum ProjectCoordinator {
     /// card offers it only then.
     /// `whoeverWroteLast`: as if the person had written last (why a card has no Always allow).
     static func wouldHold(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat, whoeverWroteLast: Bool = false) -> Bool {
-        guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
+        // (What the agent's own reviewer refused is allowed one by one.)
+        guard !request.isHeld, let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
               request.options.contains(where: { $0.kind == "allow_once" }) else { return false }
         if rule == memoryRule { return true }
         guard whoeverWroteLast || chat.latestMessageIsThePersons else { return false }
@@ -688,7 +694,7 @@ enum ProjectCoordinator {
             let card = AgentPaneCard(kind: .permission(
                 thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
                 tool: needsYouTool(request.toolCall),
-                toolKind: request.toolCall.plan == nil ? request.toolCall.kind : RemoteHostCard.planKind,
+                toolKind: request.isHeld ? RemoteHostCard.heldKind : request.toolCall.plan == nil ? request.toolCall.kind : RemoteHostCard.planKind,
                 offersAlways: wouldHold(request, in: thread), answer: nil))
             permissionCards[cardKey(thread, request.id)] = (coordinator.projectKey, card.id)
             coordinator.appendCard(card)
@@ -721,6 +727,7 @@ enum ProjectCoordinator {
         case "reject_once", "reject_always": "Denied"
         case "cancelled": "No longer asked (its turn ended)"
         case "ended": "No longer asked (the thread ended)"
+        case "held": "No longer asked"
         default: "Answered"
         }
     }
@@ -767,7 +774,7 @@ enum ProjectCoordinator {
         }
         guard let option = wanted.lazy.compactMap({ kind in request.options.first { $0.kind == kind } }).first else { return false }
         if answer == .alwaysInProject {
-            guard let rule = rule(for: request, in: thread), let project = thread.projectSpaceID else { return false }
+            guard !request.isHeld, let rule = rule(for: request, in: thread), let project = thread.projectSpaceID else { return false }
             allow(rule, in: project)
             answers[cardKey(thread, requestID)] = "Always allowed in this project"
         }
@@ -1013,9 +1020,11 @@ enum ProjectCoordinator {
 
 // MARK: - Agents messaging each other
 
-/// Limits on messages between agents of a project (message_thread, ask_coordinator): at most `perMinute` from one
-/// sender and into one chat per minute; an exact repeat of the last message to the same chat is dropped; after
-/// `maxExchanges` messages from threads with nothing from the person, further ones are refused until the person writes.
+/// Limits on messages between agents of a project (message_thread, ask_coordinator), so that no two of them go on for ever:
+/// at most `perMinute` from one to the same other one; an exact repeat of the last message to the same chat is dropped; after
+/// `maxExchanges` messages from threads with nothing from the person (or two for each thread that wrote, when that is more: `allowance`),
+/// further ones are refused until the person writes. (2026-12-29) They no longer depend on how many threads a project has:
+/// a coordinator may write to forty of them in one turn, and each of those may ask it something.
 @MainActor
 enum ProjectMessageGuard {
     static var perMinute = 3
@@ -1024,10 +1033,14 @@ enum ProjectMessageGuard {
     /// for one side with all the others together: enough for work done together, and still an end to it.
     static var maxAcross = 20
     static var maxAcrossInAll = 60
-    private static var sent: [UUID: [Date]] = [:]
-    private static var received: [UUID: [Date]] = [:]
+    /// When each wrote to each ("sender>target").
+    private static var sent: [String: [Date]] = [:]
     private static var last: [String: String] = [:]
     private static var exchanges: [UUID: Int] = [:]
+    /// The threads that sent those.
+    private static var writers: [UUID: Set<UUID>] = [:]
+    /// The threads started since then without the person (`threadStarted`).
+    private static var startedAlone: [UUID: Set<UUID>] = [:]
     /// (2026-12-24) Messages between two sides, both ways together, since the person last wrote in either. A side is a
     /// project (all its chats), or a chat outside projects (its `projectKey`).
     private static var across: [Set<UUID>: Int] = [:]
@@ -1040,22 +1053,42 @@ enum ProjectMessageGuard {
         // (2026-12-24) A coordinator isn't stopped in its own project, but two of them could go on for ever.
         if let otherProject {
             if exchanges(between: project, and: otherProject) >= maxAcross || exchangesAcross(project) >= maxAcrossInAll { return .stopped }
-        } else if !sender.isCoordinator, (exchanges[project] ?? 0) >= maxExchanges { return .stopped }
-        let recent = { (list: [Date]?) in (list ?? []).filter { now.timeIntervalSince($0) < 60 }.count }
-        if recent(sent[sender.projectKey]) >= perMinute { return .tooMany("you've sent \(perMinute) messages in the last minute") }
-        if recent(received[target]) >= perMinute { return .tooMany("it has had \(perMinute) messages in the last minute") }
+        } else if !sender.isCoordinator,
+                  (exchanges[project] ?? 0) >= allowance(maxExchanges, for: (writers[project] ?? []).union([sender.projectKey]), in: project) {
+            return .stopped
+        }
+        let recent = (sent["\(sender.projectKey)>\(target)"] ?? []).filter { now.timeIntervalSince($0) < 60 }
+        if recent.count >= perMinute { return .tooMany("you've sent it \(perMinute) messages in the last minute") }
         return .ok
     }
+
+    /// How many times agents may go on without the person: `least`, or twice for each of the `threads` that take part. Those
+    /// the coordinator started on its own meanwhile (after a first one's report, say) add `mostAlone` at most: one that answers
+    /// every note with a new thread would never stop.
+    static func allowance(_ least: Int, for threads: Set<UUID>, in project: UUID) -> Int {
+        let alone = threads.intersection(startedAlone[project] ?? []).count
+        return max(least, 2 * (threads.count - alone) + min(2 * alone, mostAlone))
+    }
+    static var mostAlone = 40
+
+    /// A thread started. What its coordinator does about its threads' notes and questions, it does on its own.
+    static func threadStarted(_ thread: UUID, by coordinator: AgentPaneChat, in project: UUID) {
+        guard let from = coordinator.newestMessage?.from, from == AgentPaneChat.aereNoteSource || from.hasPrefix("thread ") else { return }
+        startedAlone[project, default: []].insert(thread)
+    }
+
+    /// The person, or another project's coordinator, wrote: what is there now is part of what they want.
+    static func startCounting(in project: UUID) { startedAlone[project] = nil }
 
     static func record(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, otherProject: UUID? = nil,
                        now: Date = Date()) {
         if let otherProject { across[[project, otherProject], default: 0] += 1 }
-        last["\(sender.projectKey)>\(target)"] = text
-        sent[sender.projectKey, default: []].append(now)
-        received[target, default: []].append(now)
-        sent[sender.projectKey] = sent[sender.projectKey]?.filter { now.timeIntervalSince($0) < 60 }
-        received[target] = received[target]?.filter { now.timeIntervalSince($0) < 60 }
-        if otherProject == nil, !sender.isCoordinator { exchanges[project, default: 0] += 1 }
+        let pair = "\(sender.projectKey)>\(target)"
+        last[pair] = text
+        sent[pair] = (sent[pair] ?? []).filter { now.timeIntervalSince($0) < 60 } + [now]
+        guard otherProject == nil, !sender.isCoordinator else { return }
+        exchanges[project, default: 0] += 1
+        writers[project, default: []].insert(sender.projectKey)
     }
 
     static func exchanges(in project: UUID) -> Int { exchanges[project] ?? 0 }
@@ -1068,8 +1101,9 @@ enum ProjectMessageGuard {
 
     /// What was sent to `target` before it had a key is known by the one it has `now`, so a repeat is still one.
     static func move(from sender: AgentPaneChat, to target: UUID, now key: UUID) {
-        last["\(sender.projectKey)>\(key)"] = last.removeValue(forKey: "\(sender.projectKey)>\(target)")
-        received[key, default: []] += received.removeValue(forKey: target) ?? []
+        let old = "\(sender.projectKey)>\(target)", new = "\(sender.projectKey)>\(key)"
+        last[new] = last.removeValue(forKey: old)
+        sent[new, default: []] += sent.removeValue(forKey: old) ?? []
     }
 
     // (Nightly SEC-C5) Reports: at most `reportsPerMinute` from one thread a minute, and an exact repeat of its last
@@ -1095,6 +1129,7 @@ enum ProjectMessageGuard {
     /// The person wrote in one of the project's chats: threads may talk again.
     static func personWrote(in project: UUID) {
         exchanges[project] = 0
+        writers[project] = nil
         across = across.filter { !$0.key.contains(project) }
         ProjectInbox.personWrote(in: project)
     }
@@ -1107,14 +1142,16 @@ enum ProjectMessageGuard {
 
     static func resetForTests() {
         sent = [:]
-        received = [:]
         last = [:]
         exchanges = [:]
+        writers = [:]
+        startedAlone = [:]
         across = [:]
         reports = [:]
         lastReport = [:]
         perMinute = 3
         maxExchanges = 6
+        mostAlone = 40
         maxAcross = 20
         maxAcrossInAll = 60
         reportsPerMinute = 3

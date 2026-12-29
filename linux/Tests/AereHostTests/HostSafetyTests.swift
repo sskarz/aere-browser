@@ -112,14 +112,43 @@ final class HostSafetyTests: XCTestCase {
         XCTAssertTrue(said.hasSuffix("0"), said)
     }
 
-    func testSixThreadsStartedTogetherAllWork() throws {
+    func testManyThreadsStartedTogetherAllWork() throws {
         machine = try Machine()
         let mac = try connect()
         let at = try start(mac, "say hi", git: true)
         mac.until { mac.isIdle(at.chat) }
-        for _ in 0..<6 { XCTAssertNil(say(mac, at, at.chat, try startThread("say done"))) }
-        XCTAssertTrue(mac.until(30) { mac.first?.threads.count == 6 && mac.first!.threads.allSatisfy { $0.group != "working" && $0.line == "done" } },
+        for _ in 0..<20 { XCTAssertNil(say(mac, at, at.chat, try startThread("say done"))) }
+        XCTAssertTrue(mac.until(90) { mac.first?.threads.count == 20 && mac.first!.threads.allSatisfy { $0.group != "working" && $0.line == "done" } },
                       "\(mac.first?.threads.map(\.line) ?? [])")
+    }
+
+    /// While the machine is short of memory agents take turns, and one always works. All go once memory frees up.
+    func testAgentsTakeTurnsWhileMemoryIsShort() throws {
+        machine = try Machine()
+        let memory = machine.home.path + "/meminfo"
+        func free(_ megabytes: Int) throws {
+            try "MemTotal:       128000000 kB\nMemFree:           10000 kB\nMemAvailable:   \(megabytes * 1_000) kB\n".write(toFile: memory, atomically: true, encoding: .utf8)
+        }
+        machine.environment["AERE_TEST_MEMINFO"] = memory
+        // (Not short for a machine this big, though it is less than a tenth.)
+        try free(6_000)
+        let mac = try connect()
+        let at = try start(mac, "say hi")
+        mac.until { mac.isIdle(at.chat) }
+        for _ in 0..<3 { XCTAssertNil(say(mac, at, at.chat, try startThread("say ready", inCopy: false))) }
+        XCTAssertTrue(mac.until(30) { mac.first?.threads.count == 3 && mac.first!.threads.allSatisfy { $0.line == "ready" } && mac.isIdle(at.chat) })
+        // (What the threads said has gone to the coordinator, and its answer is over.)
+        sleep(2)
+        try free(100)
+        for thread in try XCTUnwrap(mac.first).threads { XCTAssertNil(say(mac, at, thread.id, "run sleep 6; echo done")) }
+        func count(_ line: String) -> Int { mac.first?.threads.filter { $0.line == line }.count ?? 0 }
+        XCTAssertTrue(mac.until(30) { mac.first?.threads.count == 3 && count("Waiting for memory to free up") == 2 }, "\(mac.first?.threads.map(\.line) ?? [])")
+        XCTAssertEqual(mac.first?.threads.filter { $0.group == "working" }.count, 3)
+        // The next one goes though memory stays short.
+        XCTAssertTrue(mac.until(30) { count("Waiting for memory to free up") == 1 }, "\(mac.first?.threads.map(\.line) ?? [])")
+        try free(6_000)
+        XCTAssertTrue(mac.until(5) { count("Waiting for memory to free up") == 0 })
+        XCTAssertTrue(mac.until(30) { mac.first!.threads.allSatisfy { $0.group != "working" } }, "\(mac.first?.threads.map(\.line) ?? [])")
     }
 
     // MARK: Connections
@@ -314,6 +343,47 @@ final class HostSafetyTests: XCTestCase {
         XCTAssertTrue(mac.until { mac.texts(at.chat).last?.contains("please hear me") == true })
         let heard = mac.texts(at.chat).joined(separator: "\n")
         for thread in 1...3 { for count in 0..<9 { XCTAssertTrue(heard.contains("q-t\(thread)-\(count)"), "q-t\(thread)-\(count)") } }
+    }
+
+    /// Agents that go on without the person stop after a while; the chat says so once, and what waited goes when the person writes.
+    func testAgentsThatGoOnAloneWaitForThePerson() throws {
+        machine = try Machine()
+        machine.environment["AERE_TEST_TURNS_ALONE"] = "4"
+        let mac = try connect()
+        let at = try start(mac, try startThread("say ready", inCopy: false))
+        let key = try threadIsDone(mac, at)
+        func stops() -> Int { mac.texts(at.chat, "notice").filter { $0.contains("wait for you to write") }.count }
+        var asked = 0
+        while asked < 8, stops() == 0 {
+            asked += 1
+            XCTAssertNil(say(mac, at, key, #"tool ask_coordinator {"question":"q-\#(asked)"}"#))
+            mac.until(10) { mac.isIdle(key) && mac.isIdle(at.chat) && (stops() > 0 || mac.texts(at.chat).joined().contains("q-\(asked)")) }
+        }
+        XCTAssertEqual(stops(), 1, "after \(asked)")
+        XCTAssertFalse(mac.texts(at.chat).joined().contains("q-\(asked)"))
+        XCTAssertNil(say(mac, at, at.chat, "say go on"))
+        XCTAssertTrue(mac.until(10) { mac.texts(at.chat).joined().contains("q-\(asked)") })
+        XCTAssertEqual(stops(), 1)
+    }
+
+    /// Ten messages a minute to one thread leave room for ten to the next.
+    func testMessagesAreCountedForEachPair() throws {
+        machine = try Machine()
+        let mac = try connect()
+        let at = try start(mac, "say hello")
+        mac.until { mac.isIdle(at.chat) }
+        for _ in 0..<2 { XCTAssertNil(say(mac, at, at.chat, try startThread("say ready", inCopy: false))) }
+        XCTAssertTrue(mac.until(20) { mac.first?.threads.count == 2 && mac.first!.threads.allSatisfy { $0.line == "ready" } && mac.isIdle(at.chat) })
+        // (What the threads answer comes in between.)
+        func count(_ words: String) -> Int { mac.texts(at.chat).filter { $0.contains(words) }.count }
+        func tell(_ thread: String, _ number: Int, _ answer: String) {
+            let before = count(answer)
+            XCTAssertNil(say(mac, at, at.chat, #"tool message_thread {"thread":"\#(thread)","text":"say m\#(number)"}"#))
+            XCTAssertTrue(mac.until(10) { mac.isIdle(at.chat) && count(answer) == before + 1 }, "\(thread) \(number): \(mac.texts(at.chat).suffix(3))")
+        }
+        for number in 1...10 { tell("t1", number, "Sent to t1.") }
+        tell("t1", 11, "Not sent: at most 10")
+        tell("t2", 1, "Sent to t2.")
     }
 
     func testAMessageThatWaitedForAResolvedThreadIsShownAsNotSent() throws {
