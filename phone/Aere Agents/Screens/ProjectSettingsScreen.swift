@@ -438,7 +438,7 @@ private struct FolderList: View {
                     ForEach(look.folders.filter { one in !recent.contains { $0.path == one.path } }) { row($0) }
                     if let problem = look.problem { Text(verbatim: problem).soft().frame(minHeight: 46) } else if look.folders.isEmpty { Text("No folders").soft().frame(minHeight: 46) }
                     if let place = look.path, NewFolderRow.isShown(in: look, home: home, on: link) {
-                        NewFolderRow(link: link, place: place) { new in
+                        NewFolderRow(link: link, place: place, mark: 21) { new in
                             self.look = look.with(new)
                             open(new)
                         }
@@ -452,6 +452,7 @@ private struct FolderList: View {
             .padding(18)
             .animation(.fade, value: look)
         }
+        .showsNewFolder()
         .onPaper()
         .navigationBarTitleDisplayMode(.inline)
         // Again when that Mac is back.

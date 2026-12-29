@@ -15,6 +15,8 @@ struct NewFolderRow: View {
     let place: String
     /// The air beside it: as the rows it stands with.
     var inset = 0.0
+    /// The least room for its mark: as theirs.
+    var mark = 28.0
     let made: (RemoteFolders.Folder) -> Void
     @State private var isNaming = false
     @State private var name = ""
@@ -22,6 +24,9 @@ struct NewFolderRow: View {
     @State private var isMaking = false
     @FocusState private var hasKeyboard: Bool
     @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    /// The field and its button, while there are any.
+    fileprivate static let field = "new folder"
 
     /// Only in the person's own folder, where a phone may (`RemoteFolderLook.mayMake`). `home`: nil: not known (yet).
     static func isShown(in look: RemoteFolders, home: String?, on link: PhoneLink) -> Bool {
@@ -36,7 +41,7 @@ struct NewFolderRow: View {
             ZStack(alignment: .leading) {
                 if isNaming {
                     HStack(spacing: 12) {
-                        PenMark(.folder, side: 21).frame(minWidth: 28)
+                        PenMark(.folder, side: 21).frame(minWidth: mark)
                         TextField("Name", text: $name, prompt: Text("Name").foregroundStyle(Color.inkSoft)).bold().focused($hasKeyboard).submitLabel(.done).autocorrectionDisabled()
                             .onSubmit(make)
                             // (Only once it is there: iOS gives the keyboard to nothing that isn't yet.)
@@ -44,13 +49,14 @@ struct NewFolderRow: View {
                         if isMaking { LoopMark(side: 20).accessibilityLabel("Making it") } else { Button("Make", action: make).buttonStyle(.inkSmall).disabled(isNameless || !link.isOn) }
                     }
                     .frame(minHeight: 48)
+                    .id(Self.field)
                     .transition(.opacity)
                 } else {
                     Button {
                         withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isNaming = true }
                     } label: {
                         HStack(spacing: 12) {
-                            PenMark(.plus, side: 21).frame(minWidth: 28)
+                            PenMark(.plus, side: 21).frame(minWidth: mark)
                             Text("New Folder").bold().frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .frame(minHeight: 48)
@@ -84,6 +90,17 @@ struct NewFolderRow: View {
             Keyboard.putAway()
             (isNaming, name) = (false, "")
             made(RemoteFolders.Folder(path: new.path, name: (new.path as NSString).lastPathComponent))
+        }
+    }
+}
+
+extension View {
+    /// Around the list a `NewFolderRow` is in. iOS brings what is written above the keyboard, but not all of the button beside it.
+    func showsNewFolder() -> some View {
+        ScrollViewReader { page in
+            onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.bottom } action: { old, new in
+                if new < old { page.scrollTo(NewFolderRow.field, anchor: .bottom) }
+            }
         }
     }
 }

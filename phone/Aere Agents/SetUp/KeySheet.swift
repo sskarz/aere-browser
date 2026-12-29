@@ -33,6 +33,7 @@ struct KeySheet: View {
     /// That Mac couldn't find out whether it works.
     @State private var mayInsist = false
     @State private var isBusy = false
+    @State private var isRemoving = false
     @State private var asksToRemove = false
     @State private var isDone = false
     @State private var tall: CGFloat = 360
@@ -65,10 +66,10 @@ struct KeySheet: View {
         .sensoryFeedback(.success, trigger: isDone)
         .onDisappear { key = "" }
         .background {
-            Color.clear.alert("Remove this key?", isPresented: $asksToRemove) {
+            Color.clear.alert(service?.isAddress == true ? "Remove this server?" : "Remove this key?", isPresented: $asksToRemove) {
                 Button("Remove") { remove() }
                 Button("Cancel", role: .cancel) {}
-            } message: { Text(verbatim: ask.keys.isSignIn == true ? "New chats go by \(ask.agent)\u{2019}s own sign-in, if it has one." : "\(ask.agent) can\u{2019}t use \(service?.name ?? "it") any more.") }
+            } message: { Text(verbatim: ask.keys.isSignIn == true ? "New chats go by \(ask.agent)\u{2019}s own sign-in, if it has one." : "\(ask.agent) can\u{2019}t use \(service.map { $0.isAddress == true ? "it" : $0.name } ?? "it") any more.") }
                 .inkQuestion()
         }
     }
@@ -109,7 +110,7 @@ struct KeySheet: View {
                     Button { put(service) } label: {
                         HStack(spacing: 10) {
                             if isBusy { LoopMark(side: 20) } else if asksOwner { PenMark(.face, side: 21) }
-                            Text(isBusy ? "Checking" : isKept ? "Check and Change" : "Check and Add").contentTransition(.opacity)
+                            Text(isRemoving ? "Removing" : isBusy ? "Checking" : isKept ? "Check and Change" : "Check and Add").contentTransition(.opacity)
                         }
                         .frame(minHeight: 26)
                     }
@@ -159,8 +160,9 @@ struct KeySheet: View {
         guard !isBusy else { return }
         Keyboard.putAway()
         isBusy = true
+        if case .remove = change { isRemoving = true }
         Task {
-            defer { isBusy = false }
+            defer { (isBusy, isRemoving) = (false, false) }
             if Owner.isAsked {
                 switch await Owner.confirm(why) {
                 case .yes: break

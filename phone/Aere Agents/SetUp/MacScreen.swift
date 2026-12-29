@@ -70,10 +70,13 @@ struct MacScreen: View {
                 }
                 .transition(.opacity)
             }
-            SettingsGroup(title: "Aere") {
-                if let version = link.update?.running.name { SettingsLine(name: link.hasUpdateToShow ? "Version" : "Up to date", note: version, leads: false) { PenMark(link.hasUpdateToShow ? .get : .check, side: 20) } }
-                if app.demo == nil {
-                    Button { asksToRemove = true } label: { SettingsLine(name: "Remove This Mac", leads: false) { PenMark(.close, side: 18) } }.buttonStyle(.pressRow)
+            // (The pretend Mac has neither.)
+            if link.update != nil || app.demo == nil {
+                SettingsGroup(title: "Aere") {
+                    if let version = link.update?.running.name { SettingsLine(name: link.hasUpdateToShow ? "Version" : "Up to date", note: version, leads: false) { PenMark(link.hasUpdateToShow ? .get : .check, side: 20) } }
+                    if app.demo == nil {
+                        Button { asksToRemove = true } label: { SettingsLine(name: "Remove This Mac", leads: false) { PenMark(.close, side: 18) } }.buttonStyle(.pressRow)
+                    }
                 }
             }
         }

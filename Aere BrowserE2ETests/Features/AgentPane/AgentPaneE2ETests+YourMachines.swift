@@ -2461,6 +2461,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { said()?.answersProjects == false && usual(modeID) == "plan" }
         XCTAssertEqual(said()?.answersProjects, false)
         XCTAssertEqual(usual(modeID), "plan")
+        _ = await waitUntil(timeout: 5) { offered()?.value == "plan" }
+        XCTAssertEqual(offered()?.value, "plan")
 
         let mac = await RemoteHostActions.perform(.changeSetting(id: "s12", .answersProjects(true)), device: "mac", isPhone: false)
         XCTAssertEqual(mac, RemotePhoneLimits.onlyOnTheMac)
@@ -2469,7 +2471,9 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { phone.answer(to: "after") != nil }
         let count = phone.events.count { if case .settings = $0 { true } else { false } }
         AgentPanePermissionDefault.setUsual("auto", for: .claude)
-        try await Task.sleep(for: .milliseconds(400))
+        // (Said in one go, the settings before what a new chat starts with: once that is here, they would be too.)
+        _ = await waitUntil(timeout: 5) { offered()?.value == "auto" }
+        XCTAssertEqual(offered()?.value, "auto")
         XCTAssertEqual(phone.events.count { if case .settings = $0 { true } else { false } }, count, "nobody looks any more")
     }
 

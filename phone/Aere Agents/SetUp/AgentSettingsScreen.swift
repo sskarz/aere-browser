@@ -84,7 +84,7 @@ struct AgentSettingsScreen: View {
                 .foregroundStyle(look == .free ? Color.signal : .ink)
                 .disabled(isThere)
             }
-            SettingsChoice(name: "\(name)\u{2019}s own default", isPicked: keepsOwn) { PenMark(.gear, side: 22).frame(width: 24) } action: { if !keepsOwn { set(nil, for: option) } }
+            SettingsChoice(name: "\(name)\u{2019}s own default", isPicked: keepsOwn) { PenMark(.gear, side: 22).frame(minWidth: 24) } action: { if !keepsOwn { set(nil, for: option) } }
         }
     }
 

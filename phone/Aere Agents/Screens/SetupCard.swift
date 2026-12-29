@@ -336,6 +336,7 @@ struct SetupCard: View {
                         .putsKeyboardAway(byTap: false)
                 }
                 .defaultScrollAnchor(start)
+                .showsNewFolder()
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
                 // (No further than it has to.)
