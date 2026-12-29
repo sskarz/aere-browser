@@ -172,7 +172,7 @@ One task per agent, later presses join it.
   beyond that, the person or Codex's own reviewer (`approvalsReviewer`). Codex has no reviewer without its sandbox. The person's own `[sandbox_workspace_write]`
   settings hold in both. With an older Codex, or an organization that rules the reviewer out, Auto asks the person.
 - **What the reviewer refuses** (`AgentChatHeld`) comes as a card, "Codex held this back", with the reason and Allow Once, on the Mac, the iPhone and
-  in the coordinator's chat. Codex goes on without it, so the card holds no turn; the person's next message takes it away, and so does quitting Aere (in the Rust app it stays). Allowed, the review goes back to
+  in the coordinator's chat. (In a chat on the iPhone the card that opens it says so too: `PhoneText.waiting`.) Codex goes on without it, so the card holds no turn; the person's next message takes it away, and so does quitting Aere (in the Rust app it stays). Allowed, the review goes back to
   Codex as it came (`thread/approveGuardianDeniedAction`), and a message lets it try that one thing again. Its reviewer still looks at it, knowing of the yes. Stop takes a yes back that Codex hasn't heard yet; its line then says "Taken back".
   Of a change that review names only the files, and of a tool only its name: the button says so ("Allow these files once").
   That message is in Aere's own words: Codex's reviewer takes what the person says as leave, so nothing the agent wrote may stand in it. What can't be shown

@@ -55,8 +55,10 @@ final class PhoneAskTests: XCTestCase {
         tool.input = #"{"command":"git push","cwd":"/work"}"#
         var ask = RemoteAsk(id: "held-1", tool: tool, options: [.init(id: "decline", name: "Don't allow", kind: "reject_once"), .init(id: "accept", name: "Allow once", kind: "allow_once")])
         XCTAssertFalse(PhoneAsk(ask).isHeld, "a Mac on an older Aere never says so")
+        XCTAssertEqual(PhoneText.waiting(ask, agent: "Codex").title, "git push")
         ask.isHeld = true
         let shown = PhoneAsk(ask)
+        XCTAssertTrue(PhoneText.waiting(ask, agent: "Codex") == ("Codex held this back", "git push"))
         XCTAssertTrue(shown.isHeld)
         XCTAssertEqual(shown.why, "Nobody asked for it.")
         XCTAssertEqual(shown.parts.first, .code("git push"))
@@ -348,6 +350,8 @@ final class PhoneAskTests: XCTestCase {
         let id = "5E0C1B3E-3B39-4B4C-9D6C-0A8C4C0D5B11", thread = UUID(uuidString: "5E0C1B3E-3B39-4B4C-9D6C-0A8C4C0D5B12")!
         XCTAssertEqual(card("{\"id\":\"\(id)\",\"kind\":{\"permission\":{\"thread\":\"\(thread)\",\"threadTitle\":\"Grid\",\"requestID\":\"p\",\"tool\":\"npm i\",\"toolKind\":\"execute\",\"offersAlways\":true}}}")?.kind,
                        .permission(thread: thread, title: "Grid", tool: "npm i", answer: nil))
+        XCTAssertEqual(card("{\"id\":\"\(id)\",\"kind\":{\"permission\":{\"thread\":\"\(thread)\",\"threadTitle\":\"Grid\",\"requestID\":\"p\",\"tool\":\"git push\",\"toolKind\":\"held\",\"offersAlways\":false}}}")?.kind,
+                       .permission(thread: thread, title: "Grid", tool: "git push", answer: nil, isHeld: true))
         XCTAssertEqual(card("{\"id\":\"\(id)\",\"kind\":{\"plan\":{\"items\":[{\"agent\":\"claude\",\"title\":\"A\",\"task\":\"B\"}]}}}")?.kind, .plan([.init(title: "A", task: "B")]))
         XCTAssertEqual(card("{\"id\":\"\(id)\",\"kind\":{\"new\":{\"_0\":1}}}")?.kind, .other)
         XCTAssertEqual(card("{\"id\":\"\(id)\",\"kind\":{\"report\":{\"text\":1}}}")?.kind, .other)
