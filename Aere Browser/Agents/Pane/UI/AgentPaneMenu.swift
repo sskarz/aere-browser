@@ -207,8 +207,10 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(area)
         trackingArea = area
-        // (Scrolled away from under a pointer that rests, it isn't told that the pointer left.)
-        if isHovering, let window, !visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { isHovering = false }
+        // (Scrolled away from under a pointer that rests, it isn't told that the pointer left. `visibleRect` alone is the
+        // whole list's: a view that doesn't clip can show more than its bounds.)
+        if isHovering, let window,
+           !visibleRect.intersection(bounds).contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { isHovering = false }
     }
 
     override func mouseEntered(with event: NSEvent) { isHovering = true }
@@ -222,10 +224,12 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             return
         }
         if item.kind == .heading {
-            (item.title.uppercased() as NSString).draw(at: NSPoint(x: 10, y: 8), withAttributes: [
-                .font: AereTheme.nsBodyFont(size: 10, weight: .bold), .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
-                .kern: 0.6,
-            ])
+            let cut = NSMutableParagraphStyle()
+            cut.lineBreakMode = .byTruncatingTail
+            (item.title.uppercased() as NSString).draw(
+                with: NSRect(x: 10, y: 8, width: max(0, bounds.width - 20), height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                attributes: [.font: AereTheme.nsBodyFont(size: 10, weight: .bold), .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+                             .kern: 0.6, .paragraphStyle: cut])
             return
         }
         if item.kind == .separator {
