@@ -4,7 +4,7 @@ import XCTest
 
 /// (Security audit SEC-G4) `browser_script` children are capped: each holds one of the bridge's
 /// `AgentBridgeLimits.maxConnections` slots for as long as it runs, so a connection runs at most two at once and Aere at
-/// most four, whatever the connections.
+/// most 64, whatever the connections.
 @MainActor
 final class AgentScriptLimitsUnitTests: AereUnitTestCase {
     func testSlotsRefuseBeyondTheirLimitAndComeBack() {
@@ -25,7 +25,7 @@ final class AgentScriptLimitsUnitTests: AereUnitTestCase {
 
     func testLimitsStayUnderTheBridgesConnections() {
         XCTAssertEqual(AgentMCPServer.maxRunningScripts, 2)
-        XCTAssertEqual(AgentScriptRunner.slots.limit, 4)
+        XCTAssertEqual(AgentScriptRunner.slots.limit, 64)
         XCTAssertLessThan(AgentScriptRunner.slots.limit, AgentBridgeLimits.maxConnections)
         XCTAssertLessThanOrEqual(AgentMCPServer.maxRunningScripts, AgentScriptRunner.slots.limit)
     }

@@ -89,7 +89,7 @@ Claude Code's dreaming, run by Aere (`ProjectMemoryTidy`, files in `ProjectMemor
   second tidying, only what chats said and nobody saved is left to find. Tidy now always runs. Aere checks a minute
   after launch, when a project chat ends a turn and every 10 minutes; no clock time, so a laptop that sleeps at night
   gets its tidy the next time it is used, and missed days are covered by one tidy. Only when the project has notes,
-  nothing of it is working or waiting for the person, a slot is free under "Agents working at once", the Mac isn't in
+  nothing of it is working or waiting for the person, the Mac isn't short of memory, isn't in
   Low Power Mode or on battery under 30%, and the project's tidy is on (its Memory section can turn it off). Several
   due: the most overdue first, one at a time. Launch arguments `-AereMemoryTidyHours` / `-AereMemoryTidyChats` lower
   the triggers for play-tests (Dev build only).

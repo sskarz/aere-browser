@@ -41,7 +41,7 @@ final class AgentBridgeServer {
     /// Peers refused by the signature check (tests).
     private(set) var refusedPeers = 0
     private(set) var lastRefusal: String?
-    /// Connections refused because 16 were open (tests).
+    /// Connections refused because `AgentBridgeLimits.maxConnections` were open (tests).
     private(set) var refusedBusy = 0
     /// Tests: every hello's parent / mode, in order, with the caller Aere worked out and whether a known key came.
     private(set) var hellos: [(mode: String, parent: String)] = []
@@ -101,6 +101,7 @@ final class AgentBridgeServer {
                 }
             }
         }
+        AgentOpenFiles.makeRoom()
         try listener.start()
         self.listener = listener
         socketPath = path

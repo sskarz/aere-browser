@@ -446,12 +446,6 @@ extension ProjectMCPTools {
                           !ProjectSpaces.allChats.contains(where: { $0.projectKey == record.key }) {
                     target = .asleep(record)
                 } else { continue }
-                // Opened again only within that project's limit on running threads.
-                let runs = if case .live(let chat) = target { !ProjectCoordinator.isResolved(chat) } else { false }
-                if !runs, ProjectSpaces.activeThreads(in: project.id).count >= ProjectSpaces.maxThreadsForCoordinator {
-                    return error("Thread \(number) of “\(project.name)” isn't running, and that project has \(ProjectSpaces.maxThreadsForCoordinator) "
-                                 + "others that are. Write to its coordinator instead: project “\(project.name)”.")
-                }
                 return await write(message, to: .thread(number, project: project.name, id: id), target, in: project, from: sender, own)
             }
             if let archived = AereProjects.list(profileID: own.profileID, archived: true).first(where: { project in

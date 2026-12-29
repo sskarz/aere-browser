@@ -96,7 +96,7 @@ extension AgentSettingsE2ETests {
         let (window, tabs) = openAgentsSettings(advanced: false, sites: false)
         // (Agents redesign, PR 1) "More" is folded by default: its sections are out of the view tree until it is pressed.
         XCTAssertEqual(agentValue("aere.settings.agents.moreToggle", in: window), "hidden")
-        for id in ["autoConnectSection", "autoConnect", "activeSessions", "allowedClients", "audit", "runLimitSection", "runLimit", "copies"] {
+        for id in ["autoConnectSection", "autoConnect", "activeSessions", "allowedClients", "audit", "copies"] {
             XCTAssertNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), "\(id) is folded by default")
         }
         // (2026-12-24) Answering other projects without asking is the person's to turn on.
@@ -148,7 +148,7 @@ extension AgentSettingsE2ETests {
             "aere.settings.agents.profile", "aere.settings.agents.profileNote", "aere.settings.agents.signedInSessions",
             "aere.settings.agents.sites", "aere.settings.agents.sitesUnavailable",
             "aere.settings.agents.moreToggle",
-            "aere.settings.agents.autoConnectSection", "aere.settings.agents.runLimitSection",
+            "aere.settings.agents.autoConnectSection",
             "aere.settings.agents.activeSessions", "aere.settings.agents.allowedClients",
             "aere.settings.agents.audit", "aere.settings.agents.auditUnavailable", "aere.settings.agents.copies",
         ]
@@ -168,7 +168,7 @@ extension AgentSettingsE2ETests {
         // Section order, top to bottom.
         let page = try page(in: window)
         let order = ["connect", "keys", "permissions", "browse", "monitor", "profile", "strictSection", "pane", "moreToggle", "autoConnectSection",
-                     "runLimitSection", "activeSessions", "audit", "allowedClients", "copies"]
+                     "activeSessions", "audit", "allowedClients", "copies"]
             .map { "aere.settings.agents.\($0)" }
         var lastY: CGFloat = -1   // strictly increasing except where a section has no height yet
         for id in order {
