@@ -81,6 +81,9 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
         }
     }
 
+    /// The load on its way is the person's own, not one the page made from an earlier press.
+    var isPersonsLoad: Bool { load != .byItself && pressedAt == nil }
+
     /// The load decided last goes ahead.
     mutating func wasAllowed() { load = decided }
 
