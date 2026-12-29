@@ -958,7 +958,7 @@ public actor ACPClient: AgentChatClient {
     private func followSignIns() {
         guard info?.name == "OpenCode" else { return }
         let id = ObjectIdentifier(self)
-        Task { [weak self] in await OpenCodePayLook.shared.follow(id) { await self?.signInsChanged() } }
+        Task { [weak self] in await OpenCodePayLook.shared.follow(id) { [weak self] in await self?.signInsChanged() } }
     }
     #endif
 

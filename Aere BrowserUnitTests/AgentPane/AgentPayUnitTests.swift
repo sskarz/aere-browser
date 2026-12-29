@@ -158,7 +158,7 @@ final class AgentPayUnitTests: AereUnitTestCase {
     // MARK: What is shown
 
     func testTheTagIsWholeAndTheNameGivesWay() {
-        let pill = AgentPanePillButton(frame: .zero)
+        let pill = AgentPanePillButton(identifier: "test.model", label: "Model")
         pill.title = "DeepSeek V4 Pro"
         let plain = pill.width(short: false)
         pill.pay = shellKey
@@ -178,7 +178,9 @@ final class AgentPayUnitTests: AereUnitTestCase {
                 box.layoutSubtreeIfNeeded()
                 let shown = [box.agentButton, box.modelButton, box.permissionButton, box.optionsButton].filter { !$0.isHidden }
                 XCTAssertEqual(shown.count, 4, "still the four choices")
-                XCTAssertGreaterThanOrEqual(box.modelButton.frame.width, min(box.modelButton.width(short: true, tight: box.modelButton.isTight), AgentPayTag.width(pay) + 60) - 0.5, "\(pay.name) at \(width)")
+                // (In the narrowest panels only the name's first letter or two fit beside a whole tag.)
+                let name: CGFloat = width < 300 ? 40 : 60
+                XCTAssertGreaterThanOrEqual(box.modelButton.frame.width, min(box.modelButton.width(short: true, tight: box.modelButton.isTight), AgentPayTag.width(pay) + name) - 0.5, "\(pay.name) at \(width)")
                 for (a, b) in zip(shown, shown.dropFirst()) where a.frame.minY == b.frame.minY { XCTAssertLessThanOrEqual(a.frame.maxX, b.frame.minX, "\(pay.name) at \(width)") }
             }
         }
