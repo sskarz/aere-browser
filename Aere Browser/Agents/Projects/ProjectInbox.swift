@@ -94,6 +94,8 @@ enum ProjectInbox {
     /// The threads the waiting notes are about, and when the first about each came: a note waits for its own thread only
     /// shortly (`maxSettle`).
     private static var heldFrom: [UUID: [UUID: Date]] = [:]
+    /// Those of them that said something themselves: a line about a thread's branch comes from another one's report.
+    private static var heardThemselves: [UUID: Set<UUID>] = [:]
     /// Checks going on about threads that reported, and since when: what they find goes with the report.
     private static var checks: [UUID: [UUID: Date]] = [:]
     private static var installed = false
@@ -305,6 +307,7 @@ enum ProjectInbox {
         if heldSince[project] == nil { heldSince[project] = now }
         if heldFrom[project]?[thread.projectKey] == nil { heldFrom[project, default: [:]][thread.projectKey] = now }
         heardOf[project, default: []].insert(thread.projectKey)
+        if !isBranch { heardThemselves[project, default: []].insert(thread.projectKey) }
         if waits || what == "failed" { urgent[project] = (urgent[project]?.first ?? now, now) }
         saveSoon(project)
         scheduleDelivery(project, after: batchDelay)
@@ -415,7 +418,7 @@ enum ProjectInbox {
     /// nothing the coordinator did since then made them (no loop).
     private static func isSameRound(_ project: UUID) -> Bool {
         guard let round = rounds[project], Date().timeIntervalSince(round.since) < sameRound,
-              let about = heldFrom[project]?.keys, !about.isEmpty else { return false }
+              let about = heardThemselves[project], !about.isEmpty else { return false }
         return round.stillAtWork.isSuperset(of: about)
     }
 
@@ -487,7 +490,7 @@ enum ProjectInbox {
         guard coordinator.deliver(noteMessage(lines), from: AgentPaneChat.aereNoteSource) else { return false }
         let waited = heldSince[project].map { Date().timeIntervalSince($0) } ?? 0
         notes[project] = held.isEmpty ? nil : held
-        let about = Set((heldFrom[project] ?? [:]).keys)
+        let about = heardThemselves[project] ?? []
         noNotesWait(project)
         if goesWithTheLast {
             // (Each only once: what it says next may be about what the coordinator told it.)
@@ -505,6 +508,7 @@ enum ProjectInbox {
     private static func noNotesWait(_ project: UUID) {
         heldSince[project] = nil
         heldFrom[project] = nil
+        heardThemselves[project] = nil
         urgent[project] = nil
     }
 
@@ -525,6 +529,7 @@ enum ProjectInbox {
     private static func startCounting(_ project: UUID) {
         ProjectMessageGuard.startCounting(in: project)
         notesSincePerson[project] = 0
+        rounds[project] = nil
         saidTheyWait.remove(project)
         heardOf[project] = heldFrom[project].map { Set($0.keys) }
     }
@@ -717,6 +722,7 @@ enum ProjectInbox {
         kept[project] = nil
         newestAway[project] = nil
         notes[project] = nil
+        rounds[project] = nil
         noNotesWait(project)
         deliveries.removeValue(forKey: project)?.cancel()
         deadlines[project] = nil
@@ -733,6 +739,7 @@ enum ProjectInbox {
         notes = [:]
         heldSince = [:]
         heldFrom = [:]
+        heardThemselves = [:]
         checks = [:]
         urgent = [:]
         maxHold = 20

@@ -803,6 +803,9 @@ extension AgentPaneE2ETests {
         // What the thread at work beside it says soon after belongs to the same round: the loop guard counts it once.
         ProjectInbox.maxSettle = 0.5
         for (n, more) in [(7, 1), (8, 2)] {
+            // (Its report has the others' branches looked at: a line about one of those isn't that thread speaking.)
+            ProjectInbox.tellCoordinator(about: second, what: ProjectInbox.branchChecked("aere/second"),
+                                          text: "Merges cleanly into main.", isBranch: true)
             ProjectInbox.tellCoordinator(about: thread, what: "reported", text: "The first piece is done, too.")
             _ = await waitUntil(timeout: 5) { told().count == n && coordinator.phase == .ready }
             XCTAssertEqual(told().count, n, "\(told())")
