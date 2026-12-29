@@ -404,12 +404,13 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.folders.map(\.name), ["Docs Site"])
         XCTAssertEqual(try paneOpenMenu("workIn", in: window).rows.first { $0.item.title == "Notes Folder" }?.item.isOn, false)
         pane.closeMenu()
-        XCTAssertFalse(agent.closed)
+        // Only a program that starts anew is surely without it: the conversation goes on in one.
+        let isClosed = await waitUntil(timeout: 5) { agent.closed }
+        XCTAssertTrue(isClosed)
         try await paneSend("and now", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
-        // Only a program that starts anew is surely without it: the conversation goes on in one.
         let next = try XCTUnwrap(rig.launcher.clients.last)
-        XCTAssertTrue(agent.closed && next !== agent)
+        XCTAssertFalse(next === agent)
         XCTAssertEqual(next.loaded, [chat.agentSessionID])
         XCTAssertEqual(next.sessionOptions?.addedFolders.map(\.lastPathComponent), ["Docs Site"])
         XCTAssertEqual(next.prompts.count, 1)
@@ -419,6 +420,17 @@ extension AgentPaneE2ETests {
         _ = await paneWaitTurn(controller)
         XCTAssertEqual(next.prompts.count, 2)
         XCTAssertEqual(rig.launcher.clients.count, count, "once")
+
+        // Taken out while it answers: that answer goes on, said so, and then the program closes.
+        try await paneSend("[slow] go on", controller: controller, window: window)
+        _ = await waitUntil(timeout: 3) { chat.phase == .running && next.prompts.count == 3 }
+        chat.removeFolder(docs)
+        XCTAssertTrue(paneTranscriptText(controller).contains("can still use Docs Site until this answer is done"), paneTranscriptText(controller))
+        XCTAssertFalse(next.closed)
+        next.endSlowTurn()
+        let isClosedToo = await waitUntil(timeout: 5) { next.closed && chat.phase == .resting }
+        XCTAssertTrue(isClosedToo)
+        XCTAssertEqual(chat.folders, [])
     }
 
     /// (2026-12-25) A new chat has no name in the header; its first words name it, and the agent's own title takes over, there and in
