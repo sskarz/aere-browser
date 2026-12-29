@@ -230,7 +230,7 @@ nonisolated enum ArtifactFiles {
     static func settled(design files: [String: Data], missing: Bool = false) throws -> ArtifactPayload {
         var files = files
         var design = ArtifactDesign(reading: files[ArtifactDesign.file])
-        if files[ArtifactDesign.file] == nil { files.keys.filter { !$0.contains("/") }.sorted().forEach { design.add($0) } }
+        if files[ArtifactDesign.file] == nil { design.add(pages: files) }
         guard !design.frames.isEmpty else {
             throw ArtifactRefusal(files[ArtifactDesign.file] == nil ? "No page in that folder: a design needs one .html file for each frame."
                 : "design.json has no frames Aere can read. It needs {\"frames\": [{\"name\": \"Page\", \"file\": \"page.html\", \"width\": 1280, \"x\": 0, \"y\": 0}]}.")

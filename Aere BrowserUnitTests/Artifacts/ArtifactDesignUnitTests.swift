@@ -112,4 +112,16 @@ final class ArtifactDesignUnitTests: XCTestCase {
         XCTAssertFalse(design.add("notes.txt"))
         XCTAssertEqual(design.frames[1], .init(id: "pay", name: "Pay", file: "screens/pay.html", width: 390, x: 1_376, y: 0, height: 844))
     }
+
+    func testPagesWithoutADesignFileAreAsWideAsTheySayAndStartWithTheFirst() {
+        let page = { (content: String) in Data("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"\(content)\"></head><body>Hi</body></html>".utf8) }
+        var design = ArtifactDesign(reading: nil)
+        design.add(pages: ["menu.html": page("width=390"), "start.html": page("initial-scale=1, width=390"), "about.html": page("width=device-width, initial-scale=1"), "look.css": Data()])
+        XCTAssertEqual(design.frames.map(\.name), ["Start", "About", "Menu"])
+        XCTAssertEqual(design.frames.map(\.width), [390, 1_280, 390])
+        XCTAssertEqual(design.frames.map(\.x), [0, 390 + ArtifactDesign.gap, 390 + 1_280 + 2 * ArtifactDesign.gap])
+        XCTAssertNil(ArtifactDesign.width(of: page("min-width=390")))
+        XCTAssertNil(ArtifactDesign.width(of: page("width=20")))
+        XCTAssertNil(ArtifactDesign.width(of: Data("<p>width=390</p>".utf8)))
+    }
 }

@@ -184,7 +184,7 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
     /// The files of a design made of one page.
     public static func files(page: Data) -> [String: Data] {
         var design = Self()
-        design.add("page.html")
+        design.add("page.html", width: width(of: page) ?? 1_280)
         return ["page.html": page, file: design.data]
     }
 
@@ -198,6 +198,22 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         frames.append(Frame(id: Self.free(Self.id(from: plain), &taken), name: given.isEmpty ? plain.prefix(1).uppercased() + plain.dropFirst() : given, file: file,
                             width: width, x: frames.map { $0.x + $0.width + Self.gap }.max() ?? 0, y: frames.map(\.y).min() ?? 0, height: height))
         return true
+    }
+
+    /// Pages that came without a design.json: side by side, the one people begin with first, each as wide as it says it is made for.
+    public mutating func add(pages: [String: Data]) {
+        let starts = ["index", "home", "start", "main", "welcome"]
+        let rank = { (file: String) in starts.firstIndex(of: String(file.prefix { $0 != "." }).lowercased()) ?? starts.count }
+        for file in pages.keys.filter({ !$0.contains("/") }).sorted(by: { (rank($0), $0) < (rank($1), $1) }) { add(file, width: pages[file].flatMap(Self.width) ?? 1_280) }
+    }
+
+    /// The width in a page's `<meta name="viewport" content="width=390">`. Nil: none, or the screen's own.
+    public static func width(of page: Data) -> Double? {
+        let head = String(decoding: page.prefix(8_192), as: UTF8.self)
+        guard let tag = head.range(of: #"<meta\s[^>]*viewport[^>]*>"#, options: [.regularExpression, .caseInsensitive]),
+              let said = head[tag].range(of: #"(?<![\w-])width\s*=\s*[0-9]{2,5}"#, options: [.regularExpression, .caseInsensitive]),
+              let width = Double(head[said].drop { !$0.isNumber }), (200...4_000).contains(width) else { return nil }
+        return width
     }
 
     /// What the person changed on the canvas: the whole design.json, and the files that changed (nil: gone).
