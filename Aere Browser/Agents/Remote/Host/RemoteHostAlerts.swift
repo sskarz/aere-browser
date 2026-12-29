@@ -18,8 +18,8 @@ import CoreGraphics
 protocol RemoteAlertCarrier: AnyObject {
     /// Whose it is (`RemoteAlertAccount.word`), or why it can't be used, in words for the person.
     func account() async -> Result<String, RemoteAlertProblem>
-    /// `address`: the name of the key it is for. False: it didn't get there.
-    func send(_ sealed: Data, to address: String, id: String) async -> Bool
+    /// False: it didn't get there.
+    func send(_ post: RemoteAlertPost, id: String) async -> Bool
     func withdraw(_ ids: [String]) async -> Bool
     /// Those left over from before Aere was closed: their questions are gone with it.
     func withdrawAll(startingWith prefix: String) async
@@ -40,8 +40,8 @@ final class RemoteHostAlerts {
     var tryDelay: Duration = .seconds(8)
 
     private var identity: RemoteIdentity?
-    /// One for each phone. Nil: not running.
-    private var plans: [String: RemoteAlertPlan]?
+    /// One for all phones: each alert is for every one that wants them. Nil: not running.
+    private var plan: RemoteAlertPlan?
     /// Alerts that couldn't be taken back yet.
     private var leftOver: Set<String> = []
     private var isStarting = false
@@ -61,16 +61,16 @@ final class RemoteHostAlerts {
     /// Starts or stops with the switches and the list of devices.
     func follow() {
         guard isWanted else { return stop() }
-        guard plans == nil else { return lookSoon() }
+        guard plan == nil else { return lookSoon() }
         guard !isStarting, let carrier else { return }
         isStarting = true
         Task { @MainActor in
             let identity = await RemoteMac.identity()
             if let identity { await carrier.withdrawAll(startingWith: RemoteIdentity.alertPrefix(of: identity.id)) }
             self.isStarting = false
-            guard let identity, self.isWanted, self.plans == nil else { return }
+            guard let identity, self.isWanted, self.plan == nil else { return }
             self.identity = identity
-            self.plans = [:]
+            self.plan = RemoteAlertPlan(prefix: RemoteIdentity.alertPrefix(of: identity.id))
             self.observer = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { RemoteHostAlerts.shared.lookSoon() }
             }
@@ -83,16 +83,13 @@ final class RemoteHostAlerts {
         timer = nil
         observer.map(NotificationCenter.default.removeObserver)
         observer = nil
-        guard let plans else { return }
-        self.plans = nil
-        withdraw(plans.values.flatMap { plan in
-            var plan = plan
-            return plan.update(waiting: [], seen: []).withdraw
-        })
+        guard var plan else { return }
+        self.plan = nil
+        withdraw(plan.update(waiting: [], seen: []).withdraw)
     }
 
     private func lookSoon() {
-        guard plans != nil, !lookScheduled else { return }
+        guard plan != nil, !lookScheduled else { return }
         lookScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             MainActor.assumeIsolated {
@@ -104,7 +101,7 @@ final class RemoteHostAlerts {
 
     /// Internal for the tests.
     func look(now: Date = Date()) {
-        guard var plans, let identity else { return }
+        guard let identity, plan != nil else { return }
         var waiting: [String: AgentPaneChat] = [:]
         for chat in ProjectSpaces.allChats {
             // (Of a private window, or an archived project, no phone hears.)
@@ -114,26 +111,10 @@ final class RemoteHostAlerts {
         }
         let isHere = !waiting.isEmpty && isPersonHere()
         let seen = isHere ? Set(waiting.keys) : Set(waiting.filter { _, chat in RemoteHost.shared.connections.contains { $0.watches(chat.projectKey) } }.keys)
-        let phones = phones
-        var over: [String] = [], next: Date?
-        // A phone that was removed or wants none any more: what it was told goes.
-        for device in plans.keys where !phones.contains(device) {
-            over += plans[device]?.update(waiting: [], seen: [], now: now).withdraw ?? []
-            plans[device] = nil
-        }
-        var new: [(alert: RemoteAlert, id: String, device: String)] = []
-        for device in phones {
-            var plan = plans[device] ?? RemoteAlertPlan(prefix: RemoteIdentity.alertPrefix(of: identity.id))
-            let step = plan.update(waiting: Set(waiting.keys), seen: seen, now: now)
-            plans[device] = plan
-            over += step.withdraw
-            next = [next, step.next].compactMap { $0 }.min()
-            for (key, id) in step.send { if let alert = waiting[key].flatMap(Self.alert) { new.append((alert, id, device)) } }
-        }
-        self.plans = plans
-        withdraw(over)
-        for (alert, id, device) in new { send(alert, id: id, to: device, from: identity) }
-        look(at: next, from: now)
+        guard let step = plan?.update(waiting: Set(waiting.keys), seen: seen, now: now) else { return }
+        withdraw(step.withdraw)
+        for (key, id) in step.send { if let alert = waiting[key].flatMap(Self.alert) { send(alert, id: id, to: phones, from: identity) } }
+        look(at: step.next, from: now)
     }
 
     private func look(at next: Date?, from now: Date) {
@@ -147,14 +128,13 @@ final class RemoteHostAlerts {
         }
     }
 
-    private func send(_ alert: RemoteAlert, id: String, to device: String, from identity: RemoteIdentity) {
-        let key = identity.alertKey(for: device)
-        guard let carrier, let sealed = key.seal(alert, id: id) else { return }
+    private func send(_ alert: RemoteAlert, id: String, to devices: [String], from identity: RemoteIdentity) {
+        guard let carrier, let post = RemoteAlertPost(alert, for: devices.map(identity.alertKey), id: id) else { return }
         let before = work
         work = Task { @MainActor in
             await before?.value
-            guard await !carrier.send(sealed, to: key.name, id: id) else { return }
-            self.plans?[device]?.failed(id)
+            guard await !carrier.send(post, id: id) else { return }
+            self.plan?.failed(id)
             self.lookSoon()
         }
     }
@@ -242,7 +222,7 @@ final class RemoteHostAlerts {
             try? await Task.sleep(for: self.tryDelay)
             self.trying.remove(device)
             let id = RemoteIdentity.alertPrefix(of: identity.id) + UUID().uuidString.lowercased()
-            self.send(RemoteAlert(title: "Alerts work", line: "This is how \(RemoteMac.name) tells you that an agent needs you."), id: id, to: device, from: identity)
+            self.send(RemoteAlert(title: "Alerts work", line: "This is how \(RemoteMac.name) tells you that an agent needs you."), id: id, to: [device], from: identity)
             try? await Task.sleep(for: .seconds(300))
             self.withdraw([id])
         }
