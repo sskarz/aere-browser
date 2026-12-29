@@ -22,6 +22,7 @@ struct BrowserRoot: View {
         BrowserView()
             .accessibilityHidden(isFirstRun)
             .overlay { if let firstRun = model.firstRun { BrowserFirstRunView(firstRun: firstRun) } }
+            .background { BrowserKeys() }
             .environment(model)
             .withoutStrip()
             .findsHomeRoom()
@@ -30,7 +31,6 @@ struct BrowserRoot: View {
             .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }
             .onChange(of: model.sidebar.spaces) { model.tidyPages() }
             .background { AppLookHolder(look: model.browser.look).accessibilityHidden(true) }
-            .background { BrowserKeys() }
             .onChange(of: model.browser.shelf.marks) { model.writeMarks() }
             .onChange(of: model.browser.look) { model.followLook() }
             .onChange(of: model.browser.websitesMatch) { model.followLook() }
