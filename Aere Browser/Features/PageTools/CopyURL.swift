@@ -273,7 +273,7 @@ extension BrowserWindowController {
     }
 
     private func copyURL(_ url: URL?, profile: TabProfile?) {
-        let anchor = rootView.container.convert(rootView.container.cardRect, to: rootView)
+        let anchor = rootView.seenPage
         guard let url else {
             AereSound.beep()
             CopiedToastView.show("Nothing to copy", detail: "This page has no address.", success: false, in: rootView,

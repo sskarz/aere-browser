@@ -150,6 +150,7 @@ private struct BrowserView: View {
                 switch sheet {
                 case .settings: BrowserSettings()
                 case .library: LibraryScreen()
+                case .downloads: NewestDownloads()
                 case .join: JoinScreen()
                 case .feed: FeedScreen()
                 }

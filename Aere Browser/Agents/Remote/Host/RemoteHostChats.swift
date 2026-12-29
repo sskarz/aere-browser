@@ -153,6 +153,7 @@ enum RemoteHostChats {
             let entries = ProjectChatStore.kinds(record.entries).enumerated().map { index, saved in
                 var entry = AgentPaneEntry(id: index, kind: saved.kind)
                 entry.from = saved.from
+                entry.foldsAnswer = saved.folds
                 return RemoteOut.entry(entry)
             }
             let agentName = AereAgent(kind: record.kind).displayName
