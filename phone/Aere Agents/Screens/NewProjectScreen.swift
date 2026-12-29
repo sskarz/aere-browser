@@ -60,7 +60,7 @@ private struct NameBox: View {
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
                     TextField(hint, text: $app[box].text, prompt: Text(verbatim: hint).foregroundStyle(Color.inkSoft)).focused($isFocused).accessibilityLabel("Name")
-                        .realKeys { key in
+                        .realKeys($isFocused) { key in
                             if key == .send, isOn { Task { await app.makeProject() } }
                             return key == .send
                         }

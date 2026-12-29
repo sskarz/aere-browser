@@ -602,7 +602,7 @@ private struct WriteBox: View {
                 VStack(alignment: .leading, spacing: 0) {
                     FileTiles(box: box)
                     TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 3 : 8)).focused($isWriting).accessibilityLabel(placeholder)
-                        .realKeys { app.press($0, in: box, setup: setup, open: { asks.wrappedValue = $0 }) { if maySend { sendIt() } } }
+                        .realKeys($isWriting, stays: { app.isOnTop(box) && (setup == nil || setup == .commands) }) { app.press($0, in: box, setup: setup, open: { asks.wrappedValue = $0 }) { if maySend { sendIt() } } }
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
                         .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }

@@ -146,7 +146,7 @@ struct WritingBox: View {
         // On its side, above a keyboard, the largest letters would leave no line of it to see.
         .dynamicTypeSize(...(room == .compact ? DynamicTypeSize.accessibility1 : .accessibility5))
         .focused(isWriting)
-        .realKeys { key in
+        .realKeys(isWriting, stays: { send == nil }) { key in
             if key == .send { if let send { send() } else { Keyboard.insertLine() } }
             return key == .send
         }
