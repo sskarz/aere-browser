@@ -74,7 +74,7 @@ struct MacHeading: View {
             MacMark(link: link, side: 24)
             Text(link.name).font(.headline).accessibilityAddTraits(.isHeader)
             if link.trouble != nil {
-                Button { app.showMacs() } label: { Text("Away").font(.subheadline).soft().frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
+                Button { app.showSettings() } label: { Text("Away").font(.subheadline).soft().frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
                     .buttonStyle(.press).padding(.vertical, -11).accessibilityLabel("\(link.name) is away").transition(.opacity)
             }
         }
@@ -108,7 +108,7 @@ private struct ProjectRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if project.isMuted == true { PenMark(.mute, side: 16).soft().transition(.opacity) }
             ZStack(alignment: .trailing) {
-                if isFresh, project.isWorking { InkLine().frame(width: 44, height: 14).transition(.opacity) }
+                if isFresh, project.isWorking { InkTrail().frame(width: 44, height: 14).accessibilityHidden(true).transition(.opacity) }
                 else if needs { NeedDot().transition(.scale.combined(with: .opacity)) }
                 else { PenMark(.next, side: 15).opacity(0.5).transition(.opacity) }
             }

@@ -98,11 +98,13 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(offered.map(\.id), ["model", "mode", "effort"])
         XCTAssertEqual(offered[0].choices.count, RemoteOption.maxChoices)
         XCTAssertEqual(offered[1].choices.filter { $0.onlyThere == true }.map(\.value), ["bypass"])
-        func problem(_ picks: [String: String], in offered: [RemoteOption]) -> String? { RemoteHostOptions.problem(with: picks, in: offered, agent: "Copilot") }
+        func problem(_ picks: [String: String], isSure: Bool = false, in offered: [RemoteOption]) -> String? { RemoteHostOptions.problem(with: picks, isSure: isSure, in: offered, agent: "Copilot") }
         XCTAssertNil(problem(["model": "m1", "mode": "plan"], in: offered))
         XCTAssertNil(problem(["model": "gone"], in: offered), "another model only answers differently")
         XCTAssertEqual(problem(["mode": "bypass"], in: offered), RemotePhoneLimits.onlyOnTheMac)
+        XCTAssertNil(problem(["mode": "bypass"], isSure: true, in: offered), "the person was warned")
         XCTAssertNotNil(problem(["mode": "gone"], in: offered))
+        XCTAssertNotNil(problem(["mode": "gone"], isSure: true, in: offered))
         XCTAssertNotNil(problem(["mode": "plan"], in: []), "nobody knows what it would start in")
         XCTAssertNil(problem([:], in: []))
     }

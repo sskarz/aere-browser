@@ -137,10 +137,10 @@ final class KeepWorkingActions: NSObject {
         guard let key = sender.representedObject as? ObjectIdentifier, let chat = ProjectSpaces.chat(key), show(chat) else { return open() }
     }
 
-    /// A click on the notification of a chat's question ("aere.keepWorking.question.<chat>|<question>", and a project's own). False:
-    /// it isn't one, or the chat is gone.
+    /// A click on the notification of a chat's question ("aere.keepWorking.question.<chat>|<question>", and a project's own), or of
+    /// a thread that is stuck. False: it isn't one, or the chat is gone.
     func follow(note: String?) -> Bool {
-        let prefixes = ["aere.keepWorking.question.", "aere.project.question."]
+        let prefixes = ["aere.keepWorking.question.", "aere.project.question.", "aere.project.stuck."]
         guard let note, let prefix = prefixes.first(where: note.hasPrefix),
               let key = UUID(uuidString: String(note.dropFirst(prefix.count).prefix { $0 != "|" })),
               let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key }) else { return false }

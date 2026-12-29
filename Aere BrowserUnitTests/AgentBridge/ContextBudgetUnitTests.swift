@@ -37,6 +37,8 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         static let skillDescriptionCharacters = ProjectSkill.maxDescriptionCharacters
         /// A batch of six thread notes with the longest outcomes.
         static let noteBatch = 800
+        /// (2026-12-29) What a batch says on top while many other threads work.
+        static let noteWhileOthersWork = 90
         /// (2026-12-17, lean agent tools PR 2) The two listed browser tools plus the base instructions (was ≈ 1,800 for
         /// the 21 tools alone).
         static let browserTools = 650
@@ -191,6 +193,10 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         let batch = tokens(ProjectInbox.noteMessage(lines))
         print("AGENT-METRIC context.notes six=\(batch)")
         XCTAssertLessThanOrEqual(batch, Budget.noteBatch)
+        let words = ProjectInbox.tellNow(atWork: (10...59).map { "t\($0)" }, owes: false, isUrgent: false, hasProblem: false, isDue: false).words
+        let more = tokens(ProjectInbox.noteMessage(lines, now: words)) - batch
+        print("AGENT-METRIC context.notes whileOthersWork=\(more)")
+        XCTAssertLessThanOrEqual(more, Budget.noteWhileOthersWork)
     }
 
     /// The fixtures tools/context-budget/measure.mjs replays: exactly what Aere sends, so the live measurement can't

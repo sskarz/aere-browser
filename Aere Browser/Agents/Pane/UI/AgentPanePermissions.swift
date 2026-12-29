@@ -72,6 +72,12 @@ enum AgentPanePermissionDefault: String, CaseIterable {
     /// (2026-12-27) New chats with this agent start in `mode`, one of its own (nil: whatever its own settings say).
     static func setUsual(_ mode: String?, for kind: AgentPaneAgentKind) {
         AereSettings.shared.defaults.set(mode ?? agentDefault.rawValue, forKey: usualKey(kind))
+        NotificationCenter.default.post(name: AereSettings.didChangeNotification, object: AereSettings.shared)
+    }
+
+    /// Its new chats start as its own settings say.
+    static func keepsOwn(_ kind: AgentPaneAgentKind) -> Bool {
+        (AereSettings.shared.defaults.string(forKey: usualKey(kind)) ?? current.rawValue) == agentDefault.rawValue
     }
 
     /// The mode new chats with this agent start in: the person's pick for it while it still offers that, else what fits `current`.

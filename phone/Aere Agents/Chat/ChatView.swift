@@ -78,7 +78,7 @@ struct ChatView: View {
 
     /// Its agent has to be signed in first, or somebody does it right now. (Not where another one was picked to go on.)
     private var signsIn: String? {
-        guard let agent = chat.flatMap(link.agent(of:)) ?? link.project(project)?.coordinator?.agent, app.nextAgent(of: chat) == nil, shown?.state.closed == nil else { return nil }
+        guard let agent = chat.flatMap({ link.nextAgent(in: $0)?.agent ?? link.agent(of: $0) }) ?? link.project(project)?.coordinator?.agent, app.nextAgent(of: chat) == nil, shown?.state.closed == nil else { return nil }
         return link.needsSignIn(agent) || link.signIn(of: agent) != nil ? agent : nil
     }
 
@@ -114,8 +114,8 @@ struct ChatView: View {
         weak var scroll: UIScrollView?
         /// The end of the page was in sight, before the page got another height too.
         var isAtEnd = true
-        /// Where the page ended before it last grew, and the lowest there was to see: without the keyboard.
-        var end: CGFloat = 0, bottom: CGFloat = 0
+        /// Or next to it: what comes in below is looked at.
+        var isClose = true
         /// Where the newest line ends.
         var newest: CGFloat = 0
         var isFar = false
@@ -123,6 +123,8 @@ struct ChatView: View {
         var gap: CGFloat = 0, wasNear: Bool?
         /// Until then the end stays in sight, however often the box grows: the chips come a moment after the files.
         var follows = Date.distantPast
+        /// It goes along with its end until somebody moves it up. The lowest place it had since it was there, and whether it is on its way back.
+        var keepsEnd = true, lowest: CGFloat = 0, returns = false
         var isUnderFinger: Bool { scroll.map { $0.isTracking || $0.isDecelerating } == true }
         /// How high each row is.
         var rows: [AnyHashable: CGFloat] = [:]
@@ -149,7 +151,10 @@ struct ChatView: View {
                             Text("What should it do?").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.top, 70)
                         }
                         if there == nil, let chat, let earlier = link.earlier(of: chat) { PickUpLine(before: earlier.agentName, now: agentName(of: chat)) }
-                        if !outgoing.isEmpty { VStack(spacing: 8) { ForEach(outgoing) { OutgoingView(link: link, message: $0).environment(\.chatRow, $0.id) } }.padding(.top, spaceToMessage) }
+                        // The agent that goes on in a project's chat, until its Mac says that line. (22 is what `Row` has above it.)
+                        let next = chat.flatMap(link.nextAgent(in:))
+                        if let next, let there { PickUpLine(before: there.state.agentName, now: name(of: next.agent), isNew: true).padding(.top, 7) }
+                        if !outgoing.isEmpty { VStack(spacing: 8) { ForEach(outgoing) { OutgoingView(link: link, message: $0).environment(\.chatRow, $0.id) } }.padding(.top, next == nil ? spaceToMessage : 0) }
                         if let signsIn { SignInCard(link: link, agent: signsIn, chat: chat).id("sign in \(signsIn)").transition(.opacity) }
                         if let line = UpdateLine(link) { line.transition(.opacity) }
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
@@ -166,7 +171,6 @@ struct ChatView: View {
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
                     .id(Self.all)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
-                        seen.end = new.height == old.height ? new.maxY : old.maxY
                         seen.newest = new.maxY
                         // While it only scrolls nothing came, or it isn't laid out yet.
                         if seen.first != nil, new.height == old.height { return }
@@ -184,14 +188,34 @@ struct ChatView: View {
                         seen.follows = .now + 1
                         rises += 1
                     }
-                    seen.bottom = old.width == new.width ? max(seen.bottom, new.maxY) : new.maxY
                 }
                 // (The room at the bottom is left out: for a moment it is wrong while the keyboard comes and goes.)
                 .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { was, now in
                     let before = abs(was.contentSize.height - now.contentSize.height) < 1 ? now : was
                     // (Here `containerSize` is without the insets: measured, 0 at the very end, with the keyboard too.)
-                    seen.isAtEnd = before.contentSize.height - before.contentOffset.y - before.contentInsets.top - before.containerSize.height < 1
+                    let beforeGap = before.contentSize.height - before.contentOffset.y - before.contentInsets.top - before.containerSize.height
+                    (seen.isAtEnd, seen.isClose) = (beforeGap < 1, beforeGap < 60)
                     seen.gap = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height
+                    // When words come, iOS may say where the page goes and leave it where it is, most of all under a finger. From then on it doesn't
+                    // hold the end any more. (So by the place it really has.)
+                    let y = (seen.scroll?.contentOffset.y ?? now.contentOffset.y) + min(seen.gap, 0), hasSameRoom = was.containerSize == now.containerSize && was.contentInsets == now.contentInsets
+                    if seen.gap < 4, seen.keepsEnd || !seen.isUnderFinger || !hasSameRoom || y >= seen.lowest - 4 { (seen.lowest, seen.keepsEnd) = (y, true) }
+                    else if unfolds != nil || hasSameRoom && y < seen.lowest - 4 { seen.keepsEnd = false }
+                    else { seen.lowest = hasSameRoom ? max(seen.lowest, y) : y }
+                    if seen.keepsEnd, seen.gap >= 4, !seen.returns {
+                        seen.returns = true
+                        Task {
+                            // (What moves already may get there by itself.)
+                            try? await Task.sleep(for: .milliseconds(150))
+                            for _ in 0..<3 {
+                                while seen.isUnderFinger { try? await Task.sleep(for: .milliseconds(50)) }
+                                guard seen.keepsEnd, seen.gap >= 4 else { break }
+                                rises += 1
+                                try? await Task.sleep(for: .milliseconds(450))
+                            }
+                            seen.returns = false
+                        }
+                    }
                     seen.isFar = seen.gap > 260
                     if was.contentSize.height != now.contentSize.height, seen.last != entries.last || seen.going != outgoing.count {
                         (seen.last, seen.going, seen.came) = (entries.last, outgoing.count, .now)
@@ -222,7 +246,7 @@ struct ChatView: View {
                 // (What came without making the page higher.)
                 .onChange(of: entries.last) { (seen.last, seen.came) = (entries.last, .now) }
                 // Earlier ones came: what was at the top stays there.
-                .onChange(of: jumps) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
+                .onChange(of: jumps) { (seen.keepsEnd, seen.lowest) = (true, -.infinity); withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 .onChange(of: rises) { withAnimation(Feel.panel.moving(isCalm) ?? .fade) { page.scrollTo(Self.all, anchor: .bottom) } }
                 // Files make the box higher, and iOS's own page to pick them on was over this one: what is known of the end may be from before it.
                 .onChange(of: app.picksFrom) { if app.picksFrom != nil { seen.wasNear = app.picksFor == box && seen.gap < 60 } }
@@ -252,14 +276,14 @@ struct ChatView: View {
                     }
                 }
                 // A question comes in below: to it, unless the person reads further up.
-                .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.end - seen.bottom < 150 { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
+                .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.keepsEnd || seen.isClose { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // The line broke: said at the end, which the box and the keyboard may cover.
-                .onChange(of: link.troubleText) { old, new in if new != nil, old == nil || seen.end - seen.bottom < 150 { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
+                .onChange(of: link.troubleText) { if link.troubleText != nil, seen.keepsEnd || seen.isClose { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // It didn't get there: what can be done about it stands below it.
-                .onChange(of: outgoing.last?.problem != nil) { if outgoing.last?.problem != nil, seen.end - seen.bottom < 150 { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
+                .onChange(of: outgoing.last?.problem != nil) { if outgoing.last?.problem != nil, seen.keepsEnd || seen.isClose { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // Sent from further up: to the new message.
                 .onChange(of: outgoing.map(\.id)) { old, new in
-                    if let last = new.last, !old.contains(last) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
+                    if let last = new.last, !old.contains(last) { (seen.keepsEnd, seen.lowest) = (true, -.infinity); withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 }
                 // Another agent picked it up here: iOS may keep the place from before the new line and message.
                 .onChange(of: chat) {
@@ -340,9 +364,9 @@ struct ChatView: View {
 
     /// Of a chat its Mac hasn't got yet.
     private func agentName(of chat: UUID) -> String? {
-        let kind = link.start(of: chat)?.agent
-        return link.agents?.first { $0.kind == kind }?.name ?? kind ?? link.thread(chat)?.agentName
+        link.start(of: chat)?.agent.map(name(of:)) ?? link.thread(chat)?.agentName
     }
+    private func name(of kind: String) -> String { link.agents?.first { $0.kind == kind }?.name ?? kind }
 
     private var jump: some View {
         Button { jumps += 1 } label: { PenMark(.down, side: 17, weight: 2.6).foregroundStyle(Color.ink).frame(width: 40, height: 40).onInk(corner: 20, shadow: 3).frame(width: 48, height: 48).contentShape(.rect) }
@@ -557,12 +581,13 @@ private struct WriteBox: View {
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && app.files(in: box).isEmpty }
 
     var body: some View {
-        let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), agent = nextKind(next) ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
+        // `goes`: the agent that a message on its way brings to this chat of a project.
+        let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), goes = chat.flatMap { link.nextAgent(in: $0)?.agent }, agent = nextKind(next) ?? goes ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
         // Of a new chat its Mac hasn't got yet: what was picked for it here.
         let start = state != nil ? nil : chat.flatMap { link.start(of: $0) }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy ?? before?.isOwnCopy
         // The agent that just took over here, until its Mac says how it works: the chips stay as they were.
-        let its = chat.flatMap { link.options(in: $0) }, taking = next == nil && its == nil && chat.map { app.wentOn[$0] != nil && !link.couldGoOn(from: $0) } == true ? agent.map { Addressee.agent(mac: link.id, $0) } : nil
-        let options = next == nil && taking == nil ? its ?? [] : app.options(of: next ?? taking), folder = (state?.folder ?? start?.folder ?? before?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
+        let its = chat.flatMap { link.options(in: $0) }, taking = next == nil && (goes != nil || its == nil && chat.map { (app.wentOn[$0] != nil || app.tookOver[$0] == agent) && !link.couldGoOn(from: $0) } == true) ? agent.map { Addressee.agent(mac: link.id, $0) } : nil
+        let options = next == nil && taking == nil ? its ?? [] : app.options(in: box, of: next ?? taking), folder = (state?.folder ?? start?.folder ?? before?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
         // On a phone on its side, over the keyboard, there is room for the files or for how it works.
         let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
@@ -583,6 +608,19 @@ private struct WriteBox: View {
         let cueComes = link.isCurrent && state?.status == "working" && state?.turnSeconds != nil && state?.ask == nil && hasRoomAbove && !isOverKeyboard && setup == nil && height != .compact
         // The to-do list he looks over leaves at once as the keyboard comes: he would hang in the air.
         let isCueAlone = hasKeyboard && !steps.isEmpty
+        let maySend = !isEmpty && app.coming[box]?.isEmpty != false && chat.map(link.isTakingBack) != true && (next == nil || mayGoOn)
+        let sendIt: () -> Void = {
+            if app.runsCommand(in: box, open: { asks.wrappedValue = $0 }) { return }
+            // (As any other message: the keyboard stays.)
+            let text = app.spelled(draft, in: box)
+            if let chat, next != nil {
+                draft = ""
+                app.goOn(from: chat, in: box, with: text)
+            } else {
+                send(text)
+                draft = ""
+            }
+        }
         VStack(alignment: .leading, spacing: 5) {
             // (The room over the keyboard is for what is said.)
             if !steps.isEmpty, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }
@@ -590,6 +628,7 @@ private struct WriteBox: View {
                 VStack(alignment: .leading, spacing: 0) {
                     FileTiles(box: box)
                     TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 3 : 8)).focused($isWriting).accessibilityLabel(placeholder)
+                        .realKeys($isWriting, stays: { app.goesOnWriting(in: box, setup: setup) }) { app.press($0, in: box, setup: setup, open: { asks.wrappedValue = $0 }) { if maySend { sendIt() } } }
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
                         .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }
@@ -610,21 +649,9 @@ private struct WriteBox: View {
                 .overlay(alignment: .bottomTrailing) {
                     HStack(spacing: -8) {
                         // What is written while it works waits in line. Stop stays beside it.
-                        if canStop, let chat { StopButton(link: link, chat: chat, isQuiet: !isEmpty, height: hasChips ? 48 : tall).transition(.scale(scale: 0.6).combined(with: .opacity)) }
+                        if canStop, let chat { StopButton(link: link, chat: chat, isQuiet: !isEmpty, height: hasChips ? 48 : tall, hasKey: app.isOnTop(box) && (app.panel == nil || isMine)).transition(.scale(scale: 0.6).combined(with: .opacity)) }
                         if !canStop || !isEmpty {
-                            SendButton(isOn: !isEmpty && app.coming[box]?.isEmpty != false && chat.map(link.isTakingBack) != true && (next == nil || mayGoOn), height: hasChips ? 48 : tall) {
-                                if app.runsCommand(in: box, open: { asks.wrappedValue = $0 }) { return }
-                                // (As any other message: the keyboard stays.)
-                                let text = app.spelled(draft, in: box)
-                                if let chat, next != nil {
-                                    draft = ""
-                                    app.goOn(from: chat, with: text)
-                                } else {
-                                    send(text)
-                                    draft = ""
-                                }
-                            }
-                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                            SendButton(isOn: maySend, height: hasChips ? 48 : tall, action: sendIt).transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     }
                     .animation(.fade, value: isEmpty)
@@ -651,8 +678,14 @@ private struct WriteBox: View {
         .onChange(of: steps.isEmpty) { if steps.isEmpty, setup == .steps { setup = nil } }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
         .standsAtBottom()
+        .onChange(of: setup != nil) { if setup != nil { app.openCard = (own, { setup = nil }) } else if app.openCard?.box == own { app.openCard = nil } }
+        .background { if app.isAtRest(at: box) { ShortcutKey(name: "Write", key: .return, with: []) { isWriting = true } } }
         .onChange(of: isWriting) {
-            guard isWriting else { return }
+            guard isWriting else {
+                // (With a real keyboard there may never have been one on the screen, which would go.)
+                if isMine, keyboard == 0 { app.writer = nil }
+                return
+            }
             // From the box beside it: the keyboard stays, and they have a motion of their own.
             let stays = setup == .commands ? setup : nil
             app.leaveCommands()
@@ -664,6 +697,7 @@ private struct WriteBox: View {
         .onChange(of: app.writer) { if setup == .commands, !isMine, app.writer != nil || app.writes != nil { setup = nil } }
         .onDisappear {
             if isMine { app.writer = nil }
+            if app.openCard?.box == own { app.openCard = nil }
             // Back on the page he comes as at the beginning.
             cue?.show(.init())
         }
@@ -703,6 +737,8 @@ private struct StopButton: View {
     /// Send is beside it.
     let isQuiet: Bool
     let height: CGFloat
+    /// A real keyboard's ⌘. is for this one.
+    let hasKey: Bool
     @State private var isAsking = false
     @State private var isSending = false
     @State private var problem: String?
@@ -713,6 +749,7 @@ private struct StopButton: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 52, height: height).contentShape(.rect)
         }
         .buttonStyle(.press)
+        .keyboardShortcut(hasKey ? KeyboardShortcut(".", modifiers: .command) : nil)
         .disabled(isSending || !link.isOn)
         .accessibilityLabel("Stop")
         .alert("Stop it?", isPresented: $isAsking) {
@@ -727,6 +764,7 @@ private struct StopButton: View {
         }
         .alert("It may still be running", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) { Button("OK") {} } message: { Text(problem ?? "") }
         .inkQuestion()
+        .coversPages(isAsking || problem != nil)
     }
 }
 

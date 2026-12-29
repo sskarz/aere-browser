@@ -30,8 +30,13 @@ struct NoteLine: View {
     private var count: Int { steps.reduce(0) { $0 + ($1.activity.map { $0.tools.count + max(0, $0.dropped) } ?? 0) } }
     /// How long it thought, where that is all it did.
     private var thought: String? { count == 0 ? steps.first { $0.activity != nil }.map(PhoneText.activity) : nil }
-    private var around: String? { count > 0 ? "\(count) \(count == 1 ? "step" : "steps")" : thought }
-    private var opens: Bool { line.hasMore || count > 0 || steps.contains { PhoneText.savedSteps($0) != nil } }
+    /// What it wrote while other threads still worked.
+    private var replies: Int { steps.count { $0.kind == "agent" } }
+    private var around: String? {
+        let parts = [count > 0 ? "\(count) \(count == 1 ? "step" : "steps")" : thought, replies == 0 ? nil : replies == 1 ? "reply" : "\(replies) replies"].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+    private var opens: Bool { line.hasMore || count > 0 || replies > 0 || steps.contains { PhoneText.savedSteps($0) != nil } }
     /// One of its threads waits for the person, maybe for something that only stands on the Mac.
     private var needs: Bool { link.isCurrent && line.threads.contains { $0.id.flatMap(link.thread)?.group == "needsYou" } }
     /// The one thread it is about, where there is nothing more to it.

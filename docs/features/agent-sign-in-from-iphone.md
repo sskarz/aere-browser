@@ -27,7 +27,7 @@ It may start a sign-in, not choose it. The Mac holds it to this (`RemoteHostSign
   If the agent doesn't say whose it is now, the sign-in counts as failed and is looked at again when the phone comes back. The first look is when a phone connects, or the agent answers with a phone allowed: before that nothing is known to compare with.
   Antigravity and OpenCode don't say whose it is.
 - One sign-in for each agent, which belongs to the phone that began it. Eight tries in ten minutes, a minute to name the page, a quarter of an hour in all. Removing the phone on the Mac ends it, and so does signing in there.
-- Never: signing out, picking another way, adding a key, the sign-ins of a project's tools.
+- Never: picking another way, the sign-ins of a project's tools. A key of the person's own is something else, in Settings ([more](own-api-keys.md)).
 - Neither the address nor a code is logged or kept.
 
 Face ID is asked by the app. The Mac gets no proof of it, as with "Allow Once".

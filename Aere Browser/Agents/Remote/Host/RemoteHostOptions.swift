@@ -11,8 +11,9 @@ import Foundation
 
 @MainActor
 enum RemoteHostOptions {
-    static func wire(_ options: [AgentChatConfigOption], of kind: AgentPaneAgentKind) -> [RemoteOption] {
-        let permission = AgentPanePermissionDefault.option(in: options)?.id
+    /// `usual`: also the mode that chats begun here start in, where a phone has to be asked first (`RemoteOption.usual`).
+    static func wire(_ options: [AgentChatConfigOption], of kind: AgentPaneAgentKind, usual saysUsual: Bool = false) -> [RemoteOption] {
+        let agent = kind, permission = AgentPanePermissionDefault.option(in: options)?.id
         let usual = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.predicted(for: kind, mustAsk: true))?.currentValue
         return options.compactMap { option in
             guard !option.isBoolean, !option.choices.isEmpty else { return nil }
@@ -26,14 +27,22 @@ enum RemoteHostOptions {
             if !choices.contains(where: { $0.value == option.currentValue }) {
                 choices.insert(RemoteOption.Choice(value: option.currentValue, name: option.currentName, onlyThere: kind == "mode" ? true : nil, pay: option.currentPay), at: 0)
             }
-            return RemoteOption(id: option.id, name: option.name, kind: kind, value: option.currentValue, choices: choices)
+            let here = saysUsual && kind == "mode" ? usualOnlyHere(of: agent, in: option) : nil
+            return RemoteOption(id: option.id, name: option.name, kind: kind, value: option.currentValue, choices: choices, usual: here)
         }
+    }
+
+    /// The mode the person's new chats with this agent start in, if it is one that a phone's don't start in by themselves.
+    static func usualOnlyHere(of kind: AgentPaneAgentKind, in option: AgentChatConfigOption) -> String? {
+        let usual = AgentPanePermissionDefault.usual(for: kind, in: option)
+        return usual == AgentPanePermissionDefault.usual(for: kind, in: option, mustAsk: true) ? nil : usual
     }
 
     /// Why a new chat can't be set up like that. What it offers may have changed since the phone heard it: without a model that is gone it only
     /// answers differently, but without the mode the person picked it could do more than they meant.
-    static func problem(with picks: [String: String], in offered: [RemoteOption], agent: String) -> String? {
-        for option in offered { if let value = picks[option.id], option.takes(value), !RemotePhoneLimits.mayPick(value, for: option) { return RemotePhoneLimits.onlyOnTheMac } }
+    /// `isSure`: the person was warned of a mode that may ask nothing.
+    static func problem(with picks: [String: String], isSure: Bool, in offered: [RemoteOption], agent: String) -> String? {
+        for option in offered { if let value = picks[option.id], option.takes(value), !RemotePhoneLimits.mayPick(value, for: option, isSure: isSure) { return RemotePhoneLimits.onlyOnTheMac } }
         let isModeGone = if let mode = offered.first(where: { $0.kind == "mode" }) { picks[mode.id].map { !mode.takes($0) } ?? false }
             else { picks.keys.contains { id in !offered.contains { $0.id == id } } }
         return isModeGone ? "\(agent) doesn\u{2019}t offer that mode any more. Pick again in a new chat." : nil
@@ -160,9 +169,9 @@ enum RemoteHostOptions {
     }
 
     /// As picked in the chat's own chips. Answered once the agent has taken it, so that a message sent right after it goes with it.
-    static func pick(_ value: String, for id: String, in chat: AgentPaneChat) async -> String? {
+    static func pick(_ value: String, for id: String, isSure: Bool, in chat: AgentPaneChat) async -> String? {
         guard let option = wire(chat.shownOptions, of: chat.choice.kind).first(where: { $0.id == id }), option.takes(value) else { return "This chat doesn\u{2019}t offer that any more." }
-        guard RemotePhoneLimits.mayPick(value, for: option) else { return RemotePhoneLimits.onlyOnTheMac }
+        guard RemotePhoneLimits.mayPick(value, for: option, isSure: isSure) else { return RemotePhoneLimits.onlyOnTheMac }
         // As long as an agent may take for it.
         let end = Date().addingTimeInterval(35)
         func isSet() -> Bool { chat.shownOptions.first { $0.id == id }?.currentValue == value }

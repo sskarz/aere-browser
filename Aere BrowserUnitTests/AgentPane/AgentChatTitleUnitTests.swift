@@ -106,7 +106,7 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
         let chat = AgentPaneChat(choice: claude, resume: AgentPaneResume(id: "s1", cwd: "/tmp/site", title: "Login page error"))
         defer { chat.close() }
         let message = "please have a look at the login page, it shows an error"
-        chat.restoredEntries = [(kind: .user(text: message, context: nil), from: nil, note: nil, typed: nil)]
+        chat.restoredEntries = [(kind: .user(text: message, context: nil), from: nil, note: nil, typed: nil, folds: false)]
         chat.showSavedEntries(drawn: false)
         chat.handle(.title(message))
         XCTAssertEqual(chat.title, "Login page error")

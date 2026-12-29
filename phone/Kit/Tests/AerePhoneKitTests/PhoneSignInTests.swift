@@ -42,7 +42,7 @@ final class PhoneSignInTests: XCTestCase {
     }
 
     private func asks(_ mac: FakeMac) -> [RemoteSignInAsk] { mac.requests.compactMap { if case .signIn(_, _, let ask) = $0 { ask } else { nil } } }
-    private func messages(_ mac: FakeMac) -> [String] { mac.requests.compactMap { if case .send(_, _, _, let text, _) = $0 { text } else { nil } } }
+    private func messages(_ mac: FakeMac) -> [String] { mac.requests.compactMap { if case .send(_, _, _, let text, _, _) = $0 { text } else { nil } } }
 
     @MainActor func testAMessageWaitsForTheSignInAndThenGoes() async throws {
         let mac = FakeMac(), link = known(mac, offers: [claude])
@@ -635,6 +635,28 @@ final class PhoneSignInTests: XCTestCase {
         XCTAssertEqual(link.signIn(of: "opencode")?.account, "OpenAI")
         link.stopSigningIn("opencode")
         macs.sleep()
+    }
+
+    /// Another agent was picked for a project's chat and has to be signed in first. The chat's own is picked again: nothing goes to the other one.
+    @MainActor func testTheChatsOwnAgentIsPickedAgain() async throws {
+        let codex = RemoteSignInOffer(agent: "codex", name: "Codex"), mac = FakeMac(), link = known(mac, offers: [codex]), next = RemoteNextAgent(agent: "codex", picks: [:])
+        mac[\.agents] = [RemoteAgent(kind: "claude", name: "Claude Code")]
+        mac[\.switchesProjectAgents] = true
+        link.wake()
+        link.watch(chat)
+        await wait("chat") { link.chats[self.chat] != nil && link.isFresh && link.needsSignIn("codex") }
+        link.send("Go on", project: project, chat: chat, next: next)
+        link.send("And the header", project: project, chat: chat)
+        await wait("both wait") { link.outgoing.count == 2 && link.outgoing.allSatisfy { $0.waits == true && $0.next == next } }
+        XCTAssertEqual(link.nextAgent(in: chat), next)
+        link.takeBackWaiting(in: chat, forAnother: true)
+        XCTAssertNil(link.nextAgent(in: chat))
+        XCTAssertEqual(link.draft(project: project, chat: chat), "Go on\n\nAnd the header")
+        XCTAssertEqual(messages(mac), [])
+        link.send("Go on", project: project, chat: chat)
+        await wait("to its own") { self.messages(mac) == ["Go on"] }
+        XCTAssertTrue(mac.requests.allSatisfy { if case .send(_, _, _, _, _, let to) = $0 { to == nil } else { true } })
+        link.sleep()
     }
 
     /// Another agent took over below: what the first one refused was still said in vain, but it is nothing that waits for the new one.

@@ -106,6 +106,8 @@ final class AgentsSettingsPageView: SettingsFormView {
         // (Settings redesign) Sign in with ChatGPT is part of the Codex row, not a section of its own.
         accounts.onNeedsRelayout = { [weak self] in self?.connect.relayout() }
         connect.setAccessory(accounts, for: .codex) { [weak accounts] width in accounts?.height(forWidth: width) ?? 0 }
+        accounts.onCodex = { [weak self] in self?.keys.codex = $0 }
+        keys.onCodexChanged = { [weak self] in self?.accounts.refresh(forceCodex: true) }
         accounts.onSignedOut = { [weak self] in self?.connect.codexIsSignedOut = $0 }
         openCodeAccounts.onNeedsRelayout = { [weak self] in self?.connect.relayout() }
         openCodeAccounts.onAccounts = { [weak self] in self?.connect.openCodeAccounts = $0 }
@@ -113,9 +115,13 @@ final class AgentsSettingsPageView: SettingsFormView {
         connect.onSignInsChanged = { [weak self] in
             self?.accounts.refresh(forceCodex: true)
             self?.openCodeAccounts.refresh(force: true)
+            self?.keys.reload()
         }
-        // OpenCode's row says how many services it can use.
-        keys.onRowsChanged = { [weak self] rows in self?.connect.openCodeServices = rows.count }
+        // OpenCode's row says how many services it can use, the others' whether they have a key of their own.
+        keys.onRowsChanged = { [weak self] rows in
+            self?.connect.openCodeServices = rows.count { $0.agent == nil }
+            self?.connect.withOwnKey = Set(rows.compactMap(\.agent))
+        }
         browse.onToggleSites = { [weak self] in self?.sitesPressed() }
         sites.onSitesCounted = { [weak self] count in
             guard let self else { return }

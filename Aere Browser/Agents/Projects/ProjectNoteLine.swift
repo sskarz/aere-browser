@@ -101,8 +101,10 @@ struct ProjectNoteLine: Equatable {
         }
         var found: [Int: ProjectNoteLine] = [:]
         var run: [Int] = []
+        let folded = foldedAnswers(entries)
         for (index, entry) in entries.enumerated() {
             if case .activity = entry.kind { continue }
+            if folded.contains(entry.id) { continue }
             guard let note = note(of: entry) else {
                 run = []
                 continue
@@ -134,6 +136,22 @@ struct ProjectNoteLine: Equatable {
             }
         }
         return found
+    }
+
+    /// (2026-12-29, one message when the work is done) What the coordinator wrote while other threads still worked, by entry id: its
+    /// note is marked so (`AgentPaneEntry.foldsAnswer`). The note's line opens it.
+    static func foldedAnswers(_ entries: [AgentPaneEntry]) -> Set<Int> {
+        var folded: Set<Int> = [], folds = false
+        for entry in entries {
+            switch entry.kind {
+            case .user: folds = entry.foldsAnswer
+            // (It asked the person in that turn: what it says to the answer is for them.)
+            case .card(let card): if case .answered = card.kind { folds = false }
+            case .agent where folds: folded.insert(entry.id)
+            default: continue
+            }
+        }
+        return folded
     }
 
     /// Whether `entry` is drawn as (part of) a note line. A thread's message is one in the coordinator's chat only: other
@@ -194,6 +212,8 @@ struct ProjectNoteLine: Equatable {
 
     /// `AgentPaneCard.Kind.ended`'s `how` for a thread whose plan the person declined.
     static let planDeclined = "Plan declined"
+    /// And for one that reported that it can't go on.
+    static let stuck = "Stuck"
 
     var pieces: [Piece] {
         let one = threads.count == 1
@@ -213,10 +233,11 @@ struct ProjectNoteLine: Equatable {
         case .ended(how: Self.planDeclined):
             return names() + [.text(one ? " waits for you: you declined its plan" : " wait for you: you declined their plans")]
         case .ended(let how):
-            guard how == "Failed" else { return names() + [.text(" \(how.lowercased()) without a report")] }
+            guard how == "Failed" || how == Self.stuck else { return names() + [.text(" \(how.lowercased()) without a report")] }
             // Why, when there's one: nobody else says it here.
             let why = one ? AgentAttentionCaption.singleLine(threads[0].words, limit: 200) : ""
-            return names() + [.text(why.isEmpty ? " failed" : " failed: \(why)")]
+            let what = how != Self.stuck ? " failed" : one ? " is stuck" : " are stuck"
+            return names() + [.text(why.isEmpty ? what : "\(what): \(why)")]
         case .wrote:
             return names() + [.text(": " + AgentAttentionCaption.singleLine(threads[0].words, limit: 200))]
         case .told(let date):
@@ -272,11 +293,15 @@ struct ProjectNoteLine: Equatable {
 
     /// "Reading what t2 found": the coordinator's turn is about notes it just got, and it hasn't written anything yet.
     static func reading(_ entries: [AgentPaneEntry]) -> String? {
+        var wrote = false
         for entry in entries.reversed() {
             switch entry.kind {
-            case .agent(let text) where !text.isEmpty: return nil
+            case .agent(let text) where !text.isEmpty: wrote = true
+            case .card(let card): if wrote, case .answered = card.kind { return nil }
             case .user:
                 if entry.joinedTurn { continue }  // (Codex's questions) an answer given meanwhile
+                // (What is folded away doesn't show: it still reads.)
+                if wrote, !entry.foldsAnswer { return nil }
                 guard entry.from == AgentPaneChat.aereNoteSource, let threads = note(of: entry)?.threads, !threads.isEmpty else { return nil }
                 switch threads.count {
                 case 1: return "Reading what \(threads[0].name) found"
@@ -327,6 +352,8 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     /// "· 2 steps": what the agent did around the note, opened under the line (the transcript gives them, `showSteps`). Identifier `aere.agentPane.activity.<the first one's entry id>`.
     let stepsButton = NSButton(title: "", target: nil, action: nil)
     private(set) var steps: [AgentPaneActivityRow] = []
+    /// What the coordinator wrote about the note while other threads still worked, opened with the steps.
+    private(set) var answers: [AgentPaneAgentRow] = []
     /// What a thread wrote, when the line cuts it: a press on its words unfolds all of them under the line. (It lies over them.)
     let wordsButton = NSButton(title: "", target: nil, action: nil)
     private let words = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13))
@@ -357,21 +384,23 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     override func restyle() {
         super.restyle()
         apply()
-        showSteps(steps)
+        showSteps(steps, answers)
     }
 
-    /// The steps the line opens (none: it has no "· 2 steps").
-    func showSteps(_ steps: [AgentPaneActivityRow]) {
+    /// The steps and answers the line opens (none: it has no "· 2 steps").
+    func showSteps(_ steps: [AgentPaneActivityRow], _ answers: [AgentPaneAgentRow] = []) {
         self.steps = steps
-        stepsButton.isHidden = steps.isEmpty
-        guard let first = steps.first else {
+        self.answers = answers
+        stepsButton.isHidden = steps.isEmpty && answers.isEmpty
+        guard let first = steps.first ?? answers.first else {
             // (Another note, or the steps' own line, has the identifier now.)
             stepsButton.identifier = nil
             stepsButton.setAccessibilityIdentifier(nil)
             return needsLayout = true
         }
         let count = steps.reduce(0) { $0 + $1.stepCount }
-        let title = count == 0 ? first.shortTitle : "\(count) step\(count == 1 ? "" : "s")"
+        let title = [count == 0 ? steps.first?.shortTitle : "\(count) step\(count == 1 ? "" : "s")",
+                     answers.isEmpty ? nil : answers.count == 1 ? "reply" : "\(answers.count) replies"].compactMap { $0 }.joined(separator: ", ")
         let words = NSAttributedString(string: "· " + title, attributes: [.font: font, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor])
         if stepsButton.attributedTitle != words { stepsButton.attributedTitle = words }
         ScribbleLabels.identify(stepsButton, AgentPaneActivityRow.toggleID(first.entry.id), label: title)
@@ -380,11 +409,14 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     }
 
     /// Any of them is open (steps under way open by themselves).
-    private var showsSteps: Bool { steps.contains(where: \.isExpanded) }
+    private var showsSteps: Bool { steps.contains(where: \.isExpanded) || answers.contains(where: \.isOpen) }
 
     @objc private func stepsPressed() {
         let open = !showsSteps
-        unfolding { steps.forEach { $0.setOpen(open) } }
+        unfolding {
+            steps.forEach { $0.setOpen(open) }
+            answers.forEach { $0.setOpen(open) }
+        }
         stepsButton.setAccessibilityValue(open ? "expanded" : "collapsed")
     }
 
