@@ -402,9 +402,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
 
         let sidebar = rootView.sidebar
-        sidebar.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
+        sidebar.onSelectTab = { [weak self] id in
+            self?.leaveLibrary()
+            self?.selectTab(id: id)
+        }
         sidebar.onCloseTab = { [weak self] id in self?.requestCloseTab(id: id) }
-        sidebar.onGoHome = { [weak self] id in self?.backToPinnedURL(id) }
+        sidebar.onGoHome = { [weak self] id in
+            self?.leaveLibrary()
+            self?.backToPinnedURL(id)
+        }
         sidebar.onToggleMute = { [weak self] id in self?.toggleMute(id) }
         sidebar.onNewTab = { [weak self] in self?.showCommandBar(.newTab) }
         sidebar.onActivateAddress = { [weak self] in self?.showCommandBar(.currentTab) }
@@ -415,7 +421,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             if id == self.agentTabsFolderRowID { self.toggleAgentTabsFolder() } else { self.toggleFolder(id) }
         }
         sidebar.onNewFolder = { [weak self] in self?.newFolderNamingIt() }
-        sidebar.onNewEasel = { [weak self] in self?.newEasel() }
+        sidebar.onNewEasel = { [weak self] in
+            self?.leaveLibrary()
+            self?.newEasel()
+        }
         sidebar.onTidyTabs = { [weak self] in self?.tidyToday() }
         sidebar.onCancelTidy = { [weak self] in self?.cancelTidy() }
         setUpSidebarDevices()
@@ -425,11 +434,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.keysProvider = { [weak self] target in self?.rowKeys(for: target) ?? ItemRowKeys() }
         sidebar.keyboard.onLeave = { [weak self] in self?.focusSelectedContent() }
         sidebar.keyboard.onFocusChange = { [weak self] isFocused in self?.sidebarKeyboardChanged(isFocused) }
-        sidebar.onShowLibrary = { [weak self] in self?.showLibraryFromFooter() }
+        sidebar.onShowLibrary = { [weak self] in self?.shelfPressed() }
         sidebar.onToggleAgentPane = { [weak self] in _ = self?.toggleAgentPane() }
         installProjectSection()  // (Project Spaces, step 2) BrowserWindowController+Projects.swift
         installRemoteProjects()  // (Your Machines) BrowserWindowController+Remote.swift
-        rootView.downloadTag.onOpen = { [weak self] in self?.showDownloads() }
+        rootView.downloadTag.onOpen = { [weak self] in self?.showDownloadsMenu() }
         // (Decisions 2026-12-13) The tag's Pause / Resume / Try Again.
         rootView.downloadTag.onAction = { [weak self] action, id in
             guard let self, let item = self.engine.downloads.items.first(where: { $0.id == id }) else { return }
@@ -440,9 +449,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
         }
         downloadActivityBinding = ObservationLoop { [weak self] in self?.refreshDownloadActivity() }
-        sidebar.onReader = { [weak self] in self?.showReader() }
+        sidebar.onReader = { [weak self] in
+            self?.leaveLibrary()
+            self?.showReader()
+        }
         sidebar.onSiteSettings = { [weak self] in self?.showSiteSettings() }
-        sidebar.onTranslate = { [weak self] in self?.showTranslateCard() }
+        sidebar.onTranslate = { [weak self] in
+            self?.leaveLibrary()
+            self?.showTranslateCard()
+        }
         // (M9) Drag and drop. (M15a) Also from other windows, into the page card and out of the app.
         sidebar.canDrop = { [weak self] id, target in
             guard let self else { return false }
@@ -1110,6 +1125,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// ⌘F: opens the find bar on the focused tab (or focuses it again, text selected).
     func showFind() {
         guard let tab = selectedTab as? WebKitTab, tab.isLoaded else { return AereSound.beep() }
+        leaveLibrary()
         rootView.showFindBar(findSession.bar)
         findSession.retarget(tab)
         let field = findSession.bar.inputBox.field
@@ -1156,7 +1172,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
     }
 
-    /// (2026-12-14) Downloads (the + card, the Command Bar, the download tag): the Library drawer on Downloads.
+    /// (2026-12-14) Downloads (the + card, the Command Bar): the Library on Downloads.
     func showDownloads() {
         showLibrary(section: .downloads)
     }
@@ -2000,7 +2016,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         spaceSwipe.cancelIfTracking()
         spaceSlide.finishNow()
         rootView.dismissOverlay()
-        let anchor = rootView.container.convert(rootView.container.cardRect, to: nil)
+        let card = rootView.settled(rootView.container.convert(rootView.container.cardRect, to: rootView))
+        let anchor = rootView.convert(card, to: nil)
         switch intent {
         case .newTab:
             commandBar.show(mode: .newTab, prefill: nil, over: window, anchor: anchor)
@@ -2735,7 +2752,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             rootView.floating.holdForOverlay()
             rootView.layoutSubtreeIfNeeded()
         }
-        return rootView.convert(view.bounds, from: view)
+        let place = rootView.convert(view.bounds, from: view)
+        // (Another card closes the Library, which has the window's content pushed aside.)
+        return view.isDescendant(of: rootView.sidebar) || view.isDescendant(of: rootView.header) || view.isDescendant(of: rootView.container)
+            ? rootView.settled(place) : place
     }
 
     /// Shows `card` over the window; a click outside closes it (`dismissOverlay`).
@@ -3644,6 +3664,7 @@ extension BrowserWindowController {
     /// window refuses (page notice). Returns whether the pane is open afterwards.
     @discardableResult
     func toggleAgentPane() -> Bool {
+        leaveLibrary()  // (the pane opens at the page's far edge)
         agentPaneController.toggle()
         return agentPaneController.isOpen
     }
