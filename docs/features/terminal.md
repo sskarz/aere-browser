@@ -11,7 +11,7 @@ or an open port. Agents have no way to these terminals.
 | A project or chat of another Mac | The same, with that Mac's terminals |
 | Another Mac's name in the sidebar | The terminal button opens a page with all its terminals (`RemoteProjectView.Shown.isMachine`) |
 | The tabs | Named after the program that runs, or else the folder. **+** opens one more, **×** or ⌘W ends one, with a question while something runs in it |
-| Aere Agents on iPhone (`TerminalPage`) | The terminal button of a project, or of a chat with a folder, and one beside each Mac in Your Macs. It fills the screen, or stands beside its chat where there is room for two pages. A press on its name leads to the other terminals, a new one and Close; esc, tab, ctrl, / and -, and the arrows are in a row over the keyboard (`TerminalKeys`) |
+| Aere Agents on iPhone (`TerminalPage`) | The terminal button of a project, or of a chat with a folder, and one in each Mac's Settings. It fills the screen, or stands beside its chat where there is room for two pages. A press on its name leads to the other terminals, a new one and Close; esc, tab, ctrl, / and -, and the arrows are in a row over the keyboard (`TerminalKeys`) |
 | Settings ▸ Your Machines, on the Mac that is opened | For each device: Terminal Off or On. Both this and the switch for Touch ID below are there |
 
 Esc and the control keys belong to the shell while it has the keyboard; only ⌃⇥ stays Aere's (`BrowserWindow.sendEvent`). A dark page in both looks, 16 colours of Aere's own (`TerminalInk`).
@@ -30,8 +30,8 @@ nobody has written in yet a terminal is the project's own and starts in its firs
    asked for, and what a device was called when it was let in, where it has another name now.
 3. **Touch ID or the password on the device that opens it**, on unless switched off there, which asks for the same (`RemoteUnlock`), and again
    after the page was left, that Mac was locked or asleep, or its window was put away (`RemoteProjectView.closeUp`).
-   On an iPhone Face ID, on every visit and again after the app was left or the phone was locked. The switch is in Your Macs and asks for
-   Face ID itself (`TerminalGuard`). An iPhone without a passcode opens no terminal while it is on.
+   On an iPhone Face ID, on every visit and again after the app was left or the phone was locked. The switch is in Settings and asks for
+   Face ID itself (`OwnerSwitch`). An iPhone without a passcode opens no terminal while it is on.
 4. It runs over the encrypted line the two machines have already ([your-machines.md](your-machines.md)): no new port, server or password.
 5. Nothing that is typed or shown is written to a file or a log. The Mac keeps the last part of what a terminal wrote in memory, for a device that
    comes back.

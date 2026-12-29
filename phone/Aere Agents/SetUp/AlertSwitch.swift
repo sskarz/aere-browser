@@ -12,6 +12,8 @@ import UIKit
 
 struct AlertSwitch: View {
     let link: PhoneLink
+    /// With several Macs: which one.
+    var isNamed = false
     @State private var isBusy = false
     @State private var outcome: Alerts.Outcome?
     @State private var isTrying = false
@@ -20,13 +22,11 @@ struct AlertSwitch: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        if !Alerts.areOut, !link.hasAlerts {
-            Text("Alerts aren\u{2019}t in this test version yet.").font(.subheadline).soft()
-        } else if link.canAlert == false {
+        if link.canAlert == false {
             Text("Alerts need a newer Aere on \(link.name).").font(.subheadline).soft()
         } else if link.canAlert == true || link.hasAlerts {
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("Tell me when an agent needs me", isOn: Binding { link.hasAlerts } set: { set($0) })
+                Toggle(isNamed ? "Tell me when an agent on \(link.name) needs me" : "Tell me when an agent needs me", isOn: Binding { link.hasAlerts } set: { set($0) })
                     .disabled(isBusy || !link.isFresh)
                 switch outcome {
                 case .notAllowed:
@@ -80,7 +80,7 @@ struct AlertOffer: View {
         if Alerts.areOut, !wasOffered, app.demo == nil, app.macs.links.contains(where: { $0.canAlert == true }), !app.macs.links.contains(where: \.hasAlerts) {
             HStack(spacing: 11) {
                 PenMark(.bell, side: 26)
-                Button { wasOffered = true; app.sheet = .macs } label: { Text("Hear from your agents").bold().multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect) }.buttonStyle(.pressRow)
+                Button { wasOffered = true; app.sheet = .settings } label: { Text("Hear from your agents").bold().multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect) }.buttonStyle(.pressRow)
                 Button { wasOffered = true } label: { PenMark(.close, side: 16).soft().frame(width: 44, height: 44) }.buttonStyle(.press).accessibilityLabel("Not Now")
             }
             .padding(.leading, 14)

@@ -248,6 +248,7 @@ private struct UndeliveredRows: View {
                 Button("Cancel", role: .cancel) {}
             } message: { Text(verbatim: message.text) }
             .inkQuestion()
+            .coversPages(lost?.id == message.id)
         }
     }
 }

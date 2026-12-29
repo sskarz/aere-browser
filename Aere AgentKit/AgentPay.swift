@@ -41,6 +41,7 @@ nonisolated public struct AgentPay: Codable, Hashable, Sendable {
     public static let fromShell = "From your shell"
     public static let savedInAere = "Saved in Aere"
     public static let savedInOpenCode = "Saved in OpenCode"
+    public static let savedInCodex = "Saved in Codex"
 
     /// What stands over models that come together: what pays for those that cost something.
     public static func shared(_ pays: [AgentPay?]) -> AgentPay? {

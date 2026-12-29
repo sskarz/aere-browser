@@ -7,7 +7,7 @@
 //  the way shows in its place (`PhoneTerminals.Obstacle`): Face ID, the line, the yes at that Mac.
 //
 //  It is as good as sitting at that Mac, so Face ID is asked for on every visit, and again when the phone was locked or the app was left.
-//  Whoever wants can switch that off in Your Macs, with Face ID.
+//  Whoever wants can switch that off in Settings, with Face ID.
 //
 
 import AereAgentKit
@@ -267,19 +267,5 @@ private struct TerminalKeys: View {
         .buttonStyle(.press)
         .buttonRepeatBehavior(.enabled)
         .accessibilityLabel(name)
-    }
-}
-
-/// In Your Macs: whether Face ID is asked for before a terminal opens. Only the owner switches it off.
-struct TerminalGuard: View {
-    @AppStorage(Owner.terminalKey) private var isOn = true
-
-    var body: some View {
-        Toggle("\(Owner.wayIn) for terminals", isOn: Binding { isOn } set: { set($0) })
-    }
-
-    private func set(_ new: Bool) {
-        guard !new else { return isOn = true }
-        Task { if await Owner.confirm("Open terminals without asking") == .yes { isOn = false } }
     }
 }

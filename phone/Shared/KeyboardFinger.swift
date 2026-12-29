@@ -81,7 +81,7 @@ final class KeyboardFinger: NSObject, UIGestureRecognizerDelegate {
         return recognizer !== tap || !(other is UIPanGestureRecognizer)
     }
 
-    private static func written(in view: UIView) -> UIView? {
+    static func written(in view: UIView) -> UIView? {
         if view.isFirstResponder { return view is UITextField || (view as? UITextView)?.isEditable == true ? view : nil }
         for one in view.subviews { if let found = written(in: one) { return found } }
         return nil

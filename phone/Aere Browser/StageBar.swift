@@ -164,7 +164,7 @@ private struct ComingLine: View {
         let isLoading = page?.isLoading == true && page?.problem == nil
         GeometryReader { space in
             // (Only while it loads: it is drawn anew with every frame.)
-            if isLoading { InkLine(color: .ink, line: 2.2, isSoft: false).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14).transition(.opacity) }
+            if isLoading { InkLine(color: .ink, line: 2.2).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14).transition(.opacity) }
         }
         .frame(height: 9)
         .animation(.easeOut(duration: 0.25), value: isLoading)
@@ -494,7 +494,7 @@ struct Tray: View {
     static func each(width: CGFloat, count: Int) -> CGFloat { width / (count <= 6 ? CGFloat(max(1, count)) : 5.5) }
 
     var body: some View {
-        let space = model.sidebar.space, items = model.sidebar.favorites(of: space.profile), each = Self.each(width: width, count: items.count), shown = model.row(of: space)
+        let space = model.sidebar.space, items = model.sidebar.favorites(of: space.profile), each = Self.each(width: width, count: items.count), shown = model.marked(in: space)
         let marks = PhonePageRules.marks(for: items.map { (url: $0.url, title: $0.shownTitle) })
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
@@ -573,6 +573,7 @@ private struct MenuFace: View {
                     row("Translate to \(language)", .translate) { page.translation.start() }
                 }
                 if page.url != nil, page.problem == nil, !page.isFile { textSize(page) }
+                if PhonePageRules.isSite(page.url), page.problem == nil, !page.isFile { look(page) }
                 if page.video == .heard || page.video == .silent { row("Small Video Window", .small) { page.shrinkVideo() } }
                 if let item = model.sidebar[page.id], item.section == .today, item.url != nil, !model.sidebar.isPrivate(item) { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
                 if let url = page.url { row("Share", .share) { model.share(url) } }
@@ -596,7 +597,6 @@ private struct MenuFace: View {
                         Section(PhonePageRules.shownHost(page.url)) {
                             if page.canHideParts { Button("Hide a Part", systemImage: "eraser") { act { page.startHiding() } } }
                             if page.canHideParts, page.hasHiddenParts { Button("Show Hidden Parts", systemImage: "eye") { act { page.showHiddenParts() } } }
-                            if !page.isFile { Toggle("Dark Appearance Here", isOn: Binding { model.isDark(page) } set: { dark in act { model.setDark(dark, on: page) } }) }
                             if model.browser.blocking.isOn { Toggle("Block Ads Here", isOn: Binding { model.blocksAds(on: page) } set: { blocks in act { model.setBlocksAds(blocks, on: page) } }) }
                             Toggle("Reject Cookie Banners Here", isOn: Binding { model.rejectsBanners(on: page) } set: { rejects in act { model.setRejectsBanners(rejects, on: page) } })
                         }
@@ -638,6 +638,39 @@ private struct MenuFace: View {
             .padding(.leading, isLarge ? 56 : 0)
         }
         .animation(.fade, value: page.textSize)
+    }
+
+    /// This site as the app is, or always light or dark. The menu stays here too.
+    private func look(_ page: TabPage) -> some View {
+        let isLarge = letters.isAccessibilitySize, chosen = model.look(of: page.url, on: page).choice
+        return (isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))) {
+            HStack(spacing: 13) {
+                PenMark(.look)
+                Text("Look").fontWeight(.bold).lineLimit(1).minimumScaleFactor(0.5)
+            }
+            .padding(.leading, 12)
+            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+            .accessibilityHidden(true)
+            HStack(spacing: 0) {
+                ForEach(AppLook.allCases, id: \.self) { one in
+                    Button { model.setLook(one, on: page) } label: {
+                        LookMark(look: one, side: isLarge ? 40 : 26).padding(4)
+                            .overlay { RoundedRectangle(cornerRadius: isLarge ? 16 : 11, style: .continuous).stroke(Color.signal, lineWidth: 2.4).opacity(one == chosen ? 1 : 0) }
+                            .frame(width: isLarge ? 64 : 44, height: isLarge ? 60 : 50)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityLabel(one.name)
+                    .accessibilityAddTraits(one == chosen ? .isSelected : [])
+                }
+            }
+            .padding(.leading, isLarge ? 44 : 0)
+            .padding(.trailing, isLarge ? 0 : 4)
+        }
+        .animation(.fade, value: chosen)
+        .sensoryFeedback(.selection, trigger: chosen)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Look of This Website")
     }
 
     private func act(_ action: () -> Void) {

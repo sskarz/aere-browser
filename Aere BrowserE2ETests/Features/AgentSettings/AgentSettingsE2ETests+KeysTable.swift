@@ -105,7 +105,7 @@ extension AgentSettingsE2ETests {
             XCTAssertTrue(try XCTUnwrap(keysText("note", window)).contains("Kept in your Keychain"))
             let found = await waitUntil(timeout: 5) { self.keysMenu(window).contains("aere.settings.agents.keys.add.ollama") }
             XCTAssertTrue(found, "\(keysMenu(window))")
-            XCTAssertEqual(keysMenu(window), ["openrouter", "anthropic", "openai", "gemini", "ollama", "other"]
+            XCTAssertEqual(keysMenu(window), ["claude", "codex", "antigravity", "openrouter", "anthropic", "openai", "gemini", "ollama", "other"]
                 .map { "aere.settings.agents.keys.add.\($0)" }, "LM Studio isn't running, so it isn't offered")
         }
 

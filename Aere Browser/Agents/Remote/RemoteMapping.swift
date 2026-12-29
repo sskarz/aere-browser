@@ -21,6 +21,7 @@ enum RemoteOut {
             var out = RemoteEntry(id: entry.id, kind: "user", text: text)
             out.context = context
             out.from = entry.from
+            if entry.foldsAnswer { out.foldsAnswer = true }
             if !entry.attachments.isEmpty {
                 out.files = entry.attachments.map(\.name)
                 out.media = RemoteHostMedia.names(of: entry.attachments)
@@ -193,6 +194,7 @@ enum RemoteIn {
         entry.from = remote.from
         entry.isStreaming = remote.isStreaming ?? false
         entry.isOnCard = remote.isOnCard ?? false
+        entry.foldsAnswer = remote.foldsAnswer ?? false
         return entry
     }
 

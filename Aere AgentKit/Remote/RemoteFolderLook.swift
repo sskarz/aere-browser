@@ -53,6 +53,14 @@ nonisolated public enum RemoteFolderLook {
         return !names.isEmpty && names.first?.lowercased() != "library" && !names.contains { $0.hasPrefix(".") || packages.contains((String($0) as NSString).pathExtension.lowercased()) }
     }
 
+    /// Whether a phone may have a folder made there: in the home folder or one in it that it is shown, and one it would be shown itself.
+    public static func mayMake(_ path: String, home: String) -> Bool {
+        let place = whole(path, home: home) as NSString, parent = place.deletingLastPathComponent, name = place.lastPathComponent
+        guard !name.hasPrefix("."), !packages.contains((name as NSString).pathExtension.lowercased()),
+              !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) }) else { return false }
+        return parent == whole("~", home: home) || isOffered(parent, home: home, recent: [])
+    }
+
     /// Makes one new folder inside one that is there. Nil: done.
     public static func make(_ path: String, home: String) -> String? {
         let place = whole(path, home: home), name = (place as NSString).lastPathComponent

@@ -184,6 +184,7 @@ In the coordinator's chat, what goes between it and its threads is one quiet lin
 | `message_thread` from the coordinator | "Asked t3: Check the footer", "Asked t3 and t1" |
 | A report | "t3 · Title reported back", "t3 and t4 reported back" |
 | A turn that ended without one | "t2 · Title finished without a report", "t2 · Title failed: why" |
+| A report that says it is stuck | "t2 · Title is stuck: why" |
 | Aere's message with the updates | Nothing when the lines above already name its threads, else "Caught up on t2 and t3" |
 
 On the page the line is shorter (`quietPieces`, 2026-12-22): threads by their names without "t3", and only the name for a
@@ -195,6 +196,9 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
   (`coordinator-inbox.md`). The two new entries, `.asked` and `.reportedBack`, are only drawn.
 - **Merging**: notes of the same kind that follow each other share a line; an answer, a message or another card starts a
   new one (`ProjectNoteLine.lines`).
+- **What the coordinator writes while other threads still work** (2026-12-29) is folded into the line, beside the steps:
+  "· 2 steps, reply". A press opens and folds both. After a card it goes with the last line before the card. When it is
+  folded: `coordinator-inbox.md`, 1.
 - **A thread's name** opens it in the panel (`aere.card.<entry>.open`). Its tooltip has what it said.
 - **Motion**: a new line writes itself from left to right, and a paper note flies between it and the thread's row
   (`ProjectNoteFlightView`). No flight when the panel is hidden, shows a thread or the row is scrolled away. Reduce

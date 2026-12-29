@@ -119,7 +119,7 @@ struct Sidebar: View {
 
     private var bottom: some View {
         HStack(spacing: 10) {
-            round(.gear, "Your Macs") { app.showMacs() }
+            round(.gear, "Settings") { app.showSettings() }
             HStack(spacing: 8) {
                 PenMark(.search, side: 18).soft()
                 TextField("Search", text: $words, prompt: Text("Search").foregroundStyle(Color.inkSoft)).focused($isSearching).accessibilityLabel("Search").submitLabel(.search).autocorrectionDisabled()

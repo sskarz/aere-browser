@@ -215,7 +215,7 @@ struct RowState: View {
 
     var body: some View {
         ZStack(alignment: .trailing) {
-            if group == "working" { InkLine().frame(width: 40, height: 13).transition(.opacity) }
+            if group == "working" { InkTrail().frame(width: 40, height: 13).accessibilityHidden(true).transition(.opacity) }
             else if group == "needsYou" || isUnseen { NeedDot().transition(.scale.combined(with: .opacity)) }
         }
         .animation(.fade, value: group)

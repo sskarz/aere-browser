@@ -5,6 +5,19 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.56)</title>
+            <pubDate>Tue, 29 Dec 2026 19:54:42 +0000</pubDate>
+            <sparkle:version>1961</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.56</link>
+            <description sparkle:format="markdown"><![CDATA[Agents say what they are doing in one line that changes. Opening the Marketplace no longer crashes Aere.
+
+Projects run as many threads as the work needs, their coordinator tells you once when it's done, and new downloads open in a small menu.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.56/Aere-Browser-1.0.0-1961.dmg" length="47252119" type="application/octet-stream" sparkle:edSignature="IC/Ig+s3M3uWGevT7dpVAE7HfigGrGpwYMNFs/behD3oze6aEtA6nxEb39+ozoUUs/02ll4nMEH36oA0mROdAQ=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.55)</title>
             <pubDate>Mon, 28 Dec 2026 03:07:23 +0000</pubDate>
             <sparkle:version>1946</sparkle:version>
@@ -120,17 +133,6 @@ Every agent chat gets the project page's calmer look, and Arc's Spaces and Favor
 With Your Machines, agents can keep working while Aere is closed, and another Mac's pages open in your browser. Stop works even right after you typed an address.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.47/Aere-Browser-1.0.0-1182.dmg" length="36463591" type="application/octet-stream" sparkle:edSignature="Zxjh5XwHvha2aR+Rbt2khr5LP6322jAMkqblsPA19JHVVtl86jtcdwZpQ8boS24ZumDgMiXKsi+LcmQPtuJsAw=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.46)</title>
-            <pubDate>Wed, 23 Dec 2026 15:17:58 +0000</pubDate>
-            <sparkle:version>1170</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.46</link>
-            <description sparkle:format="markdown"><![CDATA[Open one Mac's projects from another, give a project its own skills and instructions, and add tools from one marketplace. A calmer project page, muting that stays, and a fix for Aere quitting without a word.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.46/Aere-Browser-1.0.0-1170.dmg" length="35686201" type="application/octet-stream" sparkle:edSignature="Oz0dtlSh3pU/74zFr48hMkCsz0jWP26F/Gl8D84kLsMqQaSV/whsFqwB/urTjGDwnBaZNcMx9ID4wWIyd1rHAQ=="/>
         </item>
     </channel>
 </rss>
