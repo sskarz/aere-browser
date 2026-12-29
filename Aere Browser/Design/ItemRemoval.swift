@@ -127,10 +127,19 @@ private final class ItemDeleteConfirmView: FlippedView {
     }
 }
 
-private final class ItemDeleteConfirmPaper: NSView {
+/// Under a popover's own view: paper, arrow and all.
+final class ItemDeleteConfirmPaper: NSView {
     override func draw(_ dirtyRect: NSRect) {
         AereTheme.Swatch.card.nsColor.setFill()
         bounds.fill()
+    }
+
+    /// Paper, arrow and all, not see-through: on a light page its edge was lost. `view` is what the popover that is up shows.
+    static func lay(under view: NSView) {
+        guard let content = view.window?.contentView, let frame = content.superview else { return }
+        let paper = ItemDeleteConfirmPaper(frame: frame.bounds)
+        paper.autoresizingMask = [.width, .height]
+        frame.addSubview(paper, positioned: .below, relativeTo: content)
     }
 }
 
@@ -242,12 +251,7 @@ final class ItemDeleteConfirm: NSObject {
         popover.contentSize = view.frame.size
         self.popover = popover
         popover.show(relativeTo: host.convert(rect, from: anchor), of: host, preferredEdge: host.isFlipped ? .maxY : .minY)
-        // Paper, arrow and all, not see-through: on a light page its edge was lost.
-        if let content = view.window?.contentView, let frame = content.superview {
-            let paper = ItemDeleteConfirmPaper(frame: frame.bounds)
-            paper.autoresizingMask = [.width, .height]
-            frame.addSubview(paper, positioned: .below, relativeTo: content)
-        }
+        ItemDeleteConfirmPaper.lay(under: view)
         // Esc is the question's while it is up, not the card's under it.
         view.window?.makeKey()
         view.window?.makeFirstResponder(view)

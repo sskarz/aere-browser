@@ -140,7 +140,9 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         """
         let recorder = Recorder()
         recorder.outputs["mcp list"] = AgentToolsRunResult(status: 0, output: json, errors: "")
-        let harness = CodexToolsHarness(program: program(home: home), run: recorder.runner)
+        // (A server its settings don't name is a plugin's.)
+        try write(["aere", "docs", "off"].map { "[mcp_servers.\($0)]\n" }.joined(), home.appendingPathComponent("codex/config.toml"))
+        let harness = CodexToolsHarness(program: program(home: home, extra: ["CODEX_HOME": home.appendingPathComponent("codex").path]), run: recorder.runner)
         let servers = try await harness.servers(project: project)
         XCTAssertEqual(recorder.calls.first?.args, ["mcp", "list", "--json"])
         XCTAssertEqual(servers.map(\.name), ["aere", "docs", "off", "shared"])
@@ -167,6 +169,42 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         let made = try XCTUnwrap(AgentToolsServices.makeHarness(.codex, program: program(home: home), runner: recorder.runner))
         try await made.remove(servers[2], project: nil)
         XCTAssertEqual(recorder.calls.last?.folder?.standardizedFileURL.path, home.appendingPathComponent(".codex").standardizedFileURL.path)
+    }
+
+    func testCodexsPluginsServersAreItsPlugins() async throws {
+        let home = try scratch(), project = home.appendingPathComponent("proj", isDirectory: true), recorder = Recorder()
+        recorder.outputs["mcp list"] = AgentToolsRunResult(status: 0, output: """
+        [{"name": "mine", "enabled": true, "transport": {"type": "stdio", "command": "x", "args": []}},
+         {"name": "notes-api", "enabled": true, "transport": {"type": "streamable_http", "url": "https://n.test/mcp"}, "auth_status": "not_logged_in"},
+         {"name": "team", "enabled": true, "transport": {"type": "stdio", "command": "y", "args": []}}]
+        """, errors: "")
+        let harness = CodexToolsHarness(program: program(home: home), run: recorder.runner)
+        let file = home.appendingPathComponent(".codex/config.toml")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: project.appendingPathComponent(".codex"), withIntermediateDirectories: true)
+        try "[mcp_servers.team]\ncommand = \"y\"\n".write(to: project.appendingPathComponent(".codex/config.toml"), atomically: true, encoding: .utf8)
+
+        try "[mcp_servers.mine]\ncommand = \"x\"\n".write(to: file, atomically: true, encoding: .utf8)
+        let servers = try await harness.servers(project: project)
+        XCTAssertEqual(servers.map(\.scope), [.everywhere, .plugin, .projectShared])
+        XCTAssertEqual(servers[1].managedElsewhere, "It comes with one of Codex's plugins: remove the plugin in Settings ▸ Plugins & Skills.")
+        XCTAssertEqual(servers[1].status, .needsSignIn)
+        var own = try await harness.ownServers()
+        XCTAssertEqual(own.map(\.name), ["mine"])
+
+        for unclear in ["[mcp_servers.mine\n", "mcp_servers = { mine = { command = \"x\" } }\n"] {
+            try unclear.write(to: file, atomically: true, encoding: .utf8)
+            let all = try await harness.servers(project: nil)
+            XCTAssertEqual(all.map(\.scope), [.everywhere, .everywhere, .everywhere], "which are the person's isn't known")
+            own = try await harness.ownServers()
+            XCTAssertEqual(own.map(\.name), ["mine", "notes-api", "team"])
+        }
+
+        try FileManager.default.removeItem(at: file)
+        let none = try await harness.servers(project: nil)
+        XCTAssertEqual(none.map(\.scope), [.plugin, .plugin, .plugin], "without settings none is the person's")
+        own = try await harness.ownServers()
+        XCTAssertEqual(own.map(\.name), [])
     }
 
     // MARK: Antigravity
@@ -287,13 +325,16 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         let done = home.appendingPathComponent("change-done")
         let waiting = shell("exec sleep 30", home: home)
         let change = shell("sleep 1; echo done > '\(done.path)'", home: home)
-        let list = Task { await AgentToolsCLI.run(waiting, ["mcp", "list"], home, 30) }
-        let signIn = Task { await AgentToolsCLI.run(waiting, ["mcp", "login", "x"], home, AgentToolsCLI.signInTimeout) }
+        let sheet = UUID()
+        let list = Task { await AgentToolsCLI.$owner.withValue(sheet) { await AgentToolsCLI.run(waiting, ["mcp", "list"], home, 30) } }
+        let signIn = Task { await AgentToolsCLI.$owner.withValue(sheet) { await AgentToolsCLI.run(waiting, ["mcp", "login", "x"], home, AgentToolsCLI.signInTimeout) } }
         let edit = Task { await AgentToolsCLI.run(change, ["mcp", "add", "x"], home, 30) }
         addTeardownBlock { AgentToolsCLI.stopAll() }
         let started = await waitUntil(timeout: 5) { AgentToolsCLI.runningKinds.count == 3 }
         XCTAssertTrue(started, "\(AgentToolsCLI.runningKinds)")
-        AgentToolsCLI.stopOnClose()
+        AgentToolsCLI.stopOnClose(of: UUID())
+        XCTAssertEqual(AgentToolsCLI.runningKinds.count, 3, "another sheet's, or Settings', go on")
+        AgentToolsCLI.stopOnClose(of: sheet)
         XCTAssertEqual(AgentToolsCLI.runningKinds, [.change])
         let listed = await list.value
         let signedIn = await signIn.value

@@ -571,9 +571,9 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     /// when there is nothing, or the person's own inline config can't be read.
     nonisolated static func adding(_ kit: ProjectChatKit, to environment: [String: String]) -> [String: String] {
         let name = AgentOpenCodeEnvironment.inlineConfigVariable
-        guard kit.skills != nil || kit.instructionsFile != nil || !kit.hiddenServers.isEmpty,
+        guard kit.skills != nil || kit.instructionsFile != nil || !kit.leftOut.isEmpty,
               let config = AgentOpenCodeEnvironment.adding(skills: kit.skills?.skills, instructions: kit.instructionsFile,
-                                                           hiding: kit.hiddenServers, to: environment[name]) else { return environment }
+                                                           hiding: kit.leftOut.servers, skills: kit.leftOut.skills, to: environment[name]) else { return environment }
         return environment.merging([name: config]) { _, new in new }
     }
 

@@ -307,7 +307,8 @@ final class HostChat {
         wentWell = outcome == "Finished" && record.entries.last?.isProblem != true
         if !center.isWatched(key) { record.isUnseen = true }
         if !record.isCoordinator, !record.isResolved {
-            if resolvesWhenTurnEnds, outcome == "Finished", record.waiting.isEmpty {
+            // (Resolving takes its question to the person away, so one that still waits keeps the thread open.)
+            if resolvesWhenTurnEnds, outcome == "Finished", record.waiting.isEmpty, !asks.contains(where: { !$0.isHeld }) {
                 center.resolve(self, note: "Marked done")
             } else if coordinatorWaits, !hasReportedThisTurn, outcome == "Finished", asks.contains(where: { !$0.isHeld }) {
                 // Its question to the person stands there already: the turn that goes on with the answer tells the rest.

@@ -53,10 +53,11 @@ public final class PhoneArtifact: Identifiable {
                 looksAgain = false
                 await ask()
             } while looksAgain && !Task.isCancelled
+            // (Here, not after the wait for it: who asks in between would wait for a look that is over.)
+            looking = nil
         }
         looking = task
         await task.value
-        looking = nil
     }
 
     private func ask() async {
