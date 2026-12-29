@@ -1,0 +1,487 @@
+@testable import Aere_Browser
+import AereAgentKit
+import Foundation
+import XCTest
+
+/// (Plugins & Skills in Settings, 2026-12-29) What each agent has for all of its chats: reading its own lists (the shapes real
+/// Claude Code 2.1.358, Codex 0.180.0 and Antigravity CLI 1.5.32 answer with), the commands Aere runs, and the one line Aere
+/// changes in a settings file, with the person's comments and everything else kept. Nothing real runs.
+@MainActor
+final class AgentPluginsUnitTests: AereUnitTestCase {
+    /// Answers by the first two words and keeps every call.
+    final class Recorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _calls: [[String]] = []
+        var outputs: [String: AgentToolsRunResult] = [:]
+        var calls: [[String]] { lock.withLock { _calls } }
+
+        var runner: AgentToolsRunner {
+            { [self] _, args, _, _ in
+                self.lock.withLock {
+                    self._calls.append(args)
+                    return self.outputs[args.prefix(2).joined(separator: " ")] ?? AgentToolsRunResult(status: 0, output: "", errors: "")
+                }
+            }
+        }
+    }
+
+    /// Codex's app-server: answers by method, and keeps what it was asked.
+    final class Line: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _asked: [(method: String, params: AgentJSON)] = []
+        private var _closed = 0
+        var answers: [String: [String: Any]] = [:]
+        var asked: [(method: String, params: AgentJSON)] { lock.withLock { _asked } }
+        var closed: Int { lock.withLock { _closed } }
+
+        var connect: @Sendable (AgentToolsProgram) async throws -> CodexSettingsLine {
+            { [self] _ in
+                CodexSettingsLine(ask: { method, params, _ in
+                    try self.lock.withLock {
+                        self._asked.append((method, params))
+                        guard let answer = self.answers[method] else { throw AgentToolsFailure("no \(method)") }
+                        return AgentJSON(answer)
+                    }
+                }, close: { self.lock.withLock { self._closed += 1 } })
+            }
+        }
+    }
+
+    /// OpenCode's plugins that are off, kept here and not in the app's own settings.
+    final class Shelf: @unchecked Sendable {
+        private let lock = NSLock()
+        private var off: [OpenCodePluginsHarness.Off] = []
+        var all: [OpenCodePluginsHarness.Off] { lock.withLock { off } }
+        var kept: OpenCodePluginsHarness.Kept { .init(read: { self.all }, write: { new in self.lock.withLock { self.off = new } }) }
+    }
+
+    private func scratch() throws -> URL {
+        let folder = URL(fileURLWithPath: "/tmp/aere-plugins-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    private func write(_ text: String, _ url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func read(_ url: URL) throws -> String { try String(contentsOf: url, encoding: .utf8) }
+
+    private func program(_ home: URL, _ more: [String: String] = [:]) -> AgentToolsProgram {
+        AgentToolsProgram(executable: URL(fileURLWithPath: "/usr/bin/false"), environment: ["HOME": home.path].merging(more) { $1 })
+    }
+
+    private func skill(_ name: String, in folder: URL) throws -> AgentToolsSkill {
+        let place = folder.appendingPathComponent(name, isDirectory: true)
+        try write("---\nname: \(name)\ndescription: Does it\n---\n", place.appendingPathComponent("SKILL.md"))
+        return AgentToolsSkill(name: name, summary: "Does it", folder: place, scope: .everywhere, isAeres: false, sharedWith: [])
+    }
+
+    private func server(_ name: String, file: URL? = nil) -> AgentToolsServer {
+        var server = AgentToolsServer(name: name, target: "", isRemote: false, scope: .everywhere)
+        server.sourceFile = file
+        return server
+    }
+
+    private func said(_ work: () async throws -> Void) async -> String? {
+        do {
+            try await work()
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    // MARK: Claude Code
+
+    func testClaudeCodesPluginsAreReadAndChangedForEveryFolder() async throws {
+        let home = try scratch(), recorder = Recorder(), plugin = home.appendingPathComponent("cache/docs", isDirectory: true)
+        try write(#"{"name":"docs","description":"Fresh docs"}"#, plugin.appendingPathComponent(".claude-plugin/plugin.json"))
+        try write("---\ndescription: Lists what is low\n---\nGo", home.appendingPathComponent(".claude/commands/stock.md"))
+        try write("---\nname: Sorter\ndescription: Sorts\n---\nGo", home.appendingPathComponent(".claude/agents/sorter.md"))
+        try write("\n# Prices are in euros\nmore", home.appendingPathComponent(".claude/CLAUDE.md"))
+        recorder.outputs["plugin list"] = .init(status: 0, output: """
+        [{"id":"docs@claude-plugins-official","version":"1.0.1","scope":"user","enabled":true,"installPath":"\(plugin.path)"},
+         {"id":"look@own","version":"2cd88e7947b7","scope":"user","enabled":false,"installPath":"/nowhere"},
+         {"id":"team@own","version":"1.0.0","scope":"project","enabled":true,"projectPath":"/p"}]
+        """, errors: "")
+        let harness = ClaudePluginsHarness(tools: ClaudeToolsHarness(program: program(home), run: recorder.runner))
+        let setup = try await harness.setup(skills: [])
+        XCTAssertEqual(setup.plugins.map(\.id), ["docs@claude-plugins-official", "look@own"], "a project's plugins are the project's")
+        XCTAssertEqual(setup.plugins.map(\.isOn), [true, false])
+        XCTAssertEqual(setup.plugins[0].summary, "Fresh docs")
+        XCTAssertEqual([setup.plugins[0].slug, setup.plugins[0].marketplace], ["docs", "claude-plugins-official"])
+        XCTAssertEqual(setup.extras.map(\.name), ["/stock", "Sorter", "Instructions"])
+        XCTAssertEqual(setup.extras.map(\.line), ["Lists what is low", "Sorts", "Prices are in euros"])
+
+        try await harness.turn(false, plugin: setup.plugins[0])
+        try await harness.turn(true, plugin: setup.plugins[1])
+        try await harness.update(setup.plugins[0], to: AgentPluginPick(id: setup.plugins[0].id))
+        try await harness.remove(setup.plugins[0])
+        XCTAssertEqual(recorder.calls.dropFirst(), [["plugin", "disable", "--scope", "user", "docs@claude-plugins-official"],
+                                                    ["plugin", "enable", "--scope", "user", "look@own"],
+                                                    ["plugin", "update", "--scope", "user", "docs@claude-plugins-official"],
+                                                    ["plugin", "uninstall", "--scope", "user", "docs@claude-plugins-official"]])
+    }
+
+    func testClaudeCodesOwnMarketplaceIsAddedTheFirstTime() async throws {
+        let recorder = Recorder(), harness = ClaudePluginsHarness(tools: ClaudeToolsHarness(program: program(try scratch()), run: recorder.runner))
+        recorder.outputs["plugin marketplace"] = .init(status: 0, output: "[]", errors: "")
+        try await harness.install(.init(id: "docs@claude-plugins-official"))
+        XCTAssertEqual(recorder.calls, [["plugin", "marketplace", "list", "--json"], ["plugin", "marketplace", "add", ProjectPluginCatalog.claudeRepo],
+                                        ["plugin", "install", "--scope", "user", "docs@claude-plugins-official"]])
+        recorder.outputs["plugin marketplace"] = .init(status: 0, output: #"[{"name":"claude-plugins-official"}]"#, errors: "")
+        try await harness.install(.init(id: "docs@claude-plugins-official"))
+        XCTAssertEqual(recorder.calls.suffix(2).map { $0[1] }, ["marketplace", "install"], "it is there already")
+        let refused = await said { try await harness.install(.init(id: "--config=x")) }
+        XCTAssertEqual(refused, "That name can’t be used.")
+        XCTAssertEqual(recorder.calls.count, 5, "a name is never read as an option")
+    }
+
+    func testClaudeCodesSwitchesAreOneLineInItsSettings() async throws {
+        let home = try scratch(), file = home.appendingPathComponent(".claude/settings.json")
+        let harness = ClaudePluginsHarness(tools: ClaudeToolsHarness(program: program(home), run: Recorder().runner))
+        let own = "{\n  \"model\": \"opus\",\n  \"deniedMcpServers\": [\n    { \"serverName\": \"other\" }\n  ]\n}\n"
+        try write(own, file)
+        let post = try skill("release-post", in: home.appendingPathComponent(".claude/skills", isDirectory: true))
+        try await harness.turn(false, server: server("GitHub"))
+        try await harness.turn(false, server: server("GitHub"))
+        try await harness.turn(false, skill: post)
+        let made = try XCTUnwrap(AgentToolsFiles.jsonObject(at: file))
+        XCTAssertEqual((made["deniedMcpServers"] as? [[String: String]])?.compactMap { $0["serverName"] }, ["other", "GitHub"], "once, whatever is pressed")
+        XCTAssertEqual(made["skillOverrides"] as? [String: String], ["release-post": "off"])
+        XCTAssertEqual(made["model"] as? String, "opus")
+        try await harness.turn(true, server: server("GitHub"))
+        try await harness.turn(true, skill: post)
+        let back = try XCTUnwrap(AgentToolsFiles.jsonObject(at: file))
+        XCTAssertEqual((back["deniedMcpServers"] as? [[String: String]])?.compactMap { $0["serverName"] }, ["other"], "someone else's stays")
+        XCTAssertTrue((back["skillOverrides"] as? [String: String] ?? [:]).isEmpty)
+        // A file that isn't there is made, for the person alone.
+        try FileManager.default.removeItem(at: file)
+        try await harness.turn(false, server: server("GitHub"))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int, 0o600)
+        // One Aere can't read is left as it is.
+        try write("{ \"model\": ", file)
+        let refused = await said { try await harness.turn(false, server: self.server("GitHub")) }
+        XCTAssertNotNil(refused)
+        XCTAssertEqual(try read(file), "{ \"model\": ")
+    }
+
+    // MARK: Codex
+
+    func testCodexIsAskedThroughItsAppServer() async throws {
+        let home = try scratch(), line = Line(), check = try skill("invoice-check", in: home.appendingPathComponent(".agents/skills", isDirectory: true))
+        line.answers = [
+            "plugin/list": ["marketplaces": [["name": "own", "path": "/m/own", "plugins": [
+                ["id": "figma@own", "name": "figma", "installed": true, "enabled": false, "localVersion": "1.2.0",
+                 "interface": ["displayName": "Figma", "shortDescription": "Your designs"]] as [String: Any],
+                ["id": "notion@own", "name": "notion", "installed": false, "enabled": false]] as [[String: Any]]] as [String: Any]]],
+            "config/read": ["config": ["mcp_servers": ["GitHub": ["enabled": false], "Docs": ["url": "https://example.test"]],
+                                       "plugins": ["slack@openai-curated": ["enabled": true], "figma@own": ["enabled": false]]] as [String: Any]],
+            "skills/list": ["data": [["cwd": "/x", "skills": [["name": "invoice-check", "path": check.folder.path + "/SKILL.md", "enabled": false]]] as [String: Any]]],
+            "app/list": ["data": [["id": "drive", "name": "Google Drive", "isAccessible": true, "isEnabled": true], ["id": "box", "name": "Box", "isAccessible": false]]],
+            "config/value/write": [:], "skills/config/write": [:], "plugin/install": [:], "plugin/uninstall": [:]
+        ]
+        let harness = CodexPluginsHarness(program: program(home), connect: line.connect)
+        let setup = try await harness.setup(skills: [check])
+        XCTAssertEqual(setup.plugins.map(\.id), ["figma@own", "slack@openai-curated"], "installed ones only, and those its settings name")
+        XCTAssertEqual([setup.plugins[0].name, setup.plugins[0].version, setup.plugins[0].summary], ["Figma", "1.2.0", "Your designs"])
+        XCTAssertEqual(setup.plugins.map(\.isOn), [false, true])
+        XCTAssertEqual(setup.serversOff, ["GitHub"])
+        XCTAssertEqual(setup.skillsOff, [check.folder.path])
+        XCTAssertEqual(setup.extras.map(\.name), ["Google Drive", "Instructions"], "an app that isn't connected in ChatGPT isn't listed")
+        XCTAssertEqual(line.asked.first { $0.method == "plugin/list" }?.params.object?["marketplaceKinds"] as? [String], ["local"])
+
+        func last() -> [String: Any] { line.asked.last?.params.object ?? [:] }
+        try await harness.turn(true, plugin: setup.plugins[0])
+        XCTAssertEqual(last()["keyPath"] as? String, #"plugins."figma@own".enabled"#)
+        XCTAssertEqual(last()["value"] as? Bool, true)
+        try await harness.turn(false, server: server(#"a "b".c"#))
+        XCTAssertEqual(last()["keyPath"] as? String, #"mcp_servers."a \"b\".c".enabled"#, "a name is one step, whatever is in it")
+        try await harness.turn(false, extra: setup.extras[0])
+        XCTAssertEqual(last()["keyPath"] as? String, #"apps."drive".enabled"#)
+        try await harness.turn(true, skill: check)
+        XCTAssertEqual(last()["path"] as? String, check.folder.path + "/SKILL.md")
+        try await harness.install(.init(id: "notion@own"))
+        XCTAssertEqual(last()["marketplacePath"] as? String, "/m/own")
+        try await harness.remove(setup.plugins[0])
+        XCTAssertEqual(last()["pluginId"] as? String, "figma@own")
+        let missing = await said { try await harness.install(.init(id: "slack@openai-curated")) }
+        XCTAssertTrue(missing?.contains("Sign in to Codex") == true, "says what to do when OpenAI's own marketplace isn't there yet")
+        XCTAssertEqual(line.closed, 8, "each look and change ends its Codex")
+        // Without a ChatGPT account there are no apps, and the rest is there.
+        line.answers["app/list"] = nil
+        let without = try await harness.setup(skills: [])
+        XCTAssertEqual(without.plugins.count, 2)
+        XCTAssertEqual(without.extras.map(\.name), ["Instructions"])
+    }
+
+    // MARK: Antigravity
+
+    func testAntigravityGetsTheFilesThePersonWasShown() async throws {
+        let home = try scratch(), recorder = Recorder()
+        recorder.outputs["plugin list"] = .init(status: 0, output: #"[{"name":"stitch","enabled":true,"path":"/x"},{"name":"old","enabled":false,"version":"1.0.0","path":"/y"}]"#, errors: "")
+        try write(#"{"mcpServers":{"GitHub":{"command":"x","disabled":true},"Docs":{"command":"y"}}}"#, home.appendingPathComponent(".gemini/config/mcp_config.json"))
+        try write("---\nname: Sorter\ndescription: Sorts\n---\n", home.appendingPathComponent(".gemini/config/agents/sorter/agent.md"))
+        let harness = AntigravityPluginsHarness(program: program(home), run: recorder.runner)
+        let setup = try await harness.setup(skills: [])
+        XCTAssertEqual(setup.plugins.map(\.id), ["stitch", "old"])
+        XCTAssertEqual(setup.serversOff, ["GitHub"])
+        XCTAssertEqual(setup.extras.map(\.name), ["Sorter", "Instructions"])
+        XCTAssertEqual(setup.extras.last?.line, "", "no instructions yet, and still there to write")
+        XCTAssertFalse(harness.canSwitchSkills)
+        let without = await said { try await harness.install(.init(id: "stitch")) }
+        XCTAssertNotNil(without)
+        XCTAssertEqual(recorder.calls.count, 1)
+        try await harness.update(setup.plugins[1], to: .init(id: "old", folder: URL(fileURLWithPath: "/new", isDirectory: true)))
+        try await harness.turn(false, server: server("Docs"))
+        XCTAssertEqual(recorder.calls.dropFirst(), [["plugin", "install", "/new"], ["plugin", "disable", "old"], ["mcp", "disable", "Docs"]], "one that was off stays off")
+        XCTAssertEqual(try AntigravityPluginsHarness.plugins("No plugins installed.\n"), [])
+        XCTAssertThrowsError(try AntigravityPluginsHarness.plugins("Something else"))
+    }
+
+    // MARK: OpenCode
+
+    private static let openCode = """
+    {
+      // my own settings
+      "plugin": [
+        "quota@1.2.0", // keep
+        ["scope", {"level": 2}]
+      ],
+      "mcp": { "Discord": { "type": "local", "command": ["x"] } }
+    }
+
+    """
+
+    func testAnOpenCodePluginThatIsOffComesBackAsItWas() async throws {
+        let home = try scratch(), file = home.appendingPathComponent(".config/opencode/opencode.jsonc"), shelf = Shelf(), recorder = Recorder()
+        try write(Self.openCode, file)
+        recorder.outputs["--version"] = .init(status: 0, output: "1.19.6\n", errors: "")
+        let harness = OpenCodePluginsHarness(tools: OpenCodeToolsHarness(program: program(home), run: recorder.runner), kept: shelf.kept)
+        var setup = try await harness.setup(skills: [])
+        XCTAssertEqual(setup.plugins.map(\.name), ["quota", "scope"])
+        XCTAssertEqual(setup.plugins.map(\.version), ["1.2.0", nil])
+        let scope = setup.plugins[1]
+        try await harness.turn(false, plugin: scope)
+        setup = try await harness.setup(skills: [])
+        XCTAssertEqual(setup.plugins.map(\.isOn), [true, false], "it is still listed, off")
+        XCTAssertTrue(try read(file).contains("// my own settings"))
+        XCTAssertFalse(try read(file).contains("scope"))
+        try await harness.turn(true, plugin: scope)
+        XCTAssertEqual(shelf.all, [])
+        let list = try XCTUnwrap(AgentToolsFiles.jsonObject(at: file)?["plugin"] as? [Any])
+        XCTAssertEqual(((list.last as? [Any])?.last as? [String: Int]), ["level": 2], "with its options")
+        try await harness.turn(false, plugin: scope)
+        try await harness.remove(scope)
+        XCTAssertEqual(shelf.all, [], "removed while off is gone")
+        setup = try await harness.setup(skills: [])
+        XCTAssertEqual(setup.plugins.map(\.name), ["quota"])
+    }
+
+    func testOpenCodesSwitchesFollowItsVersion() async throws {
+        let home = try scratch(), file = home.appendingPathComponent(".config/opencode/opencode.jsonc"), recorder = Recorder()
+        try write(Self.openCode, file)
+        recorder.outputs["--version"] = .init(status: 0, output: "1.19.6\n", errors: "")
+        let harness = OpenCodePluginsHarness(tools: OpenCodeToolsHarness(program: program(home), run: recorder.runner), kept: Shelf().kept)
+        let check = try skill("invoice-check", in: home.appendingPathComponent(".config/opencode/skills", isDirectory: true))
+        try await harness.turn(false, server: server("Discord", file: file))
+        try await harness.turn(false, skill: check)
+        var setup = try await harness.setup(skills: [check])
+        XCTAssertEqual(setup.serversOff, ["Discord"])
+        XCTAssertEqual(setup.skillsOff, [check.folder.path])
+        try await harness.turn(true, server: server("Discord", file: file))
+        try await harness.turn(true, skill: check)
+        setup = try await harness.setup(skills: [check])
+        XCTAssertEqual(setup.serversOff.union(setup.skillsOff), [])
+
+        try await harness.install(.init(id: "@me/plug@1.0.0"))
+        XCTAssertEqual(recorder.calls.last, ["plugin", "@me/plug@1.0.0", "--global"])
+        recorder.outputs["--version"] = .init(status: 0, output: "opencode 2.0.3\n", errors: "")
+        try await harness.install(.init(id: "plug"))
+        XCTAssertEqual(recorder.calls.last, ["plugin", "add", "plug"])
+        try await harness.turn(false, skill: check)
+        let rules = try XCTUnwrap(AgentToolsFiles.jsonObject(at: file)?["permissions"] as? [[String: String]])
+        XCTAssertEqual(rules, [["action": "skill", "resource": "invoice-check", "effect": "deny"]])
+        try await harness.turn(true, skill: check)
+        setup = try await harness.setup(skills: [check])
+        XCTAssertEqual(setup.skillsOff, [])
+        let gone = await said { try await harness.turn(false, server: self.server("Nobody", file: file)) }
+        XCTAssertEqual(gone, "OpenCode’s settings don’t list Nobody any more.")
+        XCTAssertTrue(try read(file).contains("// my own settings"))
+    }
+
+    // MARK: Rules
+
+    func testWhatCountsAsAnUpdateAndAsAName() {
+        var offer = ProjectPluginListing.Offer(market: .claude, source: ProjectPluginSource(repo: "a/b"))
+        let have = AgentPlugin(id: "docs@m", version: "1.2.0")
+        for (offered, isUpdate) in [("1.10.0", true), ("1.2.0", false), ("1.1.9", false), ("2cd88e7947b7", false)] {
+            offer.version = offered
+            XCTAssertEqual(AgentPluginRules.hasUpdate(have, offer), isUpdate, offered)
+        }
+        XCTAssertFalse(AgentPluginRules.hasUpdate(AgentPlugin(id: "x", version: "2cd88e7947b7"), offer))
+        offer.slug = "Docs_Tool"
+        XCTAssertEqual(AgentPluginRules.id(of: offer, in: .claude), "Docs_Tool@claude-plugins-official", "letter for letter")
+        XCTAssertNil(AgentPluginRules.id(of: offer, in: .codex), "another agent's marketplace")
+        for name in ["opencode-quota", "@me/plug", "plug@1.0.0", "@me/plug@next"] { XCTAssertNil(AgentPluginRules.problem(npm: name), name) }
+        for name in ["", "-g", "--global", "../x", "https://a.b/c", "a b", "@me", "file:/x"] { XCTAssertNotNil(AgentPluginRules.problem(npm: name), name) }
+        XCTAssertEqual(AgentPluginRules.npmName("@me/plug@1.0.0"), "@me/plug")
+        XCTAssertEqual(AgentPlugin(id: "@me").slug, "@me")
+    }
+
+    func testOnlyAListOfPluginsStopsWithThePage() {
+        XCTAssertEqual(AgentToolsCLI.kind(of: ["plugin", "list", "--json"], timeout: AgentToolsCLI.listTimeout), .list, "closing the page may stop it")
+        XCTAssertEqual(AgentToolsCLI.kind(of: ["plugin", "install", "x"], timeout: AgentToolsCLI.installTimeout), .change, "and never this")
+    }
+}
+
+/// The page's own copy of what each agent has: a switch moves at once, changes run one after another, and what the agent says is
+/// what stays.
+@MainActor
+final class AgentPluginsBoardUnitTests: AereUnitTestCase {
+    /// An agent that keeps its plugins in memory and can say no.
+    final class Agent: AgentPluginsHarness, AgentToolsHarness, @unchecked Sendable {
+        let kind: AgentPaneAgentKind
+        private let lock = NSLock()
+        private var setupNow: AgentPluginSetup
+        private var said: [String] = []
+        private var refusal: String?
+        private var running = 0, most = 0
+        private let list: [AgentToolsServer], own: [String]
+
+        init(_ kind: AgentPaneAgentKind = .claude, _ setup: AgentPluginSetup, own: [String] = [], list: [AgentToolsServer] = []) {
+            self.kind = kind
+            setupNow = setup
+            self.own = own
+            self.list = list
+        }
+
+        var calls: [String] { lock.withLock { said } }
+        var mostAtOnce: Int { lock.withLock { most } }
+        func refuse(_ why: String?) { lock.withLock { refusal = why } }
+
+        private func act(_ what: String, _ edit: (inout AgentPluginSetup) -> Void) async throws {
+            lock.withLock { running += 1; most = max(most, running) }
+            await Task.yield()
+            try lock.withLock {
+                running -= 1
+                said.append(what)
+                if let refusal { throw AgentToolsFailure(refusal) }
+                edit(&setupNow)
+            }
+        }
+
+        func setup(skills: [AgentToolsSkill]) async throws -> AgentPluginSetup { lock.withLock { setupNow } }
+        func install(_ pick: AgentPluginPick) async throws { try await act("install \(pick.id)") { $0.plugins.append(.init(id: pick.id)) } }
+        func turn(_ isOn: Bool, plugin: AgentPlugin) async throws {
+            try await act("\(isOn ? "on" : "off") \(plugin.id)") { setup in
+                for index in setup.plugins.indices where setup.plugins[index].id == plugin.id { setup.plugins[index].isOn = isOn }
+            }
+        }
+        func update(_ plugin: AgentPlugin, to pick: AgentPluginPick) async throws {}
+        func remove(_ plugin: AgentPlugin) async throws { try await act("remove \(plugin.id)") { $0.plugins.removeAll { $0.id == plugin.id } } }
+        func turn(_ isOn: Bool, server: AgentToolsServer) async throws {
+            try await act("\(isOn ? "on" : "off") \(server.name)") { if isOn { $0.serversOff.remove(server.name) } else { $0.serversOff.insert(server.name) } }
+        }
+
+        func addScopes(project: URL?) -> [AgentToolsScope] { [.everywhere] }
+        func servers(project: URL?) async throws -> [AgentToolsServer] { list }
+        func ownServers() async throws -> [AgentToolsOwnServer] {
+            own.map { .init(server: AgentToolsServer(name: $0, target: "", isRemote: false, scope: .everywhere)) }
+        }
+        func addCommand(_ draft: AgentToolsDraft, project: URL?) -> AgentToolsCommand { .init(arguments: []) }
+        func add(_ draft: AgentToolsDraft, project: URL?) async throws {}
+        func remove(_ server: AgentToolsServer, project: URL?) async throws {}
+        func signInCommand(_ server: AgentToolsServer, project: URL?) -> AgentToolsCommand? { nil }
+        func signIn(_ server: AgentToolsServer, project: URL?) async throws {}
+        func signInHelp(_ server: AgentToolsServer) -> String { "" }
+        var programName: String { "agent" }
+    }
+
+    private func board(_ agent: Agent?) -> AgentPluginsBoard { AgentPluginsBoard(plugins: { _ in agent }, tools: { _ in agent }) }
+    private func server(_ name: String, _ scope: AgentToolsScope, _ status: AgentToolsServer.Status = .connected) -> AgentToolsServer {
+        AgentToolsServer(name: name, target: "", isRemote: true, scope: scope, status: status)
+    }
+
+    override func setUp() async throws {
+        try await super.setUp()
+        AereSettings.shared.setAgentsEnabled(true)
+    }
+
+    override func tearDown() async throws {
+        AereSettings.shared.setAgentsEnabled(false)
+        try await super.tearDown()
+    }
+
+    func testWhatIsConnectedStandsWithThePlugins() async throws {
+        let app = AgentExtra(kind: .app, key: "drive", name: "Google Drive", isOn: true), command = AgentExtra(kind: .command, key: "/c", name: "/stock")
+        let agent = Agent(.claude, AgentPluginSetup(plugins: [.init(id: "docs@m")], serversOff: ["Old", "claude.ai Box"], extras: [app, command]),
+                          own: ["aere", "GitHub", "Old"],
+                          list: [server("claude.ai Gmail", .account), server("GitHub", .everywhere, .needsSignIn), server("aere", .everywhere),
+                                 server("plugin:docs:api", .plugin, .needsSignIn), server("team", .projectShared)])
+        let board = board(agent)
+        board.load(.claude)
+        await board.settled(.claude)
+        let items = board.pluginItems(.claude)
+        XCTAssertEqual(items.map(\.name), ["Docs", "GitHub", "Old", "Gmail", "Box", "Google Drive"], "Aere's own and a project's aren't listed")
+        XCTAssertEqual(items.map { board.isOn($0, in: .claude) }, [true, true, false, true, false, true])
+        XCTAssertEqual(items.map { board.signIn($0, in: .claude)?.name }, ["plugin:docs:api", "GitHub", nil, nil, nil, nil])
+        XCTAssertEqual(board.skillItems(.claude).map(\.name), ["/stock"])
+        XCTAssertNil(board.isOn(board.skillItems(.claude)[0], in: .claude), "a command has no switch")
+    }
+
+    func testASwitchMovesAtOnceAndGoesBackWhenTheAgentSaysNo() async throws {
+        let agent = Agent(.claude, AgentPluginSetup(plugins: [.init(id: "a@m"), .init(id: "b@m")]))
+        let board = board(agent)
+        board.load(.claude)
+        await board.settled(.claude)
+        let items = board.pluginItems(.claude)
+        var problems: [String] = []
+        for item in items { board.turn(false, item, in: .claude) { problems.append($0) } }
+        XCTAssertEqual(items.map { board.isOn($0, in: .claude) }, [false, false], "both, before the agent has done either")
+        await board.settled(.claude)
+        XCTAssertEqual(agent.calls, ["off a@m", "off b@m"])
+        XCTAssertEqual(agent.mostAtOnce, 1, "one after another")
+        XCTAssertEqual(items.map { board.isOn($0, in: .claude) }, [false, false])
+        XCTAssertEqual(board.look(.claude).busy, [:])
+
+        agent.refuse("Not now.")
+        board.turn(true, items[0], in: .claude) { problems.append($0) }
+        XCTAssertEqual(board.isOn(items[0], in: .claude), true)
+        await board.settled(.claude)
+        XCTAssertEqual(board.isOn(items[0], in: .claude), false, "how it really is")
+        XCTAssertEqual(problems, ["Not now."])
+    }
+
+    func testNothingIsReadWhileAgentsAreOff() async throws {
+        let agent = Agent(.claude, AgentPluginSetup(plugins: [.init(id: "a@m")])), board = board(agent)
+        AereSettings.shared.setAgentsEnabled(false)
+        board.loadOnce(.claude)
+        await board.settled(.claude)
+        XCTAssertEqual(board.look(.claude).phase, .idle)
+        AereSettings.shared.setAgentsEnabled(true)
+        let missing = self.board(nil)
+        missing.load(.codex)
+        await missing.settled(.codex)
+        XCTAssertEqual(missing.look(.codex).phase, .missing)
+    }
+
+    func testAPluginIsFoundOnItsAgentsOwnMarketplaceOnly() async throws {
+        var offer = ProjectPluginListing.Offer(market: .claude, source: ProjectPluginSource(repo: "a/b"), version: "1.1.0")
+        offer.slug = "docs"
+        let listing = ProjectPluginListing(id: "docs", name: "Docs", summary: "", offers: [offer])
+        let agent = Agent(.claude, AgentPluginSetup(plugins: [.init(id: "docs@claude-plugins-official", version: "1.0.0"), .init(id: "docs@other", version: "1.0.0")]))
+        let board = board(agent), market = ProjectMarketplace()
+        market.testAsks = [.init(key: "x", market: .claude) { _ in .init(list: [listing]) }]
+        market.load()
+        await market.task?.value
+        board.load(.claude)
+        await board.settled(.claude)
+        let plugins = board.look(.claude).setup.plugins
+        XCTAssertEqual(board.plugin(of: listing, in: .claude)?.id, "docs@claude-plugins-official")
+        XCTAssertNil(board.plugin(of: listing, in: .codex))
+        XCTAssertEqual(board.update(for: plugins[0], in: .claude, from: market)?.version, "1.1.0")
+        XCTAssertNil(board.update(for: plugins[1], in: .claude, from: market), "another marketplace's of the same name")
+    }
+}

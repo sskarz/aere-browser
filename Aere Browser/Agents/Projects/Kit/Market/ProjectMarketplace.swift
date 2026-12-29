@@ -211,29 +211,10 @@ final class ProjectMarketplace {
     }
 
     nonisolated static func codexList(_ program: AgentToolsProgram) async throws -> [ProjectPluginListing] {
-        let channel = AgentRPCChannel(sendsVersionMember: true)
-        try channel.start(AgentChatLaunch(protocolKind: .codexAppServer, executable: program.executable, arguments: program.prefix + ["app-server"],
-                                          environment: program.environment, workingDirectory: program.workFolder))
-        let reader = Task.detached {
-            for await message in channel.messages {
-                switch message {
-                case .response(let id, let result, let error): channel.complete(id: id, result: result, error: error)
-                case .request(let id, _, _): channel.replyError(to: id, code: -32601, message: "Not available while Aere reads the marketplace.")
-                case .exited: channel.failAll(AgentChatError.closed)
-                case .notification, .invalid, .oversize: break
-                }
-            }
-            channel.failAll(AgentChatError.closed)
-        }
-        defer {
-            reader.cancel()
-            Task.detached { await channel.close() }
-        }
-        _ = try await channel.request("initialize", ["clientInfo": ["name": "aere", "title": "Aere Browser", "version": "1"],
-                                                     "capabilities": ["experimentalApi": true]], timeout: 30)
-        channel.notify("initialized", nil)
+        let line = try await CodexSettingsLine.open(program)
+        defer { line.close() }
         // (Only the ones on this Mac: for its own marketplace Codex asks OpenAI's server, which can take minutes.)
-        let answer = try await channel.request("plugin/list", ["marketplaceKinds": ["local"]], timeout: 30)
+        let answer = try await line.ask("plugin/list", AgentJSON(["marketplaceKinds": ["local"]]), 30)
         return ProjectPluginCatalog.codexList(answer?.object ?? [:])
     }
 

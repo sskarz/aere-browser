@@ -125,6 +125,8 @@ nonisolated struct ProjectPluginListing: Codable, Equatable, Identifiable, Senda
         var version: String?
         /// What the marketplace says is in it, as a plugin's own manifest would, for one whose files have none.
         var manifest: String?
+        /// Its name in that marketplace, letter for letter: what the marketplace's own agent installs it by.
+        var slug: String?
     }
 
     var id: String
@@ -321,6 +323,8 @@ nonisolated enum ProjectPluginCatalog {
                              offer: ProjectPluginListing.Offer) -> ProjectPluginListing? {
         let id = ProjectTool.dashed(slug, limit: 64)
         guard !id.isEmpty, id != "aere", !id.hasPrefix("aere-") else { return nil }
+        var offer = offer
+        offer.slug = offer.slug ?? slug
         let page = homepage.flatMap(URL.init(string:)).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
         return ProjectPluginListing(id: id, name: oneLine(name ?? title(slug), 60), summary: oneLine(summary ?? "", 600), maker: maker.map { oneLine($0, 60) },
                                     kind: category.flatMap(kind), homepage: page, logo: logo, offers: [offer])

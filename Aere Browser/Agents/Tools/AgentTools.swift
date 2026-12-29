@@ -13,6 +13,8 @@
 //                 `opencode mcp add [--global]`; no remove command, so Aere removes the entry from its config file,
 //                 editing only that entry's bytes (`AgentToolsConfigEdit`)
 //
+//  Plugins, and what is on or off for every chat: `Agents/Plugins` (`AgentPluginsHarness`).
+//
 //  Skills are folders with a SKILL.md in each agent's skills folders (`AgentToolsSkills`).
 //
 //  This file: the model (`AgentToolsServer`, `AgentToolsDraft`), the harness protocol, where each agent's program is
@@ -342,6 +344,8 @@ typealias AgentToolsRunner = @Sendable (_ program: AgentToolsProgram, _ argument
 nonisolated enum AgentToolsCLI {
     static let listTimeout: TimeInterval = 60
     static let changeTimeout: TimeInterval = 60
+    /// A plugin is fetched from the web first.
+    static let installTimeout: TimeInterval = 180
     /// A sign-in waits for the person to finish in their browser.
     static let signInTimeout: TimeInterval = 600
 
@@ -362,7 +366,7 @@ nonisolated enum AgentToolsCLI {
     /// The kind of `arguments` (the words after the program's own): a sign-in has its long timeout, a list says "list".
     static func kind(of arguments: [String], timeout: TimeInterval) -> Kind {
         if timeout >= signInTimeout { return .signIn }
-        if arguments.count >= 2, arguments[0] == "mcp", arguments[1] == "list" { return .list }
+        if arguments.count >= 2, ["mcp", "plugin"].contains(arguments[0]), arguments[1] == "list" { return .list }
         return .change
     }
 

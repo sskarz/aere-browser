@@ -1,0 +1,279 @@
+//
+//  AgentPluginsBoard.swift
+//  Aere Browser
+//
+//  (Plugins & Skills in Settings, 2026-12-29) What Settings ▸ Plugins & Skills shows of each agent, and every change the person
+//  makes there. Reading: the plugins, skills and switches first, then the state of its servers, which takes longer (some agents
+//  start each one to say how it is). Nothing is read or started while Agents are off, and nothing before the page is looked at.
+//
+//  A switch moves at once and goes back when the agent says no. An agent's changes run one after another: two of its commands
+//  at once could write the same settings file.
+//
+
+import AppKit
+import Foundation
+
+/// One row of the page.
+nonisolated enum AgentPluginItem: Sendable, Equatable, Identifiable {
+    case plugin(AgentPlugin)
+    case server(AgentToolsServer)
+    case skill(AgentToolsSkill)
+    case extra(AgentExtra)
+
+    var id: String {
+        switch self {
+        case .plugin(let plugin): "plugin/" + plugin.id
+        case .server(let server): "server/" + server.name
+        case .skill(let skill): "skill/" + skill.id
+        case .extra(let extra): "extra/" + extra.id
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .plugin(let plugin): plugin.name
+        // (Claude Code's name for a connector of the person's account.)
+        case .server(let server): server.name.hasPrefix(Self.account) ? String(server.name.dropFirst(Self.account.count)) : server.name
+        case .skill(let skill): skill.name
+        case .extra(let extra): extra.name
+        }
+    }
+
+    static let account = "claude.ai "
+}
+
+@MainActor
+final class AgentPluginsBoard {
+    static let shared = AgentPluginsBoard()
+
+    enum Phase: Equatable {
+        case idle, loading, ready
+        /// The agent isn't on this Mac.
+        case missing
+        case failed(String)
+    }
+
+    struct Look: Equatable {
+        var phase = Phase.idle
+        var setup = AgentPluginSetup()
+        /// Its own servers and its account's; a plugin's are its plugin's.
+        var servers: [AgentToolsServer] = []
+        /// The names of servers that came with a plugin, with what each says ("plugin:github:github").
+        var pluginServers: [AgentToolsServer] = []
+        var skills: [AgentToolsSkill] = []
+        /// How many changes of an item are still to come, by its ID.
+        var busy: [String: Int] = [:]
+        /// Where a switch was put, until the agent has done it.
+        var wanted: [String: Bool] = [:]
+    }
+
+    private(set) var looks: [AgentPaneAgentKind: Look] = [:]
+    /// The agent whose page is open, in Settings and in its marketplace.
+    var agent = AgentPaneAgentKind.claude { didSet { if agent != oldValue { tell() } } }
+    /// The plugin whose page is open.
+    var listing: ProjectPluginListing? { didSet { if listing != oldValue { tell() } } }
+
+    /// The page's order.
+    nonisolated static let kinds: [AgentPaneAgentKind] = [.claude, .codex, .antigravity, .opencode]
+
+    private let plugins: @MainActor (AgentPaneAgentKind) async -> (any AgentPluginsHarness)?
+    private let tools: @MainActor (AgentPaneAgentKind) async -> (any AgentToolsHarness)?
+    private var loads: [AgentPaneAgentKind: Task<Void, Never>] = [:]
+    private var changes: [AgentPaneAgentKind: Task<Void, Never>] = [:]
+    private var watchers: [(owner: () -> AnyObject?, changed: () -> Void)] = []
+
+    init(plugins: @escaping @MainActor (AgentPaneAgentKind) async -> (any AgentPluginsHarness)? = AgentPluginsServices.harness,
+         tools: @escaping @MainActor (AgentPaneAgentKind) async -> (any AgentToolsHarness)? = AgentToolsServices.harness) {
+        self.plugins = plugins
+        self.tools = tools
+    }
+
+    /// `changed` is called for every change while `owner` is there.
+    func watch(_ owner: AnyObject, _ changed: @escaping () -> Void) {
+        watchers.removeAll { $0.owner() == nil || $0.owner() === owner }
+        watchers.append(({ [weak owner] in owner }, changed))
+    }
+
+    private func tell() {
+        watchers.removeAll { $0.owner() == nil }
+        watchers.forEach { $0.changed() }
+    }
+
+    func look(_ kind: AgentPaneAgentKind) -> Look { looks[kind] ?? Look() }
+
+    private func change(_ kind: AgentPaneAgentKind, _ edit: (inout Look) -> Void) {
+        var look = look(kind)
+        edit(&look)
+        guard look != looks[kind] else { return }
+        looks[kind] = look
+        tell()
+    }
+
+    // MARK: Reading
+
+    /// Reads `kind` again; what is known stays on the page meanwhile.
+    func load(_ kind: AgentPaneAgentKind) {
+        guard AereSettings.shared.agentsEnabled else { return }
+        loads[kind]?.cancel()
+        change(kind) { if $0.phase != .ready { $0.phase = .loading } }
+        loads[kind] = Task { @MainActor [weak self] in await self?.read(kind) }
+    }
+
+    /// The first time its page is looked at.
+    func loadOnce(_ kind: AgentPaneAgentKind) {
+        if look(kind).phase == .idle { load(kind) }
+    }
+
+    /// (Tests) Waits for what is being read and changed.
+    func settled(_ kind: AgentPaneAgentKind) async {
+        await changes[kind]?.value
+        await loads[kind]?.value
+    }
+
+    private func read(_ kind: AgentPaneAgentKind) async {
+        guard let harness = await plugins(kind), let tools = await tools(kind) else {
+            guard !Task.isCancelled else { return }
+            return change(kind) { $0 = Look(phase: .missing, busy: $0.busy) }
+        }
+        let home = AgentToolsServices.home, claudeDir = await AgentToolsServices.claudeDir()
+        let skills = await AgentToolsFiles.offMain { AgentToolsSkills.list(kind, home: home, project: nil, claudeDir: claudeDir) }.filter { !$0.isAeres }
+        do {
+            async let own = tools.ownServers()
+            let setup = try await harness.setup(skills: skills)
+            // (Its file can't be read: then the agent's own list, below, says what there is.)
+            let servers = (try? await own)?.map(\.server) ?? []
+            guard !Task.isCancelled else { return }
+            change(kind) { look in
+                look.phase = .ready
+                look.setup = setup
+                look.skills = skills
+                look.servers = Self.servers(servers, said: look.servers, off: setup.serversOff)
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            return change(kind) { look in look.phase = .failed(error.localizedDescription) }
+        }
+        guard let said = try? await tools.servers(project: nil), !Task.isCancelled else { return }
+        change(kind) { look in
+            look.pluginServers = said.filter { $0.scope == .plugin }
+            let own = look.servers.filter { $0.scope == .everywhere }
+            look.servers = Self.servers(own, said: said, off: look.setup.serversOff)
+        }
+    }
+
+    /// The agent's servers in its own order, with what it said of each. One that is off may be left out of its answer.
+    nonisolated static func servers(_ own: [AgentToolsServer], said: [AgentToolsServer], off: Set<String>) -> [AgentToolsServer] {
+        let shown = said.filter { [.everywhere, .account].contains($0.scope) && $0.name != "aere" }
+        let missing = own.filter { one in one.name != "aere" && !shown.contains { $0.name == one.name } }
+        // (A connector of the person's Claude account is in no file here.)
+        let connectors = off.filter { name in name.hasPrefix(AgentPluginItem.account) && !shown.contains { $0.name == name } }.sorted().map {
+            AgentToolsServer(name: $0, target: "", isRemote: true, scope: .account, status: .disabled)
+        }
+        let all = shown + missing + connectors
+        return all.filter { $0.scope == .everywhere } + all.filter { $0.scope == .account }
+    }
+
+    // MARK: Rows
+
+    /// "Plugins": the ones from a marketplace, the ones the person connected, and the ones of the agent's account.
+    func pluginItems(_ kind: AgentPaneAgentKind) -> [AgentPluginItem] {
+        let look = look(kind)
+        return look.setup.plugins.map(AgentPluginItem.plugin) + look.servers.map(AgentPluginItem.server) + extras(look, .app)
+    }
+
+    func skillItems(_ kind: AgentPaneAgentKind) -> [AgentPluginItem] {
+        let look = look(kind)
+        return look.skills.map(AgentPluginItem.skill) + extras(look, .command)
+    }
+
+    func helperItems(_ kind: AgentPaneAgentKind) -> [AgentPluginItem] { extras(look(kind), .helper) }
+    func instructions(_ kind: AgentPaneAgentKind) -> AgentExtra? { look(kind).setup.extras.first { $0.kind == .instructions } }
+
+    private func extras(_ look: Look, _ kind: AgentExtra.Kind) -> [AgentPluginItem] {
+        look.setup.extras.filter { $0.kind == kind }.map(AgentPluginItem.extra)
+    }
+
+    /// Whether it is on; nil: it has no switch.
+    func isOn(_ item: AgentPluginItem, in kind: AgentPaneAgentKind) -> Bool? {
+        let look = look(kind), setup = look.setup
+        if let wanted = look.wanted[item.id] { return wanted }
+        switch item {
+        case .plugin(let plugin): return setup.plugins.first { $0.id == plugin.id }?.isOn ?? plugin.isOn
+        case .server(let server): return !setup.serversOff.contains(server.name)
+        // (Antigravity has no way to leave one skill out.)
+        case .skill(let skill): return kind == .antigravity ? nil : !setup.skillsOff.contains(skill.folder.path)
+        case .extra(let extra): return setup.extras.first { $0.id == extra.id }?.isOn
+        }
+    }
+
+    /// The server that needs the person to sign in: the item itself, or one its plugin brought.
+    func signIn(_ item: AgentPluginItem, in kind: AgentPaneAgentKind) -> AgentToolsServer? {
+        guard isOn(item, in: kind) == true else { return nil }
+        switch item {
+        case .server(let server): return server.status == .needsSignIn ? server : nil
+        case .plugin(let plugin): return look(kind).pluginServers.first { $0.status == .needsSignIn && $0.name.hasPrefix("plugin:\(plugin.slug):") }
+        default: return nil
+        }
+    }
+
+    // MARK: Changing
+
+    /// Runs `work` after whatever else is being changed for the agent, then reads the agent again. What goes wrong is said by
+    /// `onProblem`, once the page shows how it really is.
+    @discardableResult
+    func perform(_ kind: AgentPaneAgentKind, on id: String, onProblem: @escaping (String) -> Void, then done: (() -> Void)? = nil,
+                 _ work: @escaping @MainActor (_ plugins: any AgentPluginsHarness, _ tools: any AgentToolsHarness) async throws -> Void) -> Task<Void, Never> {
+        let before = changes[kind]
+        change(kind) { $0.busy[id, default: 0] += 1 }
+        let task = Task { @MainActor [weak self] in
+            await before?.value
+            guard let self else { return }
+            var problem: String?
+            if let harness = await self.plugins(kind), let tools = await self.tools(kind) {
+                do { try await work(harness, tools) } catch { problem = error.localizedDescription }
+            } else {
+                problem = "\(AereAgent(kind: kind).displayName) isn’t on this Mac."
+            }
+            // (What is read now is from before the next change, which reads it again.)
+            self.loads[kind]?.cancel()
+            await self.read(kind)
+            self.change(kind) { look in
+                look.busy[id] = look.busy[id].flatMap { $0 > 1 ? $0 - 1 : nil }
+                if look.busy[id] == nil { look.wanted[id] = nil }
+            }
+            if let problem { onProblem(problem) } else { done?() }
+        }
+        changes[kind] = task
+        return task
+    }
+
+    func turn(_ isOn: Bool, _ item: AgentPluginItem, in kind: AgentPaneAgentKind, onProblem: @escaping (String) -> Void) {
+        change(kind) { $0.wanted[item.id] = isOn }
+        perform(kind, on: item.id, onProblem: onProblem) { harness, _ in
+            switch item {
+            case .plugin(let plugin): try await harness.turn(isOn, plugin: plugin)
+            case .server(let server): try await harness.turn(isOn, server: server)
+            case .skill(let skill): try await harness.turn(isOn, skill: skill)
+            case .extra(let extra): try await harness.turn(isOn, extra: extra)
+            }
+        }
+    }
+
+    // MARK: Marketplace
+
+    /// The plugin of `listing` that the agent has.
+    func plugin(of listing: ProjectPluginListing, in kind: AgentPaneAgentKind) -> AgentPlugin? {
+        let ids = Set(listing.offers.compactMap { AgentPluginRules.id(of: $0, in: kind) })
+        return look(kind).setup.plugins.first { ids.contains($0.id) }
+    }
+
+    /// The newer version its marketplace has.
+    func update(for plugin: AgentPlugin, in kind: AgentPaneAgentKind, from market: ProjectMarketplace? = nil) -> ProjectPluginListing.Offer? {
+        let offer = (market ?? .shared).listings.lazy.flatMap(\.offers).first { AgentPluginRules.id(of: $0, in: kind) == plugin.id }
+        return AgentPluginRules.hasUpdate(plugin, offer) ? offer : nil
+    }
+
+    func listing(of plugin: AgentPlugin, in kind: AgentPaneAgentKind, from market: ProjectMarketplace? = nil) -> ProjectPluginListing? {
+        (market ?? .shared).listings.first { $0.offers.contains { AgentPluginRules.id(of: $0, in: kind) == plugin.id } }
+    }
+}
