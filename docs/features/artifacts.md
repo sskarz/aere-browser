@@ -1,6 +1,6 @@
 # Artifacts (agent experience PR C)
 
-2026-12-15. An artifact is a finished thing an agent made for the person to look at and keep: a page, a doc, a diagram or an image. Aere stores it outside any repo, keeps its versions and lists it per project. Any agent in Aere makes one with Aere's MCP tools. Only the person deletes one. Design: `docs/design/agent-experience/design.md`, mockups 01 and 12–15.
+2026-12-15. An artifact is a finished thing an agent made for the person to look at and keep: a page, a design, a doc, a diagram or an image ([designs](designs.md) have their own page). Aere stores it outside any repo, keeps its versions and lists it per project. Any agent in Aere makes one with Aere's MCP tools. Only the person deletes one. Design: `docs/design/agent-experience/design.md`, mockups 01 and 12–15.
 
 Aere adds tools, a skill file and UI. It changes nothing about how a harness runs.
 

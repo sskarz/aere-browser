@@ -351,6 +351,10 @@ test('comments: written, sent, answered, resolved', async (lab) => {
   await lab.settle();
   await lab.shot('answered');
   assert.ok((await lab.page.locator('.th').innerText()).includes('Now twice the size.'));
+  // The part is gone: the pin stands where it was in the frame.
+  await lab.js((comment) => aereCanvas.comments([{ ...comment, id: 'c1', number: 1, state: 'answered', answer: 'Now twice the size.', by: 'Claude Code', selector: '#gone' }]), comment);
+  await lab.settle();
+  near((await lab.page.locator('[data-id="pin.1"]').boundingBox()).x, at[0], 3);
   await lab.press('comment.resolve');
   assert.deepEqual((await lab.told('comment')).at(-1), { resolve: 'c1' });
 });

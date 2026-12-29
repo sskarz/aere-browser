@@ -319,9 +319,9 @@
     const frame = it.frame(comment.frame);
     if (!frame) return null;
     const el = comment.selector ? it.pageOf(frame)?.find(comment.selector) : null;
-    if (comment.selector && !el && it.pages.get(frame.id)?.page.view) return null;
     const r = el ? it.rectOf(frame, el) : it.rectOfPick({ kind: 'frame', frame });
-    return [r.left + r.width * (comment.at?.[0] ?? 0.5), r.top + r.height * (comment.at?.[1] ?? 0.5)];
+    const at = (comment.selector && !el ? comment.on : null) ?? comment.at ?? [0.5, 0.5];
+    return [r.left + r.width * at[0], r.top + r.height * at[1]];
   };
   const put = (el, place) => { const b = root.getBoundingClientRect(); el.hidden = !place; if (!place) return; el.style.left = `${place[0]}px`; el.style.top = `${place[1]}px`; el.classList.toggle('l', place[0] + 310 > b.width - it.inset); el.classList.toggle('u', place[1] + 190 > b.height); };
   const said = (who, text) => make('p', '', {}, make('b', '', {}, who), make('span', '', {}, text));

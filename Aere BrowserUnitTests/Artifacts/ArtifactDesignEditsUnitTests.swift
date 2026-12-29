@@ -171,6 +171,67 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
         XCTAssertNotNil(board.picture, board.text)
     }
 
+    // MARK: Comments
+
+    private func row(_ id: Int, _ kind: AgentPaneEntry.Kind) -> AgentPaneEntry { AgentPaneEntry(id: id, kind: kind) }
+
+    func testTheAnswerToAComment() {
+        let one = "Comment 1 on a1: Bigger", two = "Comment 2 on a1: Red"
+        func found(_ message: String, _ rows: [AgentPaneEntry], queued: [String] = []) -> ArtifactDesignComments.Outcome {
+            ArtifactDesignComments.outcome(of: message, in: rows, queued: queued)
+        }
+        let asked = row(1, .user(text: one, context: "Heading on Cart"))
+        XCTAssertEqual(found(one, []), .gone)
+        XCTAssertEqual(found(one, [], queued: [one]), .waits)
+        XCTAssertEqual(found(one, [asked]), .unanswered)
+        XCTAssertEqual(found(one, [asked, row(2, .agent(text: "Looking.")), row(3, .agent(text: "The **title** is bigger.\n\nMore about it."))]), .answered("The title is bigger."))
+        XCTAssertEqual(found(one, [row(0, .agent(text: "Hello.")), asked, row(2, .notice(text: "Not signed in.", isProblem: true))]), .unanswered)
+        // Two in one message have the same answer; one read while the agent worked stands below what it said.
+        let both = row(1, .user(text: one + "\n\n" + two, context: nil))
+        XCTAssertEqual(found(two, [both, row(2, .agent(text: "Both done."))]), .answered("Both done."))
+        XCTAssertEqual(found(two, [asked, row(2, .agent(text: "Bigger and red.")), row(3, .user(text: two, context: nil))]), .answered("Bigger and red."))
+        XCTAssertEqual(found(one, [asked, row(2, .agent(text: "Bigger.")), row(3, .user(text: two, context: nil)), row(4, .agent(text: "Red."))]), .answered("Bigger."))
+    }
+
+    func testACommentOnADesignKeepsItsNumberAndComesBack() async throws {
+        let artifact = try await make(), chat = chat()
+        let place = try XCTUnwrap(ArtifactDesignPlace(["frame": "cart", "frameName": "Cart", "file": "cart.html", "name": "Heading on Cart", "kind": "Heading",
+                                                       "words": "Cart", "selector": "body > h1", "at": [0.5, 0.25], "on": [0.1, 7.0]]))
+        XCTAssertEqual(place.on, [0.5, 0.5])
+        XCTAssertNil(ArtifactDesignPlace(["name": "Nowhere"]))
+        let first = try XCTUnwrap(ArtifactDesignComments.add(place, "Bigger", to: artifact, version: 1))
+        let second = try XCTUnwrap(ArtifactDesignComments.add(place, "Red", to: artifact, version: 1))
+        XCTAssertEqual([first, second].map(\.anchor.number), [1, 2])
+        XCTAssertEqual(ArtifactDesignComments.message(second, on: artifact), "Comment 2 on a1: Red")
+        ArtifactComments.change(second.id, of: artifact.id) { $0.state = .sent }
+        ArtifactDesignComments.expect(second.id, of: artifact.id, as: "Comment 2 on a1: Red", in: chat)
+        XCTAssertEqual(ArtifactDesignComments.shown(artifact.id).map { $0["state"] as? String }, ["open", "sent"])
+        // An agent's new version isn't an answer to it; the chat that closes gives none.
+        ArtifactComments.agentUpdated(artifact.id, .init(chat: chat.projectKey, began: Date(timeIntervalSinceNow: 5), turnBegan: Date(timeIntervalSinceNow: 4)))
+        XCTAssertEqual(ArtifactComments.open(artifact.id).count, 2)
+        chat.close()
+        let back = try XCTUnwrap(ArtifactComments.comment(second.id, of: artifact.id))
+        XCTAssertEqual(back.state, .draft)
+        XCTAssertEqual(back.anchor.number, 2)
+        XCTAssertNotNil(back.anchor.design?.problem)
+        let part = try XCTUnwrap(AgentPanePickedPart(place.told, of: artifact))
+        XCTAssertEqual(part.line, "What I picked in a1: heading “Cart”, body > h1, in cart.html (the frame “Cart”)")
+    }
+
+    func testWhatAThreadThatBuildsADesignIsTold() async throws {
+        let artifact = try await make()
+        let frames = ArtifactDesign(reading: Data(file(artifact, ArtifactDesign.file, version: 1).utf8)).frames
+        let sheet = ArtifactBuildSheetView(frames: frames, picked: "pay.html", projects: [], project: nil, hasChat: true, agents: [.codex])
+        XCTAssertEqual(sheet.picked.map(\.file), ["pay.html"])
+        XCTAssertTrue(sheet.startButton.isEnabled, "in its own chat")
+        sheet.boxes[1].state = .off
+        sheet.boxes[1].sendAction(sheet.boxes[1].action, to: sheet.boxes[1].target)
+        XCTAssertFalse(sheet.startButton.isEnabled)
+        XCTAssertEqual(ArtifactBuildChoice.task(artifact, version: 1, frames: [frames[1]], isAll: false),
+                       "Build the design a1 · “Shop” (v1) for real in this project: the frame “Pay” (pay.html). Read each with read_artifact, and look at it with picture. "
+                           + "Follow it closely, with what the project already uses.")
+    }
+
     // MARK: On screen
 
     private func viewer() -> ArtifactViewerView {

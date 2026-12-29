@@ -136,38 +136,70 @@ enum ArtifactCommentSending {
             return .kept(why: "\(project.name) is archived. Unarchive it to send your comments.")
         }
         cameBack[id] = nil
-        func liveChat() -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == target.key && $0.phase != .closed } }
-        let chat: AgentPaneChat
-        var isReopened = false
-        defer {
-            if waking.removeValue(forKey: id) != nil { NotificationCenter.default.post(name: ArtifactComments.changed, object: id) }
+        defer { endWaking(id) }
+        switch await chat(for: artifact, target, pane: pane) {
+        case .failure(let refusal): return .kept(why: refusal.text)
+        case .success(let (chat, isReopened)): return await deliver(id, to: target, chat, isReopened: isReopened)
         }
+    }
+
+    /// The person's words about a design (`part`: what they are on), to the chat beside it, else to the one its comments would go to. They
+    /// wait there where its agent works. Why they couldn't go (nil: they did). `chosen`: the chat, just before.
+    static func say(_ text: String, about part: AgentPanePickedPart?, of artifact: AereArtifact, pane: AgentPaneController,
+                    chosen: (AgentPaneChat) -> Void = { _ in }) async -> String? {
+        if let project = AereProjects.project(artifact.projectID), project.isArchived { return "\(project.name) is archived." }
+        // (Two at once wake one chat.)
+        let end = Date().addingTimeInterval(findTimeout)
+        while waking[artifact.id] != nil, Date() < end { try? await Task.sleep(for: .milliseconds(100)) }
+        let goesTo: AgentPaneChat
+        if let beside = pane.chat(for: artifact) {
+            goesTo = beside
+        } else {
+            guard let target = targets(for: artifact).first else { return "There is no chat to send it to." }
+            let found = await chat(for: artifact, target, pane: pane)
+            endWaking(artifact.id)
+            switch found {
+            case .failure(let refusal): return refusal.text
+            case .success(let (chat, _)): goesTo = chat
+            }
+        }
+        chosen(goesTo)
+        return pane.say(text, about: part, to: goesTo) ? nil : "\(goesTo.choice.displayName) can’t take a message right now."
+    }
+
+    private static func endWaking(_ id: UUID) {
+        if waking.removeValue(forKey: id) != nil { NotificationCenter.default.post(name: ArtifactComments.changed, object: id) }
+    }
+
+    /// The chat `target` is, reopened where it is asleep (true), or why it can't take anything.
+    private static func chat(for artifact: AereArtifact, _ target: ArtifactCommentTarget,
+                             pane: AgentPaneController?) async -> Result<(AgentPaneChat, Bool), ArtifactRefusal> {
+        let id = artifact.id
+        func no(_ why: String) -> Result<(AgentPaneChat, Bool), ArtifactRefusal> { .failure(ArtifactRefusal(why)) }
+        func liveChat() -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == target.key && $0.phase != .closed } }
         if let live = liveChat() {
-            chat = live
+            return .success((live, false))
         } else if let key = target.key, ProjectChatStore.record(key) != nil {
-            guard let pane else { return .kept(why: "\(target.title) couldn’t be opened again. Your comments are still here.") }
+            guard let pane else { return no("\(target.title) couldn’t be opened again. Your comments are still here.") }
             // (The agents are known once a window's Agent pane was open; from an artifact's tab it may not have been.)
             startWaking(id, target)
             let isFound = await pane.findAgents(within: findTimeout)
-            if let live = liveChat() { return await deliver(id, to: target, live, isReopened: false) }
-            guard let record = ProjectChatStore.record(key) else { return .kept(why: "\(target.spoken) isn’t there any more. Pick another chat in the ▾ menu.") }
-            if let why = reopenProblem(record, target, knows: isFound ? pane.knownChoices : nil) { return .kept(why: why) }
+            if let live = liveChat() { return .success((live, false)) }
+            guard let record = ProjectChatStore.record(key) else { return no("\(target.spoken) isn’t there any more. Pick another chat in the ▾ menu.") }
+            if let why = reopenProblem(record, target, knows: isFound ? pane.knownChoices : nil) { return no(why) }
             guard let woken = pane.reopenProjectChat(record, shows: false) else {
-                return .kept(why: "\(target.title) couldn’t be opened again. Your comments are still here.")
+                return no("\(target.title) couldn’t be opened again. Your comments are still here.")
             }
             // Resolved: the comments reopen it (as any message does).
             ProjectCoordinator.reopenIfResolved(woken)
             woken.wokenForMessage = true  // if its agent can't start, it goes back to sleep
-            chat = woken
-            isReopened = true
+            return .success((woken, true))
         } else if target.label == "coordinator" {
-            return .kept(why: "This project has no coordinator chat yet. Write to it once on the project’s page, then send.")
+            return no("This project has no coordinator chat yet. Write to it once on the project’s page, then send.")
         } else if target.label == "chat" {
-            return .kept(why: "The chat that made \(artifact.handle) is closed. Open it again, then send your comments.")
-        } else {
-            return .kept(why: "\(target.label) isn’t there any more. Pick another chat in the ▾ menu.")
+            return no("The chat that made \(artifact.handle) is closed. Open it again, then send your comments.")
         }
-        return await deliver(id, to: target, chat, isReopened: isReopened)
+        return no("\(target.label) isn’t there any more. Pick another chat in the ▾ menu.")
     }
 
     private static func startWaking(_ id: UUID, _ target: ArtifactCommentTarget) {

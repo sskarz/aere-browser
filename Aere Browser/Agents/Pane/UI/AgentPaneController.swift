@@ -2912,17 +2912,25 @@ final class AgentPaneController {
 
     /// The person asks from a design itself: their words, about `part`, are an ordinary message of theirs to this chat. What stands in the
     /// box stays there.
-    func say(_ text: String, about part: AgentPanePickedPart?, of artifact: AereArtifact) -> Bool {
-        guard let chat, canChange(artifact), let browser, !browser.isIncognito else { return false }
+    func say(_ text: String, about part: AgentPanePickedPart?, to chat: AgentPaneChat) -> Bool {
+        guard let browser, !browser.isIncognito else { return false }
         let gathered = AgentPaneContext.gather(selection: nil, part: part, from: browser, embedded: false)
         let went = chat.acceptsQueuedMessage
             ? chat.queue(text, context: gathered.blocks, contextNames: gathered.names, delivery: chat.queueStyle.delivery(for: .returnKey) ?? .afterTurn)
             : chat.sendFromPerson(text, context: gathered.blocks, contextNames: gathered.names, takesFiles: false)
         guard went else { return false }
-        chat.usedInSpace = browser.currentSpaceID
-        view?.cue.sent()
+        if chat === self.chat {
+            chat.usedInSpace = browser.currentSpaceID
+            view?.cue.sent()
+        }
         if let session = chat.openSessionID { AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName) }
         return true
+    }
+
+    /// The chat on screen, where its agent may change `artifact`.
+    func chat(for artifact: AereArtifact) -> AgentPaneChat? {
+        guard canChange(artifact), let chat, chat.phase != .closed, !chat.hasFailed else { return nil }
+        return chat
     }
 
     /// The selection popup's agent button: `text` (selected on `url`) goes with the next message. Opens the pane when it

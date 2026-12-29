@@ -171,6 +171,7 @@ final class ArtifactCommentsController: NSObject {
         guard let artifactID, let artifact = viewer?.artifact, artifact.kind != .design else {
             tray.show(.init())
             overlay.setPins([]) { _ in }
+            viewer?.tellComments()
             return
         }
         let comments = ArtifactComments.open(artifactID)
@@ -522,6 +523,12 @@ final class ArtifactCommentsController: NSObject {
         if writing?.id == id { endNote(saving: false) }
         problem = nil
         offerUndo(ArtifactComments.remove([id], of: artifactID), verb: "Removed")
+    }
+
+    /// (A design's) The person is done with it.
+    func resolve(_ id: UUID) {
+        guard let artifactID else { return }
+        offerUndo(ArtifactComments.remove([id], of: artifactID), verb: "Resolved")
     }
 
     func clear() {

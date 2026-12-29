@@ -35,6 +35,7 @@ extension ArtifactViewerView {
         if message["escape"] != nil, place == .besideChat { onClose?() }
         if let play = message["play"] as? [String: Any], let id = play["frame"] as? String { startPlay(frame: id) }
         guard let artifact else { return }
+        if let comment = message["comment"] as? [String: Any] { return hear(comment: comment, on: artifact) }
         if let ask = message["ask"] as? [String: Any] {
             let part = AgentPanePickedPart(ask, of: artifact)
             if let text = ask["text"] as? String { say(text, about: part) } else {
@@ -56,6 +57,7 @@ extension ArtifactViewerView {
         if isNew {
             state["canEdit"] = canChange
             state["isStill"] = false
+            state["comments"] = artifactID.map(ArtifactDesignComments.shown) ?? []
             if let view = surface.carried as? [String: Any] { state.merge(["view": view, "pick": view["pick"] ?? NSNull(), "isTheirs": true]) { $1 } }
         }
         canvas.call("aereCanvas.load(state)", ["state": state])
@@ -95,8 +97,32 @@ extension ArtifactViewerView {
     /// The person's words, sent from the design to the chat beside it.
     private func say(_ text: String, about part: AgentPanePickedPart?) {
         guard let browser, let artifact else { return }
-        if browser.hasAgentPaneController, browser.agentPaneController.say(text, about: part, of: artifact) { return }
-        browser.rootView.pageNotice.show("Open the design’s chat first.", kind: .info)
+        let pane = browser.agentPaneController
+        Task { @MainActor [weak browser] in
+            if let why = await ArtifactCommentSending.say(text, about: part, of: artifact, pane: pane) { browser?.rootView.pageNotice.show(why, kind: .problem) }
+        }
+    }
+
+    // MARK: Comments
+
+    private func hear(comment: [String: Any], on artifact: AereArtifact) {
+        func id(_ key: String) -> UUID? { (comment[key] as? String).flatMap(UUID.init(uuidString:)) }
+        if let done = id("resolve") { return comments.resolve(done) }
+        guard let browser else { return }
+        guard !browser.isIncognito else { return browser.rootView.pageNotice.show("Agents aren’t available in private windows.", kind: .problem) }
+        if let again = id("send") { return ArtifactDesignComments.send(again, of: artifact, pane: browser.agentPaneController) }
+        guard let place = ArtifactDesignPlace(comment), let text = comment["text"] as? String, let version else { return }
+        guard let added = ArtifactDesignComments.add(place, text, to: artifact, version: version) else {
+            return browser.rootView.pageNotice.show("A design holds \(ArtifactComments.most) comments at most. Resolve some first.", kind: .problem)
+        }
+        surface.canvas?.call("aereCanvas.openComment(id)", ["id": added.id.uuidString])
+        ArtifactDesignComments.send(added.id, of: artifact, pane: browser.agentPaneController)
+    }
+
+    /// The canvas shows them as pins.
+    func tellComments() {
+        guard let canvas = surface.canvas, canvas.isReady, let artifactID else { return }
+        canvas.call("aereCanvas.comments(list)", ["list": ArtifactDesignComments.shown(artifactID)])
     }
 
     // MARK: Play

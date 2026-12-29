@@ -5283,7 +5283,9 @@ final class AgentPaneChat {
             revealAll()
             endStreamingReply()
         }
+        let wasBusy = isBusy
         self.phase = phase
+        if wasBusy && !isBusy || hasFailed || phase == .closed { ArtifactDesignComments.turnEnded(self) }
         if phase != .starting, let place = startPlace {
             startPlace = nil
             AgentRunSlots.shared.startEnded(place)

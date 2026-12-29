@@ -260,7 +260,9 @@
     if (!frame) { it.draft = null; it.openComment = null; return it.draw(); }
     const pick = hit.kind === 'thing' ? hit : { kind: 'frame', frame }, r = it.rectOfPick(pick), b = root.getBoundingClientRect();
     it.openComment = null;
-    it.draft = { ...it.described(pick), at: [(x - b.left - r.left) / (r.width || 1), (y - b.top - r.top) / (r.height || 1)].map((k) => Math.round(Math.min(1, Math.max(0, k)) * 1000) / 1000), text: '' };
+    // Where in the part, and in its frame: the pin stands there once the part is gone.
+    const within = (r) => [(x - b.left - r.left) / (r.width || 1), (y - b.top - r.top) / (r.height || 1)].map((k) => Math.round(Math.min(1, Math.max(0, k)) * 1000) / 1000);
+    it.draft = { ...it.described(pick), at: within(r), on: within(it.rectOfPick({ kind: 'frame', frame })), text: '' };
     it.draw();
   };
 
