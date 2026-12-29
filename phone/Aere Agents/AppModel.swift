@@ -31,18 +31,20 @@ enum Page: Hashable {
     case newProject(mac: UUID)
     /// What its new chats start with, and the models it uses.
     case projectSettings(mac: UUID, UUID)
+    /// The plugins and skills its chats work with.
+    case projectKit(mac: UUID, UUID)
     /// Something an agent made in that chat. `chat`: or the project itself, whose list it was opened from (`isFromList`).
     case artifact(mac: UUID, project: UUID, chat: UUID, UUID)
 
     var mac: UUID {
         switch self {
-        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .artifacts(let mac), .newProject(let mac), .projectSettings(let mac, _), .artifact(let mac, _, _, _): mac
+        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .artifacts(let mac), .newProject(let mac), .projectSettings(let mac, _), .projectKit(let mac, _), .artifact(let mac, _, _, _): mac
         }
     }
 
     var project: UUID {
         switch self {
-        case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _), .projectSettings(_, let project), .artifact(_, let project, _, _): project
+        case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _), .projectSettings(_, let project), .projectKit(_, let project), .artifact(_, let project, _, _): project
         case .usage, .artifacts, .newProject: RemoteWire.noProject
         }
     }
@@ -803,6 +805,10 @@ final class AppModel {
                 if let made { return path = [page, .artifact(mac: link.id, project: RemoteWire.noProject, chat: chat.id, made)] }
             }
         case "projectSettings": show([.projectSettings(mac: link.id, project.id)])
+        case "projectKit": show([.projectSettings(mac: link.id, project.id), .projectKit(mac: link.id, project.id)])
+        case "plugins":
+            MacsScreen.first = [.plugins(mac: link.id)]
+            sheet = .macs
         default: break
         }
     }

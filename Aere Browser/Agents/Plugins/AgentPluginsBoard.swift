@@ -284,9 +284,10 @@ final class AgentPluginsBoard {
         return task
     }
 
-    func turn(_ isOn: Bool, _ item: AgentPluginItem, in kind: AgentPaneAgentKind, onProblem: @escaping (String) -> Void) {
+    @discardableResult
+    func turn(_ isOn: Bool, _ item: AgentPluginItem, in kind: AgentPaneAgentKind, onProblem: @escaping (String) -> Void) -> Task<Void, Never> {
         change(kind) { $0.wanted[item.id] = isOn }
-        perform(kind, on: item.id, onProblem: onProblem) { harness, _ in
+        return perform(kind, on: item.id, onProblem: onProblem) { harness, _ in
             switch item {
             case .plugin(let plugin): try await harness.turn(isOn, plugin: plugin)
             case .server(let server): try await harness.turn(isOn, server: server)

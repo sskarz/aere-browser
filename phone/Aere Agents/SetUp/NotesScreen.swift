@@ -18,6 +18,8 @@ enum NotesPage: Hashable {
     case notes(mac: UUID)
     /// `by`: who wrote it. Nil: a new one.
     case note(mac: UUID, PhoneNoteDraft, by: String?)
+    /// What its agents have for all of their chats (`PluginsScreen`).
+    case plugins(mac: UUID)
 }
 
 /// The note that was deleted last, to have it back.

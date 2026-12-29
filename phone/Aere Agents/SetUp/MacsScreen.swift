@@ -2,7 +2,7 @@
 //  MacsScreen.swift
 //  Aere Agents
 //
-//  The Macs this iPhone was let in by: add one, take one off, and the notes of each (`NotesScreen`).
+//  The Macs this iPhone was let in by: add one, take one off, and of each its agents' plugins and skills (`PluginsScreen`) and notes (`NotesScreen`).
 //
 
 import AereAgentKit
@@ -49,6 +49,7 @@ struct MacsScreen: View {
                             if let trouble = link.troubleText { TroubleHelp(link: link, text: trouble) }
                             if link.hasUpdateToShow { UpdateStep(link: link).transition(.opacity) }
                             if case .waiting(let code) = link.state { AskedAnew(link: link, code: code) }
+                            PluginsRow(link: link)
                             NotesRow(link: link)
                             AlertSwitch(link: link)
                         }
@@ -81,6 +82,7 @@ struct MacsScreen: View {
                 switch page {
                 case .notes(let mac): if let link = links.first(where: { $0.id == mac }) { NotesScreen(link: link, deleted: deleted, pages: $pages) }
                 case .note(let mac, let draft, let by): if let link = links.first(where: { $0.id == mac }) { NoteScreen(link: link, deleted: deleted, draft: draft, by: by) }
+                case .plugins(let mac): if let link = links.first(where: { $0.id == mac }) { PluginsScreen(link: link) }
                 }
             }
         }

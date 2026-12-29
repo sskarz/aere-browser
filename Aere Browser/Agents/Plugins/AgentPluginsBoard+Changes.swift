@@ -40,7 +40,7 @@ final class AgentPluginInside {
         var kinds: [ProjectPluginListing.Offer: [AgentPaneAgentKind]] = [:]
         for kind in AgentPluginsBoard.kinds {
             let folder = updates.contains(kind) ? nil : has[kind]?.folder
-            let own = folder.map { ProjectPluginListing.Offer(market: kind == .antigravity ? .antigravity : .own(kind.rawValue, ""), source: .init(path: $0.path)) }
+            let own = folder.map { Self.own($0, of: kind) }
             guard let offer = own ?? AgentPluginRules.offer(detail.listing, for: kind) else { continue }
             kinds[offer, default: []].append(kind)
         }
@@ -62,7 +62,12 @@ final class AgentPluginInside {
         }
     }
 
-    private static func fetch(_ offer: ProjectPluginListing.Offer) async throws -> ProjectPluginDownload {
+    /// The files an agent has already, as if a marketplace offered them.
+    static func own(_ folder: URL, of kind: AgentPaneAgentKind) -> ProjectPluginListing.Offer {
+        .init(market: kind == .antigravity ? .antigravity : .own(kind.rawValue, ""), source: .init(path: folder.path))
+    }
+
+    static func fetch(_ offer: ProjectPluginListing.Offer) async throws -> ProjectPluginDownload {
         if let testFetch { return try await testFetch(offer) }
         return try await ProjectPluginDownload.fetch(offer)
     }
@@ -140,10 +145,11 @@ extension AgentPluginsBoard {
     }
 
     /// Its marketplace's newer version. An agent that installs from a folder is given the files; the others fetch them themselves.
-    func update(_ plugin: AgentPlugin, in kind: AgentPaneAgentKind, onProblem: @escaping (String) -> Void) {
+    @discardableResult
+    func update(_ plugin: AgentPlugin, in kind: AgentPaneAgentKind, onProblem: @escaping (String) -> Void) -> Task<Void, Never>? {
         let offer = update(for: plugin, in: kind), newer = newerModule(plugin, in: kind)
-        guard offer != nil || newer != nil else { return }
-        perform(kind, on: AgentPluginItem.plugin(plugin).id, onProblem: onProblem) { harness, _ in
+        guard offer != nil || newer != nil else { return nil }
+        return perform(kind, on: AgentPluginItem.plugin(plugin).id, onProblem: onProblem) { harness, _ in
             guard kind == .antigravity, let offer else {
                 return try await harness.update(plugin, to: .init(id: newer.map { "\(plugin.slug)@\($0)" } ?? plugin.id))
             }
@@ -171,7 +177,8 @@ extension AgentPluginsBoard {
     // MARK: Removing
 
     /// Why it goes only after a question: the agent's own settings hold it, and Aere can't put back what was in them.
-    func remove(_ item: AgentPluginItem, from kind: AgentPaneAgentKind, onProblem: @escaping (String) -> Void) {
+    @discardableResult
+    func remove(_ item: AgentPluginItem, from kind: AgentPaneAgentKind, onProblem: @escaping (String) -> Void) -> Task<Void, Never> {
         perform(kind, on: item.id, onProblem: onProblem) { harness, tools in
             switch item {
             case .plugin(let plugin): try await harness.remove(plugin)

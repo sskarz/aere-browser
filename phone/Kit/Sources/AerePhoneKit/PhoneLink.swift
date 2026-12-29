@@ -259,6 +259,16 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored var sentNotes: [UUID: String] = [:]
     /// Being deleted.
     var goingNotes: Set<PhoneNotePlace> = []
+    /// (PhonePlugins.swift) The agents whose plugins and skills can be seen and changed from here. Nil: an Aere that doesn't let a phone.
+    public private(set) var pluginAgents: [RemoteAgent]?
+    /// As that Mac said last, by agent.
+    var plugins: [String: RemotePlugins] = [:]
+    var pluginEdits: [PhonePluginEdit] = []
+    @ObservationIgnored var pluginEditCount = 0
+    /// Those on screen, the one that came last at the end.
+    @ObservationIgnored var followedPlugins: [String] = []
+    /// By `RemoteKitPicture.key`, as long as the app runs.
+    public private(set) var kitPictures: [String: PhoneKitPicture] = [:]
     private var leavingArchive: Set<UUID> = []
     /// Pages on screen that show them.
     @ObservationIgnored var notePages = 0
@@ -888,6 +898,9 @@ public final class PhoneLink: Identifiable {
             switchesAgents = new.switchesAgents == true
             if !keepsNotes { notes = nil }
             if !isFresh { askForNotes() }
+            pluginAgents = new.pluginAgents
+            if pluginAgents == nil { plugins = [:] }
+            if !isFresh { askForPlugins() }
             offers = new.signIns
             if let addresses = new.addresses { mac.take(addresses: addresses) }
             if let about = new.about, mac.direct != nil {
@@ -950,6 +963,8 @@ public final class PhoneLink: Identifiable {
                 onKeep?()
             }
         case .notes(let new): notes = new
+        case .plugins(let new): plugins[new.agent] = new
+        case .kitPicture(let key, let data, let isWhole): kitPictures[key] = PhoneKitPicture(data: data, isWhole: isWhole)
         case .note(let id, let text): readings.removeValue(forKey: id)?.resume(returning: text.map(PhoneNoteText.text) ?? .gone)
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
         case .projectSetup(let project, let settings): setups[project] = settings
@@ -1364,12 +1379,16 @@ public final class PhoneLink: Identifiable {
     }
     /// Its page is gone: that Mac needn't say its changes any more.
     public func endSettings(of project: UUID) {
-        guard followedSetup == project else { return }
+        settingsPages[project] = settingsPages[project].flatMap { $0 > 1 ? $0 - 1 : nil }
+        guard followedSetup == project, settingsPages[project] == nil else { return }
         followedSetup = nil
         setups[project] = nil
         if isOn, setsUpProjects { ask(.projectSettings(id: "", project: RemoteWire.noProject)) }
     }
     private var followedSetup: UUID?
+    /// One of the pages about it comes on screen, and `endSettings` when it goes: one opens over another.
+    public func beginSettings(of project: UUID) { settingsPages[project, default: 0] += 1 }
+    @ObservationIgnored private var settingsPages: [UUID: Int] = [:]
 
     /// `before`: what was there when it was opened here.
     public func instruct(_ project: UUID, _ text: String, before: String) async -> String? {

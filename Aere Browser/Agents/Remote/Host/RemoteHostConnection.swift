@@ -65,6 +65,12 @@ final class RemoteHostConnection {
     /// Its page of notes is open there, and what it was told of them.
     private var followsNotes = false
     private var saidNotes: RemoteNotes?
+    /// The agent whose plugins and skills are on its screen, and what it was told of them.
+    private var followedPlugins: AgentPaneAgentKind?
+    private var saidPlugins: RemotePlugins?
+    /// Pictures it has, and those that aren't here yet.
+    private var saidPictures: Set<String> = []
+    private var awaitedPictures: Set<String> = []
     /// The project a phone asked last how it is set up, and what was said.
     private var setup: (project: UUID, said: RemoteProjectSettings)?
     /// To go out with the next list.
@@ -154,10 +160,12 @@ final class RemoteHostConnection {
             }
         case .projectSettings(let id, let project):
             guard isPhone, id.count <= 100 else { return }
+            followAgents()
             Task { @MainActor [weak self] in
                 let settings = await RemoteHostProjectSettings.look(at: project)
                 self?.setup = settings.map { (project, $0) }
                 self?.send(.projectSettings(id: id, settings))
+                if let settings { self?.sayPictures(of: settings) }
             }
         case .media(let id, let key, let ask):
             guard isPhone, id.count <= 100 else { return }
@@ -196,6 +204,14 @@ final class RemoteHostConnection {
         case .note(let id, let owner, let file):
             guard isPhone, id.count <= 100 else { return }
             send(.note(id: id, text: RemoteHostNotes.text(of: file, owner: owner)))
+        case .plugins(let agent):
+            guard isPhone else { return }
+            followedPlugins = agent.flatMap(RemoteHostPlugins.kind)
+            saidPlugins = nil
+            guard let followedPlugins else { return }
+            followAgents()
+            RemoteHostPlugins.read(followedPlugins) { [weak self] in self?.sayPlugins() }
+            sayPlugins()
         case .watch(let key, let have, let most):
             guard watched.contains(key) || watched.count < Self.maxWatched else { return }
             // Also when it is watched already: the device missed something and wants all of it.
@@ -260,6 +276,10 @@ final class RemoteHostConnection {
             guard let device, let host else { return }
             // After what came before it: the chat may only be about to start.
             carryOut(request, id, after: [host.work[device], host.picks[key]]) { host.picks[key] = $0 }
+        case .changePlugin(let id, let agent, _, _):
+            // In the order they came for that agent, and nothing else waits for them.
+            guard isPhone, let host, RemoteHostPlugins.kind(agent) != nil else { return }
+            carryOut(request, id, after: [host.plugins[agent]]) { host.plugins[agent] = $0 }
         case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .queue, .alerts, .tryAlert, .changeNote, .artifactEdit:
             guard let id = request.pressID, let device, let host else { return }
             let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _, _) = request { host.picks[chat] } else { nil }
@@ -467,6 +487,40 @@ final class RemoteHostConnection {
         send(.notes(now))
     }
 
+    /// What the agents or their marketplaces say anew.
+    private func followAgents() {
+        let changed: () -> Void = { [weak self] in
+            self?.sayPlugins()
+            self?.saySetup()
+        }
+        AgentPluginsBoard.shared.watch(self, changed)
+        ProjectMarketplace.shared.watch(self, changed)
+    }
+
+    private func sayPlugins() {
+        guard let followedPlugins, device != nil else { return }
+        let now = RemoteHostPlugins.look(at: followedPlugins)
+        guard now != saidPlugins else { return }
+        saidPlugins = now
+        send(.plugins(now))
+        sayKitPictures(now.items.map(\.picture))
+    }
+
+    /// Each once, as soon as it is here.
+    func sayKitPictures(_ new: [RemoteKitPicture] = []) {
+        guard isPhone, device != nil else { return }
+        awaitedPictures.formUnion(new.compactMap(\.key))
+        awaitedPictures.subtract(saidPictures)
+        for key in awaitedPictures.sorted() {
+            guard let event = RemoteHostPlugins.event(for: key) else { continue }
+            saidPictures.insert(key)
+            awaitedPictures.remove(key)
+            send(event)
+        }
+    }
+
+    private func sayPictures(of settings: RemoteProjectSettings) { sayKitPictures((settings.parts ?? []).compactMap(\.picture) + (settings.agentItems ?? []).map(\.picture)) }
+
     /// The phone shows it, until it asks about another one or none (`RemoteWire.noProject`).
     private func saySetup() {
         guard let setup, device != nil, RemoteHostChats.isOpen(setup.project), let project = AereProjects.project(setup.project) else { return }
@@ -474,6 +528,7 @@ final class RemoteHostConnection {
         guard now != setup.said else { return }
         self.setup?.said = now
         send(.projectSetup(project: setup.project, now))
+        sayPictures(of: now)
     }
 
     func show(_ projects: RemoteProjects) {

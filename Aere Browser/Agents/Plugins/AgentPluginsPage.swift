@@ -324,8 +324,7 @@ final class AgentPluginsPage: SettingsFormView {
     private func update(_ item: AgentPluginItem) {
         guard case .plugin(let plugin) = item else { return }
         // (A newer version may run other things by itself: its page says what.)
-        if kind == .opencode { return board.update(plugin, in: kind) { [weak self] in self?.say($0) } }
-        open(plugin)
+        if kind == .opencode { board.update(plugin, in: kind) { [weak self] in self?.say($0) } } else { open(plugin) }
     }
 
     private func signIn(_ item: AgentPluginItem) { board.signIn(item, in: kind).map { signIn(item, $0) } }

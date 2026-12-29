@@ -258,6 +258,7 @@ private struct PageView: View {
             case .artifacts: ArtifactsScreen()
             case .newProject: NewProjectScreen()
             case .projectSettings(_, let project): ProjectSettingsScreen(link: link, project: project)
+            case .projectKit(_, let project): ProjectKitScreen(link: link, project: project)
             case .artifact(_, let project, let chat, let artifact): ArtifactScreen(link: link, project: project, chat: chat, artifact: artifact, picked: app.pickedVersions[page])
             }
         } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
@@ -300,7 +301,7 @@ extension AppModel {
             // The first one.
             if threads.isEmpty, shown[mac]?.artifacts(of: id).isEmpty != false { return thread(on: mac) }
             return [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
-        case .usage, .newThread, .newProject, .projectSettings: return beside
+        case .usage, .newThread, .newProject, .projectSettings, .projectKit: return beside
         case .artifacts: return [ShellAct(id: .find, icon: .search, name: "Search")]
         case .artifact: return beside + (versions[page] == nil ? [] : [ShellAct(id: .versions, icon: .clock, name: "Versions")]) + (shares[page]?.isEmpty == false ? [ShellAct(id: .share, icon: .share, name: "Share")] : [])
         case .threads(let mac, _): return beside + [ShellAct(id: .find, icon: .search, name: "Search")] + thread(on: mac)
