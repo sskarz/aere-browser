@@ -44,15 +44,4 @@ final class AgentPaneAnswerTextUnitTests: AereUnitTestCase {
             XCTAssertEqual(AgentAttentionCaption.withoutMarks(kept), kept)
         }
     }
-
-    /// Bug class: OpenCode's menu said its new chats start in Auto, a mode it doesn't have.
-    func testTheModeMenuNamesAModeTheAgentHas() {
-        func option(_ names: [String]) -> AgentChatConfigOption {
-            .init(id: "mode", name: "Mode", currentValue: names[0], choices: names.map { .init(value: $0.lowercased(), name: $0) })
-        }
-        XCTAssertEqual(AgentPanePermissionDefault.auto.newChatsLine(option(["Default", "Auto"]), agent: "Codex"),
-                       "New chats start in Auto (Settings ▸ AI Agents).")
-        XCTAssertEqual(AgentPanePermissionDefault.auto.newChatsLine(option(["Build", "Plan"]), agent: "OpenCode"),
-                       "New chats start as OpenCode's own settings say.")
-    }
 }

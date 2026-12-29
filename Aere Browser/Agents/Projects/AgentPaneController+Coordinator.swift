@@ -139,6 +139,8 @@ extension AgentPaneController {
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number
         chat.pickedModel = record.pickedModel
+        // Its mode is kept with the agent's session. Without one, it starts in a mode that asks, whatever new chats start in.
+        if record.sessionID == nil { chat.isBegunElsewhere = true }
         if record.isUnseen == true { chat.stillUnseen() }
         showSaved(record.entries, in: chat)
         // (One whose agent never started has only Aere's own lines.)

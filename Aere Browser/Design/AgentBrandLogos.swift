@@ -37,7 +37,10 @@ nonisolated enum AgentBrandLogo: String, CaseIterable, Sendable {
 
     /// The mark as a path in `rect`, every point nudged by a smooth hand wobble (`seed` picks the wobble; `amount` in
     /// mark units).
-    func path(in rect: CGRect, seed: Int, amount: CGFloat = 0.22) -> CGPath {
+    func path(in rect: CGRect, seed: Int, amount: CGFloat = 0.22) -> CGPath { Self.path(of: pathData, in: rect, seed: seed, amount: amount) }
+
+    /// The same for any drawing of 24 × 24 made of M, L, C and Z.
+    static func path(of drawing: String, in rect: CGRect, seed: Int, amount: CGFloat = 0.22) -> CGPath {
         let scale = min(rect.width, rect.height) / 24
         let origin = CGPoint(x: rect.midX - 12 * scale, y: rect.midY - 12 * scale)
         let s = CGFloat(seed)
@@ -71,7 +74,7 @@ nonisolated enum AgentBrandLogo: String, CaseIterable, Sendable {
             if let value = Double(token) { numbers.append(CGFloat(value)) }
             token = ""
         }
-        for ch in pathData {
+        for ch in drawing {
             switch ch {
             case "M", "L", "C", "Z":
                 endNumber()

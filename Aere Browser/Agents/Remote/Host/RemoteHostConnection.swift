@@ -406,7 +406,7 @@ final class RemoteHostConnection {
         guard isPhone else { return }
         for agent in RemoteHostProjects.agents ?? [] {
             guard let kind = AgentPaneAgentKind(rawValue: agent.kind) else { continue }
-            say(AgentPaneOptionsMemory.predicted(for: kind), of: agent.kind, in: nil, isComing: RemoteHostOptions.asking.contains(kind))
+            say(AgentPaneOptionsMemory.predicted(for: kind, mustAsk: true), of: agent.kind, in: nil, isComing: RemoteHostOptions.asking.contains(kind))
             say(RemoteHostCommands.Source(kind: kind, sent: AgentPaneCommandsMemory.last(for: kind)), in: nil)
         }
     }

@@ -507,6 +507,7 @@ enum ProjectCoordinator {
         case "fetch": "Fetch from the web"
         case "mcp": "Use tools"
         case RemoteHostCard.planKind: "Approve its plan"
+        case RemoteHostCard.heldKind: "Held back"
         case memoryRule: "Use the project’s memory"
         case "", "other": "Other actions"
         default: kind.prefix(1).uppercased() + kind.dropFirst()
@@ -518,7 +519,7 @@ enum ProjectCoordinator {
     /// the project's settings ▸ Allowed) works at once. Nil: the person is asked. Never for the coordinator's
     /// own questions (those are always asked).
     static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
-        guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
+        guard !request.isHeld, let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
               allowedKinds(in: project).contains(rule) else { return nil }
         // (Project memory) Only Aere's memory: no files and no web, so it doesn't wait for the person's own words.
         if rule == memoryRule { return request.options.first { $0.kind == "allow_once" }?.id }
@@ -536,7 +537,8 @@ enum ProjectCoordinator {
     /// card offers it only then.
     /// `whoeverWroteLast`: as if the person had written last (why a card has no Always allow).
     static func wouldHold(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat, whoeverWroteLast: Bool = false) -> Bool {
-        guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
+        // (What the agent's own reviewer refused is allowed one by one.)
+        guard !request.isHeld, let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
               request.options.contains(where: { $0.kind == "allow_once" }) else { return false }
         if rule == memoryRule { return true }
         guard whoeverWroteLast || chat.latestMessageIsThePersons else { return false }
@@ -688,7 +690,7 @@ enum ProjectCoordinator {
             let card = AgentPaneCard(kind: .permission(
                 thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
                 tool: needsYouTool(request.toolCall),
-                toolKind: request.toolCall.plan == nil ? request.toolCall.kind : RemoteHostCard.planKind,
+                toolKind: request.isHeld ? RemoteHostCard.heldKind : request.toolCall.plan == nil ? request.toolCall.kind : RemoteHostCard.planKind,
                 offersAlways: wouldHold(request, in: thread), answer: nil))
             permissionCards[cardKey(thread, request.id)] = (coordinator.projectKey, card.id)
             coordinator.appendCard(card)
@@ -721,6 +723,7 @@ enum ProjectCoordinator {
         case "reject_once", "reject_always": "Denied"
         case "cancelled": "No longer asked (its turn ended)"
         case "ended": "No longer asked (the thread ended)"
+        case "held": "No longer asked"
         default: "Answered"
         }
     }
@@ -767,7 +770,7 @@ enum ProjectCoordinator {
         }
         guard let option = wanted.lazy.compactMap({ kind in request.options.first { $0.kind == kind } }).first else { return false }
         if answer == .alwaysInProject {
-            guard let rule = rule(for: request, in: thread), let project = thread.projectSpaceID else { return false }
+            guard !request.isHeld, let rule = rule(for: request, in: thread), let project = thread.projectSpaceID else { return false }
             allow(rule, in: project)
             answers[cardKey(thread, requestID)] = "Always allowed in this project"
         }

@@ -101,7 +101,8 @@ public final class PhoneDemo: @unchecked Sendable {
     private static let codex = [
         RemoteOption(id: "model", name: "Model", kind: "model", value: "standard", choices: [.init(value: "standard", name: "GPT-6"), .init(value: "small", name: "GPT-6 Luna")]),
         RemoteOption(id: "mode", name: "Permissions", kind: "mode", value: "auto", choices: [
-            .init(value: "auto", name: "Auto"), .init(value: "read-only", name: "Read only"), .init(value: "full", name: "Full access", onlyThere: true),
+            .init(value: "read-only", name: "Read only", line: "Asks before any change"), .init(value: "ask", name: "Ask for approval", line: "Works in its folder, asks you for the rest"),
+            .init(value: "auto", name: "Auto", line: "Works in its folder, Codex checks the rest"), .init(value: "full-access", name: "Full access", line: "Everything on this computer, never asks", onlyThere: true),
         ]),
     ]
 
