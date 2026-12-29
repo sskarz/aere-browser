@@ -72,7 +72,7 @@ private struct SpaceList: View {
 
     var body: some View {
         let sidebar = model.sidebar, pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id, folder: nil).filter { model.folds[$0.id] == nil }
-        let shown = model.row(of: space), devices = model.browser.devices(in: space.id)
+        let shown = model.marked(in: space), devices = model.browser.devices(in: space.id)
         // (Also as it comes in beside another one.)
         if model.isLocked(space.id) { PrivateMark().padding(.top, 60).transition(.opacity) } else { list(sidebar, pinned, today, shown, devices) }
     }
@@ -100,7 +100,7 @@ private struct SpaceList: View {
             }
             .overlay { if space.id == sidebar.current { DropMark().transition(.opacity) } }
             .environment(\.rowShown, shown)
-            .environment(\.rowBeside, space.id == sidebar.current ? shown.flatMap { model.pair?.other(than: $0) } : nil)
+            .environment(\.rowBeside, space.id == sidebar.current ? model.row(of: space).flatMap { model.pair?.other(than: $0) } : nil)
             .animation(Feel.panel.moving(isCalm), value: Rows(items: sidebar.items.filter { $0.space == space.id }))
             .animation(Feel.panel.moving(isCalm), value: shown)
             .animation(Feel.panel.moving(isCalm), value: notes)
@@ -166,11 +166,12 @@ private struct Rests: ViewModifier {
         content
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, new in now.offset = new }
-            .onScrollPhaseChange { _, phase in
+            .onScrollPhaseChange { old, phase in
                 now.isHeld = [.tracking, .interacting, .decelerating].contains(phase)
-                if now.isHeld { (now.isNew, now.isMoved) = (false, true) } else if phase == .idle { settle(.rows) }
+                // (Arrows that came fast: iOS leaves out a way that began during another one.)
+                if now.isHeld { (now.isNew, now.isMoved) = (false, true) } else if phase == .idle { if old == .animating, model.picked != nil { follow() } else { settle(.rows) } }
             }
-            .onChange(of: spot, initial: true) { settle(.rows) }
+            .onChange(of: spot, initial: true) { if model.picked == nil { settle(.rows) } else { follow() } }
             .onChange(of: height) { settle(.height) }
             .onChange(of: stage.rises) { comes() }
             // (Put away and pulled back it stays, as long as the row is in sight.)
@@ -179,6 +180,15 @@ private struct Rests: ViewModifier {
     }
 
     private var isInSight: Bool { spot.row.map { $0.minY >= now.offset && $0.maxY <= now.offset + height } ?? true }
+
+    /// To the row the arrows of a keyboard went to.
+    private func follow() {
+        guard let row = spot.row, height > 0, !now.isHeld else { return }
+        let last = max(0, spot.all - height), y = min(last, max(0, row.minY - 34 < now.offset ? row.minY - 34 : max(now.offset, row.maxY + below - height)))
+        guard abs(y - now.offset) > 0.5 else { return }
+        (now.offset, now.isNew) = (y, false)
+        withAnimation(Feel.panel.moving(isCalm)) { position.scrollTo(y: y) }
+    }
 
     private func comes() {
         (now.isNew, now.isMoved) = (true, false)

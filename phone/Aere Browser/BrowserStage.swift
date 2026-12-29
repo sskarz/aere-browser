@@ -310,7 +310,7 @@ struct BrowserStageView: View {
         }
         .sensoryFeedback(.selection, trigger: model.sidebar.current)
         .sensoryFeedback(.impact(weight: .light), trigger: model.isLifted)
-        .accessibilityAction(.escape) { if model.isOnTabs { model.leaveTabs() } else if ![.page, .tabs].contains(model.screen) { model.leaveSearch() } else if let page = model.page, page.isHiding || page.asking != nil || page.marking != nil { page.putDown() } else if model.isFolded { model.closeFold() } }
+        .accessibilityAction(.escape) { model.putAway() }
     }
 
     /// On an iPhone Duo a page has all of the screen. Closed, the clock comes back with the tabs: there is nothing else at the top then.

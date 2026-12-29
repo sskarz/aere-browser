@@ -217,11 +217,12 @@ final class HostAgents {
     /// lists none, and keeps its own default. Copilot's "autopilot" asks nothing, so it isn't one.
     static func autoMode(in option: AgentChatConfigOption) -> String? {
         func edits(_ text: String) -> Bool { text.contains("accept") || text.contains("edit") }
-        return (option.choices.first { words($0).contains("auto") && !words($0).contains("autopilot") && !edits(words($0)) } ?? option.choices.first { edits(words($0)) && !words($0).contains("plan") })?.value
+        let choices = option.choices.filter { !$0.value.hasPrefix(AgentModeLook.ownProfile) }
+        return (choices.first { words($0).contains("auto") && !words($0).contains("autopilot") && !edits(words($0)) } ?? choices.first { edits(words($0)) && !words($0).contains("plan") })?.value
     }
 
     /// The mode in which it only plans.
-    static func planMode(in option: AgentChatConfigOption) -> String? { option.choices.first { words($0).contains("plan") }?.value }
+    static func planMode(in option: AgentChatConfigOption) -> String? { option.choices.first { !$0.value.hasPrefix(AgentModeLook.ownProfile) && words($0).contains("plan") }?.value }
 
     static func modes(in options: [AgentChatConfigOption]) -> AgentChatConfigOption? {
         options.first { $0.category == "mode" && !$0.isBoolean && !$0.choices.isEmpty }

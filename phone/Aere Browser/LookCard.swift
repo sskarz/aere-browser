@@ -67,7 +67,7 @@ struct MarkPicker<ID: Hashable, Mark: View>: View {
 }
 
 /// The sun on paper, the moon at night, or half of each.
-private struct LookMark: View {
+struct LookMark: View {
     let look: AppLook
     var side: CGFloat = 36
 

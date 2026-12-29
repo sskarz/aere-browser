@@ -16,6 +16,6 @@ struct AereBrowserApp: App {
     init() { try? AVAudioSession.sharedInstance().setCategory(.playback) }
 
     var body: some Scene {
-        WindowGroup { BrowserRoot().fontDesign(.rounded).tint(.signal) }
+        WindowGroup { BrowserRoot().fontDesign(.rounded).tint(.signal) }.commands { SettingsKey() }
     }
 }

@@ -207,6 +207,18 @@ final class MarkMessages: NSObject, WKScriptMessageHandlerWithReply {
 final class PageWeb: WKWebView {
     weak var page: TabPage?
 
+    /// iOS's bar with arrows and a tick belongs to the keyboard on the screen. With a real one Tab and Esc do the same, and it would lie over the address.
+    override var inputAccessoryView: UIView? { HardwareKeyboard.shared.isThere ? nil : super.inputAccessoryView }
+
+    /// ⌘F in the page, and "Find Selection": the app has to know that iOS's box is there.
+    override func find(_ sender: Any?) {
+        super.find(sender)
+        Task { [weak page] in
+            try? await Task.sleep(for: .milliseconds(100))
+            page?.watchFinding()
+        }
+    }
+
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)
         // (What can be cut is a field.)
@@ -300,6 +312,12 @@ struct MarkFace: View {
                     .font(.body.weight(.semibold))
                     .lineLimit(1...5)
                     .focused($isWriting)
+                    // Return is enough, and Shift with it makes a line.
+                    .realKeys($isWriting) { key in
+                        guard key == .send else { return false }
+                        isWriting = false
+                        return true
+                    }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 12)
                     .overlay(alignment: .top) { Line().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round, dash: [0.1, 5])).frame(height: 2).accessibilityHidden(true) }
