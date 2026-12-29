@@ -106,7 +106,7 @@ extension AgentSettingsE2ETests {
         XCTAssertNil(pluginRow("extra/command//c", in: window)?.look.isOn, "a command has no switch")
         saveSnapshot(window: window, "agent-plugins-page")
 
-        try await scenario("A switch goes through the agent") {
+        await scenario("A switch goes through the agent") {
             press("aere.plugins.row.claude/\(docs).switch", in: window)
             XCTAssertEqual(pluginRow(docs, in: window)?.look.isOn, false, "at once")
             await AgentPluginsBoard.shared.settled(.claude)
@@ -114,7 +114,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(pluginRow(docs, in: window)?.look.isOn, false)
         }
 
-        try await scenario("Sign In is the agent's own") {
+        await scenario("Sign In is the agent's own") {
             press("aere.plugins.row.claude/server/GitHub.action", in: window)
             await AgentPluginsBoard.shared.settled(.claude)
             XCTAssertTrue(tools.log.contains("signIn GitHub"))
