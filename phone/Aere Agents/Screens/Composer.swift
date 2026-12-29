@@ -65,7 +65,7 @@ struct Composer: View {
         .onChange(of: isFocused) { if isFocused { app.write(in: box) } else if app.writes == box { app.stopWriting(isGone: true) } }
         .onChange(of: app.writes == box, initial: true) { _, writes in if isFocused != writes { isFocused = writes } }
         .accessibilityAction(.escape) { app.setup = nil; app.stopWriting() }
-        .background { if app.isAtRest { ShortcutKey(name: "Write", key: .return, with: []) { app.write(in: box) } } }
+        .background { if app.isAtRest(at: box) { ShortcutKey(name: "Write", key: .return, with: []) { app.write(in: box) } } }
     }
 }
 

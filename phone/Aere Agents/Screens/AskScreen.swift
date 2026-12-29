@@ -26,6 +26,8 @@ struct AskScreen: View {
     @State private var problem: String?
     /// A press meant for the page before this one doesn't count.
     @State private var isReady = false
+    /// The owner is asked for.
+    @State private var isConfirming = false
 
     private var current: RemoteAsk? { link.chats[chat]?.state.ask }
     private var isOver: Bool { link.chats[chat] != nil && current?.id != shown?.id && phase == .asking }
@@ -117,8 +119,12 @@ struct AskScreen: View {
 
     private func allow(_ option: RemoteAsk.Option) {
         guard Owner.isAsked else { return answer(option.id, nil, as: option.id) }
+        // (A key that is held down comes again and again.)
+        guard !isConfirming else { return }
+        isConfirming = true
         let asked = shown?.id
         Task {
+            defer { isConfirming = false }
             switch await Owner.confirm("Allow this on \(link.name)") {
             // While the phone looked at the person's face the agent may have moved on.
             case .yes: if !isOver, shown?.id == asked { answer(option.id, nil, as: option.id) }
@@ -256,6 +262,7 @@ private struct PermissionView: View {
         .scrollBounceBehavior(.basedOnSize)
         // There is more of it below.
         .scrollIndicatorsFlash(trigger: fits.isAtRest)
+        .scrollIndicatorsFlash(onAppear: true)
     }
 
     @ViewBuilder private var buttons: some View {

@@ -177,6 +177,8 @@ final class AppModel {
     private var setupNow: Setup?
     /// The command that the arrow keys of a real keyboard are on, in the list over the box.
     var keyedCommand: String?
+    /// The card over a chat's box, which only that box knows, for Esc.
+    var openCard: (box: UUID, close: () -> Void)?
     /// "Tokens" is unfolded in a chat's usage, and whose are shown there.
     var showsTokens = false
     var tokenSpan = RemoteUsage.Span.reply

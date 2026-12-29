@@ -90,7 +90,7 @@ By Bluetooth or a cable (`Shared/RealKeyboard.swift`, `Shortcuts`). None of it i
 | ⌘1, ⌘2, ⌘3, ⌘[ | Chats, Projects, Needs you; back |
 | ⌘. | Stop, which asks first |
 | ⌘, | Your Macs |
-| Esc | closes what lies over the page, then the keyboard |
+| Esc | closes what lies over the page, then ends the writing |
 | In a question: 1 to 9, Return | picks an answer, sends it |
 | In what wants to be allowed: ⌘Return | Allow. Return alone does nothing there |
 
@@ -120,7 +120,7 @@ And in the app:
 - **Allow and Don't Allow are there at once** (Sanskar, 2026-12-28; until then a long command had to be paged to its end first). All of the command is above
   them and scrolls. With very large letters the buttons come after the text.
 - **The phone's owner allows.** Face ID, Touch ID or the passcode is asked for before anything is allowed. "Ask for Face ID to allow" at the top of Your Macs
-  turns that off (`OwnerSwitch`, `Owner.isAsked`), and asks for it once more to do so. It is on until then. Signing in to an agent always asks.
+  turns that off (`OwnerSwitch`, `Owner.isAsked`), and asks for it once more to do so: without a passcode it stays on. It is on until then. Signing in to an agent always asks.
 - **What one line or page can't show isn't left out silently.** A plan is drawn like an answer, but with everything in it: a
   link's address, a table's extra cells, a comment (`PhoneBlock.read(showsAll:)`). A plan that didn't come whole can't be approved there. A change of line ends is said in words. Codex sends a finished `diff -u` instead of two texts, and its client marks
   it (`isPatch`). That is never guessed from the text: a new file can look like a patch and hide lines that way.
@@ -322,4 +322,4 @@ digits, a wrong machine at the Mac's address, large chats, new session keys in t
 setup keys. The Mac's side: `RemoteHostUnitTests`, `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteCardUnitTests`.
 
 Pictures of one page without touching the screen (Debug builds): `xcrun simctl launch <device> com.sanskarthapa.Aere-Agents -demo YES -page
-ask`; also `projects`, `needs`, `side`, `search`, `add`, `who`, `mac`, `folder`, `project`, `threads`, `newThread`, `thread`, `chat`, `media` (a chat with every picture, video and sound there can be, `PhoneDemoKinds`), `question`, `write`, `usage`, `setUp`, `macs` (with `-update YES` a newer Aere waits there). With `-talks YES` an answer takes most of a minute to come, with steps between its words, for whatever happens meanwhile.
+ask`; also `projects`, `needs`, `side`, `search`, `add`, `who`, `mac`, `folder`, `project`, `threads`, `newThread`, `thread`, `chat`, `media` (a chat with every picture, video and sound there can be, `PhoneDemoKinds`), `question`, `write`, `usage`, `setUp`, `macs` (with `-update YES` a newer Aere waits there). With `-talks YES` an answer in a chat that is there takes half a minute to come, with steps between its words, for whatever happens meanwhile.

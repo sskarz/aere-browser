@@ -42,22 +42,29 @@ enum Owner {
 struct OwnerSwitch: View {
     @AppStorage(Owner.key) private var isOn = true
     @State private var isAsking = false
+    @State private var lacksPasscode = false
     @State private var way = Owner.way
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        Toggle("Ask for \(way) to allow", isOn: Binding { isOn } set: { set($0) })
-            .disabled(isAsking)
-            // Also after a look at iOS's Settings.
-            .onChange(of: phase) { if phase == .active { way = Owner.way } }
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("Ask for \(way) to allow", isOn: Binding { isOn } set: { set($0) }).disabled(isAsking)
+            if lacksPasscode { Text("This iPhone has no passcode. Set one in Settings first.").font(.subheadline) }
+        }
+        // Also after a look at iOS's Settings.
+        .onChange(of: phase) { if phase == .active { (way, lacksPasscode) = (Owner.way, false) } }
     }
 
     private func set(_ on: Bool) {
         guard !on else { return isOn = true }
         isAsking = true
         Task {
-            // (Without a passcode there is nobody to ask for.)
-            if await Owner.confirm("Allow without asking for \(way)") != .no { isOn = false }
+            switch await Owner.confirm("Allow without asking for \(way)") {
+            case .yes: isOn = false
+            case .no: break
+            // (Anyone who holds it could turn it off.)
+            case .noPasscode: lacksPasscode = true
+            }
             isAsking = false
         }
     }

@@ -58,11 +58,14 @@ final class InkTrailView: UIView {
         super.layoutSubviews()
         guard let look, bounds.width > 0, bounds.height > 0 else { return }
         layer.contentsScale = max(1, traitCollection.displayScale)
+        // (What runs was made for the old height.)
+        if feed.bounds.size != bounds.size { feed.stop() }
         feed.frame = bounds
         // The pen is 5 points wide. (A stroke goes up to 1.13 of the amplitude.)
         let half = max(look.line, look.hasPen ? 5 : 0) / 2, end = bounds.width - half
         feed.configure(geometry: .init(penX: end, midY: bounds.midY, amplitude: max(0, bounds.height / 2 - half) / 1.13, wavelength: 23, lineWidth: look.line, fadeLeft: bounds.width * 0.5, fadeRight: look.hasPen ? 0 : 7),
                        ink: look.ink.resolvedColor(with: traitCollection).cgColor, penColor: UIColor(Color.signal).resolvedColor(with: traitCollection).cgColor)
+        run()
     }
 
     /// And as it leaves the window.

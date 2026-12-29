@@ -50,6 +50,8 @@ public final class PhoneDemo: @unchecked Sendable {
     private var tries: [String: Int] = [:]
     private var answers = 0
     private var talksLong = false
+    /// Of each chat: the words of a turn that was stopped, or that a new message ended, don't come any more.
+    private var turns: [UUID: Int] = [:]
     #endif
     private var files: [UUID: (name: String, data: Data)] = [:]
     /// Nil: it says nothing about updates.
@@ -62,8 +64,8 @@ public final class PhoneDemo: @unchecked Sendable {
     private var signIn: RemoteSignIn?
 
     /// `everyKind`: with the chat that has every picture, video and sound there can be (`PhoneDemoKinds`, only in Debug builds).
-    /// `hasUpdate`: with a newer Aere, and a newer Codex (the same). `signedOut`: with agents whose sign-in ended (the same). `talksLong`: each answer
-    /// takes most of a minute to come, with steps between its words (the same).
+    /// `hasUpdate`: with a newer Aere, and a newer Codex (the same). `signedOut`: with agents whose sign-in ended (the same). `talksLong`: an answer
+    /// in a chat takes half a minute to come, with steps between its words (the same).
     @MainActor public static func macs(everyKind: Bool = false, hasUpdate: Bool = false, talksLong: Bool = false, signedOut: [RemoteSignInOffer] = []) -> PhoneMacs {
         let demo = PhoneDemo(), keys = InMemoryPhoneKeys(), key = RemoteSSHKey()
         #if DEBUG
@@ -620,6 +622,9 @@ public final class PhoneDemo: @unchecked Sendable {
             }
         case .stop(let press, let chat):
             done(press)
+            #if DEBUG
+            turns[chat, default: 0] += 1
+            #endif
             // What it asked goes with the turn.
             change(chat) { $0.state.status = "ready"; $0.state.turnSeconds = nil; $0.state.ask = nil; if $0.entries.last?.kind == "activity" { $0.entries[$0.entries.count - 1].activity?.isRunning = false } }
         #if DEBUG
@@ -758,37 +763,46 @@ public final class PhoneDemo: @unchecked Sendable {
 
     /// As a real turn goes: steps, words that come a few at a time, more steps, more words.
     private func talk(in id: UUID) {
-        let first = (streams[id]?.chat.entries.last?.id ?? 0) + 1, words = PhoneDemoKinds.long
+        let words = PhoneDemoKinds.long, turn = turns[id, default: 0] + 1
+        turns[id] = turn
         var at = 0.0
         func then(after seconds: Double, _ body: @escaping @Sendable (inout RemoteChat) -> Void) {
             at += seconds
-            queue.asyncAfter(deadline: .now() + at) { [weak self] in self?.change(id) { body(&$0) } }
+            queue.asyncAfter(deadline: .now() + at) { [weak self] in
+                guard let self, turns[id] == turn else { return }
+                change(id) { body(&$0) }
+            }
         }
-        then(after: 0.3) {
-            $0.state.status = "working"
-            $0.state.turnSeconds = 0
+        then(after: 0) { chat in
+            for index in chat.entries.indices {
+                chat.entries[index].isStreaming = nil
+                chat.entries[index].activity?.isRunning = false
+            }
+            chat.state.status = "working"
+            chat.state.turnSeconds = 0
         }
-        for round in 0..<3 {
-            let steps = first + round * 2, text = steps + 1
+        for _ in 0..<3 {
             for step in 1...3 {
                 then(after: 0.9) { chat in
-                    chat.entries.removeAll { $0.id == steps }
-                    var entry = Self.activity(steps, "Read Sources/App.swift", "Run swift test", "Edit Sources/Ink.swift", isRunning: step < 3)
-                    entry.activity?.tools = Array((entry.activity?.tools ?? []).prefix(step))
-                    chat.entries.append(entry)
+                    let last = chat.entries.last, isOn = last?.activity?.isRunning == true, number = (last?.id ?? 0) + (isOn ? 0 : 1)
+                    let all = Self.activity(number, "Read Sources/App.swift", "Run swift test", "Edit Sources/Ink.swift")
+                    var entry = all
+                    entry.activity = RemoteActivity(tools: Array((all.activity?.tools ?? []).prefix(step)), isRunning: step < 3)
+                    if isOn { chat.entries[chat.entries.count - 1] = entry } else { chat.entries.append(entry) }
                 }
             }
             for count in stride(from: 6, through: words.count + 5, by: 6) {
                 then(after: 0.12) { chat in
-                    var entry = Self.entry(text, "agent", words.prefix(count).joined(separator: " "))
+                    let last = chat.entries.last, isOn = last?.isStreaming == true
+                    var entry = Self.entry((last?.id ?? 0) + (isOn ? 0 : 1), "agent", words.prefix(count).joined(separator: " "))
                     entry.isStreaming = count >= words.count ? nil : true
-                    if chat.entries.last?.id == text { chat.entries[chat.entries.count - 1] = entry } else { chat.entries.append(entry) }
+                    if isOn { chat.entries[chat.entries.count - 1] = entry } else { chat.entries.append(entry) }
                 }
             }
         }
-        then(after: 0.3) {
-            $0.state.status = "ready"
-            $0.state.turnSeconds = nil
+        then(after: 0.3) { chat in
+            chat.state.status = "ready"
+            chat.state.turnSeconds = nil
         }
     }
     #endif

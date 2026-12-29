@@ -358,7 +358,7 @@ nonisolated private struct PenRound: Shape {
     }
 }
 
-/// For as long as something loads, as wide as how much of it is there: ink that runs along a line. (What works has an `InkTrail`.)
+/// For as long as something loads: ink that runs along a line, as wide as how much of it is there where that is known. (What works has an `InkTrail`.)
 struct InkLine: View {
     var color = Color.signal
     var line: CGFloat = 2.6

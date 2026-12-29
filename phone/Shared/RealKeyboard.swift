@@ -1,6 +1,6 @@
 //
 //  RealKeyboard.swift
-//  Aere Browser and Aere Agents (iPhone)
+//  For both iPhone apps; Aere Agents uses it.
 //
 //  A keyboard with keys, by Bluetooth or a cable: Return sends, Shift or Option with it makes a line, as on the Mac. The one on the screen isn't
 //  meant by any of this: its Return makes a line, and Send is beside it.
@@ -24,6 +24,7 @@ extension View {
         onKeyPress(keys: [.return, .downArrow, .upArrow, .tab, .escape], phases: [.down, .repeat]) { press in
             // What is being put together, in Japanese for one, isn't written yet: the key is for that.
             guard !Keyboard.isComposing else { return .ignored }
+            if press.key == .return { Keyboard.dropPrediction() }
             let isPlain = press.modifiers.isDisjoint(with: [.shift, .option, .control, .command])
             func does(_ key: BoxKey) -> KeyPress.Result { act(key) ? .handled : .ignored }
             switch press.key {
@@ -54,17 +55,27 @@ struct ShortcutKey: View {
 }
 
 extension View {
-    /// Esc, for whatever lies over a page.
-    func closesByEscape(_ isOn: Bool = true, _ close: @escaping () -> Void) -> some View { background { if isOn { ShortcutKey(name: "Close", key: .escape, with: [], action: close) } } }
+    /// Esc, for what lies over all pages.
+    func closesByEscape(_ close: @escaping () -> Void) -> some View { background { ShortcutKey(name: "Close", key: .escape, with: [], action: close) } }
 }
 
 extension Keyboard {
     /// The field that is written in.
     private static var field: UIView? {
-        UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.compactMap(KeyboardFinger.written).first
+        UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.compactMap { KeyboardFinger.written(in: $0) }.first
     }
 
-    static var isComposing: Bool { (field as? any UITextInput)?.markedTextRange != nil }
+    /// (iOS's grey words ahead are marked the same way, in languages of Latin letters, where nothing is put together.)
+    static var isComposing: Bool {
+        guard let field, (field as? any UITextInput)?.markedTextRange != nil else { return false }
+        return field.textInputMode?.primaryLanguage.map { !Locale.Language(identifier: $0).maximalIdentifier.contains("Latn") || $0.hasPrefix("vi") } ?? true
+    }
+
+    /// The grey words nobody typed.
+    static func dropPrediction() {
+        guard let field = field as? any UITextInput, field.markedTextRange != nil else { return }
+        field.setMarkedText(nil, selectedRange: NSRange(location: 0, length: 0))
+    }
 
     static func insertLine() { (field as? UITextView)?.insertText("\n") }
 }

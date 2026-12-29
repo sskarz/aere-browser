@@ -7078,3 +7078,19 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** What is written under a question is its answer, once. Rules and exceptions: `docs/features/coordinator-inbox.md`, Cards.
 - **Verification:** `testAMessageUnderAnAskPersonQuestionIsTheOnlyAnswer`, `testAMessageUnderCodexsQuestionGoesBackInItsForm`, `testAMessageUnderAQuestionThatHoldsTheTurnAnswersIt`, `testWhatAMessageDoesNotAnswer`, `testAMessageUnderAskPersonsCardAnswersIt` (Mac), `testAMessageUnderAQuestionIsItsAnswer` (Linux).
 - **Lesson:** Two places to write on one screen are one conversation to the person. Whatever is asked there can be answered in either.
+
+### 2477. The ink line stuttered on the iPhone while an answer came in, and ran the wrong way (2026-12-29)
+- **Area:** Aere Agents
+- **Symptom:** While an agent worked, the line at the end of the chat jerked, and it ran into the red pen instead of out of it.
+- **Root Cause:** The phone had a drawing of its own, made anew on the main thread for every frame. Each few words that came laid the page out on the same thread. It was also not what was picked for the Mac ("Paper Feed"), where the pen stays and the paper goes.
+- **Files / Symbols:** `InkTrail`, `InkTrailView` (new), `InkFeedLayer` (linked into `phone/Shared`), `InkFeedView` (a file of its own, AppKit), `WorkLine`.
+- **Fix / Mitigation:** Both apps draw it with the Mac's layer, which Core Animation moves without the app. The view starts it again when it comes back to a window or the app to the front.
+- **Lesson:** What moves for as long as something works never runs on the thread that does the work.
+
+### 2478. Return on a Bluetooth keyboard ended the writing instead of sending (2026-12-29)
+- **Area:** Aere Agents
+- **Symptom:** With a real keyboard on an iPhone, Return didn't send, and nothing else could be done by key.
+- **Root Cause:** A SwiftUI field of several lines takes a real Return as its end. No shortcut was there at all.
+- **Files / Symbols:** `realKeys`, `ShortcutKey` (`phone/Shared/RealKeyboard.swift`), `Shortcuts`, `AppModel.press(_:in:setup:open:send:)`, `isOnTop`, `isCovered`.
+- **Fix / Mitigation:** Return sends, with ⇧ or ⌥ it makes a line, and the "/" list has the Mac's keys. iOS looks for a shortcut in all that is on the screen, also behind a sheet or a card, so each asks first whether its page is the one that is seen.
+- **Lesson:** A shortcut has no place on the screen. It has to know by itself what lies over it.

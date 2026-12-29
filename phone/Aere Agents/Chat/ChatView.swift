@@ -602,7 +602,7 @@ private struct WriteBox: View {
                 .overlay(alignment: .bottomTrailing) {
                     HStack(spacing: -8) {
                         // What is written while it works waits in line. Stop stays beside it.
-                        if canStop, let chat { StopButton(link: link, chat: chat, isQuiet: !isEmpty, height: hasChips ? 48 : tall, hasKey: app.asking == nil && (app.panel == nil || isMine)).transition(.scale(scale: 0.6).combined(with: .opacity)) }
+                        if canStop, let chat { StopButton(link: link, chat: chat, isQuiet: !isEmpty, height: hasChips ? 48 : tall, hasKey: app.isOnTop(box) && (app.panel == nil || isMine)).transition(.scale(scale: 0.6).combined(with: .opacity)) }
                         if !canStop || !isEmpty {
                             SendButton(isOn: maySend, height: hasChips ? 48 : tall, action: sendIt).transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
@@ -631,10 +631,14 @@ private struct WriteBox: View {
         .onChange(of: steps.isEmpty) { if steps.isEmpty, setup == .steps { setup = nil } }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
         .standsAtBottom()
-        .closesByEscape(setup != nil) { setup = nil }
-        .background { if app.isAtRest, setup == nil { ShortcutKey(name: "Write", key: .return, with: []) { isWriting = true } } }
+        .onChange(of: setup != nil) { if setup != nil { app.openCard = (own, { setup = nil }) } else if app.openCard?.box == own { app.openCard = nil } }
+        .background { if app.isAtRest(at: box) { ShortcutKey(name: "Write", key: .return, with: []) { isWriting = true } } }
         .onChange(of: isWriting) {
-            guard isWriting else { return }
+            guard isWriting else {
+                // (With a real keyboard there may never have been one on the screen, which would go.)
+                if isMine, keyboard == 0 { app.writer = nil }
+                return
+            }
             // From the box beside it: the keyboard stays, and they have a motion of their own.
             let stays = setup == .commands ? setup : nil
             app.leaveCommands()
@@ -646,6 +650,7 @@ private struct WriteBox: View {
         .onChange(of: app.writer) { if setup == .commands, !isMine, app.writer != nil || app.writes != nil { setup = nil } }
         .onDisappear {
             if isMine { app.writer = nil }
+            if app.openCard?.box == own { app.openCard = nil }
             // Back on the page he comes as at the beginning.
             cue?.show(.init())
         }
