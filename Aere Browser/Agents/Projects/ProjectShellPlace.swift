@@ -63,7 +63,7 @@ nonisolated struct ProjectShellPlace: Sendable {
 
     // MARK: One command
 
-    /// Whether a shell that stood in `folder` may stand somewhere else after `command`. A program can't move the shell it was
+    /// Whether a shell that stood in `folder` may stand somewhere else after `command`. A program doesn't move the shell it was
     /// started from: only what the shell does itself counts.
     static func leaves(_ command: String, folder: String?) -> Bool {
         // "cd /the/chats/folder && …" stays.
@@ -75,8 +75,8 @@ nonisolated struct ProjectShellPlace: Sendable {
     static func namesItsFolder(_ command: String) -> Bool {
         guard let start = start(of: command), !start.rest.isEmpty, !start.rest.contains("\\"), !moves(start.rest) else { return false }
         // Without the folder nothing may run: no `;`, `||`, `&` or new line after it.
-        let rest = start.rest.replacingOccurrences(of: ">&", with: "").replacingOccurrences(of: "&&", with: "")
-        return !rest.contains("||") && !rest.unicodeScalars.contains { ";&\n\r".unicodeScalars.contains($0) }
+        let rest = start.rest.replacingOccurrences(of: ">&", with: "", options: .literal).replacingOccurrences(of: "&&", with: "", options: .literal)
+        return rest.range(of: "||", options: .literal) == nil && !rest.unicodeScalars.contains { ";&\n\r".unicodeScalars.contains($0) }
     }
 
     private static func trimmed(_ folder: String) -> Substring { folder.count > 1 && folder.hasSuffix("/") ? folder.dropLast() : folder[...] }
@@ -108,6 +108,7 @@ private nonisolated struct ProjectShellReader {
     private struct Unclear: Error {}
 
     private struct Word {
+        /// With U+0001 for what is filled in, and U+0002 after it if that can be many words.
         var text = ""
         /// Letters as they stand, nothing quoted or filled in.
         var isPlain = true
@@ -201,7 +202,7 @@ private nonisolated struct ProjectShellReader {
             case "\n":
                 at += 1
                 try skipTexts()
-            case "#": skipNote()
+            case "#": try skipNote()
             case ";", "|": at += 1
             case "&" where after() != ">": at += 1
             default: try command()
@@ -209,7 +210,10 @@ private nonisolated struct ProjectShellReader {
         }
     }
 
-    private mutating func skipNote() { while let scalar = next, scalar != "\n" { at += 1 } }
+    private mutating func skipNote() throws {
+        if depth > 0, !readsNotes { throw Unclear() }
+        while let scalar = next, scalar != "\n" { at += 1 }
+    }
 
     private var isAtEnd: Bool {
         guard let next else { return true }
@@ -238,7 +242,7 @@ private nonisolated struct ProjectShellReader {
             if isAtEnd { break }
             if next == "#" {
                 if isTest { throw Unclear() }
-                skipNote()
+                try skipNote()
                 continue
             }
             if next == "<", after() == "(" {
@@ -294,12 +298,11 @@ private nonisolated struct ProjectShellReader {
     /// The word that a command starts with. A path is a program, which can't move the shell.
     private func check(name word: Word) throws {
         let name = word.text, isPath = name.contains("/")
-        guard word.isSolid, !name.hasPrefix("-"), isPath || !name.contains("\u{1}") && !name.contains("~") else { throw Unclear() }
+        guard word.isSolid, !name.hasPrefix("-"), !name.contains("\u{2}"), isPath || word.isPlain && !name.contains("~") else { throw Unclear() }
         if isPath { return }
         // (Also a person's own "..." or "mkcd".)
         if name.isEmpty || Self.movers.contains(name) || name.allSatisfy({ $0 == "." }) || depth == 0 && (Self.goers.contains(name) || name.contains("cd")) { throw Unclear() }
         if name.contains("="), name != "=" { throw Unclear() }
-        if !word.isPlain, name == "for" || name == "[[" { throw Unclear() }
     }
 
     /// What the shell does itself, but only with some words after it does it change how it goes on.
@@ -309,13 +312,18 @@ private nonisolated struct ProjectShellReader {
         case "for":
             isFine = words.count > 1 && words[0].isPlain && Self.isName(words[0].text) && !Self.isSpecial(words[0].text) && words[1].isPlain && words[1].text == "in"
         case "printf", "print", "echo", "wait":
-            isFine = name == "echo" || words.first.map { !$0.text.hasPrefix("-") && !$0.text.hasPrefix("\u{1}") } ?? true
+            // (`{-v,x}` and `?v` are more than they look.)
+            isFine = name == "echo" || words.first.map { word in
+                !word.text.hasPrefix("-") && !word.text.hasPrefix("\u{1}") && (word.isSolid || !word.text.contains { "*?[{^".contains($0) })
+            } ?? true
         case "export":
             isFine = !isAfterCommand && words.allSatisfy { word in
                 word.sets.map { !Self.isSpecial($0) } ?? (word.isPlain && Self.isName(word.text) && !Self.isSpecial(word.text))
             }
         case "read", "unset":
-            isFine = words.allSatisfy { $0.isPlain && !Self.isSpecial($0.text) && !$0.text.contains("[") }
+            isFine = words.allSatisfy { word in
+                word.isPlain && !Self.isSpecial(word.text) && word.text.unicodeScalars.allSatisfy { Self.isLetter($0) || Self.isDigit($0) || $0 == "-" || $0 == "." }
+            }
         case "set":
             isFine = !words.isEmpty && words.allSatisfy { $0.isPlain && Self.settings.contains($0.text) }
         case "jobs":
@@ -439,8 +447,7 @@ private nonisolated struct ProjectShellReader {
                 text.append(scalar)
                 at += 1
             default:
-                guard Self.isLetter(scalar) || Self.isDigit(scalar) || "./:@,+-~".unicodeScalars.contains(scalar)
-                        || !scalar.isASCII && scalar.properties.isAlphabetic && !scalar.properties.isWhitespace else { throw Unclear() }
+                guard Self.isLetter(scalar) || Self.isDigit(scalar) || "./:@,+-~".unicodeScalars.contains(scalar) else { throw Unclear() }
                 text.append(scalar)
                 at += 1
             }
@@ -484,6 +491,7 @@ private nonisolated struct ProjectShellReader {
             text.append("$")
             return
         }
+        let start = at
         if scalar == "(" {
             at += 1
             guard texts.isEmpty else { throw Unclear() }
@@ -497,12 +505,11 @@ private nonisolated struct ProjectShellReader {
             }
         } else if scalar == "{" {
             at += 1
-            let start = at
             while let sign = next, sign != "}" {
                 guard Self.isLetter(sign) || Self.isDigit(sign) || "[]@*:-./".unicodeScalars.contains(sign) else { throw Unclear() }
                 at += 1
             }
-            guard next == "}", isKnown(all[start..<at]) else { throw Unclear() }
+            guard next == "}", isKnown(all[(start + 1)..<at]) else { throw Unclear() }
             at += 1
         } else if Self.isLetter(scalar) {
             while let sign = next, Self.isLetter(sign) || Self.isDigit(sign) { at += 1 }
@@ -518,6 +525,8 @@ private nonisolated struct ProjectShellReader {
         }
         if next == "[" { throw Unclear() }
         text.append("\u{1}")
+        // Many words, also in quotes.
+        if all[start..<at].contains("@") { text.append("\u{2}") }
     }
 
     /// `NAME`, `NAME[0]`, `NAME[@]`, `NAME:-other`, `NAME-other`.

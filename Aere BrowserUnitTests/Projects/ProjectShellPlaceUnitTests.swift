@@ -36,7 +36,9 @@ final class ProjectShellPlaceUnitTests: XCTestCase {
                         "source</dev/null ./e", "if>x . ./e; then :; fi", ">a> b . ./e", "2>&-. ./e", ">! x . ./e", "1&>x . ./e", "(echo a)# don't\nsource e\n# it's", "(( 1 # 2 )); . ./e",
                         "[[ a == @( # ) ]]; . ./e", "echo '\"$(cat <<'E'\n'; . ./e; echo '\nE\n)\"'", "for x do . ./e; done", "cat <\\\n<E\n'\nE\n. ./e #'", "a=c b=d; >\u{A0} $a$b sub",
                         "jobs -x . ./e", "printf -v 'BASH_ALIASES[go]' '. ./e'\ngo", "print ${galiases[ls]::=foo}", "typeset -fu e; e", "B=(1)x . ./e", "echo *(e:'. ./e':)",
-                        "NULLCMD=cd; >x", "command cd sub", "echo \"$(ls\"", "ls )", "$HOME/bin/tool"] {
+                        "NULLCMD=cd; >x", "command cd sub", "echo \"$(ls\"", "ls )", "$HOME/bin/tool",
+                        "\"command\" cd sub", "'command' eval x", "read -ra a <<< \"cd sub\"; \"${a[@]}/\"", "\"$@/\"", "printf \"$@\"", "printf {-v,BASH_ALIASES[go]} '. ./e'\ngo",
+                        "printf ?v a b", "read NULLCM{D,x} <<< chdir; > x", "read -A al?ases <<< 'go chdir'", "'export' A=\"${a[@]}\"", "export {A,B}=1", "caf\u{E9}"] {
             XCTAssertTrue(ProjectShellPlace.leaves(command, folder: folder), command)
         }
         XCTAssertTrue(ProjectShellPlace.leaves("cd /p/my-app && ls", folder: nil), "no folder known")
@@ -47,13 +49,16 @@ final class ProjectShellPlaceUnitTests: XCTestCase {
         let message = "git commit -m \"$(cat <<'EOF'\nDon't move\nEOF\n)\""
         XCTAssertFalse(ProjectShellPlace.moves(message, readsNotes: true))
         XCTAssertTrue(ProjectShellPlace.moves(message, readsNotes: false))
+        XCTAssertFalse(ProjectShellPlace.moves("echo $(true;# )\nls\n)", readsNotes: true))
+        XCTAssertTrue(ProjectShellPlace.moves("echo $(true;# )\nls\n)", readsNotes: false))
         XCTAssertFalse(ProjectShellPlace.moves(message.replacingOccurrences(of: "Don't", with: "Never"), readsNotes: false))
     }
 
     func testCommandsThatNameTheirFolder() {
         for command in ["cd /p/my-app/sub && npm test", "cd /x && a && b | c 2>&1", "cd \"/x y\" && ls"] { XCTAssertTrue(ProjectShellPlace.namesItsFolder(command), command) }
         for command in ["npm test", "cd sub && ls", "cd /x", "cd /x; a", "cd /x && a; b", "cd /x && a || b", "cd /x && a\nb", "cd /x && a\r\nb", "cd /x && a & b",
-                        "cd /x && cd y && a", "cd \"$X\" && a", "cd /x* && a", "cd ~/x && a", #"cd /x && echo \>&rm"#] {
+                        "cd /x && cd y && a", "cd \"$X\" && a", "cd /x* && a", "cd ~/x && a", #"cd /x && echo \>&rm"#, "cd /x && true ||\u{345}/run",
+                        "cd /x && source</dev/null ./e && pwd"] {
             XCTAssertFalse(ProjectShellPlace.namesItsFolder(command), command)
         }
     }
