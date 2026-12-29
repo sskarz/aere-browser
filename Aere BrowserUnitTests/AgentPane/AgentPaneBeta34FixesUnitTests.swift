@@ -90,6 +90,10 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
         }
         XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(AgentChatToolCall(id: "x", title: "Run npm test?", kind: "execute",
                                                                          status: .pending, detail: "npm test")), "Run npm test?")
+        var held = AgentChatPermissionRequest(id: "h", toolCall: AgentChatToolCall(id: "x", title: "git push", kind: "execute", status: .failed, detail: nil), options: [])
+        XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(held), "git push")
+        held.isHeld = true
+        XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(held), "Held back: git push")
         // An argument the tool doesn't take still isn't Aere's (shown as it is).
         let odd = AgentChatToolCall(id: "r3", title: "MCP Tool report", kind: "execute", status: .pending,
                                     detail: #"{"Arguments":{"text":"x","command":"rm -rf ~"},"ServerName":"aere","ToolName":"report"}"#)

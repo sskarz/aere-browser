@@ -317,7 +317,7 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(ask.tool.title, "git push")
         XCTAssertEqual(ask.tool.detail, "Nobody asked for it.")
         XCTAssertEqual(ask.options.map(\.kind), ["reject_once", "allow_once"])
-        XCTAssertTrue(mac.until { mac.first?.needsYou == 1 })
+        XCTAssertTrue(mac.until { mac.first?.needsYou == 1 && mac.first?.coordinator?.line == "Needs you · Held back: git push" })
 
         XCTAssertNil(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: "accept", words: nil) })
         XCTAssertTrue(mac.until { mac.texts(chat).last?.hasPrefix("approved: {") == true })
@@ -339,6 +339,18 @@ final class HostTests: XCTestCase {
         XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask == nil })
         mac.until(1) { false }
         XCTAssertEqual(mac.texts(chat).count, count)
+    }
+
+    /// A Codex that lists its modes: its own Auto, and not the profile called "auto-free".
+    func testAChatStartsInTheAgentsOwnAuto() throws {
+        machine = try Machine()
+        try machine.addCodex("--reviews", "--profiles")
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, "settings", agent: "codex")
+        XCTAssertTrue(mac.until { mac.texts(chat).last?.hasPrefix("settings: {") == true })
+        let said = try XCTUnwrap(mac.texts(chat).last)
+        for part in [#""approvalPolicy": "on-request""#, #""approvalsReviewer": "auto_review""#, #""type": "workspaceWrite""#] { XCTAssertTrue(said.contains(part), said) }
+        XCTAssertFalse(said.contains("permissions"), said)
     }
 
     private func allowBoth(_ mac: Mac, _ chat: UUID) {
@@ -510,6 +522,27 @@ final class HostTests: XCTestCase {
         let ask = try XCTUnwrap(mac.chats[thread]?.state.ask)
         XCTAssertNil(mac.press { .answer(id: $0, chat: thread, request: ask.id, option: "choice.0", words: nil) })
         XCTAssertTrue(mac.until { cards("ended") == 1 })
+    }
+
+    /// One that asks and says in the same turn that it is done stays open until the person has answered: resolving it would take the
+    /// question away.
+    func testAThreadThatAsksAndSaysItIsDoneKeepsItsQuestion() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, #"tool start_thread {"agent":"opencode","title":"Paint","pass_on":"none","task":"say ready"}"#)
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.first?.threads.first != nil })
+        let thread = try XCTUnwrap(mac.first?.threads.first).id
+        _ = mac.watch(thread)
+        XCTAssertTrue(mac.until { mac.isIdle(thread) && mac.texts(thread).last == "ready" })
+        let both = #"tools [["ask_person",{"question":"Which colour?","options":["Red","Blue"]}],["report",{"text":"All done","done":true}]]"#
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: thread, text: both) })
+        XCTAssertTrue(mac.until { mac.texts(thread).last?.hasPrefix("Reported.") == true && mac.chats[thread]?.state.turn == nil },
+                      "\(String(describing: mac.chats[thread]))")
+        sleep(1)
+        XCTAssertNotEqual(mac.first?.threads.first?.group, "resolved")
+        let ask = try XCTUnwrap(mac.chats[thread]?.state.ask, "its question is still there")
+        XCTAssertNil(mac.press { .answer(id: $0, chat: thread, request: ask.id, option: "choice.0", words: nil) })
+        XCTAssertTrue(mac.until { mac.texts(thread).last == "The person's answer to your question \"Which colour?\": Red" })
     }
 
     func testAsksThePersonAndGetsTheAnswerAsAMessage() throws {

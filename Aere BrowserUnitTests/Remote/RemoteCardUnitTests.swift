@@ -31,6 +31,8 @@ final class RemoteCardUnitTests: XCTestCase {
             XCTAssertEqual(try read(.permission(thread: thread, threadTitle: "Photos", requestID: "perm-1-1", tool: "npm install", toolKind: "execute", offersAlways: true, answer: answer)),
                            .permission(thread: thread, title: "Photos", tool: "npm install", answer: answer))
         }
+        XCTAssertEqual(try read(.permission(thread: thread, threadTitle: "Photos", requestID: "held-1", tool: "git push", toolKind: RemoteHostCard.heldKind, offersAlways: false, answer: nil)),
+                       .permission(thread: thread, title: "Photos", tool: "git push", answer: nil, isHeld: true))
         let question = AgentChatQuestion(text: "Which one?", options: [.init(label: "A"), .init(label: "B")])
         XCTAssertEqual(try read(.question(thread: thread, threadTitle: "Photos", requestID: "perm-1-2", question: question, answer: nil)),
                        .question(thread: thread, title: "Photos", question: question, answer: nil))
