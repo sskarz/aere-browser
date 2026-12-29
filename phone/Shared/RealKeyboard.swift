@@ -41,7 +41,7 @@ private struct RealKeys: ViewModifier {
                 last.isLine = !press.modifiers.isDisjoint(with: [.shift, .option])
             }
             let isPlain = press.modifiers.isDisjoint(with: [.shift, .option, .control, .command])
-            func does(_ key: BoxKey) -> KeyPress.Result { act(key) ? .handled : .ignored }
+            let does: (BoxKey) -> KeyPress.Result = { act($0) ? .handled : .ignored }
             switch press.key {
             case .return:
                 if last.isLine {

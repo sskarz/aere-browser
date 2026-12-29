@@ -216,9 +216,14 @@ final class AgentCredentials {
     struct KeyRow: Equatable {
         var service: AgentKeyService
         var info: AgentAccountInfo
+        /// (2026-12-29) The one agent that is signed in with it (`AgentOwnKey`). Nil: a service of OpenCode's.
+        var agent: AgentPaneAgentKind? = nil
+        /// Stable, and part of the row's identifiers: the service, or "claude", "codex", "antigravity".
+        var id: String { agent?.rawValue ?? service.rawValue }
         /// What the row shows in "Key or address": "sk-ant-…4f2a", "Connected" (OpenRouter's sign-in) or the address.
         var shown: String {
-            switch service {
+            if agent == .codex { return "Kept by Codex" }
+            return switch service {
             case .openrouter: "Connected"
             case .local: info.metadata["baseURL"] ?? ""
             default: service.masked(hint: info.metadata["hint"])
@@ -309,16 +314,23 @@ final class AgentCredentials {
         await addKeyOutcome(raw, service: service, profileID: profileID, saveAnyway: saveAnyway).problem
     }
 
-    func addKeyOutcome(_ raw: String, service: AgentKeyService, profileID: UUID, saveAnyway: Bool = false) async -> AddOutcome {
-        if let problem = AgentAccountCatalog.problem(withKey: raw, for: service.provider) { return .notSaved(problem) }
-        let key = AgentAccountCatalog.cleanedKey(raw)
-        let result = await check(key: key, for: service)
-        if let refusal = Self.refusal(result, service: service, saveAnyway: saveAnyway) { return refusal }
+    /// The key's shape, then the service itself. `problem`: why it isn't to be used.
+    func checked(_ raw: String, service: AgentKeyService, saveAnyway: Bool) async -> (result: AgentServiceCheckResult, problem: AddOutcome?) {
+        if let problem = AgentAccountCatalog.problem(withKey: raw, for: service.provider) { return (.refused, .notSaved(problem)) }
+        let result = await check(key: AgentAccountCatalog.cleanedKey(raw), for: service)
+        if let refusal = Self.refusal(result, service: service, saveAnyway: saveAnyway) { return (result, refusal) }
         // The card was closed while the service answered: nothing is saved.
-        if Task.isCancelled { return .cancelled }
+        return (result, Task.isCancelled ? .cancelled : nil)
+    }
+
+    /// `account`: where it is kept, when it isn't the service's own place (an agent's own key, `AgentOwnKey`).
+    func addKeyOutcome(_ raw: String, service: AgentKeyService, profileID: UUID, account: String? = nil, saveAnyway: Bool = false) async -> AddOutcome {
+        let (result, problem) = await checked(raw, service: service, saveAnyway: saveAnyway)
+        if let problem { return problem }
+        let key = AgentAccountCatalog.cleanedKey(raw)
         let credential = AgentCredential(secret: key, metadata: ["hint": AgentAccountCatalog.hint(forKey: key),
                                                                   "check": result.storedValue])
-        let saved = await store.save(credential, provider: service.provider, account: AgentAccountCatalog.account(for: service.option),
+        let saved = await store.save(credential, provider: service.provider, account: account ?? AgentAccountCatalog.account(for: service.option),
                                      profileID: profileID)
         return saved ? .saved : .notSaved("The key could not be saved to your Keychain.")
     }
@@ -384,7 +396,9 @@ final class AgentCredentials {
             }
             return await check(address: url, key: key)
         }
-        let account = AgentAccountCatalog.account(for: row.service.option)
+        // Codex keeps its own, and gives it to nobody.
+        if row.agent == .codex { return nil }
+        let account = row.info.account, profileID = row.agent == nil ? profileID : AgentAccountCatalog.thisMac
         guard var credential = await store.credential(provider: row.service.provider, account: account, profileID: profileID)
         else { return nil }
         let result = await check(key: credential.secret, for: row.service)

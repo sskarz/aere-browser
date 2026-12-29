@@ -12,8 +12,8 @@ nonisolated extension AgentPay {
 
     // MARK: Claude Code
 
-    /// Claude Code's `auth/status`. `variables`: the names of those it was started with.
-    static func claude(_ answer: Any?, variables: Set<String>) -> AgentPay? {
+    /// Claude Code's `auth/status`. `variables`: the names of those it was started with; `saved`: those that hold a key saved in Aere.
+    static func claude(_ answer: Any?, variables: Set<String>, saved: Set<String> = []) -> AgentPay? {
         guard let account = AgentChatUsageParsing.activeAccount(answer), let meta = (account["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any],
               let kind = meta["kind"] as? String else { return nil }
         let label = AgentChatUsageParsing.line(account["label"], limit: 40), detail = meta["detail"] as? String ?? account["description"] as? String
@@ -26,7 +26,7 @@ nonisolated extension AgentPay {
             return AgentPay(.plan, label.dropFirst("Claude ".count) + " plan")
         case "api_key":
             if detail == token { return AgentPay(.key, "Token", source: variables.contains(token) ? fromShell : nil) }
-            return apiKey(variables.contains(key) && [key, "env"].contains(detail) ? fromShell : nil)
+            return apiKey(variables.contains(key) && [key, "env"].contains(detail) ? (saved.contains(key) ? savedInAere : fromShell) : nil)
         // Amazon's, Google's or a company's own.
         case "external", "gateway": return label.map { AgentPay(.balance, $0) }
         default: return nil
@@ -42,7 +42,8 @@ nonisolated extension AgentPay {
         case "chatgpt":
             let plan = AgentChatUsageParsing.codexPlanName(account["planType"] as? String)
             return AgentPay(.plan, plan.map { $0.hasPrefix("ChatGPT ") ? String($0.dropFirst("ChatGPT ".count)) : $0 } ?? "ChatGPT plan")
-        case "apiKey": return apiKey(nil)
+        // Codex keeps it itself, wherever it was typed in.
+        case "apiKey": return apiKey(savedInCodex)
         default: return nil
         }
     }

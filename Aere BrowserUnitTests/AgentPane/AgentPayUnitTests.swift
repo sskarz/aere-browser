@@ -11,18 +11,19 @@ final class AgentPayUnitTests: AereUnitTestCase {
 
     // MARK: Claude Code, Codex, Antigravity
 
-    private func claude(_ label: String?, _ kind: String, _ detail: String?, set: Set<String> = []) -> AgentPay? {
+    private func claude(_ label: String?, _ kind: String, _ detail: String?, set: Set<String> = [], saved: Set<String> = []) -> AgentPay? {
         var meta: [String: Any] = ["kind": kind], account: [String: Any] = ["active": true]
         meta["detail"] = detail
         account["label"] = label
         account["_meta"] = ["claudeCode": meta]
-        return AgentPay.claude(["accounts": [["label": "Other", "active": false, "_meta": ["claudeCode": ["kind": "api_key"]]], account]], variables: set)
+        return AgentPay.claude(["accounts": [["label": "Other", "active": false, "_meta": ["claudeCode": ["kind": "api_key"]]], account]], variables: set, saved: saved)
     }
 
     func testClaudeCodesPlansKeysAndTokens() {
         XCTAssertEqual(claude("Claude Max", "account", nil), AgentPay(.plan, "Max plan"))
         XCTAssertEqual(claude("Claude subscription", "account", nil), AgentPay(.plan, "Subscription"))
         XCTAssertEqual(claude("API key", "api_key", "ANTHROPIC_API_KEY", set: ["ANTHROPIC_API_KEY"]), shellKey)
+        XCTAssertEqual(claude("API key", "api_key", "ANTHROPIC_API_KEY", set: ["ANTHROPIC_API_KEY"], saved: ["ANTHROPIC_API_KEY"]), AgentPay(.key, "API key", source: AgentPay.savedInAere))
         XCTAssertEqual(claude("API key", "api_key", "API key helper", set: ["ANTHROPIC_API_KEY"]), AgentPay(.key, "API key"), "not the one from the shell")
         XCTAssertEqual(claude("API key", "api_key", nil), AgentPay(.key, "API key"))
         // The adapter calls it a subscription, whoever it is for.
@@ -38,7 +39,7 @@ final class AgentPayUnitTests: AereUnitTestCase {
         XCTAssertEqual(AgentPay.codex(["account": ["type": "chatgpt", "planType": "plus"]])?.kind, "plan")
         XCTAssertEqual(AgentPay.codex(["account": ["type": "chatgpt", "planType": "plus"]])?.name.hasPrefix("Plus"), true)
         XCTAssertEqual(AgentPay.codex(["account": ["type": "chatgpt"]]), AgentPay(.plan, "ChatGPT plan"))
-        XCTAssertEqual(AgentPay.codex(["account": ["type": "apiKey"]]), AgentPay(.key, "API key"))
+        XCTAssertEqual(AgentPay.codex(["account": ["type": "apiKey"]]), AgentPay(.key, "API key", source: AgentPay.savedInCodex))
         XCTAssertNil(AgentPay.codex(["account": NSNull()]))
         XCTAssertEqual(AgentPay.antigravity(tier: "Google AI Pro"), AgentPay(.plan, "AI Pro"))
     }

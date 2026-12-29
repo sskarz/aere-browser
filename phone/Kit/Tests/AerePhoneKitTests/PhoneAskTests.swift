@@ -28,6 +28,23 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(ask("ls", "execute", detail: #"{"command":"rm -rf /"}"#).parts, [.code("rm -rf /"), .note("It calls this: ls")])
     }
 
+    func testWhatLastsIsOfferedAfterOnce() {
+        var tool = RemoteTool(id: "1", title: "npm install sharp", kind: "execute", status: "pending")
+        tool.detail = #"{"command":"npm install sharp"}"#
+        func shown(_ more: [RemoteAsk.Option] = [], takesLasting: Bool = true) -> PhoneAsk { PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options + more), takesLasting: takesLasting) }
+        XCTAssertEqual(shown().allow.map(\.id), ["once", "always"])
+        XCTAssertEqual(shown().allow.map(PhoneAsk.lasts), [false, true])
+        XCTAssertFalse(shown().hasMoreOnTheMac)
+        XCTAssertEqual(shown(takesLasting: false).allow.map(\.id), ["once"], "a Mac on an older Aere refuses it")
+        // What this version doesn't know may be anything.
+        let more = shown([.init(id: "all", name: "Allow all of it", kind: "allow_everything")])
+        XCTAssertEqual(more.allow.map(\.id), ["once", "always"])
+        XCTAssertTrue(more.hasMoreOnTheMac)
+        // What came only in part can't be allowed at all, and least of all for good.
+        tool.isCut = true
+        XCTAssertTrue(shown().allow.isEmpty)
+    }
+
     func testWhatCameInPartCantBeAllowedFromHere() {
         XCTAssertTrue(ask(String(repeating: "a", count: 300), "execute").allow.isEmpty)
         let half = "{\"command\":\"" + String(repeating: "b", count: 4_084)
@@ -92,6 +109,7 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertTrue(shown.isPlan)
         XCTAssertEqual(shown.allow.map(\.id), ["once"])
         XCTAssertEqual(shown.deny?.id, "no")
+        XCTAssertEqual(PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), takesLasting: true).allow.map(\.id), ["auto", "once"], "in the agent's order")
         // An older Aere has it in the input only.
         let whole = tool.detail!
         tool.plan = nil
