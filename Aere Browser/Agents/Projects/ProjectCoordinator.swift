@@ -1026,6 +1026,10 @@ enum ProjectCoordinator {
 enum ProjectMessageGuard {
     static var perMinute = 3
     static var maxExchanges = 6
+    /// (2026-12-29) Between two sides that aren't one project (two projects, or a project and a chat outside projects), and
+    /// for one side with all the others together: enough for work done together, and still an end to it.
+    static var maxAcross = 20
+    static var maxAcrossInAll = 60
     /// When each wrote to each ("sender>target").
     private static var sent: [String: [Date]] = [:]
     private static var last: [String: String] = [:]
@@ -1034,7 +1038,8 @@ enum ProjectMessageGuard {
     private static var writers: [UUID: Set<UUID>] = [:]
     /// The threads started since then without the person (`threadStarted`).
     private static var startedAlone: [UUID: Set<UUID>] = [:]
-    /// (2026-12-24) Messages between two projects' coordinators, both ways together, since the person last wrote in either.
+    /// (2026-12-24) Messages between two sides, both ways together, since the person last wrote in either. A side is a
+    /// project (all its chats), or a chat outside projects (its `projectKey`).
     private static var across: [Set<UUID>: Int] = [:]
 
     enum Verdict: Equatable { case ok, duplicate, tooMany(String), stopped }
@@ -1043,9 +1048,12 @@ enum ProjectMessageGuard {
                       now: Date = Date()) -> Verdict {
         if last["\(sender.projectKey)>\(target)"] == text { return .duplicate }
         // (2026-12-24) A coordinator isn't stopped in its own project, but two of them could go on for ever.
-        if let otherProject, exchanges(between: project, and: otherProject) >= maxExchanges { return .stopped }
-        if !sender.isCoordinator,
-           (exchanges[project] ?? 0) >= allowance(maxExchanges, for: (writers[project] ?? []).union([sender.projectKey]), in: project) { return .stopped }
+        if let otherProject {
+            if exchanges(between: project, and: otherProject) >= maxAcross || exchangesAcross(project) >= maxAcrossInAll { return .stopped }
+        } else if !sender.isCoordinator,
+                  (exchanges[project] ?? 0) >= allowance(maxExchanges, for: (writers[project] ?? []).union([sender.projectKey]), in: project) {
+            return .stopped
+        }
         let recent = (sent["\(sender.projectKey)>\(target)"] ?? []).filter { now.timeIntervalSince($0) < 60 }
         if recent.count >= perMinute { return .tooMany("you've sent it \(perMinute) messages in the last minute") }
         return .ok
@@ -1075,16 +1083,25 @@ enum ProjectMessageGuard {
         let pair = "\(sender.projectKey)>\(target)"
         last[pair] = text
         sent[pair] = (sent[pair] ?? []).filter { now.timeIntervalSince($0) < 60 } + [now]
-        guard !sender.isCoordinator else { return }
+        guard otherProject == nil, !sender.isCoordinator else { return }
         exchanges[project, default: 0] += 1
         writers[project, default: []].insert(sender.projectKey)
     }
 
     static func exchanges(in project: UUID) -> Int { exchanges[project] ?? 0 }
     static func exchanges(between project: UUID, and other: UUID) -> Int { across[[project, other]] ?? 0 }
+    /// Those of one side with every other.
+    static func exchangesAcross(_ side: UUID) -> Int { across.reduce(0) { $1.key.contains(side) ? $0 + $1.value : $0 } }
 
     /// A message that didn't get through may be sent again (it still counted against the limits).
     static func forgetLast(from sender: AgentPaneChat, to target: UUID) { last["\(sender.projectKey)>\(target)"] = nil }
+
+    /// What was sent to `target` before it had a key is known by the one it has `now`, so a repeat is still one.
+    static func move(from sender: AgentPaneChat, to target: UUID, now key: UUID) {
+        let old = "\(sender.projectKey)>\(target)", new = "\(sender.projectKey)>\(key)"
+        last[new] = last.removeValue(forKey: old)
+        sent[new, default: []] += sent.removeValue(forKey: old) ?? []
+    }
 
     // (Nightly SEC-C5) Reports: at most `reportsPerMinute` from one thread a minute, and an exact repeat of its last
     // one is dropped (each makes a card in the coordinator chat, whose saved history keeps only the latest entries).
@@ -1114,6 +1131,12 @@ enum ProjectMessageGuard {
         ProjectInbox.personWrote(in: project)
     }
 
+    /// The person wrote in `chat`, in a project or not.
+    static func personWrote(to chat: AgentPaneChat) {
+        if let project = chat.projectSpaceID { return personWrote(in: project) }
+        across = across.filter { !$0.key.contains(chat.projectKey) }
+    }
+
     static func resetForTests() {
         sent = [:]
         last = [:]
@@ -1126,6 +1149,8 @@ enum ProjectMessageGuard {
         perMinute = 3
         maxExchanges = 6
         mostAlone = 40
+        maxAcross = 20
+        maxAcrossInAll = 60
         reportsPerMinute = 3
     }
 }

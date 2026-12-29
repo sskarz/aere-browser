@@ -85,7 +85,7 @@ final class AgentPaneController {
     /// The plain chat each Space showed last in this window: on its Agents side, or beside a page when the pane was closed or the Space left.
     private var deskChats: [UUID: DeskChat] = [:]
     /// (Agents redesign PR 2) What detection found last (every agent the pane knows), and the ones ready to chat.
-    private(set) var knownChoices: [AgentPaneAgentChoice] = []
+    var knownChoices: [AgentPaneAgentChoice] = []
     /// (Tests) As after a relaunch: the agents aren't known until they are looked for again.
     func forgetChoicesForTests() { knownChoices = [] }
     /// The agents ready to chat (roster order): the detected ones, minus any that just said they aren't signed in

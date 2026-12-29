@@ -7096,3 +7096,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The limit, its counter and its setting are gone; the coordinator decides. What protects the Mac looks at the Mac: while macOS reports memory pressure agents take turns, and threads load four at a time. The guards against agents that go on for ever count for each pair or each thread, not for the whole project; threads that a coordinator starts while it answers notes give it some more room, up to a point, and the chat says when they wait for the person. Notes that have to go are the ones about branches, not reports.
 - **Verification:** `testFortyThreadsWorkAtOnce`, `testAnyNumberOfTurnsWorkAtOnce`, `testManyStartsGoAFewAtATimeAndAllOfThemGo`, `testAStartWaitsWhileMemoryIsTightAndSomethingWorks`, `testMessagesWaitOnlyWhileMemoryIsTight`, `testAThreadForEveryNoteDoesNotGoOnForEver`, `testManyBranchesThatClashLeaveEveryReportInTheNotes`, `ProjectManyThreadsUnitTests`; on Linux `testManyThreadsStartedTogetherAllWork`, `testAgentsTakeTurnsWhileMemoryIsShort`.
 - **Lesson:** When a limit goes, look for every number that was only right because of it. Measure what a limit is for (memory) instead of counting what usually causes it.
+
+### 2479. An answer to another project's thread had no address to go to (2026-12-29)
+- **Area:** Agent projects, writing to other projects
+- **Symptom:** A thread's message to another project arrived as "From thread t1 of “Browser” (an agent, not the person):", without Aere's line that says where an answer goes. Nobody could answer it.
+- **Root Cause:** While "Answer your other projects" is off, `withoutTakenBackAnswer` takes back what a waiting message allowed. It put the sender's short name in place of the sender. Since the sender also has the address (`chat-1a2b3c4d`), that took the address away from every message of a thread, or of a chat outside projects.
+- **Files / Symbols:** `AgentPaneChat.withoutTakenBackAnswer`, `ProjectOutsider.source(mayAnswer:)`, `plainSource`.
+- **Fix / Mitigation:** Only a message that allowed an answer is changed, and only that part of its sender.
+- **Verification:** `testAThreadWritesToAnotherProjectAndGetsTheAnswer`, `testAChatOutsideProjectsWritesToOneAndGetsTheAnswer` (now with the switch off too).
+- **Lesson:** A name for people is never written back as the value. And a test that turns a switch on needs the same step with it off: the one for chats outside projects passed because of the switch.
