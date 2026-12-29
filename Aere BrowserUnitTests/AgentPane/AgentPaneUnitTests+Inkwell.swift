@@ -726,6 +726,7 @@ extension AgentPaneUnitTests {
         XCTAssertNil(AgentInkwell.resets(now.addingTimeInterval(-1), now: now, calendar: calendar), "a past reset says nothing")
         XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(4 * 3600 + 600), now: now, calendar: calendar), "resets 4:10 AM")
         XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(3 * 86400 + 9 * 3600), now: now, calendar: calendar), "resets Mon 9 AM")
+        XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(7 * 86400 + 9 * 3600), now: now, calendar: calendar), "resets Jan 22", "not the coming Friday")
         XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(4 * 3600 - 1), now: now, calendar: calendar), "resets 4 AM", "a second early is the hour")
         XCTAssertEqual(AgentInkwell.tone(0.5), .ink)
         XCTAssertEqual(AgentInkwell.tone(0.85), .warningText)
