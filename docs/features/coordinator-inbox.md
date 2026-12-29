@@ -119,7 +119,7 @@ While Aere isn't the active app (`NSApplication.didResignActive`), routine event
   - **Made ahead**, from 45 s away (`prepareAfter`): when a thread starts, gets something new to do, reports, ends or asks, and once for those at work. The card is whole when it appears and never changes; what isn't ready by then is dropped.
   - **Checked** (`AwayPhrase.accept`): one short phrase that starts with an "-ing" word, shares a word with the thread, has no number or name the thread didn't, and says nothing about how it stands. Otherwise, and without AI, the thread's title stands there: "**Finished:** Redraw the icons."
   - **Always one line** (`AwaySummaryRow`): as many threads as fit, then "+5 more", which opens the list of threads. Each phrase or title opens its thread. Only a chat too narrow for the first one wraps.
-- **A thread that failed or is stuck notifies at once** (2026-12-29, `aere.project.stuck.<thread>`): "t3 · … is stuck" and why. A click opens the thread; the notification goes on return.
+- **A thread that failed or is stuck notifies at once** (2026-12-29, `aere.project.stuck.<thread>`): "t3 · … is stuck" and why, once for each thread until the person is back, however often it says so. A click opens the thread; the notification goes on return.
 - **What is done so far** isn't told while the person is away: the line on return says how things stand, and the 10 minutes start again.
 - **Not on the iPhone yet:** its own alerts for these two wait until the iPhone's alerts are switched on.
 - **Questions still notify at once**, permissions and decisions alike: "t3 · … needs you". The notification goes away when the question is answered. This uses `AgentAttentionSystem.postNote/removeNote`.
