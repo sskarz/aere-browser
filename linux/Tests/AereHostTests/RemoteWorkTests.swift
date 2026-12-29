@@ -308,4 +308,19 @@ final class RemoteWorkTests: XCTestCase {
         XCTAssertFalse(RemoteWork.clientConfig([.init(id: UUID(), alias: "* evil", user: "sam")], helper: "/a", socket: "/s", keyFile: "/k")!.contains("evil"))
         XCTAssertNil(RemoteWork.hostConfig(folder: "/a b"))
     }
+
+    /// Whatever a command calls itself: one that wouldn't end is ended, also when Aere quits a moment later.
+    @MainActor func testNothingStaysByCallingItselfSSHD() async throws {
+        let program = way.folder.path + "/sshd", said = way.folder.path + "/pid"
+        try FileManager.default.copyItem(atPath: "/bin/bash", toPath: program)
+        let running = try way.start(["mac-mini", "exec '\(program)' -c 'trap \"\" TERM HUP; echo $$ > \(said); while :; do sleep 0.1; done'"])
+        func pid() -> pid_t? { (try? String(contentsOfFile: said, encoding: .utf8)).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) } }
+        await until(20, "it runs") { pid() != nil }
+        let its = try XCTUnwrap(pid())
+        XCTAssertEqual(kill(its, 0), 0)
+        RemoteWorkSession.patience = 60
+        RemoteWorkSession.stopAll(way.sessions)
+        await until(5, "gone") { kill(its, 0) != 0 }
+        await until(10, "its ssh too") { running.isOver }
+    }
 }

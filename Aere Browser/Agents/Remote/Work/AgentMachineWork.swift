@@ -24,6 +24,8 @@ final class AgentMachineWork {
 
     /// The machines a chat was let on. Only until Aere quits: a file any program could write is no yes.
     private var allowed: [UUID: Set<UUID>] = [:]
+    /// Those it went to without being asked, by "Always".
+    private var used: [UUID: Set<UUID>] = [:]
     /// "Stop working there": "Always" there doesn't let this chat on again by itself.
     private var stopped: [UUID: Set<UUID>] = [:]
     /// A no stands until the person has written again (the newest message then).
@@ -35,10 +37,12 @@ final class AgentMachineWork {
     /// `ssh` signs in with it. It lets nobody in by itself: that Mac's `sshd` for it can only be reached through Aere.
     private let key = RemoteSSHKey()
     private var written: String?
+    private var hasLooked = false
 
     private struct Asked {
         var chat: UUID, machine: UUID
         var request: String
+        weak var card: AgentPaneChat?
         var waiting: [UUID: (Result<Void, Problem>) -> Void] = [:]
         /// An `ssh` was told that there is no answer yet, so the agent hears it when there is one.
         var owesWord = false
@@ -84,19 +88,20 @@ final class AgentMachineWork {
         guard let kept = machine.agentWork else { return .ask }
         guard let rule = RemoteWorkRule(rawValue: kept) else { return .never }
         guard rule == .always else { return rule }
-        guard let host = machine.host, RemoteMac.loadedIdentity?.isWorkVoucher(machine.agentWorkVoucher, for: host) == true else { return .ask }
-        return .always
+        return machine.host.map(RemoteWorkWord.isAlways) == true ? .always : .ask
     }
 
     func set(_ rule: RemoteWorkRule, for machine: UUID) {
+        let host = RemoteMachines.shared.machine(machine)?.host
         guard rule == .always else {
-            RemoteMachines.shared.update(machine) { $0.agentWork = rule == .ask ? nil : rule.rawValue; $0.agentWorkVoucher = nil }
+            host.map(RemoteWorkWord.takeBack)
+            RemoteMachines.shared.update(machine) { $0.agentWork = rule == .ask ? nil : rule.rawValue }
             return follow()
         }
-        Task { @MainActor in
-            guard let identity = await RemoteMac.identity(), let host = RemoteMachines.shared.machine(machine)?.host else { return }
-            RemoteMachines.shared.update(machine) { $0.agentWork = rule.rawValue; $0.agentWorkVoucher = identity.workVoucher(for: host) }
-            self.follow()
+        guard let host else { return }
+        RemoteWorkWord.give(host) {
+            RemoteMachines.shared.update(machine) { $0.agentWork = rule.rawValue }
+            AgentMachineWork.shared.follow()
         }
     }
 
@@ -163,13 +168,13 @@ final class AgentMachineWork {
             }
         }
         for machine in machines {
+            if machine.agentWork == RemoteWorkRule.always.rawValue, let host = machine.host { RemoteWorkWord.read(host) { AgentMachineWork.shared.follow() } }
             guard let way = way(machine.id) else { continue }
             let user = way.there.flatMap { $0.rule == .never ? nil : $0.user }
             if user != machine.agentUser { RemoteMachines.shared.update(machine.id) { $0.agentUser = user } }
         }
-        let places = places, now = Set(places.map(\.id))
-        // The person took it back, here or there. (That a line is gone ends a stream by itself, and takes no yes back.)
-        for one in running where !now.contains(one.machine) && (way(one.machine) != nil || RemoteMachines.shared.machine(one.machine) == nil) { one.stop() }
+        let places = places
+        takeBack(places)
         write()
         if places != said {
             said = places
@@ -178,6 +183,30 @@ final class AgentMachineWork {
     }
     private var said: [Place] = []
 
+    /// "Never", here or there, ends what runs and every yes from before, also one that is only being asked for. (That a line is gone ends a
+    /// stream by itself, and takes no yes back.)
+    private func takeBack(_ places: [Place]) {
+        let now = Set(places.map(\.id)), isOn = AereSettings.shared.agentsEnabled
+        func isOver(_ id: UUID) -> Bool {
+            guard !now.contains(id) else { return false }
+            guard isOn, let machine = machines.first(where: { $0.id == id }) else { return true }
+            return way(id) != nil || rule(for: machine) == .never
+        }
+        for chat in allowed.keys { allowed[chat] = allowed[chat]?.filter { !isOver($0) } }
+        // What went by "Always" goes with it.
+        let always = Set(places.filter { $0.rule == .always }.map(\.id))
+        for chat in used.keys { used[chat] = used[chat]?.filter { !isOver($0) && (always.contains($0) || !now.contains($0)) } }
+        for one in running where isOver(one.machine) { one.stop() }
+        running.removeAll { isOver($0.machine) }
+        for one in asked where isOver(one.machine) {
+            asked.removeAll { $0.request == one.request }
+            one.card?.withdrawMachineAsk(one.request)
+            for answer in one.waiting.values { answer(.failure(Self.notLet(RemoteMachines.shared.machine(one.machine)?.name))) }
+        }
+    }
+
+    private static func notLet(_ name: String?) -> Problem { .init(text: "The person doesn\u{2019}t let agents work on \(name ?? "that Mac").") }
+
     private func write() {
         let known = known, files = Self.files, manager = FileManager.default
         guard !known.isEmpty,
@@ -185,12 +214,15 @@ final class AgentMachineWork {
                                                    helper: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/aere").path,
                                                    socket: AereAppController.shared.launchOptions.agentSocketPath, keyFile: files.key.path),
               let program = RemoteWork.clientProgram(config: files.config.path) else {
-            guard written != nil else { return }
+            // (What an Aere from before left there, too.)
+            guard written != nil || !hasLooked else { return }
+            hasLooked = true
             written = nil
             for file in [Self.program, files.config, files.key] { try? manager.removeItem(at: file) }
             return
         }
-        guard config != written else { return }
+        hasLooked = true
+        if config == written, [Self.program, files.config, files.key].allSatisfy({ manager.fileExists(atPath: $0.path) }) { return }
         do {
             for folder in [Self.program.deletingLastPathComponent(), files.config.deletingLastPathComponent()] {
                 try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -217,22 +249,32 @@ final class AgentMachineWork {
     func open(_ id: String, for chat: AgentPaneChat, run: UUID, command: String?, done: @escaping (Result<Opened, Problem>) -> Void) {
         guard let machine = UUID(uuidString: id).flatMap(RemoteMachines.shared.machine) else { return done(.failure(.init(text: "That machine isn\u{2019}t one of the person\u{2019}s any more."))) }
         guard let place = places.first(where: { $0.id == machine.id }) else {
-            return done(.failure(.init(text: way(machine.id) != nil ? "The person doesn\u{2019}t let agents work on \(machine.name)." : "\(machine.name) isn\u{2019}t connected to this Mac right now.")))
+            return done(.failure(notOpen(machine)))
         }
         ask(place, in: chat, run: run, command: command) { [weak self, weak chat] answer in
             guard let self, let chat, chat.phase != .closed else { return done(.failure(.init(text: "This chat has ended."))) }
             switch answer {
             case .failure(let problem): done(.failure(problem))
-            case .success: start(place, for: chat.projectKey, run: run, done: done)
+            case .success:
+                // The question may have stood there for long.
+                guard places.contains(where: { $0.id == place.id }) else { return done(.failure(notOpen(machine))) }
+                start(place, for: chat.projectKey, run: run, done: done)
             }
         }
     }
 
+    private func notOpen(_ machine: RemoteMachine) -> Problem {
+        way(machine.id) != nil || rule(for: machine) == .never ? Self.notLet(machine.name) : .init(text: "\(machine.name) isn\u{2019}t connected to this Mac right now.")
+    }
+
     struct Opened {
         var end: RemoteBytesEnd
-        var first: (data: Data, through: () -> Void)
-        /// The stream is carried by this now; until then it is `end`.
+        /// Carries the stream from now on, with all that came until now.
         var carry: (RemoteBytesPump) -> Void
+    }
+    private final class Early {
+        var pieces: [(data: Data, through: () -> Void)] = []
+        var isFinished = false
     }
 
     private func start(_ place: Place, for chat: UUID, run: UUID, done: @escaping (Result<Opened, Problem>) -> Void) {
@@ -251,14 +293,25 @@ final class AgentMachineWork {
         })
         changed()
         end.onEnd = { problem in
-            finish(.failure(.init(text: problem == .notAllowed ? "The person doesn\u{2019}t let agents work on \(place.name)." : "\(place.name) didn\u{2019}t open a connection.")))
+            finish(.failure(problem == .notAllowed ? Self.notLet(place.name) : .init(text: "\(place.name) didn\u{2019}t open a connection.")))
+        }
+        // Until the helper has its bytes nothing of them is lost, nor that they are all.
+        let early = Early()
+        end.onFinish = {
+            early.isFinished = true
+            if !isDone { end.end() }
+            finish(.failure(.init(text: "\(place.name) didn\u{2019}t open a connection.")))
         }
         // `sshd` speaks first.
         end.onBytes = { [weak self] data, through in
-            finish(.success(Opened(end: end, first: (data, through)) { pump in
+            early.pieces.append((data, through))
+            finish(.success(Opened(end: end) { pump in
                 guard let self, let index = self.running.firstIndex(where: { $0.id == run }) else { return pump.stop() }
                 self.running[index].stop = { pump.stop() }
                 pump.onEnd = { _ in self.ended(run) }
+                pump.start(first: early.pieces)
+                early.pieces = []
+                if early.isFinished { end.onFinish?() }
             }))
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTimeout) {
@@ -280,8 +333,9 @@ final class AgentMachineWork {
 
     private func ask(_ place: Place, in chat: AgentPaneChat, run: UUID, command: String?, answer: @escaping (Result<Void, Problem>) -> Void) {
         let key = chat.projectKey
-        if allowed[key]?.contains(place.id) == true || place.rule == .always && stopped[key]?.contains(place.id) != true {
-            allowed[key, default: []].insert(place.id)
+        if allowed[key]?.contains(place.id) == true { return answer(.success(())) }
+        if place.rule == .always, stopped[key]?.contains(place.id) != true {
+            used[key, default: []].insert(place.id)
             return answer(.success(()))
         }
         if let since = refused[key]?[place.id] {
@@ -294,7 +348,7 @@ final class AgentMachineWork {
             guard let request = chat.askAboutMachine(place.name, command: command, done: { [weak self, weak chat] kind in self?.answered(place, chat, key, kind) }) else {
                 return answer(.failure(.init(text: "The person has other questions of this chat to answer first.")))
             }
-            asked.append(Asked(chat: key, machine: place.id, request: request, waiting: [run: answer]))
+            asked.append(Asked(chat: key, machine: place.id, request: request, card: chat, waiting: [run: answer]))
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.patience) { [weak self] in
             MainActor.assumeIsolated {
@@ -339,15 +393,17 @@ final class AgentMachineWork {
 
     /// By name, for the mark in its header.
     func machines(of chat: UUID) -> [RemoteMachine] {
-        guard let ids = allowed[chat], !ids.isEmpty else { return [] }
-        return machines.filter { ids.contains($0.id) && rule(for: $0) != .never }
+        let ids = (allowed[chat] ?? []).union(used[chat] ?? []).union(running.filter { $0.chat == chat }.map(\.machine))
+        return ids.isEmpty ? [] : machines.filter { ids.contains($0.id) }
     }
 
     func shown(for chat: UUID) -> [RemoteChatMachine] { machines(of: chat).map { RemoteChatMachine(id: $0.id, name: $0.name, kind: $0.shownKind.rawValue) } }
 
     /// The person's "Stop working there": what runs there ends, and the chat asks again.
     func stop(_ chat: UUID, on machine: UUID) {
-        guard allowed[chat]?.remove(machine) != nil else { return }
+        guard machines(of: chat).contains(where: { $0.id == machine }) else { return }
+        allowed[chat]?.remove(machine)
+        used[chat]?.remove(machine)
         stopped[chat, default: []].insert(machine)
         for one in running where one.chat == chat && one.machine == machine { one.stop() }
         running.removeAll { $0.chat == chat && $0.machine == machine }
@@ -358,7 +414,7 @@ final class AgentMachineWork {
     func chatEnded(_ chat: UUID) {
         for one in running where one.chat == chat { one.stop() }
         running.removeAll { $0.chat == chat }
-        (allowed[chat], stopped[chat], refused[chat]) = (nil, nil, nil)
+        (allowed[chat], used[chat], stopped[chat], refused[chat]) = (nil, nil, nil, nil)
         changed()
     }
 
@@ -366,7 +422,7 @@ final class AgentMachineWork {
     func endAll() {
         running.forEach { $0.stop() }
         running = []
-        (allowed, stopped, refused) = ([:], [:], [:])
+        (allowed, used, stopped, refused) = ([:], [:], [:], [:])
         follow()
         changed()
     }
@@ -407,6 +463,7 @@ final class AgentMachineWork {
         endAll()
         asked = []
         wayForTests = nil
+        RemoteWorkWord.resetForTests()
         Self.patience = 90
         Self.answerTimeout = 20
     }

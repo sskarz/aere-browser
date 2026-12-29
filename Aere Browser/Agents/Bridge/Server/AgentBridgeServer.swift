@@ -96,6 +96,7 @@ final class AgentBridgeServer {
                     }
                     let entry = AgentBridgeClient(connection: connection, server: self, caller: caller)
                     holder.client = entry
+                    entry.box = holder
                     self.clients[connection.id] = entry
                     connection.start()
                 }
@@ -467,19 +468,23 @@ final class AgentBridgeClient {
                 let isTaken = self.connection.handOver(after: AgentBridgeWire.line(["ready": true])) { socket in
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
-                            guard socket >= 0 else { return opened.end.end() }
-                            let pump = RemoteBytesPump(socket, opened.end)
-                            opened.carry(pump)
-                            pump.start(first: [opened.first])
+                            guard socket >= 0 else {
+                                opened.end.end()
+                                return work.left(run)
+                            }
+                            opened.carry(RemoteBytesPump(socket, opened.end))
                         }
                     }
                 }
                 guard isTaken else { return self.end(forced: false) }
                 self.mode = .closed
                 self.server?.clientDidClose(self)
+                self.box?.client = nil
             }
         }
     }
+    /// What hands it the connection's events.
+    fileprivate weak var box: AgentBridgeClientBox?
 
     private func callerName(parent: String) -> String {
         let name = caller.map { AgentBridgeText.cleaned($0.name, limit: 60) } ?? parent

@@ -90,16 +90,19 @@ final class RemoteHostConnection {
     /// The terminals and the screen it has open here.
     private lazy var bytes: RemoteBytesDesk = {
         let desk = RemoteBytesDesk { [weak self] stream, message in self?.send(.stream(stream, message)) }
-        desk.mayUse = { [weak self] kind in self?.device.map { Self.may($0, kind) } ?? false }
+        desk.mayUse = { [weak self] kind in self?.may(kind) ?? false }
         desk.onOpen = { [weak self] end, what in
             guard let self, let device else { return .refused }
             return open(end, what, for: device)
         }
         return desk
     }()
-    private static func may(_ device: String, _ kind: RemoteBytesKind) -> Bool {
-        kind == .ssh ? RemoteHostWork.shared.mayWork(device) : RemoteHostGrants.shared.grants(of: device).allows(kind)
+    private func may(_ kind: RemoteBytesKind) -> Bool {
+        guard let device else { return false }
+        return kind == .ssh ? !isPhone && RemoteHostWork.shared.mayWork(device) : RemoteHostGrants.shared.grants(of: device).allows(kind)
     }
+    /// Those the person at the other end uses, not an agent there.
+    var ownStreams: Int { bytes.count - bytes.count(of: .ssh) }
     /// How many of them.
     var streams: Int { bytes.count }
     private var saidGrants: RemoteGrantState?
@@ -299,7 +302,7 @@ final class RemoteHostConnection {
                 host.presses[device, default: RemotePresses()].note(id, problem: problem)
                 self?.send(.done(id: id, problem: problem))
             }
-        case .stop:
+        case .stop, .stopWork:
             // Not behind a message that is still waking an agent.
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
             host.lastPressAt = ProcessInfo.processInfo.systemUptime
@@ -418,7 +421,7 @@ final class RemoteHostConnection {
     func followGrants() {
         guard let device, !isEnded else { return }
         let now = RemoteHostGrants.shared.state(for: device)
-        for kind in RemoteBytesKind.allCases where !Self.may(device, kind) { bytes.endAll(kind, .notAllowed) }
+        for kind in RemoteBytesKind.allCases where !may(kind) { bytes.endAll(kind, .notAllowed) }
         // The list first: a device that may from now on knows which ones there are, and doesn't start one more.
         sayTerminals()
         guard now != saidGrants else { return }
@@ -473,7 +476,9 @@ final class RemoteHostConnection {
     /// The terminals go on; it takes them up again when it is back.
     private func streamsEnded() {
         guard let device, streams > 0 else { return }
+        let isInUse = ownStreams > 0
         bytes.lineEnded()
+        guard isInUse else { return }
         DispatchQueue.main.async { [weak host] in MainActor.assumeIsolated { host?.isUsed(by: device) } }
     }
 

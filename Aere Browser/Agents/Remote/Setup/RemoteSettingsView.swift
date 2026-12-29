@@ -575,9 +575,6 @@ final class RemoteSettingsView: SettingsFormView {
             workGroup.setBlocks(rows)
         }
         workSet.refresh()
-        guard isOn, RemoteMac.loadedIdentity == nil, list.contains(where: { $0.agentWork == RemoteWorkRule.always.rawValue }) || RemoteHostWork.shared.isAlwaysKept else { return }
-        // Without this Mac's key it isn't known yet whether an "always" is the person's.
-        Task { @MainActor [weak self] in if await RemoteMac.identity() != nil { self?.refresh() } }
     }
 
     // MARK: Devices that only open this Mac

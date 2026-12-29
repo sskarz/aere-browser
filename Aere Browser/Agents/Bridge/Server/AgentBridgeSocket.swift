@@ -59,6 +59,8 @@ nonisolated final class AgentBridgeConnection: @unchecked Sendable {
     private var readEnded = false
     /// (`handOver`) What takes the socket once nothing here reads it any more.
     private var heir: (line: Data, take: @Sendable (Int32) -> Void)?
+    /// Until then it stays, whoever else has let go of it.
+    private var itself: AgentBridgeConnection?
     /// Gets every event on the main actor, in order (set before `start`).
     private let deliver: @Sendable (Event) -> Void
 
@@ -84,6 +86,7 @@ nonisolated final class AgentBridgeConnection: @unchecked Sendable {
                 self.descriptorClosed = true
                 let heir = self.heir
                 self.heir = nil
+                self.itself = nil
                 self.lock.unlock()
                 if let heir, !already {
                     // Its own descriptor, so that nothing left here can close it.
@@ -193,6 +196,7 @@ nonisolated final class AgentBridgeConnection: @unchecked Sendable {
         guard !isClosed, !readEnded, let source else { lock.unlock(); return false }
         isClosed = true
         heir = (line, take)
+        itself = self
         lock.unlock()
         source.cancel()
         return true

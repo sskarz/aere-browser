@@ -71,6 +71,7 @@ enum AgentBridgeFeature {
         RemoteDirectCenter.shared.follow()
         RemoteMachines.shared.follow()
         AgentMachineWork.shared.follow()
+        RemoteHostWork.shared.follow()
     }
 
     static func stop() {

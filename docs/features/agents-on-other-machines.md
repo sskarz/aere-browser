@@ -25,12 +25,16 @@ comes later reaches the agent as a message that says it is from Aere.
    sandbox.
 2. **Never on either Mac wins**, then Always on either, else the chat asks (`RemoteWorkRule.both`). The Mac that is worked on looks at its own
    setting for every message (`RemoteHostWork.mayWork`): changed to Never, what runs there ends at once.
-3. **"Always" counts only with the Mac's own signature** (`RemoteIdentity.workVoucher`): another program can write the setting, not sign it.
-   A yes for one chat is only in memory, and gone when Aere quits.
-4. **Which chat asks is what the Mac's process list says** (`AgentSessionCallers`), not what the caller says. A program outside of Aere's
+3. **"Always" counts only with the Mac's own signature, kept in its Keychain** (`RemoteWorkWord`): another program can write the setting, but
+   neither sign it nor put an old one back. A yes for one chat is only in memory, and gone when Aere quits.
+4. **Never takes every yes back**, those of single chats and questions that still stand there too. Always back to Ask leaves only what a chat was
+   allowed itself. Stop Working There is for that chat until it is closed; under "Always" a new one starts again.
+5. **The question is asked where the chat is.** A Mac that is connected is trusted to ask: the one that is worked on asks nothing itself, as
+   with everything else a connected Mac may do. Connecting two Macs says so (`RemoteHost.Asking.powers`), and Never is there for one that shouldn't.
+6. **Which chat asks is what the Mac's process list says** (`AgentSessionCallers`), not what the caller says. A program outside of Aere's
    chats is refused, and so is an agent that came in by this way and wants to go on to a third Mac.
-5. **A phone never opens one.** It may answer the question, but not with "Always".
-6. No project rule and no coordinator answers the question for the person (`ProjectCoordinator`).
+7. **A phone never opens one.** It may answer the question, but not with "Always".
+8. No project rule and no coordinator answers the question for the person (`ProjectCoordinator`).
 
 ## How it works
 

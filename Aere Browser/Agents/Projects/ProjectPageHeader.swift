@@ -152,7 +152,7 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
             right = usageButton.frame.minX - 10
         }
         if machineChip.hasMachines {
-            machineChip.isCompact = right - machineChip.preferredWidth - pad - 38 < 240
+            machineChip.isCompact = right - machineChip.preferredWidth - (needsYouPill.isHidden ? 0 : needsYouPill.preferredWidth + 12) - pad - 38 < 240
             let w = machineChip.isCompact ? AgentMachineChip.compactWidth : machineChip.preferredWidth
             machineChip.frame = NSRect(x: right - w, y: mid - AgentMachineChip.height / 2, width: w, height: AgentMachineChip.height)
             right = machineChip.frame.minX - 10

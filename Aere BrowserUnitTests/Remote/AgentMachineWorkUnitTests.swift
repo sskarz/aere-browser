@@ -160,7 +160,10 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         ssh(other)
         XCTAssertNotNil(other.pendingPermission, "stopped is stopped, for that chat")
 
-        RemoteMachines.shared.update(mac.id) { $0.agentWorkVoucher = "somebody else" }
+        work.set(.ask, for: mac.id)
+        XCTAssertTrue(work.shown(for: chat.projectKey).count == 1 && work.shown(for: other.projectKey).isEmpty, "only what this chat itself was allowed stays")
+        // The setting as it was, put back by some program.
+        RemoteMachines.shared.update(mac.id) { $0.agentWork = "always" }
         XCTAssertEqual(RemoteMachines.shared.machine(mac.id).map(work.rule), .ask)
         RemoteMachines.shared.update(mac.id) { $0.agentWork = "newer" }
         XCTAssertEqual(RemoteMachines.shared.machine(mac.id).map(work.rule), .never, "a rule this Aere doesn't know lets nobody on")
@@ -182,10 +185,15 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         XCTAssertEqual(heard.last, "The person doesn\u{2019}t let agents work on Mac mini.")
         XCTAssertNil(work.line)
         XCTAssertFalse(FileManager.default.fileExists(atPath: AgentMachineWork.program.path))
+        XCTAssertTrue(work.shown(for: chat.projectKey).isEmpty)
         mac.says(.ask)
         XCTAssertNotNil(work.line)
+        ssh(chat)
+        XCTAssertNotNil(chat.pendingPermission, "no yes outlives a Never")
         work.set(.never, for: mac.id)
         XCTAssertNil(work.line)
+        XCTAssertNil(chat.pendingPermission, "nor does a question")
+        XCTAssertEqual(heard.last, "The person doesn\u{2019}t let agents work on Mac mini.")
     }
 
     /// What agents are told doesn't change with every lost line: an agent's instructions are read once and kept.
@@ -209,6 +217,40 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         let isDone = await waitUntil { self.heard.count == 1 }
         XCTAssertTrue(isDone)
         XCTAssertEqual(heard, ["Mac mini didn\u{2019}t answer in time."])
+    }
+
+    /// Between that Mac's first words and the moment the helper has the socket, nothing is lost, nor that it was all.
+    func testNothingIsLostBeforeTheHelperHasIt() async throws {
+        mac.says(.always)
+        mac.there.onOpen = { end, _ in
+            end.send(Data("a".utf8))
+            end.send(Data("b".utf8))
+            end.finish()
+            return nil
+        }
+        let chat = makeChat()
+        var opened: AgentMachineWork.Opened?
+        work.open(mac.id.uuidString, for: chat, run: UUID(), command: nil) { opened = try? $0.get() }
+        let isOpen = await waitUntil { opened != nil }
+        XCTAssertTrue(isOpen)
+        try await Task.sleep(for: .milliseconds(50))
+        var ends: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends), 0)
+        let helper = ends[1]
+        defer { close(helper) }
+        _ = fcntl(helper, F_SETFL, O_NONBLOCK)
+        let stream = try XCTUnwrap(opened)
+        stream.carry(RemoteBytesPump(ends[0], stream.end))
+        var got: [UInt8] = [], isAll = false
+        let isDone = await waitUntil {
+            var bytes = [UInt8](repeating: 0, count: 8)
+            let count = Darwin.read(helper, &bytes, 8)
+            if count > 0 { got += bytes.prefix(count) }
+            if count == 0 { isAll = true }
+            return isAll
+        }
+        XCTAssertTrue(isDone, "it ends, though the helper still waits")
+        XCTAssertEqual(got, Array("ab".utf8))
     }
 
     func testAChatThatEndsTakesItsQuestionAlong() {

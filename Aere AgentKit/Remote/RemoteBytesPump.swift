@@ -17,6 +17,8 @@ public final class RemoteBytesPump {
     private let end: RemoteBytesEnd
     private let io: DispatchIO
     private var isReading = false, hasRead = false, isOver = false
+    /// Pieces the socket hasn't taken yet, and that no more come.
+    private var writing = 0, isLast = false
 
     /// Takes `socket`, and closes it.
     public init(_ socket: Int32, _ end: RemoteBytesEnd) {
@@ -73,19 +75,28 @@ public final class RemoteBytesPump {
 
     private func write(_ data: Data, _ through: @escaping () -> Void) {
         guard !isOver else { return }
+        writing += 1
         io.write(offset: 0, data: data.withUnsafeBytes { DispatchData(bytes: $0) }, queue: .main) { [weak self] done, _, error in
             MainActor.assumeIsolated {
                 guard let self, done, !self.isOver else { return }
+                self.writing -= 1
                 // What it can't take any more is lost, but what it said still goes over.
-                if error == 0 || error == EPIPE || error == ECONNRESET { through() } else { self.stop() }
+                if error == 0 || error == EPIPE || error == ECONNRESET { through() } else { return self.stop() }
+                self.shutWhenWritten()
             }
         }
     }
 
     /// After everything before it.
     private func finishWriting() {
-        let socket = socket
-        io.barrier { shutdown(socket, Int32(SHUT_WR)) }
+        isLast = true
+        shutWhenWritten()
+    }
+
+    /// (No barrier of `io`: it would wait for the read too, which a program that waits for this never ends.)
+    private func shutWhenWritten() {
+        guard isLast, writing == 0, !isOver else { return }
+        shutdown(socket, Int32(SHUT_WR))
     }
 
     private func over(_ problem: RemoteBytesProblem?) {

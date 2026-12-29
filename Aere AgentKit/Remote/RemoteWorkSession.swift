@@ -86,11 +86,27 @@ public final class RemoteWorkSession {
         for one in left where !one.isSSHD { kill(one.pid, SIGTERM) }
         // Never harder: with a terminal it leaves that one connected.
         if process.isRunning { process.terminate() }
-        guard left.contains(where: { !$0.isSSHD }) else { return }
-        DispatchQueue.global().asyncAfter(deadline: .now() + Self.patience) {
-            let still = Set(WorkProcess.list())
-            for one in left where !one.isSSHD && still.contains(one) { kill(one.pid, SIGKILL) }
-        }
+        self.left = left
+        guard !left.isEmpty else { return }
+        // Whatever it is called by then: a program can call itself `sshd` too.
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.patience) { Self.end(left) }
+    }
+    private var left: [WorkProcess] = []
+
+    @discardableResult
+    nonisolated private static func end(_ left: [WorkProcess], with signal: Int32 = SIGKILL) -> Bool {
+        let still = Set(WorkProcess.list()).intersection(left)
+        for one in still { kill(one.pid, signal) }
+        return still.isEmpty
+    }
+
+    /// Aere quits: what wouldn't end by itself has a moment, as nobody is there to end it later.
+    public static func stopAll(_ sessions: [RemoteWorkSession]) {
+        sessions.forEach { $0.stop() }
+        let left = sessions.flatMap(\.left), limit = Date().addingTimeInterval(0.5)
+        guard !left.isEmpty else { return }
+        while Date() < limit, !end(left, with: 0) { usleep(20_000) }
+        end(left)
     }
 
     private func over() {
@@ -220,7 +236,7 @@ nonisolated struct WorkProcess: Hashable {
         size = list.count * MemoryLayout<kinfo_proc>.stride
         guard sysctl(&name, 4, &list, &size, nil, 0) == 0 else { return [] }
         return list.prefix(size / MemoryLayout<kinfo_proc>.stride).map { one in
-            let start = one.kp_proc.p_starttime
+            let start = one.kp_proc.p_un.__p_starttime
             let isSSHD = withUnsafeBytes(of: one.kp_proc.p_comm) { $0.starts(with: Data("sshd".utf8)) }
             return Self(pid: one.kp_proc.p_pid, parent: one.kp_eproc.e_ppid, began: UInt64(start.tv_sec) * 1_000_000 + UInt64(start.tv_usec), isSSHD: isSSHD)
         }

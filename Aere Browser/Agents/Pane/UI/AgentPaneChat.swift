@@ -3975,6 +3975,18 @@ final class AgentPaneChat {
         return id
     }
 
+    /// "Never" since, or that machine is gone: nothing is left to answer.
+    func withdrawMachineAsk(_ id: String) {
+        guard machineAsks.removeValue(forKey: id) != nil else { return }
+        let shown = permissionQueue.first?.id
+        permissionQueue.removeAll { $0.id == id }
+        localQuestions.remove(id)
+        if permissionQueue.first?.id != shown { onChange?(.permission) }
+        ProjectCoordinator.noteAnswer(self, requestID: id, optionKind: "ended")
+        ProjectCoordinator.permissionsChanged(self)
+        ProjectSpaces.changed()
+    }
+
     private func endMachineAsks() {
         let ended = machineAsks.values
         machineAsks = [:]
@@ -6651,7 +6663,8 @@ final class AgentPaneChat {
         permissionQueue = []
         (localQuestions, heldBack) = ([], [:])
         endMachineAsks()
-        AgentMachineWork.shared.chatEnded(projectKey)
+        // (Another agent that took the chat over has its key, and works on.)
+        if !ProjectSpaces.allChats.contains(where: { $0 !== self && $0.projectKey == projectKey && $0.phase != .closed }) { AgentMachineWork.shared.chatEnded(projectKey) }
         forgetAllowed()
         dropOpenForms()
         forgetForms()

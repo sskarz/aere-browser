@@ -13,7 +13,7 @@ import Foundation
 @MainActor
 final class RemoteHostWork {
     static let shared = RemoteHostWork()
-    static let ruleKey = "aere.machines.agentsHere", voucherKey = "aere.machines.agentsHere.voucher"
+    static let ruleKey = "aere.machines.agentsHere"
     /// One Mac's agents may have this many commands here at once.
     static let maxSessions = 24
 
@@ -24,30 +24,41 @@ final class RemoteHostWork {
 
     // MARK: Whether
 
-    /// "Always" counts only with this Mac's own word for it: any program of this user can write the setting.
+    /// "Always" counts only with this Mac's own word for it (`RemoteWorkWord`): any program of this user can write the setting.
     var rule: RemoteWorkRule {
         let defaults = AereSettings.shared.defaults
         guard let kept = defaults.string(forKey: Self.ruleKey) else { return .ask }
         guard let rule = RemoteWorkRule(rawValue: kept) else { return .never }
         guard rule == .always else { return rule }
-        guard let identity = RemoteMac.loadedIdentity, identity.isWorkVoucher(defaults.string(forKey: Self.voucherKey), for: identity.id) else { return .ask }
-        return .always
+        return RemoteMac.loadedIdentity.map { RemoteWorkWord.isAlways($0.id) } == true ? .always : .ask
     }
 
-    var isAlwaysKept: Bool { AereSettings.shared.defaults.string(forKey: Self.ruleKey) == RemoteWorkRule.always.rawValue }
-
-    func set(_ rule: RemoteWorkRule) {
-        guard rule == .always else { return keep(rule, voucher: nil) }
+    /// At launch: whether an "Always" is the person's.
+    func follow() {
+        guard AereSettings.shared.agentsEnabled, AereSettings.shared.defaults.string(forKey: Self.ruleKey) == RemoteWorkRule.always.rawValue else { return }
         Task { @MainActor in
             guard let identity = await RemoteMac.identity() else { return }
-            self.keep(.always, voucher: identity.workVoucher(for: identity.id))
+            RemoteWorkWord.read(identity.id) { RemoteHostWork.shared.changed() }
         }
     }
 
-    private func keep(_ rule: RemoteWorkRule, voucher: String?) {
-        let defaults = AereSettings.shared.defaults
-        defaults.set(rule.rawValue, forKey: Self.ruleKey)
-        defaults.set(voucher, forKey: Self.voucherKey)
+    func set(_ rule: RemoteWorkRule) {
+        wanted = rule
+        if rule != .always { keep(rule) }
+        Task { @MainActor in
+            guard let identity = await RemoteMac.identity(), self.wanted == rule else { return }
+            guard rule == .always else { return RemoteWorkWord.takeBack(identity.id) }
+            RemoteWorkWord.give(identity.id) { if self.wanted == rule { self.keep(rule) } }
+        }
+    }
+    private var wanted: RemoteWorkRule?
+
+    private func keep(_ rule: RemoteWorkRule) {
+        AereSettings.shared.defaults.set(rule.rawValue, forKey: Self.ruleKey)
+        changed()
+    }
+
+    private func changed() {
         RemoteHost.shared.connections.forEach { $0.followGrants() }
         NotificationCenter.default.post(name: RemoteHost.didChange, object: RemoteHost.shared)
     }
@@ -75,5 +86,5 @@ final class RemoteHostWork {
     }
 
     /// Aere quits: nothing of it goes on here without anyone to stop it.
-    func endAll() { sessions.values.forEach { $0.session.stop() } }
+    func endAll() { RemoteWorkSession.stopAll(sessions.values.map(\.session)) }
 }

@@ -416,7 +416,7 @@ final class RemoteProjectView: FlippedDrawnView {
         let room = max(40, chatRight - 52 - 20 - buttonWidth)
         let nameWidth = min(ceil(nameLabel.attributedStringValue.size().width) + 6, room * 0.6)
         nameLabel.frame = NSRect(x: 52, y: 16, width: nameWidth, height: 24)
-        machineChip.frame = NSRect(x: 52 + nameWidth + 10, y: 15, width: min(machineChip.intrinsicContentSize.width, max(0, room - nameWidth - 10)), height: RemoteMachineChip.height)
+        machineChip.frame = NSRect(x: 52 + nameWidth + 10, y: 15, width: min(machineChip.intrinsicContentSize.width, max(0, room - nameWidth - 10 - (worksChip.hasMachines ? AgentMachineChip.compactWidth + 6 : 0))), height: RemoteMachineChip.height)
         // (Its place is known before: the name and the machine's chip keep theirs.)
         let worksX = machineChip.frame.maxX + 6, worksRoom = chatRight - 20 - buttonWidth - worksX
         worksChip.isCompact = worksRoom < worksChip.preferredWidth

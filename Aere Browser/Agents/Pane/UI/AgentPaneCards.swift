@@ -124,7 +124,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
                 add("Read the plan", "view", primary: true)
             } else {
                 if answer == nil {
-                    add("Allow once", "allowOnce", primary: true)
+                    add(kind == RemoteHostCard.machineKind ? "Allow in that chat" : "Allow once", "allowOnce", primary: true)
                     if always { add("Always allow in this project", "allowAlways") }
                     add("Deny", "deny")
                 }
