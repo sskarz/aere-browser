@@ -131,6 +131,15 @@ final class AgentRunSlots {
         }
     }
 
+    /// The person wrote to a thread that waits in line: it doesn't wait any longer.
+    func startNow(_ place: StartPlace) {
+        guard let go = place.goAhead else { return }
+        place.goAhead = nil
+        startLine.removeAll { $0 === place }
+        go.resume(returning: true)
+        changed()
+    }
+
     /// The program runs, or never will: the next in line may start.
     func startEnded(_ place: StartPlace) {
         let waited = place.goAhead

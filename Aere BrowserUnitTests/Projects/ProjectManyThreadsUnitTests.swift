@@ -16,6 +16,7 @@ final class ProjectManyThreadsUnitTests: AereUnitTestCase {
         let mixed = zip(reports, zip(branches, artifacts)).flatMap { [$0, $1.0, $1.1] }
 
         XCTAssertEqual(ProjectInbox.shortened(mixed, to: 60), mixed)
+        XCTAssertEqual(ProjectInbox.shortened(reports, to: 10), reports, "reports alone are never too many for that")
         let short = ProjectInbox.shortened(mixed, to: 30)
         XCTAssertEqual(short.count, 30)
         XCTAssertTrue(short[0].hasPrefix("- (older"))
@@ -23,10 +24,22 @@ final class ProjectManyThreadsUnitTests: AereUnitTestCase {
         XCTAssertEqual(short.last, artifacts.last, "the newest of the others stay")
 
         // Only then the oldest reports, and it says once that some are missing.
-        let shorter = ProjectInbox.shortened(short + [note(21, "failed", "No plan left")], to: 10)
+        let shorter = ProjectInbox.shortened(short + [note(21, "failed", "No plan left")], to: 10, reports: 10)
         XCTAssertEqual(shorter.count, 10)
         XCTAssertEqual(shorter.filter { $0.hasPrefix("- (older") }.count, 1)
         XCTAssertEqual(Array(shorter.dropFirst()), Array(reports.suffix(8)) + [note(21, "failed", "No plan left")])
+    }
+
+    /// A chat that was cut goes on saying so, also one cut when fewer were kept.
+    func testAChatThatWasCutStillSaysSo() {
+        func entry(_ number: Int, _ kind: AgentPaneEntry.Kind) -> AgentPaneEntry { AgentPaneEntry(id: number, kind: kind) }
+        let old = entry(0, .notice(text: "Earlier messages aren't kept: Aere keeps the last 200 of a project chat.", isProblem: false))
+        let rest = (1...5).map { entry($0, .agent(text: "\($0)")) }
+        let kept = ProjectChatStore.stored([old] + rest)
+        XCTAssertEqual(kept.count, 6)
+        XCTAssertEqual(kept.first?.text, ProjectChatStore.trimmedNotice)
+        XCTAssertEqual(ProjectChatStore.stored(rest).count, 5)
+        XCTAssertEqual(ProjectChatStore.stored([old] + rest, limit: 4).map(\.text), [ProjectChatStore.trimmedNotice, "3", "4", "5"])
     }
 
     func testEachThreadsLatestReportStays() {

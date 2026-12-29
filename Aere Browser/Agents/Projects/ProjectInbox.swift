@@ -37,10 +37,10 @@ import Foundation
 enum ProjectInbox {
     /// Cards kept per project while there's no coordinator chat (the oldest go past this).
     static let maxKeptCards = 400
-    /// Note lines waiting per project: this many, or three for each of its threads when that is more. Past it go first the lines
-    /// about branches and artifacts (list_threads has those), then the oldest.
-    static let maxNotes = 40
-    private static func most(_ project: UUID) -> Int { max(maxNotes, 3 * ProjectSpaces.threads(in: project).count) }
+    /// Note lines waiting per project: past this many the lines about branches and artifacts go (list_threads has those), the oldest
+    /// first. Reports, failures and questions go only past `maxReportNotes`.
+    nonisolated static let maxNotes = 40
+    nonisolated static let maxReportNotes = 400
     /// Notes delivered to the coordinator with nothing from the person in between, before more wait for the person: this many,
     /// or two for each thread that had something to say (`ProjectMessageGuard.allowance`).
     static var maxNotesWithoutPerson = 6
@@ -293,7 +293,7 @@ enum ProjectInbox {
             list.removeAll { $0.hasPrefix(start) }
         }
         list.append(line)
-        notes[project] = shortened(list, to: most(project))
+        notes[project] = shortened(list)
         let now = Date()
         if heldSince[project] == nil { heldSince[project] = now }
         if heldFrom[project]?[thread.projectKey] == nil { heldFrom[project, default: [:]][thread.projectKey] = now }
@@ -308,8 +308,8 @@ enum ProjectInbox {
     static func branchChecked(_ branch: String) -> String { "has its branch \(branch) checked" }
     private static let leftOut = "- (older updates left out: list_threads shows every thread)"
 
-    /// Never a report, a failure or a question before a line about a branch or an artifact.
-    static func shortened(_ lines: [String], to most: Int) -> [String] {
+    /// Never a report, a failure or a question while a line about a branch or an artifact is there.
+    static func shortened(_ lines: [String], to most: Int = maxNotes, reports: Int = maxReportNotes) -> [String] {
         guard lines.count > most else { return lines }
         var list = lines.filter { $0 != leftOut }
         func isMinor(_ line: String) -> Bool {
@@ -321,10 +321,16 @@ enum ProjectInbox {
             let words = line.split(separator: " ", maxSplits: 4)
             return words.count > 3 && ["made", "updated"].contains(words[2])
         }
-        while list.count >= most {
-            list.remove(at: list.firstIndex(where: isMinor) ?? 0)
+        var isShorter = list.count < lines.count
+        while list.count >= most, let minor = list.firstIndex(where: isMinor) {
+            list.remove(at: minor)
+            isShorter = true
         }
-        return [leftOut] + list
+        if list.count >= reports {
+            list.removeFirst(list.count - reports + 1)
+            isShorter = true
+        }
+        return isShorter ? [leftOut] + list : list
     }
 
     /// (Agent experience PR C) A line about a thread's artifact ("- t3 made a4 · …"). It goes with the thread's next
@@ -343,7 +349,7 @@ enum ProjectInbox {
             list.remove(at: at)
         }
         list.append(line)
-        notes[project] = shortened(list, to: most(project))
+        notes[project] = shortened(list)
         saveSoon(project)
     }
 
@@ -449,8 +455,11 @@ enum ProjectInbox {
         guard !lines.isEmpty,
               let coordinator = liveCoordinator(in: project),
               coordinator.phase == .ready || coordinator.phase == .resting,
-              coordinator.queuedMessages.isEmpty, coordinator.pendingPermission == nil,
-              (notesSincePerson[project] ?? 0) < ProjectMessageGuard.allowance(maxNotesWithoutPerson, for: heardOf[project] ?? [], in: project) else { return false }
+              coordinator.queuedMessages.isEmpty, coordinator.pendingPermission == nil else { return false }
+        guard (notesSincePerson[project] ?? 0) < ProjectMessageGuard.allowance(maxNotesWithoutPerson, for: heardOf[project] ?? [], in: project) else {
+            if saidTheyWait.insert(project).inserted { coordinator.say(theyWait) }
+            return false
+        }
         guard coordinator.deliver(noteMessage(lines), from: AgentPaneChat.aereNoteSource) else { return false }
         let waited = heldSince[project].map { Date().timeIntervalSince($0) } ?? 0
         notes[project] = held.isEmpty ? nil : held
@@ -477,9 +486,14 @@ enum ProjectInbox {
     /// the person hasn't written here for long. No endless loop: those messages are limited themselves (`ProjectMessageGuard`).
     static func otherProjectWrote(in project: UUID) { startCounting(project) }
 
+    static let theyWait = "The agents went on by themselves for a while. What the threads say now waits until you write."
+    /// The projects whose coordinator chat says so.
+    private static var saidTheyWait: Set<UUID> = []
+
     private static func startCounting(_ project: UUID) {
         ProjectMessageGuard.startCounting(in: project)
         notesSincePerson[project] = 0
+        saidTheyWait.remove(project)
         heardOf[project] = heldFrom[project].map { Set($0.keys) }
     }
 
@@ -616,7 +630,7 @@ enum ProjectInbox {
             guard let data = try? Data(contentsOf: file), let saved = try? decoder.decode(Saved.self, from: data),
                   !forgotten.contains(saved.projectID) else { continue }
             if !saved.cards.isEmpty { kept[saved.projectID] = Array(saved.cards.suffix(maxKeptCards)) }
-            if !saved.notes.isEmpty { notes[saved.projectID] = Array(saved.notes.suffix(maxNotes)) }
+            if !saved.notes.isEmpty { notes[saved.projectID] = shortened(saved.notes) }
             ProjectSpaces.restoreReports(saved.reports, in: saved.projectID)
         }
     }
@@ -694,6 +708,7 @@ enum ProjectInbox {
         urgentQuiet = 5
         holdRecheck = .seconds(1)
         notesSincePerson = [:]
+        saidTheyWait = []
         heardOf = [:]
         deliveries.values.forEach { $0.cancel() }
         deliveries = [:]

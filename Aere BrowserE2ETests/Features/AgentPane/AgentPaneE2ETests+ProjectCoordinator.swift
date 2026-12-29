@@ -895,11 +895,16 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(rig.launcher.clients.count, before, "its program isn't loaded yet")
 
         XCTAssertTrue(threads[1].deliver("How is it going?", from: nil))
+        // (And the one that waits to load, once they write to it.)
         let waits = await waitUntil(timeout: 8) { threads[1].phase == .waiting }
         XCTAssertTrue(waits, "\(threads[1].phase)")
         XCTAssertEqual(rig.launcher.clients.count, before + 1)
         threads[1].cancel()
         _ = await waitUntil(timeout: 5) { threads[1].phase == .ready }
+        XCTAssertTrue(threads[0].queue("And this", delivery: .afterTurn))
+        let loads = await waitUntil(timeout: 8) { threads[0].phase == .waiting }
+        XCTAssertTrue(loads, "\(threads[0].phase)")
+        XCTAssertEqual(rig.launcher.clients.count, before + 2)
 
         slots.setPressure(false)
         slots.finish(other)
@@ -908,10 +913,11 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(rig.launcher.clients.count, before + 2)
     }
 
-    /// (2026-12-29, review) A coordinator that answers every note with a new thread stops: only threads that are part of what the
-    /// person asked for let it go on for longer.
+    /// (2026-12-29, review) Threads that a coordinator starts on what a first one found let it go on for longer, up to a point: one that
+    /// answers every note with a new thread stops, and its chat says so.
     func testAThreadForEveryNoteDoesNotGoOnForEver() async throws {
         _ = paneRig()
+        ProjectMessageGuard.mostAlone = 8
         let (controller, _, space, _) = try coordinatorProject("loop-site")
         let coordinator = try await paneCoordinator(controller, space.id, message: "Go")
         let mcp = try projectMCP(coordinator)
@@ -922,12 +928,18 @@ extension AgentPaneE2ETests {
         }
         var rounds = 0
         try await startOne(1)
-        while rounds < 12, ProjectInbox.deliverNotes(space.id) {
+        func saysTheyWait() -> Int {
+            coordinator.entries.count { if case .notice(let text, _) = $0.kind { text == ProjectInbox.theyWait } else { false } }
+        }
+        while rounds < 16, ProjectInbox.deliverNotes(space.id) {
             rounds += 1
             _ = await waitUntil(timeout: 10) { coordinator.phase == .ready }
             try await startOne(rounds + 1)
         }
-        XCTAssertEqual(rounds, ProjectInbox.maxNotesWithoutPerson)
+        XCTAssertEqual(rounds, 10, "two for the thread the person's message started, and the eight")
+        XCTAssertGreaterThan(rounds, ProjectInbox.maxNotesWithoutPerson)
+        XCTAssertFalse(ProjectInbox.deliverNotes(space.id))
+        XCTAssertEqual(saysTheyWait(), 1)
         // The person writes: it goes on.
         XCTAssertTrue(coordinator.send("Keep going", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 10) { coordinator.phase == .ready }

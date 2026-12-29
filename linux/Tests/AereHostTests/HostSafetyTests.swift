@@ -345,6 +345,47 @@ final class HostSafetyTests: XCTestCase {
         for thread in 1...3 { for count in 0..<9 { XCTAssertTrue(heard.contains("q-t\(thread)-\(count)"), "q-t\(thread)-\(count)") } }
     }
 
+    /// Agents that go on without the person stop after a while; the chat says so once, and what waited goes when the person writes.
+    func testAgentsThatGoOnAloneWaitForThePerson() throws {
+        machine = try Machine()
+        machine.environment["AERE_TEST_TURNS_ALONE"] = "4"
+        let mac = try connect()
+        let at = try start(mac, try startThread("say ready", inCopy: false))
+        let key = try threadIsDone(mac, at)
+        func stops() -> Int { mac.texts(at.chat, "notice").filter { $0.contains("wait for you to write") }.count }
+        var asked = 0
+        while asked < 8, stops() == 0 {
+            asked += 1
+            XCTAssertNil(say(mac, at, key, #"tool ask_coordinator {"question":"q-\#(asked)"}"#))
+            mac.until(10) { mac.isIdle(key) && mac.isIdle(at.chat) && (stops() > 0 || mac.texts(at.chat).joined().contains("q-\(asked)")) }
+        }
+        XCTAssertEqual(stops(), 1, "after \(asked)")
+        XCTAssertFalse(mac.texts(at.chat).joined().contains("q-\(asked)"))
+        XCTAssertNil(say(mac, at, at.chat, "say go on"))
+        XCTAssertTrue(mac.until(10) { mac.texts(at.chat).joined().contains("q-\(asked)") })
+        XCTAssertEqual(stops(), 1)
+    }
+
+    /// Ten messages a minute to one thread leave room for ten to the next.
+    func testMessagesAreCountedForEachPair() throws {
+        machine = try Machine()
+        let mac = try connect()
+        let at = try start(mac, "say hello")
+        mac.until { mac.isIdle(at.chat) }
+        for _ in 0..<2 { XCTAssertNil(say(mac, at, at.chat, try startThread("say ready", inCopy: false))) }
+        XCTAssertTrue(mac.until(20) { mac.first?.threads.count == 2 && mac.first!.threads.allSatisfy { $0.line == "ready" } && mac.isIdle(at.chat) })
+        // (What the threads answer comes in between.)
+        func count(_ words: String) -> Int { mac.texts(at.chat).filter { $0.contains(words) }.count }
+        func tell(_ thread: String, _ number: Int, _ answer: String) {
+            let before = count(answer)
+            XCTAssertNil(say(mac, at, at.chat, #"tool message_thread {"thread":"\#(thread)","text":"say m\#(number)"}"#))
+            XCTAssertTrue(mac.until(10) { mac.isIdle(at.chat) && count(answer) == before + 1 }, "\(thread) \(number): \(mac.texts(at.chat).suffix(3))")
+        }
+        for number in 1...10 { tell("t1", number, "Sent to t1.") }
+        tell("t1", 11, "Not sent: at most 10")
+        tell("t2", 1, "Sent to t2.")
+    }
+
     func testAMessageThatWaitedForAResolvedThreadIsShownAsNotSent() throws {
         machine = try Machine()
         let mac = try connect()

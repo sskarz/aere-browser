@@ -195,6 +195,7 @@ enum HostTools {
                 guard maySend(chat, to: thread) else { return tooOften }
                 for message in messages { if let problem = thread.write(message) { return (problem, true) } }
                 if chat.record.isCoordinator { chat.append(RemoteHostCard(.asked(thread: thread.key, name: thread.spokenName, text: HostText.line(words, limit: 400)))) }
+                guard !thread.waitsForThePerson else { return ("\(thread.label ?? "") gets it once the person writes to it: it went on without them for long enough.", false) }
                 return ("Sent to \(thread.label ?? "").", false)
             }
         case "resolve_thread":

@@ -1081,6 +1081,8 @@ final class AgentPaneChat {
         personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way, typed: typed, isFromAfar: afar != nil, answers: answers)
         hasUnseenFinish = false
         if let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
+        // (It may be in line to load, for a coordinator's message.)
+        if let startPlace { AgentRunSlots.shared.startNow(startPlace) }
         onChange?(.queue)
         handOverQueued()
         return true
@@ -4960,6 +4962,9 @@ final class AgentPaneChat {
         }
         return nil
     }
+
+    /// A line of Aere's own in the chat.
+    func say(_ notice: String) { appendEntry(.notice(text: notice, isProblem: false)) }
 
     private func appendEntry(_ kind: AgentPaneEntry.Kind) {
         // (Smooth reveal) A new row of another kind comes after the answer text that arrived before it.

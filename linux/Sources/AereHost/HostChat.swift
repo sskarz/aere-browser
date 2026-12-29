@@ -63,7 +63,7 @@ final class HostChat {
     static var napAfter: TimeInterval = 15 * 60
     /// Turns that other agents' messages may start after the person last wrote, so that two agents can't talk all night: this many,
     /// or three for each thread there was, or that the coordinator started, while it did what the person wrote.
-    static let maxTurnsAlone = 40
+    static let maxTurnsAlone = ProcessInfo.processInfo.environment["AERE_TEST_TURNS_ALONE"].flatMap { Int($0) } ?? 40
     private var mostTurnsAlone: Int { max(Self.maxTurnsAlone, 3 * threadsAsked) }
     private var threadsAsked = 0
     /// Not one started while it works through what others wrote, or it could go on for ever.
@@ -162,6 +162,8 @@ final class HostChat {
         return turnsAlone < mostTurnsAlone || (next.from == nil && !next.isHidden)
     }
     private var saidItStopped = false
+    /// It went on by itself for long enough: what other agents write to it waits.
+    var waitsForThePerson: Bool { saidItStopped && !record.waiting.isEmpty }
 
     private func go() {
         guard running == nil else { return }

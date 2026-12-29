@@ -9,6 +9,7 @@ final class AgentRunSlotsUnitTests: AereUnitTestCase {
     override func setUp() async throws {
         try await super.setUp()
         AgentRunSlots.shared.resetForTests()
+        AgentRunSlots.shared.kernelLevelOverride = { .normal }  // (whatever this Mac's memory is like)
         addTeardownBlock { MainActor.assumeIsolated { AgentRunSlots.shared.resetForTests() } }
     }
 
@@ -136,6 +137,25 @@ final class AgentRunSlotsUnitTests: AereUnitTestCase {
         _ = await waitUntil { starts.went == [1, 2] }
         XCTAssertEqual(starts.went, [1, 2], "memory eased")
         starts.places.forEach(slots.startEnded)
+    }
+
+    func testAStartThePersonWaitsForGoesAtOnce() async {
+        let slots = AgentRunSlots.shared, starts = Starts()
+        let turn = AgentRunSlots.Ticket {}
+        slots.enqueue(turn)
+        slots.setPressure(true)
+        starts.ask(2)
+        _ = await waitUntil { slots.startLine.count == 2 }
+        slots.startNow(starts.places[1])
+        _ = await waitUntil { starts.went == [1] }
+        XCTAssertEqual(starts.went, [1])
+        slots.startNow(starts.places[1])
+        slots.startEnded(starts.places[1])
+        XCTAssertEqual(slots.startLine.count, 1, "the other still waits")
+        slots.finish(turn)
+        _ = await waitUntil { starts.went == [1, 0] }
+        XCTAssertEqual(starts.went, [1, 0])
+        slots.startEnded(starts.places[0])
     }
 
     /// (2026-12-29, review) macOS warns its apps one by one: memory that is tight already counts though nobody told Aere yet.

@@ -343,7 +343,7 @@ enum ProjectChatStore {
 
     static func stored(_ entries: [AgentPaneEntry], limit: Int = ProjectChatRecord.maxEntries) -> [ProjectChatRecord.Entry] {
         // (PR 97 review) Past the cap, the oldest go, and the chat says so where they were.
-        let isTrimmed = entries.count > limit
+        let isTrimmed = entries.count > limit || entries.contains { if case .notice(let text, _) = $0.kind { isTrimmedNotice(text) } else { false } }
         let head: [ProjectChatRecord.Entry] = isTrimmed ? [.init(type: "notice", text: trimmedNotice, problem: false)] : []
         let kept = entries.suffix(limit - head.count).filter { entry in
             if case .notice(let text, _) = entry.kind { !isTrimmedNotice(text) } else { true }
@@ -1019,7 +1019,7 @@ enum ProjectCoordinator {
 
 /// Limits on messages between agents of a project (message_thread, ask_coordinator), so that no two of them go on for ever:
 /// at most `perMinute` from one to the same other one; an exact repeat of the last message to the same chat is dropped; after
-/// `maxExchanges` messages from threads with nothing from the person (or two for each thread that wrote, when that is more),
+/// `maxExchanges` messages from threads with nothing from the person (or two for each thread that wrote, when that is more: `allowance`),
 /// further ones are refused until the person writes. (2026-12-29) They no longer depend on how many threads a project has:
 /// a coordinator may write to forty of them in one turn, and each of those may ask it something.
 @MainActor
@@ -1052,10 +1052,13 @@ enum ProjectMessageGuard {
     }
 
     /// How many times agents may go on without the person: `least`, or twice for each of the `threads` that take part. Those
-    /// the coordinator started on its own meanwhile don't count: one that answers every note with a new thread would never stop.
+    /// the coordinator started on its own meanwhile (after a first one's report, say) add `mostAlone` at most: one that answers
+    /// every note with a new thread would never stop.
     static func allowance(_ least: Int, for threads: Set<UUID>, in project: UUID) -> Int {
-        max(least, 2 * threads.subtracting(startedAlone[project] ?? []).count)
+        let alone = threads.intersection(startedAlone[project] ?? []).count
+        return max(least, 2 * (threads.count - alone) + min(2 * alone, mostAlone))
     }
+    static var mostAlone = 40
 
     /// A thread started. What its coordinator does about its threads' notes and questions, it does on its own.
     static func threadStarted(_ thread: UUID, by coordinator: AgentPaneChat, in project: UUID) {
@@ -1122,6 +1125,7 @@ enum ProjectMessageGuard {
         lastReport = [:]
         perMinute = 3
         maxExchanges = 6
+        mostAlone = 40
         reportsPerMinute = 3
     }
 }
