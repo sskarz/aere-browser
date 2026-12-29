@@ -22,12 +22,13 @@ public nonisolated enum PhoneLookScript {
     public static let name = "aereLook"
 
     /// Off is only the few lines that stop it.
-    public static func source(on: Bool) -> String { on ? wholeOn : wholeOff }
+    public static func source(for look: SiteLook) -> String {
+        PageLookScript.start(parts[0], on: look.isTurned, isChosen: look.isChosen) + (look.isTurned ? whole : "})();")
+    }
 
     private static let parts = AerePageScript.compact(PageLookScript.template(swapping: swaps)).replacingOccurrences(of: "messageHandlers.aere.", with: "messageHandlers.\(name).")
         .components(separatedBy: "/* on */\n")
-    private static let wholeOff = parts[0].replacingOccurrences(of: "__ON__", with: "false") + "})();"
-    private static let wholeOn = parts.joined().replacingOccurrences(of: "__ON__", with: "true").replacingOccurrences(of: "__MAKES__", with: "dark light")
+    private static let whole = parts[1].replacingOccurrences(of: "__MAKES__", with: "dark light")
 
     /// What white turns into on a dark page: not black, which is hard on the eyes beside light words. (Light: all the way.) Pictures get it too, a little less than white.
     static let soft = 0.93

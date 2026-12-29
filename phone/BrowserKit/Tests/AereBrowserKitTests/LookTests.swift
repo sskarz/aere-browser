@@ -93,11 +93,12 @@ struct LookTests {
     }
 
     @Test func theScriptIsFilledIn() {
-        let on = PhoneLookScript.source(on: true), off = PhoneLookScript.source(on: false)
+        let on = PhoneLookScript.source(for: SiteLook(isTurned: true)), off = PhoneLookScript.source(for: SiteLook())
         for text in [on, off] {
-            #expect(!text.contains("__ON__") && !text.contains("__MAKES__") && !text.contains("//<") && !text.contains("messageHandlers.aere."))
+            #expect(!text.contains("__ON__") && !text.contains("__MAKES__") && !text.contains("__CHOSEN__") && !text.contains("//<") && !text.contains("messageHandlers.aere."))
             #expect(text.contains("messageHandlers.aereLook.") && text.hasSuffix("})();"))
         }
+        #expect(on.contains("CHOSEN = false;") && PhoneLookScript.source(for: SiteLook(answer: true, isTurned: true)).contains("ON = true, CHOSEN = true;"))
         // Only what every page can do.
         #expect(!on.contains("apple-"))
         #expect(off.count < 1000)
@@ -109,11 +110,11 @@ struct LookTests {
     private let corner = WKContentWorld.world(name: "Aere")
 
     /// On a strict page: it allows no styles but its own.
-    private func page(_ body: String, isDark: Bool) async throws -> WKWebView {
+    private func page(_ body: String, isDark: Bool, isChosen: Bool = false) async throws -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         // (Without a window no frame is ever drawn.)
-        for source in ["window.requestAnimationFrame = work => setTimeout(work, 0);", PhoneLookScript.source(on: true)] {
+        for source in ["window.requestAnimationFrame = work => setTimeout(work, 0);", PhoneLookScript.source(for: SiteLook(answer: isChosen ? isDark : nil, isTurned: true))] {
             configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: corner))
         }
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 800), configuration: configuration), url = url("https://strict.example/page")
@@ -141,7 +142,7 @@ struct LookTests {
         let header = try #require(try await ask(web, "return getComputedStyle(document.querySelector('header')).backgroundColor.match(/\\d+/g).slice(0, 3).join(' ')")).split(separator: " ").compactMap { Double($0) }
         let seen = PhoneLookScript.seen(red: header[0] / 255, green: header[1] / 255, blue: header[2] / 255, soft: PhoneLookScript.soft)
         #expect(abs(seen.red * 255 - 0x1b) < 4 && abs(seen.green * 255 - 0x2a) < 4 && abs(seen.blue * 255 - 0x4a) < 4)
-        _ = try await web.callAsyncJavaScript(PhoneLookScript.source(on: false), in: nil, contentWorld: corner)
+        _ = try await web.callAsyncJavaScript(PhoneLookScript.source(for: SiteLook()), in: nil, contentWorld: corner)
         #expect(try await ask(web, "return getComputedStyle(document.documentElement).filter + document.querySelectorAll('[data-aere-look],[data-aere-look-dye]').length") == "none0")
         #expect(try await ask(web, "return getComputedStyle(document.querySelector('header')).backgroundColor") == "rgb(27, 42, 74)")
     }
@@ -153,6 +154,23 @@ struct LookTests {
         #expect(try await ask(dark, "return window.__aereLook.mode") == "native")
         let both = try await page("<style nonce=a>:root{color-scheme:light dark}</style><p>Words</p>", isDark: true)
         #expect(try await ask(both, "return window.__aereLook.mode + getComputedStyle(document.documentElement).filter") == "nativenone")
+    }
+
+    /// apple.com says "only light". What a person chooses for one site counts more.
+    @Test(arguments: ["<meta name=color-scheme content='only light'>", "<style nonce=a>:root{color-scheme:light only}</style>"]) func aPageThatAsksToStayLightTurnsOnlyWhenChosen(asks: String) async throws {
+        let web = try await page(asks + Self.light, isDark: true)
+        let how = "return window.__aereLook.mode + ' ' + getComputedStyle(document.documentElement).filter"
+        #expect(try await ask(web, how) == "native none")
+        // Live, both ways.
+        for (look, wanted) in [(SiteLook(answer: true, isTurned: true), "turned invert(0.93)"), (SiteLook(isTurned: true), "native none")] {
+            _ = try await web.callAsyncJavaScript(PhoneLookScript.source(for: look), in: nil, contentWorld: corner)
+            for _ in 0..<100 {
+                if try await ask(web, how) == wanted { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(try await ask(web, how) == wanted)
+        }
+        #expect(try await ask(page(asks + Self.light, isDark: true, isChosen: true), how) == "turned invert(0.93)")
     }
 }
 #endif
