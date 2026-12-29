@@ -43,8 +43,9 @@ an agent's instructions. Switching it costs a Codex coordinator one uncached req
    ("who is it for") is only in `message_thread`, the one tool both roles have.
 4. **Append, don't edit.** Updates reach an agent as new user turns, labelled as Aere's or another agent's.
 5. **Fewer extra turns.** Every note batch is a coordinator turn that re-reads its whole conversation from cache, so
-   notes wait for the end of their own thread's turn and its branch check (at most 20 s), for the coordinator to be idle,
-   and while other threads still work (at most 2 min), and go together. Not one about a thread that needs the person or failed. See [coordinator-inbox.md](coordinator-inbox.md).
+   notes wait for the end of their own thread's turn and the checks after a report (at most 20 s each), for the
+   coordinator to be idle, and while other threads still work (at most 2 min), and go together. Those about a thread that
+   needs the person or failed wait only 5 s for others of their kind. See [coordinator-inbox.md](coordinator-inbox.md).
 6. **Small results.** Tool results are short text, with long content behind a read call (`read_thread`, resources).
 7. **A thread is a whole agent.** Each one loads its harness's own prompt, Aere's tools and the skill before it does
    anything, so it is for work that is worth that: changes to files, Aere's browser, more than a few minutes, another agent, or

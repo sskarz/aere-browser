@@ -40,12 +40,14 @@ enum ProjectInbox {
     static let maxNotes = 12
     /// Notes delivered to the coordinator with nothing from the person in between, before more wait for the person.
     static var maxNotesWithoutPerson = 6
-    /// How long the inbox waits for more notes before sending them as one message, once nothing holds them (`holdTime`).
+    /// How long after a note came the inbox first looks whether it can go (`holdTime`).
     static var batchDelay: Duration = testHost ? .seconds(3600) : .seconds(1)
-    /// (2026-12-29) A note waits for what else its own thread has to say, at most this long after the newest note: the end of
-    /// its turn (one asked to commit first reports again) and the check of its branch. This was a fixed wait of 20 s for
-    /// every note, also when nothing more could come.
+    /// (2026-12-29) A note waits for what else its own thread has to say, at most this long: the end of its turn (one asked to
+    /// commit first reports again) and the checks after a report (`checkStarted`). This was a fixed wait of 20 s for every
+    /// note, also when nothing more could come.
     static var maxSettle: TimeInterval = 20
+    /// Threads often fail together (a used-up plan): notes that don't wait for other threads go once none came for this long.
+    static var urgentQuiet: TimeInterval = 5
     /// (Review) Under the test host, notes wait an hour and Aere counts as in front unless a test says otherwise, so
     /// tests about other things get no extra turns, cards or notifications from the inbox.
     private static let testHost = AereBuildIdentity.isXCTestHostProcess
@@ -54,7 +56,7 @@ enum ProjectInbox {
     /// (Context budget, 2026-12-15) Each delivered batch is one more coordinator turn, which re-reads its whole
     /// conversation: while other threads of the project are still working, routine notes wait for them (at most this
     /// long after the first one), so threads finishing a minute apart cost the coordinator one turn, not several.
-    /// A note that needs the person (a thread waiting on them, or failed) doesn't wait.
+    /// A note that needs the person (a thread waiting on them, or failed) doesn't wait for them (`urgentQuiet`).
     static var maxHold: TimeInterval = 120
     /// How often a held batch looks again whether the threads are done.
     static var holdRecheck: Duration = .seconds(1)
@@ -75,12 +77,12 @@ enum ProjectInbox {
     /// When the oldest waiting note came, and whether a waiting note needs the person (`maxHold`). Not saved: notes
     /// read back at launch go without waiting.
     private static var heldSince: [UUID: Date] = [:]
-    private static var urgent: Set<UUID> = []
-    /// The threads the waiting notes are about, and when the newest came: a note waits for its own thread only shortly (`maxSettle`).
-    private static var heldFrom: [UUID: Set<UUID>] = [:]
-    private static var newestNote: [UUID: Date] = [:]
-    /// Checks of reported threads' branches going on, per project: what they find goes with the report.
-    private static var checks: [UUID: Int] = [:]
+    private static var urgent: [UUID: (first: Date, newest: Date)] = [:]
+    /// The threads the waiting notes are about, and when the first about each came: a note waits for its own thread only
+    /// shortly (`maxSettle`).
+    private static var heldFrom: [UUID: [UUID: Date]] = [:]
+    /// Checks going on about threads that reported, and since when: what they find goes with the report.
+    private static var checks: [UUID: [UUID: Date]] = [:]
     private static var installed = false
     private static var observers: [NSObjectProtocol] = []
 
@@ -283,9 +285,8 @@ enum ProjectInbox {
         notes[project] = list
         let now = Date()
         if heldSince[project] == nil { heldSince[project] = now }
-        newestNote[project] = now
-        heldFrom[project, default: []].insert(thread.projectKey)
-        if waits || what == "failed" { urgent.insert(project) }
+        if heldFrom[project]?[thread.projectKey] == nil { heldFrom[project, default: [:]][thread.projectKey] = now }
+        if waits || what == "failed" { urgent[project] = (urgent[project]?.first ?? now, now) }
         saveSoon(project)
         scheduleDelivery(project, after: batchDelay)
     }
@@ -321,33 +322,40 @@ enum ProjectInbox {
         return "- \(label) (\(agent)) \(what).\(waits) Outcome: \(outcome)\(origin.noteSuffix)"
     }
 
-    /// Runs a check of a thread that reported; the waiting notes wait for what it says (`maxSettle`).
-    static func checking(_ project: UUID, _ check: @MainActor () async -> Void) async {
-        checks[project, default: 0] += 1
-        await check()
-        let left = (checks[project] ?? 0) - 1
-        checks[project] = left > 0 ? left : nil
+    /// Something about a thread that reported is being looked at (its branch, its copy): the waiting notes wait for what it
+    /// says (`maxSettle`), until `checkEnded` with the returned id.
+    static func checkStarted(in project: UUID) -> UUID {
+        let id = UUID()
+        checks[project, default: [:]][id] = Date()
+        return id
+    }
+
+    static func checkEnded(_ id: UUID, in project: UUID) {
+        checks[project]?[id] = nil
+        if checks[project]?.isEmpty == true { checks[project] = nil }
     }
 
     /// How long until the project's waiting notes are looked at again (nil: send now). They wait for its other threads at
-    /// work (`maxHold`), and shortly for the ones they are about (`maxSettle`).
+    /// work (`maxHold`), and shortly for the ones they are about (`maxSettle`). One that needs the person or failed goes,
+    /// with all the others, once no more of its kind came for a moment (`urgentQuiet`).
     static func holdTime(_ project: UUID, now: Date = Date()) -> Duration? {
-        guard !urgent.contains(project), let since = heldSince[project] else { return nil }
-        let senders = heldFrom[project] ?? []
-        let threads = ProjectSpaces.threads(in: project)
-        // Working: a turn running or waiting for its slot, one about to start, or work left in the background; not stopped
-        // on the person's answer.
-        let othersWork = threads.contains {
-            !senders.contains($0.projectKey) && $0.pendingPermission == nil
-                && ($0.isBusy || $0.isWorkingInBackground || $0.phase == .starting && $0.hasMessageWaiting)
+        func left(of wait: TimeInterval, since: Date) -> TimeInterval { wait - now.timeIntervalSince(since) }
+        func again(in left: TimeInterval) -> Duration? { left > 0 ? min(.milliseconds(Int(left * 1000) + 1), holdRecheck) : nil }
+        if let urgent = urgent[project] { return again(in: min(left(of: urgentQuiet, since: urgent.newest), left(of: maxSettle, since: urgent.first))) }
+        guard let since = heldSince[project] else { return nil }
+        let senders = heldFrom[project] ?? [:]
+        var most: TimeInterval = checks[project]?.values.map { left(of: maxSettle, since: $0) }.max() ?? 0
+        for thread in ProjectSpaces.threads(in: project) {
+            // Working: a turn running or waiting for its slot, or work left in the background.
+            let works = thread.isBusy || thread.isWorkingInBackground
+            if let first = senders[thread.projectKey] {
+                if works { most = max(most, left(of: maxSettle, since: first)) }
+            } else if works || thread.phase == .starting && thread.hasMessageWaiting, thread.pendingPermission == nil {
+                // (Not one stopped on the person's answer.)
+                most = max(most, left(of: maxHold, since: since))
+            }
         }
-        let settles = checks[project] != nil || threads.contains {
-            senders.contains($0.projectKey) && $0.isBusy && $0.pendingPermission == nil
-        }
-        let left = max(othersWork ? maxHold - now.timeIntervalSince(since) : 0,
-                       settles ? min(maxSettle - now.timeIntervalSince(newestNote[project] ?? since), maxHold - now.timeIntervalSince(since)) : 0)
-        guard left > 0 else { return nil }
-        return min(.milliseconds(Int(left * 1000)), holdRecheck)
+        return again(in: most)
     }
 
     /// Notes waiting for the project's coordinator (tests).
@@ -420,8 +428,7 @@ enum ProjectInbox {
     private static func noNotesWait(_ project: UUID) {
         heldSince[project] = nil
         heldFrom[project] = nil
-        newestNote[project] = nil
-        urgent.remove(project)
+        urgent[project] = nil
     }
 
     /// The person wrote in one of the project's chats: notes may go again.
@@ -638,11 +645,11 @@ enum ProjectInbox {
         notes = [:]
         heldSince = [:]
         heldFrom = [:]
-        newestNote = [:]
         checks = [:]
-        urgent = []
+        urgent = [:]
         maxHold = 120
         maxSettle = 20
+        urgentQuiet = 5
         holdRecheck = .seconds(1)
         notesSincePerson = [:]
         deliveries.values.forEach { $0.cancel() }
