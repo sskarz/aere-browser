@@ -16,6 +16,8 @@ enum RemoteHostUsage {
         var plan: String?
         var limits: [RemoteUsage.Limits]
         var at: Date
+        /// It would say them of an account it isn't signed in to (`OpenCodeGoPlan.needsAccount`).
+        var needsAccount = false
     }
     private static var known: [AgentPaneAgentKind: Known] = [:]
     /// Being asked, or about to be.
@@ -41,7 +43,7 @@ enum RemoteHostUsage {
 
     /// Nil: nothing is known, and nobody is asking.
     static func limits(of kind: AgentPaneAgentKind) -> RemoteUsage? {
-        let isSignedOut = AgentPaneSignInMemory.signedOutInSettings.contains(kind)
+        let isSignedOut = AgentPaneSignInMemory.signedOutInSettings.contains(kind) || known[kind]?.needsAccount == true
         guard known[kind] != nil || asking.contains(kind) || isSignedOut else { return nil }
         return RemoteUsage(agent: kind.rawValue, plan: known[kind]?.plan, limits: known[kind]?.limits ?? [], isComing: asking.contains(kind) ? true : nil, needsSignIn: isSignedOut ? true : nil)
     }
@@ -65,9 +67,8 @@ enum RemoteHostUsage {
 
     // MARK: Asking
 
-    /// Not OpenCode: it has no limits to say, and its saved key would put a Touch ID question on this Mac's screen.
     private static func shouldAsk(_ kind: AgentPaneAgentKind) -> Bool {
-        guard kind != .opencode, !asking.contains(kind), !AgentPaneSignInMemory.signedOutInSettings.contains(kind) else { return false }
+        guard !asking.contains(kind), !AgentPaneSignInMemory.signedOutInSettings.contains(kind) else { return false }
         // Antigravity keeps a file of every session it opens. A little less than the phone's five minutes: its next question would come too early.
         let wait: TimeInterval = (kind == .antigravity ? 900 : 300) - 60
         return [known[kind]?.at, askedAt[kind]].compactMap { $0 }.max().map { Date().timeIntervalSince($0) >= wait } ?? true
@@ -99,6 +100,7 @@ enum RemoteHostUsage {
     }
 
     private static func ask(_ choice: AgentPaneAgentChoice, profile: UUID) async {
+        if choice.kind == .opencode { return await askOpenCode() }
         // It is being started for what it offers: never twice at once.
         while RemoteHostOptions.open.contains(choice.kind) { try? await Task.sleep(for: .milliseconds(200)) }
         let start = Date()
@@ -112,9 +114,29 @@ enum RemoteHostUsage {
         chat.close()
     }
 
+    /// Without a chat: that would read the person's saved keys, which puts a Touch ID question on this Mac's screen.
+    private static func askOpenCode() async {
+        askedAt[.opencode] = Date()
+        guard case .openCode(let program, let environment, let folder)? = await AgentPaneServices.launcher?.signInRoute(.opencode),
+              let plan = await OpenCodeGoLook.shared.plan(program: program, environment: environment, workingDirectory: folder) else { return }
+        var usage = AgentChatUsage()
+        usage.pools = plan.pool.map { [$0] } ?? []
+        known[.opencode] = Known(plan: nil, limits: wire(usage, of: .opencode).limits, at: Date(), needsAccount: plan.needsAccount)
+    }
+
+    /// One of OpenCode's accounts was added or taken away: its plan may be another one now.
+    static func openCodeAccountsChanged() {
+        forget(.opencode)
+        askAgain()
+    }
+
     /// Whoever signs in next may be somebody else.
     static func signInsChanged() {
         AgentPaneSignInMemory.signedOutInSettings.forEach(forget)
+        askAgain()
+    }
+
+    private static func askAgain() {
         say()
         guard RemoteHost.shared.connections.contains(where: \.looksAtUsage) else { return }
         Task {

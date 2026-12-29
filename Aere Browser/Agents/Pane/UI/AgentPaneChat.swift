@@ -703,6 +703,8 @@ final class AgentPaneChat {
     /// (PR 97 review) Reopened from its record only to take a message (`message_thread`): if its agent can't start,
     /// it goes back to sleep. Cleared once it starts.
     var wokenForMessage = false
+    /// What to do when its agent can't start and drops the messages it was started for. Forgotten once it is ready.
+    var whenItCantStart: [@MainActor () -> Void] = []
     /// (Agent experience PR B) Closed because it or its project is being deleted: its copy stays through the Undo, and
     /// `ProjectDeletion` settles it when the delete is final.
     var isBeingDeleted = false
@@ -5544,6 +5546,7 @@ final class AgentPaneChat {
         }
         let wasBusy = isBusy
         self.phase = phase
+        if phase == .ready { whenItCantStart = [] }
         if wasBusy && !isBusy || hasFailed || phase == .closed {
             ArtifactDesignComments.turnEnded(self)
             ArtifactDesignEdits.turnEnded(self)
@@ -6098,6 +6101,10 @@ final class AgentPaneChat {
         returnQueueToBox(saying: "this chat stopped")
         setPhase(.failed(reason))
         settleMessage(arrived: false)
+        let isTold = whenItCantStart
+        whenItCantStart = []
+        // (With another agent in its place the messages go to that one, or wait for Try again.)
+        if !isTakingOver, !isSetAside, !isBehind { isTold.forEach { $0() } }
         // (PR 97 review) A thread woken only to take a message, whose agent then couldn't start, goes back to sleep
         // (it doesn't hold one of the project's running places with nothing to show for it).
         if wokenForMessage {
