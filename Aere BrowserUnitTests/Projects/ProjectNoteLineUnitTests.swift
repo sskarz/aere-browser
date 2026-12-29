@@ -150,7 +150,7 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         late += (0..<80).map { said("Line \($0)") }
         transcript.reload(late)
         transcript.layoutSubtreeIfNeeded()
-                transcript.contentView.scroll(to: NSPoint(x: 0, y: transcript.rows[40].frame.minY))
+        transcript.contentView.scroll(to: NSPoint(x: 0, y: transcript.rows[40].frame.minY))
         transcript.reflectScrolledClipView(transcript.contentView)
         transcript.layoutSubtreeIfNeeded()
         let place = transcript.rows[40].convert(NSPoint.zero, to: transcript).y
