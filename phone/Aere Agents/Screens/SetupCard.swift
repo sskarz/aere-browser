@@ -42,6 +42,20 @@ extension RemoteOption {
         return String(last.range(of: " (").map { last[..<$0.lowerBound] } ?? last)
     }
 
+    /// "Ask for approval" as "Ask", where the box has no room for it. The same words as on the Mac.
+    static func brief(_ name: String, look: AgentModeLook?) -> String {
+        let name = short(name)
+        guard name.count > 11 else { return name }
+        return switch look {
+        case .reads: "Read"
+        case .asks: "Ask"
+        case .edits: "Edit"
+        case .checks: "Auto"
+        case .free: "Full"
+        case nil: name
+        }
+    }
+
     /// How much it thinks, beside the model's name. Nil for the agent's own default: "Opus Default" says nothing.
     var level: String? { choice.map { Self.level($0.name) }.flatMap { ["", "default"].contains($0.lowercased()) ? nil : $0 } }
 
@@ -85,12 +99,13 @@ struct SetupChips<Mark: View>: View {
     var body: some View {
         let model = options.first { $0.kind == "model" }?.choice, mode = options.first { $0.kind == "mode" }?.choice
         let think = options.first { $0.kind == "thought_level" }
-        // Long names and large letters need the room: the marks that it opens go first, then how much it thinks.
+        // Long names and large letters need the room: the marks that it opens go first, then how much it thinks, then all but a word of what it may do.
         ZStack(alignment: .leading) {
             ViewThatFits(in: .horizontal) {
                 ForEach([2, 1, 0], id: \.self) { room in
                     HStack(spacing: 0) { chips(model, think, mode, room: room) }
                 }
+                if !textSize.isAccessibilitySize { HStack(spacing: 0) { chips(model, think, mode, room: 0, isBrief: true) } }
                 // Side by side the largest leave "G…" of a name.
                 if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, room: 0, isStacked: true) } }
             }
@@ -102,7 +117,7 @@ struct SetupChips<Mark: View>: View {
         .animation(.fade, value: name)
     }
 
-    @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ think: RemoteOption?, _ mode: RemoteOption.Choice?, room: Int, isStacked: Bool = false) -> some View {
+    @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ think: RemoteOption?, _ mode: RemoteOption.Choice?, room: Int, isStacked: Bool = false, isBrief: Bool = false) -> some View {
         // Beside what pays the largest left "Opu…" of a name: there it goes below it.
         let lines = isStacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout(spacing: 8))
         chip("Picks who does it", isWhole: room == 2) {
@@ -121,8 +136,9 @@ struct SetupChips<Mark: View>: View {
             let look = AgentModeLook(value: mode.value, name: mode.name)
             chip("Picks what it may do", opens: .mode, isWhole: room == 2) {
                 if room > 0, let look { ModeMark(look: look, side: 17) }
-                Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity)
+                Text(verbatim: isBrief ? RemoteOption.brief(mode.name, look: look) : RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity)
             }
+            .accessibilityLabel(Text(verbatim: RemoteOption.short(mode.name)))
             .foregroundStyle(look == .free ? Color.signal : .ink)
             .layoutPriority(1)
         }
@@ -777,7 +793,7 @@ struct SetupCard: View {
                 mark().frame(minWidth: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: name).bold().lineLimit(textSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.leading)
-                    if let below, !below.isEmpty { Text(verbatim: below).font(.footnote).soft().lineLimit(2).multilineTextAlignment(.leading) }
+                    if let below, !below.isEmpty { Text(verbatim: below).font(.footnote).soft().lineLimit(textSize.isAccessibilitySize ? 4 : 2).multilineTextAlignment(.leading) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let note { Text(note).font(.small).soft() }
