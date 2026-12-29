@@ -69,7 +69,7 @@ final class AgentScriptSlots {
 enum AgentScriptRunner {
     /// (Security audit SEC-G4) At most this many `aere script` children at once, whatever the connections: scripts never
     /// take more than this many of the bridge's slots.
-    static let slots = AgentScriptSlots(limit: 4)
+    static let slots = AgentScriptSlots(limit: 64)
     static let busyMessage = "Aere is already running as many scripts as it allows at once; wait for one to finish."
 
     struct Outcome {

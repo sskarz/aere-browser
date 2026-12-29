@@ -544,6 +544,7 @@ enum AgentPanePermissionText {
             if let project = (arguments["project"] as? String).map({ AgentAttentionCaption.singleLine($0, limit: 60) }), !project.isEmpty {
                 return "wants to message the project “\(project)”"
             }
+            if ProjectOutsider.chatID(in: arguments["thread"] as? String ?? "") != nil { return "wants to answer another of your chats" }
             return "wants to message thread\(thread)"
         case "read_thread": return "wants to read thread\(thread)"
         case "list_threads": return "wants to see the project's threads"

@@ -97,7 +97,10 @@ final class ChatCopiesUnitTests: AereUnitTestCase {
 
     private func told(_ rows: String...) -> [AgentPaneEntry] {
         rows.enumerated().map { index, row in
-            AgentPaneEntry(id: index, kind: row.hasPrefix("> ") ? .user(text: String(row.dropFirst(2)), context: nil) : .agent(text: row))
+            // "< ": another project's coordinator wrote it.
+            var entry = AgentPaneEntry(id: index, kind: row.hasPrefix("> ") || row.hasPrefix("< ") ? .user(text: String(row.dropFirst(2)), context: nil) : .agent(text: row))
+            if row.hasPrefix("< ") { entry.from = "the coordinator of “Site”" }
+            return entry
         }
     }
 
@@ -219,6 +222,30 @@ final class ChatCopiesUnitTests: AereUnitTestCase {
         XCTAssertEqual(joined(copy, told("> " + note), wentOn: true), all)
         XCTAssertEqual(joined(copy, told("> " + note, "> Count", "one, two, three"), wentOn: true), all.dropLast() + ["one, two, three"])
         XCTAssertEqual(joined(copy, told("> " + note, "> Count", "> More", "three"), wentOn: true), all + ["More", "three"])
+    }
+
+    /// (Review 2026-12-29) What another project's coordinator wrote is a message like the person's: known where the agent has it, filled in
+    /// with its answer where it doesn't, and never there twice.
+    func testACoordinatorsMessageIsNeitherLostNorDoubled() {
+        func chat(_ rows: String...) -> ChatCopy {
+            ChatCopy(entries: rows.map { row in
+                row.hasPrefix("< ") ? Entry(type: "user", text: String(row.dropFirst(2)), from: "the coordinator of “Site”")
+                    : row.hasPrefix("> ") ? Entry(type: "user", text: String(row.dropFirst(2))) : Entry(type: "agent", text: row)
+            })
+        }
+        let copy = chat("> Ask", "Asked.", "< Red", "Noted.")
+        let all = copy.entries.map(\.text)
+        XCTAssertNil(joined(copy, told("> Ask", "Asked.", "< Red", "Noted.")))
+        XCTAssertNil(joined(copy, told("> Ask", "Asked.", "< Red", "Noted.", "> Thanks", "Any time.")))
+        XCTAssertEqual(joined(copy, told("> Ask", "Asked.")), all, "its agent ended before it had the message")
+        XCTAssertEqual(joined(copy, told("> Ask", "Asked.", "< Red")), all, "or before its answer")
+        // In the middle, and in one that the agent summed up.
+        let longer = chat("> Ask", "Asked.", "< Red", "Noted.", "> Go on", "Going.")
+        XCTAssertEqual(joined(longer, told("> Ask", "Asked.", "> Go on", "Going.")), longer.entries.map(\.text))
+        XCTAssertEqual(joined(longer, told("< Red", "Noted.", "> Go on", "Going.")), longer.entries.map(\.text))
+        // A chat that went on in a new session, whose agent doesn't tell the note, with an answer cut short.
+        let wentOn = chat("> Hi", "Hello.", "> Ask", "Asked, and more.", "< Red", "Noted.")
+        XCTAssertEqual(joined(wentOn, told("> Ask", "Asked,", "< Red", "Noted."), wentOn: true), wentOn.entries.map(\.text))
     }
 
     /// (Review) A chat that the agent told in full stays the agent's, however it writes the messages down.

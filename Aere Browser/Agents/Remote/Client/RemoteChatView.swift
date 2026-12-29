@@ -403,7 +403,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         } else if holds {
             transcript.setWorking(.init(waiting: "Waiting for you"), phrase: "waiting for you")
         } else if status == "waiting" {
-            transcript.setWorking(.init(waiting: "Waiting for a free slot"), phrase: "waiting for a free slot")
+            transcript.setWorking(.init(waiting: "Waiting for memory to free up"), phrase: "waiting for memory to free up")
         } else if let turn {
             transcript.setWorking(.init(steps: AgentPaneChat.stepsUnderWay(entries), began: turn.began), phrase: "working")
         } else {

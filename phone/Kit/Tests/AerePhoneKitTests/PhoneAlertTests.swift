@@ -54,19 +54,55 @@ final class PhoneAlertTests: XCTestCase {
         let problem = await link.setAlerts(true, account: "a")
         XCTAssertNil(problem)
         XCTAssertTrue(link.hasAlerts)
-        let key = mac.identity.alertKey(for: "phone"), sent = alert(mac).alert, sealed = try XCTUnwrap(key.seal(sent, id: "x-1"))
-        let read = try XCTUnwrap(PhoneAlert(sealed, to: key.name, id: "x-1", keys: mac.alertKeys))
+        let key = mac.identity.alertKey(for: "phone"), sent = alert(mac).alert, post = try XCTUnwrap(RemoteAlertPost(sent, for: [RemoteIdentity().alertKey(for: "phone"), key], id: "x-1"))
+        let record = RemoteWire.line(post)
+        guard case .opened(let read) = PhoneAlert.find(in: record, id: "x-1", keys: mac.alertKeys) else { return XCTFail("closed") }
+        XCTAssertEqual(read.key, key.name)
         XCTAssertEqual(read.alert.line, sent.line)
         let info = read.noted(in: ["ck": 1])
         XCTAssertEqual(PhoneAlert(in: info), read)
         XCTAssertEqual(info.count, 2, "what came with it stays")
-        XCTAssertNil(PhoneAlert(sealed, to: key.name, id: "x-2", keys: mac.alertKeys))
-        XCTAssertNil(PhoneAlert(sealed, to: "other", id: "x-1", keys: mac.alertKeys))
+        XCTAssertEqual(PhoneAlert.find(in: record, id: "x-2", keys: mac.alertKeys), .unreadable, "put under another name")
+        XCTAssertEqual(PhoneAlert.find(in: Data([0]), id: "x-1", keys: mac.alertKeys), .unreadable)
+        let others = try XCTUnwrap(RemoteAlertPost(sent, for: [mac.identity.alertKey(for: "other")], id: "x-1"))
+        XCTAssertEqual(PhoneAlert.find(in: RemoteWire.line(others), id: "x-1", keys: mac.alertKeys), .forAnother)
+        mac.alertKeys.fails = true
+        XCTAssertEqual(PhoneAlert.find(in: record, id: "x-1", keys: mac.alertKeys), .unreadable, "it may be for this one")
+        mac.alertKeys.fails = false
 
         let off = await link.setAlerts(false, account: nil)
         XCTAssertNil(off)
         XCTAssertFalse(link.hasAlerts)
-        XCTAssertNil(PhoneAlert(sealed, to: key.name, id: "x-1", keys: mac.alertKeys))
+        XCTAssertEqual(PhoneAlert.find(in: record, id: "x-1", keys: mac.alertKeys), .forAnother)
+    }
+
+    /// Up to beta 55 a Mac writes one for each phone, which this app doesn't read.
+    @MainActor func testAMacThatSendsThemTheOldWayNeedsANewerAere() async throws {
+        let mac = FakeMac(), macs = try macs(mac, alerts: true), link = macs.links[0]
+        mac[\.offer] = RemoteAlertOffer(isPossible: true, key: mac.identity.alertKey(for: "phone"), way: nil)
+        XCTAssertTrue(link.hasAlerts)
+        XCTAssertFalse(macs.wantsNoAlerts)
+        macs.wake()
+        await wait("told to stop") { mac.requests.contains { if case .alerts(_, false, nil) = $0 { true } else { false } } }
+        await wait("its answer") { mac[\.offer]?.key == nil && !link.hasPresses }
+        XCTAssertEqual(mac.requests.filter { if case .alerts = $0 { true } else { false } }.count, 1)
+        XCTAssertEqual(link.canAlert, false)
+        XCTAssertFalse(link.hasAlerts)
+        XCTAssertTrue(macs.wantsNoAlerts)
+        let old = try XCTUnwrap(RemoteWire.read(RemoteAlertOffer.self, from: Data(#"{"isPossible":true}"#.utf8)))
+        XCTAssertFalse(old.arrives)
+    }
+
+    @MainActor func testAMacThatIsTakenOffIsToldToStop() async throws {
+        let mac = FakeMac(), macs = try macs(mac, alerts: true)
+        _ = mac.alertKeys.save(mac.identity.alertKey(for: "phone").secret, as: mac.identity.alertKey(for: "phone").name)
+        macs.wake()
+        let link = macs.links[0]
+        await wait("on") { link.isFresh && link.canAlert == true }
+        macs.remove(link)
+        XCTAssertTrue(link.isOn, "the line closes when that Mac has answered")
+        await wait("told so") { mac.requests.contains { if case .alerts(_, false, nil) = $0 { true } else { false } } }
+        await wait("closed") { !link.isOn }
     }
 
     @MainActor func testAnAereWithoutAlertsSaysNothing() async throws {
@@ -165,6 +201,7 @@ final class PhoneAlertTests: XCTestCase {
         let mac = FakeMac(), macs = PhoneMacs(file: file, world: mac.world())
         XCTAssertTrue(macs.links.isEmpty)
         XCTAssertFalse(macs.isOver(alert(mac)), "nothing is known yet")
+        XCTAssertFalse(macs.wantsNoAlerts)
         try FileManager.default.removeItem(at: file)
         try JSONEncoder().encode([PhoneMac(mac.link)]).write(to: file)
         macs.wake()

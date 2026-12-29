@@ -49,7 +49,8 @@ final class AgentMCPServer {
         let role = ProjectMCPTools.roleInstructions(for: paneSession), earlier = EarlierChatTool.instructions(for: paneSession)
         // (Codex reads only the beginning: a project chat's is its role, a plain one's the memory's short line and the media line.)
         let isInProject = ProjectSpaces.chat(withSession: paneSession)?.projectSpaceID != nil
-        let parts: [String?] = isInProject ? [role, earlier, instructions, chatShows] : [role, chatShows, earlier, instructions]
+        let parts: [String?] = isInProject ? [role, earlier, instructions, chatShows]
+            : [role, chatShows, earlier, ProjectMCPTools.outsideRole(for: paneSession), instructions]
         return parts.compactMap { $0 }.joined(separator: "\n\n")
     }
 

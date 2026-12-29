@@ -772,6 +772,12 @@ enum ProjectDeletion {
         }
     }
 
+    /// "Start a New Coordinator Chat", while Undo still brings the old one back: a message to the new one ends that (`coordinatorStarted`),
+    /// so only the person's may be the first.
+    static func isReplacingCoordinator(in project: UUID) -> Bool {
+        pendingThreads.values.contains { $0.isCoordinator && $0.projectID == project }
+    }
+
     static func finishThread(_ key: UUID) {
         guard let entry = pendingThreads.removeValue(forKey: key) else { return }
         entry.timer?.cancel()

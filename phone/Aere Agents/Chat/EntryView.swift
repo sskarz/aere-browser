@@ -32,7 +32,7 @@ struct EntryView: View {
                            told: PhoneText.pickUp(entry)?.rows() ?? [], earlier: shown?.state.earlier.map { .chat(mac: link.id, project: RemoteWire.noProject, $0) })
             } else if let from = entry.from, from != PhoneChatRow.forwarded {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("From \(from)").font(.small).soft()
+                    Text("From \(RemoteEntry.senderName(from))").font(.small).soft()
                     BlocksView(text: entry.text) { app.acts(for: entry.text) }
                 }
             } else {

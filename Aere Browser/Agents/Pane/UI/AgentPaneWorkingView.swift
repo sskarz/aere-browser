@@ -125,7 +125,7 @@ final class AgentPaneWorkingView: FlippedView {
     var playfulPhrase: String? { shown.flatMap { $0.isByHand ? $0.verb : nil } }
     /// The sentence as it is drawn (tests).
     var words: String { [verb.field.stringValue, rest.field.stringValue].filter { !$0.isEmpty }.joined(separator: " ") }
-    /// It waits for the person, or for a free slot: the pen rests.
+    /// It waits for the person, or for memory: the pen rests.
     var isWaiting: Bool { shown?.isStill ?? false }
 
     override init(frame frameRect: NSRect) {

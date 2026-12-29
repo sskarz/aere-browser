@@ -130,7 +130,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [pictures, videos and sounds in chats](features/chat-media.md) ·
 [the project page](features/agent-experience-page.md) ·
 [coordinator inbox and decision cards](features/coordinator-inbox.md) ·
-[coordinators of two projects writing to each other](features/project-to-project.md) ·
+[projects and chats writing to each other](features/project-to-project.md) ·
 [the person's own message in threads](features/forwarded-messages.md) ·
 [queue, steer, interrupt](features/agent-queue-steer.md) ·
 [one line for what an agent does](features/agent-step-line.md) ·
