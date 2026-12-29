@@ -90,6 +90,9 @@ final class FloatingSidebarController {
         }
     }
 
+    /// A card opened from the sidebar keeps it out.
+    var isHeldForOverlay: Bool { hold == .overlay }
+
     func overlayDidDismiss() {
         guard root.floatsSidebar, hold == .overlay else { return }
         hold = .none

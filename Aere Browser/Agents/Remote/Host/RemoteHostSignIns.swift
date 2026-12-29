@@ -104,6 +104,23 @@ final class RemoteHostSignIns {
         if RemoteHost.shared.connections.contains(where: \.isPhone) { look() }
     }
 
+    /// It is signed in with a key of the person's own now, or not any more (`AgentOwnKey`), from this Mac or a phone. Whose account it was
+    /// before stays known: a sign-in from a phone is still compared with that one. A key is nobody's account: an agent that had none here, or
+    /// that the person signed out, isn't signed in from elsewhere once the key is gone.
+    func keyChanged(_ kind: AgentPaneAgentKind) {
+        guard RemoteSignInPages.knows(kind.rawValue) else { return }
+        stop(kind)
+        if known[kind.rawValue] == nil { known[kind.rawValue] = Known(isSignedOutHere: true) } else { known[kind.rawValue]?.endsAt = nil }
+        lookedAt[kind] = nil
+        RemoteHost.shared.projectsChanged()
+        guard !RemoteHost.shared.connections.isEmpty else { return }
+        // (It may be one more that is ready.)
+        Task {
+            await RemoteHostProjects.lookForAgents()
+            await RemoteHostKeys.look()
+        }
+    }
+
     func signedOutHere(_ kind: AgentPaneAgentKind) {
         guard RemoteSignInPages.knows(kind.rawValue) else { return }
         stop(kind)
@@ -508,10 +525,12 @@ final class RemoteHostSignIns {
         if let email { it.set(email) }
         it.endsAt = endsAt
         known[run.kind.rawValue] = it
-        AgentPaneSignInMemory.set(run.kind, needsSignIn: false)
-        guard isOn(run) else { return RemoteHost.shared.projectsChanged() }
-        // The phone sends what waited as soon as it hears of it: the agent has to be among the ready ones by then.
         run.task = Task {
+            // A key it had, and that was refused maybe, would still count. Before anything that waited is sent.
+            await AgentCredentials.shared.forgetOwnKey(of: run.kind)
+            AgentPaneSignInMemory.set(run.kind, needsSignIn: false)
+            guard self.isOn(run) else { return RemoteHost.shared.projectsChanged() }
+            // The phone sends what waited as soon as it hears of it: the agent has to be among the ready ones by then.
             await RemoteHostProjects.lookForAgents()
             guard self.isOn(run) else { return }
             self.finish(run, .done(account: email))

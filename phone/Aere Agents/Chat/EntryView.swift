@@ -177,7 +177,7 @@ private struct ActivityView: View {
     }
 }
 
-/// All the steps of these entries, below each other.
+/// All the steps of these entries, below each other, and what the agent wrote between them.
 struct StepsView: View {
     let steps: [RemoteEntry]
     let media: ChatMedia
@@ -192,6 +192,7 @@ struct StepsView: View {
                 ForEach(AgentStepWords.ordered(tools).map { tools[$0] }) { tool in
                     StepView(tool: tool, media: media).padding(.leading, tool.helper == nil || tool.helper == tool.id ? 0 : 16)
                 }
+                if entry.kind == "agent" { BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false, media: media) { AppModel.shared.acts(for: entry.text) } }
             }
         }
     }

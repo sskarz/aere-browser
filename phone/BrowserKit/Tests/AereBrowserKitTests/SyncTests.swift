@@ -8,7 +8,13 @@ import Testing
     let transport: PracticeSyncTransport
     let machine: String
     private(set) var browser: PhoneBrowser
-    static let defaults = UserDefaults(suiteName: "aere-browser-tests")!
+    /// Empty at the start of a run: what an earlier one chose stays on the disk.
+    static let defaults: UserDefaults = {
+        let name = "aere-browser-tests"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }()
 
     /// `folder`: goes on with what another one kept.
     init(_ cloud: PracticeCloud, _ name: String = "iPhone", machine: String = UUID().uuidString, folder: URL? = nil) {

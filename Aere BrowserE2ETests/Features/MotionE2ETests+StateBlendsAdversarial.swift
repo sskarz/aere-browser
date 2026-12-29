@@ -343,6 +343,8 @@ extension MotionE2ETests {
             await spin()
             // Esc while it is still coming in: from wherever focus is (the card or a field of it).
             at(0.3)
+            // (The Library comes in on a spring with a clock of its own.)
+            if overlay.isDrawer { root.libraryPush.advance(by: 0.05) }
             let responder = window.firstResponder as? NSView
             let focused = responder === overlay.card || responder?.isDescendant(of: overlay.card) == true
             // Cards without a field (Clear Browsing Data) never took the keyboard; the others must have it by now.

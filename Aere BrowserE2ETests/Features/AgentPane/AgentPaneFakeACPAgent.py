@@ -113,6 +113,8 @@ PIDFILE = arg_value("--pidfile")
 CHILDPIDFILE = arg_value("--childpidfile")
 EMBEDDED = "--no-embedded" not in args
 AUTH_REQUIRED = "--auth-required" in args
+# (Own keys, 2026-12-29) --own-key KEY: ACP offers "gemini-api-key" and `authenticate` takes that key in _meta.apiKey, as agy 1.5.32 does.
+OWN_KEY = arg_value("--own-key")
 SILENT_EXIT = arg_value("--silent-exit")
 IMAGES = "--images" in args
 CONFIG = "--config" in args
@@ -871,10 +873,17 @@ def acp_main():
             result = {"protocolVersion": 1,
                       "agentCapabilities": capabilities,
                       "agentInfo": {"name": "OpenCode", "version": "2.6.1"} if OPENCODE else {"name": "@agentclientprotocol/claude-agent-acp" if CLAUDE_BACKGROUND else "fake-acp", "title": "Fake ACP Agent", "version": "0.1"},
-                      "authMethods": [{"id": "agent", "name": "Log in"}] if AUTH_REQUIRED else []}
+                      "authMethods": ([{"id": "agent", "name": "Log in"}] if AUTH_REQUIRED else []) + ([{"id": "gemini-api-key", "name": "Use an API key"}] if OWN_KEY else [])}
             send({"id": msg["id"], "result": result})
+        elif method == "authenticate" and OWN_KEY:
+            given = (msg["params"].get("_meta") or {}).get("apiKey")
+            if msg["params"].get("methodId") == "gemini-api-key" and given == OWN_KEY:
+                state["signed_in"] = True
+                send({"id": msg["id"], "result": {}})
+            else:
+                send({"id": msg["id"], "error": {"code": -32602, "message": "bad key %s" % given}})
         elif method == "session/new":
-            if AUTH_REQUIRED:
+            if AUTH_REQUIRED and not state.get("signed_in"):
                 send({"id": msg["id"], "error": {"code": -32000, "message": "Authentication required"}})
                 continue
             servers = msg["params"].get("mcpServers", [])
@@ -1298,6 +1307,11 @@ def codex_main():
             send({"id": msg["id"], "result": {"account": cx_account(), "requiresOpenaiAuth": True}})
         elif method == "account/login/start" and (msg.get("params") or {}).get("type") == "chatgpt":
             cx_login_start(msg)
+        elif method == "account/login/start" and (msg.get("params") or {}).get("type") == "apiKey":
+            # Codex keeps it without trying it.
+            cx_write_account({"type": "apiKey"})
+            send({"id": msg["id"], "result": {"type": "apiKey"}})
+            send({"method": "account/login/completed", "params": {"loginId": None, "success": True, "error": None}})
         elif method == "account/login/cancel":
             with login_lock:
                 found = login["id"] is not None and (msg.get("params") or {}).get("loginId") == login["id"]

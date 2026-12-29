@@ -268,7 +268,7 @@ private struct PageView: View {
 // MARK: - The buttons over them
 
 struct ShellAct: Identifiable, Equatable {
-    enum Kind { case side, back, macs, search, new, threads, newThread, newProject, find, pulls, share, versions }
+    enum Kind { case side, back, settings, search, new, threads, newThread, newProject, find, pulls, share, versions }
     let id: Kind
     let icon: PenIcon
     let name: String
@@ -290,7 +290,7 @@ extension AppModel {
         func thread(on mac: UUID) -> [ShellAct] { shown[mac]?.startsThreads == true ? [ShellAct(id: .newThread, icon: .plus, name: "New Thread")] : [] }
         guard let page = path.last else {
             return switch tab {
-            case .chats: [ShellAct(id: .macs, icon: .mac, name: "Your Macs")]
+            case .chats: [ShellAct(id: .settings, icon: .gear, name: "Settings")]
             case .projects: [ShellAct(id: .search, icon: .search, name: "Search")] + (shown.links.contains(where: \.makesProjects) ? [ShellAct(id: .newProject, icon: .plus, name: "New Project")] : [])
             case .needs: [new]
             }
@@ -316,7 +316,7 @@ extension AppModel {
         switch act {
         case .side: toggleSide()
         case .back: goBack()
-        case .macs: showMacs()
+        case .settings: showSettings()
         case .search: search()
         case .new: newChat()
         case .threads: if panel == nil { openThreads() } else { closePanel() }

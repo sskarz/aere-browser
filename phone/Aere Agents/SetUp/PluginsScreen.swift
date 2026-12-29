@@ -11,26 +11,6 @@ import AerePhoneKit
 import Foundation
 import SwiftUI
 
-/// In a Mac's card.
-struct PluginsRow: View {
-    let link: PhoneLink
-
-    var body: some View {
-        if link.pluginAgents?.isEmpty == false {
-            NavigationLink(value: NotesPage.plugins(mac: link.id)) {
-                HStack(spacing: 11) {
-                    PenMark(.plug, side: 20)
-                    Text("Plugins & Skills").frame(maxWidth: .infinity, alignment: .leading)
-                    PenMark(.next, side: 13, weight: 2.8).soft()
-                }
-                .frame(minHeight: 44)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.pressRow)
-        }
-    }
-}
-
 struct PluginsScreen: View {
     let link: PhoneLink
     /// The one that was looked at last, on any Mac.
@@ -47,9 +27,8 @@ struct PluginsScreen: View {
     private var agent: RemoteAgent? { agents.first { $0.kind == picked } ?? agents.first { one in link.agents?.contains { $0.kind == one.kind } == true } ?? agents.first }
 
     var body: some View {
-        ScrollView {
+        SettingsPaper(title: "Plugins & Skills") {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Plugins & Skills").font(.display).fontDesign(.serif).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader).padding(.leading, 6).padding(.bottom, 14)
                 if let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 14) }
                 if let agent {
                     AgentTabs(agents: agents, picked: agent.kind) { picked = $0 }
@@ -57,15 +36,8 @@ struct PluginsScreen: View {
                     list(of: agent).id(agent.kind).transition(.opacity)
                 }
             }
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
-            .padding(18)
-            .padding(.bottom, 40)
             .animation(.fade, value: agent?.kind)
         }
-        .onPaper()
-        .navigationTitle(link.name)
-        .navigationBarTitleDisplayMode(.inline)
         .task(id: agent?.kind) { if let agent { await link.followPlugins(of: agent.kind) } }
         // (Behind it, so that only the question's button is in ink.)
         .background {
@@ -82,9 +54,7 @@ struct PluginsScreen: View {
             } message: { Text(verbatim: goes($0)) }
                 .inkQuestion()
         }
-        .background {
-            Color.clear.alert("That didn\u{2019}t work", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) { Button("OK") {} } message: { Text(verbatim: problem ?? "") }.inkQuestion()
-        }
+        .tells($problem)
     }
 
     @ViewBuilder private func list(of agent: RemoteAgent) -> some View {

@@ -27,6 +27,8 @@ final class AgentAccountsSectionView: NSView {
     var onNeedsRelayout: (() -> Void)?
     /// Whether Codex says it isn't signed in, for the words of its row.
     var onSignedOut: ((Bool) -> Void)?
+    /// What Codex says of its account, for "Your own keys".
+    var onCodex: ((CodexAccountState) -> Void)?
     /// (2026-12-12) The OpenAI mark before "ChatGPT plan".
     private let chatGPTLogo = AgentBrandLogoView(logo: .openai, size: 18)
 
@@ -57,6 +59,7 @@ final class AgentAccountsSectionView: NSView {
             guard case .state(let state)? = codexLookup else { return }
             AgentPaneSignInMemory.heard(.codex, isSignedIn: state != .signedOut)
             onSignedOut?(state == .signedOut)
+            onCodex?(state)
         }
     }
     private var codexGeneration = 0

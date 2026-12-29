@@ -456,7 +456,10 @@ final class SpaceSlideController: NSObject {
         made.clip.frame = root.sidebar.frame
         // (Round 3) A stock built while the floating sidebar was hidden (or before it changed side) is realigned to
         // where the sidebar is now instead of being rebuilt: the key holds no position.
-        made.sidebarOverlay.realign(canvas: root.sidebar.convert(root.bounds, from: root), phase: root.sidebar.frame.origin)
+        // (The Library may be on its way out, letting the sidebar back: the look is laid out for where that ends.)
+        let shift = root.sidebar.backdropShift
+        made.sidebarOverlay.realign(canvas: root.sidebar.convert(root.bounds, from: root).offsetBy(dx: shift.width, dy: shift.height),
+                                    phase: root.sidebar.frame.origin.applying(.init(translationX: -shift.width, y: -shift.height)))
         made.clip.isHidden = false
         // (2026-12-18) A floating sidebar's card: the preview and the look over the sidebar stay inside its outline.
         made.clip.setFloatingMask(root.sidebar.isFloating)

@@ -510,13 +510,36 @@ final class AgentPaneAgentRow: AgentPaneRowView {
     /// The answer's raw text (tests, accessibility).
     var text: String { markdown.plainText }
 
+    /// (2026-12-29) Written while other threads still worked: the passing note above opens it (`ProjectNoteLineRow.answers`), and it
+    /// takes no room while it is folded.
+    var isPartOfNote = false { didSet { if isPartOfNote != oldValue { isHidden = isFolded } } }
+    private(set) var isOpen = false
+    private var isFolded: Bool { isPartOfNote && !isOpen }
+    /// The transcript's memory of what the person opened (set right after the row is made).
+    weak var memory: AgentPaneExpansionMemory? {
+        didSet {
+            isOpen = memory?.activities[entry.id] ?? isOpen
+            isHidden = isFolded
+        }
+    }
+
+    /// The person opened or folded it.
+    func setOpen(_ open: Bool) {
+        memory?.activities[entry.id] = open
+        guard open != isOpen else { return }
+        isOpen = open
+        isHidden = isFolded
+        onHeightChange?()
+    }
+
     /// How wide the answer is in a row `width` wide.
     private func textWidth(_ width: CGFloat) -> CGFloat { min(width - 4, style.readingWidth) }
 
-    override func height(forWidth width: CGFloat) -> CGFloat { markdown.height(forWidth: textWidth(width)) + 2 }
+    override func height(forWidth width: CGFloat) -> CGFloat { isFolded ? 0 : markdown.height(forWidth: textWidth(width)) + 2 }
 
     override func layout() {
         super.layout()
+        guard !isFolded else { return }
         markdown.frame = NSRect(x: 2, y: 0, width: textWidth(bounds.width), height: bounds.height - 2)
     }
 }
@@ -1529,6 +1552,7 @@ final class AgentPaneTranscriptView: NSScrollView {
                     || text.hasPrefix(RemoteChatView.cutNotePrefix)
             } ? nil : first
         }
+        if entries.count != rows.count || changed.contains(where: { entries.indices.contains($0) && isNote(entries[$0]) }) { folded = hidesRelays ? [] : ProjectNoteLine.foldedAnswers(entries) }
         let known = rows.count
         var notesChanged = false
         var stepsChanged = false
@@ -1543,7 +1567,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             if case .activity = entry.kind { stepsChanged = true }
             if index < rows.count, let waiting = rows[index] as? AgentPaneWaitingRow {
                 // (As it was: it keeps the height it is known to have.)
-                if waiting.entry == entry, waiting.isStart == (hides(entry) && index == firstMessage) { continue }
+                if waiting.entry == entry, waiting.isStart == (hides(entry) && index == firstMessage), waiting.isPartOfNote == folded.contains(entry.id) { continue }
                 rows[index] = waitingRow(entry, at: index)
             } else if index < rows.count, sameRow(rows[index].entry, entry) {
                 rows[index].update(entry)
@@ -1580,6 +1604,8 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     // MARK: Only what is near is made
 
+    /// The answers the passing notes open (`ProjectNoteLine.foldedAnswers`).
+    private var folded: Set<Int> = []
     /// The place in `rows` of the chat's real first message, whose row says "Started by …".
     private var firstMessage: Int?
     /// A chat's last rows are always made (it has no size yet when it comes in).
@@ -1597,9 +1623,11 @@ final class AgentPaneTranscriptView: NSScrollView {
     private func waitingRow(_ entry: AgentPaneEntry, at index: Int) -> AgentPaneWaitingRow {
         let before = drawn[entry.id]
         var isOpen = false
+        let isFolded = folded.contains(entry.id)
         if case .activity = entry.kind { isOpen = expansion.activities[entry.id] ?? false }
+        if isFolded { isOpen = expansion.activities[entry.id] ?? false }
         let row = AgentPaneWaitingRow(entry: entry, isNote: isNote(entry), isHidden: hides(entry),
-                                      isStart: index == firstMessage, isOpen: isOpen, known: before?.entry == entry ? before?.known : nil)
+                                      isStart: index == firstMessage, isOpen: isOpen, isPartOfNote: isFolded, known: before?.entry == entry ? before?.known : nil)
         row.style = style
         return row
     }
@@ -1648,6 +1676,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         case let waiting as AgentPaneWaitingRow: waiting.sharesLine
         case let relay as AgentPaneRelayRow: relay.line == nil
         case is ProjectNoteLineRow, is AgentPaneActivityRow: true
+        case let answer as AgentPaneAgentRow: folded.contains(answer.entry.id)
         default: false
         }
     }
@@ -1739,6 +1768,15 @@ final class AgentPaneTranscriptView: NSScrollView {
         }
         liveRow = live.flatMap { rows[$0] as? AgentPaneActivityRow }
         sayWhetherOpen()
+        // (2026-12-29) A turn whose answer is folded: the first line of what it is about has its steps, until a card comes, and all it wrote.
+        var first: ProjectNoteLineRow?, owner: ProjectNoteLineRow?
+        var ownsSteps = false, passedFolded = false
+        var held: [(line: ProjectNoteLineRow, steps: [AgentPaneActivityRow], answers: [AgentPaneAgentRow])] = []
+        func hold(_ step: AgentPaneActivityRow? = nil, _ answer: AgentPaneAgentRow? = nil, by line: ProjectNoteLineRow) {
+            if held.last?.line !== line { held.append((line, [], [])) }
+            if let step { held[held.count - 1].steps.append(step) }
+            if let answer { held[held.count - 1].answers.append(answer) }
+        }
         func close() {
             defer { run = [] }
             let lead = run.first { (rows[$0] as? ProjectNoteLineRow)?.line != nil }
@@ -1756,13 +1794,53 @@ final class AgentPaneTranscriptView: NSScrollView {
         }
         var above: AgentPaneRowView?
         for (index, row) in rows.enumerated() {
+            if case .user = row.entry.kind {
+                let note = row as? ProjectNoteLineRow
+                owner = note != nil && row.entry.foldsAnswer ? (note?.line == nil ? first : note) : nil
+                ownsSteps = owner != nil
+            }
             switch row {
             // (What the agent is at belongs to the line under the chat; once it is over it joins the note.)
             case is AgentPaneActivityRow where index == live: close()
-            case is ProjectNoteLineRow, is AgentPaneActivityRow: run.append(index)
+            case let note as ProjectNoteLineRow:
+                if let line = note.line {
+                    // (The next note's, after a folded turn.)
+                    if passedFolded { close() }
+                    passedFolded = false
+                    if first == nil, !line.isOutgoing { first = note }
+                }
+                run.append(index)
+                if note.entry.from == AgentPaneChat.aereNoteSource {
+                    first = nil
+                    passedFolded = owner != nil
+                }
+            case let step as AgentPaneActivityRow:
+                guard ownsSteps, let owner else { run.append(index); break }
+                hold(step, by: owner)
+                if !step.isPartOfNote {
+                    step.isPartOfNote = true
+                    heights[index] = step.height(forWidth: width)
+                }
+            case let answer as AgentPaneAgentRow where folded.contains(answer.entry.id):
+                // (Its line can still wait to be made.)
+                if let owner { hold(nil, answer, by: owner) }
+                if !answer.isPartOfNote {
+                    answer.isPartOfNote = true
+                    heights[index] = answer.height(forWidth: width)
+                }
+            case let answer as AgentPaneAgentRow where answer.isPartOfNote:
+                // (It stands by itself now: `ProjectInbox.tellWhatIsOwed`.)
+                answer.isPartOfNote = false
+                heights[index] = answer.height(forWidth: width)
+                close()
+                first = nil
+                ownsSteps = false
             case let relay as AgentPaneRelayRow where relay.line == nil: continue
             case let waiting as AgentPaneWaitingRow where waiting.isNothing: continue
-            default: close()
+            default:
+                close()
+                first = nil
+                ownsSteps = false
             }
             if let notice = row as? AgentPaneNoticeRow {
                 let isUnder = !notice.isProblem && !notice.isSavedSteps && above.map { Self.kind(of: $0) == .person } ?? false
@@ -1774,6 +1852,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             above = row
         }
         close()
+        for (line, steps, answers) in held { line.showSteps(line.steps + steps, line.answers + answers) }
     }
 
     /// The steps the agent is at: the last thing in the chat while the working line shows.
@@ -1809,6 +1888,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         guard heights[index] == 0 else { return false }
         let row = rows[index]
         return row is ProjectNoteLineRow || row is AgentPaneRelayRow || row is AgentPaneActivityRow || row is AgentPaneWaitingRow
+            || (row as? AgentPaneAgentRow)?.isPartOfNote == true
     }
 
     private func sameRow(_ a: AgentPaneEntry, _ b: AgentPaneEntry) -> Bool {
@@ -1894,6 +1974,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         (row as? AgentPickUpRow)?.memory = expansion
         (row as? AgentPaneAnswersRow)?.memory = expansion
         if let agent = row as? AgentPaneAgentRow {
+            agent.memory = expansion
             agent.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
         }
         // (In the order they are read: VoiceOver and Tab go by it.)

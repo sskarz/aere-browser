@@ -32,6 +32,12 @@ final class FakeMac: @unchecked Sendable {
         var notes: RemoteNotes? = nil
         var noteTexts: [String: String] = [:]
         var switchesAgents: Bool? = nil
+        var switchesProjectAgents: Bool? = nil
+        var makesFolders: Bool? = nil
+        var takesFreeModes: Bool? = nil
+        /// How its agents work. Nil: an Aere that doesn't say it.
+        var agentSettings: RemoteAgentSettings? = nil
+        var keyAnswer = RemoteKeyAnswer()
         var takesFiles: Bool? = nil
         var startsThreads: Bool? = nil
         var makesProjects: Bool? = nil
@@ -154,6 +160,8 @@ final class FakeMac: @unchecked Sendable {
                 if one.count < kept.stopsAt { line.send(.file(id: id, RemoteFileState(have: one.count))) }
             case .folders(let id, _): if let folders = kept.folders { line.send(.folders(id: id, folders)) }
             case .notes(let follows): if follows, let notes = kept.notes { line.send(.notes(notes)) }
+            case .settings(let follows): if follows, let settings = kept.agentSettings { line.send(.settings(settings)) }
+            case .changeKey(let id, _): if !kept.isMute { line.send(.keyChanged(id: id, kept.keyAnswer)) }
             case .note(let id, _, let file): if !kept.isMute { line.send(.note(id: id, text: kept.noteTexts[file])) }
             case .projectSettings(let id, _): if !kept.isMute { line.send(.projectSettings(id: id, kept.settings)) }
             case .plugins(let agent): if let agent, let look = kept.plugins?[agent] { line.send(.plugins(look)) }
@@ -172,9 +180,13 @@ final class FakeMac: @unchecked Sendable {
                         kept.offer?.key = on ? identity.alertKey(for: "phone") : nil
                         kept.offer.map { line.send(.alerts($0)) }
                     }
-                    if case .option(_, let chat, let option, let value) = request, let index = kept.chatOptions[chat]?.firstIndex(where: { $0.id == option }) {
+                    if case .option(_, let chat, let option, let value, _) = request, let index = kept.chatOptions[chat]?.firstIndex(where: { $0.id == option }) {
                         kept.chatOptions[chat]?[index].value = value
                         kept.chatOptions[chat].map { line.send(.options(RemoteOptions(agent: "claude", chat: chat, options: $0))) }
+                    }
+                    if case .changeSetting(_, let change) = request, let new = kept.agentSettings?.with(change) {
+                        kept.agentSettings = new
+                        line.send(.settings(new))
                     }
                     done[id] = .some(nil)
                 }
@@ -224,7 +236,7 @@ final class FakeMac: @unchecked Sendable {
                     device = id
                     say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
                     send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain, takesPicks: mac.kept.options == nil ? nil : true, showsMedia: true, saysUsage: mac.kept.usage == nil ? nil : true,
-                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads, makesProjects: mac.kept.makesProjects, changesProjects: mac.kept.changesProjects, showsArtifacts: mac.kept.showsArtifacts, listsArtifacts: mac.kept.listsArtifacts, signIns: mac.kept.signIns, pluginAgents: mac.kept.plugins == nil ? nil : mac.kept.agents ?? [])))
+                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads, makesProjects: mac.kept.makesProjects, changesProjects: mac.kept.changesProjects, showsArtifacts: mac.kept.showsArtifacts, listsArtifacts: mac.kept.listsArtifacts, signIns: mac.kept.signIns, switchesProjectAgents: mac.kept.switchesProjectAgents, makesFolders: mac.kept.makesFolders, takesFreeModes: mac.kept.takesFreeModes, takesSettings: mac.kept.agentSettings == nil ? nil : true, pluginAgents: mac.kept.plugins == nil ? nil : mac.kept.agents ?? [])))
                     for (agent, options) in mac.kept.options ?? [:] { send(.options(RemoteOptions(agent: agent, options: options))) }
                     mac.kept.offer.map { send(.alerts($0)) }
                     mac.kept.update.map { send(.update($0)) }

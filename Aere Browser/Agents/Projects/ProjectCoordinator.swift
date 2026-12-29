@@ -135,6 +135,8 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
         var note: String?
         /// (Nightly SEC-G3) A user message's `AgentPaneEntry.typed`: what the person typed, when it holds pasted text.
         var typed: String?
+        /// `AgentPaneEntry.foldsAnswer`.
+        var folds: Bool?
     }
 
     /// The chat's `projectKey`.
@@ -352,7 +354,7 @@ enum ProjectChatStore {
             func clip(_ text: String) -> String { String(text.prefix(ProjectChatRecord.maxEntryCharacters)) }
             switch entry.kind {
             case .user(let text, _): return .init(type: "user", text: clip(text), from: entry.from, note: entry.note.map(clip),
-                                                  typed: entry.typed.map(clip))
+                                                  typed: entry.typed.map(clip), folds: entry.foldsAnswer ? true : nil)
             case .agent(let text): return .init(type: "agent", text: clip(text))
             case .notice(let text, let problem): return .init(type: "notice", text: clip(text), problem: problem)
             case .activity(let activity): return .init(type: "activity", text: activity.summary)
@@ -365,14 +367,14 @@ enum ProjectChatStore {
     nonisolated static let savedStepsPrefix = "Earlier: "
 
     /// Saved entries as transcript rows (a tool trail comes back as its one-line summary).
-    static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?)] {
+    static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool)] {
         stored.compactMap { entry in
             switch entry.type {
-            case "user": return (.user(text: entry.text, context: nil), entry.from, entry.note, entry.typed)
-            case "agent": return (.agent(text: entry.text), nil, nil, nil)
-            case "notice": return (.notice(text: entry.text, isProblem: entry.problem ?? false), nil, nil, nil)
-            case "activity": return entry.text.isEmpty ? nil : (.notice(text: "\(savedStepsPrefix)\(entry.text)", isProblem: false), nil, nil, nil)
-            case "card": return entry.card.map { (.card($0), nil, nil, nil) }
+            case "user": return (.user(text: entry.text, context: nil), entry.from, entry.note, entry.typed, entry.folds == true)
+            case "agent": return (.agent(text: entry.text), nil, nil, nil, false)
+            case "notice": return (.notice(text: entry.text, isProblem: entry.problem ?? false), nil, nil, nil, false)
+            case "activity": return entry.text.isEmpty ? nil : (.notice(text: "\(savedStepsPrefix)\(entry.text)", isProblem: false), nil, nil, nil, false)
+            case "card": return entry.card.map { (.card($0), nil, nil, nil, false) }
             default: return nil
             }
         }
@@ -430,7 +432,7 @@ enum ProjectCoordinator {
     /// one rule key; nil when the harness's input doesn't give it as a structured field (a free-text reason is never
     /// taken for the command).
     static func command(of call: AgentChatToolCall) -> String? {
-        guard let detail = call.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty,
+        guard !call.detailIsReason, let detail = call.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty,
               let data = detail.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               Set(object.keys).isSubset(of: plainCommandFields) else { return nil }
@@ -453,8 +455,12 @@ enum ProjectCoordinator {
     /// (SEC-C6, Sanskar 2026-12-15) With `chat`, a command whose input names no folder (Claude Code's never does) is
     /// tied to the folder the thread works in, so the rule holds only there; with no folder known there is no rule.
     /// Rules saved before this (a command with no folder) no longer match, so those commands are asked again.
+    /// (2026-12-29) Such a command only while the agent's shell is known to be in that folder (`ProjectShellPlace`), and no
+    /// helper's: that one may have a folder of its own.
     static func rule(for request: AgentChatPermissionRequest, in chat: AgentPaneChat? = nil) -> String? {
         if AgentPanePermissionText.aereTool(request.toolCall) == ProjectMemoryTool.name { return memoryRule }
+        // More than the person would see in the rule.
+        if request.toolCall.goesFurther { return nil }
         let kind = request.toolCall.kind
         if lowRiskKinds.contains(kind) { return kind }
         if kind == "execute", var command = command(of: request.toolCall) {
@@ -465,7 +471,8 @@ enum ProjectCoordinator {
                     return isValidRule("execute:" + command) ? "execute:" + command : nil
                 }
                 guard let folder = chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path, !folder.isEmpty,
-                      !folder.contains(folderSeparator) else { return nil }
+                      !folder.contains(folderSeparator), request.toolCall.helper == nil,
+                      !chat.shellPlace.mayHaveLeft(besides: request.toolCall.id) || ProjectShellPlace.namesItsFolder(command) else { return nil }
                 command += folderSeparator + folder
             }
             let rule = "execute:" + command
@@ -524,7 +531,7 @@ enum ProjectCoordinator {
     /// own questions (those are always asked).
     static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
         guard !request.isHeld, let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
-              allowedKinds(in: project).contains(rule) else { return nil }
+              allowedKinds(in: project).contains(rule), holds(rule, in: chat) else { return nil }
         // (Project memory) Only Aere's memory: no files and no web, so it doesn't wait for the person's own words.
         if rule == memoryRule { return request.options.first { $0.kind == "allow_once" }?.id }
         // (PR 97 review) A rule holds only while the thread works on the person's own words (its latest message is
@@ -537,16 +544,27 @@ enum ProjectCoordinator {
         return request.options.first { $0.kind == "allow_once" }?.id
     }
 
+    /// (2026-12-29) A thread that the person set to only read or plan gets no yes to a change or a command from a rule made
+    /// in another one.
+    private static func holds(_ rule: String, in chat: AgentPaneChat) -> Bool {
+        !chat.onlyReads || ["read", "search", memoryRule].contains(rule)
+    }
+
     /// (PR 97 review) Whether "Always allow in this project" would hold for `request` once its rule is saved: the
     /// card offers it only then.
     /// `whoeverWroteLast`: as if the person had written last (why a card has no Always allow).
     static func wouldHold(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat, whoeverWroteLast: Bool = false) -> Bool {
         // (What the agent's own reviewer refused is allowed one by one.)
         guard !request.isHeld, let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
-              request.options.contains(where: { $0.kind == "allow_once" }) else { return false }
+              request.options.contains(where: { $0.kind == "allow_once" }), holds(rule, in: chat) else { return false }
         if rule == memoryRule { return true }
         guard whoeverWroteLast || chat.latestMessageIsThePersons else { return false }
-        if rule.hasPrefix("execute:") { return true }
+        if rule.hasPrefix("execute:") {
+            // One that leaves the folder itself would be asked about again the next time.
+            guard let command = command(of: request.toolCall), !command.contains(folderSeparator) else { return true }
+            return ProjectShellPlace.namesItsFolder(command)
+                || !ProjectShellPlace.leaves(request.toolCall, folder: chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path)
+        }
         return touchesOnlyProjectFiles(request.toolCall, chat: chat, project: project)
     }
 
@@ -578,7 +596,7 @@ enum ProjectCoordinator {
         guard !roots.isEmpty else { return false }
         let readOnly = call.kind == "read" || call.kind == "search"
         var paths = call.paths + call.diffs.map(\.path)
-        if paths.isEmpty, let detail = call.detail, let data = detail.data(using: .utf8),
+        if paths.isEmpty, !call.detailIsReason, let detail = call.detail, let data = detail.data(using: .utf8),
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             paths = pathFields.compactMap { object[$0] as? String } + ((object["paths"] as? [String]) ?? [])
         }
@@ -774,9 +792,12 @@ enum ProjectCoordinator {
         }
         guard let option = wanted.lazy.compactMap({ kind in request.options.first { $0.kind == kind } }).first else { return false }
         if answer == .alwaysInProject {
-            guard !request.isHeld, let rule = rule(for: request, in: thread), let project = thread.projectSpaceID else { return false }
-            allow(rule, in: project)
-            answers[cardKey(thread, requestID)] = "Always allowed in this project"
+            guard !request.isHeld, let project = thread.projectSpaceID else { return false }
+            // (2026-12-29) No rule any more since the card came (the thread's mode or folder changed): this once.
+            if let rule = rule(for: request, in: thread), holds(rule, in: thread) {
+                allow(rule, in: project)
+                answers[cardKey(thread, requestID)] = "Always allowed in this project"
+            }
         }
         thread.answerPermission(requestID: requestID, optionID: option.id)
         return true
@@ -803,13 +824,16 @@ enum ProjectCoordinator {
         ProjectInbox.noteAway(project, .started, thread: thread)
     }
 
-    /// A thread reported: a report card in the coordinator chat, and a short note for the coordinator agent.
-    static func reported(_ thread: AgentPaneChat, text: String) {
+    /// A thread reported: a report card in the coordinator chat, and a short note for the coordinator agent. `isStuck`: it can't go
+    /// on without help, which nobody should wait to hear.
+    static func reported(_ thread: AgentPaneChat, text: String, isStuck: Bool = false) {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
-        ProjectInbox.post(AgentPaneCard(kind: .report(thread: thread.projectKey, from: threadLabel(thread), text: text)), in: project)
-        ProjectInbox.tellCoordinator(about: thread, what: "reported", text: text)
+        let from = threadLabel(thread)
+        ProjectInbox.post(AgentPaneCard(kind: isStuck ? .ended(thread: thread.projectKey, from: from, text: text, how: ProjectNoteLine.stuck)
+                                            : .report(thread: thread.projectKey, from: from, text: text)), in: project)
+        ProjectInbox.tellCoordinator(about: thread, what: isStuck ? "is stuck" : "reported", text: text, isProblem: isStuck)
         thread.appendCard(AgentPaneCard(kind: .reportedBack(at: Date())))
-        ProjectInbox.noteAway(project, .reported, thread: thread, words: text)
+        ProjectInbox.noteAway(project, isStuck ? .failed : .reported, thread: thread, words: text)
     }
 
     // MARK: Saving
@@ -971,7 +995,8 @@ enum ProjectCoordinator {
                     line = "(Report from \(AgentAttentionCaption.singleLine(from, limit: 60)), an agent, not the person:\n"
                         + AgentBridgeFormat.untrusted(AgentAttentionCaption.singleLine(text, limit: 500)) + ")"
                 case .ended(_, let from, let text, let how)?:
-                    let ended = how == ProjectNoteLine.planDeclined ? "waits: the person declined its plan" : "\(how.lowercased()) without a report"
+                    let ended = how == ProjectNoteLine.planDeclined ? "waits: the person declined its plan"
+                        : how == ProjectNoteLine.stuck ? "reported that it is stuck" : "\(how.lowercased()) without a report"
                     line = "(\(AgentAttentionCaption.singleLine(from, limit: 60)) \(ended); its last words, an agent's, not the person's:\n"
                         + AgentBridgeFormat.untrusted(AgentAttentionCaption.singleLine(text, limit: 300)) + ")"
                 case .artifact(let card)? where card.artifact != nil && card.state != .refused:
@@ -1136,7 +1161,10 @@ enum ProjectMessageGuard {
 
     /// The person wrote in `chat`, in a project or not.
     static func personWrote(to chat: AgentPaneChat) {
-        if let project = chat.projectSpaceID { return personWrote(in: project) }
+        if let project = chat.projectSpaceID {
+            if chat.isCoordinator { ProjectInbox.personWroteToCoordinator(in: project) }
+            return personWrote(in: project)
+        }
         across = across.filter { !$0.key.contains(chat.projectKey) }
     }
 

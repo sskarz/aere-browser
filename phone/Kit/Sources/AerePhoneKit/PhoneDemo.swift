@@ -30,6 +30,7 @@ public final class PhoneDemo: @unchecked Sendable {
     private var names: [UUID: String] = [:]
     /// Projects made here, the newest first.
     private var made: [(id: UUID, name: String, folder: String, lead: UUID)] = []
+    private var newFolders: [String] = []
     /// Threads that were started here, the newest first.
     private var threads: [(id: UUID, project: UUID)] = []
     private var resolved: Set<UUID> = []
@@ -42,13 +43,26 @@ public final class PhoneDemo: @unchecked Sendable {
     /// How the projects are set up, where that was changed.
     private var setups: [UUID: RemoteProjectSettings] = [:]
     /// What a new chat with each agent starts with, and what the chats are on.
-    private var usual = ["claude": PhoneDemo.claude, "codex": PhoneDemo.codex]
+    private var usual = ["claude": PhoneDemo.claude, "codex": PhoneDemo.codex, "opencode": PhoneDemo.openCode]
+    /// (Whatever is typed here goes nowhere.)
+    private var keys = [
+        "claude": RemoteKeys(services: [.init(id: "anthropic", name: "Anthropic")], isSignIn: true),
+        "codex": RemoteKeys(services: [.init(id: "openai", name: "OpenAI", endsSignIn: "ChatGPT")], isSignIn: true),
+        "opencode": RemoteKeys(services: [.init(id: "openrouterKey", name: "OpenRouter", shown: "sk-or-\u{2026}9c1e"), .init(id: "anthropic", name: "Anthropic"), .init(id: "openai", name: "OpenAI"), .init(id: "gemini", name: "Google Gemini"), .init(id: "local", name: "Your own server", isAddress: true)]),
+    ]
+    /// Its Settings: what isn't in `usual`, and the modes in which an agent never asks that new chats there start in.
+    private var settings = RemoteAgentSettings(agents: [], answersProjects: false)
+    private var freeModes: [String: String] = [:]
+    private var followsSettings = false
     private var picked: [UUID: [RemoteOption]] = [:]
     /// The pictures of websites that the person pressed.
     private var pressed: Set<String> = []
     #if DEBUG
     private var tries: [String: Int] = [:]
     private var answers = 0
+    private var talksLong = false
+    /// Of each chat: the words of a turn that was stopped, or that a new message ended, don't come any more.
+    private var turns: [UUID: Int] = [:]
     #endif
     private var files: [UUID: (name: String, data: Data)] = [:]
     /// Nil: it says nothing about updates.
@@ -61,8 +75,9 @@ public final class PhoneDemo: @unchecked Sendable {
     private var signIn: RemoteSignIn?
 
     /// `everyKind`: with the chat that has every picture, video and sound there can be (`PhoneDemoKinds`, only in Debug builds).
-    /// `hasUpdate`: with a newer Aere, and a newer Codex (the same). `signedOut`: with agents whose sign-in ended (the same).
-    @MainActor public static func macs(everyKind: Bool = false, hasUpdate: Bool = false, signedOut: [RemoteSignInOffer] = []) -> PhoneMacs {
+    /// `hasUpdate`: with a newer Aere, and a newer Codex (the same). `signedOut`: with agents whose sign-in ended (the same). `talksLong`: an answer
+    /// in a chat takes half a minute to come, with steps between its words (the same).
+    @MainActor public static func macs(everyKind: Bool = false, hasUpdate: Bool = false, talksLong: Bool = false, signedOut: [RemoteSignInOffer] = []) -> PhoneMacs {
         let demo = PhoneDemo(), keys = InMemoryPhoneKeys(), key = RemoteSSHKey()
         #if DEBUG
         if hasUpdate {
@@ -70,6 +85,7 @@ public final class PhoneDemo: @unchecked Sendable {
                                        agents: [.init(id: "codex", name: "Codex", version: "0.180.0", newer: "0.181.2")])
         }
         demo.signedOut = signedOut
+        demo.talksLong = talksLong
         if everyKind {
             demo.streams[PhoneDemoKinds.chat] = RemoteStream(PhoneDemoKinds.talk())
             demo.plain.insert((PhoneDemoKinds.chat, Date()), at: 0)
@@ -109,6 +125,15 @@ public final class PhoneDemo: @unchecked Sendable {
         ]),
     ]
 
+    private static let agents = [("claude", "Claude Code"), ("codex", "Codex"), ("opencode", "OpenCode")]
+    private static func name(of agent: String?) -> String { agents.first { $0.0 == agent }?.1 ?? "Claude Code" }
+    private static let openCode = [
+        RemoteOption(id: "model", name: "Model", kind: "model", value: "opencode/big-pickle", choices: [
+            .init(value: "opencode/big-pickle", name: "OpenCode / Big Pickle"), .init(value: "openrouter/auto", name: "OpenRouter / Auto"),
+        ]),
+        RemoteOption(id: "mode", name: "Mode", kind: "mode", value: "build", choices: [.init(value: "plan", name: "Plan", line: "Changes nothing"), .init(value: "build", name: "Build", line: "Works as its own settings say")]),
+    ]
+
     private static let home = "/Users/you"
     /// Folder by folder, with what is in it. Those that are git projects.
     private static let disk = ["": ["Desktop", "Documents", "Downloads", "Pictures", "code"], "code": ["bakery", "field-notes", "home-server"], "Documents": ["Letters", "Receipts"],
@@ -119,12 +144,14 @@ public final class PhoneDemo: @unchecked Sendable {
         .init(path: home + "/" + path, name: path.split(separator: "/").last.map(String.init) ?? path, isGit: git.contains(path) ? true : nil)
     }
 
-    private static func folders(_ path: String?) -> RemoteFolders {
+    /// `new`: made from the phone.
+    private static func folders(_ path: String?, with new: [String]) -> RemoteFolders {
         let whole = path.map { RemoteFolderLook.whole($0, home: home) } ?? home
         guard whole == home || whole.hasPrefix(home + "/") else { return RemoteFolders(path: whole, parent: home, folders: [], problem: "There is only a home folder on this Mac.") }
         let place = String(whole.dropFirst(home.count + 1)), parent = whole == home ? nil : (whole as NSString).deletingLastPathComponent
         return RemoteFolders(path: whole, parent: parent, recent: path == nil ? ["code/field-notes", "Documents/Receipts"].map(folder) : nil,
-                             folders: (disk[place] ?? []).map { folder(place.isEmpty ? $0 : place + "/" + $0) })
+                             folders: ((disk[place] ?? []).map { folder(place.isEmpty ? $0 : place + "/" + $0) } + new.filter { ($0 as NSString).deletingLastPathComponent == whole }.map { folder(String($0.dropFirst(home.count + 1))) })
+                                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
     }
 
     private static func entry(_ id: Int, _ kind: String, _ text: String, from: String? = nil) -> RemoteEntry {
@@ -162,7 +189,7 @@ public final class PhoneDemo: @unchecked Sendable {
         var tool = RemoteTool(id: "install", title: "npm install sharp", kind: "execute", status: "pending")
         tool.detail = #"{"command":"npm install sharp","description":"Install the sharp package"}"#
         t4.state.ask = RemoteAsk(id: "perm-demo-1", tool: tool, options: [
-            .init(id: "always", name: "Always Allow", kind: "allow_always"), .init(id: "once", name: "Allow", kind: "allow_once"), .init(id: "no", name: "Reject", kind: "reject_once"),
+            .init(id: "always", name: "Always allow npm install", kind: "allow_always"), .init(id: "once", name: "Allow", kind: "allow_once"), .init(id: "no", name: "Reject", kind: "reject_once"),
         ])
         var bakery = chat(bakeryLead, Self.bakery, "Bakery app", isLead: true, status: "needsYou", [
             entry(1, "user", "Let people order bread for the next morning."),
@@ -225,7 +252,7 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let chat = streams[id]?.chat else { return nil }
             let isWorking = chat.state.status == "working"
             let line = chat.state.ask != nil ? asks : isWorking ? chat.entries.last?.activity?.tools.last?.title ?? "" : chat.entries.last { $0.kind == "agent" }.map { RemoteNames.oneLine($0.text, limit: 90) } ?? ""
-            var row = RemoteThread(id: id, label: label, title: names[id] ?? title, agent: "claude", agentName: "Claude Code",
+            var row = RemoteThread(id: id, label: label, title: names[id] ?? title, agent: chat.state.agent, agentName: chat.state.agentName,
                                 group: resolved.contains(id) ? "resolved" : chat.state.ask != nil ? "needsYou" : isWorking ? "working" : rests,
                                 line: line, since: start.addingTimeInterval(-60 * minutes), question: chat.state.ask.map { "\(id.uuidString)|\($0.id)" })
             if id == Self.t3, !isBroughtIn, !isWorking { row.merge = RemoteMerge(into: "main", commits: 2, commit: "2f1c") }
@@ -250,11 +277,43 @@ public final class PhoneDemo: @unchecked Sendable {
             project(Self.server, "Home server", "stamp:bolt:blue", "home-server", thread(Self.serverLead, "Home server", minutes: 0)),
             project(Self.recipes, "Recipe cards", "stamp:book:red", "Documents/Letters", nil),
         ]).filter { !deleted.contains($0.id) }
-        return RemoteProjects(all.filter { !archived.contains($0.id) }, agents: [RemoteAgent(kind: "claude", name: "Claude Code"), RemoteAgent(kind: "codex", name: "Codex")], chats: plain.compactMap { one in
+        return RemoteProjects(all.filter { !archived.contains($0.id) }, agents: Self.agents.map { RemoteAgent(kind: $0.0, name: $0.1) }, chats: plain.compactMap { one in
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut, pluginAgents: PhoneDemoPlugins.agents)
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true, pluginAgents: PhoneDemoPlugins.agents)
+    }
+
+    // MARK: Another agent
+
+    /// The line where it takes over, as a Mac writes it.
+    private static func pickUp(from before: RemoteChat, id: Int, ending: String) -> RemoteEntry {
+        func words(_ entry: RemoteEntry?) -> String? { entry.flatMap { $0.text.isEmpty ? nil : $0.text } }
+        let asked = before.entries.filter { $0.kind == "user" && $0.from == nil }, first = words(asked.first), final = words(asked.last)
+        var parts = [AgentPickUp.start + "\(before.state.title)\" (\(before.state.agentName))."]
+        if let folder = before.state.folder { parts.append(AgentPickUp.workIn + folder + ".") }
+        if let first { parts.append(AgentPickUp.asked + first) }
+        if let final, final != first { parts.append(AgentPickUp.askedLast + final) }
+        if let answer = words(before.entries.last { $0.kind == "agent" }) { parts.append(AgentPickUp.gotTo + answer) }
+        // (As a Mac's note goes on: without it what follows was read as the end of the answer.)
+        parts.append(AgentPickUp.summary + "Aere's earlier_chat tool has the whole earlier chat, word for word.")
+        return entry(id, "user", (parts + [ending]).joined(separator: "\n\n"), from: "your chat with " + before.state.agentName)
+    }
+
+    /// A project's thread or its coordinator goes on with it, and stays the chat it is.
+    private func handOn(_ chat: UUID, to next: RemoteNextAgent) {
+        guard let before = streams[chat]?.chat, before.state.agent != next.agent else { return }
+        picked[chat] = (usual[next.agent] ?? []).map { option in
+            var option = option
+            if let value = next.picks[option.id], option.takes(value) { option.value = value }
+            return option
+        }
+        change(chat) {
+            $0.entries.append(Self.pickUp(from: before, id: ($0.entries.map(\.id).max() ?? 0) + 1, ending: AgentPickUp.messageFollows))
+            ($0.state.agent, $0.state.agentName) = (next.agent, Self.name(of: next.agent))
+        }
+        sayOptions(of: chat)
+        sayProjects()
     }
 
     // MARK: Signing in
@@ -450,7 +509,27 @@ public final class PhoneDemo: @unchecked Sendable {
         case .changeNote(let press, let change):
             self.change(change)
             done(press)
-        case .folders(let id, let path): line?.send(.folders(id: id, Self.folders(path)))
+        case .settings(let follows):
+            followsSettings = follows
+            saySettings()
+        case .changeSetting(let press, let change):
+            settings = settings.with(change)
+            if case .usual(let agent, let id, let value, _) = change, let index = usual[agent]?.firstIndex(where: { $0.id == id }), let option = usual[agent]?[index] {
+                let isFree = option.choices.contains { $0.value == value && $0.onlyThere == true }
+                if option.kind == "mode" { freeModes[agent] = isFree ? value : nil }
+                if isFree || value == nil { usual[agent]?[index].value = option.takes("auto") ? "auto" : option.value } else { usual[agent]?[index].value = value ?? option.value }
+                sayUsual()
+            }
+            saySettings()
+            done(press)
+        case .changeKey(let id, let change):
+            // As long as a service takes to try it.
+            queue.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+                guard let self else { return }
+                line?.send(.keyChanged(id: id, self.change(change)))
+                saySettings()
+            }
+        case .folders(let id, let path): line?.send(.folders(id: id, Self.folders(path, with: newFolders)))
         case .media(let id, let chat, let ask):
             if ask.press == .show { pressed.insert(ask.target) }
             #if DEBUG
@@ -482,14 +561,15 @@ public final class PhoneDemo: @unchecked Sendable {
             if part.from == one.data.count { one.data.append(part.data) }
             files[part.file] = one
             line?.send(.file(id: id, RemoteFileState(have: one.data.count)))
-        case .option(let press, let chat, let option, let value):
+        case .option(let press, let chat, let option, let value, let isSure):
             var options = options(of: chat)
-            if let index = options.firstIndex(where: { $0.id == option && $0.takes(value) && RemotePhoneLimits.mayPick(value, for: $0) }) { options[index].value = value }
+            if let index = options.firstIndex(where: { $0.id == option && $0.takes(value) && RemotePhoneLimits.mayPick(value, for: $0, isSure: isSure == true) }) { options[index].value = value }
             picked[chat] = options
             sayOptions(of: chat)
             done(press)
-        case .send(let press, let project, let chat, let text, let files):
+        case .send(let press, let project, let chat, let text, let files, let next):
             done(press)
+            if let next, let chat { handOn(chat, to: next) }
             if let chat, let index = plain.firstIndex(where: { $0.id == chat }) {
                 plain.remove(at: index)
                 plain.insert((chat, Date()), at: 0)
@@ -503,6 +583,7 @@ public final class PhoneDemo: @unchecked Sendable {
             say(text, kind: "user", with: files, in: key)
             #if DEBUG
             if key == PhoneDemoKinds.chat { return write(in: key) }
+            if talksLong { return talk(in: key) }
             #endif
             work(in: key, step: "Reading your message", then: "Got it. This Mac is only here to look around with: on yours, an agent would start now.")
         case .project(let press, .add(let folder, let name, _, _, let id)):
@@ -510,6 +591,10 @@ public final class PhoneDemo: @unchecked Sendable {
             if !made.contains(where: { $0.id == id }) { made.insert((id, name ?? folder, folder, UUID()), at: 0) }
             done(press)
             sayProjects()
+        case .project(let press, .makeFolder(let path)):
+            let isNew = RemoteFolderLook.mayMake(path, home: Self.home) && !Self.folders((path as NSString).deletingLastPathComponent, with: newFolders).folders.contains { $0.path == path }
+            if isNew { newFolders.append(path) }
+            line?.send(.done(id: press, problem: isNew ? nil : "There is already something called \((path as NSString).lastPathComponent)."))
         case .project(let press, .rename(let id, let name)):
             names[id] = name
             done(press)
@@ -571,7 +656,7 @@ public final class PhoneDemo: @unchecked Sendable {
         case .newChat(let press, let chat, let folder, let agent, let text, let setup, let files, let project):
             done(press)
             guard streams[chat] == nil else { return }
-            var state = RemoteChatState(title: RemoteNames.oneLine(text, limit: 60), agent: agent ?? "claude", agentName: agent == "codex" ? "Codex" : "Claude Code")
+            var state = RemoteChatState(title: RemoteNames.oneLine(text, limit: 60), agent: agent ?? "claude", agentName: Self.name(of: agent))
             if let folder {
                 state.folder = RemoteFolderLook.short(RemoteFolderLook.whole(folder, home: Self.home), home: Self.home)
                 if setup?.ownCopy == true { state.isOwnCopy = true }
@@ -587,23 +672,13 @@ public final class PhoneDemo: @unchecked Sendable {
             // As on a real Mac: the next one starts the same, but the mode is each chat's own.
             usual[state.agent] = zip(usual[state.agent] ?? [], options).map { $0.kind == "mode" ? $0 : $1 }
             sayUsual()
+            saySettings()
             // As on a Mac: the chat goes on, with a line where the other agent takes over.
             var entries = before?.entries ?? []
             var last = entries.map(\.id).max() ?? 0
             if let before {
-                func words(_ entry: RemoteEntry?) -> String? { entry.flatMap { $0.text.isEmpty ? nil : $0.text } }
-                let asked = before.entries.filter { $0.kind == "user" && $0.from == nil }, first = words(asked.first), final = words(asked.last)
-                var parts = [AgentPickUp.start + "\(before.state.title)\" (\(before.state.agentName))."]
-                if let folder = before.state.folder { parts.append(AgentPickUp.workIn + folder + ".") }
-                if let first { parts.append(AgentPickUp.asked + first) }
-                if let final, final != first { parts.append(AgentPickUp.askedLast + final) }
-                if let answer = words(before.entries.last { $0.kind == "agent" }) { parts.append(AgentPickUp.gotTo + answer) }
-                // (As a Mac's note goes on: without it what follows was read as the end of the answer.)
-                parts.append(AgentPickUp.summary + "Aere's earlier_chat tool has the whole earlier chat, word for word.")
                 last += 1
-                var note = Self.entry(last, "user", (parts + [AgentPickUp.personFollows]).joined(separator: "\n\n"))
-                note.from = "your chat with " + before.state.agentName
-                entries.append(note)
+                entries.append(Self.pickUp(from: before, id: last, ending: AgentPickUp.personFollows))
             }
             entries.append(with(files, Self.entry(last + 1, "user", text)))
             streams[chat] = RemoteStream(RemoteChat(id: chat, project: project ?? RemoteWire.noProject, revision: 1, state: state, entries: entries))
@@ -616,7 +691,7 @@ public final class PhoneDemo: @unchecked Sendable {
         case .answer(let press, let chat, _, let option, _):
             done(press)
             guard streams[chat]?.chat.state.ask != nil else { return }
-            isInstalled = chat == Self.t4 && option == "once"
+            isInstalled = chat == Self.t4 && ["once", "always"].contains(option)
             change(chat) { $0.state.ask = nil }
             if chat == Self.bakeryLead { work(in: chat, step: "Building the order page", then: "Thanks. The order page follows your answer now.") }
             else if isInstalled { work(in: chat, step: "Installing sharp", then: "Installed. Making 214 small photos now.") }
@@ -644,6 +719,9 @@ public final class PhoneDemo: @unchecked Sendable {
             }
         case .stop(let press, let chat):
             done(press)
+            #if DEBUG
+            turns[chat, default: 0] += 1
+            #endif
             // What it asked goes with the turn.
             change(chat) { $0.state.status = "ready"; $0.state.turnSeconds = nil; $0.state.ask = nil; if $0.entries.last?.kind == "activity" { $0.entries[$0.entries.count - 1].activity?.isRunning = false } }
         #if DEBUG
@@ -657,9 +735,42 @@ public final class PhoneDemo: @unchecked Sendable {
 
     private func options(of chat: UUID) -> [RemoteOption] { picked[chat] ?? usual[streams[chat]?.chat.state.agent ?? "claude"] ?? [] }
     private func sayOptions(of chat: UUID) { if let state = streams[chat]?.chat.state { line?.send(.options(RemoteOptions(agent: state.agent, chat: chat, options: options(of: chat)))) } }
+    private func change(_ change: RemoteKeyChange) -> RemoteKeyAnswer {
+        let (agent, id) = switch change { case .put(let agent, let id, _, _, _), .remove(let agent, let id): (agent, id) }
+        guard var one = keys[agent]?.services.first(where: { $0.id == id }), let at = keys[agent]?.services.firstIndex(of: one) else { return RemoteKeyAnswer() }
+        switch change {
+        case .remove: (one.shown, one.problem) = (nil, nil)
+        case .put(_, _, let key, let address, _):
+            let begins = ["openrouterKey": "sk-or-", "anthropic": "sk-ant-", "openai": "sk-"][id] ?? ""
+            if one.isAddress == true {
+                guard let address, address.hasPrefix("http://") || address.hasPrefix("https://") else { return RemoteKeyAnswer(problem: "Use an address that starts with http:// or https://, like http://127.0.0.1:11434.") }
+                one.shown = address
+            } else {
+                guard let key, key.count >= 16, key.hasPrefix(begins) else { return RemoteKeyAnswer(problem: begins.isEmpty ? "That is too short to be a key." : "A key of \(one.name) starts with \(begins).") }
+                (one.shown, one.endsSignIn) = (agent == "codex" ? "Kept by Codex" : begins + "\u{2026}" + key.suffix(4), nil)
+            }
+        }
+        keys[agent]?.services[at] = one
+        return RemoteKeyAnswer()
+    }
+    private func saySettings() {
+        guard followsSettings else { return }
+        settings.agents = Self.agents.map { kind, name in
+            RemoteAgentSettings.Agent(kind: kind, name: name, options: (usual[kind] ?? []).map { option in
+                var option = option
+                if option.kind == "mode", let free = freeModes[kind] { option.value = free }
+                return option
+            }, keepsOwnMode: settings.agent(kind)?.keepsOwnMode, keys: keys[kind])
+        }
+        line?.send(.settings(settings))
+    }
     private func sayUsual() {
         for (agent, options) in usual {
-            line?.send(.options(RemoteOptions(agent: agent, options: options)))
+            line?.send(.options(RemoteOptions(agent: agent, options: options.map { option in
+                var option = option
+                if option.kind == "mode" { option.usual = freeModes[agent] }
+                return option
+            })))
             line?.send(.commands(RemoteAgentCommands(agent: agent, commands: Self.commands)))
         }
     }
@@ -777,6 +888,51 @@ public final class PhoneDemo: @unchecked Sendable {
                     if index == words.count - 1 { chat.state.status = "ready" }
                 }
             }
+        }
+    }
+
+    /// As a real turn goes: steps, words that come a few at a time, more steps, more words.
+    private func talk(in id: UUID) {
+        let words = PhoneDemoKinds.long, turn = turns[id, default: 0] + 1
+        turns[id] = turn
+        var at = 0.0
+        func then(after seconds: Double, _ body: @escaping @Sendable (inout RemoteChat) -> Void) {
+            at += seconds
+            queue.asyncAfter(deadline: .now() + at) { [weak self] in
+                guard let self, turns[id] == turn else { return }
+                change(id) { body(&$0) }
+            }
+        }
+        then(after: 0) { chat in
+            for index in chat.entries.indices {
+                chat.entries[index].isStreaming = nil
+                chat.entries[index].activity?.isRunning = false
+            }
+            chat.state.status = "working"
+            chat.state.turnSeconds = 0
+        }
+        for _ in 0..<3 {
+            for step in 1...3 {
+                then(after: 0.9) { chat in
+                    let last = chat.entries.last, isOn = last?.activity?.isRunning == true, number = (last?.id ?? 0) + (isOn ? 0 : 1)
+                    let all = Self.activity(number, "Read Sources/App.swift", "Run swift test", "Edit Sources/Ink.swift")
+                    var entry = all
+                    entry.activity = RemoteActivity(tools: Array((all.activity?.tools ?? []).prefix(step)), isRunning: step < 3)
+                    if isOn { chat.entries[chat.entries.count - 1] = entry } else { chat.entries.append(entry) }
+                }
+            }
+            for count in stride(from: 6, through: words.count + 5, by: 6) {
+                then(after: 0.12) { chat in
+                    let last = chat.entries.last, isOn = last?.isStreaming == true
+                    var entry = Self.entry((last?.id ?? 0) + (isOn ? 0 : 1), "agent", words.prefix(count).joined(separator: " "))
+                    entry.isStreaming = count >= words.count ? nil : true
+                    if isOn { chat.entries[chat.entries.count - 1] = entry } else { chat.entries.append(entry) }
+                }
+            }
+        }
+        then(after: 0.3) { chat in
+            chat.state.status = "ready"
+            chat.state.turnSeconds = nil
         }
     }
     #endif

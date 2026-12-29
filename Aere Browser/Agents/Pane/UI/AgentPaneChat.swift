@@ -74,6 +74,8 @@ struct AgentPaneEntry: Equatable {
     var isOnCard = false
     /// (Codex's questions) A `.user` message that went into a running turn from a card: no turn began with it.
     var joinedTurn = false
+    /// (2026-12-29) `RemoteEntry.foldsAnswer`: Aere's note to a coordinator while other threads still work.
+    var foldsAnswer = false
 }
 
 /// (2026-12-17, forwarded messages) What goes with a message of the person's that the coordinator forwards to a thread:
@@ -687,7 +689,7 @@ final class AgentPaneChat {
     var unsentDraft: String?
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
     /// doesn't know them); shown first in a chat that starts again.
-    var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?)]?
+    var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool)]?
     /// (2026-12-16) The saved rows are in (`showSavedEntries`), before the agent started: nothing it replays is drawn.
     private var showsSavedEntries = false
     private var hadSavedEntries = false
@@ -1959,6 +1961,7 @@ final class AgentPaneChat {
                 appendEntry(row.kind)
                 entries[entries.count - 1].from = row.from
                 entries[entries.count - 1].isReplayed = row.isReplayed
+                entries[entries.count - 1].foldsAnswer = row.foldsAnswer
             }
         }
         dropReplayedEntries()
@@ -2028,6 +2031,18 @@ final class AgentPaneChat {
 
     /// (PR 4) The session's folder as last sent to the agent.
     var sessionWorkingFolder: String? { sessionCwd }
+
+    /// (2026-12-29) Whether the agent's shell is still in that folder.
+    private(set) var shellPlace = ProjectShellPlace()
+
+    /// (2026-12-29) In a mode that only reads or plans, or on the way from one to another.
+    var onlyReads: Bool {
+        let modes = [AgentPanePermissionDefault.option(in: configOptions), permissionOption].compactMap { $0 }
+        return modes.contains { mode in
+            mode.id == changingOption || AgentModeLook(value: mode.currentValue, name: mode.currentName) == .reads
+                || mode.choices.contains { $0.value == mode.currentValue && $0.description == CodexAppServerClient.ownReadOnlyDetail }
+        }
+    }
 
     /// (PR 97 review) Whether the newest message in the chat is the person's own (not one from another agent).
     /// (2026-12-17) A message of the person's that the coordinator forwarded counts: their own words, sent on once
@@ -2532,6 +2547,7 @@ final class AgentPaneChat {
             entries[entries.count - 1].from = item.from
             entries[entries.count - 1].note = item.note
             entries[entries.count - 1].typed = item.typed
+            entries[entries.count - 1].foldsAnswer = item.folds
         }
         if isCoordinator { ProjectDeletion.pendingThreads.keys.forEach(setCardsAside) }
         savedEntryCount = entries.count
@@ -4199,7 +4215,11 @@ final class AgentPaneChat {
             startBackgroundTimer()
         }
         let waitsForBackground = isWorkingInBackground
-        if !isOnScreen(), !waitsForBackground { hasUnseenFinish = true }
+        // (2026-12-29) What a coordinator writes while other threads still work is folded: nothing to look at yet.
+        let isFolded = isCoordinator && lastTurnWentWell && entries.last { switch $0.kind { case .agent, .user: true; default: false } }.map { last in
+            last.foldsAnswer || ProjectNoteLine.foldedAnswers(entries).contains(last.id)
+        } ?? false
+        if !isOnScreen(), !waitsForBackground, !isFolded { hasUnseenFinish = true }
         releaseSlot()
         cancelAllPermissions(client)
         // (2026-12-13) The chooser's "2 h ago" counts from the last turn, not the chat's start.
@@ -4736,6 +4756,11 @@ final class AgentPaneChat {
         eventsHandled += 1
         lastEventAt = .now
         guard phase != .closed else { return }
+        // (Also the steps of a session that is opened again.)
+        switch event {
+        case .toolCall(let call), .toolCallUpdate(let call): shellPlace.note(call, folder: sessionCwd ?? resume?.cwd ?? workplace.workingFolder?.path)
+        default: break
+        }
         if isWaking || hidesReplay {
             // (Project Spaces, step 1) The agent replays the transcript the chat already shows: only its settings,
             // commands, the end of the replay and a failure count.
@@ -5440,6 +5465,16 @@ final class AgentPaneChat {
         while !revealBacklog.isEmpty, phase == .running, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    /// (2026-12-29) Whether what is answered to Aere's note `id` is folded into its line.
+    func setFoldsAnswer(_ folds: Bool, to id: Int) {
+        guard let note = entries.firstIndex(where: { $0.id == id }), entries[note].foldsAnswer != folds else { return }
+        entries[note].foldsAnswer = folds
+        // (The rows of the answers are drawn anew with it.)
+        for index in note..<entries.count { markDirty(index) }
+        ProjectCoordinator.persist(self)
+        if !folds, !isOnScreen() { hasUnseenFinish = true }
     }
 
     private func markDirty(_ index: Int) {
