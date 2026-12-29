@@ -66,6 +66,8 @@ public actor ACPClient: AgentChatClient {
     private var isChangingFolders = false
     /// What the person picked meanwhile: it goes before what the session had.
     private var pickedMeanwhile: [String: String] = [:]
+    /// Those that the agent has yet to answer: `configOptions` still has what was there before.
+    private var picksOnTheirWay: [String: [String]] = [:]
     private var started = false
     private var exitedEmitted = false
     private var closed = false
@@ -443,7 +445,7 @@ public actor ACPClient: AgentChatClient {
         if params["additionalDirectories"] == nil { params["additionalDirectories"] = [String]() }
         addExtras(options, to: &params)
         let before = configOptions
-        pickedMeanwhile = [:]
+        pickedMeanwhile = picksOnTheirWay.compactMapValues(\.last)
         isChangingFolders = true
         defer {
             isChangingFolders = false
@@ -520,7 +522,14 @@ public actor ACPClient: AgentChatClient {
 
     public func setConfigOption(_ configID: String, value: String) async throws -> [AgentChatConfigOption] {
         if isChangingFolders { pickedMeanwhile[configID] = value }
-        return try await set(configID, to: value)
+        picksOnTheirWay[configID, default: []].append(value)
+        defer { if let index = picksOnTheirWay[configID]?.firstIndex(of: value) { picksOnTheirWay[configID]?.remove(at: index) } }
+        do {
+            return try await set(configID, to: value)
+        } catch {
+            if pickedMeanwhile[configID] == value { pickedMeanwhile[configID] = nil }
+            throw error
+        }
     }
 
     private func set(_ configID: String, to value: String) async throws -> [AgentChatConfigOption] {

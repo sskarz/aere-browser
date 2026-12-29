@@ -55,7 +55,7 @@ extension AgentPaneUnitTests {
         try await ask(client, "Hello")
         for (number, mode) in ["plan", "acceptEdits", "plan"].enumerated() {
             async let change = client.changeFolders(number % 2 == 0 ? [one] : [])
-            try await Task.sleep(for: .milliseconds(number))
+            for _ in 0..<number * 50 { await Task.yield() }
             _ = try await client.setConfigOption("mode", value: mode)
             _ = try await change
             let now = try await client.setConfigOption("model", value: "haiku").first { $0.id == "mode" }?.currentValue
