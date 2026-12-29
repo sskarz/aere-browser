@@ -1,0 +1,92 @@
+//
+//  ArtifactDesignUnitTests.swift
+//  Aere BrowserUnitTests
+//
+//  What a design's design.json says, what its dials do to a page, and the person's changes put onto what an agent saved meanwhile. The cases
+//  are the canvas's own (Canvas/design-cases.json), so both read the file alike. Runs on Linux too (phone/Kit).
+//
+
+@testable import AereAgentKit
+import Foundation
+import XCTest
+
+final class ArtifactDesignUnitTests: XCTestCase {
+    private func cases() throws -> [String: Any] {
+        var root = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath()
+        for _ in 0..<3 { root.deleteLastPathComponent() }
+        let file = root.appendingPathComponent("Aere Browser/Agents/Artifacts/Canvas/design-cases.json")
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+    }
+
+    private func list(_ name: String) throws -> [[String: Any]] {
+        let found = try XCTUnwrap(cases()[name] as? [[String: Any]])
+        XCTAssertFalse(found.isEmpty)
+        return found
+    }
+
+    private func data(_ value: Any?) throws -> Data { try JSONSerialization.data(withJSONObject: XCTUnwrap(value)) }
+
+    func testTheCanvasAndAereReadADesignAlike() throws {
+        for one in try list("designs") {
+            let design = ArtifactDesign(reading: try data(one["given"]))
+            XCTAssertEqual(String(decoding: design.data, as: UTF8.self).components(separatedBy: "\n"), one["written"] as? [String], "\(one["name"] ?? "")")
+            XCTAssertEqual(ArtifactDesign(reading: design.data), design)
+        }
+        for broken in ["", "{", "[]", "3", "null", "{\"frames\":{}}", "{\"frames\":[3,null,[]]}"] {
+            XCTAssertEqual(ArtifactDesign(reading: Data(broken.utf8)), ArtifactDesign())
+        }
+    }
+
+    func testDialsDoTheSameToAPageAsOnTheCanvas() throws {
+        for one in try list("dials") {
+            let found = ArtifactDesign(reading: try data(["dials": one["dials"]])).dialled
+            XCTAssertEqual(found.css, one["css"] as? String, "\(one["name"] ?? "")")
+            XCTAssertEqual(found.attributes, one["attributes"] as? [String: String], "\(one["name"] ?? "")")
+        }
+    }
+
+    func testTheDialsGoBeforeThePage() throws {
+        let design = ArtifactDesign(reading: Data(#"{"dials":[{"id":"card","kind":"switch","value":false},{"id":"round","kind":"range","value":9,"unit":"px"}]}"#.utf8))
+        XCTAssertEqual(design.dialledHTML, #"<html data-card="off"><style data-aere-own>:root:root:root{--round:9px}</style>"#)
+        XCTAssertEqual(ArtifactDesign().dialledHTML, "")
+    }
+
+    func testOnlyPagesOfItsOwnAreFrames() throws {
+        let files = try XCTUnwrap(cases()["files"] as? [String: [String]])
+        for name in try XCTUnwrap(files["yes"]) { XCTAssertTrue(ArtifactDesign.isFile(name), name) }
+        for name in try XCTUnwrap(files["no"]) { XCTAssertFalse(ArtifactDesign.isFile(name), name) }
+    }
+
+    func testThePersonsChangesAndTheAgentsBothStay() throws {
+        for one in try list("merges") {
+            let theirs = try data(one["theirs"]), mine = try data(one["mine"])
+            var files = [ArtifactDesign.file: theirs]
+            for name in ["a", "b", "c"] { files["\(name).html"] = Data() }
+            let result = ArtifactDesign.applying(.init(design: mine), base: try data(one["base"]), to: files)
+            XCTAssertEqual(result[ArtifactDesign.file], ArtifactDesign(reading: try data(one["result"])).data, "\(one["name"] ?? "")")
+        }
+    }
+
+    func testAChangeToTheNewestVersionIsTakenAsItIs() throws {
+        let files = ["page.html": Data("old".utf8), "logo.png": Data([1]), ArtifactDesign.file: ArtifactDesign.files(page: Data())[ArtifactDesign.file]!]
+        var design = ArtifactDesign(reading: files[ArtifactDesign.file])
+        design.add("pay.html")
+        design.frames[0].x = 40
+        let change = ArtifactDesign.Change(design: design.data, files: ["page.html": Data("new".utf8), "pay.html": Data("pay".utf8), "../x.html": Data(), "logo.png": nil])
+        let result = ArtifactDesign.applying(change, base: files[ArtifactDesign.file], to: files)
+        XCTAssertEqual(result, ["page.html": Data("new".utf8), "pay.html": Data("pay".utf8), "logo.png": Data([1]), ArtifactDesign.file: design.data])
+        // A frame whose page was deleted goes with it.
+        let less = ArtifactDesign.applying(.init(design: design.data, files: ["pay.html": nil]), base: design.data, to: result)
+        XCTAssertNil(less["pay.html"])
+        XCTAssertEqual(ArtifactDesign(reading: less[ArtifactDesign.file]).frames.map(\.file), ["page.html"])
+    }
+
+    func testANewPageStandsToTheRightOfTheOthers() {
+        var design = ArtifactDesign(reading: ArtifactDesign.files(page: Data())[ArtifactDesign.file])
+        XCTAssertEqual(design.frames.map(\.name), ["Page"])
+        XCTAssertTrue(design.add("screens/pay.html", width: 390, height: 844))
+        XCTAssertFalse(design.add("screens/pay.html"))
+        XCTAssertFalse(design.add("notes.txt"))
+        XCTAssertEqual(design.frames[1], .init(id: "pay", name: "Pay", file: "screens/pay.html", width: 390, x: 1_376, y: 0, height: 844))
+    }
+}

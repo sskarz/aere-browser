@@ -1,0 +1,415 @@
+//
+//  ArtifactDesign.swift
+//  AereAgentKit
+//
+//  A design (docs/features/designs.md): frames, each an HTML page of its own, on one canvas. Its design.json says where they stand, and holds
+//  the person's notes and lines and the agent's dials. The canvas that draws it (Artifacts/Canvas/canvas-design.js) reads the file by the
+//  same rules; both are held to Canvas/design-cases.json.
+//
+//  An agent writes design.json, so nothing in it is trusted: `init(reading:)` keeps only what can be drawn, and never fails.
+//
+
+import Foundation
+
+nonisolated public struct ArtifactDesign: Equatable, Sendable {
+    public static let file = "design.json"
+    public static let gap = 96.0
+
+    nonisolated enum Most {
+        static let frames = 40, notes = 100, lines = 400, points = 4_000, dials = 24, options = 12, name = 60, words = 2_000, bytes = 4_000_000
+        static let side = 20_000.0, place = 200_000.0
+    }
+
+    public struct Frame: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var name: String
+        /// The page in it: "page.html", "screens/pay.html".
+        public var file: String
+        public var width: Double
+        public var x: Double
+        public var y: Double
+        /// Nil: as tall as its page.
+        public var height: Double?
+    }
+
+    public struct Note: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var x: Double, y: Double, width: Double, height: Double
+        public var text: String
+    }
+
+    public struct Line: Equatable, Sendable, Identifiable {
+        public var id: String
+        /// x, y, x, y…
+        public var points: [Double]
+    }
+
+    /// Something the agent made adjustable in this design.
+    public struct Dial: Equatable, Sendable, Identifiable {
+        public enum Kind: Equatable, Sendable {
+            case color(String, options: [String])
+            case range(Double, min: Double, max: Double, step: Double, unit: String)
+            case toggle(Bool)
+            case choice(String, options: [String])
+        }
+        public var id: String
+        public var name: String
+        public var kind: Kind
+    }
+
+    public var frames: [Frame] = []
+    public var notes: [Note] = []
+    public var lines: [Line] = []
+    public var dials: [Dial] = []
+
+    public init() {}
+
+    // MARK: Reading
+
+    public init(reading data: Data?) {
+        var raw: [String: JSON] = [:]
+        if let data, data.count <= Most.bytes, case .object(let found)? = try? JSONDecoder().decode(JSON.self, from: data) { raw = found }
+        self.init(raw)
+    }
+
+    private init(_ raw: [String: JSON]) {
+        var taken = Set<String>(), files = Set<String>()
+        var right = 0.0
+        for item in Self.items(raw["frames"], Most.frames) {
+            guard let file = item["file"]?.text, Self.isFile(file), files.insert(file).inserted else { continue }
+            let plain = Self.plainName(file)
+            let id = Self.free(item["id"]?.text.flatMap { Self.isID($0) ? $0 : nil } ?? Self.id(from: plain), &taken)
+            let width = Self.whole(Self.number(item["width"], 40, Most.side) ?? 1_280)
+            var height: Double?
+            if let given = item["height"], given != .null { height = Self.whole(Self.number(given, 40, Most.side) ?? 800) }
+            let x = Self.whole(Self.number(item["x"], -Most.place, Most.place) ?? right)
+            let y = Self.whole(Self.number(item["y"], -Most.place, Most.place) ?? 0)
+            right = max(right, x + width + Self.gap)
+            let name = Self.line(item["name"], Most.name)
+            frames.append(Frame(id: id, name: name.isEmpty ? plain : name, file: file, width: width, x: x, y: y, height: height))
+        }
+        for item in Self.items(raw["notes"], Most.notes) {
+            func at(_ key: String) -> Double { Self.whole(Self.number(item[key], -Most.place, Most.place) ?? 0) }
+            notes.append(Note(id: Self.free(item["id"]?.text.flatMap { Self.isID($0) ? $0 : nil } ?? "note", &taken), x: at("x"), y: at("y"),
+                              width: Self.whole(Self.number(item["width"], 80, 2_000) ?? 240), height: Self.whole(Self.number(item["height"], 60, 2_000) ?? 180),
+                              text: Self.cut(item["text"]?.text ?? "", Most.words)))
+        }
+        for item in Self.items(raw["lines"], Most.lines) {
+            guard case .array(let given)? = item["points"] else { continue }
+            let points = given.prefix(Most.points).compactMap(\.number)
+            guard points.count == min(given.count, Most.points), points.count >= 4, points.count % 2 == 0,
+                  points.allSatisfy({ abs($0) <= Most.place }) else { continue }
+            lines.append(Line(id: Self.free(item["id"]?.text.flatMap { Self.isID($0) ? $0 : nil } ?? "line", &taken), points: points))
+        }
+        var names = Set<String>()
+        for item in Self.items(raw["dials"], Most.dials) {
+            guard let id = item["id"]?.text, Self.isID(id), !names.contains(id), let kind = Self.dial(item) else { continue }
+            names.insert(id)
+            let name = Self.line(item["name"], Most.name)
+            dials.append(Dial(id: id, name: name.isEmpty ? id : name, kind: kind))
+        }
+    }
+
+    private static func dial(_ item: [String: JSON]) -> Dial.Kind? {
+        var options: [String] = []
+        if case .array(let given)? = item["options"] { options = Array(given.compactMap(\.text).prefix(Most.options)) }
+        switch item["kind"]?.text {
+        case "color":
+            options = options.filter(isColour)
+            guard let value = item["value"]?.text.flatMap({ isColour($0) ? $0 : nil }) ?? options.first else { return nil }
+            return .color(value, options: options)
+        case "range":
+            let low = number(item["min"], -10_000, 10_000) ?? 0, high = number(item["max"], -10_000, 10_000) ?? 100
+            guard high > low else { return nil }
+            let unit = item["unit"]?.text ?? ""
+            let isUnit = unit == "%" || (unit.utf8.count <= 4 && unit.utf8.allSatisfy(isLetter))
+            return .range(number(item["value"], low, high) ?? low, min: low, max: high, step: min(high - low, max(0.001, item["step"]?.number ?? 1)),
+                          unit: isUnit ? unit : "")
+        case "switch":
+            return .toggle(item["value"] != .bool(false))
+        case "choice":
+            options = options.map { line(.string($0), 40) }.filter { option in
+                !option.isEmpty && option.unicodeScalars.allSatisfy { isWordCharacter($0) || " ._-".unicodeScalars.contains($0) }
+            }
+            guard options.count >= 2 else { return nil }
+            let value = item["value"]?.text ?? ""
+            return .choice(options.contains(value) ? value : options[0], options: options)
+        default:
+            return nil
+        }
+    }
+
+    // MARK: Writing
+
+    /// As the canvas writes it: one thing to a line.
+    public var data: Data { Data(text.utf8) }
+
+    var text: String {
+        func part(_ name: String, _ items: [Fields]) -> String {
+            items.isEmpty ? "  \"\(name)\": []" : "  \"\(name)\": [\n" + items.map { "    " + JSON.written($0) }.joined(separator: ",\n") + "\n  ]"
+        }
+        let parts = fields
+        return "{\n" + parts.filter { $0.name == "frames" || !$0.items.isEmpty }.map { part($0.name, $0.items) }.joined(separator: ",\n") + "\n}\n"
+    }
+
+    fileprivate typealias Fields = [(key: String, value: JSON)]
+
+    private var fields: [(name: String, items: [Fields])] {
+        [("frames", frames.map { frame in
+            [("id", .string(frame.id)), ("name", .string(frame.name)), ("file", .string(frame.file)), ("width", .number(frame.width)),
+             ("x", .number(frame.x)), ("y", .number(frame.y))] + (frame.height.map { [("height", .number($0))] } ?? [])
+        }),
+        ("notes", notes.map { note in
+            [("id", .string(note.id)), ("x", .number(note.x)), ("y", .number(note.y)), ("width", .number(note.width)), ("height", .number(note.height)),
+             ("text", .string(note.text))]
+        }),
+        ("lines", lines.map { [("id", .string($0.id)), ("points", .array($0.points.map(JSON.number)))] }),
+        ("dials", dials.map { dial in
+            let start: Fields = [("id", .string(dial.id)), ("name", .string(dial.name))]
+            switch dial.kind {
+            case .color(let value, let options):
+                return start + [("kind", .string("color")), ("options", .array(options.map(JSON.string))), ("value", .string(value))]
+            case .range(let value, let low, let high, let step, let unit):
+                return start + [("kind", .string("range")), ("min", .number(low)), ("max", .number(high)), ("step", .number(step)), ("unit", .string(unit)),
+                                ("value", .number(value))]
+            case .toggle(let isOn): return start + [("kind", .string("switch")), ("value", .bool(isOn))]
+            case .choice(let value, let options):
+                return start + [("kind", .string("choice")), ("options", .array(options.map(JSON.string))), ("value", .string(value))]
+            }
+        })]
+    }
+
+    // MARK: Changing
+
+    /// The files of a design made of one page.
+    public static func files(page: Data) -> [String: Data] {
+        var design = Self()
+        design.add("page.html")
+        return ["page.html": page, file: design.data]
+    }
+
+    /// A frame for `file`, to the right of the others. False: it has one, there is no room, or it isn't a page.
+    @discardableResult
+    public mutating func add(_ file: String, name: String? = nil, width: Double = 1_280, height: Double? = nil) -> Bool {
+        guard Self.isFile(file), !frames.contains(where: { $0.file == file }), frames.count < Most.frames else { return false }
+        var taken = Set(frames.map(\.id) + notes.map(\.id) + lines.map(\.id))
+        let plain = Self.plainName(file)
+        let given = Self.line(.string(name ?? ""), Most.name)
+        frames.append(Frame(id: Self.free(Self.id(from: plain), &taken), name: given.isEmpty ? plain.prefix(1).uppercased() + plain.dropFirst() : given, file: file,
+                            width: width, x: frames.map { $0.x + $0.width + Self.gap }.max() ?? 0, y: frames.map(\.y).min() ?? 0, height: height))
+        return true
+    }
+
+    /// What the person changed on the canvas: the whole design.json, and the files that changed (nil: gone).
+    public struct Change: Equatable, Sendable {
+        public var design: Data
+        public var files: [String: Data?]
+        public init(design: Data, files: [String: Data?] = [:]) {
+            self.design = design
+            self.files = files
+        }
+    }
+
+    /// `files` (the newest version's) with the person's change in them. `base` is the design.json the canvas was showing: where another one was
+    /// saved since, both stay, thing by thing, and where both changed the same the person's counts.
+    public static func applying(_ change: Change, base: Data?, to files: [String: Data]) -> [String: Data] {
+        var files = files
+        for (name, data) in change.files where isFile(name) { files[name] = data }
+        var design = Self(reading: change.design)
+        if let base, let theirs = files[file], theirs != base { design = merged(base: Self(reading: base), mine: design, theirs: Self(reading: theirs)) }
+        design.frames.removeAll { files[$0.file] == nil }
+        files[file] = design.data
+        return files
+    }
+
+    static func merged(base: Self, mine: Self, theirs: Self) -> Self {
+        var raw: [String: JSON] = [:]
+        for ((old, own), new) in zip(zip(base.fields, mine.fields), theirs.fields) {
+            func byID(_ items: [Fields]) -> [String: [String: JSON]] {
+                Dictionary(items.map { ($0[0].value.text ?? "", Dictionary($0.map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first })) }, uniquingKeysWith: { first, _ in first })
+            }
+            let before = byID(old.items), ours = byID(own.items), after = byID(new.items)
+            func both(_ id: String) -> [String: JSON]? {
+                guard let mine = ours[id] else { return before[id] == nil ? after[id] : nil }  // (gone: the person deleted it)
+                guard var result = after[id] else { return mine == before[id] ? nil : mine }  // (the agent deleted it, and the person didn't touch it)
+                for key in Set(mine.keys).union(before[id]?.keys ?? [:].keys) where mine[key] != before[id]?[key] { result[key] = mine[key] }
+                return result
+            }
+            let ids = new.items.compactMap { $0[0].value.text }
+            raw[new.name] = .array((ids + own.items.compactMap { $0[0].value.text }.filter { after[$0] == nil }).compactMap(both).map(JSON.object))
+        }
+        return Self(raw)
+    }
+
+    // MARK: Dials on a page
+
+    /// What the dials do to a page: custom properties (`var(--round)`), and for switches and choices an attribute on <html>
+    /// (`html[data-card="off"]`). Three times `:root`, so that a page's own defaults don't win.
+    public var dialled: (css: String, attributes: [String: String]) {
+        var styles: [String] = [], attributes: [String: String] = [:]
+        for dial in dials {
+            switch dial.kind {
+            case .color(let value, _): styles.append("--\(dial.id):\(value)")
+            case .range(let value, _, _, _, let unit): styles.append("--\(dial.id):\(JSON.text(value))\(unit)")
+            case .toggle(let isOn): attributes["data-\(dial.id.lowercased())"] = isOn ? "on" : "off"
+            case .choice(let value, _): attributes["data-\(dial.id.lowercased())"] = value
+            }
+        }
+        return (styles.isEmpty ? "" : ":root:root:root{\(styles.joined(separator: ";"))}", attributes)
+    }
+
+    /// The same as HTML that goes before a page's own (after its doctype). An <html> tag that comes later only adds the attributes that aren't
+    /// there yet, so these count. "" without dials.
+    public var dialledHTML: String {
+        let (css, attributes) = dialled
+        let words = attributes.sorted { $0.key < $1.key }.map { " \($0.key)=\"\($0.value)\"" }.joined()  // (letters, digits, space, "._-")
+        return (words.isEmpty ? "" : "<html\(words)>") + (css.isEmpty ? "" : "<style data-aere-own>\(css)</style>")
+    }
+
+    // MARK: What may be in it
+
+    /// A page of the design's own: "page.html", "screens/pay.html".
+    public static func isFile(_ name: String) -> Bool {
+        let low = name.lowercased()
+        guard name.utf16.count <= 200, low.hasSuffix(".html") || low.hasSuffix(".htm"),
+              !name.unicodeScalars.contains(where: { "\\:?#%".unicodeScalars.contains($0) || isUnseen($0) }) else { return false }
+        return name.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && !$0.hasPrefix(".") }
+    }
+
+    /// A colour as CSS writes it, and nothing more: it is put into a page's style.
+    static func isColour(_ value: String) -> Bool {
+        guard value.utf16.count <= 60 else { return false }
+        let low = value.lowercased().utf8
+        guard value.utf8.allSatisfy({ $0 < 0x80 }) else { return false }
+        if low.first == UInt8(ascii: "#") {
+            return [4, 5, 7, 9].contains(low.count) && low.dropFirst().allSatisfy { isDigit($0) || (0x61...0x66).contains($0) }
+        }
+        if let open = low.firstIndex(of: UInt8(ascii: "(")) {
+            let inside = low[low.index(after: open)...]
+            return ["rgb", "rgba", "hsl", "hsla", "oklch", "oklab", "lab", "lch"].contains(String(low[..<open]) ?? "") && inside.last == UInt8(ascii: ")")
+                && inside.dropLast().allSatisfy { isDigit($0) || isLetter($0) || ".,%/ +-".utf8.contains($0) }
+        }
+        return (3...24).contains(low.count) && low.allSatisfy(isLetter)
+    }
+
+    private static func isDigit(_ byte: UInt8) -> Bool { (0x30...0x39).contains(byte) }
+    private static func isLetter(_ byte: UInt8) -> Bool { (0x61...0x7A).contains(byte) || (0x41...0x5A).contains(byte) }
+
+    static func isID(_ value: String) -> Bool {
+        (1...40).contains(value.utf8.count) && value.utf8.first.map(isLetter) == true && value.utf8.allSatisfy { isLetter($0) || isDigit($0) || $0 == UInt8(ascii: "-") }
+    }
+
+    private static func isUnseen(_ scalar: Unicode.Scalar) -> Bool {
+        [.control, .format].contains(scalar.properties.generalCategory)
+    }
+
+    private static func isWordCharacter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter, .decimalNumber, .letterNumber, .otherNumber: true
+        default: false
+        }
+    }
+
+    private static func plainName(_ file: String) -> String {
+        let last = file.split(separator: "/").last.map(String.init) ?? file
+        return last.lastIndex(of: ".").map { String(last[..<$0]) } ?? last
+    }
+
+    private static func id(from plain: String) -> String {
+        var id = ""
+        for byte in plain.lowercased().unicodeScalars {
+            if byte.isASCII, isLetter(UInt8(byte.value)) || isDigit(UInt8(byte.value)) { id.unicodeScalars.append(byte) } else if !id.hasSuffix("-") { id += "-" }
+        }
+        id = String(id.drop { !$0.isLetter })
+        while id.hasSuffix("-") { id.removeLast() }
+        id = String(id.prefix(30))
+        return id.isEmpty ? "frame" : id
+    }
+
+    private static func free(_ wanted: String, _ taken: inout Set<String>) -> String {
+        var id = wanted, count = 2
+        while taken.contains(id) {
+            id = "\(wanted)-\(count)"
+            count += 1
+        }
+        taken.insert(id)
+        return id
+    }
+
+    private static func items(_ value: JSON?, _ limit: Int) -> [[String: JSON]] {
+        guard case .array(let list)? = value else { return [] }
+        return Array(list.lazy.compactMap { if case .object(let item) = $0 { item } else { nil } }.prefix(limit))
+    }
+
+    private static func number(_ value: JSON?, _ low: Double, _ high: Double) -> Double? {
+        value?.number.map { min(high, max(low, $0)) }
+    }
+
+    /// As JavaScript rounds.
+    private static func whole(_ value: Double) -> Double { (value + 0.5).rounded(.down) }
+
+    /// On one line, without what doesn't show.
+    private static func line(_ value: JSON?, _ limit: Int) -> String {
+        var kept = String.UnicodeScalarView()
+        var wasUnseen = false
+        for scalar in (value?.text ?? "").unicodeScalars {
+            let isGone = isUnseen(scalar) || [.lineSeparator, .paragraphSeparator].contains(scalar.properties.generalCategory)
+            if !isGone { kept.append(scalar) } else if !wasUnseen { kept.append(" ") }
+            wasUnseen = isGone
+        }
+        return cut(String(kept).trimmingCharacters(in: .whitespacesAndNewlines), limit)
+    }
+
+    /// At most `limit` of JavaScript's characters.
+    private static func cut(_ text: String, _ limit: Int) -> String {
+        guard text.utf16.count > limit else { return text }
+        var kept = String.UnicodeScalarView(), count = 0
+        for scalar in text.unicodeScalars {
+            count += scalar.value > 0xFFFF ? 2 : 1
+            guard count <= limit else { break }
+            kept.append(scalar)
+        }
+        return String(kept)
+    }
+}
+
+/// Any JSON.
+nonisolated private enum JSON: Equatable, Sendable, Decodable {
+    case null, bool(Bool), number(Double), string(String), array([JSON]), object([String: JSON])
+
+    init(from decoder: any Decoder) throws {
+        let box = try decoder.singleValueContainer()
+        if box.decodeNil() { self = .null }
+        else if let value = try? box.decode(Bool.self) { self = .bool(value) }
+        else if let value = try? box.decode(Double.self) { self = .number(value) }
+        else if let value = try? box.decode(String.self) { self = .string(value) }
+        else if let value = try? box.decode([JSON].self) { self = .array(value) }
+        else { self = .object(try box.decode([String: JSON].self)) }
+    }
+
+    var text: String? { if case .string(let value) = self { value } else { nil } }
+    var number: Double? { if case .number(let value) = self, value.isFinite { value } else { nil } }
+
+    /// Without a point where there is nothing after it.
+    static func text(_ value: Double) -> String {
+        value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : "\(value)"
+    }
+
+    static func written(_ fields: [(key: String, value: JSON)]) -> String {
+        "{" + fields.map { "\"\($0.key)\":\($0.value.written)" }.joined(separator: ",") + "}"
+    }
+
+    private var written: String {
+        switch self {
+        case .null: return "null"
+        case .bool(let value): return value ? "true" : "false"
+        case .number(let value): return Self.text(value)
+        case .string(let value):
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .withoutEscapingSlashes
+            return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
+        case .array(let list): return "[" + list.map(\.written).joined(separator: ",") + "]"
+        case .object(let fields): return Self.written(fields.sorted { $0.key < $1.key }.map { ($0.key, $0.value) })
+        }
+    }
+}

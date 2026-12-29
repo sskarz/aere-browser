@@ -46,7 +46,13 @@ const canvas = (() => {
   it.changed = (listener) => listeners.push(listener);
   let isDue = false;
   /// Everything around the frames is drawn again, once per frame of the screen.
-  it.draw = () => { if (!isDue) { isDue = true; requestAnimationFrame(() => { isDue = false; place(); for (const listener of listeners) listener(); }); } };
+  it.draw = () => { if (!isDue) { isDue = true; soon(() => { isDue = false; place(); for (const listener of listeners) listener(); stand(); }); } };
+
+  /// Says on the page that everything stands (`aereReady`): who takes a picture of it waits for that.
+  const stand = () => {
+    if (!it.isLoaded || document.documentElement.dataset.aereReady) return;
+    if (it.design.frames.every((frame) => { const part = it.pages.get(frame.id); return part && (part.isReady || typeof it.files[frame.file] !== 'string'); })) document.documentElement.dataset.aereReady = '1';
+  };
 
   // MARK: Places
 
@@ -82,7 +88,7 @@ const canvas = (() => {
     if (!only) all.push(...it.design.notes.map((note) => [note.x, note.y, note.x + note.width, note.y + note.height]));
     if (!all.length || !b.width) { it.setView(b.width / 2, b.height / 2, 0.5, false); it.isFitted = true; return; }
     const [l, t, r, d] = [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...all.map((item) => item[k])));
-    const side = it.isPhone ? 20 : 40, top = it.isPhone ? 40 : 56, bottom = it.isPhone ? 24 : 92, width = b.width - it.inset;
+    const side = it.isPhone ? 20 : 40, top = it.isPhone ? 40 : 56, bottom = it.isStill ? 40 : it.isPhone ? 24 : 92, width = b.width - it.inset;
     const zoom = Math.min((width - side * 2) / (r - l), (b.height - top - bottom) / (d - t), 1);
     const wide = (r - l) * zoom, tall = (d - t) * zoom;
     it.setView((width - wide) / 2 - l * zoom, (it.isPhone ? top : top + Math.max(0, (b.height - top - bottom - tall) / 2)) - t * zoom, zoom, false);
@@ -148,6 +154,7 @@ const canvas = (() => {
         const at = it.frame(frame.id);
         if (!at) return;
         part.isBlank = page.isBlank;
+        part.isReady = true;
         if (at.height === null) {
           const tall = part.isBlank ? 800 : Math.min(Design.most.side, Math.max(40, page.tall || 800));
           if (tall !== part.measured) { part.measured = tall; drawFrame(at, true); if (it.isFitted) it.fit(); }
@@ -474,6 +481,8 @@ const canvas = (() => {
     if (steps && !state.isTheirs) flush();
     it.isLoaded = true;
     if (state.isPhone !== undefined) { it.isPhone = !!state.isPhone; document.documentElement.classList.toggle('phone', it.isPhone); }
+    // Only to be looked at, without a tool in sight: a small picture, a file that is saved.
+    if (state.isStill !== undefined) { it.isStill = !!state.isStill; document.documentElement.classList.toggle('still', it.isStill); }
     if (state.colours) it.colours = state.colours.filter(Design.isColour).slice(0, 8);
     if (state.canEdit !== undefined) it.canEdit = !!state.canEdit;
     if (state.isWorking !== undefined) it.isWorking = !!state.isWorking;

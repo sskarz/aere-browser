@@ -385,6 +385,26 @@ test('looking only: nothing changes', async (lab) => {
   assert.equal((await lab.told('changed')).length, 0);
 }, { state: { canEdit: false } });
 
+test('a small picture: no tools, and it says when all of it stands', async (lab) => {
+  await lab.page.waitForFunction(() => document.documentElement.dataset.aereReady === '1');
+  assert.equal(await lab.js(() => [...document.querySelectorAll('.ui')].filter((el) => el.offsetWidth).length), 0);
+  await lab.shot('still');
+  // The app makes a real one of it.
+  await lab.js(() => aereCanvas.load({ isStill: false, canEdit: true }));
+  await lab.settle();
+  assert.ok(await lab.page.locator('.tools').isVisible());
+  await lab.click('page', 'h1');
+  assert.equal((await lab.picked()).kind, 'Heading');
+}, { state: { canEdit: false, isStill: true } });
+
+test('design.json is read and written as Aere does it', async (lab) => {
+  const cases = JSON.parse(fs.readFileSync(path.join(code, 'design-cases.json'), 'utf8'));
+  for (const one of cases.designs) assert.deepEqual((await lab.js((given) => Design.write(Design.read(given)), one.given)).split('\n'), one.written, one.name);
+  for (const one of cases.dials) assert.deepEqual(await lab.js((dials) => Design.dialled(Design.read({ dials }).dials), one.dials), { css: one.css, attributes: one.attributes }, one.name);
+  for (const name of cases.files.yes) assert.ok(await lab.js((name) => Design.isFile(name), name), name);
+  for (const name of cases.files.no) assert.ok(!await lab.js((name) => Design.isFile(name), name), name);
+});
+
 test('in the dark', async (lab) => { await lab.click('page', 'h1'); await lab.js(() => aereCanvas.panel('look')); await lab.shot('dark'); }, { dark: true });
 
 test('on a phone: a tap picks, the sheet changes it, two fingers zoom', async (lab) => {

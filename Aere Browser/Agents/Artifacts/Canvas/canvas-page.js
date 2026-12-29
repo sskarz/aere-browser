@@ -8,6 +8,15 @@
 //  listener on a document whose scripts are off, not even ours: so all pointers and keys are the canvas's own.
 //
 
+/// Before the next picture on the screen. A canvas that isn't on one (Aere draws the small picture of a design in a view nobody sees) has none:
+/// there it is soon.
+const soon = (body) => {
+  let isDone = false;
+  const once = () => { if (!isDone) { isDone = true; body(); } };
+  requestAnimationFrame(once);
+  setTimeout(once, 150);
+};
+
 const Page = (() => {
   const inline = new Set(['B', 'I', 'EM', 'STRONG', 'SPAN', 'BR', 'SMALL', 'SUB', 'SUP', 'U', 'S', 'MARK', 'CODE', 'ABBR', 'TIME', 'Q', 'CITE', 'KBD', 'WBR', 'FONT', 'INS', 'DEL']);
   const silent = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'HEAD', 'META', 'LINK', 'TITLE']);
@@ -193,9 +202,9 @@ const Page = (() => {
         if (this.view === view) ready?.();
       };
       const waits = [...doc.querySelectorAll('link[rel~="stylesheet"], img')].filter((item) => item.localName === 'link' ? !item.sheet : !item.complete);
-      if (!waits.length) { requestAnimationFrame(done); return; }
+      if (!waits.length) { soon(done); return; }
       let left = waits.length;
-      const one = () => { if (--left <= 0) requestAnimationFrame(done); };
+      const one = () => { if (--left <= 0) soon(done); };
       // (WebKit calls no listener in there, so it is also looked at.)
       for (const item of waits) { item.addEventListener('load', one, { once: true }); item.addEventListener('error', one, { once: true }); }
       const began = performance.now();

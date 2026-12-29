@@ -3,7 +3,7 @@
 //  Aere's design canvas (docs/features/designs.md): what design.json says, and what a dial does to a page. No screen here.
 //
 //  An agent writes design.json, so nothing in it is trusted: `read` keeps only what the canvas can draw. The apps do the same
-//  to a page they show or send (`DesignDials` in Swift); both are held to Canvas/design-cases.json.
+//  to a page they show or send (`ArtifactDesign` in Swift); both are held to Canvas/design-cases.json.
 //
 
 const Design = (() => {
@@ -109,12 +109,12 @@ const Design = (() => {
     return design;
   };
 
-  const write = (design) => JSON.stringify({
-    frames: design.frames.map(({ height, ...frame }) => height === null ? frame : { ...frame, height }),
-    ...(design.notes.length ? { notes: design.notes } : {}),
-    ...(design.lines.length ? { lines: design.lines } : {}),
-    ...(design.dials.length ? { dials: design.dials } : {}),
-  }, null, 2) + '\n';
+  /// One thing to a line: short to read for an agent, and a change is a line.
+  const write = (design) => {
+    const part = (name, items) => `  "${name}": ${items.length ? `[\n${items.map((item) => `    ${JSON.stringify(item)}`).join(',\n')}\n  ]` : '[]'}`;
+    const frames = design.frames.map(({ height, ...frame }) => height === null ? frame : { ...frame, height });
+    return `{\n${[part('frames', frames), ...['notes', 'lines', 'dials'].filter((name) => design[name].length).map((name) => part(name, design[name]))].join(',\n')}\n}\n`;
+  };
 
   /// What the dials do to a page: custom properties (`var(--round)`), and for switches and choices an attribute on <html>
   /// (`html[data-card="off"]`). Three times `:root`, so that a page's own defaults don't win.

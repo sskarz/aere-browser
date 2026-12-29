@@ -184,3 +184,6 @@ button { cursor: default; -webkit-tap-highlight-color: transparent; }
 .go { width: 39px; height: 39px; border-radius: 11px; background: var(--ink); color: var(--card); font-size: 20px; font-weight: 600; text-align: center; flex: none; }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Only to be looked at: a small picture of the design. */
+.still .ui, .still .fr .dl { display: none; }
