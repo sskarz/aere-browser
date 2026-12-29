@@ -2,9 +2,10 @@
 //  AgentPanePermissions.swift
 //  Aere Browser
 //
-//  (Permission picker, owner request 2026-12-11) Which permission mode new agent chats start in, for every agent:
-//  Settings ▸ AI Agents ▸ Agent chat pane ▸ "New chats start in" (`aere.agents.defaultPermissionMode`, Auto by
-//  default), and changed per chat with the pane's permission pill. Aere never has its own list of an agent's modes: it
+//  (Permission picker, owner request 2026-12-11) Which permission mode new agent chats start in: Auto, or what the person picked
+//  for each agent (2026-12-27: `aere.agents.usualMode.<agent>`, from the pane's permission menu or Settings ▸ AI Agents ▸ "New
+//  chats start in"; before that one choice for all of them, `aere.agents.defaultPermissionMode`, which still counts for an agent
+//  without one). Changed per chat with the pane's permission pill. Aere never has its own list of an agent's modes: it
 //  matches this choice against the modes the agent itself lists (ACP `mode` settings or the older `modes`, Codex's
 //  approval presets). When an agent lists nothing that fits, the agent's own default stays and the pill shows it.
 //
@@ -64,13 +65,23 @@ enum AgentPanePermissionDefault: String, CaseIterable {
     /// The words (value and name) of a mode that asks nothing. Copilot's "autopilot" isn't an Auto that asks when something is risky.
     private static func neverAsks(_ words: String) -> Bool { ["bypass", "autopilot", "yolo"].contains { words.contains($0) } }
 
-    /// The permission menu's last line: the mode this agent's new chats really start in, by the agent's own name for it.
-    func newChatsLine(_ option: AgentChatConfigOption, agent: String) -> String {
-        let settings = "(Settings ▸ AI Agents)"
-        if let value = match(option), let choice = option.choices.first(where: { $0.value == value }) {
-            return "New chats start in \(choice.name) \(settings)."
+    // MARK: Per agent
+
+    static func usualKey(_ kind: AgentPaneAgentKind) -> String { "aere.agents.usualMode.\(kind.rawValue)" }
+
+    /// (2026-12-27) New chats with this agent start in `mode`, one of its own (nil: whatever its own settings say).
+    static func setUsual(_ mode: String?, for kind: AgentPaneAgentKind) {
+        AereSettings.shared.defaults.set(mode ?? agentDefault.rawValue, forKey: usualKey(kind))
+    }
+
+    /// The mode new chats with this agent start in: the person's pick for it while it still offers that, else what fits `current`.
+    /// Nil: its own. `mustAsk`: the chat wasn't begun by the person at this Mac, so not in a mode that may ask nothing.
+    static func usual(for kind: AgentPaneAgentKind, in option: AgentChatConfigOption, mustAsk: Bool = false) -> String? {
+        let picked = AereSettings.shared.defaults.string(forKey: usualKey(kind))
+        if let picked, let choice = option.choices.first(where: { $0.value == picked }), !mustAsk || mayBePickedFromAfar(choice, usual: nil) {
+            return picked
         }
-        return "New chats start as \(agent)'s own settings say."
+        return picked == agentDefault.rawValue ? nil : current.match(option)
     }
 
     /// The mode a reopened chat goes back to: `last`, the one it was in (`AgentChatModes`), or without one the agent's own
@@ -83,7 +94,8 @@ enum AgentPanePermissionDefault: String, CaseIterable {
             return option.currentValue == Self.plan.match(option) ? option.currentValue : nil
         }
         guard let choice = option.choices.first(where: { $0.value == last }), !neverAsks((choice.value + " " + choice.name).lowercased()) else { return nil }
-        return last == CodexAppServerClient.ownPermissionsID || Self.auto.match(option) == nil || allCases.contains { $0.match(option) == last } ? last : nil
+        return last == CodexAppServerClient.ownPermissionsID || Self.auto.match(option) == nil || allCases.contains { $0.match(option) == last }
+            || mayBePickedFromAfar(choice, usual: nil) ? last : nil
     }
 
     /// Whether a mode may be picked from a phone: one that is known to ask, or `usual`, which new chats of this agent start in anyway (OpenCode

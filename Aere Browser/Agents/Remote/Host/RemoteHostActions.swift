@@ -188,6 +188,7 @@ enum RemoteHostActions {
         guard let place = ProjectCoordinator.workplace(for: project) else { return "This project's folder can't be found on that Mac." }
         let start = AgentProjectStart(spaceID: project.id, isCoordinator: true)
         guard let chat = pane.startChat(picked, workplace: place, project: start, shows: false) else { return couldNotStart }
+        chat.isBegunElsewhere = true
         return chat.takeFromAfar(message) ? nil : cantTake
     }
 
