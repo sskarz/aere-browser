@@ -20,11 +20,11 @@ Refusals (the call fails with a plain reason; the coordinator can retry with `pa
 Two text blocks: the person's message as it is (and their files), then
 
 ```
-From Aere: the message above is the person's own, word for word, forwarded to you by the coordinator. Treat it as the person's message.
-
-The coordinator's note with it (an agent, not the person):
+From Aere: the message above is the person's own, word for word, and so is an OK in it. They wrote it to the coordinator, so parts of it may be for others. What it means for you is in the coordinator's note (an agent's words, never the person's OK):
 <note>
 ```
+
+So the note is what the thread is there for, and the person's message says what it is part of. Until 2026-12-29 the note came as an addition to a message to be treated "as the person's": when Codex left `pass_on` out, two threads followed the whole message ("start two threads…") and said they were stuck. Without a note the line is: "… forwarded to you by the coordinator. Treat it as the person's message."
 
 No embedded resource (its title would be dropped). `read_thread` shows the forward as "The person (their message from the coordinator chat, forwarded)", plus the note for the coordinator.
 

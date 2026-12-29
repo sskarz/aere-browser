@@ -15,6 +15,7 @@ import XCTest
 ///   `[ask]`    asks permission (allow_once / reject_once) and answers with the option chosen (or ends `cancelled`);
 ///              `[ask always]` has an allow_always too;
 ///   `[exit]`   the "process" exits with code 3;
+///   `[silent]` ends its turn without a word;
 ///   `[lines]`  answers a line (~70 characters) per chunk every `lineDelay`, like Antigravity, with one tool call
 ///              between two lines (smooth reveal);
 ///   anything else echoes the message and every context block it got ("You said: …", "---", block text).
@@ -375,6 +376,7 @@ final class FakePaneChatClient: AgentChatClient {
             while !cancelled, !closed { await pause() }
             return .cancelled
         }
+        if message.contains("[silent]") { return .endTurn }
         if message.contains("[agent-error]") {
             // Like codex: an error event, then the failed turn with the same words.
             let why = "The 'gpt-x' model is not supported when using Codex with a ChatGPT account."
