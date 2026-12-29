@@ -87,7 +87,7 @@ private final class AgentPaneWordsSlot: FlippedView {
 /// Core Animation only while the pen writes (no main-thread timer); still under Reduce Motion; nothing runs while it's hidden.
 final class AgentPaneWorkingView: FlippedView {
     private let mark = InkFeedLayer()
-    private let verb = AgentPaneWordsSlot(frame: .zero), rest = AgentPaneWordsSlot(frame: .zero)
+    private let verb = AgentPaneWordsSlot(frame: .zero), rest = AgentPaneWordsSlot(frame: .zero), more = AgentPaneWordsSlot(frame: .zero)
     let elapsed = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13), swatch: .inkSecondary, selectable: false)
     private let chevron = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 14), swatch: .inkSecondary, selectable: false)
     /// Over the words: opens and folds the steps.
@@ -124,7 +124,7 @@ final class AgentPaneWorkingView: FlippedView {
     /// (Progress phrases) The playful words on show ("Doodling…"); nil while a step is named or it waits.
     var playfulPhrase: String? { shown.flatMap { $0.isByHand ? $0.verb : nil } }
     /// The sentence as it is drawn (tests).
-    var words: String { [verb.field.stringValue, rest.field.stringValue].filter { !$0.isEmpty }.joined(separator: " ") }
+    var words: String { [verb, rest, more].map(\.field.stringValue).filter { !$0.isEmpty }.joined(separator: " ") }
     /// It waits for the person, or for memory: the pen rests.
     var isWaiting: Bool { shown?.isStill ?? false }
 
@@ -139,8 +139,8 @@ final class AgentPaneWorkingView: FlippedView {
         button.action = #selector(pressed)
         button.refusesFirstResponder = true
         ScribbleLabels.identify(button, "aere.agentPane.working.steps", label: "Steps")
-        [verb, rest, elapsed, chevron, button].forEach(addSubview)
-        [verb.field, rest.field, elapsed, chevron].forEach { $0.setAccessibilityElement(false) }
+        [verb, rest, more, elapsed, chevron, button].forEach(addSubview)
+        [verb.field, rest.field, more.field, elapsed, chevron].forEach { $0.setAccessibilityElement(false) }
         ScribbleLabels.identify(self, "aere.agentPane.working", label: "Working")
         setAccessibilityElement(true)
         setAccessibilityRole(.progressIndicator)
@@ -192,6 +192,7 @@ final class AgentPaneWorkingView: FlippedView {
         // (A step's own words have no verb of their own: they are the rest, and are cut at their end.)
         verb.show(start, font: font, swatch: ink, moves: moves)
         rest.show(shown.rest, font: font, swatch: ink, moves: moves)
+        more.show(shown.others(isShort: isNarrow), font: font, swatch: ink, moves: moves)
         // VoiceOver hears what the agent does, not the playful words nor the ticking seconds.
         let said = shown.isByHand ? phrase : shown.sentence
         if (accessibilityValue() as? String) != said { setAccessibilityValue(said) }
@@ -222,7 +223,7 @@ final class AgentPaneWorkingView: FlippedView {
                 line = AgentStepLine()
                 work = nil
                 shown = nil
-                [verb, rest].forEach { $0.show("", font: Self.handFont, swatch: .ink, moves: false) }
+                [verb, rest, more].forEach { $0.show("", font: Self.handFont, swatch: .ink, moves: false) }
                 elapsed.stringValue = ""
             } else {
                 look()
@@ -251,7 +252,7 @@ final class AgentPaneWorkingView: FlippedView {
             draw(moves: false)
         }
         let left = penWidth + (isNarrow ? 6 : 8)
-        // The seconds and the mark that it opens always stay whole: the name is cut. (Each digit as wide as a 0, so that nothing ticks to and fro.)
+        // The seconds, how many more there are and the mark that it opens always stay whole: the name is cut. (Each digit as wide as a 0, so that nothing ticks to and fro.)
         let digits = NSAttributedString(string: String(elapsed.stringValue.map { $0.isNumber ? "0" : $0 }), attributes: [.font: elapsed.font as Any])
         let timeWidth = elapsed.stringValue.isEmpty ? 0 : ceil(digits.size().width) + 6
         let after = (timeWidth > 0 ? timeWidth + 4 : 0) + (chevron.isHidden ? 0 : 18)
@@ -262,8 +263,11 @@ final class AgentPaneWorkingView: FlippedView {
         let y: CGFloat = isByHand ? 2 : 6, height = Self.height - y
         verb.frame = NSRect(x: left, y: y, width: verbWidth, height: height)
         let restX = verbWidth > 0 ? verb.frame.maxX - 3 : left
-        rest.frame = NSRect(x: restX, y: y, width: min(rest.fullWidth, max(0, left + room - restX)), height: height)
+        let moreWidth = more.fullWidth > 0 ? more.fullWidth - 3 : 0
+        rest.frame = NSRect(x: restX, y: y, width: min(rest.fullWidth, max(0, left + room - restX - moreWidth)), height: height)
         var x = rest.frame.width > 0 ? rest.frame.maxX : verb.frame.maxX
+        more.frame = NSRect(x: x - 3, y: y, width: min(more.fullWidth, max(0, left + room - x + 3)), height: height)
+        if moreWidth > 0 { x = more.frame.maxX }
         if timeWidth > 0 {
             elapsed.frame = NSRect(x: x + 4, y: 7, width: timeWidth, height: 18)
             x = elapsed.frame.maxX

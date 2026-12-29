@@ -79,6 +79,8 @@ nonisolated public struct AgentStepLine {
         public var verb: String
         public var link = ""
         public var rest = ""
+        /// So many others go on beside it.
+        public var more = 0
         /// Playful words, in the pen's own hand.
         public var isByHand = false
         /// It waits for the person: the pen rests.
@@ -88,7 +90,10 @@ nonisolated public struct AgentStepLine {
         fileprivate var isSeveral: Bool { key.hasPrefix("several ") }
 
         /// All of it, for who hears it.
-        public var sentence: String { [verb, link, rest].filter { !$0.isEmpty }.joined(separator: " ") }
+        public var sentence: String { [verb, link, rest, others()].filter { !$0.isEmpty }.joined(separator: " ") }
+
+        /// "and 2 more steps", behind the name: where that is cut, this stays whole. `isShort`: "and 2 more".
+        public func others(isShort: Bool = false) -> String { more == 0 ? "" : "and \(more) more" + (isShort ? "" : more == 1 ? " step" : " steps") }
 
         /// "16 s". Nil: too short to say, or nobody knows.
         public func clock(at now: Date) -> String? {
@@ -228,6 +233,6 @@ nonisolated public struct AgentStepLine {
         }
         let more = open.count - 1
         return Shown(key: "step \(one.id) \(one.verb) \(one.rest)" + (more > 0 ? " +\(more)" : ""), verb: one.verb, link: one.link,
-                     rest: one.rest + (more > 0 ? " and \(more) more step\(more == 1 ? "" : "s")" : ""), from: one.began)
+                     rest: one.rest, more: more, from: one.began)
     }
 }

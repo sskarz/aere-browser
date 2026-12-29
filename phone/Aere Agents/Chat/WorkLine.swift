@@ -47,7 +47,7 @@ private struct TurnLine: View {
             HStack(spacing: 10) {
                 InkLine(color: .ink, line: 2.2, isStill: isStill).frame(width: 44, height: 16)
                     .overlay(alignment: .trailing) { Circle().fill(Color.signal).frame(width: 6, height: 6).offset(x: 3) }
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     words
                     if let clock { Text(clock).monospacedDigit().font(.small).fixedSize().padding(.leading, 2).transition(.opacity) }
                     if opens { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen == true ? 90 : 0)).padding(.leading, 2).transition(.opacity) }
@@ -87,6 +87,8 @@ private struct TurnLine: View {
                 let start = [shown.verb, width == .regular ? shown.link : ""].filter { !$0.isEmpty }.joined(separator: " ")
                 if !start.isEmpty { Slot(text: start).fixedSize(horizontal: !shown.rest.isEmpty, vertical: false).layoutPriority(1) }
                 if !shown.rest.isEmpty { Slot(text: shown.rest) }
+                // (How many more there are stays whole: the name is cut.)
+                if shown.more > 0 { Slot(text: shown.others(isShort: width != .regular)).fixedSize().layoutPriority(1).transition(.opacity) }
             }
         }
     }

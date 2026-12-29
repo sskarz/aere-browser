@@ -413,8 +413,11 @@ struct ChatView: View {
         return PhoneWork.of(there.state, entries: entries, began: link.began[there.id]?.at)
     }
 
-    /// The steps that the line at the end says: folded, they aren't in the chat until they are over.
-    private var live: RemoteEntry? { if case .turn? = work { PhoneWork.live(entries) } else { nil } }
+    /// The steps that the line at the end says, or what waits for the person there: folded, they aren't in the chat until they are over.
+    private var live: RemoteEntry? {
+        if case .turn? = work { return PhoneWork.live(entries) }
+        return there.map { $0.id == chat && ($0.state.ask != nil || PhoneText.waitsAtTheMac($0.state) != nil) } == true ? PhoneWork.live(entries) : nil
+    }
 
     /// From the last of the chat to a message on its way, beside the page's own space: once it is there, nothing jumps.
     private var spaceToMessage: Double {

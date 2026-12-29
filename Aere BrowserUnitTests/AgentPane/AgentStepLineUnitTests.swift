@@ -211,6 +211,8 @@ final class AgentStepLineUnitTests: XCTestCase {
         play.start(search("3", "baseline"))
         play.wait(1)
         XCTAssertEqual(play.sentence, "Running the tests and 2 more steps")
+        XCTAssertEqual(play.shown?.others(isShort: true), "and 2 more", "where there is little room; the name before it is cut")
+        XCTAssertEqual(play.shown?.rest.contains("more"), false)
         play.end("2")
         play.wait(1)
         XCTAssertEqual(play.sentence, "Running the tests and 1 more step")
