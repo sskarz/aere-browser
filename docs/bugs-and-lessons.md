@@ -7088,7 +7088,25 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** A copy of the old code built with `-O` ended early in 300 of 300 rounds and stopped 10 of 17 runs; the new one lost nothing. `testOpenAIsManifestsAreAskedForEightAtATime`, `testCancellingOpenAIsMarketplaceStopsAskingForManifests` (unit tests are built without `-O`, so they can't see the fault itself).
 - **Lesson:** Don't return a tuple from both a `do` and its `catch` in a task: put the outcome in a variable and return once. A crash that no test sees may be the optimizer's: `tools/playtest/pt build --release` is optimized like the one people get.
 
-### 2478. Nobody could tell whether a chat ran on a plan or on an API key (2026-12-27)
+### 2478. Six threads at most, however much work there was (2026-12-29)
+- **Area:** Aere Agents, projects
+- **Symptom:** A coordinator could have six threads, and 1–8 agents worked at once by the Mac's memory. Someone with a lot of work and a big plan couldn't use either.
+- **Root Cause:** Fixed numbers stood in for "don't take the Mac down". Several smaller ones hid behind them, sized for six: 16 connections to the bridge, macOS's 256 open files for an app, 3 messages a minute into one chat, 5 waiting messages for a coordinator, 6 notes without the person, 20 reports kept, and a merge check of every branch against every other after each report.
+- **Files / Symbols:** `AgentRunSlots`, `AgentBridgeLimits.maxConnections`, `AgentOpenFiles`, `ProjectMessageGuard.allowance`, `ProjectInbox`, `ProjectThreadMerge.knownConflicts`; on Linux `HostRoom`.
+- **Fix / Mitigation:** The limit, its counter and its setting are gone; the coordinator decides. What protects the Mac looks at the Mac: while macOS reports memory pressure agents take turns, and threads load four at a time. The guards against agents that go on for ever count for each pair or each thread, not for the whole project; threads that a coordinator starts while it answers notes give it some more room, up to a point, and the chat says when they wait for the person. Notes that have to go are the ones about branches, not reports.
+- **Verification:** `testFortyThreadsWorkAtOnce`, `testAnyNumberOfTurnsWorkAtOnce`, `testManyStartsGoAFewAtATimeAndAllOfThemGo`, `testAStartWaitsWhileMemoryIsTightAndSomethingWorks`, `testMessagesWaitOnlyWhileMemoryIsTight`, `testAThreadForEveryNoteDoesNotGoOnForEver`, `testManyBranchesThatClashLeaveEveryReportInTheNotes`, `ProjectManyThreadsUnitTests`; on Linux `testManyThreadsStartedTogetherAllWork`, `testAgentsTakeTurnsWhileMemoryIsShort`.
+- **Lesson:** When a limit goes, look for every number that was only right because of it. Measure what a limit is for (memory) instead of counting what usually causes it.
+
+### 2479. An answer to another project's thread had no address to go to (2026-12-29)
+- **Area:** Agent projects, writing to other projects
+- **Symptom:** A thread's message to another project arrived as "From thread t1 of “Browser” (an agent, not the person):", without Aere's line that says where an answer goes. Nobody could answer it.
+- **Root Cause:** While "Answer your other projects" is off, `withoutTakenBackAnswer` takes back what a waiting message allowed. It put the sender's short name in place of the sender. Since the sender also has the address (`chat-1a2b3c4d`), that took the address away from every message of a thread, or of a chat outside projects.
+- **Files / Symbols:** `AgentPaneChat.withoutTakenBackAnswer`, `ProjectOutsider.source(mayAnswer:)`, `plainSource`.
+- **Fix / Mitigation:** Only a message that allowed an answer is changed, and only that part of its sender.
+- **Verification:** `testAThreadWritesToAnotherProjectAndGetsTheAnswer`, `testAChatOutsideProjectsWritesToOneAndGetsTheAnswer` (now with the switch off too).
+- **Lesson:** A name for people is never written back as the value. And a test that turns a switch on needs the same step with it off: the one for chats outside projects passed because of the switch.
+
+### 2480. Nobody could tell whether a chat ran on a plan or on an API key (2026-12-27)
 - **Area:** the agents' message box and model menu, Aere Agents
 - **Symptom:** The same model on the OpenCode Go plan and on a key looked the same; Claude Code used a key from the shell instead of the subscription without a word.
 - **Root Cause:** The narrow box cut the provider off the model's name, and what the agents say about the account was read for the usage meter only.

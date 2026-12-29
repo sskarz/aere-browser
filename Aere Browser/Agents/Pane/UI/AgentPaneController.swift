@@ -85,7 +85,7 @@ final class AgentPaneController {
     /// The plain chat each Space showed last in this window: on its Agents side, or beside a page when the pane was closed or the Space left.
     private var deskChats: [UUID: DeskChat] = [:]
     /// (Agents redesign PR 2) What detection found last (every agent the pane knows), and the ones ready to chat.
-    private(set) var knownChoices: [AgentPaneAgentChoice] = []
+    var knownChoices: [AgentPaneAgentChoice] = []
     /// (Tests) As after a relaunch: the agents aren't known until they are looked for again.
     func forgetChoicesForTests() { knownChoices = [] }
     /// The agents ready to chat (roster order): the detected ones, minus any that just said they aren't signed in
@@ -992,7 +992,7 @@ final class AgentPaneController {
         observers.append(center.addObserver(forName: AgentSessionDirectory.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshSessions() }
         })
-        // (Project Spaces, step 1) A slot freed or memory got tight: the waiting chats' places in line change.
+        // (Project Spaces, step 1) Memory got tight or eased, or a turn ended: what the waiting chats say changes.
         observers.append(center.addObserver(forName: AgentRunSlots.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshPhase() }
         })
@@ -1236,8 +1236,8 @@ final class AgentPaneController {
             pane.status = "ready"
             pane.composer.placeholder = "Ask \(name)…"
         case .waiting:
-            pane.status = AgentRunSlots.shared.isHeldByMemory ? "waiting for memory" : "waiting for a free slot"
-            pane.composer.placeholder = "Your message starts as soon as a slot is free…"
+            pane.status = "waiting for memory"
+            pane.composer.placeholder = "Your message starts as soon as memory frees up…"
         case .resting:
             pane.status = "resting"
             pane.composer.placeholder = "Ask \(name)… it picks up where it left off"
@@ -1938,7 +1938,10 @@ final class AgentPaneController {
         guard AgentFolderUse.need(of: folder, besides: chat) == nil else { return keptCopies.append(folder) }
         // (Review) The copy is cleaned up even when this window is gone by the time git answers (window close);
         // only the notices and the test lists need the window.
+        // (2026-12-29) What a thread leaves in its copy goes to the coordinator together with its report.
+        let check = chat.isCoordinator ? nil : chat.projectSpaceID.map { (id: ProjectInbox.checkStarted(in: $0), project: $0) }
         Task { [weak self] in
+            defer { if let check { ProjectInbox.checkEnded(check.id, in: check.project) } }
             // (Playtest) The agent ends first (SIGKILL after 2 s): a tool still writing as it closes can't change the
             // copy after it was found clean.
             await chat.waitForAgentToEnd(within: AgentChatProcess.terminateGraceSeconds + 1)
@@ -2583,9 +2586,7 @@ final class AgentPaneController {
         guard let pane = view else { return }
         defer { refreshCue() }
         if let chat, chat.phase == .waiting {
-            // (Project Spaces, step 1) The message waits for a slot.
-            pane.transcript.setWorking(phrase: AgentRunSlots.shared.isHeldByMemory ? "waiting for memory to free up"
-                                       : "waiting for a free slot", seconds: nil, waiting: true)
+            pane.transcript.setWorking(phrase: "waiting for memory to free up", seconds: nil, waiting: true)
             return
         }
         if let chat, chat.phase == .idle || chat.phase == .starting, chat.hasMessageWaiting, !pane.showsEmpty {

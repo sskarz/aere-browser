@@ -11,12 +11,6 @@
 //                                                    agent (`AgentPanePermissionDefault`, Auto by default), matched to
 //                                                    each agent's own modes; items `.panePermission.<mode>`
 //    `aere.settings.agents.projectAnswers`           (2026-12-24) "Answer your other projects" (`ProjectAnswers`, off)
-//    `aere.settings.agents.runLimit`                 (Project Spaces, step 1) "Agents working at once": Automatic (by
-//                                                    this Mac's memory) or 1–8 (`AgentRunSlots`); items
-//                                                    `.runLimit.auto`, `.runLimit.<n>`. (Agents redesign PR 1) Its own
-//                                                    section, `AgentsRunLimitSection` (`aere.settings.agents.runLimitSection`),
-//                                                    under "More"; this section keeps the shortcut, the note and "New chats
-//                                                    start in" in "What agents can do".
 //
 
 import AppKit
@@ -81,56 +75,6 @@ final class AgentsPaneSection: AgentsRowsSection {
     @objc func permissionChosen(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = AgentPanePermissionDefault(rawValue: raw) else { return }
         AgentPanePermissionDefault.current = mode
-        refresh()
-    }
-}
-
-/// (Agents redesign PR 1) "Agents working at once", on its own under "More" (it was the end of the Agent chat pane section).
-final class AgentsRunLimitSection: AgentsRowsSection {
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    let runLimitPicker = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.runLimit", title: "Automatic", label: "Agents working at once")
-
-    init() {
-        super.init(title: "Agents working at once", identifier: "aere.settings.agents.runLimitSection")
-        runLimitPicker.menuProvider = { [weak self] in self?.runLimitMenu() ?? NSMenu() }
-        let row = SettingsRowView(rowID: "aere.settings.agents.runLimit", label: "Agents working at once", controls: [runLimitPicker])
-        row.otherWords = "limit wait idle memory"
-        setRows([row])
-        refresh()
-    }
-
-    override func refresh() {
-        let slots = AgentRunSlots.shared
-        runLimitPicker.title = slots.chosenLimit.map { "\($0)" } ?? "Automatic (\(slots.automaticLimit))"
-        relayout()
-    }
-
-    private func runLimitMenu() -> NSMenu {
-        let menu = NSMenu()
-        let slots = AgentRunSlots.shared
-        let auto = NSMenuItem(title: "Automatic (\(slots.automaticLimit) on this Mac)", action: #selector(runLimitChosen(_:)), keyEquivalent: "")
-        auto.target = self
-        auto.representedObject = 0
-        auto.toolTip = "By this Mac's memory: 3 on 16 GB, 4 on 24 GB, 6 on 32 GB or more"
-        auto.identifier = NSUserInterfaceItemIdentifier("aere.settings.agents.runLimit.auto")
-        auto.state = slots.chosenLimit == nil ? .on : .off
-        menu.addItem(auto)
-        menu.addItem(.separator())
-        for n in 1...8 {
-            let item = NSMenuItem(title: "\(n)", action: #selector(runLimitChosen(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = n
-            item.identifier = NSUserInterfaceItemIdentifier("aere.settings.agents.runLimit.\(n)")
-            item.state = slots.chosenLimit == n ? .on : .off
-            menu.addItem(item)
-        }
-        return menu
-    }
-
-    @objc func runLimitChosen(_ sender: NSMenuItem) {
-        guard let n = sender.representedObject as? Int else { return }
-        AgentRunSlots.shared.chosenLimit = n == 0 ? nil : n
         refresh()
     }
 }
