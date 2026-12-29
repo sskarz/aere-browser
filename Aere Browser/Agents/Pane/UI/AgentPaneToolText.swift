@@ -29,6 +29,14 @@ enum AgentPaneToolText {
         var verb: Verb?
         var rest: String
 
+        func text(for call: AgentChatToolCall) -> String {
+            guard call.waitsForPermission || call.wasRefused else { return text(for: call.status) }
+            guard let verb else { return AgentPaneToolText.asked(text(for: call.status), call) }
+            // (Permissions) It runs only once the person says yes, and after a no it never did.
+            let start = (call.wasRefused ? "Didn't " : "Waiting to ") + verb.base.lowercased()
+            return AgentPaneToolText.capitalized(rest.isEmpty ? start : start + " " + rest)
+        }
+
         func text(for status: AgentChatToolStatus) -> String {
             guard let verb else { return AgentPaneToolText.capitalized(rest) }
             let word: String
@@ -42,6 +50,12 @@ enum AgentPaneToolText {
             let line = tail.isEmpty ? word : word + " " + tail
             return AgentPaneToolText.capitalized(line)
         }
+    }
+
+    /// (Permissions) A step whose words have no verb to put in another form. (Whether a plan was approved is the answer's business.)
+    static func asked(_ words: String, _ call: AgentChatToolCall) -> String {
+        guard call.plan == nil else { return words }
+        return call.waitsForPermission ? "Waiting for you: \(words)" : call.wasRefused ? "Didn't run: \(words)" : words
     }
 
     /// `rest` with each known verb that starts a later part of a list (after ", ", "and ", "then ") put in the tense.
@@ -111,7 +125,7 @@ enum AgentPaneToolText {
 
     /// The step as a sentence in its tense.
     static func line(for call: AgentChatToolCall) -> String {
-        AgentAttentionCaption.singleLine(phrase(for: call).text(for: call.status), limit: 160)
+        AgentAttentionCaption.singleLine(phrase(for: call).text(for: call), limit: 160)
     }
 
     /// The call as the agent sent it, when the sentence hides it (a command, an unusual title); nil when the sentence
@@ -292,13 +306,40 @@ enum AgentPaneToolText {
         if text.hasPrefix("`"), text.hasSuffix("`"), text.count > 1 { text = String(text.dropFirst().dropLast()) }
         let words = text.split(separator: " ", maxSplits: 2).map(String.init)
         if words.count == 3, ["sh", "bash", "zsh"].contains(lastPart(words[0])), words[1].hasPrefix("-"), words[1].contains("c") {
-            var inner = words[2]
-            if let first = inner.first, first == "'" || first == "\"", inner.last == first, inner.count > 1 {
-                inner = String(inner.dropFirst().dropLast())
-            }
-            return inner
+            let inner = commands(in: words[2])
+            return inner.count == 1 && inner[0].count == 1 ? inner[0][0] : words[2]
         }
         return text
+    }
+
+    /// The commands of a shell line and their words, without the quotes, which may change inside a word
+    /// (`-g '"'!b'"'` in a shell's `-c`). A line that was cut may end inside a quote.
+    private static func commands(in line: String) -> [[String]] {
+        var out: [[String]] = [[]], word: String?, quote: Character?
+        func endWord() {
+            if let done = word { out[out.count - 1].append(done) }
+            word = nil
+        }
+        var rest = line[...]
+        while let next = rest.popFirst() {
+            switch (next, quote) {
+            case ("'", "'"), ("\"", "\""): quote = nil
+            case ("'", nil), ("\"", nil):
+                quote = next
+                word = word ?? ""
+            case ("\\", nil): word = (word ?? "") + String(rest.popFirst() ?? next)
+            case ("\\", "\""):
+                let escaped = rest.first.map { "\"\\$`".contains($0) } == true ? rest.removeFirst() : next
+                word = (word ?? "") + String(escaped)
+            case (";", nil), ("&", nil), ("|", nil), ("\n", nil):
+                endWord()
+                out.append([])
+            case (_, nil) where next.isWhitespace: endWord()
+            default: word = (word ?? "") + String(next)
+            }
+        }
+        endWord()
+        return out.filter { !$0.isEmpty }
     }
 
     /// (Security review N5, SEC-E3) Whether a shell step's input holds the same command as the one shown (`literal`): its
@@ -330,10 +371,8 @@ enum AgentPaneToolText {
         let line = shellCommand(title)
         guard !line.isEmpty else { return Phrase(verb: verb("run"), rest: "a command") }
         if AgentPaneChat.isAereCommand(line) { return Phrase(verb: verb("use"), rest: "the browser") }
-        let parts = line.components(separatedBy: CharacterSet(charactersIn: ";&|\n")).map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        for part in parts {
-            var words = part.split(separator: " ").map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }
+        for command in commands(in: line) {
+            var words = command
             while let first = words.first, first == "env" || first == "sudo" || first == "time" || first == "nohup"
                     || (first.contains("=") && !first.hasPrefix("-")) { words.removeFirst() }
             guard let first = words.first else { continue }
@@ -371,6 +410,7 @@ enum AgentPaneToolText {
         switch program {
         case "ls", "tree", "eza", "exa": return Phrase(verb: verb("list"), rest: "files")
         case "cat", "head", "tail", "less", "more", "bat", "nl": return Phrase(verb: verb("read"), rest: target("a file"))
+        case "rg" where args.contains("--files"): return Phrase(verb: verb("list"), rest: "files")
         case "grep", "rg", "ag", "ack", "egrep", "fgrep":
             return plain.first.map { Phrase(verb: verb("search"), rest: "for “\(AgentAttentionCaption.singleLine($0, limit: 60))”") }
                 ?? Phrase(verb: verb("search"), rest: "files")

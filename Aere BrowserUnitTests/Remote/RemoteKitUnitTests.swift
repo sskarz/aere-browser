@@ -558,6 +558,48 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.saysUsage)
     }
 
+    func testTokensInWords() throws {
+        XCTAssertEqual([950, 1_500, 2_000, 84_000, 1_210_000, 12_340_000].map(RemoteUsageText.count), ["950", "1.5k", "2k", "84k", "1.21M", "12.3M"])
+        let reply = RemoteUsage.Tokens(total: 90_000, cacheRead: 80_000, cacheWrite: 2_000, newInput: 2_000, answer: 4_500, thinking: 1_500)
+        XCTAssertEqual(reply.parts.map(\.name), ["Read from cache", "Written to cache", "New input", "Answer", "Thinking"])
+        XCTAssertEqual(reply.parts.map(\.isWritten), [false, false, false, true, true])
+        XCTAssertTrue(reply.addsUp)
+        XCTAssertFalse(RemoteUsage.Tokens(total: 90_000).addsUp)
+        XCTAssertTrue(RemoteUsage.Tokens(total: 5, cacheRead: 0, answer: 5).parts.map(\.kind) == [.answer], "nothing read from the cache isn't said")
+
+        var usage = RemoteUsage(agent: "claude")
+        XCTAssertEqual(usage.spans, [])
+        XCTAssertNil(usage.span(.whole))
+        usage.reply = reply
+        XCTAssertEqual(usage.span(.whole), .reply, "the one there is")
+        XCTAssertTrue(usage.hasDetails)
+        usage.whole = .init(total: 1_210_000, models: [.init(name: "large", total: 1_210_000)])
+        XCTAssertEqual(usage.span(.whole), .whole)
+        usage.atRates = "$4.82"
+        usage.days = [.init(date: "2026-12-25", tokens: 7)]
+        XCTAssertEqual(RemoteWire.read(RemoteEvent.self, from: RemoteWire.line(RemoteEvent.usage(usage))), .usage(usage))
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)  // 2027-01-15 00:00 there
+        XCTAssertEqual(["2027-01-15", "2027-01-14", "2026-12-25", "someday"].map { RemoteUsageText.day($0, now: now, calendar: calendar) }, ["Today", "Yesterday", "Dec 25", "someday"])
+    }
+
+    /// The bar is as wide as it is whatever is in it, its parts never touch, and the smallest can be seen.
+    func testWhereTheTokensStandInTheBar() {
+        for shares in [[80_000, 2_000, 2_000, 0, 4_500, 1_500], [1_000_000, 1, 1, 0, 1, 1], [0, 0, 5, 0, 0, 0], [1, 1, 1, 1, 1, 1]] as [[Double]] {
+            let spots = RemoteUsage.Tokens.spots(shares, in: 300), shown = zip(shares, spots).filter { $0.0 > 0 }.map(\.1)
+            XCTAssertEqual(shown.first?.start, 0)
+            XCTAssertEqual(shown.last.map { $0.start + $0.width } ?? 0, 300, accuracy: 0.001, "\(shares)")
+            for (a, b) in zip(shown, shown.dropFirst()) { XCTAssertEqual(b.start - a.start - a.width, 2, accuracy: 0.001, "\(shares)") }
+            XCTAssertTrue(shown.allSatisfy { $0.width >= 4.999 }, "\(shares)")
+            XCTAssertTrue(zip(shares, spots).allSatisfy { $0 > 0 || $1.width == 0 })
+        }
+        XCTAssertTrue(RemoteUsage.Tokens.spots([], in: 300).isEmpty)
+        XCTAssertEqual(RemoteUsage.Tokens.spots([0, 0], in: 300).map(\.width), [0, 0])
+        XCTAssertTrue(RemoteUsage.Tokens.spots([5, 5, 5], in: 0).allSatisfy { $0.width >= 0 })
+    }
+
     func testAChatIsRenamedResolvedAndDeletedOverTheWire() {
         let chat = UUID()
         for edit in [RemoteChatEdit.rename("Fix the build"), .resolve, .reopen, .close, .delete] {

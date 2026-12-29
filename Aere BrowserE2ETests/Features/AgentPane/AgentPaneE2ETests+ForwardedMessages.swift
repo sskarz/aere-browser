@@ -30,7 +30,7 @@ extension AgentPaneE2ETests {
         let list = await projectRequest(mcp, "tools/list")
         let start = (((list?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []).first { $0["name"] as? String == "start_thread" }
         let schema = start?["inputSchema"] as? [String: Any]
-        XCTAssertEqual(schema?["required"] as? [String], ["agent"], "the task is a note now: the person's message can say it all")
+        XCTAssertNil(schema?["required"], "the project has its own agent for threads, and the person's message can say it all")
         XCTAssertNotNil((schema?["properties"] as? [String: Any])?["pass_on"])
 
         // start_thread forwards the person's latest message by default; the task goes with it as the coordinator's note.
@@ -140,14 +140,17 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { !t3.entries.isEmpty }
         XCTAssertEqual(t3.entries.first?.from, "the coordinator")
         XCTAssertTrue(AgentPaneChat.isHiddenRelay(try XCTUnwrap(t3.entries.first)))
-        // The question from t1 is still a labelled bubble in the coordinator chat: only threads leave relays out.
+        // The question from t1 is a note's line in the coordinator chat: only threads leave relays out.
         XCTAssertTrue(AgentPaneChat.isHiddenRelay(try XCTUnwrap(coordinator.entries.first { $0.from == "thread t1" })))
         XCTAssertTrue(controller.agentPaneController.chat === coordinator, "the project's page shows its coordinator")
         window.layoutIfNeeded()
         let coordinatorRows = await waitUntil(timeout: 3) {
-            controller.agentPaneController.view?.transcript.rows.contains { ($0 as? AgentPaneUserRow)?.entry.from == "thread t1" } == true
+            controller.agentPaneController.view?.transcript.rows.contains { row in
+                guard let line = (row as? ProjectNoteLineRow)?.line, row.entry.from == "thread t1" else { return false }
+                return line.text.hasPrefix("t1 · ") && line.text.hasSuffix(": Which folder for the plan?") && line.threads.first?.card?.noteThread == t1.projectKey
+            } == true
         }
-        XCTAssertTrue(coordinatorRows, "the thread's question shows in the coordinator chat")
+        XCTAssertTrue(coordinatorRows, "the thread's question shows in the coordinator chat, and its name opens the thread")
         XCTAssertEqual(controller.agentPaneController.view?.transcript.hidesRelays, false)
         // A thread may say pass_on "none" (agents fill every field), and null means not given.
         let plain = await projectCall(threadMCP, "message_thread", ["thread": "t9", "text": "hi", "pass_on": "none"])

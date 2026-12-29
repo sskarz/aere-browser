@@ -76,6 +76,7 @@ final class AgentOwnClaudeCodeUnitTests: XCTestCase {
         try writeClaude("echo new")
         let own = make(), counter = Counter()
         XCTAssertNil(own.used(claude), "not tried yet")
+        XCTAssertFalse(own.isKnown(claude))
         let options = await look(own, says: "2.1.360 (Claude Code)", counter)
         XCTAssertEqual(options?.first?.choices.first?.name, "new", "its own models")
         XCTAssertEqual(own.used(claude), claude)
@@ -91,6 +92,7 @@ final class AgentOwnClaudeCodeUnitTests: XCTestCase {
         // It updated itself: the new one opens a chat first.
         try writeClaude("echo newer")
         XCTAssertNil(own.used(claude))
+        XCTAssertFalse(own.isKnown(claude), "an open chat sees that there is something new")
         let newer = await look(own, says: "2.1.361", counter)
         XCTAssertEqual(newer?.first?.choices.first?.name, "newer")
         XCTAssertEqual(own.used(claude), claude)
@@ -110,6 +112,7 @@ final class AgentOwnClaudeCodeUnitTests: XCTestCase {
         }
         XCTAssertEqual(counter.chats, 0)
         XCTAssertNil(own.used(claude))
+        XCTAssertFalse(own.isBroken(claude))
     }
 
     @MainActor func testOneThatCantOpenAChatIsPassedOver() async throws {
@@ -122,6 +125,8 @@ final class AgentOwnClaudeCodeUnitTests: XCTestCase {
         }
         XCTAssertEqual(counter.chats, 1, "not again for every chat")
         XCTAssertNil(own.used(claude))
+        XCTAssertTrue(own.isKnown(claude), "nothing new for an open chat")
+        XCTAssertTrue(own.isBroken(claude), "open chats stay on the version they have")
         try writeClaude("echo fixed")
         _ = await look(own, says: "2.1.361", counter)
         XCTAssertEqual(own.used(claude), claude)

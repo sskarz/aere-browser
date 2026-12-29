@@ -44,6 +44,18 @@ final class WebsiteAnswersUnitTests: WindowTabsTestCase {
         }
     }
 
+    /// They name sites a deleted profile visited. Another profile's stay.
+    func testADeletedProfilesDeveloperAnswersGoWithIt() {
+        let settings = AereSettings.shared, gone = UUID(), kept = UUID()
+        settings.setDevModeAnswer(true, profileID: gone, origin: page)
+        settings.setDevModeAnswer(true, profileID: kept, origin: page)
+        PrivacyHousekeeping.profileRemoved(gone)
+        XCTAssertEqual(settings.devModeAnswers(profileID: gone), [:])
+        XCTAssertEqual(settings.devModeAnswers(profileID: kept), [page: true])
+        PrivacyHousekeeping.profileRemoved(kept)
+        XCTAssertNil(settings.defaults.data(forKey: AereSettings.devModeSitesKey))
+    }
+
     // MARK: Clearing beats Undo
 
     func testUndoBringsNothingBackForASiteForgottenSince() async throws {

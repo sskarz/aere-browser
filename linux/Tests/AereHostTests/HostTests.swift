@@ -236,6 +236,19 @@ final class HostTests: XCTestCase {
         XCTAssertTrue(mac.until { mac.texts(chat).last?.hasSuffix("alive") == true && mac.isIdle(chat) })
     }
 
+    /// Bug class: only the newest row of steps was stopped, so one with a card below it ran for ever.
+    func testStepsAboveACardRunOnlyAsLongAsTheyDo() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, "steps", git: true)
+        func rows() -> [RemoteActivity] { mac.chats[chat]?.entries.compactMap(\.activity) ?? [] }
+        XCTAssertTrue(mac.until { rows().count == 3 }, "\(rows())")
+        XCTAssertEqual(rows().map(\.isRunning), [false, true, true], "over, one that runs, the newest")
+        XCTAssertNil(mac.press { .stop(id: $0, chat: chat) })
+        XCTAssertTrue(mac.until { rows().map(\.isRunning) == [false, false, false] }, "\(rows())")
+        XCTAssertEqual(rows().map { $0.tools.map(\.status) }, [["completed"], ["failed"], ["failed"]])
+    }
+
     func testAPlanIsApprovedWhereAllOfItIs() throws {
         machine = try Machine()
         let mac = try allowedMac()
@@ -310,15 +323,34 @@ final class HostTests: XCTestCase {
         func card() -> RemoteEntry? { mac.chats[chat]?.entries.last { $0.card?.contains("\"permission\"") == true } }
         XCTAssertTrue(mac.until { card() != nil })
         XCTAssertEqual(card()?.text, "t1 · Risky asks: push it")
+        let thread = try XCTUnwrap(mac.first?.threads.first).id
+        _ = mac.watch(thread)
+        func step() -> RemoteTool? { mac.chats[thread]?.entries.compactMap(\.activity).last?.tools.last }
+        XCTAssertTrue(mac.until { step()?.waitsForPermission == true })
         let json = try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(card()?.card).utf8)) as? [String: Any]
         let id = try XCTUnwrap((json?["id"] as? String).flatMap(UUID.init))
         XCTAssertNotNil(mac.press { .card(id: $0, chat: chat, card: id, action: "allowAlways", words: nil) })
         XCTAssertNil(mac.press { .card(id: $0, chat: chat, card: id, action: "deny", words: nil) })
         XCTAssertTrue(mac.until { card()?.text == "t1 · Risky asks: push it · Denied" })
         XCTAssertEqual(mac.press { .card(id: $0, chat: chat, card: id, action: "deny", words: nil) }, "That question was already answered, or the agent moved on.")
+        XCTAssertTrue(mac.until { mac.texts(thread).last == "refused" })
+        XCTAssertEqual([step()?.status, step()?.permission], ["failed", "refused"])
+    }
+
+    /// A thread that asked the person something isn't finished without a report: the turn after the answer tells how it ended.
+    func testAThreadWhoseQuestionStillWaitsIsNotCalledFinished() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, #"tool start_thread {"agent":"opencode","title":"Paint","pass_on":"none","task":"tool ask_person {\"question\":\"Which colour?\",\"options\":[\"Red\",\"Blue\"]}"}"#)
+        func cards(_ kind: String) -> Int { mac.chats[chat]?.entries.count { $0.card?.contains("\"\(kind)\"") == true } ?? 0 }
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).contains { $0.contains("it waits for the person to answer a question") } })
+        XCTAssertEqual([cards("question"), cards("ended")], [1, 0])
         let thread = try XCTUnwrap(mac.first?.threads.first).id
         _ = mac.watch(thread)
-        XCTAssertTrue(mac.until { mac.texts(thread).last == "refused" })
+        XCTAssertTrue(mac.until { mac.chats[thread]?.state.ask != nil })
+        let ask = try XCTUnwrap(mac.chats[thread]?.state.ask)
+        XCTAssertNil(mac.press { .answer(id: $0, chat: thread, request: ask.id, option: "choice.0", words: nil) })
+        XCTAssertTrue(mac.until { cards("ended") == 1 })
     }
 
     func testAsksThePersonAndGetsTheAnswerAsAMessage() throws {
@@ -332,6 +364,29 @@ final class HostTests: XCTestCase {
         XCTAssertNil(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: nil, words: ["Green"]) })
         XCTAssertTrue(mac.until { mac.texts(chat).last == "The person's answer to your question \"Which colour?\": Green" })
         XCTAssertTrue(mac.chats[chat]?.entries.contains { $0.text == "Colour: Green" } == true)
+    }
+
+    /// What is written in the box under a question answers it: the question goes, and the agent hears it once.
+    func testAMessageUnderAQuestionIsItsAnswer() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, #"tool ask_person {"question":"Which colour?","options":["Red","Blue"],"header":"Colour"}"#, agent: "opencode")
+        XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask != nil && !mac.texts(chat).isEmpty && mac.chats[chat]?.state.turn == nil }, "\(String(describing: mac.chats[chat]))")
+        let ask = try XCTUnwrap(mac.chats[chat]?.state.ask)
+        // One sent before the question could be read isn't about it.
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "say more") })
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "more" })
+        XCTAssertNotNil(mac.chats[chat]?.state.ask)
+        sleep(2)
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "Green") })
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "The person's answer to your question \"Which colour?\": Green" })
+        XCTAssertNil(mac.chats[chat]?.state.ask, "nothing is left to skip")
+        XCTAssertTrue(mac.chats[chat]?.entries.contains { $0.text == "Colour: Green" } == true)
+        XCTAssertEqual(mac.chats[chat]?.entries.filter { $0.kind == "user" && $0.text == "Green" }.count, 0, "not a message as well")
+        XCTAssertNotNil(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: "skip", words: nil) }, "the old card says nothing more")
+        // The next one is a message again.
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "say after") })
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "after" })
     }
 
     func testASiteThatRunsThereOpens() throws {

@@ -11,7 +11,7 @@ import Foundation
 import SwiftUI
 
 struct MacsScreen: View {
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.dismiss) private var dismiss
     @State private var removing: PhoneLink?
     @State private var pages = Self.first

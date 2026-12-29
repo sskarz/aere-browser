@@ -113,7 +113,7 @@ extension AppModel {
 
 /// iOS's own pages for photos, the camera and files. One place for all boxes: a box can go while they are open.
 struct FilePickers: View {
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @State private var photos: [PhotosPickerItem] = []
 
     var body: some View {
@@ -306,7 +306,7 @@ private nonisolated struct PickedPhoto: Transferable {
 /// What goes along, above the words.
 struct FileTiles: View {
     let box: MessageBox
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.isOverKeyboard) private var isOverKeyboard

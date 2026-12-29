@@ -217,7 +217,15 @@ class AgentsSectionView: NSView, SettingsMeasured {
         refresh()
     }
 
-    func height(forWidth width: CGFloat) -> CGFloat { 0 }
+    /// Lays the section out (`apply`: puts its views there) and returns its height.
+    func plan(width: CGFloat, apply: Bool) -> CGFloat { 0 }
+
+    func height(forWidth width: CGFloat) -> CGFloat { plan(width: width, apply: false) }
+
+    override func layout() {
+        super.layout()
+        _ = plan(width: bounds.width, apply: true)
+    }
 
     /// (Settings redesign) False when the page groups this section under a shared header ("What agents can do"):
     /// the section's own title is hidden and takes no room.

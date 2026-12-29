@@ -85,6 +85,81 @@ extension AgentPaneE2ETests {
         XCTAssertNil(AereSettings.shared.defaults.string(forKey: remembered), "chats outside the project keep their own model")
     }
 
+    /// (Sanskar, 2026-12-27: "i changed the threads model to opencode deepseek … but it still shows gemini neon") A model
+    /// picked under another agent was kept for that agent only: the row, and every new thread, stayed with the coordinator's.
+    func testAModelOfAnotherAgentIsWhatThreadsStartWith() async throws {
+        let (rig, controller, window, space, coordinator) = try await modelsProject()
+        _ = await waitUntil(timeout: 5) { self.model(coordinator) == "opus" }
+        let deepSeek = "openrouter/deepseek-v4.1-flash-1214"
+        let listed = [AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "zen/free", choices: [
+            .init(value: "zen/free", name: "OpenCode Zen / Free"), .init(value: deepSeek, name: "OpenRouter / DeepSeek V4.1 Flash 1214"),
+        ])]
+        rig.launcher.optionsByKind[.opencode] = listed
+        rig.launcher.choiceList.append(AgentPaneAgentChoice(kind: .opencode, displayName: "OpenCode", isAvailable: true, unavailableReason: nil, models: []))
+        AgentPaneOptionsMemory.remember(listed, for: .opencode)
+        _ = await ProjectSpaces.availableChoice(.opencode)
+        let project = try XCTUnwrap(AereProjects.project(space))
+        XCTAssertEqual(ProjectModels.threadAgent(of: project), .claude, "the coordinator's until one is picked")
+
+        let section = try XCTUnwrap(showProjectSettings(controller, window, at: .general).card).modelsView
+        func ticked() -> [String] {
+            func all(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(all) ?? []) } }
+            return all(controller.projectModelMenu(.thread, for: project)).filter { $0.state == .on }.map(\.title)
+        }
+        func choose(_ id: String) throws {
+            let item = try XCTUnwrap(controller.projectModelMenu(.thread, for: project).item(withIdentifier: "aere.context.models.thread.\(id)"))
+            _ = item.target?.perform(item.action, with: item)
+        }
+        XCTAssertEqual(ticked(), ["Automatic (Sonnet 5.6)"])
+        try choose("claude.4")
+        XCTAssertEqual(ticked(), ["Haiku 5.5"])
+        try choose("opencode.1")
+        XCTAssertEqual(ticked(), ["OpenCode Threads", "OpenRouter / DeepSeek V4.1 Flash 1214"], "one model in all of the menu, and the submenu it is in")
+        XCTAssertEqual(section.models.map(\.value), ["Opus 5.6", "OpenRouter / DeepSeek V4.1 Flash 1214"])
+        XCTAssertEqual(section.models.last?.detail, "Your pick for OpenCode.")
+        XCTAssertEqual(model(coordinator), "opus", "the coordinator keeps its own")
+
+        // The coordinator names no agent: the pick. It names one because the person asked: that one, with its own model.
+        let mcp = try projectMCP(coordinator)
+        let first = await projectCall(mcp, "start_thread", ["title": "Docs", "task": "Write the docs", "pass_on": "none"])
+        XCTAssertFalse(first.isError, first.text)
+        XCTAssertTrue(first.text.contains("with OpenCode"), first.text)
+        let second = await projectCall(mcp, "start_thread", ["agent": "claude", "title": "Tests", "task": "Write the tests", "pass_on": "none"])
+        XCTAssertTrue(second.text.contains("with Claude Code"), second.text)
+        let nobody = await projectCall(mcp, "start_thread", ["agent": "nobody", "task": "Write the tests", "pass_on": "none"])
+        XCTAssertTrue(nobody.isError)
+        _ = await waitUntil(timeout: 8) {
+            let threads = ProjectSpaces.threads(in: space)
+            return threads.count == 2 && self.model(threads[0]) == deepSeek && self.model(threads[1]) == "haiku"
+        }
+        XCTAssertEqual(ProjectSpaces.threads(in: space).map(\.choice.kind), [.opencode, .claude])
+        XCTAssertEqual(ProjectSpaces.threads(in: space).map(model), [deepSeek, "haiku"])
+        let planned = await projectCall(mcp, "propose_threads", ["threads": [["title": "Site", "task": "Build the site"]]])
+        XCTAssertFalse(planned.isError, planned.text)
+        // The person's own + starts with it too, whatever agent was used last.
+        AgentPaneLastAgent.save(.claude)
+        XCTAssertEqual(controller.projectDesk.threadsPanel.defaultAgent(), .opencode)
+
+        // Not set up any more: nobody takes its place unasked.
+        let all = rig.launcher.choiceList
+        rig.launcher.choiceList.removeAll { $0.kind == .opencode }
+        let gone = await projectCall(mcp, "start_thread", ["title": "More", "task": "Write more docs", "pass_on": "none"])
+        XCTAssertTrue(gone.isError)
+        XCTAssertTrue(gone.text.contains("Don't use another one"), gone.text)
+        XCTAssertTrue(controller.projectDesk.threadsPanel.availableAgents().contains(.opencode), "the card still says OpenCode")
+        rig.launcher.choiceList = all
+        _ = await ProjectSpaces.availableChoice(.opencode)
+
+        // Back to how it was: the coordinator's agent, on Automatic.
+        try choose("claude.automatic")
+        XCTAssertNil(ProjectModels.pickedThreadAgent(in: space))
+        XCTAssertEqual(ticked(), ["Automatic (Sonnet 5.6)"])
+        XCTAssertEqual(section.models.map(\.value), ["Opus 5.6", "Sonnet 5.6"])
+        // The same model once more under OpenCode, where it still is: that is a change of agent.
+        try choose("opencode.1")
+        XCTAssertEqual(ProjectModels.threadAgent(of: project), .opencode)
+    }
+
     func testAnAutomaticCoordinatorMovesToANewerModelWhenItWakes() async throws {
         let (rig, _, _, _, coordinator) = try await modelsProject()
         XCTAssertTrue(coordinator.send("Plan the site", context: [], contextNames: nil))

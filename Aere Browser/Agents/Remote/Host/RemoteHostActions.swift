@@ -131,8 +131,22 @@ enum RemoteHostActions {
         }
         // What was written before it and couldn't go yet.
         chat.goOnFromAfar(chat.takeUnsentFromAfar())
+        // (2026-12-27) It answers the question that waits there, as one from this Mac's own box does.
+        let asked = chat.question(forMessageFromAfar: message.text), said = message.text
+        let isTheAnswer = asked.map(chat.isAnsweredByMessage) ?? false
+        if let asked, !isTheAnswer {
+            // The files go first: when there is no room for them, nothing was answered and all of it can be sent again.
+            message.text = AgentPaneChat.withAnswer
+            guard message.files.isEmpty || chat.takeFromAfar(message) else { return cantTake }
+            chat.answerQuestion(requestID: asked.id, words: [said], message: AgentPaneAfar(said), isFromAfar: true)
+            return nil
+        }
         let isQueued = chat.acceptsQueuedMessage
-        return chat.takeFromAfar(message) ? nil : isQueued ? "Too many messages wait for this agent already." : cantTake
+        guard chat.takeFromAfar(message, note: isTheAnswer ? chat.answerNote() : nil, answers: isTheAnswer ? asked?.question : nil) else {
+            return isQueued ? "Too many messages wait for this agent already." : cantTake
+        }
+        if let asked, isTheAnswer { chat.closeQuestion(asked.id, saidInMessage: [said]) }
+        return nil
     }
 
     /// Agents are signed in again. What a device wrote and they couldn't start for goes now.

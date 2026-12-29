@@ -14,7 +14,7 @@ struct ThreadScreen: View {
     let link: PhoneLink
     let project: UUID
     let chat: UUID
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         let thread = link.thread(chat), state = link.chats[chat]?.state

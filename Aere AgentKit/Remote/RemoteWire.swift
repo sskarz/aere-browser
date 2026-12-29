@@ -613,13 +613,15 @@ nonisolated public struct RemoteProject: Codable, Equatable, Sendable, Identifia
     /// Nil: nobody has written to its coordinator yet.
     public var coordinator: RemoteThread?
     public var threads: [RemoteThread]
+    /// The agent (`RemoteAgent.kind`) a new thread starts with. Nil: from a Mac that doesn't say.
+    public var threadAgent: String?
     /// The model a new thread starts with, for each agent (`RemoteAgent.kind`) the project has a say in.
     public var threadModels: [String: String]?
     /// It sends no alerts.
     public var isMuted: Bool?
 
     public init(id: UUID, name: String, icon: String? = nil, folderLine: String = "", profile: String? = nil, needsYou: Int = 0,
-                coordinator: RemoteThread? = nil, threads: [RemoteThread] = [], threadModels: [String: String]? = nil, isMuted: Bool? = nil) {
+                coordinator: RemoteThread? = nil, threads: [RemoteThread] = [], threadAgent: String? = nil, threadModels: [String: String]? = nil, isMuted: Bool? = nil) {
         self.isMuted = isMuted
         self.id = id
         self.name = name
@@ -629,6 +631,7 @@ nonisolated public struct RemoteProject: Codable, Equatable, Sendable, Identifia
         self.needsYou = needsYou
         self.coordinator = coordinator
         self.threads = threads
+        self.threadAgent = threadAgent
         self.threadModels = threadModels
     }
 }
@@ -876,9 +879,14 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
     public var title: String
     /// What the host calls it, where it knows better than the title: "Discord: send message".
     public var words: String?
+    /// The step as that Mac's own chat says it: "Waiting to run the tests", "Aere: start a thread \u{00B7} claude: Fix the export". Only an Aere
+    /// from after beta 54 says it.
+    public var line: String?
     public var kind: String
     /// `AgentChatToolStatus`'s raw value.
     public var status: String
+    /// `AgentChatToolPermission`'s raw value.
+    public var permission: String?
     public var detail: String?
     public var output: String?
     public var summary: String?
@@ -899,6 +907,14 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
         self.kind = kind
         self.status = status
     }
+
+    /// It hasn't said that it ended.
+    public var isOpen: Bool { status == "pending" || status == "inProgress" }
+    /// Not while it waits for the person, nor after their no.
+    public var runs: Bool { isOpen && permission == nil }
+    public var waitsForPermission: Bool { permission == "waiting" && isOpen }
+    /// It never ran, because the person didn't allow it: no failure.
+    public var wasRefused: Bool { permission == "refused" && status != "completed" }
 }
 
 /// A question that waits on the person: a permission, or the agent's own question.

@@ -37,7 +37,7 @@ struct Shell: View {
     /// With a real keyboard iOS shows only a small bar, which stays.
     @State private var hasSmallBar = false
     @State private var turning: Task<Void, Never>?
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.horizontalSizeClass) private var width
@@ -188,7 +188,7 @@ private struct TabPages: View {
 
 private struct TabStack: View {
     let tab: Tab
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         NavigationStack(path: Binding { app.stack(of: tab) } set: { app.setStack($0, of: tab) }) {
@@ -210,7 +210,7 @@ private struct TabStack: View {
 /// A project's threads, and what was opened from them, beside its chat.
 private struct PanelPages: View {
     let threads: Page
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         NavigationStack(path: Binding { Array((app.panel ?? []).dropFirst()) } set: { app.setPanel($0) }) {
@@ -244,7 +244,7 @@ private struct KeepsStripFree: ViewModifier {
 private struct PageView: View {
     /// As iOS knows it (`AppModel.now`).
     let page: Page
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         let page = app.now(page)
@@ -340,7 +340,7 @@ private struct ShellMarks: View {
     let hasTabs: Bool
     let lead: ShellAct?
     let acts: [ShellAct]
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockCorner) private var corner
     @Environment(\.stripBar) private var bar
@@ -447,7 +447,7 @@ private struct Pill: View {
 
 private struct PillButton: View {
     let act: ShellAct
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         Group {
@@ -479,7 +479,7 @@ private struct TabDot: View {
 /// The three first pages. A blot of ink is behind the one on screen, and runs to the next.
 private struct TabMarks: View {
     let isUpright: Bool
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     static let height: CGFloat = 44

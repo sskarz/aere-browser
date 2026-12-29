@@ -531,7 +531,7 @@ final class BackupCenter {
                     guard let controller else { return }
                     controller.dismissOverlay()
                     self.showNotice(Notice(title: "Restore scheduled",
-                                           message: "Quit and reopen Aere to finish. Your current data is moved aside, not deleted."),
+                                           message: "Quit and reopen Aere to finish. Your current data is kept for 30 days."),
                                     in: controller)
                 case .failure(let error):
                     card.setBusy(false)

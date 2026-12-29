@@ -497,6 +497,24 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertFalse(lists.contains(where: \.isRunning), "the list no longer says Working")
     }
 
+    /// Bug class: a coordinator that started three threads showed three rows that worked, on the iPhone each with its ring.
+    func testOnlyTheNewestStepListRuns() {
+        let chat = makeChat()
+        func lists() -> [Bool] { chat.entries.compactMap { if case .activity(let activity) = $0.kind { activity.isRunning } else { nil } } }
+        func card(_ label: String) -> AgentPaneCard { AgentPaneCard(id: UUID(), kind: .threadStarted(thread: UUID(), label: label, agent: .claude, title: "Oolong")) }
+        chat.handle(.toolCall(step("one", "mcp__aere__start_thread")))
+        chat.appendCard(card("t1"))
+        XCTAssertEqual(lists(), [true], "its step still runs")
+        chat.handle(.toolCallUpdate(step("one", "", status: .completed)))
+        XCTAssertEqual(lists(), [false])
+        chat.handle(.toolCall(step("two", "mcp__aere__start_thread", status: .completed)))
+        XCTAssertEqual(lists(), [false, true])
+        chat.appendCard(card("t2"))
+        XCTAssertEqual(lists(), [false, false], "nothing of it runs any more")
+        chat.handle(.toolCall(step("three", "ToolSearch")))
+        XCTAssertEqual(lists(), [false, false, true])
+    }
+
     // MARK: Saved chats
 
     func testCardsAreKeptWithTheChatAndOldChatsStillOpen() throws {

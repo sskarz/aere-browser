@@ -87,6 +87,7 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
         XCTAssertEqual(ArtifactRender.inline("[a [b] c](https://x.test/w_(y)) z"), "<a href=\"https://x.test/w_(y)\">a [b] c</a> z")
         XCTAssertEqual(ArtifactRender.inline("[![p](a.png)](https://x.test)"), "<a href=\"https://x.test\"><img alt=\"p\" src=\"a.png\"></a>")
         XCTAssertEqual(ArtifactRender.inline("[**b**](<https://x.test> \"t\")"), "<a href=\"https://x.test\"><strong>b</strong></a>")
+        XCTAssertEqual(ArtifactRender.inline("see [a](<my file (1).html>)."), "see a.", "its address has spaces, and it is no web address")
         XCTAssertEqual(ArtifactRender.inline("[a] (b) [c"), "[a] (b) [c")
         XCTAssertEqual(ArtifactRender.inline("see https://x.test/a. <https://y.test>"),
                        "see <a href=\"https://x.test/a\">https://x.test/a</a>. <a href=\"https://y.test\">https://y.test</a>")

@@ -24,6 +24,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Learn Aere and the five quick moves](features/learn-aere.md) ([design](design/teaching/README.md)) ·
 [Tips from Cue](features/tips.md) ·
 [smooth transitions (Ink spring)](features/smooth-transitions.md) ·
+[long chats](features/long-chats.md) ·
 [Cue, the agents' mascot](features/cue-mascot.md) ·
 [outline corners](features/outline-corners.md)
 
@@ -152,6 +153,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [its results](features/benchmark-2026-12-18-results/README.md) ·
 [speed and power, 2026-12-22](features/speed-and-power-2026-12-22/README.md) ·
 [speed and power, 2026-12-23](features/speed-and-power-2026-12-23/README.md) ·
+[what a playing video costs](features/video-power.md) ·
 [everyday workflows, measured every night](features/everyday-workflows.md)
 
 **Building, testing, releasing**

@@ -489,7 +489,7 @@ enum AgentPanePermissionText {
         if what.hasPrefix("wants to ") { what.removeFirst("wants to ".count) }
         if what.hasSuffix(" in Aere") { what.removeLast(" in Aere".count) }
         let detail = shown.detail.components(separatedBy: "\n").first ?? ""
-        return detail.isEmpty ? what : "\(what) · \(detail)"
+        return AgentPaneToolText.asked(detail.isEmpty ? what : "\(what) · \(detail)", call)
     }
 
     /// (Coordinator chat's Needs you card) An Aere tool call in words ("Wants to ask you something: “Ship it?”"), nil

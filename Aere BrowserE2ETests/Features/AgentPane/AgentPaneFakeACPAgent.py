@@ -48,6 +48,8 @@
 #   askuser (ACP) an AskUserQuestion-style form elicitation; userinput (codex) request_user_input; each reports the answer
 #   laterask (codex) request_user_input_async: two questions in an agentMessage item, then up to 10 s for a turn/steer,
 #           reported as "steered: <text>"; "laterask idle" ends the turn at once
+#   noend   (codex) commands that end without saying so, one that runs and one that waits for the person ("noend oldcodex": it can't
+#           list what runs); reports how often it was asked what runs
 #   inkwell (Inkwell) usage: ACP usage_update + the answer's usage and _meta.quota (+ quota/status_update with --usage);
 #           codex thread/tokenUsage/updated + account/rateLimits/updated
 #
@@ -277,6 +279,17 @@ def reader():
             params = msg.get("params") or {}
             send({"id": msg["id"], "result": {"turnId": params.get("expectedTurnId")}})
             steered.put(params.get("input") or [])
+            continue
+        if msg.get("method") == "thread/backgroundTerminals/list":
+            # Asked during a turn too. (Two pages: the second one has "c".)
+            state["lists"] = state.get("lists", 0) + 1
+            asked = msg.get("params") or {}
+            running, page = ["k"] if asked.get("threadId") == "helper" else state.get("running"), 1 if asked.get("cursor") else 0
+            if running is None:
+                send({"id": msg["id"], "error": {"code": -32600, "message": "thread/backgroundTerminals/list requires experimentalApi capability"}})
+                continue
+            data = [{"itemId": i, "processId": "1", "command": i, "cwd": "/tmp"} for i in running[page:page + 1]]
+            send({"id": msg["id"], "result": {"data": data, "nextCursor": None if page or not data else "1"}})
             continue
         incoming.put(msg)
     incoming.put(None)
@@ -634,6 +647,11 @@ def acp_answer(msg, text, blocks):
         acp_message("named")
     elif "inkwell" in text:
         acp_update({"sessionUpdate": "usage_update", "used": 84000, "size": 200000, "cost": {"amount": 3.12, "currency": "USD"}})
+        # claude-agent-acp from 0.120: the whole chat with its subagents, the cache counted in the input.
+        acp_update({"sessionUpdate": "usage_update", "used": 84000, "size": 200000, "cumulativeUsage": {
+            "totalTokens": 1210000, "inputTokens": 1180000, "outputTokens": 30000, "cachedReadTokens": 1100000, "cachedWriteTokens": 60000,
+            "models": [{"model": "fake-large", "usage": {"totalTokens": 1200000, "inputTokens": 1171000, "outputTokens": 29000}},
+                       {"model": "fake-small", "usage": {"totalTokens": 10000, "inputTokens": 9000, "outputTokens": 1000}}]}})
         if USAGE:
             send({"jsonrpc": "2.0", "method": "quota/status_update", "params": fake_quota(40)})
         acp_message("counted")
@@ -962,6 +980,37 @@ def cx_prompt(msg):
             cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": item, "startedAtMs": 3})
             cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 4})
             delta("steered: " + " ".join(i.get("text", "") for i in content))
+    elif "noend" in text:
+        # As codex-cli 0.179 does now and then: commands that are over, and no `item/completed`. "a" had a process of its own and
+        # "b" had none to name; "c" still runs; "d" waits for the person. A
+        # helper agent's "k" runs on in a thread of its own, whose turn ends. "oldcodex": it can't list what runs.
+        def command(name, process=None, status="inProgress"):
+            return {"type": "commandExecution", "id": name, "command": "/bin/zsh -lc 'run %s'" % name, "cwd": "/tmp", "processId": process,
+                    "status": status, "aggregatedOutput": None}
+
+        def started(item):
+            cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": item, "startedAtMs": 1})
+
+        state["running"] = None if "oldcodex" in text else ["x", "c"]
+        state["lists"] = 0
+        started(command("a", "1"))
+        started(command("b"))
+        cx_notify("thread/tokenUsage/updated", {"threadId": thread, "turnId": turn_id, "tokenUsage": {}})
+        started(command("c", "3"))
+        started(command("d"))
+        if state["running"] is not None:
+            cx_notify("item/started", {"threadId": "helper", "turnId": "h1", "item": command("k", "9"), "startedAtMs": 1})
+            cx_notify("turn/completed", {"threadId": "helper", "turn": {"id": "h1", "status": "completed", "items": []}})
+        delta("on it")
+        # Says when Aere had time to ask several times.
+        threading.Timer(0.5, delta, [" waited"]).start()
+        # The model goes on beside the question.
+        threading.Timer(0.1, cx_notify, ["thread/tokenUsage/updated", {"threadId": thread, "turnId": turn_id, "tokenUsage": {}}]).start()
+        ask("item/commandExecution/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": "d", "command": "run d", "startedAtMs": 1})
+        state["running"] = None if state["running"] is None else []
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": dict(command("c", "3", "failed"), exitCode=1), "completedAtMs": 2})
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": command("d", None, "declined"), "completedAtMs": 2})
+        delta(" lists: %d" % state["lists"])
     elif "slowcompact" in text:
         # The next /compact runs until it is interrupted (Stop before its id came).
         state["slow_compact"] = True
@@ -1019,10 +1068,16 @@ def cx_prompt(msg):
             "total": {"totalTokens": 1, "inputTokens": 1, "cachedInputTokens": 0, "outputTokens": 0, "reasoningOutputTokens": 0},
             "last": {"totalTokens": 1, "inputTokens": 1, "cachedInputTokens": 0, "outputTokens": 0, "reasoningOutputTokens": 0},
             "modelContextWindow": 1000}})
+        # The first turn asked the model several times; each one after it adds its one request.
+        last = {"totalTokens": 61000, "inputTokens": 60000, "cachedInputTokens": 50000, "cacheWriteInputTokens": 0, "outputTokens": 1000,
+                "reasoningOutputTokens": 300}
+        before = state.get("codex_total")
+        state["codex_total"] = {part: before[part] + n for part, n in last.items()} if before else {
+            "totalTokens": 150000, "inputTokens": 140000, "cachedInputTokens": 120000, "cacheWriteInputTokens": 0, "outputTokens": 10000,
+            "reasoningOutputTokens": 4000}
         cx_notify("thread/tokenUsage/updated", {"threadId": thread, "turnId": turn_id, "tokenUsage": {
-            "total": {"totalTokens": 150000, "inputTokens": 140000, "cachedInputTokens": 120000, "cacheWriteInputTokens": 0,
-                      "outputTokens": 10000, "reasoningOutputTokens": 4000},
-            "last": {"totalTokens": 61000, "inputTokens": 60000, "cachedInputTokens": 50000, "outputTokens": 1000, "reasoningOutputTokens": 300},
+            "total": state["codex_total"],
+            "last": last,
             "modelContextWindow": 258000}})
         cx_notify("account/rateLimits/updated", {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 55, "windowDurationMins": 300,
                                                                                                  "resetsAt": int(time.time()) + 3600}}})
@@ -1058,9 +1113,16 @@ def cx_prompt(msg):
                                                          "message": "Paste your token", "requestedSchema": {"type": "object", "properties": {
                                                              "token": {"type": "string", "title": "Token", "format": "password"}}}}, timeout=30)
         delta("serverform: " + json.dumps(answer.get("result", {}), sort_keys=True))
+    elif "notallowed" in text:
+        # A command that the person said no to.
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "completedAtMs": 4, "item": {
+            "type": "commandExecution", "id": "c3", "command": "rm y", "cwd": "/tmp", "status": "declined", "aggregatedOutput": None, "exitCode": None}})
     elif "elicit" in text:
-        answer = ask("mcpServer/elicitation/request", {"threadId": thread, "turnId": turn_id, "serverName": "aere", "mode": "form",
+        step = {"type": "mcpToolCall", "id": "m7", "server": "aere", "tool": "tabs", "arguments": {}, "status": "inProgress", "result": None, "error": None}
+        cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": step, "startedAtMs": 2})
+        answer = ask("mcpServer/elicitation/request", {"threadId": thread, "turnId": turn_id, "serverName": "aere", "mode": "form", "_meta": {"codex_approval_kind": "mcp_tool_call"},
                                                          "message": "Allow aere to run tabs?", "requestedSchema": {"type": "object", "properties": {}}}, timeout=30)
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": dict(step, status="completed"), "completedAtMs": 3})
         delta("elicitation: " + str(answer.get("result", {}).get("action", "none")))
     elif "cancel" in text:
         delta("waiting")
@@ -1264,6 +1326,10 @@ def codex_main():
                 "primary": {"usedPercent": 48, "windowDurationMins": 300, "resetsAt": now + 7200},
                 "secondary": {"usedPercent": 9, "windowDurationMins": 10080, "resetsAt": now + 5 * 86400},
                 "credits": {"hasCredits": False, "unlimited": False, "balance": None}}, "rateLimitsByLimitId": None}})
+        elif method == "account/usage/read" and USAGE:
+            days = [time.strftime("%Y-%m-%d", time.localtime(time.time() - back * 86400)) for back in (2, 1, 0)]
+            send({"id": msg["id"], "result": {"summary": {}, "dailyUsageBuckets": [
+                {"startDate": day, "tokens": tokens} for day, tokens in zip(days, (2000000, 8300000, 4200000))]}})
         elif method == "model/list" and CODEX_MODELS:
             # Two pages (like codex's paged list); hidden models only when asked for with includeHidden.
             params = msg.get("params") or {}

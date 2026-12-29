@@ -66,7 +66,11 @@ final class HostChat {
     private(set) var record: HostRecord
     private unowned let center: HostCenter
 
-    private(set) var asks: [AgentChatPermissionRequest] = []
+    private(set) var asks: [AgentChatPermissionRequest] = [] {
+        didSet { if asks.first?.id != oldValue.first?.id { askedAt = ProcessInfo.processInfo.systemUptime } }
+    }
+    /// Since when the first one is up.
+    private var askedAt: TimeInterval = 0
     private(set) var turnStartedAt: Date?
     private(set) var isStarting = false
     /// It works on its own, outside a turn of Aere's (a command it left running ended, say).
@@ -89,6 +93,8 @@ final class HostChat {
     private(set) var hasReportedThisTurn = false
     /// The turn that runs was started by the coordinator, which then hears how it ended.
     private var coordinatorWaits = false
+    /// Its turn ended with a question to the person: the coordinator hears how the next one ends.
+    private var coordinatorHearsLater = false
     var resolvesWhenTurnEnds = false
     /// Its copy is being taken away, after it was resolved.
     var removing: Task<Void, Never>?
@@ -131,6 +137,14 @@ final class HostChat {
         return nil
     }
 
+    /// What the person wrote in the box. It answers the question that waits, as if typed in its "Something else…" row, or it is a message.
+    /// Not the answer to one that takes no words of theirs, nor to a secret or a tool server's form, nor to one that came just as it was sent.
+    func hear(_ text: String) -> String? {
+        if AgentChatQuestion.canBeAnswer(text), ProcessInfo.processInfo.systemUptime - askedAt >= 2, let request = asks.first, let question = request.question, question.allowsOther, !question.hidesAnswer,
+           isOwnQuestion(request) || kind == .codex || !question.options.isEmpty, answer(request.id, option: nil, words: [text]) { return nil }
+        return write(HostMessage(text: text))
+    }
+
     private var mayGoOn: Bool {
         guard !center.isClosing, let next = record.waiting.first else { return false }
         return turnsAlone < Self.maxTurnsAlone || (next.from == nil && !next.isHidden)
@@ -163,7 +177,8 @@ final class HostChat {
         let isThePersons = messages.contains { $0.from == nil && !$0.isHidden }
         turnsAlone = isThePersons ? 0 : turnsAlone + 1
         isThePersonsTurn = isThePersons
-        coordinatorWaits = messages.contains { $0.from != nil }
+        coordinatorWaits = messages.contains { $0.from != nil } || coordinatorHearsLater
+        coordinatorHearsLater = false
         hasReportedThisTurn = false
         stopAsked = false
         turnStartedAt = Date()
@@ -233,7 +248,8 @@ final class HostChat {
     private func endTurn(_ outcome: String) {
         guard !center.isClosing else { return }
         record.isInTurn = nil
-        closeRunningRow(failed: outcome != "Finished")
+        endReply()
+        settleRows(failed: outcome != "Finished")
         dropAsks()
         turnStartedAt = nil
         idleSince = Date()
@@ -244,6 +260,10 @@ final class HostChat {
         if !record.isCoordinator, !record.isResolved {
             if resolvesWhenTurnEnds, outcome == "Finished", record.waiting.isEmpty {
                 center.resolve(self, note: "Marked done")
+            } else if coordinatorWaits, !hasReportedThisTurn, outcome == "Finished", !asks.isEmpty {
+                // Its question to the person stands there already: the turn that goes on with the answer tells the rest.
+                coordinatorHearsLater = true
+                center.tellCoordinator("(its turn ended; it waits for the person to answer a question) \(lastWords.prefix(4_000))", about: self, always: true)
             } else if coordinatorWaits, !hasReportedThisTurn {
                 center.threadEnded(self, outcome, lastWords)
             }
@@ -481,10 +501,15 @@ final class HostChat {
     }
 
     private func hearTool(_ call: AgentChatToolCall) {
+        var call = call
+        // An agent may ask before it tells of the step.
+        if asksAbout(call.id) { call.permission = .waiting }
         // A step may go on after the agent wrote more: it is brought up to date where it stands.
         for index in record.entries.indices.reversed().prefix(60) {
             guard let at = record.entries[index].activity?.tools.lastIndex(where: { $0.id == call.id }) else { continue }
             Self.merge(call, into: &record.entries[index].activity!.tools[at])
+            // (Its last step ended, and something else stands below it.)
+            if index < record.entries.count - 1, let row = record.entries[index].activity, row.isRunning, !Self.hasOpenStep(row) { close(index) }
             return
         }
         activity { row in
@@ -503,6 +528,7 @@ final class HostChat {
         return tool
     }
     private static func fill(_ tool: inout RemoteTool, _ call: AgentChatToolCall) {
+        if let permission = call.permission { tool.permission = permission.rawValue }
         if let detail = call.detail { tool.detail = String(detail.prefix(16_000)) }
         if let output = call.output { tool.output = String(output.prefix(16_000)) }
         if let plan = call.plan { tool.plan = plan }
@@ -528,19 +554,37 @@ final class HostChat {
         for index in record.entries.indices.suffix(3) where record.entries[index].isStreaming == true { record.entries[index].isStreaming = nil }
     }
 
-    private func closeRunningRow(failed: Bool = false) {
+    private func closeRunningRow() {
         guard let last = record.entries.indices.last, record.entries[last].activity?.isRunning == true else {
-            if turnStartedAt == nil || failed { endReply() }
+            if turnStartedAt == nil { endReply() }
             return
         }
-        var row = record.entries[last].activity!
+        close(last)
+    }
+
+    private func close(_ index: Int) {
+        guard var row = record.entries[index].activity else { return }
         endThought(&row)
         row.isRunning = false
-        if failed {
-            for index in row.tools.indices where ["pending", "inProgress"].contains(row.tools[index].status) { row.tools[index].status = AgentChatToolStatus.failed.rawValue }
+        record.entries[index].activity = row
+        record.entries[index].text = Self.summary(row)
+    }
+
+    private static func hasOpenStep(_ row: RemoteActivity) -> Bool { row.tools.contains(where: \.isOpen) }
+
+    /// The turn is over: no row of steps runs any more, and a step that never said it ended did, as the turn did.
+    private func settleRows(failed: Bool) {
+        for index in record.entries.indices {
+            guard var row = record.entries[index].activity, row.isRunning || Self.hasOpenStep(row) else { continue }
+            for tool in row.tools.indices where row.tools[tool].isOpen {
+                // What the person hadn't allowed didn't run.
+                let asked = row.tools[tool].permission != nil
+                row.tools[tool].status = (failed || asked ? AgentChatToolStatus.failed : .completed).rawValue
+                if asked { row.tools[tool].permission = row.tools[tool].plan == nil ? AgentChatToolPermission.refused.rawValue : nil }
+            }
+            record.entries[index].activity = row
+            close(index)
         }
-        record.entries[last].activity = row
-        record.entries[last].text = Self.summary(row)
     }
 
     /// "3 steps · thought 4 s": for an app that doesn't draw the row itself.
@@ -555,6 +599,8 @@ final class HostChat {
     func append(_ entry: RemoteEntry) {
         var entry = entry
         if entry.kind != "agent" { endReply() }
+        // The steps above are over, unless one of them still runs.
+        if let row = record.entries.last?.activity, row.isRunning, !Self.hasOpenStep(row) { closeRunningRow() }
         entry.id = record.nextEntry
         record.nextEntry += 1
         record.entries.append(entry)
@@ -618,8 +664,22 @@ final class HostChat {
         }
         // The agent waits for this one: before those it doesn't wait for.
         asks.insert(request, at: asks.firstIndex { forms[$0.form ?? ""] != nil } ?? asks.endIndex)
+        notePermission(request, .waiting)
         center.asksChanged(self)
     }
+
+    /// The step that `request` asks about says how its permission stands. (Another request for the same step may still wait.)
+    private func notePermission(_ request: AgentChatPermissionRequest, _ permission: AgentChatToolPermission?) {
+        guard request.question == nil else { return }
+        let permission = asksAbout(request.toolCall.id) ? .waiting : permission == .refused && request.toolCall.plan != nil ? nil : permission
+        for index in record.entries.indices.reversed().prefix(60) {
+            guard let at = record.entries[index].activity?.tools.lastIndex(where: { $0.id == request.toolCall.id }) else { continue }
+            record.entries[index].activity!.tools[at].permission = permission?.rawValue
+            return
+        }
+    }
+
+    private func asksAbout(_ step: String) -> Bool { asks.contains { $0.question == nil && $0.toolCall.id == step } }
 
     /// Aere's own question tool, for agents whose own doesn't reach the person. False: too many wait already.
     func askPerson(_ question: AgentChatQuestion) -> Bool {
@@ -662,6 +722,10 @@ final class HostChat {
                     write(HostMessage(text: reply, isHidden: true), always: true)
                     turnsAlone = 0
                     go()
+                } else if coordinatorHearsLater, !isBusy, asks.isEmpty {
+                    // Nothing to say, so no turn follows whose end would be told.
+                    coordinatorHearsLater = false
+                    center.threadEnded(self, "Finished", lastWords)
                 }
             } else if let client {
                 let answer: AgentChatPermissionAnswer = option.map { .selected(optionID: $0) } ?? .answered(words ?? [])
@@ -670,6 +734,7 @@ final class HostChat {
         } else {
             guard let choice else { return false }
             asks.removeFirst()
+            notePermission(request, choice.kind.hasPrefix("reject") ? .refused : nil)
             center.answered(self, request, choice.kind.hasPrefix("reject") ? "Denied" : choice.kind == "allow_once" ? "Allowed once" : "Allowed")
             if let client { Task { await client.respond(to: requestID, with: .selected(optionID: choice.id)) } }
         }
@@ -713,6 +778,7 @@ final class HostChat {
         let gone = asks.filter { forms[$0.form ?? ""] == nil }
         guard !gone.isEmpty else { return }
         asks.removeAll { ask in gone.contains { $0.id == ask.id } }
+        for request in gone { notePermission(request, .refused) }
         for request in gone { center.answered(self, request, "No longer asked (its turn ended)") }
         center.asksChanged(self)
     }
@@ -728,6 +794,7 @@ final class HostChat {
     func resolved(_ note: String?) {
         // Also a turn that is only starting.
         stopAsked = true
+        coordinatorHearsLater = false
         let open = asks
         forms = [:]
         asks = []
@@ -756,7 +823,7 @@ final class HostChat {
     }
     /// After a restart: nothing runs, and what was on its way didn't arrive.
     func settleAfterRestart() {
-        closeRunningRow(failed: true)
+        settleRows(failed: true)
         endReply()
         for index in record.entries.indices {
             guard let card = record.entries[index].card, card.contains("\"requestID\""), !card.contains("\"answer\"") else { continue }

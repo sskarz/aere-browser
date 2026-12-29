@@ -48,6 +48,13 @@ nonisolated enum AereInlineRefs {
     private static let hash = try! NSRegularExpression(pattern: #"(?<![\w#/&])#(\d{1,7})\b(?![-/]\w)"#)
     private static let threadID = try! NSRegularExpression(pattern: #"(?<![\w#/.@-])t(\d{1,3})\b(?![.\-/@]\w)"#)
 
+    /// "t3" when the project's thread t3 sent the message ("thread t3").
+    static func threadLabel(from: String?) -> String? {
+        guard let from, from.hasPrefix("thread t"), case let number = from.dropFirst("thread t".count), !number.isEmpty,
+              number.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        return "t" + number
+    }
+
     /// The thread id a link's address names ("thread:t3", "aere-thread:t3", "#t3"), nil for any other address.
     static func threadID(inLink link: URL) -> String? {
         let scheme = link.scheme?.lowercased()
@@ -62,6 +69,48 @@ nonisolated enum AereInlineRefs {
         let id = rest.lowercased()
         guard id.count >= 2, id.count <= 4, id.hasPrefix("t"), Int(id.dropFirst()) != nil else { return nil }
         return id
+    }
+
+    // MARK: Files
+
+    /// The scheme of a file's link as Aere draws it. Not "file": nothing in macOS opens this one by itself.
+    static let fileScheme = "aere-file"
+
+    /// The file a link's address names: "/Users/me/a b.md", "~/a.md" or "file:///Users/me/a.md", without the line agents put behind it
+    /// (":12", ":12:3", ":12-20", "#L12"). Nil for any other address. Only the words are looked at, never the disk.
+    static func filePath(inLink link: URL) -> String? {
+        var text = link.absoluteString
+        if link.scheme?.lowercased() == "file" {
+            guard ["", "localhost"].contains(link.host()?.lowercased() ?? "") else { return nil }
+            text = String(text.dropFirst("file:".count))
+            if text.hasPrefix("//") { text = String(text.dropFirst(2).drop { $0 != "/" }) }
+        } else if link.scheme != nil {
+            return nil
+        }
+        guard text.hasPrefix("/") && !text.hasPrefix("//") || text.hasPrefix("~/") else { return nil }
+        if let mark = text.firstIndex(where: { "#?".contains($0) }) { text = String(text[..<mark]) }
+        guard var path = text.removingPercentEncoding, !path.contains(where: \.isNewline), !path.contains("\0") else { return nil }
+        if let line = path.range(of: #"(:\d{1,7}){1,2}(-\d{1,7})?$"#, options: .regularExpression) { path = String(path[..<line.lowerBound]) }
+        return path.count > 1 ? path : nil
+    }
+
+    /// The address of `path`'s link; `file(inPress:)` reads it.
+    static func address(ofFile path: String) -> URL? {
+        path.addingPercentEncoding(withAllowedCharacters: .alphanumerics).flatMap { URL(string: "\(fileScheme):\($0)") }
+    }
+
+    /// The path in a link that `address(ofFile:)` made.
+    static func file(inPress url: URL) -> String? {
+        guard url.scheme?.lowercased() == fileScheme else { return nil }
+        return String(url.absoluteString.dropFirst(fileScheme.count + 1)).removingPercentEncoding
+    }
+
+    /// The artifact whose kept file `path` is ("…/Artifacts/<id>/v2/index.html"). Agents that read an artifact's file name it like this.
+    static func artifact(inPath path: String) -> (id: UUID, version: Int)? {
+        let parts = path.split(separator: "/")
+        guard !parts.contains(".."), let at = parts.lastIndex(of: "Artifacts"), parts.count > at + 2, let id = UUID(uuidString: String(parts[at + 1])),
+              parts[at + 2].first == "v", let version = Int(parts[at + 2].dropFirst()), version > 0 else { return nil }
+        return (id, version)
     }
 
     /// The pull request a github.com address names (nil: not a PR address).

@@ -28,7 +28,7 @@ struct ArtifactScreen: View {
     @State private var isSharing = false
     /// An older version the person looks at. Nil: the newest, also the next one. (`AppModel.pickedVersions` has it for the screen that comes after this one.)
     @State private var picked: Int?
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.openURL) private var openURL
 
     init(link: PhoneLink, project: UUID, chat: UUID, artifact: UUID, picked: Int?) {
@@ -375,7 +375,7 @@ struct ArtifactRow: View {
     let chat: UUID
     @State private var picture: UIImage?
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 64
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         let one = card.artifact.map { link.artifacts.item($0, in: chat) }, title = one?.about?.title ?? card.title

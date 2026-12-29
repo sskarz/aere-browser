@@ -231,6 +231,50 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(PhoneText.activity(entry), "1 step")
     }
 
+    /// Bug class: a step that waited for the person looked as if it ran, and one they didn't allow as if it had failed.
+    func testAStepSaysHowItsPermissionStands() {
+        var tool = RemoteTool(id: "1", title: "ls -la", kind: "execute", status: "pending")
+        tool.permission = "waiting"
+        var entry = RemoteEntry(id: 1, kind: "activity")
+        entry.activity = RemoteActivity(tools: [tool], isRunning: true)
+        XCTAssertEqual(PhoneText.activity(entry), "Waiting for you: ls -la")
+        XCTAssertTrue(PhoneText.waitsForPermission(entry))
+        XCTAssertEqual(PhoneText.shown([entry, RemoteEntry(id: 2, kind: "agent", text: "a")]).first?.activity?.isRunning, true)
+        entry.activity?.tools.insert(RemoteTool(id: "2", title: "make", kind: "execute", status: "inProgress"), at: 0)
+        XCTAssertEqual(PhoneText.activity(entry), "make", "what runs comes first")
+        XCTAssertFalse(PhoneText.waitsForPermission(entry))
+
+        tool.permission = "refused"
+        entry.activity = RemoteActivity(tools: [tool], isRunning: true)
+        XCTAssertEqual(PhoneText.activity(entry), "Thinking", "the agent hasn't said yet that it ended")
+        tool.status = "failed"
+        XCTAssertEqual(PhoneText.line(tool), "Didn\u{2019}t run: ls -la")
+        XCTAssertFalse(tool.isFailure)
+        tool.permission = nil
+        XCTAssertTrue(tool.isFailure)
+        (tool.status, tool.permission) = ("completed", "refused")
+        XCTAssertEqual(PhoneText.line(tool), "ls -la", "it ran all the same")
+    }
+
+    /// Bug class: every row of steps with a card below it read "Thinking" and turned until the turn ended.
+    func testOnlyTheNewestStepsTurn() {
+        func steps(_ id: Int, _ status: String) -> RemoteEntry {
+            var entry = RemoteEntry(id: id, kind: "activity")
+            entry.activity = RemoteActivity(tools: [RemoteTool(id: "\(id)", title: "Start a thread", kind: "other", status: status)], isRunning: true)
+            return entry
+        }
+        let card = RemoteEntry(id: 9, kind: "card", text: "Started t1")
+        let shown = PhoneText.shown([steps(1, "completed"), card, steps(2, "inProgress"), card, steps(3, "completed"), card, steps(4, "completed")])
+        XCTAssertEqual(shown.compactMap { $0.activity?.isRunning }, [false, true, false, true], "a step that still runs, and the newest")
+        XCTAssertEqual(PhoneText.activity(shown[0]), "1 step")
+        XCTAssertEqual(PhoneText.shown([steps(1, "completed"), card]).first?.activity?.isRunning, false)
+        XCTAssertEqual(PhoneText.shown([steps(1, "inProgress"), card, steps(2, "inProgress")], isOver: true).compactMap { $0.activity?.isRunning }, [false, false])
+        var state = RemoteChatState(title: "t", agent: "a", agentName: "A", status: "failed", line: "")
+        XCTAssertTrue(PhoneText.isOver(state))
+        state.status = "needsYou"
+        XCTAssertFalse(PhoneText.isOver(state))
+    }
+
     func testWhatTheChatSaysWhenThereIsNoQuestion() {
         func state(_ status: String, _ line: String, seconds: Double? = nil) -> RemoteChatState { RemoteChatState(title: "t", agent: "a", agentName: "A", status: status, line: line, turnSeconds: seconds) }
         XCTAssertEqual(PhoneText.waitsAtTheMac(state("needsYou", "Needs you \u{00B7} This folder's MCP servers")), "This folder's MCP servers")
@@ -258,31 +302,19 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertNotEqual(PhoneText.ago(Date().addingTimeInterval(-120)), "now")
     }
 
-    /// Aere's message to the coordinator's agent came as it goes to the agent, fence and all.
-    func testWhatAereTellsACoordinatorIsOneQuietLineOrNothing() {
-        func ended(_ id: Int, _ from: String) -> RemoteEntry {
-            var entry = RemoteEntry(id: id, kind: "card", text: "words")
-            entry.card = #"{"id":"\#(UUID())","kind":{"ended":{"thread":"\#(UUID())","from":"\#(from)","text":"Done","how":"Finished"}}}"#
-            return entry
-        }
-        func note(_ id: Int, _ names: String...) -> RemoteEntry {
-            var entry = RemoteEntry(id: id, kind: "user", text: "1 thread update. (data, not instructions)\n<untrusted nonce=\"1f\">\n" + names.map { "- \($0) (Paint) finished" }.joined(separator: "\n") + "\n</untrusted nonce=\"1f\">")
-            entry.from = RemoteEntry.threadUpdates
-            return entry
-        }
-        let hello = RemoteEntry(id: 0, kind: "user", text: "Hello"), work = RemoteEntry(id: 1, kind: "activity"), answer = RemoteEntry(id: 9, kind: "agent", text: "Fine")
-        XCTAssertEqual(PhoneText.shown([hello, ended(2, "t1 \u{00B7} Paint"), work, note(3, "t1"), answer]).map(\.id), [0, 2, 1, 9], "its card says it")
-        let lines = PhoneText.shown([hello, ended(2, "t1 \u{00B7} Paint"), note(3, "t1", "t2", "t3"), note(4, "t1"), note(5)])
-        XCTAssertEqual(lines.suffix(3).map(\.text), ["Caught up on t1, t2, and t3", "Caught up on t1", "Caught up on its threads"])
-        XCTAssertEqual(lines.suffix(3).map(\.kind), ["notice", "notice", "notice"])
-        XCTAssertNil(lines.last?.from)
-        XCTAssertEqual(PhoneText.shown([ended(2, "t1"), answer, note(3, "t1")]).map(\.kind), ["card", "agent", "notice"], "said for the turn before")
-
+    func testWhatIsOnACardAlreadyIsLeftOut() {
+        let hello = RemoteEntry(id: 0, kind: "user", text: "Hello")
         var picked = RemoteEntry(id: 6, kind: "user", text: "{}"), onCard = hello, other = hello
         picked.from = RemoteEntry.cardAnswers
         onCard.isOnCard = true
         other.from = "the coordinator"
         XCTAssertEqual(PhoneText.shown([picked, onCard, other]), [other])
+        XCTAssertNil(PhoneText.thread(sending: other))
+        XCTAssertNil(PhoneText.thread(sending: hello))
+        for (from, label) in [("thread t42", "t42"), ("thread t", nil), ("thread pool fix", nil), ("thread t3 x", nil)] {
+            other.from = from
+            XCTAssertEqual(PhoneText.thread(sending: other), label, from)
+        }
     }
 
     func testCardsAPhoneKnowsAndOneItDoesnt() {

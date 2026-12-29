@@ -14,7 +14,8 @@
 //  restarts at that block, not at the top of the answer. An unclosed code fence is drawn as code while it streams.
 //
 //  Safety: the text is the agent's (untrusted). It is drawn as text only: no HTML. Links open only for http(s) and mailto,
-//  in a new tab of this window, after the person clicks them. The pictures, videos and sounds it names (`![words](address)`)
+//  in a new tab of this window, after the person clicks them. A file's link is never opened: it shows an artifact in Aere, or
+//  the file in Finder (`AgentPaneController.showFile`). The pictures, videos and sounds it names (`![words](address)`)
 //  are drawn by `AgentPaneMediaView`; which of them load, `AgentPaneMediaDesk` decides (docs/features/chat-media.md).
 //
 
@@ -47,7 +48,7 @@ enum AgentPaneMarkdownStyle {
         let options = AttributedString.MarkdownParsingOptions(allowsExtendedAttributes: false,
                                                               interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
-        guard let parsed = try? AttributedString(markdown: escapingHTML(text), options: options) else {
+        guard let parsed = try? AttributedString(markdown: escapingHTML(AgentPaneMarkdownAddress.spelledOut(text)), options: options) else {
             return NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color.nsColor])
         }
         for run in parsed.runs {
@@ -79,6 +80,9 @@ enum AgentPaneMarkdownStyle {
                 // (2026-12-16) "[Fix export](thread:t3)": drawn as the thread's link when its project has a t3
                 // (`AgentPaneInlineLinks.decorate`), else as plain words.
                 attributes[AgentPaneInlineLinks.threadRefKey] = thread
+            } else if let url = run.link, let path = AereInlineRefs.filePath(inLink: url) {
+                // A file: a link where the chat works on this Mac (`AgentPaneInlineLinks.decorate`), else plain words.
+                attributes[AgentPaneInlineLinks.fileRefKey] = path
             }
             attributes[.font] = runFont
             out.append(NSAttributedString(string: piece, attributes: attributes))
@@ -86,7 +90,8 @@ enum AgentPaneMarkdownStyle {
         return out
     }
 
-    /// `<` outside code spans becomes `\<`, so HTML-looking text (`<script>`, `<b>`) shows as typed, never as markup.
+    /// `<` outside code spans becomes `\<`, so HTML-looking text (`<script>`, `<b>`) shows as typed, never as markup. A web address
+    /// in such brackets (`<https://example.com>`) is a link without them.
     static func escapingHTML(_ text: String) -> String {
         guard text.contains("<") else { return text }
         var out = ""
@@ -111,10 +116,25 @@ enum AgentPaneMarkdownStyle {
                 if index < text.endIndex { out.append(text[index]); index = text.index(after: index) }
                 continue
             }
-            if c == "<", openTicks == 0 { out += "\\<" } else { out.append(c) }
+            if c == "<", openTicks == 0 {
+                if let end = webAddress(text, at: index) {
+                    out += text[index..<end]
+                    index = end
+                    continue
+                }
+                out += "\\<"
+            } else { out.append(c) }
             index = text.index(after: index)
         }
         return out
+    }
+
+    /// The place after the ">" of the web address whose "<" stands at `start`.
+    private static func webAddress(_ text: String, at start: String.Index) -> String.Index? {
+        let rest = text[text.index(after: start)...], scheme = rest.prefix(8).lowercased()
+        guard scheme.hasPrefix("https://") || scheme.hasPrefix("http://"),
+              let end = rest.firstIndex(where: { $0 == ">" || $0 == "<" || $0.isWhitespace }), rest[end] == ">" else { return nil }
+        return rest.index(after: end)
     }
 
     /// What `text(_:)` puts down for `block` alone, without the line break it adds before it when text came first; nil
@@ -299,7 +319,8 @@ enum AgentPaneSyntax {
 
 // MARK: - Views
 
-/// Shades inline code behind its words only. By itself the shade of code that wraps runs on to the end of the line.
+/// Shades inline code behind its words only, with the same height on every line. By itself the shade of code that wraps runs on to the
+/// end of the line, and wherever its paragraph goes on below it takes in the space between the two lines.
 @MainActor
 final class AgentPaneLayoutManager: NSLayoutManager {
     override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
@@ -310,22 +331,36 @@ final class AgentPaneLayoutManager: NSLayoutManager {
               !(firstTextView?.selectedRanges.contains { NSIntersectionRange($0.rangeValue, charRange) == charRange } ?? false) else {
             return super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)
         }
+        let boxes = (0..<rectCount).flatMap { codeBoxes(in: rectArray[$0], storage: storage, container: container) }
+        boxes.withUnsafeBufferPointer { buffer in
+            guard let start = buffer.baseAddress, !buffer.isEmpty else { return }
+            super.fillBackgroundRectArray(start, count: buffer.count, forCharacterRange: charRange, color: color)
+        }
+    }
+
+    /// `rect` as one box for each line it lies on (whole lines in the middle of long code can come as a single rect).
+    private func codeBoxes(in rect: NSRect, storage: NSTextStorage, container: NSTextContainer) -> [NSRect] {
+        guard rect.height > 0 else { return [] }
         let origin = firstTextView?.textContainerOrigin ?? .zero
-        let rects = (0..<rectCount).map { index -> NSRect in
-            var rect = rectArray[index]
-            guard rect.height > 0 else { return rect }
-            let point = NSPoint(x: rect.minX - origin.x, y: rect.midY - origin.y)
-            let used = lineFragmentUsedRect(forGlyphAt: glyphIndex(for: point, in: container), effectiveRange: nil)
+        var boxes: [NSRect] = []
+        var glyph = glyphIndex(for: NSPoint(x: rect.minX - origin.x, y: rect.minY - origin.y + 1), in: container)
+        while glyph < numberOfGlyphs {
+            var line = NSRange(location: 0, length: 0)
+            let used = lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: &line).offsetBy(dx: origin.x, dy: origin.y)
+            guard line.length > 0, used.minY < rect.maxY - 1 else { break }
+            let characters = characterRange(forGlyphRange: line, actualGlyphRange: nil)
+            // The used part of a line ends with the space to the next one, also where a paragraph ends. Only the text's last line has none.
+            var spacing: CGFloat = 0
+            if NSMaxRange(characters) < storage.length {
+                spacing = (storage.attribute(.paragraphStyle, at: characters.location, effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0
+            }
             // (In a list the next line starts at the item's words, not at the list's edge.)
-            let start = max(rect.minX, used.minX + origin.x), end = min(rect.maxX, used.maxX + origin.x)
-            rect.origin.x = start
-            rect.size.width = max(0, end - start)
-            return rect
+            let left = max(rect.minX, used.minX), right = min(rect.maxX, used.maxX)
+            let top = max(rect.minY, used.minY), bottom = min(rect.maxY, used.maxY - spacing)
+            if right > left, bottom > top { boxes.append(NSRect(x: left, y: top, width: right - left, height: bottom - top)) }
+            glyph = NSMaxRange(line)
         }
-        rects.withUnsafeBufferPointer { buffer in
-            guard let start = buffer.baseAddress else { return }
-            super.fillBackgroundRectArray(start, count: rectCount, forCharacterRange: charRange, color: color)
-        }
+        return boxes
     }
 }
 
@@ -608,9 +643,9 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
         guard let url, let scheme = url.scheme?.lowercased(),
-              ["http", "https", "mailto", AereInlineRefs.threadScheme].contains(scheme) else { return true }
-        // (2026-12-16) A thread's link only goes to the chat that drew it (it opens the thread in the project's panel).
-        if scheme == AereInlineRefs.threadScheme { onOpenLink?(url); return true }
+              ["http", "https", "mailto", AereInlineRefs.threadScheme, AereInlineRefs.fileScheme].contains(scheme) else { return true }
+        // (2026-12-16) A thread's link only goes to the chat that drew it (it opens the thread in the project's panel). So does a file's.
+        if [AereInlineRefs.threadScheme, AereInlineRefs.fileScheme].contains(scheme) { onOpenLink?(url); return true }
         if let onOpenLink { onOpenLink(url) } else { NSWorkspace.shared.open(url) }
         return true
     }

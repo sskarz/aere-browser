@@ -8,7 +8,7 @@
 //
 //  The sheet (`aere.agentSignIn`, 420 pt, mockup /agent-sign-in/signin-*.png) goes through four stages, its accessibility
 //  value says which: `asking` ("Asking Antigravity how it signs in…"), `choose` (one button per way the agent offers,
-//  `aere.agentSignIn.method.<n>`, the first one primary), `waiting` ("Finish in your browser", the agent's
+//  `aere.agentSignIn.method.<n>`; the agent's own recommendation is primary, see `Stage.choose`), `waiting` ("Finish in your browser", the agent's
 //  one-time code when it printed one (`aere.agentSignIn.code`), "Open the sign-in page" (`aere.agentSignIn.openAgain`)
 //  once the address is known, and a "Paste a code" box (`aere.agentSignIn.paste` + `aere.agentSignIn.sendCode`) when the
 //  sign-in may give one), then `done` ("You're signed in", the account when the agent says it, `aere.agentSignIn.account`,
@@ -20,7 +20,8 @@
 //      is its own login program run out of sight (`AgentLoginCommand`: Claude Code's `auth login`, `copilot login`).
 //      API-key methods are left out (keys live in "Your own keys").
 //    • Codex: `codex app-server` account calls (`CodexAccount.signInWithChatGPT`), what the "ChatGPT plan" line does.
-//    • OpenCode: its own local sign-in service (`OpenCodeSignInServer`): one button per provider it can sign in to.
+//    • OpenCode: its own local sign-in service (`OpenCodeSignInServer`): one button per provider it can sign in to, its own
+//      account first and the only one that can be primary (2026-12-27: it was whichever came first by name, DigitalOcean).
 //  Aere never reads or stores the agent's sign-in: the agent keeps it where it always does.
 //
 
@@ -56,7 +57,8 @@ final class AgentSignInSheetController: NSObject {
 
     enum Stage: Equatable {
         case asking(String)
-        case choose(intro: String, titles: [String])
+        /// `primary`: the button that looks like the answer and takes Return. Nil: none does.
+        case choose(intro: String, titles: [String], primary: Int?)
         case waiting(Waiting)
         case done(account: String?)
         case failed(String)
@@ -200,14 +202,14 @@ final class AgentSignInSheetController: NSObject {
                     return
                 }
                 choices = methods.map { .acp($0) }
-                stage = .choose(intro: Self.intro(kind), titles: methods.map { Self.title(for: $0, kind: kind) })
+                stage = .choose(intro: Self.intro(kind), titles: methods.map { Self.title(for: $0, kind: kind) }, primary: 0)
             } catch {
                 guard !Task.isCancelled else { return }
                 stage = .failed("Aere couldn't ask \(agentName) how it signs in. Try again in a moment.")
             }
         case .codex:
             choices = [.codexChatGPT]
-            stage = .choose(intro: Self.intro(kind), titles: ["Sign in with ChatGPT"])
+            stage = .choose(intro: Self.intro(kind), titles: ["Sign in with ChatGPT"], primary: 0)
         case .openCode(let program, let environment, let folder):
             stage = .asking("Starting OpenCode's sign-in…")
             let server = OpenCodeSignInServer(program: program, environment: environment, workingDirectory: folder)
@@ -223,7 +225,7 @@ final class AgentSignInSheetController: NSObject {
                     return
                 }
                 choices = picks.map { .openCode($0.choice, signedIn: $0.signedIn) }
-                stage = .choose(intro: Self.intro(kind), titles: picks.map { $0.title })
+                stage = .choose(intro: Self.intro(kind), titles: picks.map { $0.title }, primary: Self.openCodePrimary(picks.map { ($0.choice, $0.signedIn) }))
             } catch OpenCodeSignInError.unsupported {
                 guard !Task.isCancelled else { return }
                 stage = .failed("This OpenCode is too old to sign in from Aere. Update OpenCode, then try again.")
@@ -274,6 +276,11 @@ final class AgentSignInSheetController: NSObject {
         }
     }
 
+    /// OpenCode's own account, unless it is signed in already. Every other provider is the person's to pick.
+    static func openCodePrimary(_ picks: [(choice: OpenCodeSignInChoice, signedIn: Bool)]) -> Int? {
+        picks.firstIndex { $0.choice.integrationID == OpenCodeIntegration.ownID && !$0.signedIn }
+    }
+
     /// One button per OpenCode provider: its first browser sign-in that isn't marked legacy, signed-in ones marked. A way
     /// that already failed in this sheet (`skipping`, "<integration>/<method>") gives its place to the provider's next way
     /// (2026-12-16: OpenCode's newer "Sign in with ChatGPT" got a 400 from OpenAI for a free plan; its older one works).
@@ -289,7 +296,7 @@ final class AgentSignInSheetController: NSObject {
                 .trimmingCharacters(in: .whitespaces)
             let label = own.lowercased().contains(integration.name.lowercased()) || integration.name.isEmpty
                 ? own : "\(integration.name) · \(own)"
-            return (choice, integration.signedIn ? "\(label) ✓" : label, integration.signedIn)
+            return (choice, integration.isWorking ? "\(label) ✓" : label, integration.isWorking)
         }
     }
 
@@ -672,14 +679,14 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
             set(titleLabel, "Sign in to \(agent)")
             set(messageLabel, text)
             showsInk = true
-        case .choose(let intro, let titles):
+        case .choose(let intro, let titles, let primary):
             set(titleLabel, "Sign in to \(agent)")
             set(messageLabel, intro)
             for (index, title) in titles.enumerated() {
                 let button = ScribbleNSButton.make(title, identifier: "aere.agentSignIn.method.\(index)",
-                                                   style: index == 0 ? .primary : .secondary, target: self, action: #selector(methodPressed(_:)))
+                                                   style: index == primary ? .primary : .secondary, target: self, action: #selector(methodPressed(_:)))
                 button.tag = index
-                if index == 0 { button.keyEquivalent = "\r" }
+                if index == primary { button.keyEquivalent = "\r" }
                 methodButtons.append(button)
                 addSubview(button)
             }
@@ -721,7 +728,10 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
         onResize?()
         // The one button the stage is about takes Return; the paste box takes the focus while it shows.
         if !pasteField.isHidden { window?.makeFirstResponder(pasteField) }
-        else if let first = methodButtons.first { window?.makeFirstResponder(first) }
+        else if !methodButtons.isEmpty {
+            // Without a primary one no button gets the focus ring either: it would look picked.
+            window?.makeFirstResponder(methodButtons.first { $0.keyEquivalent == "\r" })
+        }
         else if !doneButton.isHidden { window?.makeFirstResponder(doneButton) }
         doneButton.keyEquivalent = doneButton.isHidden ? "" : "\r"
         tryAgainButton.keyEquivalent = tryAgainButton.isHidden ? "" : "\r"

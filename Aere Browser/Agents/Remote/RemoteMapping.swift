@@ -33,7 +33,7 @@ enum RemoteOut {
             return out
         case .activity(let activity):
             var out = RemoteEntry(id: entry.id, kind: "activity", text: activity.summary)
-            out.activity = RemoteActivity(tools: activity.tools.map(tool), dropped: activity.droppedTools, thought: activity.thought,
+            out.activity = RemoteActivity(tools: activity.tools.map(step), dropped: activity.droppedTools, thought: activity.thought,
                                           // A thought that goes on is counted there; sent every second it would never be quiet.
                                           thoughtSeconds: activity.thoughtEnded == nil ? nil : activity.thoughtSeconds,
                                           isRunning: activity.isRunning)
@@ -84,8 +84,33 @@ enum RemoteOut {
         }
     }
 
+    /// One of a chat's steps, with the words this Mac's own chat has for it.
+    static func step(_ call: AgentChatToolCall) -> RemoteTool {
+        var tool = Self.tool(call)
+        // (A plan has words of its own there.)
+        guard call.plan == nil else { return tool }
+        // While somebody looks at a chat, all of its steps go through here many times a second.
+        var hasher = Hasher()
+        for part in [call.title, call.kind, call.status.rawValue, call.permission?.rawValue, call.summary, call.detail, tool.words] { hasher.combine(part) }
+        hasher.combine(call.paths)
+        for change in call.diffs { hasher.combine(change.path) }
+        let key = hasher.finalize()
+        if let known = lines[key] {
+            tool.line = known
+        } else {
+            let line = AgentPanePermissionText.stepLine(call).map { "Aere: " + AgentAttentionCaption.singleLine($0, limit: 160) } ?? AgentPaneToolText.line(for: call)
+            if lines.count >= 20_000 { lines = [:] }
+            lines[key] = line
+            tool.line = line
+        }
+        return tool
+    }
+    /// By what they are made of.
+    private static var lines: [Int: String] = [:]
+
     static func tool(_ call: AgentChatToolCall) -> RemoteTool {
         var tool = RemoteTool(id: call.id, title: call.title, kind: call.kind, status: call.status.rawValue)
+        tool.permission = call.permission?.rawValue
         tool.detail = call.detail
         tool.output = call.output
         tool.summary = call.summary
@@ -183,6 +208,7 @@ enum RemoteIn {
                                      status: AgentChatToolStatus(rawValue: remote.status) ?? .inProgress, detail: remote.detail, output: remote.output,
                                      diffs: (remote.changes ?? []).map { AgentChatDiff(path: $0.path, oldText: $0.old, newText: $0.new, isPatch: $0.isPatch == true) },
                                      paths: remote.paths ?? [], summary: remote.summary)
+        call.permission = remote.permission.flatMap(AgentChatToolPermission.init)
         call.plan = remote.plan
         call.words = remote.words.map { AgentAttentionCaption.singleLine($0, limit: 160) }.flatMap { $0.isEmpty ? nil : $0 }
         return call

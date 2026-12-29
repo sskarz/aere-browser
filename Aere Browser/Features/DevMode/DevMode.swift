@@ -11,7 +11,7 @@
 //
 //  Answers are per profile and per origin (scheme://host:port), kept in the launch's defaults as JSON under
 //  `aere.devMode.sites` (only overrides of the automatic rule are stored). Incognito windows follow the same rule
-//  but never write their answers anywhere: they live in memory until the app quits (what a private window visited
+//  but never write their answers anywhere: they live in memory until the window closes (what a private window visited
 //  must not be left on disk). The global switch `aere.devMode.enabled` (default on) turns the whole feature off.
 //
 
@@ -140,6 +140,13 @@ extension AereSettings {
         devModeTable[profileID.uuidString] ?? [:]
     }
 
+    /// A deleted profile's answers go with it: they name sites it visited.
+    func forgetDevModeAnswers(profileID: UUID) {
+        var table = devModeTable
+        guard table.removeValue(forKey: profileID.uuidString) != nil else { return }
+        storeDevMode(table)
+    }
+
     /// Stores (or, with nil, removes) the answer for `origin`. A full list refuses a new origin.
     func setDevModeAnswer(_ answer: Bool?, profileID: UUID, origin: String) {
         var table = devModeTable
@@ -152,6 +159,10 @@ extension AereSettings {
             sites[origin] = nil
         }
         table[profileID.uuidString] = sites.isEmpty ? nil : sites
+        storeDevMode(table)
+    }
+
+    private func storeDevMode(_ table: [String: [String: Bool]]) {
         if table.isEmpty {
             defaults.removeObject(forKey: Self.devModeSitesKey)
         } else if let data = try? JSONEncoder().encode(table) {

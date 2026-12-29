@@ -28,7 +28,7 @@ struct SignInCard: View {
     @State private var cameBack = false
     @State private var hasCopied = false
     @State private var problem: String?
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorScheme) private var scheme

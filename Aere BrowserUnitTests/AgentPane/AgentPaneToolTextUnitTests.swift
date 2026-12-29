@@ -34,6 +34,41 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         XCTAssertEqual(AgentPaneToolText.literal(for: call("git status", "execute", summary: "Show working tree status")), "git status")
     }
 
+    /// Bug class: a step that waited for the person looked as if it ran, and one they didn't allow as if it had failed.
+    func testAStepSaysHowItsPermissionStands() throws {
+        func asked(_ permission: AgentChatToolPermission?, _ status: AgentChatToolStatus, _ title: String = "npm test", summary: String? = nil) -> AgentChatToolCall {
+            var step = call(title, "execute", status, summary: summary)
+            step.permission = permission
+            return step
+        }
+        XCTAssertEqual(line(asked(.waiting, .inProgress, summary: "Run the tests and list the files")), "Waiting to run the tests and list the files")
+        XCTAssertEqual(line(asked(.refused, .failed)), "Didn't run the tests")
+        XCTAssertEqual(line(asked(.refused, .pending)), "Didn't run the tests", "the agent hasn't said so yet")
+        XCTAssertEqual(line(asked(.refused, .completed)), "Ran the tests", "it ran all the same")
+        XCTAssertEqual(line(asked(nil, .failed)), "Couldn't run the tests")
+
+        // Words without a verb, and Aere's own tools.
+        XCTAssertEqual(line(asked(.waiting, .pending, "x", summary: "Quietly tidy the cache")), "Waiting for you: Quietly tidy the cache")
+        XCTAssertEqual(line(asked(.refused, .failed, "x", summary: "Quietly tidy the cache")), "Didn't run: Quietly tidy the cache")
+        var thread = call("mcp__aere__start_thread", "mcp", .failed, detail: #"{"task":"Fix the login page"}"#)
+        let words = try XCTUnwrap(AgentPanePermissionText.stepLine(thread))
+        thread.permission = .refused
+        XCTAssertEqual(AgentPanePermissionText.stepLine(thread), "Didn't run: " + words)
+
+        let ran = asked(nil, .completed, "ls", summary: "List files"), no = asked(.refused, .failed), broken = asked(nil, .failed)
+        func said(_ steps: [AgentChatToolCall]) -> String { AgentPaneActivity(tools: steps, isRunning: false).summary }
+        XCTAssertEqual(said([no]), "Didn't run the tests")
+        XCTAssertEqual(said([ran, no]), "Listed files · 1 didn't run")
+        XCTAssertEqual(said([no, no]), "2 steps didn't run")
+        XCTAssertEqual(said([ran, broken, no]), "Ran 2 commands · 1 failed · 1 didn't run")
+
+        let waits = asked(.waiting, .pending), runs = asked(nil, .inProgress)
+        XCTAssertEqual(AgentPaneActivity(tools: [runs, waits]).currentStep, runs, "what runs comes first")
+        XCTAssertEqual(AgentPaneActivity(tools: [ran, waits]).currentStep, waits)
+        XCTAssertNil(AgentPaneActivity(tools: [ran, asked(.refused, .pending)]).currentStep)
+        XCTAssertEqual(RemoteIn.tool(RemoteOut.tool(waits)).permission, .waiting, "another device shows the same")
+    }
+
     func testAQuestionsStepShowsNoMarks() {
         let asked = call("Which **lamp** should `lampshop` show first?", "other")
         XCTAssertEqual(line(asked), "Which lamp should lampshop show first?")
@@ -53,6 +88,15 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
             XCTAssertEqual(line(call("execute", kind, .inProgress, detail: #"{"code":"return await tools.linear.list()"}"#)), "Running a script", kind)
             XCTAssertEqual(line(call("execute", kind, detail: #"{"code":"return await bash(\"ls ~/aere\")"}"#)), "Ran a script", kind)
         }
+    }
+
+    /// Codex passes its command as one quoted word, with other quotes inside.
+    func testQuotesInsideAShellsCommandAreRead() {
+        XCTAssertEqual(line(call(#"/bin/zsh -lc "rg -n 'Paper, |Ink' docs | head -20""#, "execute")), "Searched for “Paper, |Ink”")
+        XCTAssertEqual(line(call(#"/bin/zsh -lc 'rg --files -g '"'"'!b*'"'"' docs'"#, "execute")), "Listed files")
+        XCTAssertEqual(line(call(#"/bin/zsh -lc "cat 'My Notes.md'""#, "execute")), "Read My Notes.md")
+        XCTAssertEqual(line(call(#"/bin/zsh -lc "rg \"two words\" src""#, "execute")), "Searched for “two words”")
+        XCTAssertEqual(line(call(#"/bin/zsh -lc "rg 'cut off he…"#, "execute")), "Searched for “cut off he…”")
     }
 
     func testCommandsWithoutWordsReadAsWhatTheyDo() {
