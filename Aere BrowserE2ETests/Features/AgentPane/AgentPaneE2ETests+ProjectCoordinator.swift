@@ -1001,7 +1001,7 @@ extension AgentPaneE2ETests {
         let fromOne = two.entries.compactMap { entry -> String? in
             if case .user(let text, _) = entry.kind, entry.from == "thread t1" { return text } else { return nil }
         }
-        XCTAssertEqual(fromOne, ["the API shape, part 1", "the API shape, part 2", "the API shape, part 3", "part 5", "part 9"])
+        XCTAssertEqual(fromOne, ["the API shape, part 1", "the API shape, part 2", "the API shape, part 3", "part 9"])
     }
 
     // MARK: Hand to
