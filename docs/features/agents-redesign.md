@@ -80,8 +80,9 @@ its note, then four blocks. Developer tools and Cursor are gone.
      reads "N sites ›" / "Hide sites" (value `shown` | `hidden`, folded each time the page is made) and unfolds the
      existing sites list (`AgentsSitesSection`). The list stays in the view tree while folded, so its count is known.
    - Use your signed-in tabs (`AgentsProfileSection`).
-   - Read your history and the default for new chats (`AgentsPaneSection`), and "Answer your other projects"
+   - Read your history (`AgentsPaneSection`) and "Answer your other projects"
      (`aere.settings.agents.projectAnswers`, off; [project-to-project.md](project-to-project.md)).
+   - New chats start in: each agent's usual permission mode (`AgentsNewChatsSection`).
    - The floating monitor (`AgentsMonitorSection`).
 
 4. **▸ More** (`aere.settings.agents.moreToggle`, value `shown` | `hidden`, title "▸ More" / "▾ More"). The search
