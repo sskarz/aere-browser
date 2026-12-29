@@ -376,9 +376,8 @@ extension ProjectMCPTools {
             return .failure(Refusal(text: "Aere is still looking for the agents on this Mac. Try again in a minute."))
         }
         // (Review) A quarter of a minute can have gone by: the sender may have been stopped or closed, or either project archived.
-        guard !Task.isCancelled, sender.phase != .closed, case .success = side(of: sender) else {
-            return .failure(Refusal(text: "This chat was stopped, so nothing was sent."))
-        }
+        guard !Task.isCancelled, sender.phase != .closed else { return .failure(Refusal(text: "This chat was stopped, so nothing was sent.")) }
+        if case .failure(let why) = side(of: sender) { return .failure(why) }
         guard let project = AereProjects.project(id), !project.isArchived, pane.browser?.currentSpace.profileID == project.profileID else {
             return .failure(Refusal(text: "That project changed while its coordinator was starting, so nothing was sent. Try again."))
         }
@@ -441,6 +440,9 @@ extension ProjectMCPTools {
                 }
                 return await write(message, to: .thread(number, project: project.name, id: id), target, in: project, from: sender, own)
             }
+            if let archived = AereProjects.list(profileID: own.profileID, archived: true).first(where: { project in
+                ProjectChatStore.records(in: project.id).contains { isIt($0.key) } || ProjectSpaces.threads(in: project.id).contains { isIt($0.projectKey) }
+            }) { return error("“\(archived.name)” is archived, so nothing was sent. The person can unarchive it; then you can write to it.") }
             return error("Thread \(number) of “\(name)” isn't there any more. You can write to that project's coordinator instead.")
         }
         guard let chat = ProjectSpaces.allChats.first(where: {

@@ -421,7 +421,9 @@ extension BrowserWindowController {
             if let outsider = entry.from.flatMap(ProjectOutsider.init) { wrote.append("From \(outsider.name) (an agent, not the person): \(text)")
             } else if EarlierChats.isNote(from: entry.from) { note = text } else if !notes.contains(entry.from ?? "") { asked.append(text) }
         }
-        if asked.isEmpty { asked = wrote }
+        // One that goes on by itself may be in the middle of just that.
+        let newest = chat.entries.last { if case .user = $0.kind { !EarlierChats.isNote(from: $0.from) && !notes.contains($0.from ?? "") } else { false } }
+        if asked.isEmpty { asked = wrote } else if ending == AgentPickUp.carryOn, newest?.from.flatMap(ProjectOutsider.init) != nil { asked += wrote.suffix(1) }
         let start = note.flatMap { AgentPickUp(note: $0)?.asked }
         if let first = start ?? asked.first {
             parts.append(AgentPickUp.asked + clip(first, 800))

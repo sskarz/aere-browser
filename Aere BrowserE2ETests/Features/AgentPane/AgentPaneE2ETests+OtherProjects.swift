@@ -279,7 +279,7 @@ extension AgentPaneE2ETests {
         AereProjects.edit(space.id) { $0.isArchived = true }
         let gone = await projectCall(siteMCP, "message_thread", ["thread": id, "text": "Once more"])
         XCTAssertTrue(gone.isError)
-        XCTAssertTrue(gone.text.contains("isn't there any more"), gone.text)
+        XCTAssertTrue(gone.text.contains("“Aere” is archived"), gone.text)
         AereProjects.edit(space.id) { $0.isArchived = false }
     }
 
@@ -446,7 +446,7 @@ extension AgentPaneE2ETests {
         let mcp = try projectMCP(browser), panes = controller.agentPaneController
 
         // Aere is still looking for the agents, and the person archives the project meanwhile.
-        for change in ["archived", "stopped"] {
+        for change in ["archived", "own"] {
             panes.knownChoices = []
             rig.launcher.holdsChoices = true
             async let answer = projectCall(mcp, "message_thread", ["project": "Website", "text": "Update the page"])
@@ -458,7 +458,7 @@ extension AgentPaneE2ETests {
             rig.launcher.answerChoices()
             let refused = await answer
             XCTAssertTrue(refused.isError)
-            XCTAssertTrue(refused.text.contains("nothing was sent"), refused.text)
+            XCTAssertTrue(refused.text.contains(change == "archived" ? "nothing was sent" : "Your project is archived"), refused.text)
             XCTAssertNil(ProjectSpaces.coordinator(in: other.id))
             AereProjects.edit(archived) { $0.isArchived = false }
         }

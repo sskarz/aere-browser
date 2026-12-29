@@ -4787,7 +4787,8 @@ final class AgentPaneChat {
             replayUserText(String(text[..<end]), joins: false)
             return replayUserText(message, joins: false)
         }
-        replayUserText(text, joins: !askedIsWhole && !(entries.last.map { if case .user(let said, _) = $0.kind { EarlierChats.isWholeOpeningNote(said) } else { false } } ?? false))
+        // (2026-12-29) Nor is a coordinator's message, with Aere's line above it, the rest of what the person wrote before it.
+        replayUserText(text, joins: !askedIsWhole && ProjectOutsider.told(text) == nil && !(entries.last.map { if case .user(let said, _) = $0.kind { EarlierChats.isWholeOpeningNote(said) } else { false } } ?? false))
     }
 
     private func replayUserText(_ text: String, joins: Bool) {
