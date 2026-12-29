@@ -328,8 +328,9 @@ enum ProjectMCPTools {
             }
             ProjectSpaces.addReport(from: chat, text: message)
             if !isDone { await ProjectThreadSafety.recheckHeldWork(of: chat) }
-            // (Thread safety PR 2) Whether its branch merges, read only, without holding up its answer.
-            Task { await ProjectThreadMerge.recheck(chat, andOthers: true) }
+            // (Thread safety PR 2) Whether its branch merges, read only, without holding up its answer. The coordinator hears
+            // of it together with the report.
+            Task { await ProjectInbox.checking(space) { await ProjectThreadMerge.recheck(chat, andOthers: true) } }
             if isDone {
                 // (2026-12-18, thread safety) Done means committed: a copy with uncommitted changes is asked to commit first, once.
                 if let refusal = await ProjectThreadSafety.doneRefusal(for: chat) { return text(refusal) }
