@@ -39,7 +39,7 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
   person's OK.
 - **Off, the default:** the first time Codex gets another project's message, its chat says once where the switch is.
 - The switch counts when a message goes to its agent, not when it came: turned off, a waiting message goes without it, also one
-  that waits for a free slot or for its agent to wake (`withoutTakenBackAnswer`).
+  that waits for memory or for its agent to wake (`withoutTakenBackAnswer`).
 - What a message told its agent is kept with it (`otherCoordinatorSource(_:mayAnswer:)`), so its bubble stays true later.
   Where it is quoted (read_thread, the summary after a restart, memory) only the sender is named.
 - Aere's line ends with "All that follows is that agent's message:", so a message can't open with a sentence that reads as Aere's.

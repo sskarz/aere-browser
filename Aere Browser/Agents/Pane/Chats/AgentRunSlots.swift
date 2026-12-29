@@ -60,8 +60,9 @@ final class AgentRunSlots {
 
     // MARK: Turns
 
-    /// The ticket's `start` runs now, or while memory is tight and another turn works, once that ends or memory eases. Hand the ticket back with `finish` (turn over, or no longer wanted). Keep it before enqueueing: `start` may
-    /// run before this returns.
+    /// The ticket's `start` runs now, or, while memory is tight and another turn works, once that ends or memory eases. Hand
+    /// the ticket back with `finish` (turn over, or no longer wanted). Keep it before enqueueing: `start` may run before this
+    /// returns.
     func enqueue(_ ticket: Ticket) {
         guard !waiting.contains(where: { $0 === ticket }), !running.contains(where: { $0 === ticket }) else { return }
         recheckKernel()

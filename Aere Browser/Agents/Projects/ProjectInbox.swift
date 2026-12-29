@@ -449,7 +449,7 @@ enum ProjectInbox {
 
     private static func startCounting(_ project: UUID) {
         notesSincePerson[project] = 0
-        heardOf[project] = heldFrom[project]
+        heardOf[project] = heldFrom[project].map { Set($0.keys) }
     }
 
     // MARK: Away mode

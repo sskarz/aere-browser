@@ -27,7 +27,7 @@ the person's own; `ProjectMCPTools.roleNote`); no model names in code; plain-lan
     it sits in the header row, so nothing below moves and only the project's name gets its room back (#1960);
   - **THREADS · N WORKING**: one row per thread with the agent's logo, its name (first message) and a status line
     ("Working · 3 min", "Needs you · Run npm test", "Ready to review", "own copy · aere/claude-code-3f2a",
-    "Waiting for a free slot", "Resting", "Stopped"), and a mark (red dot working or unseen finish, `!` needs you,
+    "Waiting for memory to free up", "Resting", "Stopped"), and a mark (red dot working or unseen finish, `!` needs you,
     `…` waiting, `z` resting, `×` stopped). A click opens the thread in the pane; right-click: Open Thread, Show Its
     Folder in Finder, End Thread.
   - under each thread, **the tabs that agent opened** (agent nib glyph, ×). Those tabs leave Today so they're listed
@@ -64,8 +64,8 @@ the person's own; `ProjectMCPTools.roleNote`); no model names in code; plain-lan
 
 ## Step 1 follow-ups fixed here
 
-- **A chat waiting for your answer frees its run slot**: `AgentRunSlots.setWaitingForPerson`. Its turn goes on when you
-  answer, even if that briefly makes more turns than the limit.
+- **A chat waiting for your answer doesn't count as working** while memory is short: `AgentRunSlots.setWaitingForPerson`. Its
+  turn goes on when you answer, even if another one started meanwhile.
 - **Leftover copies are swept at launch** (8 s after start, never in tests): `AgentWorktrees.sweepLeftoverCopies`
   removes copies with no changes, and their `aere/*` branch only when it has no commits of its own (`git branch -d`).
   Copies with changes stay. The last chat's copy (reopened on launch) is kept.
@@ -76,5 +76,5 @@ the person's own; `ProjectMCPTools.roleNote`); no model names in code; plain-lan
 status; light/dark snapshots), a git project's thread getting its own copy, the inbox (needs you, ready to review,
 picking an item opens the thread; snapshot), the pill showing only while something waits
 (`testTheNeedsYouPillShowsOnlyWhileSomethingWaits`: none for a new project or an idle Lead, "Needs you · 1" on a
-question, gone once it's answered, Mute in the Space menu, the fade; light/dark snapshots), `@agent` rows and starting a thread with its task, the run slot freed while
-a chat waits for an answer, and the launch sweep (clean copy removed, changed copy kept).
+question, gone once it's answered, Mute in the Space menu, the fade; light/dark snapshots), `@agent` rows and starting a thread with its task, another chat working while
+one waits for an answer, and the launch sweep (clean copy removed, changed copy kept).

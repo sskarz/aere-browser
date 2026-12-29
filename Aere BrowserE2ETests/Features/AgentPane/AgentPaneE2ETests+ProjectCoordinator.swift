@@ -801,6 +801,63 @@ extension AgentPaneE2ETests {
 
     // MARK: Limits
 
+    /// (2026-12-29) A coordinator starts as many threads as the work needs: forty at once work at the same time, each can ask it
+    /// something, every one's report reaches it, and none is lost.
+    func testFortyThreadsWorkAtOnce() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        rig.launcher.chunkDelay = 0.002
+        let many = 40
+        let (controller, _, space, _) = try coordinatorProject("many-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Go")
+        let mcp = try projectMCP(coordinator)
+        rig.launcher.chunkDelay = 0.2
+        for number in 1...many {
+            let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "title": "Part \(number)",
+                                                                  "task": "[slow] Part \(number)"])
+            XCTAssertFalse(started.isError, started.text)
+        }
+        let threads = ProjectSpaces.threads(in: space.id)
+        XCTAssertEqual(threads.count, many)
+        let allWork = await waitUntil(timeout: 60) { threads.allSatisfy(\.isRunning) }
+        XCTAssertTrue(allWork, "\(threads.filter { !$0.isRunning }.count) don't work")
+        XCTAssertEqual(AgentRunSlots.shared.working, many)
+        XCTAssertTrue(AgentRunSlots.shared.startLine.isEmpty && AgentRunSlots.shared.starting.isEmpty)
+        let listed = await projectCall(mcp, "list_threads")
+        XCTAssertTrue(listed.text.contains("\(many) threads:"), listed.text)
+
+        // Each of them asks the coordinator while it is busy: no question is turned away.
+        XCTAssertTrue(coordinator.send("[slow] Think", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.isRunning }
+        for thread in threads {
+            let asked = await projectCall(try projectMCP(thread), "ask_coordinator", ["question": "Which colour for \(thread.title ?? "")?"])
+            XCTAssertFalse(asked.isError, asked.text)
+        }
+        XCTAssertEqual(coordinator.queuedMessages.count, many)
+
+        // They report and end together: every report goes to the coordinator, in one message.
+        for thread in threads {
+            let report = await projectCall(try projectMCP(thread), "report", ["text": "Done with \(thread.title ?? "")."])
+            XCTAssertFalse(report.isError, report.text)
+            thread.cancel()
+        }
+        let allEnded = await waitUntil(timeout: 30) { threads.allSatisfy { !$0.isBusy } }
+        XCTAssertTrue(allEnded)
+        XCTAssertEqual(AgentRunSlots.shared.working, 1, "only the coordinator")
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: space.id).filter { $0.contains("Done with Part ") }.count, many)
+        XCTAssertEqual(ProjectSpaces.allReports(in: space.id).count, many)
+        coordinator.cancel()
+        let allAsked = await waitUntil(timeout: 60) { coordinator.queuedMessages.isEmpty && coordinator.phase == .ready }
+        XCTAssertTrue(allAsked, "\(coordinator.queuedMessages.count) wait")
+        XCTAssertTrue(ProjectInbox.deliverNotes(space.id))
+        _ = await waitUntil(timeout: 10) { coordinator.phase == .ready }
+        XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).isEmpty)
+
+        // Idle ones rest, so that forty programs don't stay open.
+        let allRest = await waitUntil(timeout: 20) { threads.filter { $0.phase == .ready }.count <= AgentPaneController.maxAwake }
+        XCTAssertTrue(allRest, "\(threads.filter { $0.phase == .ready }.count) are awake")
+    }
+
     func testMessagesBetweenAgentsAreLimited() async throws {
         _ = paneRig()
         let (controller, _, space, _) = try coordinatorProject("limits-site")
@@ -824,11 +881,12 @@ extension AgentPaneE2ETests {
         let fourth = await projectCall(oneMCP, "message_thread", ["thread": "t2", "text": "part 4"])
         XCTAssertTrue(fourth.isError)
         XCTAssertTrue(fourth.text.contains("3 messages in the last minute"), fourth.text)
+        // (2026-12-29) That is between those two: the coordinator is another one.
+        let toCoordinator = await projectCall(oneMCP, "ask_coordinator", ["question": "question 5?"])
+        XCTAssertFalse(toCoordinator.isError, toCoordinator.text)
 
         // After 6 messages between threads with nothing from the person, more wait until the person writes.
         ProjectMessageGuard.perMinute = 100
-        let more = await projectCall(oneMCP, "message_thread", ["thread": "t2", "text": "part 5"])
-        XCTAssertFalse(more.isError, more.text)
         for n in 6...7 {
             let sent = await projectCall(oneMCP, "ask_coordinator", ["question": "question \(n)?"])
             XCTAssertFalse(sent.isError, sent.text)

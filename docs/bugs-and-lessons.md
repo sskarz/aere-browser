@@ -7087,3 +7087,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The children return nothing and leave what they read behind a lock. No other task in the app or the iPhone apps has that shape.
 - **Verification:** A copy of the old code built with `-O` ended early in 300 of 300 rounds and stopped 10 of 17 runs; the new one lost nothing. `testOpenAIsManifestsAreAskedForEightAtATime`, `testCancellingOpenAIsMarketplaceStopsAskingForManifests` (unit tests are built without `-O`, so they can't see the fault itself).
 - **Lesson:** Don't return a tuple from both a `do` and its `catch` in a task: put the outcome in a variable and return once. A crash that no test sees may be the optimizer's: `tools/playtest/pt build --release` is optimized like the one people get.
+
+### 2478. Six threads at most, however much work there was (2026-12-29)
+- **Area:** Aere Agents, projects
+- **Symptom:** A coordinator could have six threads, and 1–8 agents worked at once by the Mac's memory. Someone with a lot of work and a big plan couldn't use either.
+- **Root Cause:** Fixed numbers stood in for "don't take the Mac down". Several smaller ones hid behind them, sized for six: 16 connections to the bridge, macOS's 256 open files for an app, 3 messages a minute into one chat, 5 waiting messages for a coordinator, 6 notes without the person, 20 reports kept, and a merge check of every branch against every other after each report.
+- **Files / Symbols:** `AgentRunSlots`, `AgentBridgeLimits.maxConnections`, `AgentOpenFiles`, `ProjectMessageGuard.allowance`, `ProjectInbox`, `ProjectThreadMerge.knownConflicts`; on Linux `HostRoom`.
+- **Fix / Mitigation:** The limit, its counter and its setting are gone; the coordinator decides. What protects the Mac looks at the Mac: while macOS reports memory pressure agents take turns, and threads load four at a time. The guards against agents that go on for ever count for each pair or each thread, not for the whole project.
+- **Verification:** `testFortyThreadsWorkAtOnce`, `testAnyNumberOfTurnsWorkAtOnce`, `testManyStartsGoAFewAtATimeAndAllOfThemGo`, `testAStartWaitsWhileMemoryIsTightAndSomethingWorks`, `testMessagesWaitOnlyWhileMemoryIsTight`; on Linux `testManyThreadsStartedTogetherAllWork`, `testAgentsTakeTurnsWhileMemoryIsShort`.
+- **Lesson:** When a limit goes, look for every number that was only right because of it. Measure what a limit is for (memory) instead of counting what usually causes it.

@@ -36,10 +36,10 @@ const repo = join(dirname(self), '..', '..');
 const TURN_LIMIT = 8 * 60_000;
 
 const QUESTIONS = 'Three quick questions about the code in this folder: how many snapshots does the memory tidy keep, how many messages '
-  + 'a minute may one agent send to others, and how many threads may a coordinator have at once? End with exactly three lines, each with '
-  + 'the word, the number and the name of the file that sets it:\nsnapshots <number> <file name>\nmessages <number> <file name>\nthreads <number> <file name>';
+  + 'a minute may one agent send to others, and how many thread reports does a project keep? End with exactly three lines, each with '
+  + 'the word, the number and the name of the file that sets it:\nsnapshots <number> <file name>\nmessages <number> <file name>\nreports <number> <file name>';
 const answer = (word, number, file) => new RegExp(`^\\W*${word}\\W+${number}\\b[^\\n]*\\b${file}\\.swift`, 'im');
-const ANSWERS = [answer('snapshots', 7, 'ProjectMemoryTidyStore'), answer('messages', 3, 'ProjectCoordinator'), answer('threads', 6, 'ProjectSpaces')];
+const ANSWERS = [answer('snapshots', 7, 'ProjectMemoryTidyStore'), answer('messages', 3, 'ProjectCoordinator'), answer('reports', 100, 'ProjectSpaces')];
 const HOW = {
   main: '', work: '',
   threads: '\n\nUse one thread for each question.',
@@ -389,13 +389,13 @@ function table(rows) {
 function selfTest() {
   let failures = 0;
   const check = (what, ok) => { if (!ok) failures++; console.log(`${ok ? 'ok' : 'FAILED'}: ${what}`); };
-  check('right answers count', ANSWERS.every((a) => a.test('Here:\n\nsnapshots 7 ProjectMemoryTidyStore.swift\n- **messages** 3 `Aere Browser/Agents/Projects/ProjectCoordinator.swift`\nthreads 6 ProjectSpaces.swift.')));
-  check('wrong ones do not', ['snapshots 3 ProjectMemoryTidyStore.swift\nmessages 6 ProjectCoordinator.swift\nthreads 7 ProjectSpaces.swift',
-    '1. messages 10 ProjectCoordinator.swift\n3. threads', "I couldn't find the three messages in ProjectCoordinator.swift", 'threads 60 ProjectSpaces.swift']
+  check('right answers count', ANSWERS.every((a) => a.test('Here:\n\nsnapshots 7 ProjectMemoryTidyStore.swift\n- **messages** 3 `Aere Browser/Agents/Projects/ProjectCoordinator.swift`\nreports 100 ProjectSpaces.swift.')));
+  check('wrong ones do not', ['snapshots 3 ProjectMemoryTidyStore.swift\nmessages 6 ProjectCoordinator.swift\nreports 20 ProjectSpaces.swift',
+    '1. messages 10 ProjectCoordinator.swift\n3. reports', "I couldn't find the three messages in ProjectCoordinator.swift", 'reports 1000 ProjectSpaces.swift']
     .every((text) => !ANSWERS.some((a) => a.test(text))));
   const facts = [['Aere Browser/Agents/Projects/Memory/ProjectMemoryTidyStore.swift', /keptSnapshots = 7\b/],
     ['Aere Browser/Agents/Projects/ProjectCoordinator.swift', /static var perMinute = 3\b/],
-    ['Aere Browser/Agents/Projects/ProjectSpaces.swift', /maxThreadsForCoordinator = 6\b/]];
+    ['Aere Browser/Agents/Projects/ProjectSpaces.swift', /maxReports = 100\b/]];
   for (const [file, fact] of facts) check(`${basename(file)} still says so`, fact.test(sourceText(file)));
   const event = (lastInput, totalInput) => JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: {
     last_token_usage: { input_tokens: lastInput, cached_input_tokens: 40, output_tokens: 5 }, total_token_usage: { input_tokens: totalInput } } } });

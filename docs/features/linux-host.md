@@ -26,7 +26,7 @@ the same and lets it in. Someone who installs an agent afterwards presses **Look
 
 ## What it does there, and doesn't yet
 
-- **There:** the coordinator and up to 6 open threads for each project, each thread in its own copy (a git worktree in
+- **There:** the coordinator and as many threads as it starts for each project, each thread in its own copy (a git worktree in
   `~/.local/share/aere/copies`, branch `aere/t3-short-title`) when the folder is a repository; reports, questions, permission cards,
   stop, a machine's localhost sites on the Mac. Agents start in the mode in which they work on their own and ask when something is risky.
 - **Not yet:** project memory, artifacts, a project's own tools, skills and instructions, plan cards, the Mac's browser for its
