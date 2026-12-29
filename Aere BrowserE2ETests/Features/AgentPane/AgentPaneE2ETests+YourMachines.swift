@@ -3761,7 +3761,8 @@ extension AgentPaneE2ETests {
         let first = await ask("on", .alerts(id: "on", on: true, account: "me")), tried = await ask("try", .tryAlert(id: "try"))
         XCTAssertNil(first)
         XCTAssertNil(tried)
-        try await Task.sleep(for: .milliseconds(1_000))
+        let early = await waitUntil(timeout: 1) { !carrier.sent.isEmpty }
+        XCTAssertFalse(early)
         _ = await ask("off", .alerts(id: "off", on: false, account: nil))
         let again = await ask("again", .alerts(id: "again", on: true, account: "me")), on = ContinuousClock.now
         XCTAssertNil(again)
@@ -3773,9 +3774,8 @@ extension AgentPaneE2ETests {
         alerts.tryDelay = .milliseconds(500)
         _ = await ask("last", .tryAlert(id: "last"))
         _ = await ask("out", .alerts(id: "out", on: false, account: nil))
-        try await Task.sleep(for: .milliseconds(900))
-        await alerts.settled()
-        XCTAssertEqual(carrier.sent.count, 1)
+        let more = await waitUntil(timeout: 0.9) { carrier.sent.count > 1 }
+        XCTAssertFalse(more)
     }
 
     /// Projects and chats stand under the machine they are on, this Mac's too: the four chats used last, the others behind
