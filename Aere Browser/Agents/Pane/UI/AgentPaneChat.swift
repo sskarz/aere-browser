@@ -3373,7 +3373,7 @@ final class AgentPaneChat {
                 }
                 self?.letGoOfBefore()
                 // Nor is it said with a later one.
-                if let chat = self, isGoAhead, !chat.queuedMessages.contains(where: Self.goesAhead) { chat.allowedHeld = [] }
+                if let chat = self, isGoAhead, !chat.queuedMessages.contains(where: Self.goesAhead) { chat.forgetAllowed() }
                 self?.turnFailed(error)
             }
         }
@@ -3771,8 +3771,8 @@ final class AgentPaneChat {
     /// By request id. They wait like `ask_person`'s questions (`localQuestions` has them too): the agent works on without what was refused.
     private var heldBack: [String: AgentChatHeld] = [:]
     static let maxHeld = 5
-    /// Allowed by the person, for the agent to hear before the next message.
-    private var allowedHeld: [Data] = []
+    /// Allowed by the person, for the agent to hear before the next message. `row` says so in the chat.
+    private var allowedHeld: [(approval: Data, row: Int, what: String)] = []
     /// The agent has taken a yes and not the message that goes with it.
     private var owesGoAhead = false
     /// The turn that starts is that message's.
@@ -3817,8 +3817,8 @@ final class AgentPaneChat {
     /// Codex takes the yes for that one thing and starts no turn for it: a message lets it try again.
     private func allow(_ held: AgentChatHeld) {
         let what = held.request.toolCall.title
-        placeAnswer(.notice(text: "Allowed once: \(what)", isProblem: false))
-        allowedHeld.append(held.approval)
+        let row = placeAnswer(.notice(text: "Allowed once: \(what)", isProblem: false))
+        allowedHeld.append((held.approval, row, what))
         let text = AgentChatHeld.goAhead
         // It hears both together: here in the running turn, else at the start of the message's own (`runTurn`).
         guard phase == .running, canSteer, !stopAskedThisTurn, let client else { return deliverOpenAnswers(text, raw: text) }
@@ -3841,8 +3841,18 @@ final class AgentPaneChat {
     private func takeBackAllowed() {
         takeBacks += 1
         owesGoAhead = false
-        allowedHeld = []
+        forgetAllowed()
         queuedMessages.removeAll(where: Self.goesAhead)
+    }
+
+    /// The agent never heard of these: nor does the chat say that they are allowed.
+    private func forgetAllowed() {
+        for yes in allowedHeld {
+            guard let index = entries.lastIndex(where: { $0.id == yes.row }) else { continue }
+            entries[index].kind = .notice(text: "Taken back: \(yes.what)", isProblem: false)
+            markDirty(index)
+        }
+        allowedHeld = []
     }
 
     private func passOnAllowed(_ client: any AgentChatClient) async {
@@ -3851,7 +3861,7 @@ final class AgentPaneChat {
         let task = Task { [weak self] in
             await earlier?.value
             while let self, self.takeBacks == before, !self.allowedHeld.isEmpty {
-                let approval = self.allowedHeld.removeFirst()
+                let approval = self.allowedHeld.removeFirst().approval
                 do {
                     try await client.allowHeld(approval)
                     if self.takeBacks == before { self.owesGoAhead = true }

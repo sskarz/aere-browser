@@ -671,6 +671,8 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(next.stopForNext().isEmpty)
         await settle()
         XCTAssertEqual(agent.heard, ["First"])
+        XCTAssertTrue(notices(next).contains { $0.hasPrefix("Taken back: ") }, "\(notices(next))")
+        XCTAssertFalse(notices(next).contains { $0.hasPrefix("Allowed once: ") }, "\(notices(next))")
 
         let slow = FakeAgent()
         let deleted = await runningChat(.codex, steering: .codexTurnSteer, agent: slow)

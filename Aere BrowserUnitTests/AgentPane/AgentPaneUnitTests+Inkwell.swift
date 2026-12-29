@@ -682,6 +682,12 @@ extension AgentPaneUnitTests {
         let rows = try XCTUnwrap(menu.row("ask")?.superview), room = try XCTUnwrap(rows.enclosingScrollView)
         XCTAssertLessThanOrEqual(rows.frame.height, room.contentView.bounds.height)
 
+        // Too narrow for the words and the button side by side: it goes up beside the title.
+        let ask = try XCTUnwrap(menu.row("ask"))
+        XCTAssertFalse(ask.liftsButton)
+        ask.setFrameSize(NSSize(width: 160, height: ask.frame.height))
+        XCTAssertTrue(ask.liftsButton)
+
         var pressed: [String] = []
         menu.onUse = { pressed.append($0.id) }
         let actions = try XCTUnwrap(menu.row("ask")?.accessibilityCustomActions())

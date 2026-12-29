@@ -387,6 +387,8 @@ final class HostTests: XCTestCase {
         XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask == nil })
         XCTAssertNil(mac.press { .stop(id: $0, chat: chat) })
         XCTAssertTrue(mac.until { mac.isIdle(chat) })
+        XCTAssertTrue(mac.until { mac.texts(chat, "notice").contains { $0.hasPrefix("Taken back: ") } }, "\(mac.texts(chat, "notice"))")
+        XCTAssertFalse(mac.texts(chat, "notice").contains { $0.hasPrefix("Allowed once: ") })
         // The stand-in then tells what it has heard of.
         XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "Go ahead") })
         XCTAssertTrue(mac.until { mac.texts(chat).last == "approved: null" }, "\(mac.texts(chat))")

@@ -211,7 +211,7 @@ final class HostChat {
             // With its own message only, not with one of the person's that came before it. (After a Stop, what is allowed is for the next.)
             while messages.contains(where: Self.goesAhead), !stopAsked, !allowedHeld.isEmpty {
                 do {
-                    try await client.allowHeld(allowedHeld.removeFirst())
+                    try await client.allowHeld(allowedHeld.removeFirst().approval)
                     isTold = true
                 } catch {
                     say(problem: "\(kind.name) didn't take what you allowed. It may hold it back again.")
@@ -271,7 +271,7 @@ final class HostChat {
         guard !center.isClosing else { return }
         record.isInTurn = nil
         // Its message went with this turn, which may never have begun.
-        if !record.waiting.contains(where: Self.goesAhead) { allowedHeld = [] }
+        if !record.waiting.contains(where: Self.goesAhead) { forgetAllowed() }
         endReply()
         settleRows(failed: outcome != "Finished")
         dropAsks()
@@ -302,7 +302,7 @@ final class HostChat {
     func stop() {
         guard isBusy else { return }
         stopAsked = true
-        allowedHeld = []
+        forgetAllowed()
         record.waiting.removeAll(where: Self.goesAhead)
         guard let client else { return }
         Task { await client.cancel() }
@@ -712,7 +712,16 @@ final class HostChat {
     private var held: [String: AgentChatHeld] = [:]
     static let maxHeld = 5
     /// Allowed by the person, for the agent to hear before the next message.
-    private var allowedHeld: [Data] = []
+    private var allowedHeld: [(approval: Data, row: Int, what: String)] = []
+
+    /// The agent never heard of these: nor does the chat say that they are allowed.
+    private func forgetAllowed() {
+        for yes in allowedHeld {
+            guard let index = record.entries.lastIndex(where: { $0.id == yes.row }) else { continue }
+            record.entries[index].text = "Taken back: \(yes.what)"
+        }
+        allowedHeld = []
+    }
     /// The message that follows it.
     private static func goesAhead(_ message: HostMessage) -> Bool { message.isHidden && message.text == AgentChatHeld.goAhead }
 
@@ -797,8 +806,9 @@ final class HostChat {
             center.answered(self, request, choice.kind.hasPrefix("reject") ? "Denied" : choice.kind == "allow_once" ? "Allowed once" : "Allowed")
             if let held = held.removeValue(forKey: requestID) {
                 if choice.kind == "allow_once" {
-                    allowedHeld.append(held.approval)
-                    append(notice("Allowed once: \(HostText.line(request.toolCall.title, limit: 300))"))
+                    let what = HostText.line(request.toolCall.title, limit: 300)
+                    append(notice("Allowed once: \(what)"))
+                    if let row = record.entries.last?.id { allowedHeld.append((held.approval, row, what)) }
                     write(HostMessage(text: AgentChatHeld.goAhead, isHidden: true), always: true)
                     // Whoever waits for this turn's end waits for the next one's too.
                     if coordinatorWaits { coordinatorHearsLater = true }
@@ -867,7 +877,7 @@ final class HostChat {
         let open = asks
         forms = [:]
         held = [:]
-        allowedHeld = []
+        forgetAllowed()
         asks = []
         for request in open { center.answered(self, request, "No longer asked (the thread was resolved)") }
         letGo()

@@ -172,8 +172,14 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
     override func layout() {
         super.layout()
         guard let useButton else { return }
-        let size = useButton.intrinsicContentSize, height = min(24, size.height)
-        useButton.frame = NSRect(x: bounds.width - 8 - size.width, y: (bounds.height - height) / 2, width: size.width, height: height)
+        let size = useButton.intrinsicContentSize, height = min(liftsButton ? 19 : 24, size.height)
+        useButton.frame = NSRect(x: bounds.width - 8 - size.width, y: liftsButton ? 3 : (bounds.height - height) / 2, width: size.width, height: height)
+    }
+
+    /// In a narrow pane the button stands beside the title alone, so that the line below it is whole.
+    var liftsButton: Bool {
+        guard useButton != nil, let detail = item.detail else { return false }
+        return 40 + ceil((detail as NSString).size(withAttributes: [.font: Self.detailFont]).width) + trailing > bounds.width
     }
 
     /// What the tag or the button takes at the right.
@@ -341,7 +347,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             .foregroundColor: ink, .paragraphStyle: style,
         ])
         if let detail = item.detail, item.kind != .toggle {
-            let rect = NSRect(x: x, y: 22, width: max(0, bounds.width - x - 10 - trailing), height: 14)
+            let rect = NSRect(x: x, y: 22, width: max(0, bounds.width - x - 10 - (liftsButton ? 0 : trailing)), height: 14)
             (detail as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
                 .font: Self.detailFont, .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark), .paragraphStyle: style,
             ])
