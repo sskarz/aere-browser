@@ -90,6 +90,8 @@ final class AgentPluginMarketPage: SettingsFormView {
         tabs.chosen = kind
         grid.isHidden = !hasMarket
         npmGroup.isHidden = hasMarket
+        // (What was hidden while the page was laid out has no size yet.)
+        if !isSame { npmForm.settingsHeightChanged() }
         if !hasMarket { statusView.words = "" }
         if isSame { return showCards() }
         enclosing(AereSettingsTabsView.self)?.headerChanged()

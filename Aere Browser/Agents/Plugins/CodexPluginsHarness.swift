@@ -59,6 +59,9 @@ nonisolated struct CodexPluginsHarness: AgentPluginsHarness {
             return try await work(line)
         } catch let failure as AgentToolsFailure {
             throw failure
+        } catch let error as AgentRPCError {
+            // (Codex's own words: the error has no description of its own.)
+            throw AgentToolsFailure("Codex couldn’t \(what): \(error.message.prefix(300))")
         } catch {
             throw AgentToolsFailure("Codex couldn’t \(what): \(error.localizedDescription)")
         }
@@ -77,7 +80,7 @@ nonisolated struct CodexPluginsHarness: AgentPluginsHarness {
             // (Only with a ChatGPT account, and not in every Codex: the page does without them.)
             async let apps = try? line.ask("app/list", AgentJSON([String: Any]()), 20)
             let settings = try await config?.object?["config"] as? [String: Any] ?? [:]
-            var setup = AgentPluginSetup(plugins: Self.plugins(try await plugins?.object ?? [:], settings: settings).map { Self.placed($0, home: home) })
+            var setup = AgentPluginSetup(plugins: Self.plugins(try await plugins?.object ?? [:], settings: settings).map { Self.withServers(Self.placed($0, home: home)) })
             let servers = settings["mcp_servers"] as? [String: Any] ?? [:]
             setup.serversOff = Set(servers.filter { ($0.value as? [String: Any]).map(AgentToolsOwnServers.isOff) == true }.keys)
             setup.skillsOff = Self.skillsOff(try await owned?.object ?? [:], skills)
@@ -122,6 +125,14 @@ nonisolated struct CodexPluginsHarness: AgentPluginsHarness {
         var plugin = plugin
         plugin.folder = place.appendingPathComponent(version, isDirectory: true)
         plugin.isMarketplaceFolder = false
+        return plugin
+    }
+
+    /// Codex lists a plugin's servers by their own names, without the plugin's.
+    static func withServers(_ plugin: AgentPlugin) -> AgentPlugin {
+        guard let folder = plugin.folder, let contents = try? ProjectPluginContents.read(folder, isWhole: true) else { return plugin }
+        var plugin = plugin
+        plugin.servers = Set(contents.servers.map(\.name))
         return plugin
     }
 

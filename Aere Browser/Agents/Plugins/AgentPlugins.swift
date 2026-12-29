@@ -37,6 +37,8 @@ nonisolated struct AgentPlugin: Sendable, Equatable, Identifiable {
     var folder: URL?
     /// `folder` is its marketplace's, which may have another version by now.
     var isMarketplaceFolder = false
+    /// The servers in its files, for an agent that lists them by their own names only (Codex).
+    var servers: Set<String> = []
 
     init(id: String, version: String? = nil, isOn: Bool = true, folder: URL? = nil) {
         self.id = id
@@ -182,6 +184,14 @@ enum AgentPluginsServices {
         if let testHarness { return testHarness(kind) }
         guard AgentToolsServices.kinds.contains(kind), let program = await AgentToolsServices.program(for: kind) else { return nil }
         return make(kind, tools: AgentToolsServices.makeHarness(kind, program: program))
+    }
+
+    /// Installed while Aere runs: a look at files only, as when the picker of a new chat opens.
+    static func appeared(_ kind: AgentPaneAgentKind) async -> Bool {
+        guard AereSettings.shared.agentsEnabled, let launcher = AgentPaneServices.launcher, await launcher.hasNewAgentPrograms([kind]),
+              AereSettings.shared.agentsEnabled else { return false }
+        launcher.forgetDetection()
+        return true
     }
 
     static func make(_ kind: AgentPaneAgentKind, tools: (any AgentToolsHarness)?) -> (any AgentPluginsHarness)? {

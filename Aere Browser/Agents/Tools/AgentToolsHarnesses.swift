@@ -218,13 +218,29 @@ nonisolated struct CodexToolsHarness: AgentToolsHarness {
         let projectConfig = await AgentToolsFiles.offMain {
             project.flatMap { try? String(contentsOf: $0.appendingPathComponent(".codex/config.toml"), encoding: .utf8) }
         }
+        let settings = await settings()
         return Self.parseList(result.output).map { server in
             var server = server
             if let projectConfig, Self.declares(server.name, in: projectConfig) {
                 server.scope = .projectShared
                 server.managedElsewhere = "It's in this project's .codex/config.toml: remove it there."
+            } else if let settings, settings[server.name] == nil {
+                // (Codex lists its plugins' servers as if they were the person's, and doesn't say whose they are.)
+                server.scope = .plugin
+                server.managedElsewhere = "It comes with one of Codex's plugins: remove the plugin in Settings ▸ Plugins & Skills."
             }
             return server
+        }
+    }
+
+    /// The servers config.toml names, with their settings: none without such a file, nil when it can't be read.
+    private func settings() async -> [String: Set<String>]? {
+        let folder = program.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? program.home.appendingPathComponent(".codex", isDirectory: true)
+        let file = folder.appendingPathComponent("config.toml")
+        return await AgentToolsFiles.offMain {
+            guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
+            return (try? String(contentsOf: file, encoding: .utf8)).flatMap(AgentToolsOwnServers.codexSettings)
         }
     }
 
@@ -258,12 +274,9 @@ nonisolated struct CodexToolsHarness: AgentToolsHarness {
     func ownServers() async throws -> [AgentToolsOwnServer] {
         let result = await run(program, ["mcp", "list", "--json"], program.workFolder, AgentToolsCLI.listTimeout)
         guard result.succeeded else { throw AgentToolsFailure("Codex couldn't list its servers: \(result.reason).") }
-        let folder = program.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? program.home.appendingPathComponent(".codex", isDirectory: true)
-        let settings = await AgentToolsFiles.offMain {
-            (try? String(contentsOf: folder.appendingPathComponent("config.toml"), encoding: .utf8)).flatMap(AgentToolsOwnServers.codexSettings)
-        }
-        return try AgentToolsOwnServers.codex(result.output, settings: settings)
+        let settings = await settings()
+        // (One that isn't in its settings is a plugin's.)
+        return try AgentToolsOwnServers.codex(result.output, settings: settings).filter { settings?[$0.name] != nil || settings == nil }
     }
 
     func add(_ draft: AgentToolsDraft, project: URL?) async throws {

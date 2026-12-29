@@ -36,7 +36,7 @@ nonisolated struct ClaudePluginsHarness: AgentPluginsHarness {
         }
     }
 
-    /// The person's own, for every folder: a project's are the project's.
+    /// The person's own, for every folder: a project's are the project's, and "…@builtin" are parts of Claude Code itself.
     static func plugins(_ text: String) throws -> [AgentPlugin] {
         guard let start = text.firstIndex(of: "["), let list = try? JSONSerialization.jsonObject(with: Data(text[start...].utf8)) as? [[String: Any]] else {
             throw AgentToolsFailure("Aere can’t read Claude Code’s list of plugins.")
@@ -45,6 +45,7 @@ nonisolated struct ClaudePluginsHarness: AgentPluginsHarness {
             guard item["scope"] as? String == "user", let id = item["id"] as? String else { return nil }
             let folder = (item["installPath"] as? String).map { URL(fileURLWithPath: $0, isDirectory: true) }
             var plugin = AgentPlugin(id: id, version: item["version"] as? String, isOn: item["enabled"] as? Bool ?? true, folder: folder)
+            guard plugin.marketplace != "builtin" else { return nil }
             plugin.summary = AgentPluginFiles.summary(in: folder)
             return plugin
         }

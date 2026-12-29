@@ -93,6 +93,8 @@ final class AgentPluginsBoard {
 
     private let plugins: @MainActor (AgentPaneAgentKind) async -> (any AgentPluginsHarness)?
     private let tools: @MainActor (AgentPaneAgentKind) async -> (any AgentToolsHarness)?
+    /// Whether an agent that wasn't on this Mac is now, and is found from here on.
+    private let appeared: @MainActor (AgentPaneAgentKind) async -> Bool
     private var loads: [AgentPaneAgentKind: Task<Void, Never>] = [:]
     private var changes: [AgentPaneAgentKind: Task<Void, Never>] = [:]
     private var signIns: [AgentPaneAgentKind: Task<Void, Never>] = [:]
@@ -104,9 +106,11 @@ final class AgentPluginsBoard {
     private var watchers: [(owner: () -> AnyObject?, changed: () -> Void)] = []
 
     init(plugins: @escaping @MainActor (AgentPaneAgentKind) async -> (any AgentPluginsHarness)? = AgentPluginsServices.harness,
-         tools: @escaping @MainActor (AgentPaneAgentKind) async -> (any AgentToolsHarness)? = AgentToolsServices.harness) {
+         tools: @escaping @MainActor (AgentPaneAgentKind) async -> (any AgentToolsHarness)? = AgentToolsServices.harness,
+         appeared: @escaping @MainActor (AgentPaneAgentKind) async -> Bool = AgentPluginsServices.appeared) {
         self.plugins = plugins
         self.tools = tools
+        self.appeared = appeared
     }
 
     /// `changed` is called for every change while `owner` is there.
@@ -186,7 +190,10 @@ final class AgentPluginsBoard {
     /// Whether it is there, and could be read.
     private func read(_ kind: AgentPaneAgentKind) async -> Bool {
         defer { if !Task.isCancelled { readAt[kind] = Date() } }
-        guard let harness = await plugins(kind), let tools = await tools(kind) else {
+        var found = (await plugins(kind), await tools(kind))
+        // (It may have been installed since Aere last looked for the agents.)
+        if found.0 == nil || found.1 == nil, !Task.isCancelled, await appeared(kind) { found = (await plugins(kind), await tools(kind)) }
+        guard let harness = found.0, let tools = found.1 else {
             guard !Task.isCancelled else { return false }
             change(kind) { $0 = Look(phase: .missing, busy: $0.busy) }
             return false
@@ -296,7 +303,9 @@ final class AgentPluginsBoard {
         guard isOn(item, in: kind) == true else { return nil }
         switch item {
         case .server(let server): return server.status == .needsSignIn ? server : nil
-        case .plugin(let plugin): return look(kind).pluginServers.first { $0.status == .needsSignIn && $0.name.hasPrefix("plugin:\(plugin.slug):") }
+        case .plugin(let plugin):
+            let servers = look(kind).setup.plugins.first { $0.id == plugin.id }?.servers ?? plugin.servers
+            return look(kind).pluginServers.first { $0.status == .needsSignIn && ($0.name.hasPrefix("plugin:\(plugin.slug):") || servers.contains($0.name)) }
         default: return nil
         }
     }

@@ -1,5 +1,5 @@
 @testable import Aere_Browser
-import AereAgentKit
+@testable import AereAgentKit
 import Foundation
 import XCTest
 
@@ -103,11 +103,12 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
         recorder.outputs["plugin list"] = .init(status: 0, output: """
         [{"id":"docs@claude-plugins-official","version":"1.0.1","scope":"user","enabled":true,"installPath":"\(plugin.path)"},
          {"id":"look@own","version":"2cd88e7947b7","scope":"user","enabled":false,"installPath":"/nowhere"},
+         {"id":"cc-plugin-verbs@builtin","version":"unknown","scope":"user","enabled":true},
          {"id":"team@own","version":"1.0.0","scope":"project","enabled":true,"projectPath":"/p"}]
         """, errors: "")
         let harness = ClaudePluginsHarness(tools: ClaudeToolsHarness(program: program(home), run: recorder.runner))
         let setup = try await harness.setup(skills: [])
-        XCTAssertEqual(setup.plugins.map(\.id), ["docs@claude-plugins-official", "look@own"], "a project's plugins are the project's")
+        XCTAssertEqual(setup.plugins.map(\.id), ["docs@claude-plugins-official", "look@own"], "a project's plugins are the project's, and Claude Code's own parts aren't plugins")
         XCTAssertEqual(setup.plugins.map(\.isOn), [true, false])
         XCTAssertEqual(setup.plugins[0].summary, "Fresh docs")
         XCTAssertEqual([setup.plugins[0].slug, setup.plugins[0].marketplace], ["docs", "claude-plugins-official"])
@@ -211,11 +212,24 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
         let missing = await said { try await harness.install(.init(id: "slack@openai-curated")) }
         XCTAssertTrue(missing?.contains("Sign in to Codex") == true, "says what to do when OpenAI's own marketplace isn't there yet")
         XCTAssertEqual(line.closed, 8, "each look and change ends its Codex")
+        let refusing = CodexPluginsHarness(program: program(home)) { _ in throw AgentRPCError(code: -32600, message: "invalid transport") }
+        let refused = await said { try await refusing.turn(false, server: server("GitHub")) }
+        XCTAssertEqual(refused, "Codex couldn’t turn GitHub off: invalid transport", "in Codex's own words")
         // Without a ChatGPT account there are no apps, and the rest is there.
         line.answers["app/list"] = nil
         let without = try await harness.setup(skills: [])
         XCTAssertEqual(without.plugins.count, 2)
         XCTAssertEqual(without.extras.map(\.name), ["Instructions"])
+    }
+
+    func testCodexsPluginNamesItsServers() async throws {
+        let home = try scratch(), line = Line(), copy = home.appendingPathComponent(".codex/plugins/cache/own/notes/local", isDirectory: true)
+        try write(#"{"name":"notes","mcpServers":"./.mcp.json"}"#, copy.appendingPathComponent(".codex-plugin/plugin.json"))
+        try write(#"{"mcpServers":{"notes-api":{"url":"https://notes.example.test/mcp"}}}"#, copy.appendingPathComponent(".mcp.json"))
+        line.answers = ["plugin/list": ["marketplaces": [["name": "own", "plugins": [["id": "notes@own", "installed": true]]] as [String: Any]]],
+                        "config/read": ["config": [String: Any]()], "skills/list": ["data": [Any]()]]
+        let setup = try await CodexPluginsHarness(program: program(home), connect: line.connect).setup(skills: [])
+        XCTAssertEqual(setup.plugins.map(\.servers), [["notes-api"]])
     }
 
     func testCodexsPluginIsWhereCodexRunsIt() throws {
@@ -585,6 +599,43 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         XCTAssertEqual(items.map { board.signIn($0, in: .claude)?.name }, ["plugin:docs:api", "GitHub", nil, nil, nil, nil])
         XCTAssertEqual(board.skillItems(.claude).map(\.name), ["/stock"])
         XCTAssertNil(board.isOn(board.skillItems(.claude)[0], in: .claude), "a command has no switch")
+    }
+
+    func testCodexsPluginSaysThatItsServerWantsASignIn() async throws {
+        var notes = AgentPlugin(id: "notes@own")
+        notes.servers = ["notes-api"]
+        let agent = Agent(.codex, AgentPluginSetup(plugins: [.init(id: "docs@own"), notes]), own: ["GitHub"],
+                          list: [server("GitHub", .everywhere), server("notes-api", .plugin, .needsSignIn)])
+        let board = board(agent)
+        board.load(.codex)
+        await board.settled(.codex)
+        let items = board.pluginItems(.codex)
+        XCTAssertEqual(items.map(\.name), ["Docs", "Notes", "GitHub"], "its server isn't one the person added")
+        XCTAssertEqual(items.map { board.signIn($0, in: .codex)?.name }, [nil, "notes-api", nil])
+    }
+
+    func testAnAgentInstalledMeanwhileIsFound() async throws {
+        let agent = Agent(.codex, AgentPluginSetup(plugins: [.init(id: "docs@own")]))
+        var isFound = false, looks = 0, isThere = false
+        let board = AgentPluginsBoard(plugins: { _ in isFound ? agent : nil }, tools: { _ in isFound ? agent : nil },
+                                      appeared: { _ in looks += 1; isFound = isThere; return isThere })
+        board.load(.codex)
+        await board.settled(.codex)
+        XCTAssertEqual(board.look(.codex).phase, .missing)
+        XCTAssertEqual(looks, 1, "one look each time")
+        isThere = true
+        AereSettings.shared.setAgentsEnabled(false)
+        board.load(.codex)
+        await board.settled(.codex)
+        XCTAssertEqual(looks, 1, "nothing is looked for while Agents are off")
+        AereSettings.shared.setAgentsEnabled(true)
+        board.load(.codex)
+        await board.settled(.codex)
+        XCTAssertEqual(board.look(.codex).phase, .ready)
+        XCTAssertEqual(board.pluginItems(.codex).map(\.name), ["Docs"])
+        board.load(.codex)
+        await board.settled(.codex)
+        XCTAssertEqual(looks, 2, "it is there: nothing to look for")
     }
 
     func testASwitchMovesAtOnceAndGoesBackWhenTheAgentSaysNo() async throws {

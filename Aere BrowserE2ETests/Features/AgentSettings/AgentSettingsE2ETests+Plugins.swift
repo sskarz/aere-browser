@@ -161,6 +161,12 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(filled)
         XCTAssertEqual(market.grid.cards.first { $0.listing.id == "docs" }?.isAdded, true)
         saveSnapshot(window: window, "agent-plugins-market")
+        // (OpenCode's form was hidden while the page was laid out for another agent.)
+        market.tabs.onPick?(.opencode)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(market.npmForm.fields[0].frame.width, 300, "there is a field to type a name in")
+        market.tabs.onPick?(.claude)
+        view.layoutSubtreeIfNeeded()
         market.grid.cards.first { $0.listing.id == "notes" }?.onOpen?()
         view.finishTransition()
         let canAdd = await waitUntil(timeout: 5) { (self.driver.findView(identifier: "aere.plugins.use.claude.button", in: window) as? NSButton)?.isEnabled == true }
