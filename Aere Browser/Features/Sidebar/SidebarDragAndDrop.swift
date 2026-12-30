@@ -22,6 +22,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import WebKit
 
 /// Where a dragged sidebar item lands.
 enum SidebarDropTarget: Equatable, CustomStringConvertible {
