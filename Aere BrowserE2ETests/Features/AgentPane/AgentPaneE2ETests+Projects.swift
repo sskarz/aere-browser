@@ -354,6 +354,15 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(again.realFolders.map(\.path), chat.workplace.realFolders.map(\.path))
         XCTAssertEqual(again.mode, .sameFolder, "closing it takes nothing away")
 
+        // A link in the place of a copy isn't the copy.
+        XCTAssertEqual(again.foldersToTell.map(\.path), again.realFolders.map(\.path))
+        let aside = bench.appendingPathComponent("aside", isDirectory: true)
+        try FileManager.default.moveItem(at: copy, to: aside)
+        try FileManager.default.createSymbolicLink(at: copy, withDestinationURL: plain.deletingLastPathComponent())
+        XCTAssertEqual(again.foldersToTell.map(\.path), [plain.path])
+        try FileManager.default.removeItem(at: copy)
+        try FileManager.default.moveItem(at: aside, to: copy)
+
         // Closing the thread tidies its workbench (the plain folder stays).
         AgentPaneController.testCopyAnswer = true
         controller.agentPaneController.closeChat(chat, ask: true)

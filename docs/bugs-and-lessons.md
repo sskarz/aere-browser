@@ -7247,8 +7247,8 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** Found by reading, while looking at what an agent keeps of a folder. After a relaunch the agent of such a thread was told only its workbench, no longer the folders behind it (`additionalDirectories`), so it may ask for files it had worked on before.
 - **Root Cause:** The saved chat had the thread's working folder only, and `workplace(forResumedFolder:)` takes a workbench for a plain folder.
 - **Files / Symbols:** `ProjectChatRecord.realFolders`, `AgentPaneController.workplace(ofThread:)`, `AgentChatWorkplace.foldersBehind`.
-- **Fix / Mitigation:** The folders are saved with the chat and told again. They aren't read back from the workbench: an agent works there and could put a link in it, which Aere would then open to it unasked. Threads saved before stay as they were.
-- **Left on purpose:** Closing such a thread still takes nothing away; a later launch tidies its clean copies. Saving the whole workbench would have made closing it delete the branch of a copy that is no longer there, commits included (`AgentWorktrees.removeCopy` with a missing copy), and a workbench that two threads share.
+- **Fix / Mitigation:** The folders are saved with the chat and told again. They aren't read back from the workbench, and a copy that isn't the folder Aere made any more is left out (`foldersToTell`): an agent works there. "Hand to" passes them on too. Threads saved before stay as they were.
+- **Left on purpose:** Closing such a thread still takes nothing away; a later launch tidies its clean copies. Saving the whole workbench would have made closing one thread delete it while another, asleep, still works in it.
 - **Verification:** `testAThreadOfATwoFolderProjectWorksInAWorkbench`.
 - **Lesson:** What a chat was started with belongs in its record. A rest and a relaunch both open it again, and only one of them still has the chat in memory.
 
@@ -7257,6 +7257,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** Found in review. When the folder of an agent's copy had been taken away by hand, closing a chat with several folders deleted the copy's branch, also when commits were only there.
 - **Root Cause:** `AgentWorktrees.state` says "no commits" of a copy that isn't there, where it can't know, and `removeCopy` took that for a reason to `git branch -D`.
 - **Files / Symbols:** `AgentWorktrees.removeCopy`.
-- **Fix / Mitigation:** Without the copy it is `git branch -d`: git itself refuses when something would be lost.
+- **Fix / Mitigation:** Without the copy it is `git branch -d`: git itself refuses when something would be lost. Git's entry of the missing copy is found too when a link leads to the copies (`forgetEntry` resolved the whole path, which Foundation doesn't do for a folder that is gone).
 - **Verification:** `AgentCopyEndUnitTests.testABranchWithCommitsOutlivesItsCopy`.
 - **Lesson:** An answer nobody could look up isn't "no". Where deleting depends on it, take the command that checks for itself.

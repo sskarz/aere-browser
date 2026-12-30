@@ -113,6 +113,9 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
     /// (PR 3) The real folders of a workbench (copies and linked folders), for agents that take extra roots.
     var realFolders: [URL] { mode == .workbench ? (parts ?? []).compactMap(\.realFolder) : foldersBehind ?? [] }
 
+    /// Those of them an agent is told: a copy lies where the agent works, and is one only as long as it is the folder Aere made.
+    var foldersToTell: [URL] { realFolders.filter(AgentWorktrees.isInItsPlace) }
+
     /// The folder's name as people see it ("aere-browser"; a workbench: "3 folders").
     var folderName: String? {
         if mode == .workbench { return "\((parts ?? []).count) folders" }
