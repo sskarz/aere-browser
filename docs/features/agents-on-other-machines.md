@@ -19,8 +19,10 @@ looks. Two agents don't show that to their model by themselves. Antigravity show
 (`OtherMacsSkill`), written when a chat starts and removed with the last such Mac. Codex shows Aere's words only once its model has looked for
 tools, so it has the line in its own instructions, with where its commands run (`AgentMachineWork.codexLine`, by way of the note its project
 chats have): with a skill instead its small model answered with this Mac's numbers in 3 of 8 chats. In a chat that goes on Codex (0.180)
-heeds changed instructions only once it shortens the chat, so one that began before a Mac was connected gets the line once, as a developer's
-words beside the person's next message (`AgentPaneChat.tellOfMacs`, Codex's `thread/inject_items`); Aere keeps a hash of the line each chat was told last.
+heeds changed instructions only once it shortens the chat, so one that began before a Mac was connected gets the line as a developer's
+words beside the person's next message (`AgentPaneChat.tellOfMacs`, Codex's `thread/inject_items`). Aere keeps for each chat a hash of the Macs' names
+it was told last (`AgentChatMacs`), so it hears again only when those change, or when Codex shortened the chat, which drops such words, and the
+instructions it runs with are older than the Mac.
 The line stays the same while a Mac is away, so that instructions an agent keeps don't change with every lost line. What goes wrong is said on
 `ssh`'s own error output, as what is so: no answer yet, a no, not connected. After a no, or no answer for 90 seconds, `ssh` ends; an answer that
 comes later reaches the agent as a message that says it is from Aere. A name that isn't known is answered with those that are.

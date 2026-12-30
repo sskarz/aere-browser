@@ -323,6 +323,10 @@ extension AgentPaneUnitTests {
         let seen = await waitUntil { log.text.contains("told: ") }
         XCTAssertTrue(seen)
         let json = try XCTUnwrap(log.text.components(separatedBy: "told: ").last)
+        // Shortened, it says that this is gone.
+        try await ask(client, "/compact")
+        let isSaid = await waitUntil { log.events.contains(.forgotWhatItWasTold(hasInstructions: true)) }
+        XCTAssertTrue(isSaid)
         await client.close()
         let items = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
         XCTAssertEqual(items.map { $0["role"] as? String }, ["developer"])

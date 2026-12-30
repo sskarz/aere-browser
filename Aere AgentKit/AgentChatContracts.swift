@@ -704,6 +704,9 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     /// (2026-12-17, queueing) The agent took a message that was steered into the running turn into its conversation
     /// (codex: the steer's `userMessage` item). Agents that don't say so are judged by their next step.
     case steerRead
+    /// (Codex) The agent shortened the chat: of what Aere told it (`tell`) only its instructions are left. Not even those when it
+    /// couldn't be given them, which it says while the chat opens.
+    case forgotWhatItWasTold(hasInstructions: Bool)
     /// The current prompt's turn ended.
     case turnEnded(AgentChatStopReason)
     /// What the agent still does on its own outside a prompt: how many commands it left running in the background (the

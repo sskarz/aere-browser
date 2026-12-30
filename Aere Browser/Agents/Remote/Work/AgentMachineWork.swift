@@ -165,6 +165,9 @@ final class AgentMachineWork {
     }
     static let codexSandbox = "In Codex that takes sandbox_permissions require_escalated and a justification."
 
+    /// Which those are (`AgentChatMacs`).
+    var codexMark: String { AgentChatMacs.mark(known.map(\.alias)) }
+
     var line: String? { written == nil ? nil : Self.line(known.map(\.alias), program: Self.shownProgram) }
 
     // MARK: The program

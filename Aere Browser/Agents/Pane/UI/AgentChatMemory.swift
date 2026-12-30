@@ -133,21 +133,19 @@ enum AgentChatModes {
     static func clear() { facts.clear() }
 }
 
-/// What a Codex chat was told last of the person's other Macs (`AgentMachineWork.codexLine`): a hash.
+/// Which of the person's other Macs a Codex chat was told of last (`AgentMachineWork.codexLine`): a hash of their names. Not of the whole
+/// line: another wording in an update of Aere, or another name of this Mac, is no news.
 @MainActor
 enum AgentChatMacs {
     static let defaultsKey = "aere.agentPane.chatMacs"
     private static let facts = AgentChatFacts(defaultsKey: defaultsKey, maxKept: AgentPaneRecentChats.maxKept * 2)
 
-    private static func print(_ line: String) -> String { SHA256.hash(data: Data(line.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() }
-
-    static func knows(_ line: String, _ sessionID: String) -> Bool { facts.value(of: sessionID, kind: .codex) == print(line) }
-    static func set(_ line: String?, of sessionID: String) { facts.set(line.map(print), of: sessionID, kind: .codex) }
-    /// A session that takes the place of another before anything was said in it.
-    static func move(_ sessionID: String, to other: String) {
-        facts.set(facts.value(of: sessionID, kind: .codex), of: other, kind: .codex)
-        facts.set(nil, of: sessionID, kind: .codex)
+    static func mark(_ names: [String]) -> String {
+        SHA256.hash(data: Data(names.sorted().joined(separator: "\n").utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
+
+    static func told(_ sessionID: String) -> String? { facts.value(of: sessionID, kind: .codex) }
+    static func set(_ mark: String?, of sessionID: String) { facts.set(mark, of: sessionID, kind: .codex) }
     static func clear() { facts.clear() }
 }
 
