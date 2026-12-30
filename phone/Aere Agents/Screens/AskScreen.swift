@@ -443,5 +443,10 @@ struct AskBar<Content: View>: View {
             .padding(EdgeInsets(top: 8, leading: 18, bottom: 12, trailing: 18))
             .frame(maxWidth: .infinity)
             .background(Color.card)
+            // What goes on below it fades out: there is more than shows.
+            .background(alignment: .top) {
+                LinearGradient(colors: [.card.opacity(0), .card], startPoint: .top, endPoint: .bottom).frame(height: Self.fade).offset(y: -Self.fade).allowsHitTesting(false).accessibilityHidden(true)
+            }
     }
+    private static var fade: CGFloat { 22 }
 }
