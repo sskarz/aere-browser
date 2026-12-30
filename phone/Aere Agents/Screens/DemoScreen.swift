@@ -82,8 +82,8 @@ final class DemoScreen {
     private func next() {
         guard !isMaking, end.hasRoom, let pixels = pixels() else { return }
         draw(on: pixels)
-        isMaking = encoder.encode(pixels) { picture in
-            Task { @MainActor [weak self] in
+        isMaking = encoder.encode(pixels) { [weak self] picture in
+            Task { @MainActor in
                 self?.isMaking = false
                 if let data = picture?.data { self?.end.send(data) } else { self?.encoder.drop() }
             }

@@ -44,7 +44,7 @@ final class RemoteSettingsView: SettingsFormView {
     private var machines: [String] = []
     private var found: [RemoteNearbyFinder.Found] = []
     private var devices: [String] = []
-    private let grantsGroup = SettingsGroupView("Terminal of this Mac", [])
+    private let grantsGroup = SettingsGroupView("This Mac\u{2019}s screen and terminal", [])
     private(set) var grantRows: [SettingsRowView] = []
     /// Whose rows these are. Nil: not made yet.
     private var granted: [String]?
@@ -515,7 +515,7 @@ final class RemoteSettingsView: SettingsFormView {
             grantRows = list.enumerated().map { index, device in
                 let id = "aere.settings.machines.grant.\(index)"
                 let pickers = RemoteGrantPicker.shown.filter(RemoteHostGrants.offers.contains).map { kind in
-                    let picker = RemoteGrantPicker(kind, id: id)
+                    let picker = RemoteGrantPicker(kind, id: id, hasIcon: true)
                     picker.setAccessibilityLabel("\(RemoteGrantPicker.title(kind)), \(device.name)")
                     picker.onPick = { choice in RemoteHostGrants.shared.set(choice(RemoteHostGrants.shared.grants(of: device.id)), for: device.id) }
                     return picker

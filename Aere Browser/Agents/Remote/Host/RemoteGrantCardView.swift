@@ -130,9 +130,15 @@ final class RemoteGrantPicker: FlippedDrawnView {
     var onPick: ((@escaping (RemoteGrants) -> RemoteGrants) -> Void)?
     var isEnabled = true { didSet { buttons.forEach { $0.isEnabled = isEnabled } } }
 
+    /// What it is about, drawn before the choices where no word says it (Settings).
+    private let icon: GlyphView?
+    private static let iconSide: CGFloat = 20, iconGap: CGFloat = 6
+    private var start: CGFloat { icon == nil ? 0 : Self.iconSide + Self.iconGap }
+
     /// `id`: `<id>.terminal.On`.
-    init(_ kind: RemoteBytesKind, id: String) {
+    init(_ kind: RemoteBytesKind, id: String, hasIcon: Bool = false) {
         self.kind = kind
+        icon = hasIcon ? GlyphView(glyph: kind == .screen ? .screen : .terminal) : nil
         func screen(_ title: String, _ grant: RemoteScreenGrant) -> Choice { Choice(title: title, isOn: { $0.screen == grant }, pick: { RemoteGrants(screen: grant, terminal: $0.terminal) }) }
         func terminal(_ title: String, _ on: Bool) -> Choice { Choice(title: title, isOn: { $0.terminal == on }, pick: { RemoteGrants(screen: $0.screen, terminal: on) }) }
         let screens = [screen("Off", .off), screen("Look", .look)] + (RemoteHostGrants.hasControl ? [screen("Control", .control)] : [])
@@ -142,6 +148,10 @@ final class RemoteGrantPicker: FlippedDrawnView {
         ScribbleLabels.identify(self, "\(id).\(kind.rawValue)", label: Self.title(kind))
         setAccessibilityElement(true)
         setAccessibilityRole(.radioGroup)
+        if let icon {
+            icon.toolTip = Self.title(kind)
+            addSubview(icon)
+        }
         for button in buttons {
             button.target = self
             button.action = #selector(pressed(_:))
@@ -168,11 +178,12 @@ final class RemoteGrantPicker: FlippedDrawnView {
     private var widths: [CGFloat] {
         choices.map { max(44, ceil(($0.title as NSString).size(withAttributes: [.font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold)]).width) + 24) }
     }
-    override var intrinsicContentSize: NSSize { NSSize(width: widths.reduce(0, +), height: 28) }
+    override var intrinsicContentSize: NSSize { NSSize(width: start + widths.reduce(0, +), height: 28) }
 
     override func layout() {
         super.layout()
-        var x: CGFloat = 0
+        icon?.frame = NSRect(x: 0, y: ((bounds.height - Self.iconSide) / 2).rounded(), width: Self.iconSide, height: Self.iconSide)
+        var x = start
         for (button, width) in zip(buttons, widths) {
             button.frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
             x += width
@@ -181,7 +192,8 @@ final class RemoteGrantPicker: FlippedDrawnView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 9, seed: AereTheme.seed(for: "aere.remoteGrant.\(kind.rawValue)"), wobble: 0.4, outline: true).cgPath)
+        let ring = NSRect(x: start, y: 0, width: bounds.width - start, height: bounds.height)
+        ctx.addPath(ScribblePen.roughRoundedRect(ring.insetBy(dx: 1, dy: 1), radius: 9, seed: AereTheme.seed(for: "aere.remoteGrant.\(kind.rawValue)"), wobble: 0.4, outline: true).cgPath)
         ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
         ctx.setLineWidth(AereTheme.hairline)
         ctx.strokePath()

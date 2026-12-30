@@ -228,9 +228,10 @@ extension AgentPaneE2ETests {
         addTeardownBlock { MainActor.assumeIsolated {
             RemoteGrantCardView.answerGuardDelay = delay
             RemoteUnlock.resetForTests()
+            // (While what is let go is still only listened to.)
+            MacScreen.shared.shares.forEach { $0.leave() }
             ScreenCamera.drawn = nil
             ScreenHands.onAct = nil
-            MacScreen.shared.shares.forEach { $0.leave() }
         } }
         let (machine, link) = try await addMachine()
         _ = await waitUntil(timeout: 5) { link.grants?.offers(.screen) == true }
