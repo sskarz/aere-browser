@@ -1053,6 +1053,7 @@ public final class PhoneLink: Identifiable {
         watching[chat] = nil
         most[chat] = nil
         fetching.remove(chat)
+        lastAsk[chat] = chats[chat].map { $0.state.ask?.id ?? "" } ?? lastAsk[chat]
         (chats[chat], began[chat]) = (nil, nil)
         (chatOptions[chat], optionsAgents[chat]) = (nil, nil)
         chatCommands[chat] = nil
@@ -1620,10 +1621,12 @@ public final class PhoneLink: Identifiable {
         send(Outgoing(id: UUID(), project: project, chat: chat, text: text, files: files.isEmpty ? nil : files, next: next ?? chat.flatMap(nextAgent(in:)), asked: asked(in: chat, of: project)))
     }
 
-    /// The question on screen there, "" for none.
-    private func asked(in chat: UUID?, of project: UUID) -> String {
-        (chat ?? self.project(project)?.coordinator?.id).flatMap { chats[$0]?.state.ask?.id } ?? ""
+    /// The question on screen there, "" for none. A chat that was left shows what it had until that Mac has sent it again.
+    private func asked(in chat: UUID?, of project: UUID) -> String? {
+        guard let chat = chat ?? self.project(project)?.coordinator?.id else { return "" }
+        return chats[chat].map { $0.state.ask?.id ?? "" } ?? lastAsk[chat]
     }
+    @ObservationIgnored private var lastAsk: [UUID: String] = [:]
 
     /// The agent that is about to go on with this chat of a project: a message to it is on its way.
     public func nextAgent(in chat: UUID) -> RemoteNextAgent? {

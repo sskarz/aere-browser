@@ -6519,8 +6519,10 @@ final class AgentPaneChat {
 
     private func fail(_ reason: String) {
         guard phase != .closed else { return }
-        // (2026-12-29) The coordinator was told that this thread starts, and would wait for it.
-        let isAwaited = phase == .starting && threadOrigin == .coordinator && !wokenForMessage && !isTakingOver && !isSetAside && !isBehind
+        // (2026-12-29) What its coordinator sent goes with it. It was told that it's on its way, and would wait for this thread.
+        let lost = queuedMessages.map(\.from) + (contentAfterWake == nil ? [] : [newestMessage?.from])
+        let isAwaited = phase == .starting && !isTakingOver && !isSetAside && !isBehind
+            && lost.contains { $0 == "the coordinator" || $0 == "the coordinator's plan" || $0 == Self.forwardedSource }
         if phase == .starting, choice.kind == .claude { AgentPaneLauncher.shared.forgetOwnClaudeCode() }
         turnStartedAt = nil
         if showsSavedEntries { settleRestoredArtifacts() }
@@ -6555,7 +6557,10 @@ final class AgentPaneChat {
         whenItCantStart = []
         // (With another agent in its place the messages go to that one, or wait for Try again.)
         if !isTakingOver, !isSetAside, !isBehind { isTold.forEach { $0() } }
-        if isAwaited { ProjectInbox.turnEnded(self, outcome: .failed(reason)) }
+        if isAwaited {
+            reportedThisTurn = false
+            ProjectInbox.turnEnded(self, outcome: .failed(reason))
+        }
         // (PR 97 review) A thread woken only to take a message, whose agent then couldn't start, goes back to sleep
         // (it doesn't hold one of the project's running places with nothing to show for it).
         if wokenForMessage {

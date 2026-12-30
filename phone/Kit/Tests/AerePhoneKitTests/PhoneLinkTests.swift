@@ -257,7 +257,15 @@ final class PhoneLinkTests: XCTestCase {
         await wait("arrived") { link.outgoing.isEmpty }
         link.send("The second one", project: project, chat: self.chat)
         await wait("arrived too") { link.outgoing.isEmpty }
-        XCTAssertEqual(asked(), ["", "q1"])
+        // Left and opened again without a line: the question is still on screen.
+        link.sleep()
+        link.unwatch(self.chat)
+        link.watch(self.chat)
+        link.send("The third", project: project, chat: self.chat)
+        link.wake()
+        link.sendAgain(link.outgoing[0].id)
+        await wait("arrived as well") { link.outgoing.isEmpty }
+        XCTAssertEqual(asked(), ["", "q1", "q1"])
     }
 
     /// After two minutes, also where the next try to connect is most of a minute away then.

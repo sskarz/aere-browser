@@ -202,7 +202,8 @@ extension AgentPaneE2ETests {
     func testTheCoordinatorHearsOfAThreadThatCouldNotStart() async throws {
         let rig = paneRig()
         let (controller, _, space) = try inboxProject("no-start-site")
-        let coordinator = try await paneCoordinator(controller, space.id, message: "[slow] Plan it")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "[later-questions] idle")
+        _ = await waitUntil(timeout: 8) { coordinator.phase == .ready && coordinator.pendingPermission != nil }
         rig.launcher.startErrorsByKind[.claude] = .launchFailed("The agent stopped (exit 1).")
         _ = await projectCall(try projectMCP(coordinator), "start_thread", ["pass_on": "none", "agent": "claude", "title": "README", "task": "Tidy the README"])
         func notes() -> [String] { ProjectInbox.waitingNotes(in: space.id) }
