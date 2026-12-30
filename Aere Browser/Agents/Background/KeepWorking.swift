@@ -375,9 +375,9 @@ final class KeepWorking {
             let isMuted = chat.projectSpaceID.map(ProjectSpaces.isMuted) ?? false
             questions[note] = !isMuted
             guard !isMuted else { continue }
-            AgentAttentionSignals.system.postNote(
-                identifier: note, title: AgentAttentionCaption.singleLine("\u{201C}\(ProjectSpaces.title(of: chat))\u{201D} needs you", limit: 60),
-                body: AgentAttentionCaption.singleLine(AgentPanePlanText.asked(request.toolCall), limit: 100))
+            let words = RemoteHostAlerts.words(request, in: chat)
+            AgentAttentionSignals.system.postNote(identifier: note, title: AgentAttentionCaption.singleLine(words.title, limit: 60),
+                                                  body: AgentAttentionCaption.singleLine(words.line, limit: 160))
         }
         for (note, isTold) in questions where !waiting.contains(where: { $0.note == note }) {
             questions[note] = nil

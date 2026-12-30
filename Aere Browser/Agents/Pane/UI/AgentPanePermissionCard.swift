@@ -582,6 +582,18 @@ enum AgentPanePermissionText {
         return (what, shown.detail.components(separatedBy: "\n").first ?? "")
     }
 
+    /// What a call of Aere's tools, or of one of the project's, wants, for a notification: "open a page", "use Discord: send message".
+    /// Nothing in it is the agent's words: no name of a note, a thread or another Mac. Nil for anything else.
+    static func aereAsk(_ call: AgentChatToolCall) -> String? {
+        guard let tool = aereTool(call) else { return ProjectToolNames.words(for: call).map { "use " + AgentAttentionCaption.singleLine(RemoteAskText.visible($0), limit: 60) } }
+        var arguments = mcpEnvelope(call)?.arguments ?? jsonObject(in: call.detail ?? "") ?? jsonObject(in: call.title) ?? [:]
+        for key in [AgentMCPTools.onKey, "thread", "project", "artifact", "path"] { arguments[key] = nil }
+        var what = phrase(tool, arguments)
+        if what.hasPrefix("wants to ") { what.removeFirst("wants to ".count) }
+        if what.hasSuffix(" in Aere") { what.removeLast(" in Aere".count) }
+        return ["message thread", "read thread", "resolve thread", "reopen thread"].contains(what) ? what.replacingOccurrences(of: " thread", with: " a thread") : what
+    }
+
     /// (Coordinator chat's Needs you card) An Aere tool call in words ("Wants to ask you something: “Ship it?”"), nil
     /// for anything else.
     static func aereSummary(_ call: AgentChatToolCall) -> String? {

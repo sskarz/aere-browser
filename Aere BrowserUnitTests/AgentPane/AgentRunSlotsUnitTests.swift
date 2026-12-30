@@ -93,13 +93,18 @@ final class AgentRunSlotsUnitTests: AereUnitTestCase {
     func testManyStartsGoAFewAtATimeAndAllOfThemGo() async {
         let slots = AgentRunSlots.shared, starts = Starts()
         starts.ask(40)
-        _ = await waitUntil { slots.startLine.count == 36 }
-        XCTAssertEqual(starts.went, [0, 1, 2, 3])
-        for number in 0..<40 {
-            _ = await waitUntil { starts.went.count > number }
-            slots.startEnded(starts.places[number])
+        _ = await waitUntil { slots.startLine.count == 36 && starts.went.count == 4 }
+        XCTAssertEqual(starts.went.count, 4)
+        // (The order is the line's: which of two tasks let go one after the other runs first is up to Swift.)
+        let line = slots.starting + slots.startLine
+        XCTAssertEqual(line.count, 40)
+        for place in line {
+            XCTAssertTrue(slots.starting.first === place)
+            XCTAssertLessThanOrEqual(slots.starting.count, AgentRunSlots.startsAtOnce)
+            slots.startEnded(place)
         }
-        XCTAssertEqual(starts.went, Array(0..<40))
+        _ = await waitUntil { starts.went.count == 40 }
+        XCTAssertEqual(starts.went.sorted(), Array(0..<40))
         XCTAssertTrue(slots.starting.isEmpty && slots.startLine.isEmpty)
     }
 
