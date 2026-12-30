@@ -1,3 +1,4 @@
+@testable import Aere_Browser
 import Foundation
 import XCTest
 
