@@ -231,7 +231,8 @@ final class ProjectMarketplace {
         guard answer.succeeded else { throw AgentToolsFailure(answer.reason) }
         // (Without the second, only plugins that say their whole address are listed.)
         return await AgentToolsFiles.offMain {
-            ProjectPluginCatalog.claudeList(Data(answer.output.utf8), own: known.succeeded ? ProjectPluginCatalog.claudeOwn(Data(known.output.utf8)) : [:])
+            let list = known.succeeded ? Data(known.output.utf8) : Data()
+            return ProjectPluginCatalog.claudeList(Data(answer.output.utf8), own: ProjectPluginCatalog.claudeOwn(list), entries: ProjectPluginCatalog.claudeEntries(list))
         }
     }
 

@@ -209,35 +209,54 @@ nonisolated enum ProjectPluginCatalog {
 
     /// `claude plugin list --available --json`: how often each was installed, the wider directory, and marketplaces the person
     /// added to Claude Code themselves. `own`: those of them whose file was read (`claudeOwn`). That says more: which of the
-    /// repository's skills are whose, and plugins that Claude Code has already, which its list leaves out.
-    static func claudeList(_ data: Data, own: [String: [ProjectPluginListing]] = [:]) -> [ProjectPluginListing] {
+    /// repository's skills are whose, and plugins that Claude Code has already, which its list leaves out. `entries`: what the
+    /// files of the others say (`claudeEntries`).
+    static func claudeList(_ data: Data, own: [String: [ProjectPluginListing]] = [:], entries: [String: ProjectPluginListing.Offer] = [:]) -> [ProjectPluginListing] {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
         let listed = (object["available"] as? [[String: Any]] ?? []).compactMap { plugin -> ProjectPluginListing? in
             let market = plugin["marketplaceName"] as? String ?? ""
             guard own[market] == nil else { return nil }
-            return switch market {
+            var found = switch market {
             case "claude-plugins-official": listing(plugin, market: .claude, repo: claudeRepo, base: nil)
             case "anthropic-plugin-directory": listing(plugin, market: .directory, repo: nil, base: nil)
             default: listing(plugin, market: .own("claude", market), repo: nil, base: nil)
             }
+            if let slug = found?.offers[0].slug, let entry = entries["\(slug)@\(market)"] { found?.offers[0].manifest = entry.manifest }
+            return found
         }
         return listed + own.sorted { $0.key < $1.key }.flatMap(\.value)
     }
 
     /// The marketplaces the person added to Claude Code that are repositories on GitHub, by name. `data`: `claude plugin
     /// marketplace list --json`. `file`: what is at a path; the files are read from the copies Claude Code keeps and installs from.
-    /// `only`: that one, which may be one of Claude Code's own.
-    static func claudeOwn(_ data: Data, only: String? = nil, file read: (String) -> Data? = { copy($0) }) -> [String: [ProjectPluginListing]] {
+    static func claudeOwn(_ data: Data, file read: (String) -> Data? = { copy($0) }) -> [String: [ProjectPluginListing]] {
         var own: [String: [ProjectPluginListing]] = [:]
         for market in (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? [] {
             guard ["github", "git"].contains(market["source"] as? String ?? ""), let name = words(market["name"]),
-                  only.map { $0 == name } ?? !["claude-plugins-official", "anthropic-plugin-directory"].contains(name),
+                  !["claude-plugins-official", "anthropic-plugin-directory"].contains(name),
                   let repo = (words(market["repo"]) ?? words(market["url"])).flatMap(ProjectPluginSource.repo),
                   let copy = words(market["installLocation"]), let data = read(copy + "/.claude-plugin/marketplace.json") else { continue }
             let list = file(data, market: .own("claude", name), repo: repo, ref: words(market["ref"]))
             if !list.isEmpty { own[name] = list }
         }
         return own
+    }
+
+    /// What the marketplaces Claude Code knows say is in each of their plugins, by what Claude Code installs it by
+    /// ("docs@my-market"): of all of them, wherever they are from. `data`, `file`: as for `claudeOwn`.
+    static func claudeEntries(_ data: Data, file read: (String) -> Data? = { copy($0) }) -> [String: ProjectPluginListing.Offer] {
+        var entries: [String: ProjectPluginListing.Offer] = [:]
+        for market in (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? [] {
+            // (One that is only a file on the web is kept as that file.)
+            guard let name = words(market["name"]), let copy = words(market["installLocation"]) ?? words(market["path"]),
+                  let data = read(copy + "/.claude-plugin/marketplace.json") ?? read(copy),
+                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
+            for plugin in object["plugins"] as? [[String: Any]] ?? [] {
+                guard let slug = words(plugin["name"]) else { continue }
+                entries["\(slug)@\(name)"] = .init(market: .own("claude", name), source: .init(), version: words(plugin["version"]), manifest: manifest(plugin), slug: slug)
+            }
+        }
+        return entries
     }
 
     /// A marketplace's file on this Mac.
@@ -320,17 +339,19 @@ nonisolated enum ProjectPluginCatalog {
     private static func listing(_ plugin: [String: Any], market: ProjectMarket, at source: ProjectPluginSource) -> ProjectPluginListing? {
         guard let slug = words(plugin["name"]) else { return nil }
         let maker = words((plugin["author"] as? [String: Any])?["name"]) ?? words(plugin["author"])
-        var manifest: String?
-        let kinds: Set<String> = ["skills", "commands", "agents", "hooks", "mcpServers", "lspServers"]
-        if plugin["strict"] as? Bool == false || plugin.keys.contains(where: kinds.contains) {
-            let parts = plugin.filter { ["name", "description", "version"].contains($0.key) || kinds.contains($0.key) }
-            manifest = (try? JSONSerialization.data(withJSONObject: parts, options: [.sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) }
-        }
         var made = made(slug, name: words(plugin["displayName"]), summary: words(plugin["description"]), maker: maker,
                         category: words(plugin["category"]), homepage: words(plugin["homepage"]), logo: nil,
-                        offer: .init(market: market, source: source, version: words(plugin["version"]), manifest: manifest))
+                        offer: .init(market: market, source: source, version: words(plugin["version"]), manifest: manifest(plugin)))
         made?.installs = (plugin["installCount"] as? NSNumber)?.intValue ?? 0
         return made
+    }
+
+    /// What a marketplace says is in a plugin, as the plugin's own manifest would; nil: nothing.
+    private static func manifest(_ plugin: [String: Any]) -> String? {
+        let kinds: Set<String> = ["skills", "commands", "agents", "hooks", "mcpServers", "lspServers"]
+        guard plugin["strict"] as? Bool == false || plugin.keys.contains(where: kinds.contains) else { return nil }
+        let parts = plugin.filter { ["name", "description", "version"].contains($0.key) || kinds.contains($0.key) }
+        return (try? JSONSerialization.data(withJSONObject: parts, options: [.sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) }
     }
 
     private static func source(_ value: Any?, repo: String?, ref: String? = nil, base: String?) -> ProjectPluginSource? {

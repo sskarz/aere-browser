@@ -508,10 +508,10 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         func plugin(_ name: String, _ source: String, _ more: String = "") -> String { #"{"name": "\#(name)", "source": "\#(source)"\#(more)}"# }
         let files = [
             "/x/skills": [plugin("pdf", "./", #", "strict": false, "skills": ["./skills/pdf"]"#), plugin("art", "./", #", "strict": false, "skills": ["./skills/art"]"#)],
-            "/x/pinned": [plugin("tidy", "./plugins/tidy"), plugin("up", "./../up")], "/x/lab": [plugin("b", "./b")], "/x/file": [plugin("c", "./c")],
+            "/x/pinned": [plugin("tidy", "./plugins/tidy"), plugin("up", "./../up")], "/x/lab": [plugin("b", "./b", #", "hooks": {"Stop": []}"#)], "/x/file": [plugin("c", "./c")],
             "/x/here": [plugin("d", "./d")], "/x/official": [plugin("e", "./e")],
         ]
-        let own = ProjectPluginCatalog.claudeOwn(json("""
+        let known = json("""
         [{"name": "skills", "source": "github", "repo": "anthropics/skills", "installLocation": "/x/skills"},
          {"name": "pinned", "source": "git", "url": "https://github.com/team/market.git", "ref": "v2", "installLocation": "/x/pinned"},
          {"name": "unread", "source": "github", "repo": "team/unread", "installLocation": "/x/unread"},
@@ -519,16 +519,20 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
          {"name": "file", "source": "url", "url": "https://github.com/team/market", "installLocation": "/x/file"},
          {"name": "here", "source": "directory", "path": "/x/here", "installLocation": "/x/here"},
          {"name": "claude-plugins-official", "source": "github", "repo": "anthropics/claude-plugins-official", "installLocation": "/x/official"}]
-        """)) { path in
-            files[path.replacingOccurrences(of: "/.claude-plugin/marketplace.json", with: "")].map { self.json("{\"plugins\": [" + $0.joined(separator: ",") + "]}") }
+        """)
+        func read(_ path: String) -> Data? {
+            files[path.replacingOccurrences(of: "/.claude-plugin/marketplace.json", with: "")].map { json("{\"plugins\": [" + $0.joined(separator: ",") + "]}") }
         }
+        let own = ProjectPluginCatalog.claudeOwn(known, file: read), entries = ProjectPluginCatalog.claudeEntries(known, file: read)
         XCTAssertEqual(Set(own.keys), ["skills", "pinned"])
+        XCTAssertEqual(Set(entries.keys), ["pdf@skills", "art@skills", "tidy@pinned", "up@pinned", "b@lab", "c@file", "d@here", "e@claude-plugins-official"])
         // (The agent's own list says neither that "pdf" has one skill only, nor that there is "art", which it has already.)
         let list = ProjectPluginCatalog.claudeList(json("""
         {"available": [{"name": "pdf", "marketplaceName": "skills", "source": "./"}, {"name": "x", "marketplaceName": "unread", "source": "./x"},
-          {"name": "whole", "marketplaceName": "unread", "source": {"source": "github", "repo": "team/whole"}}]}
-        """), own: own)
-        XCTAssertEqual(list.map(\.id), ["whole", "tidy", "pdf", "art"])
+          {"name": "b", "marketplaceName": "lab", "source": {"source": "github", "repo": "team/whole"}}]}
+        """), own: own, entries: entries)
+        XCTAssertEqual(list.map(\.id), ["b", "tidy", "pdf", "art"])
+        XCTAssertEqual(list[0].offers[0].manifest?.contains("Stop"), true, "wherever its marketplace is from")
         XCTAssertEqual(list.map(\.offers[0].source), [.init(repo: "team/whole"), .init(repo: "team/market", ref: "v2", path: "plugins/tidy"),
                                                      .init(repo: "anthropics/skills"), .init(repo: "anthropics/skills")])
         XCTAssertEqual(AgentPluginRules.id(of: list[1].offers[0], in: .claude), "tidy@pinned")
