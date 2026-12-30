@@ -37,7 +37,7 @@ final class RemoteWorkTests: XCTestCase {
             there.mayUse = { [weak self] in $0 == .ssh && self?.mayUse == true }
             there.onOpen = { [weak self] end, what in
                 guard let self, let opening = RemoteWire.read(RemoteWorkOpening.self, from: Data(what.utf8)),
-                      let session = RemoteWorkSession(opening, on: end, folder: folder) else { return .refused }
+                      let session = RemoteWorkSession(opening, on: end, folder: folder.appendingPathComponent("with a space")) else { return .refused }
                 sessions.append(session)
                 session.onEnd = { [weak self] in self?.ended += 1 }
                 return nil
@@ -240,6 +240,20 @@ final class RemoteWorkTests: XCTestCase {
         }
     }
 
+    /// Asked to end, it starts something that is nobody's child, and is gone.
+    @MainActor func testWhatItStartsWhileItEndsEndsToo() async throws {
+        let mark = way.folder.path + "/late"
+        // (It says nothing: a shell tells of what was ended under it, and to a closed line that ends the shell.)
+        let running = try way.start(["mac-mini", "exec > /dev/null 2>&1; trap '' HUP; trap 'trap \"\" TERM; sleep 600 & echo $! > \(mark).new; "
+            + "mv \(mark).new \(mark); sleep 0.3; exit' TERM; echo > \(mark).began; while :; do sleep 0.05; done"])
+        await until { FileManager.default.fileExists(atPath: mark + ".began") }
+        way.takeBack()
+        await until(10, "it started one more") { FileManager.default.fileExists(atPath: mark) }
+        let late = try XCTUnwrap(pid_t(String(contentsOfFile: mark, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        await until(10, "which ends too") { !Self.runs(late) }
+        await until(10, "ssh ends here") { running.isOver }
+    }
+
     /// As with any `ssh`: what a command that ended has left running on purpose goes on.
     @MainActor func testWhatWasLeftRunningGoesOn() async throws {
         let done = try await run(["mac-mini", "nohup sleep 600 > /dev/null 2>&1 & echo $!"])
@@ -358,7 +372,7 @@ final class RemoteWorkTests: XCTestCase {
             XCTAssertFalse(RemoteWork.clientConfig([.init(id: UUID(), alias: "mac-mini", user: user)], helper: "/a", socket: "/s", keyFile: "/k")!.contains("Host mac-mini"))
         }
         XCTAssertFalse(RemoteWork.clientConfig([.init(id: UUID(), alias: "* evil", user: "sam")], helper: "/a", socket: "/s", keyFile: "/k")!.contains("evil"))
-        XCTAssertNil(RemoteWork.hostConfig(folder: "/a b"))
+        XCTAssertNil(RemoteWork.hostConfig(folder: "/a\"b"))
     }
 
     /// Whatever a command calls itself: one that wouldn't end is ended, also when Aere quits a moment later.

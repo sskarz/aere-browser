@@ -195,8 +195,13 @@ final class AgentMachineWork {
         // (One whose key isn't known yet had no yes, and has another owner once it is.)
         for machine in machines { if let host = machine.host, let alias = aliases[machine.id] { given[alias] = host } }
         for machine in machines where machine.agentAlias != aliases[machine.id] { RemoteMachines.shared.update(machine.id) { $0.agentAlias = aliases[machine.id] } }
+        // (A Mac that was taken out starts at asking when it is connected again.)
+        let now = Set(machines.compactMap(\.host))
+        for gone in hosts.subtracting(now) { RemoteWorkWord.takeBack(gone) }
+        hosts = now
         let places = places
         takeBack(places)
+        settle(places)
         write()
         if places != said {
             said = places
@@ -204,6 +209,25 @@ final class AgentMachineWork {
         }
     }
     private var said: [Place] = []
+    private var hosts: Set<String> = []
+
+    /// "Always", said in another chat or in Settings, answers what other chats ask about that Mac.
+    private func settle(_ places: [Place]) {
+        for one in asked {
+            guard let place = places.first(where: { $0.id == one.machine }), place.rule == .always, stopped[one.chat]?.contains(one.machine) != true,
+                  let index = asked.firstIndex(where: { $0.request == one.request }) else { continue }
+            let done = asked.remove(at: index)
+            used[one.chat, default: []].insert(one.machine)
+            done.card?.withdrawMachineAsk(done.request)
+            for answer in done.waiting.values { answer(.success(())) }
+            if done.owesWord, done.waiting.isEmpty { done.card?.hearAboutMachine(Self.saidYes(place.name)) }
+        }
+    }
+
+    private func isNever(_ id: UUID) -> Bool {
+        guard let machine = machines.first(where: { $0.id == id }) else { return true }
+        return rule(for: machine) == .never || way(id)?.there?.rule == .never
+    }
 
     /// "Never", here or there, ends what runs and every yes from before, also one that is only being asked for. (That a line is gone ends a
     /// stream by itself, and takes no yes back.)
@@ -385,24 +409,30 @@ final class AgentMachineWork {
         }
     }
 
+    private static func saidYes(_ name: String) -> String { "The person said yes: this chat may work on \(name)." }
     static func saidNo(_ name: String) -> Problem { .init(text: "The person said no to this chat working on \(name).") }
 
     /// `kind`: of the option they picked. Nil: nobody will answer any more (the chat ended).
     private func answered(_ place: Place, _ chat: AgentPaneChat?, _ key: UUID, _ kind: String?) {
         guard let index = asked.firstIndex(where: { $0.chat == key && $0.machine == place.id }) else { return }
-        let done = asked.remove(at: index), isYes = kind?.hasPrefix("allow") == true
+        // ("Never" may have been said while the question stood there.)
+        let done = asked.remove(at: index), isNever = isNever(place.id), isYes = kind?.hasPrefix("allow") == true && !isNever
+        let no = isNever ? Self.notLet(place.name) : Self.saidNo(place.name)
         if isYes {
             allowed[key, default: []].insert(place.id)
             stopped[key]?.remove(place.id)
             if kind == "allow_always" { set(.always, for: place.id) }
         } else if kind != nil {
             refused[key, default: [:]][place.id] = .some(chat?.newestMessage?.id)
+            // An "Always" doesn't let this chat on after its no.
+            stopped[key, default: []].insert(place.id)
+            end(key, on: place.id)
         }
         changed()
-        for answer in done.waiting.values { answer(isYes ? .success(()) : .failure(kind == nil ? .init(text: "This chat has ended.") : Self.saidNo(place.name))) }
+        for answer in done.waiting.values { answer(isYes ? .success(()) : .failure(kind == nil ? .init(text: "This chat has ended.") : no)) }
         // One that still waits has just heard it.
         guard done.owesWord, done.waiting.isEmpty, kind != nil, let chat else { return }
-        chat.hearAboutMachine(isYes ? "The person said yes: this chat may work on \(place.name)." : Self.saidNo(place.name).text)
+        chat.hearAboutMachine(isYes ? Self.saidYes(place.name) : no.text)
     }
 
     /// The `ssh` is gone. The question stays: the agent may have given the command too little time.
@@ -428,12 +458,16 @@ final class AgentMachineWork {
     /// The person's "Stop working there": what runs there ends, and the chat asks again.
     func stop(_ chat: UUID, on machine: UUID) {
         guard machines(of: chat).contains(where: { $0.id == machine }) else { return }
+        stopped[chat, default: []].insert(machine)
+        end(chat, on: machine)
+        changed()
+    }
+
+    private func end(_ chat: UUID, on machine: UUID) {
         allowed[chat]?.remove(machine)
         used[chat]?.remove(machine)
-        stopped[chat, default: []].insert(machine)
         for one in running where one.chat == chat && one.machine == machine { one.stop() }
         running.removeAll { $0.chat == chat && $0.machine == machine }
-        changed()
     }
 
     /// It is closed or deleted.
@@ -488,7 +522,7 @@ final class AgentMachineWork {
     func resetForTests() {
         endAll()
         asked = []
-        given = [:]
+        (given, hosts) = ([:], [])
         wayForTests = nil
         RemoteWorkWord.resetForTests()
         Self.patience = 90

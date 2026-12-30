@@ -30,8 +30,10 @@ public final class RemoteWorkSession {
     /// How long a command has that was cut off, to end by itself.
     public static var patience: TimeInterval = 2
 
-    /// Nil: `sshd` can't be started, or `opening` is no key.
-    public init?(_ opening: RemoteWorkOpening, on end: RemoteBytesEnd, folder parent: URL = FileManager.default.temporaryDirectory) {
+    /// Nil: `sshd` can't be started, or `opening` is no key. `parent`: where agents in a sandbox can't write (so not the temporary folder):
+    /// whoever swaps the keys as `sshd` starts is let in.
+    public init?(_ opening: RemoteWorkOpening, on end: RemoteBytesEnd, folder parent: URL) {
+        try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         folder = parent.resolvingSymlinksInPath().appendingPathComponent("aere-ssh-\(UUID().uuidString.lowercased())", isDirectory: true)
         guard let key = RemoteSSHKey.cleanedPublicLine(opening.key), let config = RemoteWork.hostConfig(folder: folder.path),
               Self.write(["host": RemoteSSHKey().privateFile, "key": key + "\n", "config": config], in: folder) else { return nil }
@@ -90,24 +92,31 @@ public final class RemoteWorkSession {
         self.left = left
         guard !left.isEmpty else { return }
         // Whatever it is called by then: a program can call itself `sshd` too.
-        DispatchQueue.global().asyncAfter(deadline: .now() + Self.patience) { Self.end(left) }
+        Self.watch(left, until: .now() + Self.patience)
+    }
+
+    /// What they start while they end is theirs too, also once they are gone: so it looks often.
+    nonisolated private static func watch(_ left: [WorkProcess], until: DispatchTime) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) {
+            var left = left
+            guard WorkProcess.lookAgain(&left) else { return }
+            if DispatchTime.now() < until { watch(left, until: until) } else { end(left) }
+        }
     }
     private var left: [WorkProcess] = []
 
-    @discardableResult
-    nonisolated private static func end(_ left: [WorkProcess], with signal: Int32 = SIGKILL) -> Bool {
+    nonisolated private static func end(_ left: [WorkProcess]) {
         let still = Set(WorkProcess.list()).intersection(left)
         // And what they started since.
-        for one in signal == SIGKILL ? still.union(still.flatMap { WorkProcess.all(under: $0.pid) }) : still { kill(one.pid, signal) }
-        return still.isEmpty
+        for one in still.union(still.flatMap { WorkProcess.all(under: $0.pid) }) { kill(one.pid, SIGKILL) }
     }
 
     /// Aere quits: what wouldn't end by itself has a moment, as nobody is there to end it later.
     public static func stopAll(_ sessions: [RemoteWorkSession]) {
         sessions.forEach { $0.stop() }
-        let left = sessions.flatMap(\.left), limit = Date().addingTimeInterval(0.5)
-        guard !left.isEmpty else { return }
-        while Date() < limit, !end(left, with: 0) { usleep(20_000) }
+        var left = sessions.flatMap(\.left)
+        let limit = Date().addingTimeInterval(0.5)
+        while WorkProcess.lookAgain(&left), Date() < limit { usleep(20_000) }
         end(left)
     }
 
@@ -219,13 +228,26 @@ nonisolated struct WorkProcess: Hashable {
         return found
     }
 
+    /// Adds what those of `left` started since. Whether any is still there.
+    static func lookAgain(_ left: inout [Self]) -> Bool {
+        guard !left.isEmpty else { return false }
+        let list = list(), there = Set(list)
+        while true {
+            let ours = Set(left), parents = Set(left.filter(there.contains).map(\.pid))
+            let new = list.filter { !ours.contains($0) && parents.contains($0.parent) }
+            guard !new.isEmpty else { return !there.isDisjoint(with: ours) }
+            left += new
+        }
+    }
+
 #if os(Linux)
     static func list() -> [Self] {
         ((try? FileManager.default.contentsOfDirectory(atPath: "/proc")) ?? []).compactMap { name in
             guard let pid = pid_t(name), let text = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
                   let open = text.firstIndex(of: "("), let shut = text.lastIndex(of: ")") else { return nil }
             let rest = text[text.index(after: shut)...].split(separator: " ")
-            guard rest.count > 19, let parent = pid_t(rest[1]), let began = UInt64(rest[19]) else { return nil }
+            // One that ended and waits to be heard of runs no more.
+            guard rest.count > 19, rest[0] != "Z", let parent = pid_t(rest[1]), let began = UInt64(rest[19]) else { return nil }
             return Self(pid: pid, parent: parent, began: began, isSSHD: text[text.index(after: open)...].hasPrefix("sshd"))
         }
     }
@@ -237,7 +259,7 @@ nonisolated struct WorkProcess: Hashable {
         var list = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride + 64)
         size = list.count * MemoryLayout<kinfo_proc>.stride
         guard sysctl(&name, 4, &list, &size, nil, 0) == 0 else { return [] }
-        return list.prefix(size / MemoryLayout<kinfo_proc>.stride).map { one in
+        return list.prefix(size / MemoryLayout<kinfo_proc>.stride).filter { Int32($0.kp_proc.p_stat) != SZOMB }.map { one in
             let start = one.kp_proc.p_un.__p_starttime
             let isSSHD = withUnsafeBytes(of: one.kp_proc.p_comm) { $0.starts(with: Data("sshd".utf8)) }
             return Self(pid: one.kp_proc.p_pid, parent: one.kp_eproc.e_ppid, began: UInt64(start.tv_sec) * 1_000_000 + UInt64(start.tv_usec), isSSHD: isSSHD)

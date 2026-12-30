@@ -19,6 +19,7 @@ final class RemoteHostWork {
 
     private var sessions: [ObjectIdentifier: (device: String, session: RemoteWorkSession)] = [:]
     var count: Int { sessions.count }
+    private var hasTidied = false
 
     private init() {}
 
@@ -78,7 +79,11 @@ final class RemoteHostWork {
     // MARK: The commands
 
     func open(_ opening: RemoteWorkOpening, on end: RemoteBytesEnd, for device: String) -> RemoteBytesProblem? {
-        guard sessions.values.count(where: { $0.device == device }) < Self.maxSessions, let session = RemoteWorkSession(opening, on: end) else { return .refused }
+        let folder = AereAppController.shared.launchOptions.isolatedStorageRoot.appendingPathComponent("Agents/ssh-sessions", isDirectory: true)
+        // (Keys an Aere that was killed left there. Each session removes its own.)
+        if !hasTidied { try? FileManager.default.removeItem(at: folder) }
+        hasTidied = true
+        guard sessions.values.count(where: { $0.device == device }) < Self.maxSessions, let session = RemoteWorkSession(opening, on: end, folder: folder) else { return .refused }
         let id = ObjectIdentifier(session)
         sessions[id] = (device, session)
         session.onEnd = { [weak self] in self?.sessions[id] = nil }

@@ -195,6 +195,43 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         XCTAssertEqual(RemoteMachines.shared.machine(mac.id).map(work.rule), .never, "a rule this Aere doesn't know lets nobody on")
     }
 
+    func testAlwaysAnswersWhatOtherChatsAsk() async throws {
+        AgentMachineWork.patience = 0.05
+        let gaveUp = makeChat(), no = makeChat()
+        ssh(gaveUp)
+        ssh(no)
+        let hasGivenUp = await waitUntil { self.heard.count == 2 }
+        XCTAssertTrue(hasGivenUp)
+        answer(no, "deny")
+        AgentMachineWork.patience = 90
+        heard = []
+        let waits = makeChat(), chat = makeChat()
+        ssh(waits)
+        ssh(chat)
+        answer(chat, "always")
+        let isDone = await waitUntil { self.heard == ["open", "open"] }
+        XCTAssertTrue(isDone, "\(heard)")
+        XCTAssertNil(waits.pendingPermission)
+        XCTAssertNil(gaveUp.pendingPermission, "nothing is left to ask")
+        XCTAssertEqual(work.shown(for: waits.projectKey).count, 1)
+        no.becomeReadyForTests(QuietAgent())
+        XCTAssertTrue(no.send("Go on", context: [], contextNames: nil))
+        ssh(no)
+        XCTAssertNotNil(no.pendingPermission, "its no counts more than an Always")
+    }
+
+    /// Taken out and connected again, it is a Mac like any new one.
+    func testAMacThatWasTakenOutStartsAtAsking() async throws {
+        work.set(.always, for: mac.id)
+        let isAlways = await waitUntil { RemoteMachines.shared.machine(self.mac.id).map(self.work.rule) == .always }
+        XCTAssertTrue(isAlways)
+        RemoteMachines.shared.remove(mac.id)
+        work.follow()
+        RemoteMachines.shared.add(RemoteMachine(id: mac.id, name: "Mac mini", host: "host-of-the-mini"), link: nil)
+        RemoteMachines.shared.update(mac.id) { $0.agentWork = "always" }
+        XCTAssertEqual(RemoteMachines.shared.machine(mac.id).map(work.rule), .ask, "the word for it went with it")
+    }
+
     func testNeverOnEitherSideCounts() async throws {
         let chat = makeChat()
         XCTAssertNotNil(work.line)

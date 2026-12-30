@@ -244,10 +244,10 @@ nonisolated public enum RemoteWork {
 
     /// What `sshd -i -f` reads. `folder`: this session's own, with the host's key in `host` and the one that may sign in in `key`.
     public static func hostConfig(folder: String) -> String? {
-        guard isPlain(folder), !folder.contains(" ") else { return nil }
+        guard isPlain(folder) else { return nil }
         return """
-        HostKey \(folder)/host
-        AuthorizedKeysFile \(folder)/key
+        HostKey "\(folder)/host"
+        AuthorizedKeysFile "\(folder)/key"
         PubkeyAuthentication yes
         PasswordAuthentication no
         KbdInteractiveAuthentication no
