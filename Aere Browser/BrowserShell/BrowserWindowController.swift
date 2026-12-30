@@ -1550,6 +1550,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     func workspace(_ workspace: Workspace, closeRequestedFor itemID: UUID) {
+        if itemID == selectedItemID { commandBar.tabGoesAway() }
         closeTab(id: itemID)
     }
 

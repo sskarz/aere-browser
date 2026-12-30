@@ -427,8 +427,10 @@ extension BrowserShellE2ETests {
         let prompt = TabPrompt(kind: .alert, title: "127.0.0.1 says", message: "Hello") { _, _ in }
         tab.present(prompt)
         XCTAssertEqual(tab.state.shownURL, page)
+        XCTAssertEqual(tab.state.displayTitle, "Basics 1")
         tab.cancelPendingPrompt()
         XCTAssertEqual(tab.state.shownURL?.host(), "exampel.invalid")
+        XCTAssertEqual(tab.state.pageHost, URLDisplay.host(of: page), "What the page under the card asks is asked in its own name")
 
         tab.load(page)
         let back = await waitForLoad(of: tab, title: "Basics 1")
@@ -450,7 +452,10 @@ extension BrowserShellE2ETests {
         let saved = await waitUntil(timeout: 15) { browser.engine.downloads.items.last?.status == .finished }
         XCTAssertTrue(saved, "The file still comes")
         XCTAssertEqual(browser.selectedTabID, first.id)
+        let count = workspace.items.count
         _ = browser.perform(.reopenClosedTab)
+        await browser.waitForReopens()
+        XCTAssertEqual(workspace.items.count, count, "Nothing to bring back")
         XCTAssertEqual(browser.selectedTabID, first.id)
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/download/sample.txt"), 1)
 
@@ -470,6 +475,22 @@ extension BrowserShellE2ETests {
         let again = await waitUntil(timeout: 20) { typo.state.navigationFailure != nil && !typo.state.isLoading }
         XCTAssertTrue(again, "The card is back")
         XCTAssertEqual(typo.state.shownURL?.host(), "exampel.invalid")
+
+        // A file that didn't come the first time isn't lost with its tab: it is asked about, then downloaded.
+        let late = try XCTUnwrap(browser.openTab(url: try XCTUnwrap(URL(string: "http://exampel.invalid/late"))) as? WebKitTab)
+        let missed = await waitUntil(timeout: 20) { late.state.navigationFailure != nil && !late.state.isLoading }
+        XCTAssertTrue(missed)
+        late.hibernate()
+        late.state.navigationFailure = nil
+        late.state.url = fixtureURL("/download/sample.txt")
+        late.wake()
+        let asked = await waitUntil(timeout: 15) { late.state.pendingPrompt != nil }
+        XCTAssertTrue(asked, "Nobody asked for it just now")
+        late.state.pendingPrompt?.resolve(accepted: true, answered: true)
+        let came = await waitUntil(timeout: 15) { browser.engine.downloads.items.filter { $0.status == .finished }.count == 3 }
+        XCTAssertTrue(came)
+        let left = await waitUntil(timeout: 15) { workspace.items[late.id] == nil }
+        XCTAssertTrue(left)
     }
 
     func testCommandKeysWorkWithNoPageBehindTheView() async throws {

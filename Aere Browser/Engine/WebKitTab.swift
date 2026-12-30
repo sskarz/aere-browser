@@ -392,12 +392,17 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         }
     }
 
-    /// (Basics) The load that `wake` began for a tab without a page: a file then was downloaded before, and isn't again.
+    /// (Basics) The load that `wake` began for a tab without a page. Nobody asked for it just now, so a file is asked about first:
+    /// it may have been downloaded before.
     private var triesAgain = false
+
+    /// The last address of this tab became a download.
+    private var endedAsDownload = false
 
     /// (Basics) Nothing but a download came of this tab.
     var hadOnlyADownload: Bool {
-        !downloadedNavigationURLs.isEmpty && !isAgentControlled && webView?.backForwardList.currentItem == nil && webView != nil
+        guard endedAsDownload, !isAgentControlled, let webView = webView as? AereWebView else { return false }
+        return webView.backForwardList.currentItem == nil && !webView.hasCommittedPage
     }
 
     func captureInteractionState() -> Data? {
@@ -738,7 +743,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         userInitiatedURL = url
         downloadStarts.willLoadAddress()
         extensionRequestedURL = fromExtension ? url : nil
-        triesAgain = false
+        (triesAgain, endedAsDownload) = (false, false)
         firstLoadHeaderNames = []
         state.navigationFailure = nil
         if url.isFileURL {
@@ -2073,7 +2078,7 @@ extension WebKitTab: WKNavigationDelegate {
     /// card or closing the tab answers it with Don't Allow.
     private func confirmOpenExternally(_ url: URL, appName: String, from frame: WKFrameInfo?, byExtension: Bool = false) {
         let frameHost = frame?.securityOrigin.host ?? ""
-        let name = frameHost.isEmpty ? (state.displayHost.isEmpty ? "This page" : state.displayHost) : frameHost
+        let name = frameHost.isEmpty ? (state.pageHost.isEmpty ? "This page" : state.pageHost) : frameHost
         let who = byExtension ? "An extension" : "“\(name)”"
         let scheme = PageText.singleLine(url.scheme ?? "", limit: 40)
         let app = PageText.singleLine(appName, limit: 80)
@@ -2201,13 +2206,9 @@ extension WebKitTab: WKNavigationDelegate {
             let main = navigationResponse.isForMainFrame
             // (Privacy) An upgraded https load got its answer: no fallback to http while a card waits.
             if main { privacyNavigation.didReceiveFile() }
-            if main, triesAgain, !isAgentControlled {
-                triesAgain = false
-                decisionHandler(.cancel)
-                noteDownloaded(navigationResponse.response.url)
-                return
-            }
-            return mayStartDownload(isMainLoad: main, pressed: false, name: navigationResponse.response.suggestedFilename,
+            let isUnasked = main && triesAgain
+            if main { triesAgain = false }
+            return mayStartDownload(isMainLoad: main, pressed: false, isUnasked: isUnasked, name: navigationResponse.response.suggestedFilename,
                                     from: navigationResponse.response.url?.host()) {
                 decisionHandler($0 ? .download : .cancel)
             }
@@ -2255,15 +2256,12 @@ extension WebKitTab: WKNavigationDelegate {
     private func navigationDidBecome(_ download: WKDownload, url: URL?) {
         engine?.downloads.track(download, sourceURL: url, profile: profile, pageURL: state.currentItemURL)
         trackPageDownload()
-        noteDownloaded(url)
-    }
-
-    private func noteDownloaded(_ url: URL?) {
         if let url {
             downloadedNavigationURLs.removeAll { $0 == url }
             downloadedNavigationURLs.append(url)
             if downloadedNavigationURLs.count > 8 { downloadedNavigationURLs.removeFirst() }
         }
+        endedAsDownload = true
         leaveIfOnlyADownload()
     }
 
@@ -2673,7 +2671,7 @@ extension WebKitTab: WKUIDelegate {
     private func origin(of frame: WKFrameInfo) -> String {
         let origin = frame.securityOrigin
         if !origin.host.isEmpty { return origin.host }
-        return state.displayHost.isEmpty ? "This page" : state.displayHost
+        return state.pageHost.isEmpty ? "This page" : state.pageHost
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,

@@ -186,7 +186,9 @@ final class BrowserWindow: NSWindow {
     /// (Basics) Esc stops a page that is still loading, once the page itself had no use for the key: WebKit then sends this,
     /// and the key never comes to `keyDown`.
     override func cancelOperation(_ sender: Any?) {
-        if !Self.stopsLoading(in: firstResponder) { super.cancelOperation(sender) }
+        guard !Self.stopsLoading(in: firstResponder) else { return }
+        // (Apple doesn't say that a window has it.)
+        if NSWindow.instancesRespond(to: #selector(NSResponder.cancelOperation(_:))) { super.cancelOperation(sender) }
     }
 
     static func stopsLoading(in responder: NSResponder?) -> Bool {

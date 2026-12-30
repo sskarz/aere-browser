@@ -186,7 +186,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
             guard let self else { return }
             let state = self.tab.state
             let field = self.rootView.addressBox.field
-            if field.currentEditor() == nil, let url = state.url { field.stringValue = url.absoluteString }
+            if field.currentEditor() == nil, let url = state.failedURL ?? state.url { field.stringValue = url.absoluteString }
             if self.rootView.favicon.image !== state.shownIcon {
                 self.rootView.favicon.image = state.shownIcon
                 self.rootView.needsLayout = true
@@ -313,7 +313,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
     /// window's pasteboard, and (M13b) the "Copied" toast over the page.
     func copyURL() {
         let anchor = rootView.pane.frame
-        guard let url = tab.state.url else {
+        guard let url = tab.state.failedURL ?? tab.state.url else {
             AereSound.beep()
             CopiedToastView.show("Nothing to copy", detail: "This page has no address.", success: false, in: rootView,
                                  anchor: anchor)

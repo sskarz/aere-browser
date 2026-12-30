@@ -296,11 +296,16 @@ final class TabWebState {
     var urlIsUncommittedPageNavigation = false
     /// The address the chrome names (pill, title fallback, lock): `url`, or while a page-started navigation is pending,
     /// the page on screen (nil for a new window that has shown nothing yet).
-    var shownURL: URL? { failedURL ?? (urlIsUncommittedPageNavigation ? currentItemURL : url) }
+    var shownURL: URL? { failedURL ?? pageURL }
+    /// The page in front, whatever failed over it: what asks, plays or is handed on is this page, never the address that failed
+    /// (a page can choose that one, and goes on running under the card).
+    private var pageURL: URL? { urlIsUncommittedPageNavigation ? currentItemURL : url }
+    var pageHost: String { URLDisplay.host(of: pageURL) }
     /// (Basics) The address that didn't open, while its card stands over the page before: WebKit is back at that page's
-    /// address by then, and a typo couldn't be corrected. Not while a dialog of that page stands there in place of the card.
+    /// address by then, and a typo couldn't be corrected. Not while something else of that page stands there in place of the card.
     var failedURL: URL? {
-        guard pendingPrompt == nil, let failure = navigationFailure, failure.isOfALoad, let failed = failure.failingURL, failed != url else { return nil }
+        guard pendingPrompt == nil, httpAuthPrompt == nil, !isCrashed, let failure = navigationFailure, failure.isOfALoad,
+              let failed = failure.failingURL, failed != url else { return nil }
         return failed
     }
     /// The icon of the site the chrome names.
@@ -352,11 +357,16 @@ final class TabWebState {
     var titleOverride: TabTitleOverride?
 
     var displayTitle: String {
+        if failedURL != nil, titleOverride?.isName != true { return displayHost.isEmpty ? "New Tab" : displayHost }
+        return pageTitle
+    }
+
+    /// The name of the page in front (see `pageURL`).
+    var pageTitle: String {
         if let titleOverride, titleOverride.isShown(over: title) { return titleOverride.title }
-        if failedURL != nil { return displayHost.isEmpty ? "New Tab" : displayHost }
         if !title.isEmpty { return title }
         if let fileName { return fileName }
-        return displayHost.isEmpty ? "New Tab" : displayHost
+        return pageHost.isEmpty ? "New Tab" : pageHost
     }
 
     /// What the address pill shows: the host in its ASCII (punycode) form, never Unicode, so a homograph
@@ -365,7 +375,7 @@ final class TabWebState {
     var displayHost: String { URLDisplay.host(of: shownURL) }
     var security: Security {
         if failedURL != nil { return navigationFailure?.isCertificateFailure == true ? .notSecure : .none }
-        switch shownURL?.scheme?.lowercased() {
+        return switch shownURL?.scheme?.lowercased() {
         case "https": hasOnlySecureContent && !usesCertificateException ? .secure : .notSecure
         case "http": .notSecure
         default: .none

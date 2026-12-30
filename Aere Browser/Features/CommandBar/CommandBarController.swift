@@ -1003,6 +1003,11 @@ final class CommandBarController: NSObject {
     }
 
     /// Shows the bar over `window`, centred over `anchor` (window coordinates, typically the page card).
+    /// (Basics) The tab closes by itself while an address is typed for it: that opens in a new one, not over the next page.
+    func tabGoesAway() {
+        if mode == .currentTab { mode = .newTab }
+    }
+
     func show(mode: Mode, prefill: String?, over window: NSWindow, anchor: NSRect) {
         // (#486) A bar still fading out goes at once; the new one starts from scratch.
         blendRun?.finish()
