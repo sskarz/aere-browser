@@ -2100,11 +2100,12 @@ extension WebKitTab: WKNavigationDelegate {
         decideNavigationResponsePolicy(navigationResponse, decisionHandler)
     }
 
-    /// A response `decideNavigationResponsePolicy` turns into a download (an unshowable type or a main-frame
-    /// `Content-Disposition: attachment`).
+    /// A response `decideNavigationResponsePolicy` turns into a download: an unshowable type, or
+    /// `Content-Disposition: attachment` in any frame. (Google Docs fetches its PDF in a hidden frame: shown there,
+    /// nobody saw it.)
     private static func becomesDownload(_ response: WKNavigationResponse) -> Bool {
         if !response.canShowMIMEType { return true }
-        guard response.isForMainFrame, let http = response.response as? HTTPURLResponse,
+        guard let http = response.response as? HTTPURLResponse,
               let disposition = http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() else { return false }
         return disposition.hasPrefix("attachment")
     }

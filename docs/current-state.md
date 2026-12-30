@@ -72,7 +72,7 @@ The suites run in a test host, so these need a person or a play-test ([what a pl
 - **Apple services:** Touch ID and "Always Allow" prompts, notifications arriving, language downloads for translation, print and save panels, Handoff to a phone, a Focus filter, Shortcuts, Spotlight results.
 - **Network:** captive portals, proxies, cookie banners of the platforms that only have fixtures, rate limits of the password check.
 - **Over time:** backups over days, a crash in the middle of a restore.
-- **Sync and phone:** two real Macs, an alert on a real iPhone.
+- **Sync and phone:** two real Macs, an alert on a real iPhone from a released Aere (from a Dev one it arrived, 2026-12-29).
 
 The 2026-12-10 feature pages (shell, privacy, system, security, reading, apps) have the details under "Untested".
 

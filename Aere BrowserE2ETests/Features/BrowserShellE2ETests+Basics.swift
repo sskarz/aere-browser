@@ -425,7 +425,7 @@ extension BrowserShellE2ETests {
 
 /// Files the pointer holds over a window, as Finder's are.
 @MainActor
-private final class HeldFiles: NSObject, @preconcurrency NSDraggingInfo {
+private final class HeldFiles: NSObject, NSDraggingInfo {
     let draggingPasteboard: NSPasteboard
     let draggingDestinationWindow: NSWindow?
     var draggingLocation: NSPoint

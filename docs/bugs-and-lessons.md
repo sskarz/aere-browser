@@ -7187,6 +7187,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testFinishAPointedCardStaysUntilThePointerLeaves`.
 - **Lesson:** Something that goes by itself must not go while somebody points at it.
 
+### 2489. A PDF from Google Docs was never saved (2026-12-29)
+- **Area:** Aere Browser, downloads
+- **Symptom:** Sanskar: File ▸ Download ▸ PDF in Google Docs does nothing, no file and no word.
+- **Root Cause:** The site sends the file into a hidden frame. Aere took `Content-Disposition: attachment` as a download only for the main frame, so a PDF, which WebKit can show, was shown in that frame, where nobody sees it. A Word file from the same menu was saved: WebKit can't show it. The iPhone app asks every frame's answer and never had this.
+- **Files / Symbols:** `WebKitTab.becomesDownload`.
+- **Fix / Mitigation:** An attachment is a download in any frame. One nobody pressed for is asked about first, as before (`PageDownloadStarts`), and an agent's tab asks its gate.
+- **Verification:** `testAFileSentIntoAHiddenFrameIsSaved`, `testAFileAFrameSendsByItselfAsksFirst`.
+- **Lesson:** Try a download with a type the browser can show itself, and from a frame: a zip hides the fault.
+
 ### 2492. Basics of every browser were missing, and no test could tell (2026-12-29)
 - **Area:** Pages, keys, menus
 - **Symptom:** Sanskar: PDFs from Google Docs weren't saved and ⌘+ did nothing; "features that every browser has" should work. Looking for more: Safari's and Chrome's keys for tabs, ⌘←, side buttons, ⌘-click in a frame, Open File, Find in the menu bar, Save on an open PDF and the location on macOS 26 did nothing. "Search with Google" left for another browser, and a file dropped on a page was refused. Trying the released app as a newcomer would found the rest: a quit left cut-off downloads under their real names, "Open Link in New Window" was held back as a pop-up, Find and Save knew nothing of PDFs, and Esc, ⌘Return, ⇧⌥⌘V, ⇧⌘T without a window and a link dragged to the sidebar did nothing.

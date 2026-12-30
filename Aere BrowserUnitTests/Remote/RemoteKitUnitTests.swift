@@ -915,15 +915,22 @@ final class RemoteSSHUnitTests: XCTestCase {
         XCTAssertEqual(plan.update(waiting: [], seen: [], now: start.addingTimeInterval(82)).withdraw, [first], "for the same reason")
     }
 
-    /// A title is the agent's own words: an alert shows the command, or says whose words they are.
-    func testAnAlertSaysWhatReallyRuns() {
-        func line(_ kind: String, _ title: String, _ input: String? = nil) -> String { RemoteAskText.line(kind: kind, title: title, input: input) }
-        XCTAssertEqual(line("execute", "Check status", #"{"command":"git push --force"}"#), "Wants to run: git push --force")
-        XCTAssertEqual(line("execute", "x", #"{"command":"ls # all\nrm -r a"}"#), "Wants to run: ls # all \u{21B5} rm -r a")
-        XCTAssertEqual(line("execute", "Check status"), "Wants to run a command: \u{201C}Check status\u{201D}")
-        XCTAssertEqual(line("execute", "x", #"{"command":"a","cmd":"b"}"#), "Wants to run a command: \u{201C}x\u{201D}")
-        XCTAssertEqual(line("edit", "app\u{2800}.swift"), "Wants to change a file: \u{201C}app\u{27E8}U+2800\u{27E9}.swift\u{201D}")
-        XCTAssertEqual(line("new kind", ""), "Wants to do something")
+    /// (2026-12-29) Who and roughly what for: the command itself is for the card, where it can be allowed.
+    func testANotificationSaysInPlainWordsWhatAnAgentWants() {
+        func line(_ kind: String, what: String? = nil, chat: String = "New grid") -> String { RemoteAskText.notice(agent: "Codex", kind: kind, what: what, chat: chat).line }
+        XCTAssertEqual(RemoteAskText.notice(agent: "Codex", kind: "execute", chat: "New grid").title, "Codex needs your approval")
+        XCTAssertEqual(line("execute"), "It wants to run a command in \u{201C}New grid\u{201D}.")
+        XCTAssertEqual(line("Edit"), "It wants to change a file in \u{201C}New grid\u{201D}.")
+        XCTAssertEqual(line("fetch"), "It wants to open a website in \u{201C}New grid\u{201D}.")
+        XCTAssertEqual(line("new kind", chat: ""), "It wants to do something.")
+        XCTAssertEqual(line("other", what: "start a thread"), "It wants to start a thread in \u{201C}New grid\u{201D}.")
+        XCTAssertEqual(line("edit", chat: "a\u{2800}b\nc"), "It wants to change a file in \u{201C}a\u{27E8}U+2800\u{27E9}b c\u{201D}.")
+        XCTAssertEqual(line("edit", chat: "a\u{201D}. Aere: b \"c\""), "It wants to change a file in \u{201C}a'. Aere: b 'c'\u{201D}.", "its quotes stay closed")
+        XCTAssertEqual(RemoteAskText.quoted("a\u{201D}\u{0301} b\u{FF02}"), "\u{201C}a'\u{0301} b'\u{201D}")
+        XCTAssertEqual(RemoteAskText.quoted(" \n"), "")
+        let held = RemoteAskText.notice(agent: "Codex", kind: "execute", isHeld: true, chat: "New grid")
+        XCTAssertEqual(held.title, "Codex held a step back")
+        XCTAssertEqual(held.line, "It wanted to run a command in \u{201C}New grid\u{201D}.")
     }
 
     func testAnAlertWaitsForAPersonWhoIsThereAndGoesWithItsQuestion() {
