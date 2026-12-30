@@ -64,12 +64,12 @@ final class PeekCard: OverlayCardView {
             guard let self, let tab else { return }
             let state = tab.state
             self.titleLabel.stringValue = state.displayTitle
-            if self.favicon.image !== state.favicon {
-                self.favicon.image = state.favicon
+            if self.favicon.image !== state.shownIcon {
+                self.favicon.image = state.shownIcon
                 self.needsLayout = true
             }
             self.setAccessibilityLabel("Fold: \(state.displayTitle)")
-            self.backButton.isEnabled = state.canGoBack
+            self.backButton.isEnabled = state.offersBack
             self.forwardButton.isEnabled = state.canGoForward
             self.needsDisplay = true
         }

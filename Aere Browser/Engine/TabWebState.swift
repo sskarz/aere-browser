@@ -27,6 +27,10 @@ nonisolated struct NavigationFailure: Equatable, Sendable {
         domain == NSURLErrorDomain && NavigationFailure.certificateCodes.contains(code)
     }
 
+    /// (Basics) A page was asked for and didn't come. Not a link no app opens: the page stays then.
+    var isOfALoad: Bool { domain != Self.aereDomain }
+    static let aereDomain = "AereNavigation"
+
     static let certificateCodes: Set<Int> = [NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted,
                                              NSURLErrorServerCertificateHasBadDate,
                                              NSURLErrorServerCertificateHasUnknownRoot,
@@ -83,7 +87,7 @@ nonisolated struct NavigationFailure: Equatable, Sendable {
         let scheme = url.scheme ?? url.absoluteString
         return NavigationFailure(title: "Can't open this link",
                                  message: "No app on this Mac opens “\(scheme):” links.",
-                                 failingURL: url, domain: "AereNavigation", code: 1)
+                                 failingURL: url, domain: aereDomain, code: 1)
     }
 }
 
@@ -292,7 +296,29 @@ final class TabWebState {
     var urlIsUncommittedPageNavigation = false
     /// The address the chrome names (pill, title fallback, lock): `url`, or while a page-started navigation is pending,
     /// the page on screen (nil for a new window that has shown nothing yet).
-    var shownURL: URL? { urlIsUncommittedPageNavigation ? currentItemURL : url }
+    var shownURL: URL? { failedURL ?? pageURL }
+    /// The page in front, whatever failed over it: what asks, plays or is handed on is this page, never the address that failed
+    /// (a page can choose that one, and goes on running under the card).
+    private var pageURL: URL? { urlIsUncommittedPageNavigation ? currentItemURL : url }
+    var pageHost: String { URLDisplay.host(of: pageURL) }
+    /// (Basics) The address that didn't open, while its card stands over the page before: WebKit is back at that page's
+    /// address by then, and a typo couldn't be corrected. Not while something else of that page stands there in place of the card.
+    var failedURL: URL? {
+        guard let failed = failedLoad?.failingURL, failed != url else { return nil }
+        return failed
+    }
+    /// The failure whose card is what one sees of the tab.
+    private var failedLoad: NavigationFailure? {
+        guard pendingPrompt == nil, httpAuthPrompt == nil, !isCrashed, let failure = navigationFailure, failure.isOfALoad else { return nil }
+        return failure
+    }
+    /// (Basics) Back leaves the card of a failed address for the page under it. WebKit's Back is about the page before that one.
+    var isBackToPageUnderFailure: Bool { failedURL != nil && currentItemURL != nil }
+    var offersBack: Bool { canGoBack || isBackToPageUnderFailure }
+    /// The icon of the site the chrome names.
+    var shownIcon: NSImage? { failedURL == nil ? favicon : nil }
+    /// (Basics) A PDF or a file from this Mac without a title of its own: the file's name.
+    var fileName: String?
     /// The page looks like an article (reader mode button enabled).
     var isReaderAvailable = false
     /// (M14) The page's RSS / Atom feed address (from its `<link rel="alternate">`), if it advertises a valid one.
@@ -338,9 +364,16 @@ final class TabWebState {
     var titleOverride: TabTitleOverride?
 
     var displayTitle: String {
+        if failedURL != nil, titleOverride?.isName != true { return displayHost.isEmpty ? "New Tab" : displayHost }
+        return pageTitle
+    }
+
+    /// The name of the page in front (see `pageURL`).
+    var pageTitle: String {
         if let titleOverride, titleOverride.isShown(over: title) { return titleOverride.title }
         if !title.isEmpty { return title }
-        return displayHost.isEmpty ? "New Tab" : displayHost
+        if let fileName { return fileName }
+        return pageHost.isEmpty ? "New Tab" : pageHost
     }
 
     /// What the address pill shows: the host in its ASCII (punycode) form, never Unicode, so a homograph
@@ -348,7 +381,8 @@ final class TabWebState {
     /// password in the URL are never shown. URLs without a host (data:, blob:, about:) show a short excerpt.
     var displayHost: String { URLDisplay.host(of: shownURL) }
     var security: Security {
-        switch shownURL?.scheme?.lowercased() {
+        if let failedLoad { return failedLoad.isCertificateFailure ? .notSecure : .none }
+        return switch shownURL?.scheme?.lowercased() {
         case "https": hasOnlySecureContent && !usesCertificateException ? .secure : .notSecure
         case "http": .notSecure
         default: .none

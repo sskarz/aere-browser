@@ -201,7 +201,7 @@ extension BrowserWindowController {
     /// The page the pill is about: the selected tab's committed address.
     private var devModeURL: URL? {
         guard !hasNoPageSelected else { return nil }
-        return selectedTab?.state.url
+        return selectedTab?.state.failedURL ?? selectedTab?.state.url
     }
 
     /// Whether the page in front is a developer page.
@@ -239,17 +239,20 @@ extension BrowserWindowController {
         return menu
     }
 
+    /// The page from the server again, nothing from the cache.
+    func hardReload() {
+        guard let tab = frontTab as? WebKitTab else { return AereSound.beep() }
+        devMode.hardReloads += 1
+        tab.reload(ignoringCache: true)
+    }
+
     func runDevModeAction(_ action: DevModeAction) {
         devMode.pressed[action.rawValue, default: 0] += 1
         switch action {
         case .inspector:
             toggleInspector()
         case .hardReload:
-            guard let tab = selectedTab as? WebKitTab else { return AereSound.beep() }
-            if tab.webView == nil { tab.wake() }
-            guard let webView = tab.webView else { return }
-            devMode.hardReloads += 1
-            webView.reloadFromOrigin()
+            hardReload()
         case .capture:
             captureRegion()
         case .copyURL:

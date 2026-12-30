@@ -7242,6 +7242,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** The tests named above and those that use `setPressure`, on the Mac mini with other work beside them.
 - **Lesson:** Look at the picture a failed test keeps before you call it slow. What a test doesn't mean to test (memory, power, network) it has to fix.
 
+### 2495. Basics of every browser were missing, and no test could tell (2026-12-29)
+- **Area:** Pages, keys, menus
+- **Symptom:** Sanskar: PDFs from Google Docs weren't saved and ⌘+ did nothing; "features that every browser has" should work. Looking for more: Safari's and Chrome's keys for tabs, ⌘←, side buttons, ⌘-click in a frame, Open File, Find in the menu bar, Save on an open PDF and the location on macOS 26 did nothing. "Search with Google" left for another browser, and a file dropped on a page was refused. Trying the released app as a newcomer would found the rest: a quit left cut-off downloads under their real names, "Open Link in New Window" was held back as a pop-up, Find and Save knew nothing of PDFs, and Esc, ⌘Return, ⇧⌥⌘V, ⇧⌘T without a window and a link dragged to the sidebar did nothing. The play-test of the fixes found two more: a mistyped address was gone from the address bar, and ⌘Q did nothing over an empty or crashed page.
+- **Root Cause:** The tests were written from what Aere has, not from what people bring along from other browsers. Much of it WebKit leaves to the app, and says nothing when the app has no answer: a delegate method that isn't there is a button that does nothing.
+- **Files / Symbols:** `WebKitTab+Basics.swift`, `OpenFile.swift`, `BrowserShortcut.familiarKeys`, `BrowserWindow.historyStep`, `DownloadCenter.save`, `stopForQuit`, `WebKitTab.noteOpenedFromMenu`; on the iPhone `PhoneKey.familiar`, `TabPage.searchSelection`.
+- **Fix / Mitigation:** [What every browser has](features/browser-basics.md).
+- **Verification:** `BrowserBasicsUnitTests`, `BrowserShellE2ETests+Basics`, three tests in `DownloadListUnitTests`, `KeyTests` on the phone.
+- **Lesson:** Go through what the other browsers do, not only through what is built here. For every WebKit delegate method the app doesn't have, ask what the person sees then.
+
 ### 2496. Back in a Space, words typed for its chat went nowhere (2026-12-29)
 - **Area:** Spaces, the Agents side; the keyboard
 - **Symptom:** Writing to an agent, over to another Space and back: the chat was there with its words, but typing did nothing until its message box was clicked.

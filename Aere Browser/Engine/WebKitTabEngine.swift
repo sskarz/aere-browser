@@ -404,6 +404,13 @@ final class WebKitTabEngine: TabEngine {
         return getter(preferences, selector, feature)
     }
 
+    /// (Basics) Pages underline misspelled words while the person types, as in every browser. WebKit reads this once, when it
+    /// starts, and has it off unless the app says otherwise. A registered default is no answer of the person's: "Check
+    /// Spelling While Typing" in a field's right-click menu still turns it off for good.
+    static func registerPageDefaults(in defaults: UserDefaults = .standard) {
+        defaults.register(defaults: ["WebContinuousSpellCheckingEnabled": true])
+    }
+
     /// (M17) The process pool holding the web process `prewarmWebProcess()` started, until the first web view takes it.
     /// A fresh WKWebViewConfiguration carries its own WKProcessPool object, and a process prewarmed through one pool
     /// object is not handed to a web view built on another (`_hasPrewarmedWebProcess` reads false there). Only that

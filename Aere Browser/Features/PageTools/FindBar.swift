@@ -91,6 +91,14 @@ final class FindBarView: ScribbleDrawnView, NSTextFieldDelegate {
         nextButton.isEnabled = total > 0
     }
 
+    /// (Basics) In a PDF: found or not is all WebKit says.
+    func setFound(_ found: Bool) {
+        setMatches(current: 0, total: found ? 1 : 0, hasText: true)
+        guard found else { return }
+        matchLabel.stringValue = "Found"
+        matchLabel.setAccessibilityValue("Found")
+    }
+
     override func layout() {
         super.layout()
         let face = bounds.insetBy(dx: 1, dy: 1)
@@ -222,6 +230,8 @@ final class FindSession {
     private(set) var caseSensitive = false
     private(set) var total = 0
     private(set) var current = 0
+    /// (Basics) In a PDF: something was found, how much isn't known.
+    private(set) var isUncounted = false
     /// Drops results of searches that a newer keystroke superseded.
     private var generation = 0
 
@@ -257,6 +267,7 @@ final class FindSession {
         generation += 1
         let generation = generation
         let text = text, caseSensitive = caseSensitive
+        isUncounted = false
         guard let tab, !text.isEmpty else {
             total = 0
             current = 0
@@ -267,14 +278,18 @@ final class FindSession {
         tab.clearFindSelection()
         tab.countMatches(of: text, caseSensitive: caseSensitive) { [weak self, weak tab] count in
             guard let self, let tab, generation == self.generation else { return }
-            self.total = count
+            self.total = count ?? 0
             self.current = 0
-            guard count > 0 else {
+            guard count != 0 else {
                 self.bar.setMatches(current: 0, total: 0, hasText: true)
                 return
             }
             tab.find(text, backwards: false, caseSensitive: caseSensitive) { [weak self] found in
                 guard let self, generation == self.generation else { return }
+                guard count != nil else {
+                    self.isUncounted = found
+                    return self.bar.setFound(found)
+                }
                 self.current = found ? 1 : 0
                 self.bar.setMatches(current: self.current, total: self.total, hasText: true)
             }
@@ -282,10 +297,10 @@ final class FindSession {
     }
 
     func step(backwards: Bool) {
-        guard let tab, total > 0 else { return }
+        guard let tab, total > 0 || isUncounted else { return }
         let generation = generation
         tab.find(text, backwards: backwards, caseSensitive: caseSensitive) { [weak self] found in
-            guard let self, found, generation == self.generation else { return }
+            guard let self, found, !self.isUncounted, generation == self.generation else { return }
             if backwards {
                 self.current = self.current <= 1 ? self.total : self.current - 1
             } else {

@@ -18,6 +18,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [logo and design system](features/logo-and-design-system.md) ·
 [cards and their buttons](design/cards-and-buttons.md) ·
 [browser shell](features/browser-shell.md) ·
+[what every browser has](features/browser-basics.md) ·
 [sidebar: collapse, floating, width, side](features/ui-fixes-sidebar-layout.md) ·
 [page fit](features/ui-fixes-page-fit.md) ·
 [settings tabs](features/settings-tabs.md) ·

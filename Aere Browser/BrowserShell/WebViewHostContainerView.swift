@@ -1416,9 +1416,14 @@ final class TabPaneView: FlippedView {
             noticeFade = run
             run.start()
         }
+        let hadFocus = noticeView.map { card in (window?.firstResponder as? NSView)?.isDescendant(of: card) == true } ?? false
         noticeView?.removeFromSuperview()
         noticeView = nil
-        guard let notice else { return }
+        guard let notice else {
+            // (Basics) The keyboard goes back to the page: else no key reaches it until a click.
+            if hadFocus, let window, let page = hostedContent, page.window === window { window.makeFirstResponder(page) }
+            return
+        }
 
         let view: TabNoticeView
         switch notice {

@@ -125,11 +125,12 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
 
 extension WebKitTab {
     /// Hands `decide` true when the download may start: at once, or once the person has answered.
-    func mayStartDownload(isMainLoad: Bool, pressed: Bool, name: String?, from host: String?,
+    func mayStartDownload(isMainLoad: Bool, pressed: Bool, isUnasked: Bool = false, name: String?, from host: String?,
                           _ decide: @escaping @MainActor (Bool) -> Void) {
         guard !isAgentControlled || AgentSafety.shared?.isPersonBrowsing(self) == true else { return decide(true) }
-        switch downloadStarts.verdict(isMainLoad: isMainLoad, pressed: pressed,
-                                      lastPress: (webView as? AereWebView)?.lastUserInputAt) {
+        let verdict = downloadStarts.verdict(isMainLoad: isMainLoad, pressed: pressed,
+                                             lastPress: (webView as? AereWebView)?.lastUserInputAt)
+        switch isUnasked && verdict == .start ? .ask : verdict {
         case .start: return decide(true)
         case .refuse: return decide(false)
         case .ask: break
@@ -138,7 +139,7 @@ extension WebKitTab {
         downloadsWaitingForAnswer.append(decide)
         guard downloadsWaitingForAnswer.count == 1 else { return }
         let file = PageText.singleLine(name ?? "", limit: 80)
-        let site = PageText.singleLine(host.flatMap { $0.isEmpty ? nil : $0 } ?? state.displayHost, limit: 80)
+        let site = PageText.singleLine(host.flatMap { $0.isEmpty ? nil : $0 } ?? state.pageHost, limit: 80)
         var prompt: TabPrompt!
         prompt = TabPrompt(kind: .permission, title: file.isEmpty ? "Download a file?" : "Download “\(file)”?",
                            message: site) { [weak self] allowed, _ in

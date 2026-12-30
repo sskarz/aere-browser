@@ -1,6 +1,6 @@
 # Print, Export as PDF, Save Page As, and where downloads go
 
-⌘P prints the page in front, File ▸ Export as PDF… writes the whole page, ⇧⌘S saves it as a `.webarchive`. A switch in Settings makes every download ask where to save.
+⌘P prints the page in front, File ▸ Export as PDF… writes the whole page, ⇧⌘S saves it as a `.webarchive` (a PDF as itself). A switch in Settings makes every download ask where to save.
 
 ## How it works now
 

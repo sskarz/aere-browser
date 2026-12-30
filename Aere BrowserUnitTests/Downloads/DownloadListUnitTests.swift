@@ -549,4 +549,65 @@ final class DownloadListUnitTests: AereUnitTestCase {
         XCTAssertEqual(center.items.count, 3)
         try check("back")
     }
+
+    // MARK: A file the page hands over whole (the Save button on an open PDF)
+
+    private func savePDF(_ center: DownloadCenter, _ text: String, name: String = "report.pdf") {
+        center.save(Data(text.utf8), suggestedFilename: name, mimeType: "application/pdf", sourceURL: URL(string: "https://files.example/report"),
+                    profile: personal, pageURL: URL(string: "https://files.example/"), pageTitle: "Report", over: nil)
+    }
+
+    private func settled(_ center: DownloadCenter) async { _ = await waitUntil { !center.items.contains { $0.status == .inProgress } } }
+
+    func testASavedPDFIsADownloadLikeAnyOther() async throws {
+        let center = try launch([])
+        savePDF(center, "one")
+        savePDF(center, "two", name: "report")
+        await settled(center)
+        XCTAssertEqual(names(center), ["report.pdf", "report (2).pdf"], "the type gives the ending, a taken name a number")
+        XCTAssertEqual(center.items.map(\.status), [.finished, .finished])
+        XCTAssertEqual(try center.items.map { try String(contentsOf: XCTUnwrap($0.destination), encoding: .utf8) }, ["one", "two"])
+        XCTAssertFalse(center.items.contains { $0.canPause || $0.canRetry })
+        let marks = try XCTUnwrap(center.items.first?.destination).resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
+        XCTAssertNotNil(marks, "marked as from the web")
+        XCTAssertEqual(names(try launch()), ["report.pdf", "report (2).pdf"], "and still listed after a quit")
+    }
+
+    func testASavedPDFGoesWhereThePersonSaysOrNowhere() async throws {
+        let center = try launch([])
+        center.asksWhereToSave = { true }
+        let old = try file("old.pdf", "old")
+        var asked: [String] = []
+        var answer: URL?
+        center.savePanelPresenter = { request, _, choose in asked.append(request.suggestedFilename); choose(answer) }
+        savePDF(center, "new")
+        XCTAssertTrue(center.items.isEmpty, "Cancel in the panel saves nothing")
+        answer = old
+        savePDF(center, "new")
+        await settled(center)
+        XCTAssertEqual(asked, ["report.pdf", "report.pdf"])
+        XCTAssertEqual(center.items.map(\.status), [.finished])
+        XCTAssertEqual(try String(contentsOf: old, encoding: .utf8), "new", "the person chose to replace it")
+    }
+
+    func testAPDFThatCantBeWrittenSaysSoAndACancelledOneLeavesNothing() async throws {
+        let center = try launch([])
+        center.asksWhereToSave = { true }
+        let missing = folder.appendingPathComponent("gone/report.pdf")
+        center.savePanelPresenter = { _, _, choose in choose(missing) }
+        savePDF(center, "text")
+        await settled(center)
+        XCTAssertEqual(center.items.first?.status.isFailure, true)
+        center.asksWhereToSave = { false }
+        savePDF(center, "text")
+        let item = try XCTUnwrap(center.items.last)
+        center.cancel(item)
+        savePDF(center, "again")
+        await settled(center)
+        XCTAssertEqual(item.status, .cancelled)
+        XCTAssertEqual(center.items.last?.status, .finished)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("report.pdf"), encoding: .utf8), "again")
+        let alone = await waitUntil { (try? FileManager.default.contentsOfDirectory(atPath: self.folder.path))?.contains { $0.hasSuffix(".partial") } == false }
+        XCTAssertTrue(alone, "nothing of the cancelled one is left")
+    }
 }

@@ -32,12 +32,50 @@ final class AereWebView: WKWebView {
     private(set) var lastUserInputAt: TimeInterval?
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { tab?.forgetContextTarget() }  // (a right-click too)
         lastUserInputAt = ProcessInfo.processInfo.systemUptime
         AgentInputHooks.webViewReceived(.mouse, in: tab)  // (M18) a real press pauses an agent driving this tab
         super.mouseDown(with: event)
     }
 
+    // MARK: Files held over the page
+
+    /// (Basics) What Aere can open of the files that are held over the page (empty for anything else), and whether the page had
+    /// no use for them where they were last: then they open in tabs. WebKit's own answer is "not here", and nothing happens.
+    private var openableFiles: [URL] = []
+    private var takesFilesItself = false
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        openableFiles = tab?.openableFiles(on: sender.draggingPasteboard) ?? []
+        return answer(super.draggingEntered(sender), to: sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        answer(super.draggingUpdated(sender), to: sender)
+    }
+
+    private func answer(_ operation: NSDragOperation, to sender: any NSDraggingInfo) -> NSDragOperation {
+        takesFilesItself = operation.isEmpty && !openableFiles.isEmpty && sender.draggingSourceOperationMask.contains(.copy)
+        return takesFilesItself ? .copy : operation
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        (openableFiles, takesFilesItself) = ([], false)
+        super.draggingExited(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let files = takesFilesItself ? openableFiles : []
+        (openableFiles, takesFilesItself) = ([], false)
+        guard !files.isEmpty else { return super.performDragOperation(sender) }
+        // The page hears that they are gone, as when they are taken elsewhere.
+        super.draggingExited(sender)
+        tab?.openDropped(files)
+        return true
+    }
+
     override func rightMouseDown(with event: NSEvent) {
+        tab?.forgetContextTarget()  // the page says it anew, but only its main frame does
         lastUserInputAt = ProcessInfo.processInfo.systemUptime
         AgentInputHooks.webViewReceived(.mouse, in: tab)
         super.rightMouseDown(with: event)
@@ -62,6 +100,14 @@ final class AereWebView: WKWebView {
     }
 
     private static let escapeKeyCode: UInt16 = 53
+
+    /// (Basics) WebKit takes every ⌘ key of the view with the focus, asks the page and hands back what it had no use for. With no
+    /// process behind the view (a tab whose address became a download, brought back at the next start; a page that crashed)
+    /// nobody is asked and nothing comes back: ⌘Q, ⌘H and ⌘, did nothing.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if tab?.state.isCrashed == true || (!hasCommittedPage && !isLoading) { return false }
+        return super.performKeyEquivalent(with: event)
+    }
 
     // MARK: First view
 
@@ -124,7 +170,17 @@ final class AereWebView: WKWebView {
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         tab?.decorateContextMenu(menu)
+        let center = NotificationCenter.default, chosen = NSMenu.willSendActionNotification
+        center.removeObserver(self, name: chosen, object: nil)
+        center.addObserver(self, selector: #selector(menuItemChosen), name: chosen, object: menu)
         Self.menuOpenedObserver?(menu)
+    }
+
+    @objc private func menuItemChosen(_ note: Notification) {
+        guard let tab, let name = (note.userInfo?["MenuItem"] as? NSMenuItem)?.identifier?.rawValue,
+              WebKitTab.WebKitMenuItem.opens.contains(name) else { return }
+        tab.noteOpenedFromMenu(name == Self.openLinkInNewWindowIdentifier ? tab.contextLinkURL
+                               : name == WebKitTab.WebKitMenuItem.openImage ? tab.contextImageURL : nil)
     }
 
     /// Tests only: sees each right-click menu as it opens (WebKit's items plus Aere's), to choose one of WebKit's own
@@ -305,7 +361,8 @@ nonisolated enum AerePageScript {
       document.addEventListener('contextmenu', (event) => {
         const target = event.target;
         const link = target && target.closest ? target.closest('a[href]') : null;
-        post({ kind: 'contextLink', href: link ? link.href : null });
+        const image = target && target.tagName === 'IMG' ? String(target.currentSrc || target.src || '') : '';
+        post({ kind: 'contextLink', href: link ? link.href : null, image: /^https?:/.test(image) ? image : null });
       }, true);
 
       const media = () => Array.from(document.querySelectorAll('audio, video'));
