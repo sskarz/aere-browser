@@ -4618,7 +4618,8 @@ final class AgentPaneChat {
                 onRefusal?()
                 self?.appendEntry(.notice(text: "Couldn't change \(option.name): \(Self.describe(error, agent: agentName))", isProblem: true))
             }
-            (self?.changingOption, self?.changingValue) = (nil, nil)
+            self?.changingOption = nil
+            self?.changingValue = nil
             self?.onChange?(.options)
             if self?.takesProjectModelLater == true { self?.takeProjectModel() }
         }
