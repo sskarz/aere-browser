@@ -186,7 +186,9 @@ final class RemoteHostGrants {
     private func showCard() {
         guard let asking else { return }
         let settings = AereAppController.shared.settingsController
-        guard let place = Self.place(browser: RemoteHost.browserForCard?.rootView, settings: settings?.tabsView, order: NSApp.orderedWindows.filter { $0.isVisible && $0.isOnActiveSpace }) else {
+        // (Right after a click the list is still in the old order; the window that has the keys is the one in front.)
+        let order = ([NSApp.keyWindow].compactMap { $0 } + NSApp.orderedWindows).filter { $0.isVisible && $0.isOnActiveSpace }
+        guard let place = Self.place(browser: RemoteHost.browserForCard?.rootView, settings: settings?.tabsView, order: order) else {
             shownCard?.removeFromSuperview()
             return
         }

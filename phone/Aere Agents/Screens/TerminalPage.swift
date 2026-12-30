@@ -50,7 +50,7 @@ struct TerminalPage: View {
                     .opacity(obstacle == nil ? 1 : 0.45)
                     .allowsHitTesting(obstacle == nil)
                     .transition(isCalm ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(x: 26)), removal: .opacity))
-                    .onAppear { takeKeyboard() }
+                    .onAppear { takeKeyboard(front.id) }
             }
             if let obstacle {
                 if front == nil { InTheWay(terminals: terminals, obstacle: obstacle, isUnlocking: isUnlocking, isOpenToAll: isOpenToAll, unlock: unlock).transition(.opacity) } else { LoopMark(side: 24).transition(.opacity) }
@@ -117,10 +117,17 @@ struct TerminalPage: View {
     private var screen: TerminalScreen? { terminals.front?.screen as? TerminalScreen }
 
     /// Once it is on the page. Beside its chat the person may want to read both.
-    private func takeKeyboard() {
+    private func takeKeyboard(_ id: UUID) {
         hasControl = false
         guard app.fillsPage else { return }
-        Task { if isThere, terminals.obstacle == nil { screen?.focus() } }
+        Task {
+            // (The menu it was picked in closes a moment later, and iOS gives the keyboard back to the terminal that had it.)
+            for wait in [0, 350, 400] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                guard isThere, terminals.obstacle == nil, terminals.front?.id == id else { return }
+                screen?.focus()
+            }
+        }
     }
 
     private func unlock() {
