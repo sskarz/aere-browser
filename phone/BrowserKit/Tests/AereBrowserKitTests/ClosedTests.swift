@@ -129,7 +129,7 @@ import Testing
 
     @Test func aShorterTimeCountsFromNow() {
         let defaults = fresh(), browser = browser(defaults), began = browser.archiveStart
-        browser.change { $0.open(url("https://old.example/"), now: .distantPast); $0.open(url("https://shown.example/")) }
+        browser.change { $0.open(url("https://old.example/"), now: .distantPast); $0.open(url("https://shown.example/"), now: began) }
         #expect(browser.archiveID == "twelveHours")
         #expect(browser.unusedTabs(now: began + 11 * hour).isEmpty, "what was open before there was such a time")
         #expect(browser.unusedTabs(now: began + 12 * hour).count == 1)
