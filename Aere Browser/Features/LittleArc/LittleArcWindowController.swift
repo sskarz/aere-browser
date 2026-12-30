@@ -407,7 +407,8 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
                 // (Another address was typed meanwhile.)
                 guard page.hadOnlyADownload, !page.state.isLoading else { return }
                 let app = AereAppController.shared
-                if app.browserWindow(for: self.workspace) == nil, !self.isPrivate { app.openBrowserWindow() }
+                // (One that is put away while agents work comes back.)
+                if !self.isPrivate, !app.openBrowserControllers.contains(where: { $0.workspace === self.workspace }) { app.openBrowserWindow() }
                 self.window?.close()
             }
         }

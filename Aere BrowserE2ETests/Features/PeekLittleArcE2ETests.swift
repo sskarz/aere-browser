@@ -104,10 +104,10 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer {
             downloads.savePanelPresenter = presenter
-            AereSettings.shared.askWhereToSaveDownloads = asks
+            AereSettings.shared.setAskWhereToSaveDownloads(asks)
             try? FileManager.default.removeItem(at: folder)
         }
-        AereSettings.shared.askWhereToSaveDownloads = true
+        AereSettings.shared.setAskWhereToSaveDownloads(true)
         var answer: (@MainActor (URL?) -> Void)?
         downloads.savePanelPresenter = { _, _, completion in answer = completion }
         for isKept in [true, false] {
@@ -123,7 +123,7 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         }
         let kept = await waitUntil(timeout: 15) { finished() == 2 }
         XCTAssertTrue(kept)
-        AereSettings.shared.askWhereToSaveDownloads = false
+        AereSettings.shared.setAskWhereToSaveDownloads(false)
 
         browser.selectTab(id: below.id)
         XCTAssertTrue(browser.showPeek(fixtureURL("/download/sample.txt"), from: below.id))

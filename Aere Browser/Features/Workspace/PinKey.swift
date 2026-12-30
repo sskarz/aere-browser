@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Basics 2) ⌘D, where other browsers keep a page as a bookmark: the tab in front is pinned, and pressed again it goes back to
-//  Today. A page in a Fold becomes a tab first. Pressed once too often nothing is lost: the next press puts a pinned tab back in
+//  Today. A page in a Fold becomes a tab first. Pressed on a pinned tab by mistake, nothing is lost: the next press puts it back in
 //  its folder, at its place, with the page it had been pinned at. docs/features/browser-basics.md
 //
 
@@ -31,11 +31,13 @@ extension Workspace {
         if let folder = place.folder {
             guard let folder = items[folder], folder.kind == .folder, folder.section == .pinned, folder.spaceID == space.id else { return false }
         }
-        move(place.id, to: .pinned, parentID: place.folder, index: place.index, in: space)
-        guard item.section == .pinned else { return false }
-        if item.kind == .tab { (item.url, item.title) = (place.home, place.title) }
+        // (The sidebar is told once its home page is right again: the row has the way back there.)
+        move(place.id, to: .pinned, parentID: place.folder, index: place.index, in: space, notifying: false)
+        let isBack = item.section == .pinned
+        if isBack, item.kind == .tab { (item.url, item.title) = (place.home, place.title) }
         save([item])
-        return true
+        notify()
+        return isBack
     }
 }
 

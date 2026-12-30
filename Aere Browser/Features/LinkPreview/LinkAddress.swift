@@ -20,7 +20,13 @@ nonisolated enum LinkAddress {
         guard ["http", "https"].contains(scheme), let parts = URLComponents(url: bare, resolvingAgainstBaseURL: false),
               let host = parts.encodedHost, !host.isEmpty else { return cut(bare.absoluteString) }
         let start = scheme + "://", port = parts.port.map { ":\($0)" } ?? ""
-        let name = URLDisplay.shortened(host: URLDisplay.asciiHost(host.lowercased())) { fits(start + $0 + port) }
+        var name = URLDisplay.shortened(host: URLDisplay.asciiHost(host.lowercased())) { fits(start + $0 + port) }
+        // One long name: its end is what says whose it is.
+        if !fits(start + name + port) {
+            if name.hasPrefix("…") { name.removeFirst() }
+            while name.count > 1, !fits(start + "…" + name + port) { name.removeFirst() }
+            name = "…" + name
+        }
         let path = parts.percentEncodedPath == "/" ? "" : parts.percentEncodedPath
         let rest = path + (parts.percentEncodedQuery.map { "?" + $0 } ?? "") + (parts.percentEncodedFragment.map { "#" + $0 } ?? "")
         return start + name + port + readable(cut(rest))

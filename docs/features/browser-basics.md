@@ -35,7 +35,7 @@ Printing is in [printing.md](printing.md), downloads in [downloads-menu.md](down
 | Pin or Unpin Tab ⌘D | Where others keep a bookmark: a tab of Today is pinned, a pinned one goes back to Today, and a second press right after brings it back to its folder and place. A page in a Fold becomes a pinned tab. A Favorite stays one. The page is asked first: ⌘D fills down in Google Sheets. With the sidebar away a note says what happened | `PinKey.swift`, `BrowserShortcut.isOfferedToPage` |
 | Where a link goes | In the bottom left corner while the pointer is on it, on the right when the pointer comes near. In every pane that shows a page | `LinkAddress.swift`, `TabPaneView.pointer(on:)` |
 | History ▸ Recently Visited | The last 12 pages of the profile in front; each opens in a new tab. None in a private window | `RecentPagesMenu.swift` |
-| A file's address opened from another app | The Paper Plane, or the Fold, closes once the file has its place. With no browser window one opens, so that the download is seen | `tabHadOnlyADownload`, `DownloadCenter.isPlacing` |
+| A file's address opened from another app | The Paper Plane closes once the file has its place, and waits for a save panel. With no browser window one opens, so that the download is seen. A Fold opened only for a file closes at once | `tabHadOnlyADownload`, `DownloadCenter.isPlacing` |
 | A site asks where you are | The same card as for the camera. On macOS 26 every site was refused before | `_webView:requestGeolocationPermissionForOrigin:…` |
 
 ## Rules

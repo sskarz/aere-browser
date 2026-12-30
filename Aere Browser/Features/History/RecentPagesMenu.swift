@@ -113,7 +113,7 @@ final class RecentPagesMenu {
         for (index, item) in items.enumerated() {
             let page = pages.indices.contains(index) ? pages[index] : nil
             item.title = page?.menuTitle ?? Self.mark
-            item.image = page.flatMap(icon(of:))
+            item.image = page.flatMap { icon(of: $0) ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil) }
         }
     }
 }

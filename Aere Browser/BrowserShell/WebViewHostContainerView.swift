@@ -1114,6 +1114,8 @@ final class TabPaneView: FlippedView {
 
     func show(tab: BrowserTabHandle?) {
         isActive = true
+        // (Also when it only takes the page back from another window.)
+        (tab as? WebKitTab)?.linkPane = self
         if let tab, tab === hostedTab, tab.contentView === hostedContent, hostedContent?.superview === self { return }
         let sameTab = tab != nil && tab === hostedTab
         hostedTab = tab
@@ -1261,7 +1263,6 @@ final class TabPaneView: FlippedView {
         binding = nil
         linkAddress?.removeFromSuperview()
         linkAddress = nil
-        (tab as? WebKitTab)?.linkPane = self
         guard let tab else { return clearNotices() }
         binding = ObservationLoop { [weak self, weak tab] in
             guard let self, let tab else { return }

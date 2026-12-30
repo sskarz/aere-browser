@@ -331,9 +331,12 @@ final class BrowserWindow: NSWindow {
         // ⌃⇥ (and, M13b, any ⌃ shortcut without ⌘) is not a key equivalent; catch it before the web view turns it
         // into focus navigation or text editing.
         if event.type == .keyDown, event.modifierFlags.contains(.control), !event.modifierFlags.contains(.command),
-           let shortcut = BrowserShortcut.match(event), shortcutHandler?.perform(shortcut) == true {
-            keyObserver?(shortcut)
-            return
+           let shortcut = BrowserShortcut.match(event) {
+            if shortcut.isOfferedToPage, event.isARepeat { return }
+            if shortcutHandler?.perform(shortcut) == true {
+                keyObserver?(shortcut)
+                return
+            }
         }
         super.sendEvent(event)
     }

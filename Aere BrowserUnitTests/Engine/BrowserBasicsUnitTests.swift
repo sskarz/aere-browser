@@ -107,6 +107,8 @@ final class BrowserBasicsUnitTests: AereUnitTestCase {
         let long = try XCTUnwrap(try text("https://www.bank.example.aaaaaaaaaaaaaaaaaaaa.evil.example/x") { $0.count <= 30 })
         XCTAssertTrue(long.contains("evil.example/x"), long)
         XCTAssertFalse(long.contains("www.bank"), long)
+        let one = try XCTUnwrap(try text("https://bank-example-sign-in-and-verification.example/x") { $0.count <= 30 })
+        XCTAssertEqual(one, "https://…-verification.example/x")
         // Not for a person.
         for address in ["javascript:void(0)", "about:blank", "aere://settings"] { XCTAssertNil(try text(address), address) }
         XCTAssertLessThan(try XCTUnwrap(try text("https://example.com/" + String(repeating: "a", count: 9000))).count, 600)

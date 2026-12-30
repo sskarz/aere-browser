@@ -48,6 +48,10 @@ extension BrowserShellE2ETests {
         XCTAssertTrue(again)
         XCTAssertEqual(item.parentID, folder.id)
         XCTAssertEqual(item.url?.query(), "n=1", "The page it was pinned at")
+        let hasWayBack = await waitUntil {
+            (self.driver.findView(identifier: "aere.tabRow.\(tab.id.uuidString)", in: window) as? TabRowView)?.isAwayFromHome == true
+        }
+        XCTAssertTrue(hasWayBack, "The row shows the way back to it")
         let row = workspace.children(section: .pinned, parentID: folder.id, spaceID: browser.currentSpace.id, profileID: browser.currentSpace.profileID)
         XCTAssertEqual(row.map(\.id), [tab.id, other.id], "Before the other one, as it was")
 
@@ -119,7 +123,8 @@ extension BrowserShellE2ETests {
     func testTheAddressOfALinkStandsInTheCorner() async throws {
         let window = relaunchSession(storageID: nil)
         registerBasicsPages()
-        let tab = try XCTUnwrap(try await openBasics(1) as? WebKitTab)
+        let opened = try await openBasics(1)
+        let tab = try XCTUnwrap(opened as? WebKitTab)
         XCTAssertNil(tab.linkPane?.linkAddress, "Nothing is made before the first link")
         let link = fixtureURL("/basics/page?n=7")
         tab.handleLinkHover(url: link, flags: [])
