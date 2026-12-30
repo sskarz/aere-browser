@@ -90,6 +90,13 @@ final class RemoteHostUnitTests: XCTestCase {
         let request = AgentChatPermissionRequest(id: "q", toolCall: AgentChatToolCall(id: "q", title: "Question", kind: "other", status: .pending), options: [])
         XCTAssertNil(RemoteOut.ask(request).holdsTurn, "as every question did before")
         XCTAssertEqual(RemoteOut.ask(request, holdsTurn: false).holdsTurn, false)
+        // Where a step runs is said once, unless it is elsewhere.
+        var step = AgentChatToolCall(id: "s", title: "ls", kind: "execute", status: .pending)
+        step.take(input: ["command": "ls", "cwd": "/work"])
+        let asked = AgentChatPermissionRequest(id: "s", toolCall: step, options: [])
+        XCTAssertEqual(RemoteOut.ask(asked, folder: "/work").isHere, true)
+        XCTAssertNil(RemoteOut.ask(asked, folder: "/other").isHere)
+        XCTAssertNil(RemoteOut.ask(asked).isHere)
     }
 
     /// Only the Mac a project lives on knows its tools: their names travel, on a question and on a step.

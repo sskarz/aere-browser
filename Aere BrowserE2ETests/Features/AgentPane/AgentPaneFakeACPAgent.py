@@ -1089,9 +1089,11 @@ def cx_prompt(msg):
         delta("approved: " + (" and ".join(json.dumps(one, sort_keys=True) for one in state.pop("approved", [])) or "null"))
     elif "held" in text:
         for number, command in enumerate(["/bin/zsh -lc 'git push'", "curl example.com"][:2 if "both" in text else 1]):
-            item = {"type": "commandExecution", "id": "h%d" % number, "command": command, "cwd": "/tmp", "aggregatedOutput": None, "exitCode": None}
+            # "here": the first one where the chat works.
+            where = os.getcwd() if "here" in text and number == 0 else "/tmp"
+            item = {"type": "commandExecution", "id": "h%d" % number, "command": command, "cwd": where, "aggregatedOutput": None, "exitCode": None}
             review = {"threadId": thread, "turnId": turn_id, "startedAtMs": 5, "reviewId": "review-%s-%d" % (turn_id, number), "targetItemId": item["id"],
-                      "action": {"type": "command", "source": "unifiedExec", "command": command, "cwd": "/tmp"}}
+                      "action": {"type": "command", "source": "unifiedExec", "command": command, "cwd": where}}
             cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "startedAtMs": 5, "item": dict(item, status="inProgress")})
             cx_notify("item/autoApprovalReview/started", dict(review, review={"status": "inProgress", "riskLevel": None, "userAuthorization": None, "rationale": None}))
             cx_notify("item/autoApprovalReview/completed", dict(review, completedAtMs=6, decisionSource="agent", review={

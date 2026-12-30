@@ -1050,6 +1050,8 @@ nonisolated public struct RemoteAsk: Codable, Equatable, Sendable, Identifiable 
     public var holdsTurn: Bool?
     /// The agent's own reviewer refused it and the agent went on without it (`AgentChatHeld`).
     public var isHeld: Bool?
+    /// The folder in the tool's input is the one the chat is said to work in. (Nil on an older Aere, and where they differ.)
+    public var isHere: Bool?
 
     public init(id: String, tool: RemoteTool, options: [Option], question: AgentChatQuestion? = nil, form: String? = nil) {
         self.form = form

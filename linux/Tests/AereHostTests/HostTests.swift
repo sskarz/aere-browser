@@ -339,13 +339,14 @@ final class HostTests: XCTestCase {
         machine = try Machine()
         try machine.addCodex("--reviews")
         let mac = try allowedMac()
-        let (project, chat) = try start(mac, "held both", agent: "codex")
+        let (project, chat) = try start(mac, "held both here", agent: "codex")
         XCTAssertTrue(mac.until { mac.texts(chat).last == "went on without it" && mac.chats[chat]?.state.ask != nil })
         let ask = try XCTUnwrap(mac.chats[chat]?.state.ask)
         XCTAssertEqual(ask.isHeld, true)
         XCTAssertEqual(ask.holdsTurn, false)
         XCTAssertEqual(ask.tool.title, "git push")
         XCTAssertEqual(ask.tool.detail, "Nobody asked for it.")
+        XCTAssertEqual(ask.isHere, true, "in the project's folder, which the page names")
         XCTAssertEqual(ask.options.map(\.kind), ["reject_once", "allow_once"])
         XCTAssertTrue(mac.until { mac.first?.needsYou == 1 && mac.first?.coordinator?.line == "Needs you · Held back: git push" })
 
@@ -357,6 +358,7 @@ final class HostTests: XCTestCase {
 
         // The next one is on the card. A message of the person's own goes on without it.
         XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask?.tool.title == "curl example.com" })
+        XCTAssertNil(mac.chats[chat]?.state.ask?.isHere, "it would run elsewhere, and that is said")
         XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "something else") })
         XCTAssertTrue(mac.until { mac.texts(chat).last == "ok: something else" && mac.chats[chat]?.state.ask == nil })
         XCTAssertTrue(mac.until { mac.first?.needsYou == 0 })

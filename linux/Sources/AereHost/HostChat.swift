@@ -412,6 +412,9 @@ final class HostChat {
         }
     }
 
+    /// What a device says of where it works, from the project's own line. Nil: it has its own copy, which that line isn't about.
+    var projectFolder: String? { record.wantsCopy ? nil : center.project(record.project)?.folder }
+
     /// The folder this chat works in: its own copy where it was given one, made now if it isn't there.
     private func workplace(of project: HostProject) async throws -> String {
         guard FileManager.default.fileExists(atPath: project.folder) else {

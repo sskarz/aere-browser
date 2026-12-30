@@ -70,6 +70,8 @@ public struct PhoneAsk: Equatable, Sendable {
         if tool.plan != nil { verb = "go ahead with its plan" }
         why = (!reason.isEmpty ? reason : tool.summary ?? input?["description"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
 
+        // The page says where the chat works.
+        if ask.isHere == true { input?["cwd"] = nil }
         // The input has the command as it is; the title may be a shortened one.
         let command = kind == "execute" ? RemoteAskText.command(in: input) : nil
         if let command {
