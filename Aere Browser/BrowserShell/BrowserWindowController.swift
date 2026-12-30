@@ -74,7 +74,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// The Space whose project page a slide's claim already pictured (`performSwitch` then takes none at landing).
     var projectPageCapturedAtClaim: UUID?
     /// (2026-12-29) The chat that was being typed in when its Space was left: typing goes on there when the Space is back.
-    var chatsTypedIn: [UUID: AgentPaneController.DeskChat] = [:]
+    var chatsTypedIn: [UUID: AgentPaneController.TypedIn] = [:]
     /// (2026-12-16) Chats outside projects this window closed (⌘W, the strip's ×), newest last: ⇧⌘T on the Agents side
     /// reopens them (AgentChatRemoval).
     var closedAgentChats: [AgentPaneLastChat] = []

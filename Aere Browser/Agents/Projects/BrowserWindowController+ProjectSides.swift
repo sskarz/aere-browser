@@ -108,7 +108,7 @@ extension BrowserWindowController {
         // (In the card: a page of the Space just left, or the box of a chat that came up on the way here.)
         let holder = window.firstResponder as? NSView
         if window.firstResponder === window || holder?.isDescendant(of: rootView.container) ?? true {
-            agentPaneController.typeOn(in: typedIn.chat)
+            agentPaneController.typeOn(in: typedIn)
         }
     }
 
