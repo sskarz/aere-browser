@@ -271,10 +271,12 @@ final class RemoteScreenUnitTests: XCTestCase {
         run()
         XCTAssertEqual(sight.state, .stopped)
         XCTAssertEqual(opened.count, 2)
+        XCTAssertEqual(sight.says("mini").text, "It was stopped on mini.")
         no = .stopped
         sight.tryAgain()
         run()
         XCTAssertEqual(sight.state, .stopped)
+        XCTAssertEqual(sight.says("mini").text, "It was just stopped on mini. Wait a moment.", "a press that changes nothing says why")
         // It didn't work there: it goes on trying, and says nothing of Stop.
         no = .refused
         sight.tryAgain()

@@ -46,6 +46,7 @@ final class ScreenTouch: NSObject, UIGestureRecognizerDelegate {
 
     func stand(on view: UIView) {
         self.view = view
+        view.isMultipleTouchEnabled = true
         tap.addTarget(self, action: #selector(tapped))
         tapOfTwo.addTarget(self, action: #selector(tappedWithTwo))
         tapOfTwo.numberOfTouchesRequired = 2

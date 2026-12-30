@@ -44,6 +44,8 @@ public final class RemoteScreenSight {
     private var waiting: Task<Void, Never>?
     /// Until the person wants it again, whatever the line does meanwhile.
     private var wasStopped = false
+    /// The person tried again, and that Mac still says no: it does for a moment after Stop.
+    private var hasTriedAgain = false, isTooSoon = false
     /// How often it broke since the last picture.
     private var breaks = 0
     private let second: TimeInterval
@@ -86,7 +88,7 @@ public final class RemoteScreenSight {
 
     /// The person wants it again.
     public func tryAgain() {
-        wasStopped = false
+        (wasStopped, hasTriedAgain) = (false, true)
         rest()
         state = .coming
         begin()
@@ -137,6 +139,8 @@ public final class RemoteScreenSight {
         // (That Mac holds to it for a while.)
         if isStopped || problem == .stopped {
             wasStopped = true
+            isTooSoon = !isStopped && hasTriedAgain
+            hasTriedAgain = false
             return state = .stopped
         }
         if problem == .tooMany { return state = .full }
@@ -160,7 +164,7 @@ public final class RemoteScreenSight {
         case .away(.locked): ("\(name) is locked.", nil, false)
         case .away(.notAllowedThere): ("macOS doesn\u{2019}t show Aere this screen yet. Allow it on \(name), in Aere\u{2019}s Settings, Your Machines.", nil, false)
         case .away(.noDisplay): ("No display is on at \(name).", nil, false)
-        case .stopped: ("It was stopped on \(name).", "Try Again", false)
+        case .stopped: (isTooSoon ? "It was just stopped on \(name). Wait a moment." : "It was stopped on \(name).", "Try Again", false)
         case .full: ("Two other devices see this screen now.", "Try Again", false)
         }
     }

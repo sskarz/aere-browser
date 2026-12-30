@@ -169,8 +169,9 @@ final class RemoteGrantPicker: FlippedDrawnView {
     }
 
     @objc private func pressed(_ sender: LibrarySegmentButton) {
-        // A device that uses this screen can't allow itself, or another one, more.
-        guard ScreenHands.isPersonHere, let index = buttons.firstIndex(where: { $0 === sender }), !sender.isChosen else { return }
+        guard let index = buttons.firstIndex(where: { $0 === sender }), !sender.isChosen else { return }
+        // A device that uses this screen can't allow itself, or another one, more. Less, whoever presses: VoiceOver too.
+        guard ScreenHands.isPersonHere || index < buttons.firstIndex(where: \.isChosen) ?? 0 else { return }
         onPick?(choices[index].pick)
     }
 

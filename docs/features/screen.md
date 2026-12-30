@@ -39,11 +39,11 @@ at every message, Touch ID or Face ID on the device that looks. And:
 7. **Only on what is seen**: a press counts while pictures of that display come and the line and pill are there, on that display only (`MacScreen.use`).
 8. **A device can't give itself, or another one, more.** Aere's own questions and settings about devices take no press while a device does something here, nor for
    two seconds after (`ScreenHands.isPersonHere`): the cards, Your Machines, the share guide; an "Always allow" for working on another Mac
-   lets only that chat on (`AgentPanePermissionCard.pressed`). While one may use the screen, only this Mac's own mouse and keys
+   lets only that chat on (`AgentPanePermissionCard.pressed`). Taking away (Stop, Off) works for whoever presses, VoiceOver too. While one may use the screen, only this Mac's own mouse and keys
    answer them, not a press that a program makes. New places that let a device in ask the same. (Apart from that, a device with control is as good as sitting
    there: that is what the yes is for.)
    **The person at that Mac goes first**: for a second after they move the mouse nothing else does, so they always get to Stop (`ScreenHands.watchPerson`).
-9. **Nothing stays held down** when the device leaves, may not any more, or the line drops (`RemoteHandsRule.letGo`). What it says is checked: no place beside
+9. **Nothing stays held down** when the device leaves, may not any more, or the line drops (`RemoteHandsRule.letGo`), nor when Aere crashes: the next start lets go (`letGoOfLeftovers`). What it says is checked: no place beside
    the display, no key that isn't one, a limit for each text, and no more in a second than hands can do (`RemoteHandsBudget`).
 10. **Clipboards** meet only when the person copies or pastes. That Mac's comes over only for a copy the device asked for, within four seconds, and never something a password
     manager marked; no Mac can write on a device's clipboard by itself (`RemoteScreenReader.onCopied`).

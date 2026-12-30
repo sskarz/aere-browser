@@ -27,6 +27,17 @@ final class RemoteHandsUnitTests: XCTestCase {
                        [.modifiers(.command), .key(8, isDown: true), .key(8, isDown: true), .key(8, isDown: false), .modifiers([]), .letter("c"), .scroll(x: 0, y: -12)])
     }
 
+    /// What an Aere that starts after a crash lets go of.
+    func testItKnowsWhatStaysDown() throws {
+        var rule = RemoteHandsRule()
+        XCTAssertTrue(rule.held.isEmpty)
+        _ = all([.modifiers(.command), .button(.left, isDown: true, count: 1, at: .init(0, 0)), .key(8, isDown: true)], &rule)
+        XCTAssertEqual(rule.held, RemoteHandsHeld(buttons: [.left], modifiers: .command), "and never which key was written with")
+        XCTAssertEqual(try JSONDecoder().decode(RemoteHandsHeld.self, from: JSONEncoder().encode(rule.held)), rule.held)
+        _ = rule.letGo()
+        XCTAssertTrue(rule.held.isEmpty)
+    }
+
     func testNonsenseDoesNothing() {
         var rule = RemoteHandsRule()
         for hand: RemoteHand in [.move(.init(.nan, 0)), .move(.init(0, .infinity)), .button(.left, isDown: false, count: 1, at: .init(0, 0)), .button(.left, isDown: true, count: 1, at: .init(.nan, .nan)),

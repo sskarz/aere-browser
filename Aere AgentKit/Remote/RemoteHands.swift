@@ -204,6 +204,12 @@ nonisolated public enum RemoteHandAct: Equatable, Sendable {
 }
 
 /// (On that Mac) The other side may say anything: numbers that are none, a button that is let go twice, a key that stays down for ever.
+nonisolated public struct RemoteHandsHeld: Codable, Equatable, Sendable {
+    public var buttons: [RemoteButton] = [], modifiers: RemoteModifiers = []
+    public var isEmpty: Bool { buttons.isEmpty && modifiers.isEmpty }
+    public init(buttons: [RemoteButton] = [], modifiers: RemoteModifiers = []) { (self.buttons, self.modifiers) = (buttons, modifiers) }
+}
+
 nonisolated public struct RemoteHandsRule: Sendable {
     public private(set) var modifiers: RemoteModifiers = []
     private var buttons: [RemoteButton] = [], keys: [Int] = []
@@ -212,6 +218,8 @@ nonisolated public struct RemoteHandsRule: Sendable {
 
     public init() {}
 
+    /// What stays down on that Mac when nobody lets go of it.
+    public var held: RemoteHandsHeld { RemoteHandsHeld(buttons: buttons, modifiers: modifiers) }
     public var holdsSomething: Bool { !buttons.isEmpty || !keys.isEmpty || !modifiers.isEmpty }
 
     /// `size`: the display's, in points.

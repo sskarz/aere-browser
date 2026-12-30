@@ -553,9 +553,9 @@ final class RemoteSettingsView: SettingsFormView {
         let missing = missing
         systemRow.isHidden = missing == nil
         systemRow.label.stringValue = missing == .control ? "macOS doesn\u{2019}t let Aere use the pointer and keys yet" : "macOS doesn\u{2019}t let Aere show this screen yet"
-        // (macOS 27.3 lists Aere behind the +, and its blue button allows single apps only.)
+        // (macOS 27.3 has no switches there: Aere is behind the +, and the blue button allows single apps only.)
         systemRow.notes.first?.stringValue = missing == .control
-            ? "Switch on Aere Browser there. If it isn\u{2019}t in the list, press + and choose Override System Protections." : "Switch on Aere Browser there."
+            ? "Switch on Aere Browser there. If there\u{2019}s no switch, press +, pick Aere Browser, then Override System Protections." : "Switch on Aere Browser there."
         systemRow.needsLayout = true
     }
 

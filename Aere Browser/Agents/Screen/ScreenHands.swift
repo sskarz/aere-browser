@@ -25,8 +25,8 @@ final class ScreenHands {
         // (Looked up at every word: macOS is asked once a second.)
         let now = ProcessInfo.processInfo.systemUptime
         if let known, now - known.at < 1 { return known.isAllowed }
-        // (`CGPreflightPostEventAccess` keeps the answer Aere started with: a yes given while it runs would count only after a restart.)
-        let isAllowed = AXIsProcessTrusted() || CGPreflightPostEventAccess()
+        // (Not `CGPreflightPostEventAccess`: it keeps the answer Aere started with, whatever the person changes in System Settings meanwhile.)
+        let isAllowed = AXIsProcessTrusted()
         known = (now, isAllowed)
         return isAllowed
     }
@@ -114,12 +114,39 @@ final class ScreenHands {
             Self.lastAct = now
             rule.heed(hand, on: RemoteScreenSize(Int(size.width), Int(size.height))).forEach(act)
         }
+        note()
     }
 
     func letGo() {
         copying?.cancel()
         copying = nil
         rule.letGo().forEach(act)
+        note()
+    }
+
+    // MARK: After a crash
+
+    /// Which buttons are down for a device, and the four keys that go with others: an Aere that crashes can't let go of them, and macOS doesn't.
+    private static let heldKey = "aere.screen.held"
+    private var noted = RemoteHandsHeld()
+    private func note() {
+        let now = rule.held
+        guard now != noted, Self.onAct == nil else { return }
+        noted = now
+        let defaults = AereSettings.shared.defaults
+        if now.isEmpty { defaults.removeObject(forKey: Self.heldKey) } else { defaults.set(try? JSONEncoder().encode(now), forKey: Self.heldKey) }
+    }
+
+    /// When Aere starts: what the last one still held down is let go.
+    static func letGoOfLeftovers() {
+        let defaults = AereSettings.shared.defaults
+        guard let data = defaults.data(forKey: heldKey) else { return }
+        defaults.removeObject(forKey: heldKey)
+        guard let held = try? JSONDecoder().decode(RemoteHandsHeld.self, from: data) else { return }
+        let hands = ScreenHands(), at = CGEvent(source: nil)?.location ?? .zero
+        for button in held.buttons { hands.act(.button(button, isDown: false, count: 1, at: RemotePoint(at.x, at.y))) }
+        hands.held = held.modifiers
+        hands.act(.modifiers([]))
     }
 
     // MARK: As macOS has them

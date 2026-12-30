@@ -475,6 +475,31 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         XCTAssertEqual(answers, [always.option.id, "chat"])
     }
 
+    /// What a device may is made more only by the person here, and less by whoever presses: VoiceOver presses as a program does.
+    func testLessIsAlwaysAllowedAndMoreIsnt() {
+        let hands = ScreenHands(), picker = RemoteGrantPicker(.screen, id: "test")
+        ScreenHands.onAct = { _ in }
+        addTeardownBlock { MainActor.assumeIsolated {
+            hands.letGo()
+            ScreenHands.onAct = nil
+            ScreenHands.forgetForTests()
+        } }
+        var grants = RemoteGrants(screen: .look, terminal: true)
+        picker.onPick = {
+            grants = $0(grants)
+            picker.show(grants)
+        }
+        picker.show(grants)
+        hands.heed([.key(0, isDown: true)], on: CGMainDisplayID())
+        XCTAssertFalse(ScreenHands.isPersonHere)
+        picker.buttons.last?.performClick(nil)
+        XCTAssertEqual(grants, RemoteGrants(screen: .look, terminal: true))
+        picker.buttons.first?.performClick(nil)
+        XCTAssertEqual(grants, RemoteGrants(terminal: true))
+        picker.buttons.last?.performClick(nil)
+        XCTAssertEqual(grants, RemoteGrants(terminal: true))
+    }
+
     /// A project's rules and its coordinator's "always" are for an agent's own questions.
     func testNothingElseAnswersIt() throws {
         let chat = makeChat()
