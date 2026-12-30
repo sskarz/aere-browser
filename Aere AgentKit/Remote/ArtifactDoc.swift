@@ -29,20 +29,35 @@ nonisolated public enum ArtifactDoc {
         let (inPerson, inAgent) = (places(of: old, in: person), places(of: old, in: agent))
         var out: [Placed] = [], new: (person: [Placed], agent: [Placed]) = ([], [])
         var (p, a) = (0, 0)
+        /// The last piece of `old` each of them still has.
+        var (keptByPerson, keptByAgent) = (-1, -1)
         /// The pieces the person changed or took out, and for which the agent wrote something else: that isn't said beside theirs.
-        var replaced = 0
-        /// What both wrote anew before the piece they still share.
+        var replaced: [Int] = []
+        /// What both wrote anew before the piece they still share: the person's first, but not before what the agent wrote further up.
         func join() {
-            let added = Array(new.agent.dropFirst(replaced))
-            out += new.person + (added.map(\.piece.text) == new.person.map(\.piece.text) ? [] : added)
-            (new, replaced) = (([], []), 0)
+            var added = new.agent
+            for index in replaced { if let at = added.firstIndex(where: { $0.gap.contains(index) }) { added.remove(at: at) } }
+            if added.map(\.piece.text) == new.person.map(\.piece.text) { added = [] }
+            for piece in new.person {
+                while let first = added.first, first.gap.lowerBound < piece.gap.lowerBound, first.gap.upperBound <= piece.gap.upperBound { out.append(added.removeFirst()) }
+                out.append(piece)
+            }
+            out += added
+            (new, replaced) = (([], []), [])
         }
-        func takeNew(_ toPerson: Int?, _ toAgent: Int?) {
-            if let toPerson { new.person += (p..<toPerson).map { Placed(piece: person.pieces[$0], person: $0) }; p = toPerson + 1 }
-            if let toAgent { new.agent += (a..<toAgent).map { Placed(piece: agent.pieces[$0], agent: $0) }; a = toAgent + 1 }
+        /// Before the piece `index` of `old`.
+        func takeNew(_ index: Int, _ toPerson: Int?, _ toAgent: Int?) {
+            if let toPerson {
+                new.person += (p..<toPerson).map { Placed(piece: person.pieces[$0], person: $0, gap: keptByPerson + 1..<index) }
+                (p, keptByPerson) = (toPerson + 1, index)
+            }
+            if let toAgent {
+                new.agent += (a..<toAgent).map { Placed(piece: agent.pieces[$0], agent: $0, gap: keptByAgent + 1..<index) }
+                (a, keptByAgent) = (toAgent + 1, index)
+            }
         }
         for (index, piece) in old.pieces.enumerated() {
-            takeNew(inPerson[index], inAgent[index])
+            takeNew(index, inPerson[index], inAgent[index])
             let (here, there) = (inPerson[index].map { person.pieces[$0] }, inAgent[index].map { agent.pieces[$0] })
             if let here, let there {
                 join()
@@ -50,12 +65,12 @@ nonisolated public enum ArtifactDoc {
             } else if let here, !here.saysTheSame(as: piece) {
                 join()
                 out.append(Placed(piece: here, old: index, person: inPerson[index]))
-                replaced = 1
+                replaced = [index]
             } else if here == nil, there == nil {
-                replaced += 1
+                replaced.append(index)
             }
         }
-        takeNew(person.pieces.count, agent.pieces.count)
+        takeNew(old.pieces.count, person.pieces.count, agent.pieces.count)
         join()
         if !out.isEmpty { out[0].piece.before = person.pieces.first?.before ?? [] }
         // What stands before a piece is as on the side where the one before it is the same. A piece that is new on one side only may stand right
@@ -80,6 +95,8 @@ nonisolated public enum ArtifactDoc {
     private struct Placed {
         var piece: Piece
         var old, person, agent: Int?
+        /// Of a new one: the pieces of `old` it stands for (empty: it was only added there).
+        var gap = 0..<0
     }
 
     // MARK: Pieces
@@ -125,6 +142,8 @@ nonisolated public enum ArtifactDoc {
 
         /// Which mark, not which number or how far in.
         private var kind: String { let kind = mark.filter { !$0.isWhitespace }; return kind.first?.isNumber == true ? "1" : kind }
+        /// Text, a row or code, both.
+        func isLike(_ other: Piece) -> Bool { isRow == other.isRow && isExact == other.isExact }
         func saysTheSame(as other: Piece) -> Bool { key == other.key && isTicked == other.isTicked && kind == other.kind }
         private var isTicked: Bool? { box.isEmpty ? nil : !box.hasPrefix("[ ") }
 
@@ -279,6 +298,13 @@ nonisolated public enum ArtifactDoc {
             }
         }
         match(old.pieces.indices, new.pieces.indices, isLast: false)
+        // As many as before between two that stayed: those were written anew, one for one.
+        var (o, n) = (0, 0)
+        for next in Array(places.indices.filter { places[$0] != nil }) + [places.count] {
+            let to = next < places.count ? places[next]! : new.pieces.count
+            if next - o == to - n { for step in 0..<(next - o) where old.pieces[o + step].isLike(new.pieces[n + step]) { places[o + step] = n + step } }
+            (o, n) = (next + 1, to + 1)
+        }
         return places
     }
 

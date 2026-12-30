@@ -60,6 +60,30 @@ final class ArtifactDocUnitTests: XCTestCase {
         }
     }
 
+    /// Short ones, written anew: nothing in them says which one it was, only where they stand.
+    func testShortNeighboursKeepTheirOrder() {
+        func two(_ mine: String, _ theirs: String) -> String { ArtifactDoc.merged(base: "One.\n\nTwo.", mine: mine, theirs: theirs) }
+        XCTAssertEqual(two("One.\n\nZwei.", "Eins.\n\nTwo."), "Eins.\n\nZwei.")
+        XCTAssertEqual(two("Eins.\n\nTwo.", "One.\n\nZwei."), "Eins.\n\nZwei.")
+        XCTAssertEqual(two("One.\n\nZwei.\n\nDrei.", "Eins.\n\nTwo."), "Eins.\n\nZwei.\n\nDrei.")
+        XCTAssertEqual(two("One.\n\nZwei.", "Eins.\n\nAnders.\n\nTwo."), "Eins.\n\nAnders.\n\nZwei.")
+        XCTAssertEqual(two("One.\n\nZwei.", "Eins.\n\nDeux."), "Eins.\n\nZwei.")
+        XCTAssertEqual(two("One.\n\n- Zwei", "Eins.\n\nTwo."), "Eins.\n\n- Zwei")
+        var seed: UInt64 = 11
+        func next(_ most: Int) -> Int { seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return Int((seed >> 33) % UInt64(most)) }
+        for round in 0..<2_000 {
+            let rows = (0..<(1 + next(7))).map { "w\($0)" }
+            var (mine, theirs, expected) = (rows, rows, rows)
+            for index in rows.indices {
+                let way = next(4)
+                if way == 1 || way == 3 { theirs[index] = "t\(index)"; expected[index] = theirs[index] }
+                if way == 2 || way == 3 { mine[index] = "m\(index)"; expected[index] = mine[index] }
+            }
+            func text(_ rows: [String]) -> String { rows.map { round % 2 == 0 ? $0 : "- " + $0 }.joined(separator: round % 2 == 0 ? "\n\n" : "\n") }
+            XCTAssertEqual(ArtifactDoc.merged(base: text(rows), mine: text(mine), theirs: text(theirs)), text(expected), "\(round)")
+        }
+    }
+
     func testBothAddAtTheSamePlace() {
         XCTAssertEqual(merged(("End.", "End.\n\nMine."), ("End.", "End.\n\nTheirs.")), base + "\n\nMine.\n\nTheirs.")
     }
