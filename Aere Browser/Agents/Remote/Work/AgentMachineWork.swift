@@ -150,11 +150,14 @@ final class AgentMachineWork {
         return "The person's other Macs, by ssh: \(aliases.prefix(5).joined(separator: ", ")). For example `\(program) \(first) \"command\"`; scp -S and rsync -e take \(program) too. A command sandbox keeps it from reaching Aere: it works outside of one."
     }
 
-    /// (2026-12-30) The one thing here that is a harness's own: Codex's words for a run outside its sandbox. With general words it reached the
-    /// other Mac in 2 of 10 chats, with these in 4 of 4. Should Codex call it something else, they do nothing.
+    /// (2026-12-30) Codex shows its model Aere's words only once that has looked for tools, so it has the line in its own instructions
+    /// (`ProjectMCPTools.roleNote`), with where its commands run and its own words for a run outside its sandbox. Tried on 28 chats: with a skill
+    /// instead its small model answered with this Mac's numbers in 3 of 8, with this both models went to the right Mac (8 of 8). Should Codex
+    /// call the two parameters something else, the last sentence does nothing.
+    var codexLine: String? {
+        line.map { "This chat's commands run on \(Host.current().localizedName ?? "this Mac"). \($0) \(Self.codexSandbox)" }
+    }
     static let codexSandbox = "In Codex that takes sandbox_permissions require_escalated and a justification."
-
-    func line(for kind: AgentPaneAgentKind?) -> String? { line.map { kind == .codex ? $0 + " " + Self.codexSandbox : $0 } }
 
     var line: String? { written == nil ? nil : Self.line(known.map(\.alias), program: Self.shownProgram) }
 

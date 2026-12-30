@@ -107,7 +107,8 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     public var addedFolders: [URL] = []
     /// (2026-12-17, Sanskar's pick) A fixed note about the chat's role in an Aere project, for an agent that reads Aere's
     /// MCP notes but doesn't act on them (Codex): sent as its developer instructions, before the person's own. Nil for
-    /// every other agent and outside a project. Never anything the person or a page wrote.
+    /// every other agent. (2026-12-30) Also which other Macs agents may work on, in any chat while there is one. Never
+    /// anything the person or a page wrote, but for those Macs' names.
     public var roleNote: String?
 
     /// (Project skills, 2026-12-22) The folder that holds the project's own skills (a folder with a SKILL.md each), for an

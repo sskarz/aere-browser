@@ -150,10 +150,14 @@ enum ProjectMCPTools {
     /// never acted on them (0 of 21 probe runs; see `AgentChatSessionOptions.roleNote`), so a Codex project chat also gets
     /// this fixed two-sentence note as its developer instructions. Nil for every other agent, outside a project and for the
     /// background tidy. Fixed text, nothing the person or a page wrote.
+    ///
+    /// (2026-12-30, agents on other machines) While another Mac lets agents in, every Codex chat is also told which there are and where its
+    /// own commands run (`AgentMachineWork.codexLine`): without that its small model took this Mac for the other one.
     static func roleNote(for id: AgentSessionID?, kind: AgentPaneAgentKind) -> String? {
-        guard kind == .codex, !ProjectMemoryTidy.isTidy(id), let id, let chat = ProjectSpaces.chat(withSession: id),
-              chat.projectSpaceID != nil else { return nil }
-        return chat.isCoordinator ? coordinatorNote(answers: ProjectAnswers.isAllowed) : threadNote
+        guard kind == .codex, !ProjectMemoryTidy.isTidy(id), let id, let chat = ProjectSpaces.chat(withSession: id) else { return nil }
+        let role = chat.projectSpaceID == nil ? nil : chat.isCoordinator ? coordinatorNote(answers: ProjectAnswers.isAllowed) : threadNote
+        let parts = [role, AgentMachineWork.shared.codexLine].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 
     /// (2026-12-24) With one more sentence while the person lets their projects answer each other (`ProjectAnswers.roleNote`).

@@ -265,10 +265,9 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         XCTAssertTrue(line.hasPrefix("The person's other Macs, by ssh: mac-mini. "), line)
         // (Without the place of the program, which is long in a test.)
         XCTAssertLessThan(line.replacingOccurrences(of: AgentMachineWork.program.path, with: "").count, 200)
-        // Codex's own words are for Codex alone.
-        XCTAssertEqual(work.line(for: .claude), line)
-        XCTAssertEqual(work.line(for: nil), line)
-        XCTAssertEqual(work.line(for: .codex), line + " " + AgentMachineWork.codexSandbox)
+        // Codex alone has it in its own instructions, with where its commands run.
+        let codex = try XCTUnwrap(work.codexLine)
+        XCTAssertTrue(codex.hasPrefix("This chat's commands run on ") && codex.hasSuffix(line + " " + AgentMachineWork.codexSandbox), codex)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: AgentMachineWork.program.path)[.posixPermissions] as? Int, 0o700)
         mac.says(isConnected: false)
         XCTAssertEqual(work.line, line)
@@ -380,22 +379,17 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         XCTAssertNil(work.name(ofAlias: "virtual-mac-2"))
     }
 
-    /// Antigravity shows its model only what skills there are, and Codex their names.
-    func testAntigravityAndCodexHaveItAsASkillWhileThereIsOne() async throws {
+    /// Antigravity shows its model only what skills there are.
+    func testAntigravityHasItAsASkillWhileThereIsOne() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-skill-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
-        OtherMacsSkill.install(for: .claude, home: home)
+        for kind in [AgentPaneAgentKind.claude, .codex] { OtherMacsSkill.install(for: kind, home: home) }
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path), [])
-        for (kind, folder) in [(AgentPaneAgentKind.antigravity, ".gemini"), (.codex, ".agents")] {
-            let file = home.appendingPathComponent("\(folder)/skills/ssh-to-the-persons-other-computers-macbook-mac-mini-imac/SKILL.md")
-            OtherMacsSkill.install(for: kind, home: home)
-            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), OtherMacsSkill.text)
-        }
+        OtherMacsSkill.install(for: .antigravity, home: home)
+        XCTAssertEqual(try String(contentsOf: home.appendingPathComponent(".gemini/skills/aere-other-macs/SKILL.md"), encoding: .utf8), OtherMacsSkill.text)
         OtherMacsSkill.remove(home: home)
-        for folder in [".gemini", ".agents"] {
-            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("\(folder)/skills").path), [])
-        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent(".gemini/skills").path), [])
         let description = try XCTUnwrap(OtherMacsSkill.text.components(separatedBy: "\n").first { $0.hasPrefix("description: ") })
         XCTAssertLessThanOrEqual(description.count, ProjectSkill.maxDescriptionCharacters)
         // YAML: nothing in it reads as another key.

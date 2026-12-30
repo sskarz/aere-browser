@@ -15,15 +15,16 @@ port, no new tool, and nothing of the agent's or the person's own `ssh` is chang
 ## What an agent sees
 
 One line at the end of its instructions (`AgentMachineWork.line`), only while the person has such a Mac: which there are, and how a command
-looks. Two agents don't show that to their model by themselves, so they get a skill (`OtherMacsSkill`), written when a chat starts and removed
-with the last such Mac: Antigravity shows only what skills there are, and Codex shows Aere's words only once its model has looked for tools, and
-of a skill often no more than its name, so the name says what it is for. The line stays the same while a Mac is away, so that instructions an agent keeps don't change with every lost line. What goes wrong is said on
+looks. Two agents don't show that to their model by themselves. Antigravity shows only what skills there are, so it gets one
+(`OtherMacsSkill`), written when a chat starts and removed with the last such Mac. Codex shows Aere's words only once its model has looked for
+tools, so it has the line in its own instructions, with where its commands run (`AgentMachineWork.codexLine`, by way of the note its project
+chats have): with a skill instead its small model answered with this Mac's numbers in 3 of 8 chats. The line stays the same while a Mac is away, so that instructions an agent keeps don't change with every lost line. What goes wrong is said on
 `ssh`'s own error output, as what is so: no answer yet, a no, not connected. After a no, or no answer for 90 seconds, `ssh` ends; an answer that
 comes later reaches the agent as a message that says it is from Aere. A name that isn't known is answered with those that are.
 
 In a sandbox that keeps commands from Aere's socket (Codex and Antigravity in Auto) `ssh` says that it is the sandbox. The agent then asks for a
 run outside of it as it does for any other command: Aere changes no sandbox. Codex is told by which words it asks for that
-(`AgentMachineWork.codexSandbox`), in its line and in the skill: with general words it gave up at the sandbox.
+(`AgentMachineWork.codexSandbox`): with general words it gave up at the sandbox.
 
 ## Who may
 
