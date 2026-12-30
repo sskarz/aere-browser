@@ -175,6 +175,43 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(skipped)
     }
 
+    /// (2026-12-29) Notes that came while a coordinator's questions were open go to it when the person skips them all: no turn follows
+    /// whose end would send them.
+    func testNotesReachACoordinatorWhoseQuestionsWereSkipped() async throws {
+        let rig = paneRig()
+        let (controller, _, space) = try inboxProject("skipped-questions-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "[later-questions] idle")
+        _ = await waitUntil(timeout: 8) { coordinator.phase == .ready && coordinator.pendingPermission != nil }
+        let client = try XCTUnwrap(rig.launcher.clients.first)
+        func isTold() -> Bool { client.prompts.contains { if case .text(let text)? = $0.first { text.contains("thread update") } else { false } } }
+        let thread = try await startPersonThread(controller, space.id, task: "Tidy the README")
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && !ProjectInbox.waitingNotes(in: space.id).isEmpty }
+        XCTAssertFalse(isTold(), "it waits for the person's answer")
+        for _ in 0..<2 {
+            guard let request = coordinator.pendingPermission else { break }
+            coordinator.answerPermission(requestID: request.id, optionID: AgentChatQuestion.skipID)
+            _ = await waitUntil(timeout: 3) { coordinator.pendingPermission?.id != request.id }
+        }
+        XCTAssertNil(coordinator.pendingPermission)
+        let told = await waitUntil(timeout: 8) { isTold() }
+        XCTAssertTrue(told)
+    }
+
+    /// (2026-12-29) A thread of the coordinator's whose agent can't start: the coordinator was told that it starts, so it hears that it
+    /// didn't, once.
+    func testTheCoordinatorHearsOfAThreadThatCouldNotStart() async throws {
+        let rig = paneRig()
+        let (controller, _, space) = try inboxProject("no-start-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "[slow] Plan it")
+        rig.launcher.startErrorsByKind[.claude] = .launchFailed("The agent stopped (exit 1).")
+        _ = await projectCall(try projectMCP(coordinator), "start_thread", ["pass_on": "none", "agent": "claude", "title": "README", "task": "Tidy the README"])
+        func notes() -> [String] { ProjectInbox.waitingNotes(in: space.id) }
+        let told = await waitUntil(timeout: 8) { !notes().isEmpty }
+        XCTAssertTrue(told)
+        XCTAssertEqual(notes().count, 1, "\(notes())")
+        XCTAssertTrue(notes().first?.contains("exit 1") == true, "\(notes())")
+    }
+
     /// (Second review) A quiet command sent while the thread's background work was still to be told doesn't swallow it:
     /// the command's turn takes that work over, so its end is told.
     func testAQuietCommandDoesNotSwallowWorkWaitingInTheBackground() async throws {

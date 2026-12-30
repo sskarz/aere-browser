@@ -61,7 +61,7 @@ final class ArtifactCanvas {
         let open = all.allObjects.filter(\.isReady)
         var left = open.count
         for canvas in open {
-            canvas.saved {
+            canvas.saved {  // (within a few seconds, also when its page hangs: `call`)
                 left -= 1
                 if left == 0 { done() }
             }

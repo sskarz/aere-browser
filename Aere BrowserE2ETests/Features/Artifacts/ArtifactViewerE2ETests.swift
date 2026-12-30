@@ -118,6 +118,45 @@ final class ArtifactViewerE2ETests: AereE2ETestCase {
         XCTAssertEqual(again, whole, accuracy: 0.001)
     }
 
+    /// (2026-12-29) What was changed in a design a moment before ⌘Q is stored before Aere quits; a page that hangs doesn't hold it up.
+    func testQuittingWaitsForTheLastChangeOfADesign() async throws {
+        let browser = try browser
+        let files = ["cart.html": Data("<!doctype html><h1>Cart</h1>".utf8)]
+        let design = try await AereArtifacts.create(title: "Shop", kind: .design, summary: "", payload: ArtifactFiles.settled(design: files), by: maker(browser))
+        browser.openArtifactTab(design.id)
+        let surface = try XCTUnwrap((browser.selectedTab as? ArtifactTab)?.viewer?.surface)
+        let isReady = await waitUntil(timeout: 10) { surface.canvas?.isReady == true }
+        XCTAssertTrue(isReady)
+        let canvas = try XCTUnwrap(surface.canvas)
+        func words() async throws -> String {
+            let latest = try XCTUnwrap(AereArtifacts.artifact(design.id)?.latestVersion)
+            let row = try XCTUnwrap(AereArtifacts.version(latest, of: design.id))
+            let payload = try ArtifactFiles.payload(of: design.id, version: latest, entry: row.entry, storage: AereArtifacts.storage)
+            return String(decoding: payload.files[ArtifactDesign.file] ?? Data(), as: UTF8.self)
+        }
+        func quit() async -> Bool {
+            var isDone = false
+            XCTAssertTrue(ArtifactCanvas.saveAllForQuit { isDone = true })
+            XCTAssertFalse(isDone, "it answers later")
+            return await waitUntil(timeout: 4) { isDone }
+        }
+        // As the person's own hand adds a note, a moment ago.
+        _ = try await canvas.view.callAsyncJavaScript("""
+            canvas.addNote(10, 10);
+            const area = document.querySelector('.note textarea');
+            area.value = 'Bigger, please';
+            area.dispatchEvent(new Event('input'));
+            """, contentWorld: .page)
+        let isStored = await quit()
+        XCTAssertTrue(isStored)
+        let kept = try await words()
+        XCTAssertTrue(kept.contains("Bigger, please"), kept)
+
+        canvas.view.evaluateJavaScript("{ const end = Date.now() + 5000; while (Date.now() < end); }", completionHandler: nil)
+        let isLetGo = await quit()
+        XCTAssertTrue(isLetGo)
+    }
+
     /// (Managing things) At once, with Undo and no question. Its menus are in the standard order, with Rename.
     func testDeletingHidesAndUndoes() async throws {
         let browser = try browser

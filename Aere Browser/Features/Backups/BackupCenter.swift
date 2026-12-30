@@ -365,8 +365,8 @@ final class BackupCenter {
     }
     private static let savedTabsCleanKey = "aere.backups.savedTabsClean"
 
-    /// Which settings go into a backup and come back with one. Not the backups' own, which a restore must not undo, nor (2026-12-29) which
-    /// Macs and iPhones may come in here: one that was removed would be let in again.
+    /// Which settings go into a backup and come back with one. Not the backups' own, which a restore must not undo, nor (2026-12-29) this
+    /// Mac's paired Macs and iPhones: they are as they are now.
     static func isBackedUp(_ key: String) -> Bool {
         key.hasPrefix("aere.") && !key.hasPrefix("aere.backups.") && key != RemoteHost.sharingKey && key != RemoteHost.devicesKey
     }

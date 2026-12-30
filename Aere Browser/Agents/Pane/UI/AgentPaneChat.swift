@@ -2418,9 +2418,9 @@ final class AgentPaneChat {
         }
     }
 
-    /// (PR 4) Changes the card `id` in place.
     func shows(card id: UUID) -> Bool { entries.contains { if case .card(let card) = $0.kind { card.id == id } else { false } } }
 
+    /// (PR 4) Changes the card `id` in place.
     func updateCard(_ id: UUID, _ change: (inout AgentPaneCard) -> Void) {
         guard let index = entries.firstIndex(where: { if case .card(let card) = $0.kind { card.id == id } else { false } }),
               case .card(var card) = entries[index].kind else { return }

@@ -435,6 +435,7 @@ extension AgentPaneE2ETests {
         }
         let site = try XCTUnwrap(ProjectSpaces.coordinator(in: other.id))
         XCTAssertEqual(said(site, from: source), ["Update the page"])
+        XCTAssertTrue(site.isBegunElsewhere, "the person didn't start it")
         XCTAssertEqual(rig.launcher.clients.count, programs + 1)
         XCTAssertTrue(controller.agentPaneController.chat === browser, "the person's screen stays where it was")
         // It is the project's coordinator from now on: the person finds it there, and the next message goes to it.

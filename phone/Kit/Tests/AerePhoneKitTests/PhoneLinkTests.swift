@@ -239,6 +239,27 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(link.draft(project: project, chat: chat), "Third\n\nMeanwhile")
     }
 
+    /// It says which question was on this screen when it was written: one that comes up while it waits isn't what it answers.
+    @MainActor func testAMessageSaysWhatWasAsked() async {
+        let mac = FakeMac(), link = known(mac)
+        func asked() -> [String?] { mac.requests.compactMap { if case .send(_, _, _, _, _, _, let asked) = $0 { .some(asked) } else { nil } } }
+        link.wake()
+        link.watch(chat)
+        await wait("open") { link.chats[self.chat] != nil }
+        link.sleep()
+        link.send("Yes", project: project, chat: chat)
+        var chat = talk(1)
+        chat.state.ask = question("q1")
+        mac[\.chats] = [self.chat: chat]
+        link.wake()
+        await wait("asks") { link.chats[self.chat]?.state.ask?.id == "q1" }
+        link.sendAgain(link.outgoing[0].id)
+        await wait("arrived") { link.outgoing.isEmpty }
+        link.send("The second one", project: project, chat: self.chat)
+        await wait("arrived too") { link.outgoing.isEmpty }
+        XCTAssertEqual(asked(), ["", "q1"])
+    }
+
     /// After two minutes, also where the next try to connect is most of a minute away then.
     @MainActor func testAMessageIsGivenUpOnTimeBetweenTwoTries() async {
         let mac = FakeMac(), link = known(mac), second = 0.02
