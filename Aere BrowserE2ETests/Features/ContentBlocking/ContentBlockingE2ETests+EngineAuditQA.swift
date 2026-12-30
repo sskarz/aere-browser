@@ -427,7 +427,9 @@ extension ContentBlockingE2ETests {
         XCTAssertTrue(active, "\(context): lists active (phase \(services.filterLists.phase))")
         XCTAssertEqual(services.filterLists.phase, .ready, "\(context): phase")
         XCTAssertNil(services.filterListsError, "\(context): no lingering compile error in the card")
-        XCTAssertFalse(services.filterLists.planIsCachePlaceholder, "\(context): the placeholder was replaced")
+        // (The cached rules can be compiled, and block, a moment before the full conversion takes their place.)
+        let isReplaced = await waitUntil(timeout: 20) { !services.filterLists.planIsCachePlaceholder && services.filterLists.phase == .ready }
+        XCTAssertTrue(isReplaced, "\(context): the placeholder was replaced")
         // A relaunched session wakes its restored selection 0.5 s after launch; that reload of the previous
         // run's page also requests the control iframe and would be counted in this load's delta.
         try await Task.sleep(for: .milliseconds(1500))
