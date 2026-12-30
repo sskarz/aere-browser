@@ -151,6 +151,36 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(mac.texts(chat, "user").last, "say back")
     }
 
+    /// Bug class (2026-12-29): what a helper wrote and did cut the agent's answer into pieces.
+    func testAnAgentsHelpersDontCutItsAnswer() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, "helper No valid coupon code.")
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat) == ["No valid coupon code."] }, "\(mac.texts(chat))")
+        let rows = mac.chats[chat]?.entries ?? []
+        XCTAssertEqual(rows.map(\.kind), ["user", "activity", "agent"])
+        XCTAssertEqual(rows.dropFirst().first?.activity?.tools.map(\.status), ["completed"])
+        XCTAssertEqual(rows.dropFirst().first?.activity?.isRunning, false)
+        XCTAssertEqual(rows.dropFirst().first?.activity?.thought, "")
+        // Into the steps there are, which then say what came of it.
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "helped None at all.") })
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).last == "None at all." }, "\(mac.texts(chat))")
+        let later = (mac.chats[chat]?.entries ?? []).suffix(3)
+        XCTAssertEqual(later.map(\.kind), ["user", "activity", "agent"])
+        let steps = later.dropFirst().first
+        XCTAssertEqual(steps?.activity?.tools.map(\.status), ["completed", "failed"])
+        XCTAssertEqual(steps?.text.contains("1 failed"), true, steps?.text ?? "")
+    }
+
+    /// Bug class (2026-12-29): what an agent said outside a turn of the person's stood there in a row for each chunk.
+    func testWhatAnAgentSaysAfterItsTurnIsOneAnswer() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, "later The helpers are done.")
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "And more. " }, "\(mac.texts(chat))")
+        XCTAssertEqual(mac.texts(chat), ["sent", "The helpers are done. ", "And more. "])
+    }
+
     func testAnAgentWithoutItsOldSessionIsToldWhatWasSaid() throws {
         machine = try Machine()
         let identity = RemoteIdentity()

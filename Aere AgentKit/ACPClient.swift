@@ -1116,10 +1116,17 @@ public actor ACPClient: AgentChatClient {
         }
         guard (params["sessionId"] as? String) == sessionID || sessionID == nil,
               let update = params["update"] as? [String: Any], let kind = update["sessionUpdate"] as? String else { return }
+        // (2026-12-29) What a helper writes and thinks is for the agent that sent it, not part of the answer. Only its steps are shown.
+        if Self.isByHelper(update), !["tool_call", "tool_call_update"].contains(kind) { return }
         switch kind {
         case "agent_message_chunk":
             if let text = Self.text(of: update["content"]), !text.isEmpty {
                 turnShown += 1
+                // Another message than the last words': two that follow each other would read as one sentence.
+                if let id = update["messageId"] as? String {
+                    if let before = writtenMessage, before != id { continuation.yield(.messageEnded) }
+                    writtenMessage = id
+                }
                 continuation.yield(.messageChunk(text))
             } else if let media = AgentChatMedia.block(update["content"]) {
                 turnShown += 1
@@ -1250,6 +1257,16 @@ public actor ACPClient: AgentChatClient {
         planEdits.remove(id)
     }
 
+    /// The message the agent's last words belong to, where the agent says it (OpenCode and Claude Code do).
+    private var writtenMessage: String?
+
+    /// OpenCode and Claude Code send what the agent's helpers do in the agent's own session, with their mark on it.
+    private nonisolated static func isByHelper(_ update: [String: Any]) -> Bool {
+        guard let meta = update["_meta"] as? [String: Any] else { return false }
+        return meta["opencode/child-session"] is [String: Any]
+            || ((meta["claudeCode"] as? [String: Any])?["parentToolUseId"] as? String)?.isEmpty == false
+    }
+
     /// The tool call with `id` after applying the fields `update` carries (updates carry only what changed).
     private func merged(_ id: String, from update: [String: Any]) -> AgentChatToolCall {
         var call = toolCalls[id] ?? AgentChatToolCall(id: id, title: "", kind: "other", status: .pending)
@@ -1261,6 +1278,7 @@ public actor ACPClient: AgentChatClient {
             if let tool = claude["toolName"] as? String { call.isHelper = ["Agent", "Task"].contains(tool) }
             if let helper = claude["parentToolUseId"] as? String, !helper.isEmpty { call.helper = String(helper.prefix(200)) }
         }
+        if Self.isByHelper(update) { call.isByHelper = true }
         if call.kind != "switch_mode" { call.plan = nil }
         switch update["status"] as? String {
         case "pending": call.status = .pending
