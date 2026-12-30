@@ -31,7 +31,11 @@ final class ScreenHands {
     }
     private static var known: (at: TimeInterval, isAllowed: Bool)?
     /// macOS asks the person at this Mac, once: right after they allowed it, not when the device comes.
-    static func askSystem() { if !AereLaunchOptions.current.isXCTestHost, !isAllowed { CGRequestPostEventAccess() } }
+    /// (`CGRequestPostEventAccess` asks too, but where it doesn't, Aere isn't in the list of System Settings either. After this it always is.)
+    static func askSystem() {
+        guard !AereLaunchOptions.current.isXCTestHost, !isAllowed else { return }
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
 
     /// Whether a question about the devices themselves may be answered now. Not for a moment after a device did something here, whatever presses
     /// then: a script it started, VoiceOver, or the person's own click on what it moved the pointer to. While a device may use this screen, only this
