@@ -15,6 +15,8 @@ enum RemoteHostKeys {
     /// As they were last read (listing them asks the person nothing). Missing: not yet.
     private static var shown: [AgentPaneAgentKind: RemoteKeys] = [:]
     private static var isAsking = false, asksAgain = false
+    /// Whose OpenCode keys the phones were shown: a press there means these, whatever window is used here meanwhile.
+    private static var shownProfile: UUID?
 
     static func now(of kind: AgentPaneAgentKind) -> RemoteKeys? { shown[kind] }
 
@@ -25,6 +27,7 @@ enum RemoteHostKeys {
         if let profile = RemoteHostProjects.profile {
             let rows = await AgentCredentials.shared.keyRows(profileID: profile)
             let profiles = AereAppController.shared.workspace?.visibleProfiles ?? []
+            shownProfile = profile
             shown[.opencode] = RemoteKeys(services: services(rows), profile: profiles.count > 1 ? profiles.first { $0.id == profile }?.name : nil)
         }
         for kind in AgentOwnKey.kinds where AgentOwnKey.isHandedOver(to: kind) {
@@ -95,7 +98,11 @@ enum RemoteHostKeys {
 
     static func change(_ change: RemoteKeyChange) async -> RemoteKeyAnswer {
         if let answer = await changeSignIn(change) { return answer }
-        guard let profile = RemoteHostProjects.profile else { return .init(problem: "Aere has no window open on that Mac.") }
+        guard let profile = shownProfile ?? RemoteHostProjects.profile else { return .init(problem: "Aere has no window open on that Mac.") }
+        guard AereAppController.shared.workspace?.visibleProfiles.contains(where: { $0.id == profile }) != false else {
+            await look()
+            return .init(problem: "These keys\u{2019} profile isn\u{2019}t there any more.")
+        }
         let credentials = AgentCredentials.shared
         switch change {
         case .remove(let agent, let id):

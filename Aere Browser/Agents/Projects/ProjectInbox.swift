@@ -538,8 +538,11 @@ enum ProjectInbox {
     /// A thread's delete was undone: what was held about it may go.
     static func threadCameBack(in project: UUID) { scheduleDelivery(project, after: batchDelay) }
 
-    /// It took a new version of its agent, and no turn follows whose end would send what came meanwhile.
-    static func coordinatorIsBack(in project: UUID) { scheduleDelivery(project, after: .zero) }
+    /// It took a new version of its agent, or its questions were skipped, and no turn follows whose end would send what came meanwhile.
+    static func coordinatorIsBack(in project: UUID) {
+        scheduleDelivery(project, after: .zero)
+        checkOwed(project, after: tellSettle)
+    }
 
     /// Sends the waiting notes as one message when the coordinator is idle (else they wait for its turn to end).
     @discardableResult

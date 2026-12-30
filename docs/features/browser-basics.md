@@ -29,7 +29,7 @@ Printing is in [printing.md](printing.md), downloads in [downloads-menu.md](down
 | ⌘ keys with no page in the view | Go to the menu bar. WebKit took them and asked nobody: ⌘Q did nothing on a crashed page or an empty tab | `AereWebView.performKeyEquivalent` |
 | The name of a PDF's tab | The file's name, unless it has a title | `TabWebState.fileName` |
 | Find in a PDF | "Found" or "No matches": WebKit doesn't say how many. Before, it always said "No matches" | `FindSession.isUncounted` |
-| Quitting while something downloads | It is paused first and waits in the list for the next launch. Before, a cut-off file stayed under its real name, in no list. A download that can't be asked for again, or of a private window, is cancelled and leaves nothing. The quit waits for this, 3 seconds at most | `DownloadCenter.stopForQuit`, `AereAppDelegate.putDownloadsAway` |
+| Quitting while something downloads | It is paused first and waits in the list for the next launch. Before, a cut-off file stayed under its real name, in no list. A download that can't be asked for again, or of a private window, is cancelled and leaves nothing. The quit waits for this, 3 seconds at most | `DownloadCenter.stopForQuit`, `AereAppDelegate.putWorkAway` |
 | Misspelled words are underlined while typing | WebKit's own switch, on unless the person turned it off (Edit ▸ Spelling and Grammar) | `WebKitTabEngine.registerPageDefaults` |
 | Save in the bar of an open PDF | A download like any other: list, notice, folder or "Ask where to save" | `_webView:saveDataToFile:…`, `DownloadCenter.save` |
 | A site asks where you are | The same card as for the camera. On macOS 26 every site was refused before | `_webView:requestGeolocationPermissionForOrigin:…` |

@@ -108,9 +108,12 @@ final class AgentPaneSwitch {
 struct AgentPaneAfar: Equatable {
     var text: String
     var files: [AgentPaneAttachment]
-    init(_ text: String, files: [AgentPaneAttachment] = []) {
+    /// The question that was on that device's screen (`RemoteRequest.send`).
+    var asked: String?
+    init(_ text: String, files: [AgentPaneAttachment] = [], asked: String? = nil) {
         self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         self.files = files
+        self.asked = asked
     }
 }
 
@@ -855,7 +858,7 @@ final class AgentPaneChat {
     private(set) var unsentText: String?
     /// The person's words in `contentAfterWake` (nil when that message is someone else's).
     private var textAfterWake: String?
-    /// `contentAfterWake` is an answer to Codex's questions (`codexAnswerSource`).
+    /// `contentAfterWake` is the person's answer to a question (`codexAnswerSource`, `aereAnswerSource`).
     private var answerAfterWake = false
     /// (Review) The person's files that went with `contentAfterWake`: back in the box if it can't wake.
     private var filesAfterWake: [AgentPaneAttachment] = []
@@ -2416,6 +2419,8 @@ final class AgentPaneChat {
     }
 
     /// (PR 4) Changes the card `id` in place.
+    func shows(card id: UUID) -> Bool { entries.contains { if case .card(let card) = $0.kind { card.id == id } else { false } } }
+
     func updateCard(_ id: UUID, _ change: (inout AgentPaneCard) -> Void) {
         guard let index = entries.firstIndex(where: { if case .card(let card) = $0.kind { card.id == id } else { false } }),
               case .card(var card) = entries[index].kind else { return }
@@ -3372,7 +3377,7 @@ final class AgentPaneChat {
             let wrote = Self.isThePersonsText(text, files: files)
             textAfterWake = persons && wrote && fromAfar.isEmpty ? text : nil
             afarAfterWake = fromAfar
-            answerAfterWake = from == Self.codexAnswerSource
+            answerAfterWake = from == Self.codexAnswerSource || from == Self.aereAnswerSource
             // (Review) Their files come back too if it can't wake (they stay on disk until the chat closes).
             filesAfterWake = persons && fromAfar.isEmpty ? files : []
             wake()
@@ -3813,10 +3818,12 @@ final class AgentPaneChat {
     }
 
     /// `text` came from another device: it answers what has been up long enough to be read there and answered. One sent just before the
-    /// question came was written for something else.
-    func question(forMessageFromAfar text: String) -> AgentChatPermissionRequest? {
-        guard AgentChatQuestion.canBeAnswer(text), ProcessInfo.processInfo.systemUptime - pendingSince >= Self.afarReadingTime else { return nil }
-        return questionForMessage
+    /// question came was written for something else. `asked`: what that device says was in front of the person (`RemoteRequest.send`); a
+    /// message can wait there for the line, or for its pictures.
+    func question(forMessageFromAfar text: String, asked: String? = nil) -> AgentChatPermissionRequest? {
+        guard AgentChatQuestion.canBeAnswer(text), let request = questionForMessage else { return nil }
+        if let asked { return request.id == asked ? request : nil }
+        return ProcessInfo.processInfo.systemUptime - pendingSince >= Self.afarReadingTime ? request : nil
     }
     static var afarReadingTime: TimeInterval = 2
 
@@ -4135,6 +4142,8 @@ final class AgentPaneChat {
         guard let raw = open.asked.reply(open.run.answers), let text = AgentChatAsked.readable(raw) else {
             // No turn follows whose end would be told.
             if endWaitsForAnswer, phase == .ready, !needsAnswer { ProjectInbox.turnEnded(self, outcome: .finished) }
+            // (2026-12-29) Nor one that would send a coordinator what waited meanwhile.
+            else if isCoordinator, !needsAnswer, let project = projectSpaceID { ProjectInbox.coordinatorIsBack(in: project) }
             return
         }
         sendCardAnswer(text, raw: raw)
@@ -5775,7 +5784,7 @@ final class AgentPaneChat {
     private func mayStartNow() async -> Bool {
         let isThePersons = contentAfterWake != nil
             ? textAfterWake != nil || !afarAfterWake.isEmpty || !filesAfterWake.isEmpty || answerAfterWake
-            : queuedMessages.first.map { Self.isThePersons($0.from) || $0.from == Self.codexAnswerSource } ?? true
+            : queuedMessages.first.map { Self.isThePersons($0.from) || $0.from == Self.codexAnswerSource || $0.from == Self.aereAnswerSource } ?? true
         guard projectSpaceID != nil, !isCoordinator, !isThePersons, startPlace == nil else { return true }
         let place = AgentRunSlots.StartPlace()
         startPlace = place
@@ -6510,6 +6519,8 @@ final class AgentPaneChat {
 
     private func fail(_ reason: String) {
         guard phase != .closed else { return }
+        // (2026-12-29) The coordinator was told that this thread starts, and would wait for it.
+        let isAwaited = phase == .starting && threadOrigin == .coordinator && !wokenForMessage && !isTakingOver && !isSetAside && !isBehind
         if phase == .starting, choice.kind == .claude { AgentPaneLauncher.shared.forgetOwnClaudeCode() }
         turnStartedAt = nil
         if showsSavedEntries { settleRestoredArtifacts() }
@@ -6544,6 +6555,7 @@ final class AgentPaneChat {
         whenItCantStart = []
         // (With another agent in its place the messages go to that one, or wait for Try again.)
         if !isTakingOver, !isSetAside, !isBehind { isTold.forEach { $0() } }
+        if isAwaited { ProjectInbox.turnEnded(self, outcome: .failed(reason)) }
         // (PR 97 review) A thread woken only to take a message, whose agent then couldn't start, goes back to sleep
         // (it doesn't hold one of the project's running places with nothing to show for it).
         if wokenForMessage {

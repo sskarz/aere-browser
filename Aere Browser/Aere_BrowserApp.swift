@@ -1778,28 +1778,36 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
 
     /// (Your Machines, step 3) With agents at work and the setting on, Aere leaves the screen instead once every page agreed.
     private static func askToQuit(reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
-        guard !isPuttingDownloadsAway else { return .terminateCancel }  // a second ⌘Q: the first one answers
+        guard !isPuttingWorkAway else { return .terminateCancel }  // a second ⌘Q: the first one answers
         let stays = KeepWorking.shared.staysWhenQuit
         let answer = AereAppController.shared.askPagesBeforeQuitting { allowed in
-            if allowed, !stays, putDownloadsAway(then: { reply(true) }) { return }
+            if allowed, !stays, putWorkAway(then: { reply(true) }) { return }
             reply(allowed && !stays)
             if allowed, stays { KeepWorking.shared.goAway() }
         }
         guard answer == .terminateNow else { return answer }
-        guard stays else { return putDownloadsAway(then: { reply(true) }) ? .terminateLater : .terminateNow }
+        guard stays else { return putWorkAway(then: { reply(true) }) ? .terminateLater : .terminateNow }
         KeepWorking.shared.goAway()
         return .terminateCancel
     }
 
-    /// (Basics) Running downloads are paused before Aere quits (`DownloadCenter.stopForQuit`). False with none.
-    private static func putDownloadsAway(then quit: @escaping @MainActor () -> Void) -> Bool {
-        isPuttingDownloadsAway = AereAppController.shared.engine.downloads.stopForQuit {
-            isPuttingDownloadsAway = false
+    /// (Basics) Running downloads are paused before Aere quits (`DownloadCenter.stopForQuit`), and what was changed in a design is saved.
+    /// False with neither.
+    private static func putWorkAway(then quit: @escaping @MainActor () -> Void) -> Bool {
+        var left = 0
+        // (Both answer later, never at once.)
+        let isDone: @MainActor () -> Void = {
+            left -= 1
+            guard left == 0 else { return }
+            isPuttingWorkAway = false
             quit()
         }
-        return isPuttingDownloadsAway
+        if AereAppController.shared.engine.downloads.stopForQuit(done: isDone) { left += 1 }
+        if ArtifactCanvas.saveAllForQuit(done: isDone) { left += 1 }
+        isPuttingWorkAway = left > 0
+        return isPuttingWorkAway
     }
-    private static var isPuttingDownloadsAway = false
+    private static var isPuttingWorkAway = false
 
     /// (Decisions 2026-12-13) Tests only: set, a real ⌘Q under the test host asks the pages as a quit does and hands the
     /// answer here (true: Aere would quit) instead of quitting.

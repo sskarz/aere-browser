@@ -276,9 +276,12 @@ final class SearchSuggestionsE2ETests: AereE2ETestCase {
         let startedBefore = suggestions.requestsStarted
         let cancelledBefore = suggestions.requestsCancelled
         panel = try openBar(in: browser)
-        for character in "rapid" {
+        for (index, character) in "rapid".enumerated() {
             driver.typeKeys(String(character), in: panel)
-            try await Task.sleep(for: .milliseconds(200))  // past the debounce: each text starts a request
+            // Each text but the first (one letter is never sent) starts a request: the next key comes once it is on its way.
+            // (A fixed pause was too short on a busy Mac: two keys in one debounce are one request less to cancel.)
+            let asked = await waitUntil(timeout: 3) { suggestions.requestsStarted - startedBefore >= index }
+            XCTAssertTrue(asked, "Key \(index + 1) started its request")
         }
         let last = await waitUntil(timeout: 4) { self.suggestionTitles(browser) == ["rapid one", "rapid two", "rapid three"] }
         XCTAssertTrue(last, "Only the last text's rows: \(suggestionTitles(browser))")
