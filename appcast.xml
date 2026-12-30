@@ -5,6 +5,19 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.58)</title>
+            <pubDate>Wed, 30 Dec 2026 18:16:08 +0000</pubDate>
+            <sparkle:version>2006</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.58</link>
+            <description sparkle:format="markdown"><![CDATA[A terminal on any of your Macs, slides and documents you can type in, and agents that work on your other Macs.
+
+⌘D pins a tab, a link shows where it goes, and History has your last pages.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.58/Aere-Browser-1.0.0-2006.dmg" length="53594015" type="application/octet-stream" sparkle:edSignature="h/E9+VgJ+qefyIeXBFAyHI2QafYV/sVSYIdlsvbOf/0cmX3kuLGbdYwrdTtfRn4PyqeFfRZKSMwmd6U+5uo0Dw=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.57)</title>
             <pubDate>Wed, 30 Dec 2026 05:40:21 +0000</pubDate>
             <sparkle:version>1992</sparkle:version>
@@ -120,19 +133,6 @@ Your Macs connect over Tailscale from the first press, and Check for Updates tri
 Projects can write to each other, older chats open right after launch, and a sleeping tab shows its page while it wakes.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.49/Aere-Browser-1.0.0-1414.dmg" length="38610008" type="application/octet-stream" sparkle:edSignature="yVRDy3iqc+kjw4/Uguli6uKvBXWMo0DFeO7mTH/EcU0EjpxVWAU0tqi+GS5uPbvrVf+zSoL3WwTR/hTWTEQwCA=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.48)</title>
-            <pubDate>Thu, 24 Dec 2026 15:07:39 +0000</pubDate>
-            <sparkle:version>1187</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.48</link>
-            <description sparkle:format="markdown"><![CDATA[Connect your Macs with one press, keep your Spaces the same on all of them with Sync, and see Aere move smoothly instead of popping.
-
-Every agent chat gets the project page's calmer look, and Arc's Spaces and Favorites come over even without the Arc app.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.48/Aere-Browser-1.0.0-1187.dmg" length="38277755" type="application/octet-stream" sparkle:edSignature="UD4wnsCQZVQzPf6/NVhu8KiO3oKyZ+vdf3s8oM8359vU/v9O2ecks0ueK220QFvovui+L4e3AyPz8UTyxcLtCQ=="/>
         </item>
     </channel>
 </rss>

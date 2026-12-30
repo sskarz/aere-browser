@@ -32,6 +32,10 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         public var y: Double
         /// Nil: as tall as its page.
         public var height: Double?
+        /// Its page isn't there yet, and nobody gave it a width: design.json goes on without one, so that the page can still say it.
+        public var awaitsWidth = false
+        /// Nobody gave it a place, and it stands beside one that awaits its width: design.json goes on without one, so that they don't overlap.
+        public var awaitsPlace = false
     }
 
     public struct Note: Equatable, Sendable, Identifiable {
@@ -69,13 +73,28 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
 
     // MARK: Reading
 
-    public init(reading data: Data?) {
-        var raw: [String: JSON] = [:]
-        if let data, data.count <= Most.bytes, case .object(let found)? = try? JSONDecoder().decode(JSON.self, from: data) { raw = found }
-        self.init(raw)
+    public init(reading data: Data?) { self.init(Self.raw(data)) }
+
+    /// As an agent hands it over: a frame that design.json gives no width is as wide as its page says it is made for.
+    public init(handedOver files: [String: Data]) { self.init(Self.raw(files[Self.file]), pages: files) }
+
+    private static func raw(_ data: Data?) -> [String: JSON] {
+        guard let data, data.count <= Most.bytes, case .object(let found)? = try? JSONDecoder().decode(JSON.self, from: data) else { return [:] }
+        return found
     }
 
-    private init(_ raw: [String: JSON]) {
+    /// The pages of `files`, as an agent hands them over, whose width neither design.json nor the page says: 1280 is Aere's.
+    public static func widthless(_ files: [String: Data]) -> [String] {
+        let frames = items(raw(files[file])["frames"], Most.frames)
+        // (A page listed twice is one frame, the first.)
+        let first = Dictionary(frames.compactMap { frame in frame["file"]?.text.map { ($0, frame) } }) { old, _ in old }
+        let given = Set(first.filter { $0.value["width"]?.number != nil }.keys)
+        var design = Self(handedOver: files)
+        if files[file] == nil { design.add(pages: files) }
+        return design.frames.map(\.file).filter { !given.contains($0) && files[$0].flatMap(width(of:)) == nil }
+    }
+
+    private init(_ raw: [String: JSON], pages: [String: Data]? = nil) {
         var taken = Set<String>(), files = Set<String>()
         var right = 0.0
         isSlides = raw["slides"] == .bool(true)
@@ -83,14 +102,17 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             guard let file = item["file"]?.text, Self.isFile(file), files.insert(file).inserted else { continue }
             let plain = Self.plainName(file)
             let id = Self.free(item["id"]?.text.flatMap { Self.isID($0) ? $0 : nil } ?? Self.id(from: plain), &taken)
-            let width = Self.whole(Self.number(item["width"], 40, Most.side) ?? 1_280)
+            let given = Self.number(item["width"], 40, Most.side)
+            let width = Self.whole(given ?? pages?[file].flatMap(Self.width(of:)) ?? 1_280)
+            let awaitsWidth = given == nil && pages.map { $0[file] == nil } ?? false
             var height: Double?
             if let given = item["height"], given != .null { height = Self.whole(Self.number(given, 40, Most.side) ?? 800) }
             let x = Self.whole(Self.number(item["x"], -Most.place, Most.place) ?? right)
             let y = Self.whole(Self.number(item["y"], -Most.place, Most.place) ?? 0)
             right = max(right, x + width + Self.gap)
             let name = Self.line(item["name"], Most.name)
-            frames.append(Frame(id: id, name: name.isEmpty ? plain : name, file: file, width: width, x: x, y: y, height: height))
+            frames.append(Frame(id: id, name: name.isEmpty ? plain : name, file: file, width: width, x: x, y: y, height: height, awaitsWidth: awaitsWidth,
+                                awaitsPlace: Self.number(item["x"], -Most.place, Most.place) == nil && frames.contains { $0.awaitsWidth }))
         }
         if isSlides { lineUp() }
         for item in isSlides ? [] : Self.items(raw["notes"], Most.notes) {
@@ -171,7 +193,8 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
     private var fields: [(name: String, items: [Fields])] {
         [("frames", frames.map { frame in
             let start: Fields = [("id", .string(frame.id)), ("name", .string(frame.name)), ("file", .string(frame.file))]
-            return isSlides ? start : start + [("width", .number(frame.width)), ("x", .number(frame.x)), ("y", .number(frame.y))]
+            return isSlides ? start : start + (frame.awaitsWidth ? [] : [("width", .number(frame.width))])
+                + (frame.awaitsPlace ? [] : [("x", .number(frame.x))]) + [("y", .number(frame.y))]
                 + (frame.height.map { [("height", .number($0))] } ?? [])
         }),
         ("notes", notes.map { note in
@@ -213,7 +236,7 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         let plain = Self.plainName(file)
         let given = Self.line(.string(name ?? ""), Most.name)
         frames.append(Frame(id: Self.free(Self.id(from: plain), &taken), name: given.isEmpty ? plain.prefix(1).uppercased() + plain.dropFirst() : given, file: file,
-                            width: width, x: frames.map { $0.x + $0.width + Self.gap }.max() ?? 0, y: frames.map(\.y).min() ?? 0, height: height))
+                            width: width, x: frames.map { $0.x + $0.width + Self.gap }.max() ?? 0, y: frames.map(\.y).min() ?? 0, height: height, awaitsPlace: frames.contains { $0.awaitsWidth }))
         if isSlides { lineUp() }
         return true
     }
@@ -261,8 +284,21 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         }
         // (One that has no page yet stays: its agent is still drawing it.)
         design.frames.removeAll { frame in files[frame.file] == nil && change.files.contains { $0.key == frame.file && $0.value == nil } }
+        design.wait(as: Self(handedOver: files))
         files[file] = design.data
         return files
+    }
+
+    /// The canvas writes a width and a place for every frame. Those that nobody gave, as in `stored`, still wait for their page; a height says that the person chose a size, and a pen's line was drawn where the frames stand.
+    private mutating func wait(as stored: Self) {
+        let given = self
+        for (k, frame) in frames.enumerated() {
+            guard let was = stored.frames.first(where: { $0.file == frame.file }) else { continue }
+            frames[k].awaitsWidth = was.awaitsWidth && was.width == frame.width && was.height == frame.height
+            frames[k].awaitsPlace = was.awaitsPlace && was.x == frame.x && lines.isEmpty
+        }
+        // (One it stands beside was moved: it stays where the person sees it.)
+        if Self(reading: data).frames.map(\.x) != given.frames.map(\.x) { for k in frames.indices { frames[k].awaitsPlace = false } }
     }
 
     /// `written`: the pages the person changed. A frame somebody else took away meanwhile stays with such a page.

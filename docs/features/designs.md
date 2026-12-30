@@ -10,6 +10,7 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 
 - **`design.json`** (`ArtifactDesign`, in AereAgentKit): `frames` (id, name, file, x, y, width, height; no height: as tall as its page), `notes`, `lines` (pen strokes), `dials`. One item to a line, so an agent can change one. Nothing in it is trusted: what can't be drawn is left out, and it never fails.
 - **Pages without a `design.json`** are set side by side.
+- **A frame without a width** is as wide as its page's viewport says (`<meta name="viewport" content="width=390">`), else 1280. The agent's answer to a whole design names those that are 1280 only for that; one page sent alone is as wide as the frame before it. A frame listed before it has a page stays without a width in `design.json` (drawn 1280 wide) until its page comes and says it (so does the place of one beside it that nobody gave a place), and the answer to that page says so if it doesn't.
 - **Dials** are the controls an agent makes for one design. A colour or a range is a CSS variable (`--accent`) in every frame; a switch or a choice is an attribute of `<html>` (`html[data-badge="on"]`).
 - **Between frames:** `<a href="pay.html">` or `data-goes-to="pay.html"`. The canvas draws them as links; Play follows them.
 - `design-cases.json` has the cases that the canvas (JavaScript) and the Kit (Swift) must read alike.
@@ -24,19 +25,18 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 | `ArtifactViewerView+Design.swift` | What the canvas and the viewer tell each other; Play |
 | `ArtifactDesignEdits.swift` | Versions: sittings, turns, joining |
 | `ArtifactDesignComments.swift` | Comments and their answers |
-| `ArtifactBuildSheet.swift` | Build This… |
+| `ArtifactBuild.swift` | A thread that builds a design, asked for by an older phone |
 | `ArtifactDrawing.swift` | A design drawn out of sight: pictures for agents and files, and what is wrong with a frame |
 | `ArtifactDesignExport.swift` | PNG, a folder of PNGs, PDF (a page for each frame), HTML, ZIP |
 | `../Remote/Host/RemoteHostArtifacts.swift` | What a phone gets of a design, and does to it |
 | `ArtifactPresenter.swift` | Slides on the whole screen |
 | `SlidesFile.swift` (AereAgentKit), `Canvas/slide-words.js` | The PowerPoint file, and the words of a slide for it |
-| `HouseStyle.swift` | The project's house style |
 
 ## The canvas
 
 - **Frames can't run anything.** Each is an iframe with `sandbox="allow-same-origin"` and no scripts, so the canvas can read and change it while nothing in it runs. The Content-Security-Policy is the artifacts' own.
 - **It hears everything itself.** WebKit calls no listener inside a frame without scripts, so the caret, the selection and the text field are the canvas's.
-- **To the app** (`webkit.messageHandlers.aereCanvas`, else `window.aereCanvasHost(json)`): `ready` with the design it shows, `changed {design, files, steps}` (an Undo counts -1), `picked`, `tool`, `escape`, `ask`, `askDials`, `fix`, `play`, `comment`, `free`, and for slides `slide` (the one shown now).
+- **To the app** (`webkit.messageHandlers.aereCanvas`, else `window.aereCanvasHost(json)`): `ready` with the design it shows, `changed {design, files, steps}` (an Undo counts -1), `picked`, `tool`, `escape`, `ask`, `fix`, `play`, `comment`, `free`, and for slides `slide` (the one shown now).
 - **From the app** (`window.aereCanvas`): `load(state)`, `comments(list)`, `openComment(id)`, `tool`, `undo`, `redo`, `fit`, `zoom`, `flush()`, `view()`, `dropPick()`, `waits()`.
 - **Nothing is taken from under the person's hands.** While they type, are in a field or hold something, `load` with other files answers false (as `waits()` answers true), and `free` comes when they are done, after their `changed`. The app gives what is stored then. What stands around a design (comments, that an agent works) is taken at once.
 - `document.documentElement.dataset.aereReady` is `1` once every frame stands.
@@ -75,9 +75,10 @@ The person types in a doc right where it is shown. The file stays plain Markdown
 
 - What an agent is told is what there is and how it fits together, never how to work or what looks good. An agent that makes no design carries only the kind and two inputs; the rest is in `designs.md` beside the `aere-artifacts` skill (`ArtifactSkill.designs`).
 - `create_artifact` with `kind: "design"` or `"slides"`; `update_artifact` with `file` replaces or adds one frame; `edit_artifact` with `file` changes a part, `design.json` included.
+- An agent reads what the person changed before it can write over it. A read that was cut (more than 60,000 characters) does not count: `edit_artifact` still changes such a file, since its edits fit only what is there.
 - `read_artifact` with `picture` answers with the frame drawn (or the whole canvas) and what is wrong with it: files that don't load, links that go nowhere, words that are cut off or hard to read.
 - A design opens by itself beside the chat that makes it, only while that chat is on screen and nothing else is open there.
-- **House style:** the ··· menu's "Use as House Style" makes a design the one a project's others follow. `list_artifacts` says which it is, and its colours stand on the canvas.
+- A new design can follow an earlier one: agents read its files (`read_artifact`). There is no button for it (Sanskar, 2026-12-30: what the models can do, they do).
 
 ## The person's words
 
@@ -89,9 +90,9 @@ The person types in a doc right where it is shown. The file stays plain Markdown
 
 One frame as the real page, in the artifacts' own strict view, with its scripts. Links to other frames go there; every other link asks as in any artifact. Esc or the button ends it.
 
-## Build This…
+## Building a design
 
-Share ▾ › Build This… starts a thread with the frames that are picked, in a project and with an agent the person chooses. The thread's first message names the design and its frames. A project's agents read only that project's artifacts, so a design goes into another project as a copy. Outside projects the design's own chat can build it.
+The person says it in the chat ("build this", with frames picked or not): what is picked goes along with the message, and the agent reads the design's files. There is no button for it (Sanskar, 2026-12-30: what the models can do, they do). A phone from before that still asks for it by its own request (`RemoteDesignEdit.build`), and the Mac starts the thread (`ArtifactBuildChoice`). An agent reads the designs of its own project or chat only: for another project the person exports it (Share) and hands it over.
 
 ## On the iPhone
 
@@ -100,7 +101,7 @@ The canvas (or a doc's page, `RemoteArtifact.isTypedIn`) is the Mac's own page, 
 - **`PhoneDesign`** (AerePhoneKit) hears the canvas and sends one change after the other (`RemoteDesignEdit`), each with the design it was made on, so that the Mac can join it with what an agent changed meanwhile. `RemoteArtifact.stamp` names what a version holds by now, `change` whose change made it: its own is on the canvas already, anything else is loaded into it in place. A change that couldn't be saved goes with the next one, or when the Mac is back, also when the screen has gone by then.
 - **On screen:** a message field, Play and Comment stand at the bottom; what is picked, its look and a comment open in a sheet there. While the Mac is away the design is only looked at.
 - **Play** (`PlayScreen`) is one frame as the real page, under an artifact page's rules, on the whole screen. Its links lead to the design's other frames and nowhere else. A frame drawn wider than the screen is fitted to it.
-- **Share** gives PNG (slides: PowerPoint), PDF and ZIP, made by the Mac (`ArtifactRules.exportFile`). **Build This…** is in the menu that holding the title or its card opens.
+- **Share** gives PNG (slides: PowerPoint), PDF and ZIP, made by the Mac (`ArtifactRules.exportFile`).
 - A Mac says that it takes changes (`RemoteProjects.changesDesigns`). With an older one a design can't be changed from the phone.
 
 ## Tests

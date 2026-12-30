@@ -117,19 +117,6 @@ nonisolated extension ManagedItems {
             ]
         ),
         .init(
-            name: "House style of a project",
-            found: "list_artifacts names it to the project’s agents; its colours stand on the canvas of the project’s designs.",
-            made: "Use as House Style in the ··· menu of a design.",
-            opened: "Click the design’s card.",
-            renamed: "As any artifact.",
-            closed: nil,
-            removed: "Stop Using as House Style in the same menu; the design stays. It goes with the design or the project.",
-            removal: .nothingLost(because: "The design is still there, and the same menu makes it the house style again."),
-            sources: [],
-            noSource: "Kept as `aere.projects.houseStyle`, an artifact’s id for each project.",
-            noRow: "It is a design like the others."
-        ),
-        .init(
             name: "Comment on an artifact",
             found: "A pin on the artifact, and the list beside it.",
             made: "Comment, then click a place on the artifact.",

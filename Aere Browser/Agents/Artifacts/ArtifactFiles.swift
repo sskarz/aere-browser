@@ -61,6 +61,8 @@ nonisolated struct ArtifactPayload: Sendable {
     var files: [String: Data]
     /// The kind's entry file ("index.html", "doc.md", "diagram.mmd", "diagram.svg", "image.png").
     var entry: String
+    /// A design's pages that nobody gave a width: the agent is told how wide they are.
+    var widthless: [String] = []
 
     var bytes: Int { files.values.reduce(0) { $0 + $1.count } }
 
@@ -111,7 +113,7 @@ nonisolated enum ArtifactFiles {
                 throw ArtifactRefusal(kind == .slides ? "The content of slides is one slide's HTML page. For several pass path: a folder with a page for each and a design.json."
                     : "A design's content is one frame's HTML page. For several frames pass path: a folder with the pages and a design.json.")
             }
-            return try settled(design: ArtifactDesign.files(page: data, isSlides: kind == .slides), isSlides: kind == .slides)
+            return try onePage(data, kind: kind)
         case .doc: return ArtifactPayload(files: ["doc.md": data], entry: "doc.md")
         case .diagram:
             if looksLikeSVG(content) {
@@ -219,7 +221,7 @@ nonisolated enum ArtifactFiles {
                 throw ArtifactRefusal(kind == .slides ? "Slides need an .html file (one slide), or a folder with a page for each and a design.json."
                     : "A design needs an .html file (one frame), or a folder with the pages and a design.json.")
             }
-            return try settled(design: ArtifactDesign.files(page: data, isSlides: kind == .slides), isSlides: kind == .slides)
+            return try onePage(data, kind: kind)
         case .doc:
             guard ["md", "markdown", "txt"].contains(ext) else { throw ArtifactRefusal("A doc needs a Markdown (.md) file, or a folder with doc.md.") }
             return ArtifactPayload(files: ["doc.md": data], entry: "doc.md")
@@ -239,7 +241,8 @@ nonisolated enum ArtifactFiles {
     /// kind, whatever design.json says. `missing`: a frame may wait for its page (the agent draws them one by one).
     static func settled(design files: [String: Data], isSlides: Bool = false, missing: Bool = false) throws -> ArtifactPayload {
         var files = files
-        var design = ArtifactDesign(reading: files[ArtifactDesign.file])
+        var design = ArtifactDesign(handedOver: files)
+        let widthless = isSlides || missing ? [] : ArtifactDesign.widthless(files)
         if design.isSlides != isSlides {
             design.isSlides = isSlides
             design = ArtifactDesign(reading: design.data)
@@ -252,7 +255,15 @@ nonisolated enum ArtifactFiles {
         }
         if !missing, let gone = design.frames.first(where: { files[$0.file] == nil }) { throw ArtifactRefusal("design.json names \(gone.file), which isn't in the folder.") }
         files[ArtifactDesign.file] = design.data
-        return ArtifactPayload(files: files, entry: ArtifactDesign.file)
+        return ArtifactPayload(files: files, entry: ArtifactDesign.file, widthless: widthless)
+    }
+
+    /// A design with one frame, or slides with one.
+    private static func onePage(_ page: Data, kind: ArtifactKind) throws -> ArtifactPayload {
+        let files = ArtifactDesign.files(page: page, isSlides: kind == .slides)
+        var payload = try settled(design: files, isSlides: kind == .slides)
+        if kind == .design { payload.widthless = ArtifactDesign.widthless(files.filter { $0.key != ArtifactDesign.file }) }
+        return payload
     }
 
     /// The image's real type from its first bytes (not its name): png, jpg, webp or gif.

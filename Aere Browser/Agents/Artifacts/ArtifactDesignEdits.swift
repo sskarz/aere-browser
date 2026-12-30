@@ -144,18 +144,29 @@ enum ArtifactDesignEdits {
     }
 
     /// The chat reads `file` of the design. (Before the file itself is: a change that comes in between counts as not seen.) Its design.json also
-    /// says which pages are gone.
+    /// says which pages are gone. A file that `read_artifact` cuts isn't seen: the person's words may be in the rest.
     static func read(_ artifact: AereArtifact, version: Int, file: String, by chat: UUID) async {
         guard artifact.kind.isTypedIn, version == AereArtifacts.artifact(artifact.id)?.latestVersion else { return }
         let (id, storage) = (artifact.id, AereArtifacts.storage)
         await learn(id)
         guard let known = persons[id] else { return }
+        guard await cut([file], of: id, version: version, storage: storage).isEmpty else { return }
         var files = [file]
         if file == ArtifactDesign.file {
             let there = Set(await Task.detached { ArtifactFiles.list(id, version: version, storage: storage).map(\.path) }.value)
             files += known.files.keys.filter { !there.contains($0) }
         }
         for file in files { seen["\(id)|\(chat)", default: [:]][file] = known.files[file] }
+    }
+
+    /// Which of the files are longer than an answer of `read_artifact`.
+    private static func cut(_ files: [String], of id: UUID, version: Int, storage: URL) async -> [String] {
+        await Task.detached {
+            files.filter { file in
+                guard let data = ArtifactFiles.data(id, version: version, file: file, storage: storage), data.count > ArtifactLimits.readCharacters else { return false }
+                return (String(data: data, encoding: .utf8)?.count ?? 0) > ArtifactLimits.readCharacters
+            }
+        }.value
     }
 
     /// Why the chat can't replace `file` of the design now, or all of it (nil; `isPage`: its only page). Nil: it can. The person changed it, and the agent hasn't looked since.
@@ -169,8 +180,14 @@ enum ArtifactDesignEdits {
         let file = artifact.kind == .doc ? AereArtifacts.version(artifact.latestVersion, of: artifact.id)?.entry : file
         let new = known.files.filter { (had[$0.key] ?? 0) < $0.value && (file ?? $0.key) == $0.key && !(isPage && file == nil && $0.key == ArtifactDesign.file) }.keys.sorted()
         guard !new.isEmpty else { return nil }
-        if artifact.kind == .doc { return "The person changed \(artifact.handle). Read it again with read_artifact." }
-        return "The person changed \(new.prefix(12).joined(separator: ", ")) in \(artifact.handle). Read \(new.count == 1 ? "it" : "each of them") again with "
-            + "read_artifact and file (design.json says which pages are gone)."
+        let long = await cut(new, of: artifact.id, version: artifact.latestVersion, storage: AereArtifacts.storage)
+        if artifact.kind == .doc {
+            return "The person changed \(artifact.handle). " + (long.isEmpty ? "Read it again with read_artifact." : "It is too long to be read whole, but edit_artifact can change it.")
+        }
+        let what = "The person changed \(new.prefix(12).joined(separator: ", ")) in \(artifact.handle)."
+        if long.isEmpty { return "\(what) Read \(new.count == 1 ? "it" : "each of them") again with read_artifact and file (design.json says which pages are gone)." }
+        let rest = new.filter { !long.contains($0) }.prefix(12).joined(separator: ", ")
+        return what + (rest.isEmpty ? "" : " Read again with read_artifact and file: \(rest).")
+            + " Too long to be read whole, but edit_artifact can change: \(long.prefix(12).joined(separator: ", "))."
     }
 }

@@ -104,6 +104,46 @@ final class ArtifactDesignUnitTests: XCTestCase {
         XCTAssertEqual(one.map(\.text), ["theirs, and more"])
     }
 
+    func testAFrameWithoutAPageWaitsForItsWidth() {
+        let listed = Data(#"{"frames":[{"file":"pay.html"},{"file":"wide.html","width":1280}]}"#.utf8)
+        var design = ArtifactDesign(handedOver: [ArtifactDesign.file: listed])
+        XCTAssertEqual(design.frames.map(\.awaitsWidth), [true, false])
+        XCTAssertEqual(design.frames.map(\.width), [1_280, 1_280])
+        // It waits on through other changes, until the page is there.
+        design.add("home.html")
+        let page = Data(#"<meta name="viewport" content="width=390">"#.utf8)
+        design = ArtifactDesign(handedOver: [ArtifactDesign.file: design.data, "pay.html": page, "wide.html": page])
+        XCTAssertEqual(design.frames.map(\.width), [390, 1_280, 1_280])
+        XCTAssertEqual(ArtifactDesign(reading: design.data).frames.map(\.width), [390, 1_280, 1_280])
+    }
+
+    func testFramesBesideOneThatWaitsStandClear() {
+        let listed = Data(#"{"frames":[{"file":"pay.html"},{"file":"done.html"},{"file":"far.html","x":9000}]}"#.utf8)
+        let stored = [ArtifactDesign.file: ArtifactDesign(handedOver: [ArtifactDesign.file: listed]).data]
+        func places(_ files: [String: Data], _ width: Int) -> [Double] {
+            let page = Data("<meta name=\"viewport\" content=\"width=\(width)\">".utf8)
+            let design = ArtifactDesign(handedOver: files.merging(["pay.html": page]) { $1 })
+            return ArtifactDesign(reading: design.data).frames.map(\.x)
+        }
+        XCTAssertEqual(places(stored, 1_920), [0, 2_016, 9_000])
+        XCTAssertEqual(places(stored, 390), [0, 486, 9_000])
+        // The person does something else on the canvas, which writes all it shows: they still wait.
+        var shown = ArtifactDesign(reading: stored[ArtifactDesign.file])
+        shown.notes = [.init(id: "note", x: 0, y: 900, width: 240, height: 180, text: "Hello")]
+        let noted = ArtifactDesign.applying(.init(design: shown.data), base: stored[ArtifactDesign.file], to: stored)
+        XCTAssertEqual(places(noted, 390), [0, 486, 9_000])
+        // They pick "Computer" for it, which is as wide as it is drawn: that is a width given.
+        var picked = shown
+        picked.frames[0].height = 800
+        let chosen = ArtifactDesign.applying(.init(design: picked.data), base: stored[ArtifactDesign.file], to: stored)
+        XCTAssertEqual(ArtifactDesign(handedOver: chosen).frames[0].awaitsWidth, false)
+        // They move the one that waits: the other stays where they see it.
+        shown.frames[0].x = 3_000
+        let moved = ArtifactDesign.applying(.init(design: shown.data), base: stored[ArtifactDesign.file], to: stored)
+        XCTAssertEqual(ArtifactDesign(reading: moved[ArtifactDesign.file]).frames.map(\.x), [3_000, 1_376, 9_000])
+        XCTAssertEqual(places(moved, 390), [3_000, 1_376, 9_000])
+    }
+
     func testANewPageStandsToTheRightOfTheOthers() {
         var design = ArtifactDesign(reading: ArtifactDesign.files(page: Data())[ArtifactDesign.file])
         XCTAssertEqual(design.frames.map(\.name), ["Page"])

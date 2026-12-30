@@ -80,7 +80,6 @@ button { cursor: default; -webkit-tap-highlight-color: transparent; }
 .press { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 12px; border-radius: 9px; background: var(--ink); color: var(--card); font-weight: 600; font-size: 13.5px; white-space: nowrap; }
 .press:active { opacity: .8; }
 .press.soft { background: var(--field); color: var(--ink); }
-.press.mid { margin: 14px auto 0; display: flex; }
 .tools { position: absolute; bottom: 18px; transform: translateX(-50%); height: 46px; padding: 0 9px; display: flex; align-items: center; gap: 2px; z-index: 5; }
 .zz { width: 44px; height: 30px; border-radius: 8px; font-size: 12.5px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
 .zz:hover { background: var(--field); }

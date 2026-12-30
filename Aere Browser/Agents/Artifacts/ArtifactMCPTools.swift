@@ -211,14 +211,23 @@ enum ArtifactMCPTools {
             let place = maker.projectID != nil ? "in the project's Artifacts" : "in Library › Artifacts"
             var said = "Saved \(artifact.handle) · \"\(artifact.title)\" (\(kind.rawValue), v1, \(size)). The person sees it as a "
                 + "card in your chat and \(place). Refer to it as \(artifact.handle)."
+            said += widths(payload)
             if kind.isDesign, !wantsOpen { _ = ArtifactCards.open(artifact.id, from: chat, byItself: true) }
             if wantsOpen, !ArtifactCards.open(artifact.id, from: chat) {
                 said += " It isn't opened beside the chat, because the person has something else in front; the card has Open."
             }
-            return result(said, structured(artifact, version: 1, bytes: payload.bytes))
+            return text(said)
         } catch {
             return refuse(chat, ticket, "create_artifact", name, error)
         }
+    }
+
+    /// How wide the frames are that nobody gave a width (a page that is narrow only in its CSS stands in the middle of a wide one). A fact: what follows is the agent's.
+    static func widths(_ payload: ArtifactPayload) -> String {
+        let names = payload.widthless
+        guard !names.isEmpty else { return "" }
+        let shown = names.prefix(12).joined(separator: ", ") + (names.count > 12 ? " and \(names.count - 12) more" : "")
+        return " Shown 1280 wide, as neither design.json nor the page's viewport gives a width: \(shown)."
     }
 
     /// What is wrong with how `content` and `path` were given, before anything is read.
@@ -278,7 +287,9 @@ enum ArtifactMCPTools {
         let whole = joined(note, artifact, into)
         let ticket = ticket(chat, maker, "update_artifact", arguments, artifact)
         do {
-            let payload = hasContent ? try await self.payload(chat, artifact.kind, arguments) : nil
+            var payload = hasContent ? try await self.payload(chat, artifact.kind, arguments) : nil
+            // (Of one page alone only this can be said: its frame waited for it to know its width.)
+            if file != nil || isPage, payload?.widthless.isEmpty == false { payload?.widthless = await awaited(artifact, file) }
             let done = if artifact.kind.isDesign, let payload, file != nil || isPage {
                 try await AereArtifacts.edit(artifact.id, note: whole, title: title, summary: summary, by: maker, into: into, check: {
                     if let why = await ArtifactDesignEdits.unseen(artifact, file: file, isPage: true, by: maker.chatKey) { throw EditSlip(text: why) }
@@ -293,15 +304,13 @@ enum ArtifactMCPTools {
             if case .saved(let current, let version) = done { ArtifactDesignEdits.saved(current, version: version, by: maker.chatKey, turn: turn) }
             switch done {
             case .unchanged(let current):
-                let facts = structured(current, version: current.latestVersion, bytes: nil)
-                if current.title != artifact.title { return result("Renamed \(current.handle) to \"\(current.title)\" (still v\(current.latestVersion)).", facts) }
-                if current.summary != artifact.summary { return result("Saved \(current.handle)'s new summary (still v\(current.latestVersion)).", facts) }
-                return result("No change: \(current.handle) is already this (v\(current.latestVersion)).", facts)
+                if current.title != artifact.title { return text("Renamed \(current.handle) to \"\(current.title)\" (still v\(current.latestVersion)).") }
+                if current.summary != artifact.summary { return text("Saved \(current.handle)'s new summary (still v\(current.latestVersion)).") }
+                return text("No change: \(current.handle) is already this (v\(current.latestVersion)).")
             case .saved(let current, let version):
                 ticket.saved(current, version: version, isUpdate: true, note: whole, joins: into == version)
                 announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
-                return result("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now.",
-                              structured(current, version: version, bytes: payload?.bytes))
+                return text("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now." + (payload.map(widths) ?? ""))
             }
         } catch let slip as EditSlip {
             return error(slip.text)
@@ -321,16 +330,28 @@ enum ArtifactMCPTools {
         return "\(artifact.handle) has \(frames.count) \(artifact.kind == .slides ? "slides" : "frames"). Say with file which one content is for: \(frames.prefix(12).map(\.file).joined(separator: ", "))."
     }
 
+    /// The frame that a page goes into (`file`, or nil: the first), if nobody gave it a width: only the page can say it.
+    private static func awaited(_ artifact: AereArtifact, _ file: String?) async -> [String] {
+        let (id, version, storage) = (artifact.id, artifact.latestVersion, AereArtifacts.storage)
+        return await Task.detached {
+            let data = ArtifactFiles.data(id, version: version, file: ArtifactDesign.file, storage: storage)
+            let frames = ArtifactDesign(handedOver: data.map { [ArtifactDesign.file: $0] } ?? [:]).frames
+            guard let file = file ?? frames.first?.file else { return [] }
+            // (A new one is as wide as the last that has a width: without any it is 1280 too.)
+            return frames.first { $0.file == file }?.awaitsWidth ?? frames.allSatisfy(\.awaitsWidth) ? [file] : []
+        }.value
+    }
+
     /// The design `old` with the one page of `new` as `file` (nil: as its only frame): the other frames, and where all of them stand, stay.
     private nonisolated static func frame(_ file: String?, from new: ArtifactPayload, in old: ArtifactPayload) throws -> ArtifactPayload {
         let pages = new.files.filter { ArtifactDesign.isFile($0.key) }
         guard pages.count == 1, let page = pages.first?.value else { throw ArtifactRefusal("file is for one page: give content, or path to one .html file.") }
         var files = old.files
-        var design = ArtifactDesign(reading: files[ArtifactDesign.file])
+        var design = ArtifactDesign(handedOver: files)
         guard let file = file ?? design.frames.first?.file else { throw ArtifactRefusal("There is no \(design.isSlides ? "slide" : "frame") yet. Say with file what to call it.") }
         files[file] = page
         if !design.frames.contains(where: { $0.file == file }) {
-            guard design.add(file, width: ArtifactDesign.width(of: page) ?? design.frames.last?.width ?? 1_280) else { throw ArtifactRefusal("There is no room for another \(design.isSlides ? "slide" : "frame").") }
+            guard design.add(file, width: ArtifactDesign.width(of: page) ?? design.frames.last(where: { !$0.awaitsWidth })?.width ?? 1_280) else { throw ArtifactRefusal("There is no room for another \(design.isSlides ? "slide" : "frame").") }
         }
         files[ArtifactDesign.file] = design.data
         return try ArtifactFiles.settled(design: files, isSlides: design.isSlides, missing: true)
@@ -407,13 +428,12 @@ enum ArtifactMCPTools {
             }
             switch done {
             case .unchanged(let current):
-                return result("No change: \(current.handle) is already this (v\(current.latestVersion)).", structured(current, version: current.latestVersion, bytes: nil))
+                return text("No change: \(current.handle) is already this (v\(current.latestVersion)).")
             case .saved(let current, let version):
                 ArtifactDesignEdits.saved(current, version: version, by: maker.chatKey, turn: turn)
                 ticket.saved(current, version: version, isUpdate: true, note: whole, joins: into == version)
                 announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
-                return result("Saved \(current.handle) v\(version) (\(edits.count) edit\(edits.count == 1 ? "" : "s"): \(note)).",
-                              structured(current, version: version, bytes: AereArtifacts.version(version, of: current.id)?.bytes))
+                return text("Saved \(current.handle) v\(version) (\(edits.count) edit\(edits.count == 1 ? "" : "s"): \(note)).")
             }
         } catch let slip as EditSlip {
             return error(slip.text)
@@ -434,18 +454,16 @@ enum ArtifactMCPTools {
             }
         }
         let last = min(50, max(1, (arguments["last"] as? NSNumber)?.intValue ?? 20))
-        if let style = items.firstIndex(where: HouseStyle.isStyle) { items.insert(items.remove(at: style), at: 0) }
         items = Array(items.prefix(last))
         guard !items.isEmpty else { return text("No artifacts yet. Make one with create_artifact.") }
         let lines = items.map { artifact -> String in
             let agent = AgentPaneAgentKind(rawValue: artifact.madeByAgent).map { AereAgent(kind: $0).displayName } ?? artifact.madeByAgent
             var line = "\(artifact.handle) · \(artifact.title) · \(artifact.kind.rawValue) · v\(artifact.latestVersion) · by \(artifact.madeBy) (\(agent))"
                 + " · updated \(AgentsSideRowView.ago(artifact.updatedAt)) ago"
-            if HouseStyle.isStyle(artifact) { line += " · this project's house style" }
             if !artifact.summary.isEmpty { line += " · \"\(artifact.summary)\"" }
             return line
         }
-        return text("\(items.count) artifact\(items.count == 1 ? "" : "s"), newest first\(items.first.map(HouseStyle.isStyle) == true ? " after the house style" : ""):\n" + AgentBridgeFormat.untrusted(lines.joined(separator: "\n")))
+        return text("\(items.count) artifact\(items.count == 1 ? "" : "s"), newest first:\n" + AgentBridgeFormat.untrusted(lines.joined(separator: "\n")))
     }
 
     private static func read(_ maker: ArtifactMaker, _ arguments: [String: Any]) async -> [String: Any] {
@@ -557,17 +575,7 @@ enum ArtifactMCPTools {
                                                                              "isUpdate": isUpdate, "note": note, "open": open, "began": began])
     }
 
-    private static func structured(_ artifact: AereArtifact, version: Int, bytes: Int?) -> [String: Any] {
-        var value: [String: Any] = ["artifact": artifact.handle, "version": version, "kind": artifact.kind.rawValue,
-                                    "url": artifact.tabURL.absoluteString]
-        if let bytes { value["bytes"] = bytes }
-        return value
-    }
-
-    private static func result(_ text: String, _ structured: [String: Any]) -> [String: Any] {
-        ["content": [["type": "text", "text": text]], "structuredContent": structured]
-    }
-
+    /// Words only: where an answer has a `structuredContent` too, Claude Code hands its model that and leaves the words out.
     private static func text(_ text: String) -> [String: Any] { ["content": [["type": "text", "text": text]]] }
 
     private static func error(_ text: String) -> [String: Any] { ["content": [["type": "text", "text": text]], "isError": true] }

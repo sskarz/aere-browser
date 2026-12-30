@@ -39,7 +39,6 @@ const address = `http://127.0.0.1:${server.address().port}`;
 const mac = { width: 1200, height: 800 };
 const tests = [];
 const test = (name, body, options = {}) => tests.push({ name, body, options });
-const colours = ['#14201e', '#12443f', '#f2b632', '#f4f6f3'];
 
 class Lab {
   constructor(page) { this.page = page; }
@@ -205,9 +204,9 @@ test('the bar changes size and colour', async (lab) => {
   await lab.click('page', '.cta');
   await lab.press('bigger');
   near(parseFloat(await lab.style('page', '.cta', 'font-size')), 20, 0.1);
-  await lab.page.locator('.quick [data-colour="#f2b632"]').click();
+  await lab.page.locator('.quick [data-colour="#14201e"]').click();
   await lab.settle();
-  assert.equal(await lab.style('page', '.cta', 'background-color'), 'rgb(242, 182, 50)');
+  assert.equal(await lab.style('page', '.cta', 'background-color'), 'rgb(20, 32, 30)');
   await lab.press('ask');
   assert.equal((await lab.told('ask'))[0].name, 'Button on Page');
   assert.equal((await lab.told('changed')).reduce((sum, item) => sum + item.steps, 0), 2);
@@ -836,7 +835,7 @@ const browser = await chromium.launch();
 let failed = 0;
 const wanted = args.length ? tests.filter((item) => args.some((part) => item.name.includes(part))) : tests;
 for (const { name, body, options } of wanted) {
-  state = { files, design, colours, ...(options.phone ? { isPhone: true } : {}), ...options.state };
+  state = { files, design, ...(options.phone ? { isPhone: true } : {}), ...options.state };
   asked = [];
   const context = await browser.newContext({ viewport: options.phone ? { width: 393, height: 740 } : mac, colorScheme: options.dark ? 'dark' : 'light', hasTouch: !!options.phone, deviceScaleFactor: shotsAt && !options.plain ? 2 : 1 });
   const page = await context.newPage(), problems = [];

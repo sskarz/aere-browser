@@ -86,8 +86,6 @@ nonisolated public struct RemoteArtifact: Codable, Equatable, Sendable {
     public var isWorking: Bool?
     /// A doc whose page can be typed in (`ArtifactRules.docFile`). Nil also from an Aere that only shows docs.
     public var isTypedIn: Bool?
-    /// (A design) Those of its project's house style.
-    public var colours: [String]?
 
     public init(_ state: State) { self.state = state }
 }
