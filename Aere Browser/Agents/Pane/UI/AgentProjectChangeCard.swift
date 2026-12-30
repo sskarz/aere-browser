@@ -240,12 +240,7 @@ final class AgentProjectChangeCard: AgentPanePermissionCard, NSTextFieldDelegate
         scroll.frame = NSRect(x: left, y: top, width: inner, height: room)
         let width = isLong ? inner - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) - 4 : inner
         document.frame = NSRect(x: 0, y: 0, width: width, height: placeParts(width: width, place: true))
-        var x = left + inner
-        for button in [yesButton, noButton] {
-            let size = button.intrinsicContentSize
-            button.frame = NSRect(x: x - size.width, y: footerY, width: size.width, height: size.height)
-            x -= size.width + 8
-        }
+        ScribbleButtonRow.layout(trailing: [noButton, yesButton], in: NSRect(x: left, y: footerY, width: inner, height: Self.footerHeight))
         needsDisplay = true
     }
 
