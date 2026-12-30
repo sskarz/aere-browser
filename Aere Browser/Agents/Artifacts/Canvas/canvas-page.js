@@ -254,6 +254,13 @@ const Page = (() => {
       setTimeout(look, 40);
     }
 
+    /// Nothing in it moves any more: what ends is at its end, the rest stands where it is. For a page that is only looked at, and small.
+    rest() {
+      const { doc } = this;
+      for (const move of doc?.getAnimations?.() ?? []) { try { if (move.effect.getComputedTiming().endTime === Infinity) move.pause(); else move.finish(); } catch { move.cancel(); } }
+      for (const drawing of doc?.querySelectorAll('svg') ?? []) drawing.pauseAnimations?.();
+    }
+
     /// The dials as they stand, in a style and attributes of Aere's own: `html` leaves them out.
     dial(dials) {
       this.dials = dials;
