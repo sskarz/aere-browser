@@ -64,7 +64,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         }
     }
 
-    private weak var engine: WebKitTabEngine?
+    private(set) weak var engine: WebKitTabEngine?
     /// (Pages 2026-12-13) Saved logins, for the HTTP sign-in sheet.
     var passwordManager: PasswordManager? { engine?.passwords }
     private var observations: [NSKeyValueObservation] = []
@@ -101,6 +101,15 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (EN-5) Whether the person or the page starts a download, and the ones a card asks about.
     var downloadStarts = PageDownloadStarts()
     var downloadsWaitingForAnswer: [@MainActor (Bool) -> Void] = []
+    /// Which of the page's own `window.print()` calls are answered, and how many there were (tests).
+    var pagePrints = PagePrints()
+    var pagePrintAsks = 0
+    /// When a PDF came into a frame of this page (uptime), until one is printed.
+    var framedPDFAt: TimeInterval?
+    /// The addresses whose page turned out to be a PDF. (Kept: Back may bring one without asking the server.)
+    private var pdfAddresses: Set<String> = []
+    var showsPDF: Bool { webView?.url.map { pdfAddresses.contains(Self.withoutFragment($0)) } ?? false }
+    private static func withoutFragment(_ url: URL) -> String { String(url.absoluteString.prefix { $0 != "#" }) }
     /// (Idle tabs) The downloads this page started (newest last, at most 8); see `hasDownloadInProgress`.
     private var pageDownloads: [DownloadItem] = []
     /// (#518) Addresses a restored session must not load: WebKit's `interactionState` also carries the pending
@@ -2032,6 +2041,14 @@ extension WebKitTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         if navigationResponse.isForMainFrame { textFileURL = nil }
+        let isPDF = navigationResponse.response.mimeType == "application/pdf"
+        if Self.becomesDownload(navigationResponse) {
+            // The page stays, and shows no PDF.
+        } else if !navigationResponse.isForMainFrame {
+            if isPDF { framedPDFAt = PageDownloadStarts.uptime }
+        } else if let address = navigationResponse.response.url.map(Self.withoutFragment) {
+            if isPDF { pdfAddresses.insert(address) } else { pdfAddresses.remove(address) }
+        }
         // (M18) In an agent-controlled tab a response that would become a download asks the gate (downloads ask).
         if AgentNavigationHooks.applies(to: self), Self.becomesDownload(navigationResponse) {
             // (2026-12-22) A text file the agent opened on a site it may read (a CSV export) is shown, not saved.
@@ -2245,6 +2262,8 @@ extension WebKitTab: WKNavigationDelegate {
         engine?.contentConfigurator?.tabDidCommitMainFrame(self)
         // (M12e QA, #160) A gesture belongs to the document it was made on.
         (webView as? AereWebView)?.forgetUserInput()
+        if downloadStarts.isPersonsLoad { pagePrints.personOpenedPage() }
+        framedPDFAt = nil
         downloadStarts.pageDidCommit()
         // (2026-12-10 round 2) The "Pop-up blocked" notice belongs to the page that opened the windows.
         if popupNotice != nil {
