@@ -264,6 +264,11 @@ struct SidebarTests {
         #expect(make().engineID == "duckDuckGo" && !make().suggests)
         #expect(browser.url(for: "two words")?.host() == "duckduckgo.com")
         #expect(browser.url(for: "example.com")?.host() == "example.com")
+        // Held words are looked for even where they are an address, on one line.
+        let held = browser.searchURL(forHeld: " example.com\n and  more ")
+        #expect(held?.host() == "duckduckgo.com" && held?.query()?.contains("example.com") == true && held?.query()?.contains("0A") == false)
+        #expect(browser.searchURL(forHeld: " \n ") == nil)
+        #expect((browser.searchURL(forHeld: String(repeating: "a", count: 5000))?.absoluteString.count ?? 0) < 1100)
     }
 }
 

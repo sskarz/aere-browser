@@ -1297,6 +1297,8 @@ final class AereAppController {
             openIncognitoWindow()
         } else if shortcut == .newTab || shortcut == .openLocation, !launchOptions.isXCTestHost {
             openBrowserWindow()?.showCommandBar(.newTab)
+        } else if shortcut == .openFile, !launchOptions.isXCTestHost {
+            _ = openBrowserWindow()?.perform(.openFile)
         }
     }
 
@@ -1679,6 +1681,7 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         let launchOptions = AereLaunchOptions.current
         // (Sign-in Slip) Before any window is restored: macOS may have launched Aere only for an app's sign-in.
         AppSignInCenter.shared.install(launchOptions: launchOptions)
+        WebKitTabEngine.registerPageDefaults()
         if !launchOptions.isUITesting { WebKitTabEngine.prewarmWebProcess() }
         AereAppController.applyAppearance(launchOptions.interfaceStyle)
 
@@ -1874,6 +1877,8 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut(key(.newLittleArc))
             Button("Open Location…") { perform(.openLocation) }
                 .keyboardShortcut(key(.openLocation))
+            Button("Open File…") { perform(.openFile) }
+                .keyboardShortcut(key(.openFile))
             // (Project Spaces, Front door) Pick a folder: a new Space where agents work on it. Not in private windows.
             Button("New Project…") { AereAppController.shared.currentBrowser?.run(.newProject) }
                 .disabled(NotesMenuModel.shared.isIncognito)
@@ -1922,6 +1927,17 @@ struct BrowserCommands: Commands {
             Button("Copy URL") { AereAppController.shared.copyCurrentURL() }
                 .keyboardShortcut(key(.copyURL))
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            // (Basics) Find stands in the Edit menu of every Mac app.
+            Divider()
+            Button("Find on Page…") { perform(.find) }
+                .keyboardShortcut(key(.find))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Find Next") { perform(.findNext) }
+                .keyboardShortcut(key(.findNext))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Find Previous") { perform(.findPrevious) }
+                .keyboardShortcut(key(.findPrevious))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
         }
         CommandGroup(replacing: .sidebar) {
             Button("Toggle Sidebar") { perform(.toggleSidebar) }
@@ -1938,6 +1954,9 @@ struct BrowserCommands: Commands {
             }
             Button("Reload Page") { perform(.reload) }
                 .keyboardShortcut(key(.reload))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Reload Ignoring Cache") { perform(.hardReload) }
+                .keyboardShortcut(key(.hardReload))
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             Button("Stop Loading") { perform(.stop) }
                 .keyboardShortcut(key(.stop))

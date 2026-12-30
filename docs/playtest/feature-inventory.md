@@ -63,7 +63,7 @@ Rules for every tester
 | # | Do | Expect |
 |---|---|---|
 | C1 | Back/forward with ⌘[ ⌘], buttons, and the trackpad swipe (Ink Nudge) | Swipe shows the Ink Nudge animation; Reduce Motion gives the calm version; page restores scroll |
-| C2 | Reload ⌘R, stop ⌘., hard reload | Works; stop halts a slow page |
+| C2 | Reload ⌘R, stop ⌘., Reload Ignoring Cache ⌥⌘R | Works; stop halts a slow page |
 | C3 | Find ⌘F, ⌘G, ⇧⌘G, Ask in find bar (AI) | Highlights matches, counts right, Escape closes |
 | C4 | Zoom ⌘+ ⌘- ⌘0 | Per-site zoom remembered |
 | C5 | Reader | Clean article; toggling back keeps scroll |
@@ -81,6 +81,11 @@ Rules for every tester
 | C15 | Type in a form on a page that warns before leaving, then ⌘W / ⌘R / type another address / close the window / quit; also ⌘Q while the question from ⌘W / ⌘R is showing | "Leave this page?" on that tab; Stay keeps everything, Leave goes on; an untouched page never asks; ⌘Q during a question brings it forward: Leave quits (other pages still asked), Stay cancels the quit |
 | C16 | Self-signed or expired https site: Show details, Visit anyway (not safe); quit and come back | Details say the problem in plain words, the issuer and the expiry; the page opens with "Not secure" in the address bar, until quit, for that host and port only. A site that sent HSTS (or under .app / .dev / .page …) shows the problem but no Visit anyway, with a line saying why |
 | C17 | Wi-Fi off, then a server that drops the connection | "You're offline" vs "The connection was lost", both with Try Again |
+| C18 | Other browsers' keys: ⇧⌘] ⇧⌘[ ⌥⌘→ ⌥⌘← for tabs, ⌘← ⌘→ for back and forward, a mouse's side buttons; ⌘← in a text field | Each works; in a field only the cursor moves |
+| C19 | Right-click selected words, a picture, a link, inside a frame too | "Search with …" opens the person's engine in Aere; Copy Image Address; "New Tab", never "New Window" |
+| C20 | ⌘O a page, a PDF and a picture; drop each on a plain page and on an upload box | A tab each, the page stays; the upload box takes it |
+| C21 | A site asks for the location (macOS 26 and 27): Allow, Deny | Aere's card, then macOS's own question once; Deny is told to the site |
+| C22 | A misspelled word in a text box | Underlined; right-click offers the right one |
 | Edge | Swipe back on a page with no history; swipe mid-load; swipe in split view | No blank page, no crash |
 
 ## D. Media and miniplayer
@@ -105,6 +110,7 @@ Rules for every tester
 | E2 | Cancel, retry, pause/resume a big download (tag button, Downloads card, Library ▸ Downloads); quit while paused and relaunch | Each works; paused shows "Paused — N %", Downloads stays in the footer while paused, and nothing half-written under the real name; Resume after a relaunch carries on; Try Again on a cut-off download finishes it in the same folder |
 | E3 | Tidy Downloads (AI) + Keep Original Name | Renames sensibly or keeps name |
 | E4 | Library ▸ Downloads | Lists it; delete/open |
+| E5 | An open PDF ▸ Save in its own bar, twice, also in a private window | A download each time, unique names |
 | Edge | Same filename twice, file with no extension, 0-byte file, download from private window, server that lies about size | Unique names, no crash, private downloads not in history |
 
 ## F. Capture (screenshots)

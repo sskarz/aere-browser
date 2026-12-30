@@ -30,7 +30,9 @@ _setWindowOcclusionDetectionEnabled: | keep a page drawing when its window is co
 windowOcclusionDetectionEnabled | keep a page drawing when its window is covered (agent tabs, extension pages, test runs), set
 _webView:contextMenuDidCreateDownload: | downloads started from a page's menu
 _webView:mouseDidMoveOverElement:withFlags:userInfo: | the link under the pointer
+_webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler: | a site asks for the location (macOS 26; public in macOS 27)
 _webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler: | the "leave this page?" question
+_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL: | the Save button on an open PDF
 _warmInitialProcess | start WebKit's process early
 absoluteLinkURL | the link under the pointer
 

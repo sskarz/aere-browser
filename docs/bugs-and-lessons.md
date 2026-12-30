@@ -7186,3 +7186,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** While the pointer is over the page of the card, it stays, and it goes within a second after the pointer left.
 - **Verification:** `testFinishAPointedCardStaysUntilThePointerLeaves`.
 - **Lesson:** Something that goes by itself must not go while somebody points at it.
+
+### 2490. Basics of every browser were missing, and no test could tell (2026-12-29)
+- **Area:** Pages, keys, menus
+- **Symptom:** Sanskar: PDFs from Google Docs weren't saved and ⌘+ did nothing; "features that every browser has" should work. Looking for more: Safari's and Chrome's keys for tabs, ⌘←, side buttons, ⌘-click in a frame, Open File, Find in the menu bar, Save on an open PDF and the location on macOS 26 did nothing. "Search with Google" left for another browser, and a file dropped on a page replaced it.
+- **Root Cause:** The tests were written from what Aere has, not from what people bring along from other browsers. Much of it WebKit leaves to the app, and says nothing when the app has no answer: a delegate method that isn't there is a button that does nothing.
+- **Files / Symbols:** `WebKitTab+Basics.swift`, `OpenFile.swift`, `BrowserShortcut.familiarKeys`, `BrowserWindow.historyStep`, `DownloadCenter.save`; on the iPhone `PhoneKey.familiar`, `TabPage.searchSelection`.
+- **Fix / Mitigation:** [What every browser has](features/browser-basics.md).
+- **Verification:** `BrowserBasicsUnitTests`, `BrowserShellE2ETests+Basics`, three tests in `DownloadListUnitTests`, `KeyTests` on the phone.
+- **Lesson:** Go through what the other browsers do, not only through what is built here. For every WebKit delegate method the app doesn't have, ask what the person sees then.

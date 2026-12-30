@@ -3520,6 +3520,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .tidyTabs: tidyToday()
         case .newTab: showCommandBar(.newTab)
         case .openLocation: showCommandBar(.currentTab)
+        case .openFile: openFile()
         case .closeTab:
             if rootView.overlay != nil {
                 dismissOverlay()
@@ -3567,6 +3568,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .toggleSidebar: toggleSidebar()
         case .goToSidebar: goToSidebar()
         case .reload: selectedTab?.reload()
+        case .hardReload: hardReload()
         case .stop:
             // (M18) ⌘. on an agent-controlled tab stops the agent first (Agents/Sessions answers).
             if !AgentInputHooks.stop(selectedTab) { selectedTab?.stopLoading() }

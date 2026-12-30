@@ -55,6 +55,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private(set) var grantedOrigins: [SitePermission: Set<String>] = [:]
     /// The link under the last right-click (reported by AerePageScript), for "Open Link in Peek".
     private(set) var contextLinkURL: URL?
+    /// (Basics) The picture under it, for "Copy Image Address".
+    private(set) var contextImageURL: URL?
+    func forgetContextTarget() { (contextLinkURL, contextImageURL) = (nil, nil) }
+    /// (Basics) The files dropped on the page last, and when: `takesDroppedFile`.
+    var droppedFiles: (urls: [URL], at: TimeInterval)?
     /// (M16d) The link the pointer is over (from WebKit's native hover callback), for modifier-key changes.
     private(set) var hoveredLinkURL: URL?
     /// (M6) Content blocking can be off per Space; moving the tab re-applies the rule lists.
@@ -433,7 +438,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// WebKit's, tied to this web view).
     var hasDownloadInProgress: Bool { pageDownloads.contains { $0.status == .inProgress } }
 
-    private func trackPageDownload() {
+    func trackPageDownload() {
         guard let item = engine?.downloads.items.last else { return }
         pageDownloads.removeAll { $0.status != .inProgress }
         pageDownloads.append(item)
@@ -984,6 +989,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             engine?.translation?.tabReachedDynamicLimit(self, session: session)
         case "contextLink":
             contextLinkURL = (body["href"] as? String).flatMap(URL.init(string:))
+            contextImageURL = (body["image"] as? String).flatMap(URL.init(string:))
         case "icons":
             // (M9) Untrusted page text: bounded count and lengths; FaviconStore only fetches http(s).
             guard let pageURL = webView?.url ?? state.url, let raw = body["icons"] as? [[String: Any]] else { return }
@@ -1142,6 +1148,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// Adds "Open Link in Peek" right after WebKit's "Open Link in New Window" (only over a web link), plus any
     /// context-menu items from active web extensions.
     func decorateContextMenu(_ menu: NSMenu) {
+        decorateWebKitItems(of: menu)
         defer {
             Self.pageMenuDecorator?(self, menu)
             appendExtensionMenuItems(to: menu)
@@ -1726,7 +1733,7 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     /// ⌘-click: a tab beside this one.
-    private func openInNewTab(_ url: URL, isBehind: Bool, engine: WebKitTabEngine, host: TabHost) {
+    func openInNewTab(_ url: URL, isBehind: Bool, engine: WebKitTabEngine, host: TabHost) {
         // (M15b) Air Traffic Control may send a link to another site elsewhere.
         if !isAgentControlled, host.tab(self, routesNewTabLinkTo: url) { return }
         let newTab = engine.makeTab(url: url, profile: profile, spaceID: spaceID)
@@ -1862,6 +1869,7 @@ extension WebKitTab: WKNavigationDelegate {
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
 
         if Self.webSchemes.contains(scheme) {
+            if isMainFrame, scheme == "file", takesDroppedFile(url) { return decisionHandler(.cancel) }
             // A page can't take the whole tab to a local file or a data: document on its own (link, script,
             // redirect or popup): only an address the user typed, history navigation in this tab, or a file
             // page moving to another file may (M7 hardening).
@@ -1873,14 +1881,14 @@ extension WebKitTab: WKNavigationDelegate {
                 return
             }
             // ⇧-click on a link → Peek (an overlay card on the same profile), handled by the host.
-            if isMainFrame, Self.isPeekClick(navigationAction), host != nil, ["http", "https"].contains(scheme) {
+            if isMainFrame || mayLeaveItsFrame(navigationAction, in: webView), Self.isPeekClick(navigationAction), host != nil, ["http", "https"].contains(scheme) {
                 decisionHandler(.cancel)
                 if agentAllowsPopup(navigationAction) { requestPeek(url) }
                 return
             }
             // ⌘-click / middle-click on a link → background tab (⇧ brings it forward), like Safari.
             let flags = navigationAction.modifierFlags
-            if navigationAction.navigationType == .linkActivated, isMainFrame,
+            if navigationAction.navigationType == .linkActivated, isMainFrame || mayLeaveItsFrame(navigationAction, in: webView),
                flags.contains(.command) || navigationAction.buttonNumber == 4,
                let engine, let host {
                 decisionHandler(.cancel)

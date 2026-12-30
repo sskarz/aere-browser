@@ -72,6 +72,14 @@ extension TabPage {
         Task { _ = await run("return await window.__aereHL?.create('yellow')") }
     }
 
+    /// The words that are held, with the person's search engine, in a tab of their own.
+    func searchSelection() {
+        Task {
+            guard let words = await run("return String(getSelection())") as? String, let model, model.page === self, let url = model.browser.searchURL(forHeld: words) else { return }
+            model.open(url)
+        }
+    }
+
     /// The list is another one now: changed here, in the Library or on another device.
     func writeMarks() {
         guard let profile = marksOf, let model else { return }
@@ -203,7 +211,7 @@ final class MarkMessages: NSObject, WKScriptMessageHandlerWithReply {
     }
 }
 
-/// WebKit's view, with "Highlight" among what iOS offers for words that are held.
+/// WebKit's view, with "Highlight" and a search among what iOS offers for words that are held.
 final class PageWeb: WKWebView {
     weak var page: TabPage?
 
@@ -222,7 +230,13 @@ final class PageWeb: WKWebView {
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)
         // (What can be cut is a field.)
-        guard builder.system == .context, page?.canBeMarked == true, !canPerformAction(#selector(UIResponderStandardEditActions.cut(_:)), withSender: nil) else { return }
+        guard builder.system == .context, let page, !canPerformAction(#selector(UIResponderStandardEditActions.cut(_:)), withSender: nil) else { return }
+        // (iOS's own "Search Web" leaves for Safari.)
+        if let engine = page.model?.browser.engineName {
+            let search = UIAction(title: "Search with \(engine)", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.page?.searchSelection() }
+            builder.insertSibling(UIMenu(options: .displayInline, children: [search]), afterMenu: .standardEdit)
+        }
+        guard page.canBeMarked else { return }
         let mark = UIAction(title: "Highlight", image: UIImage(systemName: "highlighter")) { [weak self] _ in self?.page?.markSelection() }
         builder.insertSibling(UIMenu(options: .displayInline, children: [mark]), beforeMenu: .standardEdit)
     }

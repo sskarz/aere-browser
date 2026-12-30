@@ -53,6 +53,8 @@ enum BrowserShortcut: Hashable {
     case toggleProjectPanel, searchThreads
     /// (Managing things) ⌃⌘S: the arrow keys, Return and ⌫ act on the sidebar's rows.
     case goToSidebar
+    /// (Basics) ⌘O: open files from this Mac in tabs. ⌥⌘R: reload without the cache.
+    case openFile, hardReload
     /// (2026-12-13) ⌃1–⌃8 switch this window to Space N, ⌃9 to the last Space (like ⌘1–⌘9 for tabs).
     case selectSpace(Int)
 
@@ -61,7 +63,7 @@ enum BrowserShortcut: Hashable {
     /// window, page or not (the agent chat, a Sketchbook, a note).
     var actsOnSelectedPage: Bool {
         switch self {
-        case .reload, .stop, .back, .forward, .find, .findNext, .findPrevious, .toggleInspector, .reader, .print, .savePageAs, .copyURL, .summarisePage, .addSplitPane, .removeSplitPane, .duplicateTab: true
+        case .reload, .hardReload, .stop, .back, .forward, .find, .findNext, .findPrevious, .toggleInspector, .reader, .print, .savePageAs, .copyURL, .summarisePage, .addSplitPane, .removeSplitPane, .duplicateTab: true
         default: false
         }
     }
@@ -171,6 +173,45 @@ final class BrowserWindow: NSWindow {
         }
     }
 
+    /// (Basics) ⌘← and ⌘→ go back and forward, as in every browser. They move the caret in a text field, so they are no
+    /// shortcuts of the window: a page sees the key first, and only one it had no use for arrives here.
+    override func keyDown(with event: NSEvent) {
+        if firstResponder is AereWebView, let step = Self.historyStep(for: event) {
+            if !event.isARepeat, shortcutHandler?.perform(step) == true { keyObserver?(step) }
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    static func historyStep(for event: NSEvent) -> BrowserShortcut? {
+        guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else { return nil }
+        switch event.keyCode {
+        case 123: return .back
+        case 124: return .forward
+        default: return nil
+        }
+    }
+
+    /// (Basics) The buttons on the side of a mouse: back and forward, on the page under the pointer (`mouseDownObserver`
+    /// gives a pane of a Split View the focus first). The page doesn't see them.
+    private func takesSideButton(_ event: NSEvent) -> Bool {
+        guard [.otherMouseDown, .otherMouseUp, .otherMouseDragged].contains(event.type),
+              let step = Self.historyStep(forButton: event.buttonNumber) else { return false }
+        if event.type == .otherMouseDown {
+            mouseDownObserver?(event)
+            _ = shortcutHandler?.perform(step)
+        }
+        return true
+    }
+
+    static func historyStep(forButton number: Int) -> BrowserShortcut? {
+        switch number {
+        case 3: .back
+        case 4: .forward
+        default: nil
+        }
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown { inputObserver?(event) }
         if let shortcut = BrowserShortcut.match(event), shortcutHandler?.perform(shortcut) == true {
@@ -233,7 +274,7 @@ final class BrowserWindow: NSWindow {
                 return
             }
         }
-        if dropsClick(event) { return }
+        if dropsClick(event) || takesSideButton(event) { return }
         if event.type == .leftMouseDown || event.type == .rightMouseDown { mouseDownObserver?(event) }
         if event.type == .keyDown, event.keyCode == 53,
            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,

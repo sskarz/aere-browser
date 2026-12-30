@@ -247,6 +247,8 @@ extension PhoneKey.Stroke {
         case "tab": .tab
         case "up": .upArrow
         case "down": .downArrow
+        case "left": .leftArrow
+        case "right": .rightArrow
         default: KeyEquivalent(key.first ?? " ")
         }
         var held: EventModifiers = []
@@ -269,7 +271,7 @@ struct BrowserKeys: View {
             if model.takesKeys {
                 // (⌘, is in `SettingsKey`.)
                 ForEach(PhoneKey.all.filter { $0 != .settings }, id: \.self) { key in
-                    ForEach(key.strokes, id: \.self) { stroke in Button(key.title) { model.press(key) }.keyboardShortcut(stroke.shortcut) }
+                    ForEach(key.strokes + key.familiar, id: \.self) { stroke in Button(key.title) { model.press(key) }.keyboardShortcut(stroke.shortcut) }
                 }
             }
             // Only while there is something to do: everything else without ⌘ is the page's, or a field's.

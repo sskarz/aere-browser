@@ -296,6 +296,13 @@ public final class PhoneBrowser {
     }
     #endif
 
+    /// Words that are held on a page, looked for with the person's search engine: one line of at most 1000 characters, as on the Mac. Nil: nothing but blanks.
+    public func searchURL(forHeld words: String) -> URL? {
+        let line = words.prefix(20_000).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.isEmpty ? nil : AddressResolver.searchURL(for: String(line.prefix(1000)), template: engine.template)
+    }
+    public var engineName: String { engine.displayName }
+
     /// What Return does: the first row.
     public func url(for text: String) -> URL? { PhonePageRules.typed(text) ?? AddressResolver.searchURL(for: text, template: engine.template) }
 }

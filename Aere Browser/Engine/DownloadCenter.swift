@@ -1450,25 +1450,84 @@ extension DownloadCenter: WKDownloadDelegate {
                 completionHandler(nil)
                 return
             }
-            var destination = chosen.standardizedFileURL
-            var isFolder: ObjCBool = false
-            let exists = FileManager.default.fileExists(atPath: destination.path, isDirectory: &isFolder)
-            var replaced: URL?
-            if exists, !isFolder.boolValue, !self.reservedPaths.contains(destination.path), item != nil {
-                replaced = Self.setAside(destination)
+            completionHandler(self.reserve(chosen, for: item))
+        }
+    }
+
+    /// Holds the place picked in the save panel for `item`; what it is saved as (a numbered name if that one is taken by a
+    /// folder or a running download).
+    private func reserve(_ chosen: URL, for item: DownloadItem?) -> URL {
+        var destination = chosen.standardizedFileURL
+        var isFolder: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: destination.path, isDirectory: &isFolder)
+        var replaced: URL?
+        if exists, !isFolder.boolValue, !reservedPaths.contains(destination.path), item != nil {
+            replaced = Self.setAside(destination)
+        }
+        if reservedPaths.contains(destination.path) || (exists && replaced == nil) {
+            destination = Self.uniqueDestination(for: destination.lastPathComponent,
+                                                 in: destination.deletingLastPathComponent(), reserved: reservedPaths)
+        }
+        if let item, let replaced { replacedFiles[item.id] = replaced }
+        reservedPaths.insert(destination.standardizedFileURL.path)
+        if let item {
+            item.filename = destination.lastPathComponent
+            item.destination = destination
+            item.askedWhereToSave = true
+        }
+        return destination
+    }
+
+    // MARK: A file the page holds already
+
+    /// (Basics) Saves a file WebKit hands over whole (the Save button on an open PDF): in the list, with a notice, named and
+    /// marked as from the web like any download. It can't be asked for again, so it has no Pause and no Try Again.
+    func save(_ data: Data, suggestedFilename: String, mimeType: String?, sourceURL: URL?, profile: TabProfile?,
+              pageURL: URL?, pageTitle: String?, over window: NSWindow?) {
+        let response = URLResponse(url: sourceURL ?? URL(filePath: "/"), mimeType: mimeType, expectedContentLength: data.count,
+                                   textEncodingName: nil)
+        let name = Self.filename(suggested: suggestedFilename, response: response, requestURL: sourceURL)
+        let item = DownloadItem(sourceURL: sourceURL, profile: profile, pageTitle: pageTitle)
+        item.pageURL = pageURL
+        if asksWhereToSave(), let savePanelPresenter {
+            let request = SavePanelRequest(purpose: .download, suggestedFilename: Self.sanitizedFilename(name),
+                                           allowedContentTypes: [], directory: directory, title: "Save Download")
+            return savePanelPresenter(request, window ?? NSApp.keyWindow) { [weak self] chosen in
+                guard let self, let chosen, chosen.isFileURL else { return }
+                self.write(data, to: self.reserve(chosen, for: item), for: item)
             }
-            if self.reservedPaths.contains(destination.path) || (exists && replaced == nil) {
-                destination = Self.uniqueDestination(for: destination.lastPathComponent,
-                                                     in: destination.deletingLastPathComponent(), reserved: self.reservedPaths)
+        }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = Self.uniqueDestination(for: name, in: directory, reserved: reservedPaths)
+        reservedPaths.insert(destination.standardizedFileURL.path)
+        item.filename = destination.lastPathComponent
+        item.destination = destination
+        write(data, to: destination, for: item)
+    }
+
+    private func write(_ data: Data, to destination: URL, for item: DownloadItem) {
+        list(item)
+        // Under a hidden name first: nothing incomplete stands under the real one, and a cancelled one touches no other file.
+        let partial = Self.partialURL(for: destination, id: item.id)
+        Task { [weak self] in
+            var problem = await Task.detached { () -> String? in
+                do { try data.write(to: partial, options: .withoutOverwriting) } catch { return error.localizedDescription }
+                return nil
+            }.value
+            guard let self else { return }
+            if problem == nil, item.status == .inProgress {
+                do { try FileManager.default.moveItem(at: partial, to: destination) } catch { problem = error.localizedDescription }
             }
-            if let item, let replaced { self.replacedFiles[item.id] = replaced }
-            self.reservedPaths.insert(destination.standardizedFileURL.path)
-            if let item {
-                item.filename = destination.lastPathComponent
-                item.destination = destination
-                item.askedWhereToSave = true
+            guard problem == nil, item.status == .inProgress else {
+                Self.removePartialFile(at: partial)
+                if let replaced = self.replacedFiles.removeValue(forKey: item.id) { Self.restore(replaced, to: destination) }
+                if let problem, item.status == .inProgress {
+                    item.status = .failed(problem)
+                    self.finish(item)
+                }
+                return
             }
-            completionHandler(destination)
+            self.markFinished(item, pageURL: item.pageURL)
         }
     }
 

@@ -32,12 +32,21 @@ final class AereWebView: WKWebView {
     private(set) var lastUserInputAt: TimeInterval?
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { tab?.forgetContextTarget() }  // (a right-click too)
         lastUserInputAt = ProcessInfo.processInfo.systemUptime
         AgentInputHooks.webViewReceived(.mouse, in: tab)  // (M18) a real press pauses an agent driving this tab
         super.mouseDown(with: event)
     }
 
+    /// (Basics) A file dropped where the page takes none is WebKit's to open, in place of the page: see `takesDroppedFile`.
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let files = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        tab?.filesWereDropped(files ?? [])
+        return super.performDragOperation(sender)
+    }
+
     override func rightMouseDown(with event: NSEvent) {
+        tab?.forgetContextTarget()  // the page says it anew, but only its main frame does
         lastUserInputAt = ProcessInfo.processInfo.systemUptime
         AgentInputHooks.webViewReceived(.mouse, in: tab)
         super.rightMouseDown(with: event)
@@ -305,7 +314,8 @@ nonisolated enum AerePageScript {
       document.addEventListener('contextmenu', (event) => {
         const target = event.target;
         const link = target && target.closest ? target.closest('a[href]') : null;
-        post({ kind: 'contextLink', href: link ? link.href : null });
+        const image = target && target.tagName === 'IMG' ? String(target.currentSrc || target.src || '') : '';
+        post({ kind: 'contextLink', href: link ? link.href : null, image: /^https?:/.test(image) ? image : null });
       }, true);
 
       const media = () => Array.from(document.querySelectorAll('audio, video'));
