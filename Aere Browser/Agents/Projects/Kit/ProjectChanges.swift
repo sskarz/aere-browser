@@ -109,12 +109,13 @@ enum ProjectChanges {
         rule(in: project) != .alone || change.tool != nil || change.skill.map(runsCommands) == true || alone[project, default: 0] >= maxAlone
     }
 
-    /// Claude Code runs what stands behind such a mark when it reads the skill, before its model sees it and in whatever mode that chat is.
-    /// It puts in what stands for `$1` and the like first, which can make a mark of its own.
+    /// Claude Code runs what stands behind such a mark when it reads the skill, before its model sees it. All of the file counts, its head too.
+    /// What stands for `$1` and the like is put in first: that shouldn't make a mark of its own, and in Claude Code 2.1.358 it doesn't, but who knows of the next.
     static func runsCommands(_ skill: AgentProjectChange.Skill) -> Bool {
         // (Swift takes a letter and the accent on it for one; whoever looks for the marks doesn't.)
-        let text = String(String.UnicodeScalarView(skill.text.unicodeScalars.filter(\.isASCII)))
-        return text.contains("!`") || text.contains("```!") || text.contains("!") && text.contains("$")
+        let text = String(String.UnicodeScalarView(file(of: skill).unicodeScalars.filter(\.isASCII)))
+        let bare = text.replacingOccurrences(of: #"\$(\{[^}]*\}|\w+(\[\w*\])?)"#, with: "", options: .regularExpression)
+        return text.contains("!$") || [text, bare].contains { $0.contains("!`") || $0.contains("```!") }
     }
 
     /// Changes nobody was asked about since the person last wrote in the project. Each one gives its agent another turn, so there is an end to it.
@@ -229,6 +230,8 @@ enum ProjectChanges {
     /// Its SKILL.md. The front matter is only ever these two lines, so a skill can't bring along what an agent may do unasked.
     static func file(of skill: AgentProjectChange.Skill) -> String {
         let summary = skill.summary.replacingOccurrences(of: "\\", with: "/").replacingOccurrences(of: "\"", with: "'")
+            // Claude Code takes these for the end of the head, in the middle of a line too.
+            .replacingOccurrences(of: "-{3,}", with: "--", options: .regularExpression)
         return "---\nname: \(skill.name)\ndescription: \"\(summary)\"\n---\n\n\(skill.text.trimmingCharacters(in: .newlines))\n"
     }
 

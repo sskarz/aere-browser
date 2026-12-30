@@ -94,11 +94,16 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
         XCTAssertFalse(ProjectChanges.asks(notes, in: project))
         XCTAssertTrue(ProjectChanges.asks(parcels(), in: project), "Aere itself would talk to that address")
         XCTAssertTrue(ProjectChanges.asks(parcels(run: "npx -y parcels-mcp"), in: project), "it would run outside the agent's own sandbox")
-        for text in ["!`git status`", "```!\ngit status\n```", "!$9`git status`", "```$9!\ngit status\n```", "!$ARGUMENTS", "!`\u{301};git status`"] {
+        for text in ["!`git status`", "```!\ngit status\n```", "!$9`git status`", "```$9!\ngit status\n```", "```${CLAUDE_SKILL_DIR}!\ngit status\n```", "!$ARGUMENTS", "!`\u{301};git status`"] {
             let skill = AgentProjectChange(project: "Shop", skill: .init(name: "x", summary: "y", text: text))
             XCTAssertTrue(ProjectChanges.asks(skill, in: project), "Claude Code runs that as it reads the skill")
         }
-        for text in ["Track them!", "Run `git status` first.", "```sh\necho $HOME\n```"] {
+        for summary in ["y --- !`git status`", "y --- ```! git status ```"] {
+            let skill = AgentProjectChange(project: "Shop", skill: .init(name: "x", summary: summary, text: "Do it."))
+            XCTAssertTrue(ProjectChanges.asks(skill, in: project), "its summary can hold a command too")
+        }
+        XCTAssertEqual(ProjectChanges.file(of: .init(name: "x", summary: "y ----- z", text: "Do it.")), "---\nname: x\ndescription: \"y -- z\"\n---\n\nDo it.\n", "only the last line of the head ends it")
+        for text in ["Track them!", "Run `git status` first.", "```sh\necho $HOME\n```", "Never run `rm`! It costs $5.", "#!/bin/sh\n[ ! -f \"$HOME/x\" ]"] {
             let skill = AgentProjectChange(project: "Shop", skill: .init(name: "x", summary: "y", text: text))
             XCTAssertFalse(ProjectChanges.asks(skill, in: project), text)
         }
