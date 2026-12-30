@@ -89,7 +89,9 @@ final class RemoteHostUnitTests: XCTestCase {
         _ = RemoteMac.newGrantStamp()
         let last = RemoteMac.newGrantStamp()
         XCTAssertEqual(RemoteMac.loadedGrantStamp, last, "it counts at once")
-        try await Task.sleep(for: .milliseconds(150))
+        // It was tried, and again.
+        let isRefused = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in keys.refused.withLock { $0.filter { $0 == Data(last.utf8) }.count > 1 } }, object: nil)
+        await fulfillment(of: [isRefused], timeout: 10)
         keys.fails.withLock { $0 = false }
         RemoteMac.finishSavingStamp()
         let kept = await keys.secret(RemoteKeyName.grants)

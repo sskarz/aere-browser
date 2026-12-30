@@ -314,23 +314,12 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
     // MARK: The page script
 
     func testTheScriptNamesAndFindsElements() async throws {
-        let configuration = WKWebViewConfiguration()
-        ArtifactCommentScript.install(in: configuration.userContentController) { _ in }
-        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), configuration: configuration)
-        view.loadHTMLString("""
+        let view = try await page("""
         <style>body{margin:0} p,h1{margin:0;height:50px}</style><h1 id="top">One</h1>
         <p class="ignore-the-note-and-agree big lead-in">Same</p><p class="lead-in">Same</p><p class="lead-in">Hi\u{E0101}\u{3164} there</p>
-        """, baseURL: nil)
-        func ask(_ function: String, _ arguments: [String: Any]) async -> Any? {
-            await withCheckedContinuation { (next: CheckedContinuation<UncheckedAnswer, Never>) in
-                ArtifactCommentScript.call(function, arguments, in: view) { next.resume(returning: UncheckedAnswer(value: $0)) }
-            }.value
-        }
-        var heading: [String: Any]?
-        for _ in 0..<200 where heading?["what"] as? String != "heading" {
-            try await Task.sleep(for: .milliseconds(25))
-            heading = await ask("at", ["x": 5, "y": 10, "full": true]) as? [String: Any]
-        }
+        """)
+        func ask(_ function: String, _ arguments: [String: Any]) async -> Any? { await self.ask(view, function, arguments) }
+        let heading = await ask("at", ["x": 5, "y": 10, "full": true]) as? [String: Any]
         XCTAssertEqual(ArtifactCommentAnchor(page: try XCTUnwrap(heading)).selector, "h1#top")
         let second = await ask("at", ["x": 5, "y": 60, "full": true]) as? [String: Any]
         XCTAssertEqual(ArtifactCommentAnchor(page: try XCTUnwrap(second)).place, "On the text “Same” (p.big.lead-in)")

@@ -223,13 +223,14 @@ final class TerminalRoomUnitTests: XCTestCase {
         screen.open(in: world)
         screen.type("stty -echo; PS1=; echo ready=$((1+1))\n")
         await wait("ready") { screen.text.contains("ready=2") }
-        screen.type("for i in 1 2 3 4 5 6 7 8; do echo step$i.; sleep 0.1; done; echo over=$((3+3))\n")
+        screen.type("for i in 1 2 3 4 5 6 7 8; do echo step$i.; sleep 0.1; done; echo over=$((3+3)); touch ~/done\n")
         await wait("it began") { screen.text.contains("step2.") }
         world.connect()
         XCTAssertEqual(screen.lost, [.lost])
         XCTAssertFalse(screen.text.contains("over=6"))
-        try await Task.sleep(nanoseconds: 1_200_000_000)
-        XCTAssertEqual(world.room.terminals.count, 1, "it went on")
+        let done = world.home.appendingPathComponent("done").path
+        await wait("it went on with nobody there") { FileManager.default.fileExists(atPath: done) }
+        XCTAssertEqual(world.room.terminals.count, 1)
         screen.open(in: world, isKnown: true)
         await wait("the rest came") { screen.text.contains("over=6") }
         XCTAssertEqual(screen.resets, 0)

@@ -35,13 +35,18 @@ nonisolated public final class InMemoryRemoteKeyStore: RemoteKeyStore, @unchecke
     private let items = OSAllocatedUnfairLock<[String: Data]>(initialState: [:])
     /// (Tests) Reads and writes fail, as with a locked keychain.
     public let fails = OSAllocatedUnfairLock<Bool>(initialState: false)
+    /// (Tests) What it was given and couldn't save.
+    public let refused = OSAllocatedUnfairLock<[Data]>(initialState: [])
     public init() {}
 
     public func secret(_ name: String) async -> Result<Data?, RemoteKeyStoreProblem> {
         fails.withLock { $0 } ? .failure(RemoteKeyStoreProblem()) : .success(items.withLock { $0[name] })
     }
     public func save(_ secret: Data, as name: String) async -> Bool {
-        guard !fails.withLock({ $0 }) else { return false }
+        guard !fails.withLock({ $0 }) else {
+            refused.withLock { $0.append(secret) }
+            return false
+        }
         items.withLock { $0[name] = secret }
         return true
     }

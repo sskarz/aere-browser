@@ -113,9 +113,10 @@ final class ProjectSideSwitch: FlippedDrawnView {
 
     private var motion: InkSettle?
 
-    func apply(side: ProjectSide, attention: Int) {
-        let run = side == self.side ? nil : InkSettle(in: self)
-        if run != nil { motion?.finish() }
+    /// `slides`: the side was flipped (another Space simply is on its own side).
+    func apply(side: ProjectSide, attention: Int, slides: Bool = true) {
+        let run = slides && side != self.side ? InkSettle(in: self) : nil
+        if side != self.side { motion?.finish() }
         let before = run == nil ? nil : InkPicture(of: self)
         defer { if let run, let before { slideFace(from: before, with: run) } }
         self.side = side

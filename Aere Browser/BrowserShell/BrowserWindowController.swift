@@ -66,6 +66,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var autoPictureInPictureShown: Set<UUID> {
         isAwayFromScreen ? [] : Set(displayedItemIDs).union(videoPushTarget)
     }
+    /// (2026-12-29) `projectPageSnapshotView` gave the slide a picture of a page that has gone on since: it fades off the page.
+    var projectPagePictureIsOlder = false
+    /// (2026-12-29) A Space is being left: what its Agents side puts away on the way out shows nothing of that Space again
+    /// (`performSwitch`; `reloadSidebar` and `refreshSelection` wait for the next Space).
+    private var isLeavingSpace = false
     /// The Space whose project page a slide's claim already pictured (`performSwitch` then takes none at landing).
     var projectPageCapturedAtClaim: UUID?
     /// (2026-12-16) Chats outside projects this window closed (⌘W, the strip's ×), newest last: ⇧⌘T on the Agents side
@@ -1354,11 +1359,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         } else {
             spaceSlide.abort()
         }
-        performSwitch(to: id)
+        performSwitch(to: id, landing: animated)  // (no slide with Reduce Motion: it lands all the same)
     }
 
-    /// The switch itself: the model, the selection, the sidebar and the page card (no animation).
-    func performSwitch(to id: UUID) {
+    /// The switch itself: the model, the selection, the sidebar and the page card (no animation). `landing`: a slide ends with
+    /// it and nothing goes on to show a tab, so a Space on its Agents side comes up on that page at once.
+    func performSwitch(to id: UUID, landing: Bool = false) {
         guard workspace.space(id) != nil else { return }
         // (2026-12-17) A project page being left is kept as a picture: the slide back brings it in (no pop-in). A slide
         // took it at its claim, not in its landing frame; the target's own picture is done with.
@@ -1372,16 +1378,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         learn.isFront = false
         if id != currentSpaceID { noteMove(.spaces) }
         // (Flip side) A thread shown on a project's Agents side stays with that side.
-        if hasAgentPaneController, id != currentSpaceID { agentPaneController.leaveDesk() }
+        // (2026-12-29) Without a look at the Space being left as it is without its chat: its sidebar and its selected tab
+        // came on screen for a frame, after the slide had already shown the next Space.
+        if hasAgentPaneController, id != currentSpaceID {
+            isLeavingSpace = true
+            agentPaneController.leaveDesk()
+            isLeavingSpace = false
+        }
         rootView.sidebar.clearPress()
         commandBar.dismiss()
         rootView.dismissOverlay()
         windowTabs.switchToSpace(id)
-        reloadSidebar()
-        refreshSelection()
+        // (2026-12-29) The agents' page shows the sidebar and the card itself: not the Space's selected tab first.
+        let straight = landing && opensOnAgentsPage && !isShowingAgentChat
+        if !straight {
+            reloadSidebar()
+            refreshSelection()
+        }
         scheduleNeighbourWarming()
         if hasAgentPaneController { agentPaneController.projectContextChanged() }  // (Project Spaces) "Work in" follows
-        showAgentsPageSoon()
+        if straight { showAgentsPageNow() } else { showAgentsPageSoon() }
     }
 
     private func toggleFolder(_ id: UUID) {
@@ -1775,6 +1791,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     func reloadSidebar() {
+        guard !isLeavingSpace else { return }
         if rootView.sidebar.dragState == nil || rootView.sidebar.press?.view?.superview == nil {
             rootView.sidebar.clearPress()
         }
@@ -1876,7 +1893,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func refreshSelection() {
         // (Your Machines, step 3) Put away: nothing is shown or loaded until it comes back (`returnToScreen`).
-        guard putAway == nil else { return }
+        guard putAway == nil, !isLeavingSpace else { return }
         defer { updatePageMenu() }
         refreshDownloadActivity()  // (2026-12-10) the listed downloads follow the profile in front
         recentTabs.noteSelected(selectedItemID)
