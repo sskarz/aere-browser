@@ -30,7 +30,7 @@ struct RemoteAlertProblem: Error, Equatable { var words: String }
 @MainActor
 final class RemoteHostAlerts {
     static let shared = RemoteHostAlerts()
-    static let notPossible = "Alerts travel through your own iCloud, and this version of Aere on that Mac can\u{2019}t use it yet. A later one will."
+    static let notPossible = "Notifications travel through your own iCloud, and this version of Aere on that Mac can\u{2019}t use it yet. A later one will."
 
     /// Nil: this Aere can't send any.
     var carrier: (any RemoteAlertCarrier)? = AgentCredentials.isRealApp && RemoteAlertCloud.isAvailable ? RemoteAlertCloud() : nil
@@ -38,6 +38,9 @@ final class RemoteHostAlerts {
     var isPersonHere: () -> Bool = RemoteHostAlerts.isAtThisMac
     /// How long the person has to lock the phone before a try comes.
     var tryDelay: Duration = .seconds(8)
+    /// iCloud needs a moment before it reaches a phone that has only just turned them on: a try sent 24 seconds after it got lost on a real iPhone, one after 95 arrived (2026-12-29).
+    var firstTryDelay: Duration = .seconds(45)
+    private var turnedOn: [String: ContinuousClock.Instant] = [:]
 
     private var identity: RemoteIdentity?
     /// One for all phones: each alert is for every one that wants them. Nil: not running.
@@ -167,20 +170,20 @@ final class RemoteHostAlerts {
 
     static func alert(_ chat: AgentPaneChat) -> RemoteAlert? {
         guard let request = chat.pendingPermission else { return nil }
-        let name = [ProjectSpaces.threadID(of: chat), ProjectSpaces.title(of: chat)].compactMap { $0 }.joined(separator: ", ")
-        return RemoteAlert(title: AgentAttentionCaption.singleLine(name, limit: RemoteAlert.maxTitleCharacters),
-                           line: AgentAttentionCaption.singleLine(words(request), limit: RemoteAlert.maxLineCharacters),
+        let words = words(request, in: chat)
+        return RemoteAlert(title: AgentAttentionCaption.singleLine(words.title, limit: RemoteAlert.maxTitleCharacters),
+                           line: AgentAttentionCaption.singleLine(words.line, limit: RemoteAlert.maxLineCharacters),
                            project: chat.projectSpaceID ?? RemoteWire.noProject, chat: chat.projectKey, ask: request.id,
                            deny: request.question == nil ? request.options.first { $0.kind == "reject_once" }?.id : nil)
     }
 
-    static func words(_ request: AgentChatPermissionRequest) -> String {
+    /// This Mac's own notifications say the same (`ProjectInbox.questionWaiting`).
+    static func words(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> (title: String, line: String) {
+        let agent = chat.choice.displayName, name = ProjectSpaces.title(of: chat), call = request.toolCall
         // An MCP server's question already says who asks in its title.
-        if let question = request.question { return RemoteAskText.visible(question.source == nil ? "Asks: \(question.text)" : request.toolCall.title) }
-        let call = request.toolCall
-        if request.isHeld { return RemoteAskText.visible("Held back: \(call.title)") }
-        if call.plan != nil { return RemoteAskText.visible(AgentPanePlanText.asked(call)) }
-        return AgentPanePermissionText.aereSummary(call) ?? RemoteAskText.line(kind: call.kind, title: call.title, input: call.input ?? call.detail)
+        if let question = request.question { return ("\(agent) has a question", RemoteAskText.quoted(question.source == nil ? question.text : call.title, limit: 200)) }
+        if call.plan != nil { return ("\(agent) has a plan for you", name.isEmpty ? "Open it to read it." : "Read it in \(RemoteAskText.quoted(name)).") }
+        return RemoteAskText.notice(agent: agent, kind: call.kind, what: AgentPanePermissionText.aereAsk(call), isHeld: request.isHeld, chat: name)
     }
 
     static var isScreenLocked: Bool {
@@ -208,22 +211,26 @@ final class RemoteHostAlerts {
             switch await carrier.account() {
             case .failure(let problem): return problem.words
             case .success(let own):
-                guard own == account else { return "This iPhone and \(RemoteMac.name) use different Apple Accounts for iCloud. Alerts only get to the same one." }
+                guard own == account else { return "This iPhone and \(RemoteMac.name) use different Apple Accounts for iCloud. Notifications only get to the same one." }
             }
         }
         guard RemoteHost.shared.setAlerts(on, for: device) else { return "This iPhone isn\u{2019}t allowed there any more." }
+        turnedOn[device] = on ? .now : nil
         return nil
     }
 
     func tryOut(on device: String) async -> String? {
         guard carrier != nil else { return Self.notPossible }
-        guard phones.contains(device), let identity = await RemoteMac.identity() else { return "Turn alerts on first." }
+        guard phones.contains(device), let identity = await RemoteMac.identity() else { return "Turn notifications on first." }
         guard trying.insert(device).inserted else { return nil }
         Task { @MainActor in
             try? await Task.sleep(for: self.tryDelay)
+            // They may be turned off and on again meanwhile.
+            while let on = self.turnedOn[device], case let left = self.firstTryDelay - (ContinuousClock.now - on), left > .zero { try? await Task.sleep(for: left) }
             self.trying.remove(device)
+            guard self.phones.contains(device) else { return }
             let id = RemoteIdentity.alertPrefix(of: identity.id) + UUID().uuidString.lowercased()
-            self.send(RemoteAlert(title: "Alerts work", line: "This is how \(RemoteMac.name) tells you that an agent needs you."), id: id, to: [device], from: identity)
+            self.send(RemoteAlert(title: "Notifications work", line: "This is how \(RemoteMac.name) tells you that an agent needs you."), id: id, to: [device], from: identity)
             try? await Task.sleep(for: .seconds(300))
             self.withdraw([id])
         }
@@ -238,6 +245,8 @@ final class RemoteHostAlerts {
         carrier = nil
         isPersonHere = Self.isAtThisMac
         tryDelay = .seconds(8)
+        firstTryDelay = .seconds(45)
+        turnedOn = [:]
         work = nil
         trying = []
         leftOver = []

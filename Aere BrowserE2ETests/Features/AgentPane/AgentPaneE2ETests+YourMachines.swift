@@ -3869,7 +3869,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(alert.project, space)
         XCTAssertEqual(alert.chat, coordinator.projectKey)
         XCTAssertEqual(alert.ask, coordinator.pendingPermission?.id)
-        XCTAssertTrue(alert.line.hasPrefix("Wants to "), alert.line)
+        XCTAssertEqual(alert.title, "Claude Code needs your approval")
+        XCTAssertTrue(alert.line.hasPrefix("It wants to "), alert.line)
 
         phone.ask(.answer(id: "no", chat: coordinator.projectKey, request: try XCTUnwrap(alert.ask), option: try XCTUnwrap(alert.deny), words: nil))
         _ = await waitUntil(timeout: 5) { coordinator.pendingPermission == nil && !carrier.taken.isEmpty }
@@ -3919,6 +3920,43 @@ extension AgentPaneE2ETests {
         RemoteHost.shared.remove(another.identity.id)
         _ = await waitUntil(timeout: 5) { carrier.taken.count == 3 }
         XCTAssertEqual(carrier.taken.count, 3)
+    }
+
+    /// iCloud doesn't reach a phone that has only just turned them on: the first try waits, also when they went off and on meanwhile.
+    func testTheFirstTryWaitsUntilThePhoneCanBeReached() async throws {
+        _ = try await machinesRig()
+        let carrier = AlertCarrier(), alerts = RemoteHostAlerts.shared
+        alerts.carrier = carrier
+        alerts.tryDelay = .milliseconds(100)
+        alerts.firstTryDelay = .seconds(2)
+        let phone = Phone()
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        RemoteHost.shared.answer(allow: true, code: try XCTUnwrap(RemoteHost.shared.asking).code)
+        _ = await waitUntil(timeout: 5) { phone.isIn }
+        func ask(_ id: String, _ request: RemoteRequest) async -> String? {
+            phone.ask(request)
+            _ = await waitUntil(timeout: 5) { phone.answer(to: id) != nil }
+            return phone.answer(to: id) ?? nil
+        }
+        let first = await ask("on", .alerts(id: "on", on: true, account: "me")), tried = await ask("try", .tryAlert(id: "try"))
+        XCTAssertNil(first)
+        XCTAssertNil(tried)
+        let early = await waitUntil(timeout: 0.5) { !carrier.sent.isEmpty }
+        XCTAssertFalse(early)
+        _ = await ask("off", .alerts(id: "off", on: false, account: nil))
+        let on = ContinuousClock.now, again = await ask("again", .alerts(id: "again", on: true, account: "me"))
+        XCTAssertNil(again)
+        _ = await waitUntil(timeout: 8) { !carrier.sent.isEmpty }
+        XCTAssertEqual(carrier.sent.count, 1)
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - on, .seconds(2))
+
+        // Turned off while it waits: none goes out.
+        alerts.tryDelay = .milliseconds(500)
+        _ = await ask("last", .tryAlert(id: "last"))
+        _ = await ask("out", .alerts(id: "out", on: false, account: nil))
+        let more = await waitUntil(timeout: 0.9) { carrier.sent.count > 1 }
+        XCTAssertFalse(more)
     }
 
     /// Projects and chats stand under the machine they are on, this Mac's too: the four chats used last, the others behind

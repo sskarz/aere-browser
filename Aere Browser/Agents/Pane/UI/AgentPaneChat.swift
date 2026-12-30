@@ -685,6 +685,8 @@ final class AgentPaneChat {
     /// (Review) A stable id for the project's records (reports, the saved transcript) that outlive the chat object. A
     /// thread reopened after a quit takes its saved key back.
     var projectKey = UUID()
+    /// Its record is written in a moment (`ProjectCoordinator.persist`). Kept here: a list by chat could take a new chat for one that is gone.
+    var waitsToBeSaved = false
     /// (2026-12-22) What was typed for this chat and not sent, while its words aren't in the pane's box (`AgentPaneDrafts`).
     var unsentDraft: String?
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
@@ -2400,6 +2402,21 @@ final class AgentPaneChat {
         }
         scheduleFlush()
         ProjectCoordinator.persist(self)
+    }
+
+    /// The same version of an artifact, saved once more in this turn: its card says what is new. False: it has none here.
+    func refreshArtifactCard(_ card: ArtifactCard) -> Bool {
+        for entry in entries.reversed().prefix(Self.earlierToolSearch) {
+            if Self.startsTurn(entry) { return false }
+            guard case .card(let row) = entry.kind, case .artifact(let shown) = row.kind, shown.artifact == card.artifact, shown.version == card.version,
+                  shown.state != .refused else { continue }
+            var card = card
+            card.state = shown.state
+            if shown.state == .saved { card.note = "" }
+            updateCard(row.id) { $0.kind = .artifact(card) }
+            return true
+        }
+        return false
     }
 
     /// The step of this turn that fits `call` best (nil: the agent hasn't told of it).
@@ -5636,8 +5653,13 @@ final class AgentPaneChat {
             revealAll()
             endStreamingReply()
         }
+        let wasBusy = isBusy
         self.phase = phase
         if phase == .ready { whenItCantStart = [] }
+        if wasBusy && !isBusy || hasFailed || phase == .closed {
+            ArtifactDesignComments.turnEnded(self)
+            ArtifactDesignEdits.turnEnded(self)
+        }
         if phase != .starting, let place = startPlace {
             startPlace = nil
             AgentRunSlots.shared.startEnded(place)

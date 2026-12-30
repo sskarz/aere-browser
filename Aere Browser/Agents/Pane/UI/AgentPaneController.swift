@@ -60,6 +60,8 @@ final class AgentPaneController {
     private(set) var chipsOn: Set<AgentPaneChipKind> = []
     /// Text picked on a page with the selection popup's agent button, sent with the next message.
     private(set) var pickedSelection: AgentPanePickedSelection?
+    private var pickedPart: AgentPanePickedPart?
+    private var onDropPart: (() -> Void)?
     /// (2026-12-12) The chat is a tab of the window (full width) instead of beside the page.
     private(set) var isInTab = false
     /// (Project Spaces "Flip side") The chat fills the window because a project's Agents side asked for it (the "desk"),
@@ -888,6 +890,7 @@ final class AgentPaneController {
         card.onRemoveToken = { [weak self] kind in
             self?.chipsOn.remove(kind)
             if kind == .selection { self?.pickedSelection = nil }
+            if kind == .part { self?.dropPart() }
             self?.refreshChips()
         }
         pane.composer.onSubmit = { [weak self] in self?.sendFromComposer() }
@@ -1593,7 +1596,7 @@ final class AgentPaneController {
         // One chat, one view: what comes here leaves the panel.
         if let chat, threadPane?.chat === chat { closePanelThread() }
         if changed {
-            chipsOn = pickedSelection != nil && chat != nil ? [.selection] : []
+            chipsOn = chat == nil ? [] : pickedSelection != nil ? [.selection, .part] : [.part]
             resetHistory()
             view?.closeMenu()
             if let view { replaceCard(with: nil, in: view) }
@@ -2778,7 +2781,8 @@ final class AgentPaneController {
             let delivery: AgentPaneQueueDelivery = text.hasPrefix("/") ? .afterTurn : (chat.queueStyle.delivery(for: key) ?? .afterTurn)
             pane.closeMenu()
             let picked = chipsOn.contains(.selection) ? pickedSelection : nil
-            let gathered = AgentPaneContext.gather(selection: picked, from: browser,
+            let part = chipsOn.contains(.part) ? shownPart : nil
+            let gathered = AgentPaneContext.gather(selection: picked, part: part, from: browser,
                                                    embedded: chat.agentInfo?.acceptsEmbeddedContext ?? false)
             guard chat.queue(text, context: gathered.blocks + note, contextNames: gathered.names, delivery: delivery, answers: asked?.question) else {
                 NSSound.beep()
@@ -2795,7 +2799,7 @@ final class AgentPaneController {
             pane.composer.needsDisplay = true
             pane.composerDidChange()
             refreshSendWhileRunning()
-            chipsOn = []
+            chipsOn = [.part]  // (what is picked on the design still is)
             if picked != nil { pickedSelection = nil }
             refreshChips()
             return
@@ -2809,7 +2813,8 @@ final class AgentPaneController {
         // (2026-12-12) Only a picked selection goes with the message; the agent looks up the page, tabs and history
         // itself (MCP tools `page`, `browser`, `history`).
         let picked = chipsOn.contains(.selection) ? pickedSelection : nil
-        let gathered = AgentPaneContext.gather(selection: picked, from: browser,
+        let part = chipsOn.contains(.part) ? shownPart : nil
+        let gathered = AgentPaneContext.gather(selection: picked, part: part, from: browser,
                                                embedded: chat.agentInfo?.acceptsEmbeddedContext ?? false)
         // (Review) The box is emptied before the message goes: a wake that fails inside `send` puts the words back in it
         // (`restoreUnsentText`, from the phase change), and that must not be cleared afterwards. Refused: back as it was.
@@ -2833,7 +2838,7 @@ final class AgentPaneController {
         }
         // (Review) Send leaves Stop's side now that the box is empty (a programmatic clear doesn't tell the delegate).
         refreshSendWhileRunning()
-        chipsOn = []
+        chipsOn = [.part]  // (what is picked on the design still is)
         if picked != nil { pickedSelection = nil }
         refreshChips()
     }
@@ -2900,7 +2905,55 @@ final class AgentPaneController {
     // MARK: Chips
 
     /// The context this pane offers now: only a selection picked with the selection popup's agent button.
-    var visibleChips: [AgentPaneChipKind] { pickedSelection != nil ? [.selection] : [] }
+    var visibleChips: [AgentPaneChipKind] { (pickedSelection != nil ? [.selection] : []) + (shownPart != nil ? [.part] : []) }
+
+    /// What is picked on the design on screen, where this chat could have made it (another chat can't open it).
+    var shownPart: AgentPanePickedPart? {
+        guard let pickedPart, let artifact = AereArtifacts.artifact(pickedPart.artifactID) else { return nil }
+        return canChange(artifact) ? pickedPart : nil
+    }
+
+    private func canChange(_ artifact: AereArtifact) -> Bool {
+        chat.map { $0.projectKey == artifact.chatKey || artifact.projectID != nil && $0.projectSpaceID == artifact.projectID } ?? false
+    }
+
+    /// Something was picked on a design's canvas (nil: nothing any more). `drop`: takes it back there.
+    func offerPart(_ part: AgentPanePickedPart?, drop: (() -> Void)? = nil) {
+        onDropPart = drop
+        guard part != pickedPart else { return }
+        pickedPart = part
+        chipsOn.insert(.part)
+        refreshChips()
+    }
+
+    private func dropPart() {
+        let drop = onDropPart
+        (pickedPart, onDropPart) = (nil, nil)
+        drop?()
+    }
+
+    /// The person asks from a design itself: their words, about `part`, are an ordinary message of theirs to this chat. What stands in the
+    /// box stays there.
+    func say(_ text: String, about part: AgentPanePickedPart?, to chat: AgentPaneChat) -> Bool {
+        guard let browser, !browser.isIncognito else { return false }
+        let gathered = AgentPaneContext.gather(selection: nil, part: part, from: browser, embedded: false)
+        let went = chat.acceptsQueuedMessage
+            ? chat.queue(text, context: gathered.blocks, contextNames: gathered.names, delivery: chat.queueStyle.delivery(for: .returnKey) ?? .afterTurn)
+            : chat.sendFromPerson(text, context: gathered.blocks, contextNames: gathered.names, takesFiles: false)
+        guard went else { return false }
+        if chat === self.chat {
+            chat.usedInSpace = browser.currentSpaceID
+            view?.cue.sent()
+        }
+        if let session = chat.openSessionID { AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName) }
+        return true
+    }
+
+    /// The chat on screen, where its agent may change `artifact`.
+    func chat(for artifact: AereArtifact) -> AgentPaneChat? {
+        guard canChange(artifact), let chat, chat.phase != .closed, !chat.hasFailed else { return nil }
+        return chat
+    }
 
     /// The selection popup's agent button: `text` (selected on `url`) goes with the next message. Opens the pane when it
     /// is closed and focuses the composer.
@@ -2921,7 +2974,7 @@ final class AgentPaneController {
         let card = pane.composerCard
         let visible = visibleChips
         let on = chipsOn.intersection(visible)
-        card.setTokens(visible.filter { on.contains($0) })
+        card.setTokens(visible.filter { on.contains($0) }, part: shownPart?.name)
         card.setFiles(chat?.attachments.pending ?? [])
         nameAsThreadPane(card)
         card.hint.stringValue = ""
@@ -3625,6 +3678,7 @@ final class AgentPaneController {
         let unsent = failed.takeUnsentText()
         let words = [unsent, typed.isEmpty ? nil : typed].compactMap { $0 }.joined(separator: "\n\n")
         let picked = chipsOn.contains(.selection) ? pickedSelection : nil
+        let part = chipsOn.contains(.part) ? shownPart : nil
         fillBox(nil)  // (2026-12-22) they go with this chat, and are no other's unsent words
         guard let next = startAgain(failed, words: words, shows: true) else { return refreshChips() }
         // What was written on another device goes first, as a message of its own.
@@ -3634,9 +3688,9 @@ final class AgentPaneController {
             let realFiles = next.attachments.pending.filter { !AgentPastedText.goesInline($0) }.count
             let text = words.isEmpty ? (realFiles == 0 ? "" : AgentPaneChat.filesOnlyText(realFiles)) : words
             // Sent once it is ready (as the person's own message, with the files in its box, and what they picked on a page).
-            let gathered = browser.map { AgentPaneContext.gather(selection: picked, from: $0, embedded: false) }
-            if let gathered, picked != nil, next.queue(text, context: gathered.blocks, contextNames: gathered.names, delivery: .afterTurn) {
-                (chipsOn, pickedSelection) = ([], nil)
+            let gathered = browser.map { AgentPaneContext.gather(selection: picked, part: part, from: $0, embedded: false) }
+            if let gathered, picked != nil || part != nil, next.queue(text, context: gathered.blocks, contextNames: gathered.names, delivery: .afterTurn) {
+                (chipsOn, pickedSelection) = ([.part], nil)
             } else {
                 _ = next.deliver(text, from: nil)
             }

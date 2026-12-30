@@ -556,7 +556,7 @@ public final class PhoneDemo: @unchecked Sendable {
             switch edit {
             case .rename(let title): if let index = artifacts.firstIndex(where: { $0.item.id == id }) { artifacts[index].item.title = title }
             case .delete: artifacts.removeAll { $0.item.id == id }
-            case .makeLatest: break
+            case .makeLatest, .design: break
             case .duplicate(let new): if let one = artifacts.first(where: { $0.item.id == id }) { artifacts.insert(one.copy(new, number: (artifacts.map(\.item.number).max() ?? 0) + 1), at: 0) }
             }
             sayArtifacts()

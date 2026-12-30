@@ -39,6 +39,8 @@ nonisolated struct ArtifactCommentAnchor: Codable, Equatable, Sendable {
     var sentAt: Date?
     /// Sent, and that chat's agent hasn't answered yet: it may still come back.
     var onWay = false
+    /// On a design: the frame and the part of it, and what the agent answered (ArtifactDesignComments.swift). It keeps its number.
+    var design: ArtifactDesignPlace?
 
     static let textCharacters = 80
     static let quoteCharacters = 200
@@ -63,6 +65,7 @@ nonisolated struct ArtifactCommentAnchor: Codable, Equatable, Sendable {
         to = try box.decodeIfPresent(UUID.self, forKey: .to)
         sentAt = try box.decodeIfPresent(Date.self, forKey: .sentAt)
         onWay = try box.decodeIfPresent(Bool.self, forKey: .onWay) ?? false
+        design = try box.decodeIfPresent(ArtifactDesignPlace.self, forKey: .design)
     }
 
     /// What Aere's script found on the page, checked.
@@ -165,7 +168,7 @@ nonisolated struct ArtifactCommentAnchor: Codable, Equatable, Sendable {
     /// Without what sending added.
     var unsent: Self {
         var anchor = self
-        (anchor.number, anchor.to, anchor.sentAt, anchor.onWay) = (nil, nil, nil, false)
+        (anchor.number, anchor.to, anchor.sentAt, anchor.onWay) = (design == nil ? nil : number, nil, nil, false)
         return anchor
     }
 
@@ -380,8 +383,17 @@ enum ArtifactComments {
             load(artifact)
         }
         change(of: artifact) { comment in
-            guard update.answers(comment) else { return false }
+            guard comment.anchor.design == nil, update.answers(comment) else { return false }
             comment.state = .done
+            return true
+        }
+    }
+
+    /// Changes one comment (a design's).
+    static func change(_ id: UUID, of artifact: UUID, _ body: (inout ArtifactComment) -> Void) {
+        change(of: artifact) { comment in
+            guard comment.id == id else { return false }
+            body(&comment)
             return true
         }
     }
@@ -469,11 +481,11 @@ enum ArtifactComments {
             let updates = answered.removeValue(forKey: id) ?? []
             for row in rows where !known.contains(row.id) && removed[row.id] == nil {
                 var comment = ArtifactComment(record: row)
-                if comment.state == .sent, comment.anchor.onWay {
+                if comment.state == .sent, comment.anchor.onWay || comment.anchor.design.map({ $0.answer == nil }) ?? false {
                     // Aere quit before the agent answered: nobody is bringing it there any more.
                     comment.comeBack()
                     store.saveArtifactComment(comment.record)
-                } else if updates.contains(where: { $0.answers(comment) }) {
+                } else if comment.anchor.design == nil, updates.contains(where: { $0.answers(comment) }) {
                     comment.state = .done
                     store.saveArtifactComment(comment.record)
                 }
@@ -493,5 +505,6 @@ enum ArtifactComments {
         removed = [:]
         answered = [:]
         ArtifactCommentSending.resetForTests()
+        ArtifactDesignComments.resetForTests()
     }
 }
