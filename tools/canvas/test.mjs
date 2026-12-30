@@ -818,14 +818,14 @@ test('slides: more words than a PowerPoint slide gets stay in the picture', asyn
 const lively = slides['start.html'].replace('</head>', `<style>
   @keyframes turn { to { rotate: 360deg } } @keyframes come { from { opacity: 0 } }
   svg { animation: turn 2s linear infinite } h1 { animation: come 60s }</style></head>`)
-  .replace('</svg>', '<circle r="9"><animate attributeName="r" to="20" dur="1s" repeatCount="indefinite"/></circle></svg>');
+  .replace('</svg>', '<circle r="9"><animate attributeName="r" to="20" dur="1s" repeatCount="indefinite"/></circle><text opacity="0">In<animate attributeName="opacity" to="1" dur="1s" fill="freeze"/></text></svg>');
 test('slides: what moves stands still in the strip', async (lab) => {
   await lab.page.waitForTimeout(400);
   const moves = (where) => lab.js((where) => {
     const doc = document.querySelector(where).contentDocument;
-    return [doc.getAnimations().filter((move) => move.playState === 'running').length, doc.querySelector('svg').animationsPaused(), getComputedStyle(doc.querySelector('h1')).opacity];
+    return [doc.getAnimations().filter((move) => move.playState === 'running').length, doc.querySelector('svg').animationsPaused(), getComputedStyle(doc.querySelector('h1')).opacity, getComputedStyle(doc.querySelector('svg text')).opacity];
   }, where);
-  assert.deepEqual(await moves('.thumb iframe'), [0, true, '1']);
+  assert.deepEqual(await moves('.thumb iframe'), [0, true, '1', '1']);
   const [running, isStill] = await lab.js(() => { const { doc } = canvas.pageOf(canvas.frame(canvas.slide)); return [doc.getAnimations().filter((move) => move.playState === 'running').length, doc.querySelector('svg').animationsPaused()]; });
   assert.deepEqual([running, isStill], [2, false], 'the one that is shown moves');
 }, { state: { files: { ...slides, 'start.html': lively }, design: deck } });
