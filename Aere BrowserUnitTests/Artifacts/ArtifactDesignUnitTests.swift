@@ -132,6 +132,11 @@ final class ArtifactDesignUnitTests: XCTestCase {
         shown.notes = [.init(id: "note", x: 0, y: 900, width: 240, height: 180, text: "Hello")]
         let noted = ArtifactDesign.applying(.init(design: shown.data), base: stored[ArtifactDesign.file], to: stored)
         XCTAssertEqual(places(noted, 390), [0, 486, 9_000])
+        // They pick "Computer" for it, which is as wide as it is drawn: that is a width given.
+        var picked = shown
+        picked.frames[0].height = 800
+        let chosen = ArtifactDesign.applying(.init(design: picked.data), base: stored[ArtifactDesign.file], to: stored)
+        XCTAssertEqual(ArtifactDesign(handedOver: chosen).frames[0].awaitsWidth, false)
         // They move the one that waits: the other stays where they see it.
         shown.frames[0].x = 3_000
         let moved = ArtifactDesign.applying(.init(design: shown.data), base: stored[ArtifactDesign.file], to: stored)

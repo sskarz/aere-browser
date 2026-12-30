@@ -289,13 +289,13 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         return files
     }
 
-    /// The canvas writes a width and a place for every frame. Those that nobody gave, as in `stored`, still wait for their page.
+    /// The canvas writes a width and a place for every frame. Those that nobody gave, as in `stored`, still wait for their page; a height says that the person chose a size, and a pen's line was drawn where the frames stand.
     private mutating func wait(as stored: Self) {
         let given = self
         for (k, frame) in frames.enumerated() {
             guard let was = stored.frames.first(where: { $0.file == frame.file }) else { continue }
-            frames[k].awaitsWidth = was.awaitsWidth && was.width == frame.width
-            frames[k].awaitsPlace = was.awaitsPlace && was.x == frame.x
+            frames[k].awaitsWidth = was.awaitsWidth && was.width == frame.width && was.height == frame.height
+            frames[k].awaitsPlace = was.awaitsPlace && was.x == frame.x && lines.isEmpty
         }
         // (One it stands beside was moved: it stays where the person sees it.)
         if Self(reading: data).frames.map(\.x) != given.frames.map(\.x) { for k in frames.indices { frames[k].awaitsPlace = false } }

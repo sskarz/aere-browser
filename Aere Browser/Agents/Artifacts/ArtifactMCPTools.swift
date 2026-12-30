@@ -349,7 +349,7 @@ enum ArtifactMCPTools {
         guard let file = file ?? design.frames.first?.file else { throw ArtifactRefusal("There is no \(design.isSlides ? "slide" : "frame") yet. Say with file what to call it.") }
         files[file] = page
         if !design.frames.contains(where: { $0.file == file }) {
-            guard design.add(file, width: ArtifactDesign.width(of: page) ?? design.frames.last?.width ?? 1_280) else { throw ArtifactRefusal("There is no room for another \(design.isSlides ? "slide" : "frame").") }
+            guard design.add(file, width: ArtifactDesign.width(of: page) ?? design.frames.last(where: { !$0.awaitsWidth })?.width ?? 1_280) else { throw ArtifactRefusal("There is no room for another \(design.isSlides ? "slide" : "frame").") }
         }
         files[ArtifactDesign.file] = design.data
         return try ArtifactFiles.settled(design: files, isSlides: design.isSlides, missing: true)
