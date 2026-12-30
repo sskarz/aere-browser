@@ -336,7 +336,10 @@ public final class PhoneLink: Identifiable {
     public private(set) var terminals: [RemoteTerminal] = []
     /// It has terminals to offer: there is something to press for them. (As it last said, so that nothing moves when the line comes.)
     public var hasTerminal: Bool { mac.hasTerminal == true }
-    /// Plain bytes between here and there, for terminals.
+    /// Its screen can be seen from here.
+    public var hasScreen: Bool { mac.hasScreen == true }
+    func offers(_ kind: RemoteBytesKind) -> Bool { kind == .terminal ? hasTerminal : hasScreen }
+    /// Plain bytes between here and there, for terminals and the screen.
     @ObservationIgnored private(set) lazy var bytes = RemoteBytesDesk { [weak self] stream, message in self?.ask(.stream(stream, message)) }
 
     @ObservationIgnored let world: PhoneWorld
@@ -1045,8 +1048,9 @@ public final class PhoneLink: Identifiable {
         case .grants(let state):
             grants = state
             if !state.grants.terminal { terminals = [] }
-            if hasTerminal != state.offers(.terminal) {
+            if hasTerminal != state.offers(.terminal) || hasScreen != state.offers(.screen) {
                 mac.hasTerminal = state.offers(.terminal)
+                mac.hasScreen = state.offers(.screen)
                 onKeep?()
             }
         case .terminals(let list): terminals = RemoteTerminal.list(list)

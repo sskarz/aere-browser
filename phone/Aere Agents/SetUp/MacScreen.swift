@@ -59,9 +59,10 @@ struct MacScreen: View {
                 }
                 .transition(.opacity)
             }
-            if link.isOn, link.hasTerminal {
+            if link.isOn, link.hasScreen || link.hasTerminal {
                 SettingsGroup {
-                    Button { app.openTerminal(on: link.id) } label: { SettingsLine(name: "Terminal") { PenMark(.terminal, side: 22) } }.buttonStyle(.pressRow)
+                    if link.hasScreen { Button { app.openScreen(of: link.id) } label: { SettingsLine(name: "Screen") { PenMark(.screen, side: 22) } }.buttonStyle(.pressRow) }
+                    if link.hasTerminal { Button { app.openTerminal(on: link.id) } label: { SettingsLine(name: "Terminal") { PenMark(.terminal, side: 22) } }.buttonStyle(.pressRow) }
                 }
                 .transition(.opacity)
             }
@@ -93,7 +94,7 @@ struct MacScreen: View {
         .motion(value: hasPlugins)
         .motion(value: settings == nil)
         .motion(value: link.isWaiting)
-        .motion(value: link.isOn && link.hasTerminal)
+        .motion(value: link.isOn && (link.hasScreen || link.hasTerminal))
         .motion(value: link.update == nil)
         .task { await link.followSettings() }
         // (An older Aere there would never answer.)

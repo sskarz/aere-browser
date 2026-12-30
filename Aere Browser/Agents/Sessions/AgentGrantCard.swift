@@ -140,8 +140,11 @@ class AgentAskingCardView: ScribbleDrawnView {
 
     var isGuardOver: Bool { ProcessInfo.processInfo.systemUptime - shownAt >= Self.guardDelay }
 
+    /// False: a question about the devices themselves. One that uses this screen from afar can't answer it (`ScreenHands`).
+    var isAnsweredFromAfar: Bool { true }
+
     var acceptsAnswer: Bool {
-        guard isGuardOver else {
+        guard isGuardOver, isAnsweredFromAfar || ScreenHands.isPersonHere else {
             ignoredPresses += 1
             return false
         }

@@ -94,7 +94,7 @@ struct Shell: View {
             }
             // All of it: beside each other none of them is as wide, and the buttons would be measured from the page's edge.
             .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
-            .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs, hasNames: hasNames, lead: lead, acts: acts).zIndex(4) }
+            .overlay { if !app.hasOwnMarks { ShellMarks(plan: plan, out: out, hasTabs: hasTabs, hasNames: hasNames, lead: lead, acts: acts).transition(.opacity) } }
             // Until a bar on it is as low as it is without: a finger may pull it down slowly. With a real keyboard only iOS's small bar is there,
             // which stays. (Never at rest: some iPhones keep more room at the bottom than that.)
             .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })
@@ -134,6 +134,7 @@ struct Shell: View {
                 if moves, width == .regular { turning = Task { if !Task.isCancelled { change() } } } else { change() }
             }
         }
+        .withoutClock(app.hasOwnMarks)
         // Seen in the bend of a half open phone.
         .background(Color.paper.ignoresSafeArea())
         .onChange(of: app.shown.needs, initial: true) { app.deck.look(at: app.shown.needs) }
@@ -229,7 +230,8 @@ extension Page {
         let canGoBack: Bool
         func body(content: Content) -> some View {
             // On every page: opened from an alert, the first one is never on screen.
-            let swipe = SwipeBack(isOn: canGoBack).accessibilityHidden(true)
+            // (Where a Mac's picture goes to the edge, a finger from there is that Mac's.)
+            let swipe = SwipeBack(isOn: canGoBack && !AppModel.shared.hasOwnMarks).accessibilityHidden(true)
             // What was written for one project never ends up in another.
             content.modifier(KeepsStripFree()).background { swipe }.navigationDestination(for: Page.self) { page in PageView(page: page).id(page).modifier(KeepsStripFree()).background { swipe } }
         }
@@ -263,6 +265,7 @@ private struct PageView: View {
             case .newProject: NewProjectScreen()
             case .projectSettings(_, let project): ProjectSettingsScreen(link: link, project: project)
             case .terminal: TerminalPage(link: link, page: page)
+            case .screen: ScreenPage(link: link)
             case .projectKit(_, let project): ProjectKitScreen(link: link, project: project)
             case .artifact(_, let project, let chat, let artifact): ArtifactScreen(link: link, project: project, chat: chat, artifact: artifact, picked: app.pickedVersions[page])
             }
@@ -273,7 +276,7 @@ private struct PageView: View {
 // MARK: - The buttons over them
 
 struct ShellAct: Identifiable, Equatable {
-    enum Kind { case side, back, settings, search, new, threads, newThread, newProject, find, pulls, share, versions, terminal, newTerminal }
+    enum Kind { case side, back, settings, search, new, threads, newThread, newProject, find, pulls, share, versions, terminal, newTerminal, keyboard }
     let id: Kind
     let icon: PenIcon
     let name: String
@@ -309,6 +312,7 @@ extension AppModel {
             if threads.isEmpty, shown[mac]?.artifacts(of: id).isEmpty != false { return terminal(on: mac) + thread(on: mac) }
             return terminal(on: mac) + [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
         case .usage, .newThread, .newProject, .projectSettings, .projectKit: return beside
+        case .screen: return screens[page].map { $0.isInUse && !$0.fingers.hasMacKeys } == true ? [ShellAct(id: .keyboard, icon: .keyboard, name: "Keyboard")] : []
         case .artifacts: return [ShellAct(id: .find, icon: .search, name: "Search")]
         case .artifact: return beside + (versions[page] == nil ? [] : [ShellAct(id: .versions, icon: .clock, name: "Versions")]) + (shares[page]?.isEmpty == false ? [ShellAct(id: .share, icon: .share, name: "Share")] : [])
         case .threads(let mac, _): return beside + [ShellAct(id: .find, icon: .search, name: "Search")] + thread(on: mac)
@@ -339,6 +343,7 @@ extension AppModel {
         case .pulls, .versions: break
         case .terminal: toggleTerminal()
         case .newTerminal: path.last.flatMap { terminals[$0] }?.openNew()
+        case .keyboard: path.last.flatMap { screens[$0] }?.fingers.isWriting.toggle()
         case .share: path.last.flatMap { shares[$0]?.first }?.run()
         }
     }
@@ -401,7 +406,7 @@ private struct ShellMarks: View {
         // What is written is above them.
         .ignoresSafeArea(.keyboard)
         // On a page that is dark in both looks.
-        .environment(\.colorScheme, app.fillsPage ? .dark : scheme)
+        .environment(\.colorScheme, app.isDarkPage ? .dark : scheme)
     }
 
     /// The buttons at the end lie over a terminal beside its chat.

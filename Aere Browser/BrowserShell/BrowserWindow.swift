@@ -245,6 +245,7 @@ final class BrowserWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, let screen = firstResponder as? ScreenPictureView, screen.takes(event) { return true }
         if event.type == .keyDown { inputObserver?(event) }
         if let shortcut = BrowserShortcut.match(event) {
             // WebKit asks the page and sends the same event again when it had no use for it.
@@ -305,6 +306,10 @@ final class BrowserWindow: NSWindow {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        // Another Mac's screen has the keyboard, with all shortcuts.
+        if [.keyDown, .keyUp, .flagsChanged].contains(event.type), let screen = firstResponder as? ScreenPictureView, screen.takes(event) { return }
+        // A press beside it takes the keyboard back.
+        if event.type == .leftMouseDown, let screen = firstResponder as? ScreenPictureView, !screen.isPressed(event) { makeFirstResponder(nil) }
         if !isReplayingScroll, [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel].contains(event.type) { inputObserver?(event) }
         if event.type == .flagsChanged || event.type == .keyDown || event.type == .leftMouseDown
             || event.type == .rightMouseDown, cueEventHandler?(event) == true { return }

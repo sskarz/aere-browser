@@ -14,6 +14,7 @@
 //    `aere.settings.machines.looking`                         nothing found yet, or why nothing can be
 //    `aere.settings.machines.notThere`                        "It Doesn't Show Up…": what to check; `.tailscale`, `.address`, `.phone`
 //    `aere.settings.machines.device.<n>`, `.remove.<n>`       a device that only opens this Mac: an iPhone, or one connected over SSH
+//    `aere.settings.machines.system`, `….open`            macOS keeps back what a device may (hidden else)
 //    `aere.settings.machines.grant.<n>`, `….<n>.terminal.On`  what each device may do here besides the projects
 //    `aere.settings.machines.agents.this`, `….<n>`            whether agents of the other Macs may work here, and this one's there
 //    `aere.settings.machines.asks`                            Touch ID before another Mac's terminal opens here
@@ -45,11 +46,13 @@ final class RemoteSettingsView: SettingsFormView {
     private var machines: [String] = []
     private var found: [RemoteNearbyFinder.Found] = []
     private var devices: [String] = []
-    private let grantsGroup = SettingsGroupView("Terminal of this Mac", [])
+    private let grantsGroup = SettingsGroupView("This Mac\u{2019}s screen and terminal", [])
     private(set) var grantRows: [SettingsRowView] = []
     /// Whose rows these are. Nil: not made yet.
     private var granted: [String]?
     private var asksRow: SettingsRowView!
+    /// macOS keeps back what the person here allowed a device.
+    private(set) var systemRow: SettingsRowView!
     private let workGroup = SettingsGroupView("Agents may work on", [])
     /// Made anew when there are other machines.
     private(set) var workSet = SettingsRowSet()
@@ -72,10 +75,14 @@ final class RemoteSettingsView: SettingsFormView {
             .flat("Turn On", identifier: "aere.settings.machines.looking.help", target: self, action: #selector(lookingPressed)) as ScribbleNSButton,
         ], leading: lookingSpinner)
         ScribbleLabels.identify(lookingRow, "aere.settings.machines.looking")
+        systemRow = SettingsRowView(rowID: "aere.settings.machines.system", label: "", notes: [SettingsText.note("Switch on Aere Browser there.")], controls: [
+            .flat("Open System Settings", identifier: "aere.settings.machines.system.open", target: self, action: #selector(systemPressed)) as ScribbleNSButton,
+        ])
+        ScribbleLabels.identify(systemRow, "aere.settings.machines.system")
         helpGroup = SettingsGroupView("If another device doesn\u{2019}t show up", helpRows())
         helpGroup.isHidden = true
         problemGroup.isHidden = true
-        asksRow = rowSet.row(SettingsRowSpec(label: "Touch ID to open another Mac\u{2019}s terminal", control: .toggle(identifier: "aere.settings.machines.asks", isOn: { RemoteUnlock.isOn }, set: { [weak self] in RemoteUnlock.set($0) { self?.refresh() } })))
+        asksRow = rowSet.row(SettingsRowSpec(label: "Touch ID to open another Mac\u{2019}s screen or terminal", control: .toggle(identifier: "aere.settings.machines.asks", isOn: { RemoteUnlock.isOn }, set: { [weak self] in RemoteUnlock.set($0) { self?.refresh() } })))
         setGroups([thisMacGroup, pairingGroup, problemGroup, machinesGroup, foundGroup, helpGroup, devicesGroup, workGroup, grantsGroup])
         let center = NotificationCenter.default
         for name in [RemoteMachines.didChange, RemoteHost.didChange, RemotePairing.didChange, RemoteNearbyFinder.didChange, AereSettings.agentsEnabledDidChange] {
@@ -136,7 +143,11 @@ final class RemoteSettingsView: SettingsFormView {
                          NSWindow.didDeminiaturizeNotification, NSWindow.willCloseNotification] {
                 let isClosing = name == NSWindow.willCloseNotification
                 windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.followWindow(isClosing: isClosing) }
+                    MainActor.assumeIsolated {
+                        self?.followWindow(isClosing: isClosing)
+                        // (Back from System Settings.)
+                        if name == NSWindow.didBecomeKeyNotification { self?.refresh() }
+                    }
                 })
             }
         }
@@ -445,7 +456,7 @@ final class RemoteSettingsView: SettingsFormView {
     }
 
     @objc private func connectPressed(_ sender: NSButton) {
-        guard let index = foundRows.firstIndex(where: { $0.controls.contains { $0 === sender } }), found.indices.contains(index) else { return }
+        guard ScreenHands.isPersonHere, let index = foundRows.firstIndex(where: { $0.controls.contains { $0 === sender } }), found.indices.contains(index) else { return }
         RemotePairing.shared.connect(found[index])
     }
 
@@ -521,7 +532,7 @@ final class RemoteSettingsView: SettingsFormView {
             grantRows = list.enumerated().map { index, device in
                 let id = "aere.settings.machines.grant.\(index)"
                 let pickers = RemoteGrantPicker.shown.filter(RemoteHostGrants.offers.contains).map { kind in
-                    let picker = RemoteGrantPicker(kind, id: id)
+                    let picker = RemoteGrantPicker(kind, id: id, hasIcon: true)
                     picker.setAccessibilityLabel("\(RemoteGrantPicker.title(kind)), \(device.name)")
                     picker.onPick = { choice in RemoteHostGrants.shared.set(choice(RemoteHostGrants.shared.grants(of: device.id)), for: device.id) }
                     return picker
@@ -529,7 +540,7 @@ final class RemoteSettingsView: SettingsFormView {
                 return SettingsRowView(rowID: id, label: device.name, notes: [SettingsText.note("")], controls: pickers,
                                        leading: RemoteMachineIconView(device.isPhone ? .phone : RemoteMachineKind(named: device.name)))
             }
-            grantsGroup.setBlocks(grantRows + [asksRow])
+            grantsGroup.setBlocks(grantRows + [systemRow, asksRow])
         }
         for (row, device) in zip(grantRows, list) {
             row.label.stringValue = device.name
@@ -539,6 +550,27 @@ final class RemoteSettingsView: SettingsFormView {
             row.controls.forEach { ($0 as? RemoteGrantPicker)?.show(grants) }
             row.needsLayout = true
         }
+        let missing = missing
+        systemRow.isHidden = missing == nil
+        systemRow.label.stringValue = missing == .control ? "macOS doesn\u{2019}t let Aere use the pointer and keys yet" : "macOS doesn\u{2019}t let Aere show this screen yet"
+        // (macOS 27.3 has no switches there: Aere is behind the +, and the blue button allows single apps only.)
+        systemRow.notes.first?.stringValue = missing == .control
+            ? "Switch on Aere Browser there. If there\u{2019}s no switch, press +, pick Aere Browser, then Override System Protections." : "Switch on Aere Browser there."
+        systemRow.needsLayout = true
+    }
+
+    /// What macOS doesn't let Aere do for a device that may do it: first the picture, then the hands.
+    private var missing: RemoteScreenGrant? {
+        let grants = granted?.map { RemoteHostGrants.shared.grants(of: $0).screen } ?? []
+        if grants.contains(where: { $0 != .off }), !ScreenCamera.isAllowed { return .look }
+        return grants.contains(.control) && !ScreenHands.isAllowed ? .control : nil
+    }
+
+    @objc private func systemPressed() {
+        guard let missing else { return refresh() }
+        // (Asked, Aere stands in the list there.)
+        if missing == .look { MacScreen.askSystem() } else { ScreenHands.askSystem() }
+        RemoteGuideLinks.openPrivacy(missing == .look ? "ScreenCapture" : "Accessibility")
     }
 
     // MARK: Agents on other machines (2026-12-29)
@@ -546,6 +578,9 @@ final class RemoteSettingsView: SettingsFormView {
     private static let workRules: [(id: String, title: String)] = [
         (RemoteWorkRule.ask.rawValue, "Ask in each chat"), (RemoteWorkRule.always.rawValue, "Always"), (RemoteWorkRule.never.rawValue, "Never"),
     ]
+
+    /// A device that uses this screen may only take it back: more is the person's at this Mac.
+    private static func picked(_ choice: String) -> RemoteWorkRule? { RemoteWorkRule(rawValue: choice).flatMap { $0 == .never || ScreenHands.isPersonHere ? $0 : nil } }
 
     private func refreshWork() {
         let isOn = AereSettings.shared.agentsEnabled
@@ -562,7 +597,7 @@ final class RemoteSettingsView: SettingsFormView {
             if letsIn {
                 rows.append(workSet.row(SettingsRowSpec(
                     label: "This Mac", control: .menu(identifier: "aere.settings.machines.agents.this", choices: Self.workRules, selected: { RemoteHostWork.shared.rule.rawValue },
-                                                      set: { RemoteWorkRule(rawValue: $0).map(RemoteHostWork.shared.set) }),
+                                                      set: { Self.picked($0).map(RemoteHostWork.shared.set) }),
                     notes: [SettingsNote { "For the agents on your other Macs." }])))
             }
             for (index, machine) in list.enumerated() {
@@ -570,7 +605,7 @@ final class RemoteSettingsView: SettingsFormView {
                 rows.append(workSet.row(SettingsRowSpec(
                     label: machine.name, control: .menu(identifier: "aere.settings.machines.agents.\(index)", choices: Self.workRules, selected: {
                         RemoteMachines.shared.machine(id).map { AgentMachineWork.shared.rule(for: $0).rawValue } ?? RemoteWorkRule.ask.rawValue
-                    }, set: { choice in RemoteWorkRule(rawValue: choice).map { AgentMachineWork.shared.set($0, for: id) } }))))
+                    }, set: { choice in Self.picked(choice).map { AgentMachineWork.shared.set($0, for: id) } }))))
             }
             workGroup.setBlocks(rows)
         }
@@ -609,11 +644,11 @@ final class RemoteSettingsView: SettingsFormView {
     }
 
     @objc private func removePressed(_ sender: NSButton) {
-        guard let index = deviceRows.firstIndex(where: { $0.controls.contains { $0 === sender } }), devices.indices.contains(index) else { return }
+        guard ScreenHands.isPersonHere, let index = deviceRows.firstIndex(where: { $0.controls.contains { $0 === sender } }), devices.indices.contains(index) else { return }
         let device = devices[index], name = deviceRows[index].name
         ItemDeleteConfirm.ask("Remove \(name)? It can\u{2019}t open this Mac\u{2019}s projects any more, until you allow it again.",
                               identifier: "aere.settings.machines.removeConfirm", deleteTitle: "Remove", at: sender) {
-            RemoteHost.shared.remove(device)
+            if ScreenHands.isPersonHere { RemoteHost.shared.remove(device) }
         }
     }
 }

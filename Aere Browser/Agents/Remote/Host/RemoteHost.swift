@@ -82,7 +82,13 @@ final class RemoteHost {
         @MainActor var isDirect: Bool { connection.isDirect }
     }
 
-    private(set) var asking: Asking?
+    private(set) var asking: Asking? {
+        didSet {
+            windowObservers.forEach(NotificationCenter.default.removeObserver)
+            windowObservers = asking == nil ? [] : RemoteHostGrants.followWindows { RemoteHost.shared.showCard() }
+        }
+    }
+    private var windowObservers: [NSObjectProtocol] = []
     private(set) var connections: [RemoteHostConnection] = []
     private(set) var shownCard: RemoteAllowCardView?
     private var timeout: DispatchWorkItem?
@@ -499,28 +505,24 @@ final class RemoteHost {
     /// A window opened or closed: the question shows in one of those that are left.
     func windowsChanged() {
         DispatchQueue.main.async { MainActor.assumeIsolated { RemoteHostGrants.shared.windowsChanged() } }
-        guard asking != nil else { return }
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-                if let card = self.shownCard, !AereAppController.shared.browserControllers.contains(where: { Self.canShow($0) && $0.window === card.window }) {
-                    card.onAnswer = nil
-                    card.removeFromSuperview()
-                    self.shownCard = nil
-                }
-                self.showCard()
-            }
-        }
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.showCard() } }
     }
 
+    /// The question is in the window in front, Settings too: behind it nobody sees one.
     private func showCard() {
         // One that came in directly is on the Your Machines page while that is open, and here otherwise.
-        guard let asking, shownCard == nil, !(asking.isDirect && RemoteDirectCenter.shared.isLooking) else { return }
+        guard let asking, !(asking.isDirect && RemoteDirectCenter.shared.isLooking) else { return }
         // Without a window the question waits in Settings and for `aere devices allow`; a window isn't opened for it.
-        guard let browser = Self.browserForCard else { return }
-        let card = RemoteAllowCardView(asking)
+        guard let place = RemoteHostGrants.frontPlace else {
+            shownCard?.removeFromSuperview()
+            return
+        }
+        guard shownCard?.superview !== place else { return }
+        let card = shownCard ?? RemoteAllowCardView(asking)
         card.onAnswer = { [weak self] allow in self?.answer(allow: allow, code: asking.code) }
-        card.frame = browser.rootView.bounds
-        browser.rootView.addSubview(card, positioned: .above, relativeTo: nil)
+        card.restartGuard()
+        card.frame = place.bounds
+        place.addSubview(card, positioned: .above, relativeTo: nil)
         card.needsLayout = true
         card.layoutSubtreeIfNeeded()
         shownCard = card

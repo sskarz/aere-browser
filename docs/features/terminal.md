@@ -11,7 +11,7 @@ or an open port. Agents have no way to these terminals.
 | A project or chat of another Mac | The same, with that Mac's terminals |
 | Another Mac's name in the sidebar | The terminal button opens a page with all its terminals (`RemoteProjectView.Shown.isMachine`) |
 | The tabs | Named after the program that runs, or else the folder. **+** opens one more, **×** or ⌘W ends one, with a question while something runs in it |
-| Aere Agents on iPhone (`TerminalPage`) | The terminal button of a project, or of a chat with a folder, and one in each Mac's Settings. It fills the screen, or stands beside its chat where there is room for two pages. A press on its name leads to the other terminals, a new one and Close; esc, tab, ctrl, / and -, and the arrows are in a row over the keyboard (`TerminalKeys`) |
+| Aere Agents on iPhone (`TerminalPage`) | The terminal button of a project, or of a chat with a folder, and one in each Mac's Settings. It fills the screen, or stands beside its chat where there is room for two pages. A press on its name leads to the other terminals, a new one and Close; esc, tab, ctrl, / and -, and the arrows are in a row over the keyboard (`TerminalKeys`). Half open like a laptop an iPhone Duo has a Mac's keyboard on its lower half (`MacKeyboard`) |
 | Settings ▸ Your Machines, on the Mac that is opened | For each device: Terminal Off or On. Both this and the switch for Touch ID below are there |
 
 Esc and the control keys belong to the shell while it has the keyboard; only ⌃⇥ stays Aere's (`BrowserWindow.sendEvent`). A dark page in both looks, 16 colours of Aere's own (`TerminalInk`).

@@ -456,7 +456,9 @@ enum RemoteGuideLinks {
     }
 
     /// The switch of macOS for "Aere may look at the local network".
-    static func openLocalNetwork() { URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork").map(open) }
+    static func openLocalNetwork() { openPrivacy("LocalNetwork") }
+    /// One list of Privacy & Security.
+    static func openPrivacy(_ list: String) { URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(list)").map(open) }
 
     static func openTailscale() {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.tailscale.ipn.macos")

@@ -16,7 +16,7 @@ import UIKit
 
 /// Keys that a phone's keyboard hasn't got.
 enum TerminalKey: Hashable {
-    case esc, tab, up, down, left, right
+    case esc, tab, up, down, left, right, enter, delete, backTab
     case letter(String)
 }
 
@@ -123,19 +123,38 @@ final class TerminalScreen: UIView, @preconcurrency TerminalViewDelegate {
 
     // MARK: The person
 
+    /// (An empty view in the keyboard's place: a hardware keyboard still types.)
+    var hasMacKeys = false {
+        didSet {
+            guard hasMacKeys != oldValue else { return }
+            view.inputView = hasMacKeys ? UIView() : nil
+            if view.isFirstResponder { view.reloadInputViews() }
+        }
+    }
+
     func focus() { _ = view.becomeFirstResponder() }
 
-    func press(_ key: TerminalKey) {
-        func arrow(_ letter: String) { type("\u{1B}" + (view.getTerminal().applicationCursor ? "O" : "[") + letter) }
+    /// `more`: held on a Mac's keyboard on the page. (The row's own ctrl is SwiftTerm's.)
+    func press(_ key: TerminalKey, with more: RemoteModifiers = []) {
+        // As every terminal says it: 2 is ⇧, 5 is ctrl, 6 both.
+        let number = 1 + (more.contains(.shift) ? 1 : 0) + (more.contains(.control) ? 4 : 0)
+        func arrow(_ letter: String) { type(number > 1 ? "\u{1B}[1;\(number)\(letter)" : "\u{1B}" + (view.getTerminal().applicationCursor ? "O" : "[") + letter) }
         switch key {
         case .esc: type("\u{1B}")
         case .tab: type("\t")
+        case .backTab: type("\u{1B}[Z")
+        case .enter: type("\r")
+        case .delete: type("\u{7F}")
         case .up: arrow("A")
         case .down: arrow("B")
         case .right: arrow("C")
         case .left: arrow("D")
         // As from the keyboard, with ctrl.
-        case .letter(let letter): view.insertText(letter)
+        case .letter(let letter):
+            if more.contains(.control) { view.controlModifier = true }
+            view.insertText(letter)
+            // (Also where there is no such key with ctrl.)
+            if more.contains(.control) { holdControl(false) }
         }
     }
 
@@ -215,6 +234,8 @@ extension UIColor {
 struct TerminalBox: UIViewRepresentable {
     let terminal: PhoneTerminal
     let onLink: (URL) -> Void
+    /// A Mac's keyboard is on the page: the phone's doesn't come.
+    let hasMacKeys: Bool
     let onControl: (Bool) -> Void
 
     static func screen(of terminal: PhoneTerminal) -> TerminalScreen {
@@ -230,6 +251,7 @@ struct TerminalBox: UIViewRepresentable {
         let screen = Self.screen(of: terminal)
         screen.onLink = onLink
         screen.onControl = onControl
+        screen.hasMacKeys = hasMacKeys
         holder.show(screen)
     }
 }

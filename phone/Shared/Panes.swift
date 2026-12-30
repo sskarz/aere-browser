@@ -18,13 +18,35 @@ extension GeometryProxy {
     }
 }
 
+extension View {
+    /// The bend in this page where it runs from side to side (the phone stands half open like a laptop), and the page's size. The phone's keyboard
+    /// doesn't count: it would cover the bend. Last: how far below the top of the screen the page starts.
+    func lyingBend(_ found: @escaping (CGRect?, CGSize, CGFloat) -> Void) -> some View {
+        background {
+            Color.clear
+                .onGeometryChange(for: LyingBend.self) { space in
+                    guard #available(iOS 27.1, *) else { return LyingBend(size: space.size, top: 0) }
+                    return LyingBend(place: space.reservedRegions(kind: .division).map(\.frame).first { $0.width > $0.height && $0.minY > 0 && $0.maxY < space.size.height - 1 }, size: space.size, top: space.frame(in: .global).minY)
+                } action: { found($0.place, $0.size, $0.top) }
+                .ignoresSafeArea(.keyboard)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private nonisolated struct LyingBend: Equatable, Sendable {
+    var place: CGRect?
+    var size: CGSize
+    var top: CGFloat
+}
+
 nonisolated enum Panes {
     /// Two stand beside each other from this width on. An open iPhone Duo that is upright has 669, and iOS calls that wide too: a page beside a sidebar was
     /// cramped there. On its side it has 867 beside the strip with the clock, and a large iPhone more than 800.
     static let leastWidth: CGFloat = 700
 }
 
-/// An open iPhone Duo that stands upright has the clock, the battery and its camera in one corner, not in a row from side to side.
+/// An open iPhone Duo that stands upright has the clock and the battery in one corner, not in a row from side to side. (Its camera is under the display.)
 nonisolated struct ClockCorner: Equatable {
     /// From the corner of the screen.
     let size: CGSize
@@ -173,6 +195,11 @@ extension View {
     /// No strip with the clock at the side of an iPhone Duo, as iOS has it: the width is the app's. The clock lies over the app then, unless it is hidden too.
     @ViewBuilder func withoutStrip() -> some View {
         if #available(iOS 27.1, *) { toolbarVerticalBehavior(.disabled) } else { self }
+    }
+
+    /// The clock goes while `isAway`. Else it is as iOS has it: some phones on their side show none, which `statusBarHidden(false)` would change.
+    @ViewBuilder func withoutClock(_ isAway: Bool) -> some View {
+        if #available(iOS 27.1, *) { toolbarVisibility(isAway ? .hidden : .automatic, for: .statusBar) } else { self }
     }
 
     @ViewBuilder fileprivate func findsClockStrip() -> some View {

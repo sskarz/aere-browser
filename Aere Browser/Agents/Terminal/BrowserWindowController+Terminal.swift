@@ -49,7 +49,13 @@ extension BrowserWindowController {
     /// The terminals of another Mac, in the place of its projects.
     func openMachineTerminal(_ machine: UUID) {
         openRemote(.init(machine: machine, project: RemoteWire.noProject, isMachine: true))
-        remotePage.machinePanel?.comeUp()
+        remotePage.comeUpMachine()
+    }
+
+    /// Its screen, there too.
+    func openMachineScreen(_ machine: UUID) {
+        openRemote(.init(machine: machine, project: RemoteWire.noProject, isMachine: true, showsScreen: true))
+        remotePage.comeUpMachine()
     }
 
     /// The panel whose terminal has the keyboard.

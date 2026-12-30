@@ -253,7 +253,11 @@ class AgentPanePermissionCard: ScribbleDrawnView {
 
     @objc private func pressed(_ sender: ScribbleNSButton) {
         guard let match = buttons.first(where: { $0.button === sender }), acceptsAnswer else { return }
-        onAnswer?(match.option.id)
+        var option = match.option
+        // (Screen and terminal) A device that uses this screen lets this chat work on another Mac, never all of them from now on: that is a setting of the
+        // person's (`RemoteSettingsView.picked`).
+        if request.machine != nil, option.kind == "allow_always", !ScreenHands.isPersonHere, let once = request.options.first(where: { $0.kind == "allow_once" }) { option = once }
+        onAnswer?(option.id)
     }
 
     /// The margins belong to what is under them.

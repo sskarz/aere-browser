@@ -23,13 +23,13 @@ final class PhoneDemoTerminals {
     private let desk: RemoteBytesDesk
     private let folder: (UUID) -> String?
     private let saysList: ([RemoteTerminal]) -> Void
-    var mayUse = false
+    var given = RemoteGrants.none
 
     init(folder: @escaping (UUID) -> String?, say: @escaping (Int, RemoteBytesMessage) -> Void, saysList: @escaping ([RemoteTerminal]) -> Void) {
         self.folder = folder
         self.saysList = saysList
         desk = RemoteBytesDesk(say: say)
-        desk.mayUse = { [weak self] in $0 == .terminal && self?.mayUse == true }
+        desk.mayUse = { [weak self] in self?.given.allows($0) == true }
         desk.onOpen = { [weak self] in self?.open($0, $1) }
     }
 
@@ -38,6 +38,11 @@ final class PhoneDemoTerminals {
     func lineEnded() { desk.lineEnded() }
 
     private func open(_ end: RemoteBytesEnd, _ what: String) -> RemoteBytesProblem? {
+        if end.kind == .screen {
+            guard let open = PhoneDemo.openScreen, let opening = RemoteWire.read(RemoteScreenOpening.self, from: Data(what.utf8)) else { return .refused }
+            open(end, opening)
+            return nil
+        }
         guard let opening = RemoteWire.read(RemoteTerminalOpening.self, from: Data(what.utf8)) else { return .refused }
         let shell: Shell
         if let there = shells.first(where: { $0.id == opening.terminal }) { shell = there } else {

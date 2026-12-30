@@ -114,20 +114,6 @@ public final class PhoneTerminal: Identifiable {
 
 @MainActor @Observable
 public final class PhoneTerminals {
-    /// Why there is no terminal to show.
-    public enum Obstacle: Equatable, Sendable {
-        /// Face ID first.
-        case locked
-        /// The line isn't there yet, or not again.
-        case connecting
-        /// What is wrong, in words.
-        case away(String)
-        /// The Aere there can't.
-        case cannot
-        /// The person at that Mac has to say yes first. `isAsked`: the question is on its screen.
-        case asks(isAsked: Bool, saidNo: Bool)
-    }
-
     /// Which ones it shows, and where a new one starts.
     public struct Scope: Equatable, Sendable {
         /// The project they are of (`RemoteWire.noProject`: none), and the chat whose folder a new one starts in; without one it is the project's.
@@ -140,14 +126,12 @@ public final class PhoneTerminals {
         }
     }
 
-    public let link: PhoneLink
+    /// What is in the way.
+    public let gate: PhoneGate
+    public var link: PhoneLink { gate.link }
     public let scope: Scope
-    /// The person showed who they are, on this visit.
-    public private(set) var isUnlocked = false
     /// The one in front.
     public private(set) var selected: UUID?
-    /// Something to tell, once.
-    public var problem: String?
     /// The last one was closed or ended.
     @ObservationIgnored public var onEmpty: (() -> Void)?
 
@@ -160,11 +144,6 @@ public final class PhoneTerminals {
     private var kept: [RemoteTerminal] = []
     /// Being closed: out of the list at once.
     private var closing: Set<UUID> = []
-    /// The question is on its way there, and what that Mac had said before it.
-    private var isAsking = false
-    @ObservationIgnored private var before: RemoteGrantState?
-    /// It asks for the yes by itself once, when the person opened the page.
-    @ObservationIgnored private var asksByItself = true
     /// A new one is wanted as soon as nothing is in the way.
     @ObservationIgnored private var wantsNew = true
     /// The last one is over, and the page hasn't gone yet.
@@ -172,23 +151,13 @@ public final class PhoneTerminals {
     @ObservationIgnored private var closers: [(id: UUID, reader: RemoteTerminalReader)] = []
 
     public init(_ link: PhoneLink, _ scope: Scope = Scope()) {
-        self.link = link
+        gate = PhoneGate(link, .terminal)
         self.scope = scope
     }
 
     // MARK: What it shows
 
-    public var obstacle: Obstacle? {
-        guard isUnlocked else { return .locked }
-        switch link.state {
-        case .on: break
-        case .connecting: return .connecting
-        default: return link.troubleText.map { .away($0.title) } ?? .connecting
-        }
-        guard let state = link.grants else { return link.isFresh && !link.hasTerminal ? .cannot : .connecting }
-        guard state.offers(.terminal) else { return .cannot }
-        return state.grants.terminal ? nil : .asks(isAsked: isAsking || state.asking == .terminal, saidNo: !isAsking && state.saidNo == .terminal)
-    }
+    public var obstacle: PhoneGate.Obstacle? { gate.obstacle }
 
     private var chats: Set<UUID>? {
         guard let project = scope.project else { return nil }
@@ -228,20 +197,14 @@ public final class PhoneTerminals {
         if !closing.isSubset(of: there) { closing.formIntersection(there) }
         let known = link.terminals.reduce(into: listed.filter { open[$0.key] != nil }) { $0[$1.id] = $1 }
         if known != listed { listed = known }
-        // The question is there, or was answered.
-        if isAsking, link.grants != before { isAsking = false }
-        let obstacle = obstacle
-        if case .asks(false, false) = obstacle, asksByItself { ask() }
-        // From now on only the person asks again.
-        if case .asks(_, true) = obstacle { asksByItself = false }
+        let isFree = gate.follow()
         // The yes was taken back, and that Mac ended all there were: with the next one it begins anew.
         if case .asks = obstacle, !wantsNew {
             (wantsNew, isOver) = (true, false)
             open.keys.forEach(drop)
             (selected, pending, kept, listed) = (nil, [], [], [:])
         }
-        guard obstacle == nil else { return }
-        asksByItself = false
+        guard isFree else { return }
         let shown = shown
         if wantsNew {
             wantsNew = false
@@ -263,19 +226,19 @@ public final class PhoneTerminals {
     /// What `refresh` looks at.
     public var changes: Changes { Changes(obstacle: obstacle, terminals: link.terminals, grants: link.grants) }
     public struct Changes: Equatable {
-        let obstacle: Obstacle?, terminals: [RemoteTerminal], grants: RemoteGrantState?
+        let obstacle: PhoneGate.Obstacle?, terminals: [RemoteTerminal], grants: RemoteGrantState?
     }
 
     // MARK: Who holds the phone
 
     public func unlock() {
-        isUnlocked = true
+        gate.unlock()
         refresh()
     }
 
     /// The page is away, or the phone is: nothing more comes here, and Face ID is asked for again. What scrolled by stays on its screens.
     public func lock() {
-        isUnlocked = false
+        gate.lock()
         open.values.forEach { $0.reader.leave() }
     }
 
@@ -283,20 +246,6 @@ public final class PhoneTerminals {
     public func leave() {
         lock()
         open.keys.forEach(drop)
-    }
-
-    // MARK: The yes at that Mac
-
-    public func ask() {
-        guard !isAsking else { return }
-        asksByItself = false
-        isAsking = true
-        before = link.grants
-        Task {
-            guard let problem = await link.press({ .askGrant(id: $0, .terminal) }) else { return refresh() }
-            isAsking = false
-            self.problem = problem
-        }
     }
 
     // MARK: Opening and closing
@@ -312,7 +261,7 @@ public final class PhoneTerminals {
 
     /// The person closed it: what runs in it ends. (A question about it may still stand over a page that was locked meanwhile.)
     public func close(_ id: UUID) {
-        guard isUnlocked else { return }
+        guard gate.isUnlocked else { return }
         if let there = open[id], there.reader.isOn {
             there.reader.close()
             holdOn(to: there.reader, of: id)
@@ -380,7 +329,7 @@ public final class PhoneTerminals {
     }
 
     fileprivate func refused(_ id: UUID, _ why: RemoteBytesProblem) {
-        problem = why.text
+        gate.problem = why.text
         gone(id)
     }
 

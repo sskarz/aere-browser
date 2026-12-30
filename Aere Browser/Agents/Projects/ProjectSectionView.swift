@@ -67,6 +67,7 @@ final class ProjectSectionView: FlippedView {
     /// The + of a machine's heading: what can be started there, under the button.
     var onMachinePlus: ((UUID, NSView) -> Void)?
     var onMachineTerminal: ((UUID) -> Void)?
+    var onMachineScreen: ((UUID) -> Void)?
 
     let sideSwitch = ProjectSideSwitch()
     private let projectsLabel = ProjectSectionView.smallCaps("PROJECTS")
@@ -411,6 +412,7 @@ final class ProjectSectionView: FlippedView {
             let id = machine.id, heading = MachineHeadingView(machine, identifier: "aere.agents.machine.\(index)", folds: !machine.isEmpty, badge: machine.isFolded ? machine.hiddenNeeds : 0)
             heading.onPlus = { [weak self] button in self?.onMachinePlus?(id, button) }
             heading.onTerminal = { [weak self] in self?.onMachineTerminal?(id) }
+            heading.onScreen = { [weak self] in self?.onMachineScreen?(id) }
             heading.onPress = { [weak self] in self?.onMachine?(id) }
             heading.onFold = { [weak self] in self?.onFold?(id) }
             heading.menuProvider = { [weak self] in self?.machineMenu?(id) }
@@ -731,12 +733,14 @@ final class MachineHeadingView: FlippedDrawnView {
     var onFold: (() -> Void)?
     var onPlus: ((NSView) -> Void)?
     var onTerminal: (() -> Void)?
+    var onScreen: (() -> Void)?
     var menuProvider: (() -> NSMenu?)?
     private let icon: RemoteMachineIconView
     private let label: NSTextField
     private let status: NSTextField
     let plusButton: ScribbleIconButton
     let terminalButton: ScribbleIconButton
+    let screenButton: ScribbleIconButton
     /// Its own page is the one that shows.
     private let isOpen: Bool
     /// While there is something to fold. It shows under the pointer, and always while the machine is folded.
@@ -769,6 +773,7 @@ final class MachineHeadingView: FlippedDrawnView {
         status = ScribbleLabels.body(group.status, size: 11)
         plusButton = ScribbleIconButton(glyph: .plus, identifier: identifier + ".plus", label: "New on \(group.name)")
         terminalButton = ScribbleIconButton(glyph: .terminal, identifier: identifier + ".terminal", label: "Terminal on \(group.name)")
+        screenButton = ScribbleIconButton(glyph: .screen, identifier: identifier + ".screen", label: "Screen of \(group.name)")
         isOpen = group.isOpen
         super.init(frame: NSRect(x: 0, y: 0, width: 200, height: Self.height))
         label.lineBreakMode = .byTruncatingTail
@@ -782,7 +787,11 @@ final class MachineHeadingView: FlippedDrawnView {
         terminalButton.toolTip = "Terminal on \(group.name)"
         terminalButton.target = self
         terminalButton.action = #selector(terminalPressed)
-        [icon, label, status, terminalButton, plusButton].forEach(addSubview)
+        screenButton.isHidden = !group.hasScreen
+        screenButton.toolTip = "Screen of \(group.name)"
+        screenButton.target = self
+        screenButton.action = #selector(screenPressed)
+        [icon, label, status, screenButton, terminalButton, plusButton].forEach(addSubview)
         if let chevron {
             chevron.alphaValue = isFolded ? 1 : 0
             addSubview(chevron)
@@ -800,13 +809,14 @@ final class MachineHeadingView: FlippedDrawnView {
 
     @objc private func plusPressed() { onPlus?(plusButton) }
     @objc private func terminalPressed() { onTerminal?() }
+    @objc private func screenPressed() { onScreen?() }
 
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, frame.contains(point) else { return nil }
         let inside = convert(point, from: superview)
-        return [plusButton, terminalButton].first { !$0.isHidden && $0.frame.contains(inside) } ?? self
+        return buttons.first { !$0.isHidden && $0.frame.contains(inside) } ?? self
     }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
@@ -837,10 +847,12 @@ final class MachineHeadingView: FlippedDrawnView {
         status.frame = NSRect(x: 36 + name + mark + 6, y: (bounds.height - 15) / 2, width: max(0, room - name - 6), height: 15)
         plusButton.frame = NSRect(x: bounds.width - 28, y: (bounds.height - 26) / 2, width: 26, height: 26)
         terminalButton.frame = plusButton.frame.offsetBy(dx: plusButton.isHidden ? 0 : -26, dy: 0)
+        screenButton.frame = terminalButton.frame.offsetBy(dx: terminalButton.isHidden ? 0 : -26, dy: 0)
     }
 
     /// Where its buttons begin.
-    private var buttonsWidth: CGFloat { [plusButton, terminalButton].reduce(0) { $0 + ($1.isHidden ? 0 : 26) } }
+    private var buttons: [ScribbleIconButton] { [plusButton, terminalButton, screenButton] }
+    private var buttonsWidth: CGFloat { buttons.reduce(0) { $0 + ($1.isHidden ? 0 : 26) } }
     private var badgeRight: CGFloat { bounds.width - (buttonsWidth == 0 ? 8 : buttonsWidth + 6) }
 
     override func draw(_ dirtyRect: NSRect) {

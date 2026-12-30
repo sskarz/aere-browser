@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 @testable import AereAgentKit
+import AppKit
 import Foundation
 import XCTest
 
@@ -448,6 +449,87 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         chat.close()
         XCTAssertEqual(heard, ["This chat has ended."])
         XCTAssertTrue(work.shown(for: chat.projectKey).isEmpty)
+    }
+
+    /// (Screen and terminal) What Settings refuses a device that uses this screen, the question in the chat doesn't give it either.
+    func testADeviceThatUsesThisScreenLetsOneChatOnNotAll() throws {
+        let hands = ScreenHands(), delay = AgentPanePermissionCard.answerGuardDelay
+        AgentPanePermissionCard.answerGuardDelay = 0
+        ScreenHands.onAct = { _ in }
+        addTeardownBlock { MainActor.assumeIsolated {
+            AgentPanePermissionCard.answerGuardDelay = delay
+            hands.letGo()
+            ScreenHands.onAct = nil
+            ScreenHands.forgetForTests()
+        } }
+        let chat = makeChat()
+        ssh(chat)
+        let card = AgentPanePermissionCard(request: try XCTUnwrap(chat.pendingPermission), agentName: "Codex"), always = try XCTUnwrap(card.buttons.first { $0.option.kind == "allow_always" })
+        var answers: [String] = []
+        card.onAnswer = { answers.append($0) }
+        always.button.performClick(nil)
+        XCTAssertEqual(answers, [always.option.id], "the person here may")
+        hands.heed([.key(0, isDown: true)], on: CGMainDisplayID())
+        XCTAssertFalse(ScreenHands.isPersonHere)
+        always.button.performClick(nil)
+        XCTAssertEqual(answers, [always.option.id, "chat"])
+    }
+
+    /// Two devices hold something down when Aere crashes: the next one lets go of both, once macOS lets it.
+    func testWhatWasDownInACrashIsLetGo() {
+        let one = ScreenHands(), other = ScreenHands(), point = RemotePoint(0.5, 0.5)
+        var acts: [RemoteHandAct] = []
+        ScreenHands.onAct = { acts.append($0) }
+        MacScreen.systemForTests = (true, true)
+        addTeardownBlock { MainActor.assumeIsolated {
+            one.letGo()
+            other.letGo()
+            ScreenHands.onAct = nil
+            MacScreen.systemForTests = nil
+            ScreenHands.forgetForTests()
+        } }
+        ScreenHands.letGoOfLeftovers()
+        XCTAssertEqual(acts, [], "nothing was down")
+        one.heed([.modifiers(.command), .key(8, isDown: true)], on: CGMainDisplayID())
+        other.heed([.button(.right, isDown: true, count: 1, at: point), .button(.right, isDown: false, count: 1, at: point), .button(.left, isDown: true, count: 1, at: point)], on: CGMainDisplayID())
+        acts = []
+        ScreenHands.crashForTests()
+        MacScreen.systemForTests = (true, false)
+        ScreenHands.letGoOfLeftovers()
+        XCTAssertEqual(acts, [], "macOS would ignore it")
+        MacScreen.systemForTests = (true, true)
+        ScreenHands.letGoOfLeftovers()
+        XCTAssertEqual(acts.count, 2, "\(acts)")
+        guard case .button(.left, isDown: false, count: 1, at: _)? = acts.first else { return XCTFail("\(acts)") }
+        XCTAssertEqual(acts.last, .modifiers([]))
+        acts = []
+        ScreenHands.letGoOfLeftovers()
+        XCTAssertEqual(acts, [], "once")
+    }
+
+    /// What a device may is made more only by the person here, and less by whoever presses: VoiceOver presses as a program does.
+    func testLessIsAlwaysAllowedAndMoreIsnt() {
+        let hands = ScreenHands(), picker = RemoteGrantPicker(.screen, id: "test")
+        ScreenHands.onAct = { _ in }
+        addTeardownBlock { MainActor.assumeIsolated {
+            hands.letGo()
+            ScreenHands.onAct = nil
+            ScreenHands.forgetForTests()
+        } }
+        var grants = RemoteGrants(screen: .look, terminal: true)
+        picker.onPick = {
+            grants = $0(grants)
+            picker.show(grants)
+        }
+        picker.show(grants)
+        hands.heed([.key(0, isDown: true)], on: CGMainDisplayID())
+        XCTAssertFalse(ScreenHands.isPersonHere)
+        picker.buttons.last?.performClick(nil)
+        XCTAssertEqual(grants, RemoteGrants(screen: .look, terminal: true))
+        picker.buttons.first?.performClick(nil)
+        XCTAssertEqual(grants, RemoteGrants(terminal: true))
+        picker.buttons.last?.performClick(nil)
+        XCTAssertEqual(grants, RemoteGrants(terminal: true))
     }
 
     /// A project's rules and its coordinator's "always" are for an agent's own questions.
