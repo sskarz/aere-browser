@@ -51,6 +51,29 @@ final class PhoneDemoTests: XCTestCase {
         await wait("over") { macs.needs.count == 1 && link.thread(need.thread.id)?.group == "idle" }
     }
 
+    /// Folders come into a chat that runs and leave it, and a new one starts with several.
+    @MainActor func testItsChatsTakeFolders() async throws {
+        let macs = PhoneDemo.macs(), link = macs.links[0]
+        func wait(_ what: String, _ isSo: () -> Bool) async {
+            let end = Date().addingTimeInterval(8)
+            while !isSo() { guard Date() < end else { return XCTFail("never: \(what)") }; try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        macs.wake()
+        await wait("there") { link.isFresh && link.takesFolders }
+        let start = await link.folders(), look = try XCTUnwrap(start), recent = try XCTUnwrap(look.recent), notes = recent[0], receipts = recent[1]
+        let chat = link.startChat(agent: "claude", text: "Hello", folder: notes.path, ownCopy: true, more: [RemoteChatFolder(path: receipts.path, name: receipts.name)])
+        link.watch(chat)
+        await wait("both") { link.folders(in: chat).map(\.path) == [notes.path, receipts.path] }
+        XCTAssertEqual(link.folders(in: chat).map(\.ownCopy), [true, nil], "only a git project has copies")
+        let code = await link.folders(look.path.map { $0 + "/code" }), bakery = try XCTUnwrap(code?.folders.first { $0.isGit == true && $0.path != notes.path })
+        link.change(RemoteChatFolder(path: bakery.path, name: bakery.name), .add, in: chat)
+        await wait("that Mac has it") { link.chats[chat]?.state.folders?.count == 3 }
+        link.change(try XCTUnwrap(link.folders(in: chat).last), .ownCopy(false), in: chat)
+        await wait("your files") { link.chats[chat]?.state.folders?.last?.ownCopy == false }
+        link.change(try XCTUnwrap(link.folders(in: chat).last), .remove, in: chat)
+        await wait("gone") { link.chats[chat]?.state.folders?.count == 2 && link.folders(in: chat).count == 2 }
+    }
+
     /// A thread and a coordinator go on with the other agent, as the chats they are, and a folder is made.
     @MainActor func testItsProjectsChatsChangeTheirAgent() async throws {
         let macs = PhoneDemo.macs(), link = macs.links[0]

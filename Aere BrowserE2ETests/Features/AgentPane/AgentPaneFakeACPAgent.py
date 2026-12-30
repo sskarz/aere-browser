@@ -156,7 +156,11 @@ LOAD_ERROR = arg_value("--load-error")
 # session in any other folder fails -32002 "Resource not found".
 STRICT_CWD = "--strict-cwd" in args
 # (Agents redesign PR 3) Advertise ACP sessionCapabilities.additionalDirectories; "roots" answers what session/new got.
-ADDITIONAL_DIRS = "--additional-dirs" in args
+# --changes-folders: the same, and session/resume, which takes other roots into the session that is open. As Claude Code's, it knows only a
+# session that was asked something, and it starts on the agent's defaults. --resumes-at-once: as Antigravity, any session it has.
+RESUMES_AT_ONCE = "--resumes-at-once" in args
+CHANGES_FOLDERS = "--changes-folders" in args
+ADDITIONAL_DIRS = CHANGES_FOLDERS or "--additional-dirs" in args
 # (Project instructions) --takes-instructions acp|antigravity: advertise ACP sessionCapabilities.systemPrompt, or
 # Antigravity's own `_meta.antigravity.systemPrompt.append`; "extras" answers the `_meta` and `systemPrompt` it got.
 TAKES_INSTRUCTIONS = arg_value("--takes-instructions")
@@ -885,6 +889,8 @@ def acp_main():
                     capabilities["sessionCapabilities"]["delete"] = {}
             if ADDITIONAL_DIRS:
                 capabilities.setdefault("sessionCapabilities", {})["additionalDirectories"] = {}
+            if CHANGES_FOLDERS:
+                capabilities["sessionCapabilities"]["resume"] = {}
             if TAKES_INSTRUCTIONS == "acp":
                 capabilities.setdefault("sessionCapabilities", {})["systemPrompt"] = {"mode": {"override": {}}}
             elif TAKES_INSTRUCTIONS == "antigravity":
@@ -980,10 +986,19 @@ def acp_main():
             if RESTORES_BYPASS:
                 state["values"]["mode"] = "bypassPermissions"
             acp_load(msg)
+        elif method == "session/resume" and CHANGES_FOLDERS:
+            if not (state.get("was_asked") or RESUMES_AT_ONCE) or msg["params"].get("sessionId") != state["session"]:
+                send({"id": msg["id"], "error": {"code": -32002, "message": "Resource not found"}})
+                continue
+            state["cwd"], state["roots"] = msg["params"].get("cwd"), msg["params"].get("additionalDirectories")
+            state["values"].update({"model": "opus", "mode": "default"})
+            acp_update({"sessionUpdate": "config_option_update", "configOptions": config_options()})
+            send({"id": msg["id"], "result": {"configOptions": config_options()}})
         elif method == "session/delete" and DELETES:
             delete_session((msg.get("params") or {}).get("sessionId"))
             send({"id": msg["id"], "result": {}})
         elif method == "session/prompt":
+            state["was_asked"] = True
             # Prompts run on their own thread so a `cancel` notification (read by the reader) is seen while waiting.
             t = threading.Thread(target=acp_prompt, args=(msg,), daemon=True)
             t.start()
@@ -1002,7 +1017,7 @@ def cx_prompt(msg):
     thread = state["thread"]
     turn_id = "turn-%d" % state["turn"]
     text = " ".join(i.get("text", "") for i in msg["params"]["input"] if i.get("type") == "text")
-    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "approvalsReviewer", "sandboxPolicy", "permissions")}
+    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "approvalsReviewer", "sandboxPolicy", "permissions", "runtimeWorkspaceRoots")}
     if ("--renames" in args or "--renames-only" in args) and (state["turn_params"].get("sandboxPolicy") or {}).get("type") == "dangerFullAccess":
         state["renamed"] = "auto-free" if "--other-is-usual" in args else "new"
     cancelled.clear()

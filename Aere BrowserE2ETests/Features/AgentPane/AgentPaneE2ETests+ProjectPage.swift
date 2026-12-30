@@ -82,10 +82,11 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(pane.composer.placeholder, "What should we work on in Aere Docs?")
         XCTAssertEqual(pane.composerCard.frame.width, 640, accuracy: 1)
         XCTAssertNotNil(driver.findView(identifier: "aere.project.empty.changeInContext", in: window))
-        // A project's chat shows no folder / own-copy choices (they are in Context), not even in + .
+        // A project's folders are in Context: + ▸ Folder counts only those added to this chat.
         XCTAssertNil(driver.findView(identifier: "aere.agentPane.folderChip", in: window))
         let add = try paneOpenMenu("add", in: window)
-        XCTAssertNil(add.row("aere.agentPane.add.folder"))
+        let folder = try XCTUnwrap(add.row("aere.agentPane.add.folder"))
+        XCTAssertNil(folder.item.badge)
         pane.closeMenu()
 
         // The panel: 488 pt where the page has room for it (420 else), Threads | Context, +, search, and the empty line.

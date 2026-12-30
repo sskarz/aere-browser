@@ -429,7 +429,7 @@ extension AgentPaneE2ETests {
         let panes = controller.agentPaneController
         XCTAssertTrue(panePressShortcut(in: window))
         try await panePickAgent(.claude, window: window)
-        panes.chooseFolder()
+        panePickFolder(controller)
         let inCopy = await waitUntil(timeout: 20) { panes.chat?.phase == .ready && panes.chat?.workplace.copy != nil }
         XCTAssertTrue(inCopy)
         let old = try XCTUnwrap(panes.chat)

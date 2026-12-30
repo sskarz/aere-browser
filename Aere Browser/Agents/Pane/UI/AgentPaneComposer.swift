@@ -547,7 +547,7 @@ final class AgentPaneTokenView: FlippedDrawnView {
 final class AgentPaneComposerView: FlippedDrawnView {
     let scroll = NSScrollView()
     let textView: AgentPaneComposerTextView
-    let addButton = AgentPaneRoundButton(glyph: .plus, identifier: "aere.agentPane.add", label: "Add files or photos")
+    let addButton = AgentPaneRoundButton(glyph: .plus, identifier: "aere.agentPane.add", label: "Add files, images or folders")
     /// (Agents redesign PR 2) The chat's agent.
     let agentButton = AgentPanePillButton(identifier: "aere.agentPane.agentChip", label: "Agent")
     let modelButton = AgentPanePillButton(identifier: "aere.agentPane.modelChip", label: "Model")

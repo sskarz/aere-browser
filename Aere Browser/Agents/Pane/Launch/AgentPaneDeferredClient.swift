@@ -139,6 +139,11 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
         return try await client.setConfigOption(id, value: value)
     }
 
+    func changeFolders(_ folders: [URL]) async throws -> AgentChatFolderChange {
+        guard let client = current else { throw AgentChatError.notReady("The agent hasn't started yet.") }
+        return try await client.changeFolders(folders)
+    }
+
     func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
         guard let client = current else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         return try await client.listSessions(cursor: cursor)

@@ -34,7 +34,7 @@ enum RemoteHostChats {
                                  coordinatorModels: models(for: .coordinator, in: project.id))
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
            about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true,
-           archived: archived(), signIns: RemoteHostSignIns.shared.offers, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true, changesDesigns: true, pluginAgents: RemoteHostPlugins.agents)
+           archived: archived(), signIns: RemoteHostSignIns.shared.offers, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true, takesFolders: true, changesDesigns: true, pluginAgents: RemoteHostPlugins.agents)
     }
 
     private static func archived() -> [RemoteProject] {
@@ -192,6 +192,21 @@ enum RemoteHostChats {
         return entry
     }
 
+    /// As + ▸ Folder has them here.
+    private static func folders(of chat: AgentPaneChat) -> [RemoteChatFolder] {
+        var folders: [RemoteChatFolder] = []
+        if chat.projectSpaceID == nil, let folder = chat.workplace.folder, !AereProjects.isScratchFolder(folder), !AereProjects.isThreadScratch(folder) {
+            let folder = chat.pickedFolder ?? folder
+            folders.append(.init(path: folder.standardizedFileURL.path, name: FileManager.default.displayName(atPath: folder.path),
+                                 ownCopy: chat.workplace.mode == .ownCopy ? true : nil, isFirst: true))
+        }
+        let own = Set(chat.projectSpaceID.flatMap { AereProjects.project($0) }?.folders.map(\.url.standardizedFileURL.path) ?? [])
+        return folders + chat.folders.map {
+            .init(path: $0.url.path, name: $0.name, ownCopy: $0.isGit ? $0.ownCopy : nil, isOpen: $0.isGit && (!$0.hasJoined || chat.isNewChat) ? true : nil,
+                  waits: chat.isWaiting($0) ? true : nil, isInProject: own.contains($0.url.path) ? true : nil)
+        }
+    }
+
     private static func state(of chat: AgentPaneChat) -> RemoteChatState {
         let status = ProjectSpaces.status(of: chat)
         let started = chat.turnStartedAt
@@ -220,6 +235,7 @@ enum RemoteHostChats {
             state.folder = RemoteFolderLook.short(shown.path, home: RemoteHostProjects.home)
             if chat.workplace.mode == .ownCopy { state.isOwnCopy = true }
         }
+        if chat.phase != .closed { state.folders = folders(of: chat) }
         if chat.projectSpaceID == nil, let earlier = EarlierChats.chat(before: chat.projectKey), find(earlier) != nil { state.earlier = earlier }
         return state
     }
