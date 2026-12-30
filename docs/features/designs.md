@@ -10,7 +10,7 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 
 - **`design.json`** (`ArtifactDesign`, in AereAgentKit): `frames` (id, name, file, x, y, width, height; no height: as tall as its page), `notes`, `lines` (pen strokes), `dials`. One item to a line, so an agent can change one. Nothing in it is trusted: what can't be drawn is left out, and it never fails.
 - **Pages without a `design.json`** are set side by side.
-- **A frame without a width** is as wide as its page's viewport says (`<meta name="viewport" content="width=390">`), else 1280. The agent's answer names those that are 1280 only for that.
+- **A frame without a width** is as wide as its page's viewport says (`<meta name="viewport" content="width=390">`), else 1280. The agent's answer to a whole design names those that are 1280 only for that; one page sent alone is as wide as the frame before it, and a frame listed before it has a page is 1280.
 - **Dials** are the controls an agent makes for one design. A colour or a range is a CSS variable (`--accent`) in every frame; a switch or a choice is an attribute of `<html>` (`html[data-badge="on"]`).
 - **Between frames:** `<a href="pay.html">` or `data-goes-to="pay.html"`. The canvas draws them as links; Play follows them.
 - `design-cases.json` has the cases that the canvas (JavaScript) and the Kit (Swift) must read alike.

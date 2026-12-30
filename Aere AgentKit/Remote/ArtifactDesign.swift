@@ -82,7 +82,9 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
     /// The pages of `files`, as an agent hands them over, whose width neither design.json nor the page says: 1280 is Aere's.
     public static func widthless(_ files: [String: Data]) -> [String] {
         let frames = items(raw(files[file])["frames"], Most.frames)
-        let given = Set(frames.filter { $0["width"]?.number != nil }.compactMap { $0["file"]?.text })
+        // (A page listed twice is one frame, the first.)
+        let first = Dictionary(frames.compactMap { frame in frame["file"]?.text.map { ($0, frame) } }) { old, _ in old }
+        let given = Set(first.filter { $0.value["width"]?.number != nil }.keys)
         var design = Self(handedOver: files)
         if files[file] == nil { design.add(pages: files) }
         return design.frames.map(\.file).filter { !given.contains($0) && files[$0].flatMap(width(of:)) == nil }

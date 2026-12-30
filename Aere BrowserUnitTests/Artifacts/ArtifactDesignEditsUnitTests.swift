@@ -83,6 +83,7 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
         let given = try made(["cart.html": narrow, "pay.html": plain], #"{"file":"cart.html","width":800},{"file":"pay.html","width":375}"#)
         XCTAssertEqual(widths(given), [800, 375])
         XCTAssertEqual(ArtifactMCPTools.widths(given), "")
+        XCTAssertEqual(try made(["pay.html": plain], #"{"file":"pay.html"},{"file":"pay.html","width":375}"#).widthless, ["pay.html"])
         let content = "<style>body { width: 375px }</style>"
         XCTAssertEqual(try ArtifactFiles.payload(content: content, kind: .design).widthless, ["page.html"])
         XCTAssertEqual(try ArtifactFiles.payload(content: content, kind: .slides).widthless, [])
