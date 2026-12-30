@@ -499,7 +499,6 @@ extension AgentPaneUnitTests {
         pane.mode = .chat
         pane.offersHistory = true
         pane.title = name
-        pane.folderContent = .init(folder: "aere-site", detail: "aere-site · in this folder")
         pane.status = status
         var usage = AgentChatUsage()
         usage.contextUsed = 84_000
@@ -542,22 +541,12 @@ extension AgentPaneUnitTests {
         }
     }
 
-    /// The folder is under the message box: its name first, how the agent works there after it, never over the edge.
-    func testTheFolderLineIsUnderTheMessageBox() {
+    /// (2026-12-29) A chat's folders are in the + menu: the message box stands at the bottom of the pane.
+    func testNothingIsUnderTheMessageBox() {
         for (inTab, width) in [(true, CGFloat(1_300)), (false, 440), (false, 340)] {
             let pane = headerPane(width: width, inTab: inTab, name: "Fix the export button", status: "")
-            let line = pane.folderLine
-            XCTAssertFalse(line.isHidden)
-            XCTAssertTrue(line.modeButton.isHidden)
-            XCTAssertGreaterThanOrEqual(line.frame.minY, pane.composerCard.frame.maxY)
-            XCTAssertLessThanOrEqual(line.frame.maxY, pane.bounds.height)
-            pane.folderContent = .init(folder: String(repeating: "a-long-folder-name-", count: 6), mode: "Own copy")
-            pane.layoutSubtreeIfNeeded()
-            line.layoutSubtreeIfNeeded()
-            XCTAssertFalse(line.modeButton.isHidden)
-            XCTAssertLessThanOrEqual(line.folderButton.frame.maxX, line.modeButton.frame.minX)
-            XCTAssertLessThanOrEqual(line.modeButton.frame.maxX, line.bounds.width + 0.5)
-            XCTAssertLessThanOrEqual(line.frame.maxX, width)
+            XCTAssertGreaterThanOrEqual(pane.composerCard.frame.maxY, pane.bounds.height - 30)
+            XCTAssertLessThanOrEqual(pane.composerCard.frame.maxY, pane.bounds.height)
         }
     }
 

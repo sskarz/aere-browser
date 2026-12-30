@@ -33,7 +33,7 @@ enum AgentFolderUse {
     private static func works(_ chat: AgentPaneChat, in folder: URL) -> Bool {
         let place = chat.workplace
         // (A chat that works right in a folder above the copies folder doesn't use every copy in it.)
-        let own = [place.copy, place.workbench, place.workingFolder, chat.sessionWorkingFolder.map { URL(fileURLWithPath: $0) }]
+        let own = [place.copy, place.workbench, place.workingFolder, chat.sessionWorkingFolder.map { URL(fileURLWithPath: $0) }] + chat.addedFolders.map(\.part.entry)
         return own.contains { $0.map { isAeres($0) && covers($0, folder) } ?? false }
     }
 

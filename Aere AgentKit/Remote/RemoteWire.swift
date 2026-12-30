@@ -129,6 +129,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// Another model, mode or amount of thinking for a chat: one of the choices `RemoteEvent.options` said it has. `isSure`: as
     /// `RemoteChatSetup.isSure`, for one that is `onlyThere`.
     case option(id: String, chat: UUID, option: String, value: String, isSure: Bool? = nil)
+    /// A folder comes into a chat that is awake there, leaves it, or is worked in another way. `path`: whole; one that comes has to be one a
+    /// phone is shown (`RemoteFolderLook.isOffered`). Only where `RemoteProjects.takesFolders` is said.
+    case chatFolder(id: String, chat: UUID, path: String, RemoteFolderChange)
     /// A thread, or a chat outside projects, is renamed, settled or taken away. Only where `RemoteProjects.takesEdits` is said.
     case edit(id: String, chat: UUID, RemoteChatEdit)
     /// One of the person's messages that wait there (`RemoteChatState.held`). `text`: what it says, so that it is never another one.
@@ -186,7 +189,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     public var pressID: String? {
         switch self {
         case .send(let id, _, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .approve(let id, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
-             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id), .update(let id, _),
+             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _, _), .chatFolder(let id, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id), .update(let id, _),
              .changeNote(let id, _), .changeSetting(let id, _), .changePlugin(let id, _, _, _), .artifactEdit(let id, _, _, _), .signIn(let id, _, _): id
         case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .plugins, .settings, .changeKey, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
@@ -294,8 +297,11 @@ nonisolated public struct RemoteChatSetup: Codable, Equatable, Sendable {
     public var goesOnFrom: UUID?
     /// The person was warned of the mode they picked (`RemoteOption.Choice.onlyThere`). Only where `RemoteProjects.takesFreeModes` is said.
     public var isSure: Bool?
-    public init(picks: [String: String] = [:], ownCopy: Bool? = nil, goesOnFrom: UUID? = nil, isSure: Bool? = nil) {
+    /// More folders for the chat, or for a project's thread. Only where `RemoteProjects.takesFolders` is said.
+    public var folders: [RemoteChatFolder]?
+    public init(picks: [String: String] = [:], ownCopy: Bool? = nil, goesOnFrom: UUID? = nil, isSure: Bool? = nil, folders: [RemoteChatFolder]? = nil) {
         self.isSure = isSure
+        self.folders = folders
         self.picks = picks
         self.ownCopy = ownCopy
         self.goesOnFrom = goesOnFrom
@@ -618,6 +624,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var takesFreeModes: Bool?
     /// A phone sees and changes how the agents there work (`RemoteAgentSettings`).
     public var takesSettings: Bool?
+    /// Folders come and go in a chat there, also from a phone (`RemoteRequest.chatFolder`).
+    public var takesFolders: Bool?
     /// The agents that are signed out there, or soon will be, and can be signed in again from a phone (`RemoteRequest.signIn`). Nil: an Aere
     /// from before that, where it is done at the Mac.
     public var signIns: [RemoteSignInOffer]?
@@ -627,7 +635,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
                 keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
                 showsArtifacts: Bool? = nil, listsArtifacts: Bool? = nil, setsUpProjects: Bool? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil,
-                switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, changesDesigns: Bool? = nil, pluginAgents: [RemoteAgent]? = nil) {
+                switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, takesFolders: Bool? = nil, changesDesigns: Bool? = nil, pluginAgents: [RemoteAgent]? = nil) {
+        self.takesFolders = takesFolders
         self.changesDesigns = changesDesigns
         self.takesFreeModes = takesFreeModes
         self.takesSettings = takesSettings
@@ -792,6 +801,33 @@ nonisolated public enum RemoteQueueEdit: String, Codable, Equatable, Sendable {
     case remove
 }
 
+/// One of the folders of a chat (`RemoteChatState.folders`), or of one that starts (`RemoteChatSetup.folders`: only `path` and `ownCopy` count).
+nonisolated public struct RemoteChatFolder: Codable, Hashable, Sendable, Identifiable {
+    /// The whole path, as in `RemoteFolders.Folder`.
+    public var path: String
+    public var name: String
+    /// In a git project: the chat's own copy of it, or the person's files. Nil: it is no git project.
+    public var ownCopy: Bool?
+    /// That can still be changed.
+    public var isOpen: Bool?
+    /// Its agent gets it once it is done with its answer.
+    public var waits: Bool?
+    /// The one the chat began in: it stays.
+    public var isFirst: Bool?
+    /// The chat's project has it too.
+    public var isInProject: Bool?
+    public var id: String { path }
+    public init(path: String, name: String, ownCopy: Bool? = nil, isOpen: Bool? = nil, waits: Bool? = nil, isFirst: Bool? = nil, isInProject: Bool? = nil) {
+        self.path = path
+        self.name = name
+        self.ownCopy = ownCopy
+        self.isOpen = isOpen
+        self.waits = waits
+        self.isFirst = isFirst
+        self.isInProject = isInProject
+    }
+}
+
 /// What stands around a chat's entries.
 nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var title: String
@@ -825,6 +861,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var folder: String?
     /// It works in a copy of its own of that folder.
     public var isOwnCopy: Bool?
+    /// All its folders: that one, then those that were added to it. In a project's chat only these. Nil: it can't get any now.
+    public var folders: [RemoteChatFolder]?
     /// The chat outside projects that this one went on from, with another agent, as long as it is there.
     public var earlier: UUID?
     /// The agent's own list of what it has to do. Nil: it made none this turn.
@@ -1057,6 +1095,8 @@ nonisolated public struct RemoteAsk: Codable, Equatable, Sendable, Identifiable 
     public var holdsTurn: Bool?
     /// The agent's own reviewer refused it and the agent went on without it (`AgentChatHeld`).
     public var isHeld: Bool?
+    /// The folder in the tool's input is the one the chat is said to work in. (Nil on an older Aere, and where they differ.)
+    public var isHere: Bool?
 
     public init(id: String, tool: RemoteTool, options: [Option], question: AgentChatQuestion? = nil, form: String? = nil) {
         self.form = form

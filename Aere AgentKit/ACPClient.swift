@@ -58,6 +58,16 @@ public actor ACPClient: AgentChatClient {
     private var sessionID: String?
     /// (Session history) The folder sent with `session/new` / `session/load`.
     private var sessionCwd: String?
+    /// What the session was opened with, to say it again with other folders (`changeFolders`).
+    private var sessionOptions: AgentChatSessionOptions?
+    /// It got a message or was opened again: an agent has written it down only then, and can resume it.
+    private var isSessionWritten = false
+    /// The agent's settings pass through its defaults meanwhile: nobody is told until they are the chat's again.
+    private var isChangingFolders = false
+    /// What the person picked meanwhile: it goes before what the session had.
+    private var pickedMeanwhile: [String: String] = [:]
+    /// Those that the agent has yet to answer: `configOptions` still has what was there before.
+    private var picksOnTheirWay: [String: [String]] = [:]
     private var started = false
     private var exitedEmitted = false
     private var closed = false
@@ -196,6 +206,7 @@ public actor ACPClient: AgentChatClient {
             canListSessions: listCapability is [String: Any] || (listCapability as? Bool) == true,
             canLoadSessions: (agentCapabilities?["loadSession"] as? Bool) ?? false)
         agentInfo.acceptsAdditionalDirectories = sessionCapabilities?["additionalDirectories"] is [String: Any]
+        agentInfo.changesFolders = agentInfo.acceptsAdditionalDirectories && sessionCapabilities?["resume"] is [String: Any]
         // (2026-12-16) `sessionCapabilities.delete` is an object (`{}`) when supported; absent or null: never call it.
         agentInfo.canDeleteSessions = sessionCapabilities?["delete"] is [String: Any]
         // (2026-12-17, queueing) The ACP steering extension: `_meta.steering.supported` (claude-agent-acp).
@@ -321,6 +332,7 @@ public actor ACPClient: AgentChatClient {
         }
         sessionID = id
         sessionCwd = cwd
+        sessionOptions = options
         await adoptSettings(answer?.object ?? [:], id: id, options: options)
         adoptAntigravityTier(answer?.object ?? [:])
         askForAccountUsage()
@@ -335,7 +347,7 @@ public actor ACPClient: AgentChatClient {
         // folder itself.
         let cwd = (params["cwd"] as? String).map { URL(fileURLWithPath: $0).standardizedFileURL.path }
         var seen = Set<String>()
-        let paths = options.additionalDirectories.map { $0.standardizedFileURL.path }.filter { path in
+        let paths = (options.additionalDirectories + options.addedFolders).map { $0.standardizedFileURL.path }.filter { path in
             var isDirectory: ObjCBool = false
             guard path.hasPrefix("/"), path != cwd, FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
                   isDirectory.boolValue else { return false }
@@ -411,6 +423,8 @@ public actor ACPClient: AgentChatClient {
             throw error
         }
         sessionCwd = path
+        sessionOptions = options
+        isSessionWritten = true
         // Updates and answers share one ordered stream, so every replayed update was handled before this answer. The
         // settings go first, so a chat that waits for `.historyLoaded` has them too when it says it's ready.
         await adoptSettings(answer?.object ?? [:], id: id, options: options)
@@ -423,6 +437,74 @@ public actor ACPClient: AgentChatClient {
     }
 
     public func sessionWorkingDirectory() async -> String? { sessionCwd }
+
+    /// `session/resume` of the session that is open: the same program goes on with what was said, and with these folders. Claude Code can't
+    /// resume one that nothing was said in: that one gives way to a new one. It is asked first all the same, because Antigravity can, and
+    /// never lets go of a folder that a session began with (`session/new`), not even in a new process. The agent may start it on its own
+    /// defaults, so what the person picked is set again before anyone hears of it.
+    public func changeFolders(_ folders: [URL]) async throws -> AgentChatFolderChange {
+        guard let info, let earlier = sessionID, let sessionCwd, var options = sessionOptions else {
+            throw AgentChatError.notReady("The chat hasn't started yet.")
+        }
+        guard isSessionWritten ? info.changesFolders : info.acceptsAdditionalDirectories else {
+            throw AgentChatError.protocolError("This agent can't take other folders into a chat that goes on.")
+        }
+        guard !turnRunning, !agentInTurn, !isChangingFolders else { throw AgentChatError.notReady("It's still answering.") }
+        options.addedFolders = folders
+        var params: [String: Any] = ["cwd": sessionCwd, "mcpServers": options.allServers.map(Self.mcpEntry)]
+        Self.addRoots(options, to: &params, info: info)
+        // (Said also when there is none any more.)
+        if params["additionalDirectories"] == nil { params["additionalDirectories"] = [String]() }
+        addExtras(options, to: &params)
+        let before = configOptions
+        pickedMeanwhile = picksOnTheirWay.compactMapValues(\.last)
+        isChangingFolders = true
+        defer {
+            isChangingFolders = false
+            if !configOptions.isEmpty { continuation.yield(.configOptions(paidOptions)) }
+        }
+        var newID: String?
+        var object: [String: Any] = [:]
+        var goesOn = info.changesFolders
+        if goesOn {
+            do {
+                object = try await sessionCall("session/resume", params.merging(["sessionId": earlier]) { $1 })?.object ?? [:]
+            } catch {
+                // (Only a refusal: one that is just slow would have the folder in its beginning, for good.)
+                if case AgentChatError.timedOut = error { throw error }
+                guard !isSessionWritten else { throw error }
+                goesOn = false
+            }
+        }
+        if !goesOn {
+            object = try await sessionCall("session/new", params)?.object ?? [:]
+            guard let id = object["sessionId"] as? String, !id.isEmpty else {
+                throw AgentChatError.protocolError("The agent didn't return a session id.")
+            }
+            (sessionID, newID) = (id, id)
+            if info.canDeleteSessions { try? await deleteSession(earlier) }
+        }
+        sessionOptions = options
+        let found = Self.settings(in: object)
+        if !found.isEmpty { configOptions = found }
+        // The model first: another one can have other choices for the rest.
+        for old in before.filter(\.isModel) + before.filter({ !$0.isModel }) {
+            let value = pickedMeanwhile[old.id] ?? old.currentValue
+            // (An answer without settings doesn't say which it is on now.)
+            guard let now = configOptions.first(where: { $0.id == old.id }), found.isEmpty || now.currentValue != value,
+                  now.isBoolean || now.choices.contains(where: { $0.value == value }) else { continue }
+            _ = try? await set(old.id, to: value)
+        }
+        return AgentChatFolderChange(sessionID: newID, options: paidOptions)
+    }
+
+    /// The settings in what the agent says of a session it opened.
+    private nonisolated static func settings(in object: [String: Any]) -> [AgentChatConfigOption] {
+        var found = AgentChatConfigParsing.options(object["configOptions"])
+        if !found.contains(where: \.isModel), let models = AgentChatConfigParsing.legacyModels(object["models"]) { found.insert(models, at: 0) }
+        if !found.contains(where: { $0.category == "mode" }), let modes = AgentChatConfigParsing.legacyModes(object["modes"]) { found.append(modes) }
+        return found
+    }
 
     /// (2026-12-16) `session/delete` {sessionId}. The spec: a session that is already gone succeeds, and a `-32002`
     /// (resource not found) answer counts as deleted.
@@ -442,9 +524,7 @@ public actor ACPClient: AgentChatClient {
     /// (Chat redesign) The session's settings from a `session/new` or `session/load` answer: config options, else the
     /// older `models` / `modes` fields; the person's model pick applied when the agent offers it.
     private func adoptSettings(_ object: [String: Any], id: String, options: AgentChatSessionOptions) async {
-        var found = AgentChatConfigParsing.options(object["configOptions"])
-        if !found.contains(where: \.isModel), let models = AgentChatConfigParsing.legacyModels(object["models"]) { found.insert(models, at: 0) }
-        if !found.contains(where: { $0.category == "mode" }), let modes = AgentChatConfigParsing.legacyModes(object["modes"]) { found.append(modes) }
+        let found = Self.settings(in: object)
         configOptions = found
         if let model = options.model, !model.isEmpty {
             if let option = found.first(where: \.isModel) {
@@ -461,6 +541,18 @@ public actor ACPClient: AgentChatClient {
     }
 
     public func setConfigOption(_ configID: String, value: String) async throws -> [AgentChatConfigOption] {
+        if isChangingFolders { pickedMeanwhile[configID] = value }
+        picksOnTheirWay[configID, default: []].append(value)
+        defer { if let index = picksOnTheirWay[configID]?.firstIndex(of: value) { picksOnTheirWay[configID]?.remove(at: index) } }
+        do {
+            return try await set(configID, to: value)
+        } catch {
+            if pickedMeanwhile[configID] == value { pickedMeanwhile[configID] = nil }
+            throw error
+        }
+    }
+
+    private func set(_ configID: String, to value: String) async throws -> [AgentChatConfigOption] {
         guard let sessionID else { throw AgentChatError.notReady("The chat hasn't started yet.") }
         guard let option = configOptions.first(where: { $0.id == configID }) else {
             throw AgentChatError.protocolError("The agent has no setting called \(configID).")
@@ -495,7 +587,7 @@ public actor ACPClient: AgentChatClient {
         } catch let error as AgentRPCError {
             throw error.chatError
         }
-        continuation.yield(.configOptions(paidOptions))
+        if !isChangingFolders { continuation.yield(.configOptions(paidOptions)) }
         #if canImport(Security)
         askGoPlan()
         #endif
@@ -523,6 +615,7 @@ public actor ACPClient: AgentChatClient {
         guard let sessionID, let info else { throw AgentChatError.notReady("The chat hasn't started yet.") }
         guard !turnRunning else { throw AgentChatError.notReady("It's still answering. Wait for it to finish, or press Stop.") }
         turnRunning = true
+        isSessionWritten = true
         cancelAsked = false
         changedPlan = nil
         followUps = []
@@ -788,8 +881,9 @@ public actor ACPClient: AgentChatClient {
             if embedded, let text = file.text {
                 return ["type": "resource", "resource": ["uri": file.fileURL.absoluteString, "mimeType": file.mimeType, "text": text]]
             }
-            return ["type": "resource_link", "uri": file.fileURL.absoluteString, "name": file.name, "mimeType": file.mimeType,
-                    "size": file.byteCount]
+            var link: [String: Any] = ["type": "resource_link", "uri": file.fileURL.absoluteString, "name": file.name, "mimeType": file.mimeType]
+            if !file.isFolder { link["size"] = file.byteCount }
+            return link
         }
     }
 
@@ -1155,7 +1249,7 @@ public actor ACPClient: AgentChatClient {
             let updated = AgentChatConfigParsing.options(update["configOptions"])
             guard !updated.isEmpty else { return }
             configOptions = keepingLegacy(updated)
-            continuation.yield(.configOptions(paidOptions))
+            if !isChangingFolders { continuation.yield(.configOptions(paidOptions)) }
             noticeNewProviders()
             #if canImport(Security)
             askGoPlan()
@@ -1164,7 +1258,7 @@ public actor ACPClient: AgentChatClient {
             guard let mode = (update["currentModeId"] as? String) ?? (update["modeId"] as? String),
                   let index = configOptions.firstIndex(where: { $0.id == AgentChatConfigParsing.legacyModeID }) else { return }
             configOptions[index].currentValue = mode
-            continuation.yield(.configOptions(paidOptions))
+            if !isChangingFolders { continuation.yield(.configOptions(paidOptions)) }
         case "available_commands_update":
             let commands: [AgentChatCommand] = (update["availableCommands"] as? [[String: Any]] ?? []).filter {
                 !skillsLeftOut.contains($0["name"] as? String ?? "")

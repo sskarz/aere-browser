@@ -17,7 +17,7 @@ final class ArtifactTab: NSObject, BrowserTabHandle {
     let state = TabWebState()
     var openerID: UUID?
     weak var host: TabHost?
-    var pageZoom = 1.0
+    var pageZoom = 1.0 { didSet { viewer?.surface.zoom = pageZoom } }
     var spaceID: UUID?
     private weak var engine: WebKitTabEngine?
     private var address: ArtifactAddress?
@@ -95,12 +95,14 @@ final class ArtifactTab: NSObject, BrowserTabHandle {
             guard let self else { return }
             self.host?.tabDidRequestClose(self)
         }
+        viewer.surface.zoom = pageZoom
         self.viewer = viewer
         state.isHibernated = false
         showInViewer()
         // The row's address and title are saved once the tab has its host.
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.isClosed, self.viewer != nil else { return }
+            self.host?.tabDidCommitNavigation(self)
             self.host?.tabDidFinishNavigation(self)
         }
     }
@@ -118,6 +120,7 @@ final class ArtifactTab: NSObject, BrowserTabHandle {
         artifactID = nil
         wake()
         refresh()
+        host?.tabDidCommitNavigation(self)
     }
 
     func goBack() {}

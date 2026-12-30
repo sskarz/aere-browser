@@ -237,7 +237,13 @@ enum ArtifactCommentSending {
     /// Waits for a chat that starts or wakes (nil: it is ready).
     private static func whenReady(_ chat: AgentPaneChat, _ target: ArtifactCommentTarget, isReopened: Bool) async -> String? {
         let end = Date().addingTimeInterval(wakeTimeout)
+        var wokeAgain = false
         while Date() < end {
+            // (A folder taken out while it woke: its agent closed once more.)
+            if chat.phase == .resting, !wokeAgain {
+                wokeAgain = true
+                chat.wake()
+            }
             if chat.phase == .ready, chat.queuedMessages.isEmpty { return nil }
             if case .failed = chat.phase { return "\(target.title) couldn’t be started again. Your comments are still here." }
             if chat.phase == .closed || chat.phase == .resting { return "\(target.title) couldn’t be started again. Your comments are still here." }

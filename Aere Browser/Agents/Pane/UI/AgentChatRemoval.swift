@@ -245,6 +245,7 @@ enum AgentChatRemoval {
             saved = AgentPaneLastChat(kind: kind, sessionID: sessionID, cwd: chat.sessionWorkingFolder, title: chat.title)
             saved?.profileID = profileID
             saved?.savedAt = chat.lastUsedAt
+            saved?.folders = chat.addedFolders.isEmpty ? nil : chat.addedFolders
         }
         let aside = live.compactMap { chat in ProjectSpaces.controller(of: chat).map { (chat: chat, controller: $0) } }
         for (chat, controller) in aside { controller.setAside(chat) }

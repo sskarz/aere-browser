@@ -312,15 +312,13 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentThreadCommand.editDistance("claudia", "claude"), 2)
     }
 
-    /// (2026-12-16, simpler chat header) No chat strip: the chat's name has the header's line to itself up to the
-    /// buttons, and the line under it is the folder (icon and name), "·", then the state. Without a folder (a project's
-    /// chats), only the state.
-    func testTheHeaderHasOnlyTheChatsNameAndTheFolderIsUnderTheBox() {
+    /// (2026-12-16, simpler chat header) No chat strip: the chat's name has the header's line to itself up to the buttons.
+    /// (2026-12-29) Its folders are in the + menu only.
+    func testTheHeaderHasOnlyTheChatsNameAndNothingIsUnderTheBox() {
         let pane = AgentPaneView(frame: NSRect(x: 0, y: 0, width: 340, height: 600))
         pane.mode = .chat
         pane.offersHistory = true
         pane.titleLabel.stringValue = "Fix the Safari export button for real this time"
-        pane.folderContent = .init(folder: "aere-site", detail: "aere-site · own copy · aere/claude-3f2a")
         pane.status = "working · 1:24"
         pane.layoutSubtreeIfNeeded()
         XCTAssertNil(pane.subviews.first { $0.identifier?.rawValue == "aere.agentPane.chats" }, "no chat strip")
@@ -330,22 +328,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(title.midY, history.midY, accuracy: 4, "one row")
         XCTAssertLessThanOrEqual(pane.transcript.frame.minY, 52, "the chat starts right under it")
         XCTAssertEqual(pane.accessibilityValue() as? String, "working · 1:24", "VoiceOver still says it")
-
-        let folder = pane.workplaceButton
-        XCTAssertFalse(pane.folderLine.isHidden)
-        XCTAssertEqual(folder.title, "aere-site", "the folder's name only")
-        XCTAssertEqual(folder.glyph, .folder)
-        XCTAssertEqual(folder.toolTip, "aere-site · own copy · aere/claude-3f2a")
-        XCTAssertEqual(folder.accessibilityValue() as? String, "aere-site · own copy · aere/claude-3f2a")
-        XCTAssertGreaterThanOrEqual(pane.folderLine.frame.minY, pane.composerCard.frame.maxY, "under the message box")
-        XCTAssertLessThanOrEqual(pane.folderLine.frame.maxY, pane.bounds.height)
-
-        // No folder: nothing about one in a started chat, and the box has the room.
-        let box = pane.composerCard.frame
-        pane.folderContent = nil
-        pane.layoutSubtreeIfNeeded()
-        XCTAssertTrue(pane.folderLine.isHidden)
-        XCTAssertGreaterThanOrEqual(pane.composerCard.frame.maxY, box.maxY)
+        XCTAssertGreaterThanOrEqual(pane.composerCard.frame.maxY, pane.bounds.height - 20, "nothing under the box")
     }
 
     func testAtAgentStartsAThreadWithItsTask() async throws {

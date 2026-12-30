@@ -224,6 +224,8 @@ final class PeekSession: TabHost {
     let card: PeekCard
     private(set) var isExpanded = false
     var onRequestClose: (() -> Void)?
+    /// Another page came in.
+    var onCommit: ((BrowserTabHandle) -> Void)?
     /// (Beta 26 review) A Peek opened by a plain click in a pinned tab on a sign-in link: the sites (registrable
     /// domains) of that tab's pinned address and page (`PeekSession.signInReturnSites`; empty when the link doesn't
     /// name the pinned site as where to come back, and for every other Peek). When the Peek's page heads back to one of
@@ -288,6 +290,7 @@ final class PeekSession: TabHost {
     }
 
     func tabDidCommitNavigation(_ tab: BrowserTabHandle) {
+        onCommit?(tab)
         guard tab === self.tab, !handedBack, let url = tab.state.url, returnsToSource(url) else { return }
         handBack(nil)
     }

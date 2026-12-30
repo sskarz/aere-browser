@@ -299,7 +299,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(coordinator.isRunning)
     }
 
-    /// (#2494) Back in the Space, words meant for the thread go on in it, or nowhere: never into the coordinator's chat.
+    /// (#2496) Back in the Space, words meant for the thread go on in it, or nowhere: never into the coordinator's chat.
     func testTypingGoesOnInTheThreadNotInTheCoordinator() async throws {
         _ = paneRig()
         let (controller, window, _, _, thread) = try await pageWithThread("typing-site")

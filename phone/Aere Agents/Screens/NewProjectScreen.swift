@@ -82,7 +82,7 @@ private struct NameBox: View {
                 }
             }
             .setupCard($app.setup, link: link, box: box)
-            if !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isNew: true, setup: Binding { app.setup } set: { app.ask($0, in: box) }) }
+            if !isOverKeyboard || height != .compact { WhereLine(link: link, takesFolder: true, folder: folder, isNew: true, setup: Binding { app.setup } set: { app.ask($0, in: box) }) }
         }
         .disabled(app.isMakingProject)
         // The answer to an earlier try was lost, and it was made after all.

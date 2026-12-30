@@ -142,7 +142,7 @@ extension AgentPaneE2ETests {
         coordinator.cancel()
     }
 
-    /// (#2494) Back in a Space whose chat was being typed in, the words went nowhere until its message box was clicked.
+    /// (#2496) Back in a Space whose chat was being typed in, the words went nowhere until its message box was clicked.
     func testTypingGoesOnInTheChatWhenItsSpaceIsBack() async throws {
         let (controller, window, space, plain, _) = try await projectPageAndPlainSpace()
         AereMotion.durationOverride = 0.4

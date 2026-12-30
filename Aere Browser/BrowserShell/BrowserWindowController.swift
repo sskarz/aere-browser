@@ -1024,6 +1024,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         let tab = engine.makeTab(url: url, profile: profile.tabProfile, spaceID: currentSpaceID)
         let session = PeekSession(tab: tab, sourceItemID: itemID ?? selectedItemID)
         tab.host = session
+        session.onCommit = { [weak self] tab in self?.workspace.applyPageZoom(to: tab) }
         session.onRequestClose = { [weak self] in self?.dismissOverlay() }
         session.card.onClose = { [weak self] in self?.dismissOverlay() }
         session.card.onExpand = { [weak self] in self?.expandPeek() }
@@ -1145,23 +1146,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         findSession.bar.setAskMode(false)
         rootView.hideFindBar()
         focusSelectedContent()
-    }
-
-    /// ⌘+ (+1), ⌘− (−1), ⌘0 (0): steps the page zoom, remembered for the page's origin in this profile.
-    func zoom(_ direction: Int) {
-        guard let tab = selectedTab, let url = tab.state.url, Workspace.origin(of: url) != nil,
-              let profileID = workspace.items[tab.id]?.profileID else { return AereSound.beep() }
-        let steps = Workspace.zoomSteps
-        let current = tab.pageZoom
-        let next: Double
-        switch direction {
-        case 0: next = 1
-        case 1...: next = steps.first { $0 > current + 0.001 } ?? steps.last!
-        default: next = steps.last { $0 < current - 0.001 } ?? steps.first!
-        }
-        workspace.setPageZoom(next, for: url, profileID: profileID)
-        rootView.zoomIndicator.show(zoom: next)
-        tipZoomed(direction)
     }
 
     /// ⇧⌘R: the page's article in a Reader card (only when the page looks like one).
@@ -2155,6 +2139,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// the agent chat); Reader also needs the page to have an article. Web Inspector has no setting of its own: every page
     /// is inspectable (`WebKitTab` sets `isInspectable`), so it follows the page.
     func pageToolIsAvailable(_ command: AppCommand) -> Bool {
+        if [.zoomIn, .zoomOut, .actualSize].contains(command) { return canZoom }
         guard !hasNoPageSelected, let tab = selectedTab as? WebKitTab, !tab.isClosed else { return false }
         return command != .reader || tab.state.isReaderAvailable
     }
@@ -3565,16 +3550,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
                 showFind()
             }
         case .toggleInspector: toggleInspector()
-        case .zoomIn, .zoomOut, .zoomReset:
-            // (Easel canvas round) With an Easel in front the zoom keys zoom the canvas, else the page.
-            let direction = shortcut == .zoomIn ? 1 : (shortcut == .zoomOut ? -1 : 0)
-            if hasNoPageSelected, let easelID = selectedEaselID {
-                easelCanvas(for: easelID).zoomStep(direction)
-            } else if selectedNoteID != nil, peek == nil {
-                break  // a note has no page to zoom
-            } else if !zoomDesign(direction) {
-                zoom(direction)
-            }
+        case .zoomIn, .zoomOut, .zoomReset: zoom(shortcut.zoomDirection ?? 0)
         case .reader: showReader()
         case .showHistory: showHistory()
         case .showLibrary: showLibrary()

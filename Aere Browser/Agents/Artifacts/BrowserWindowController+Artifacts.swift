@@ -17,14 +17,6 @@ extension BrowserWindowController {
     /// The viewer beside the chat, while it shows.
     var artifactViewer: ArtifactViewerView? { showsArtifactsBesideChat ? projectDeskStorage?.viewer : nil }
 
-    /// The zoom keys on a design in front (beside the chat, or its own tab): the canvas, 0 shows all of it. False: there is none.
-    func zoomDesign(_ direction: Int) -> Bool {
-        let viewer = isShowingAgentChat ? artifactViewer : (selectedTab as? ArtifactTab)?.viewer
-        guard peek == nil, let canvas = viewer?.surface.canvas else { return false }
-        canvas.call(direction == 0 ? "aereCanvas.fit()" : direction > 0 ? "aereCanvas.zoom(1.25)" : "aereCanvas.zoom(0.8)")
-        return true
-    }
-
     /// The artifact, when this window may show it (its profile's; never in a private window).
     private func artifactForWindow(_ id: UUID) -> AereArtifact? {
         guard !isIncognito, let artifact = AereArtifacts.artifact(id) else {

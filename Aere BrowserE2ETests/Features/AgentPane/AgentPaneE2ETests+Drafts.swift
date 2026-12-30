@@ -107,14 +107,14 @@ extension AgentPaneE2ETests {
             _ = await waitUntil(timeout: 3) { !controller.isAgentPaneOpen }
             XCTAssertTrue(panePressShortcut(in: window))
         }
-        panes.chooseFolder()
+        panePickFolder(controller)
         _ = await waitUntil(timeout: 5) { worksInFolder() }
         try write("Plan the trip", controller, window)
         try await hideAndShow()
         let isBack = await waitUntil(timeout: 5) { worksInFolder() }
         XCTAssertTrue(isBack, "\(String(describing: panes.chat?.workplace))")
         XCTAssertEqual(box(controller), "Plan the trip")
-        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Trip Folder")
+        XCTAssertEqual(try paneFolders(of: controller), ["Trip Folder"])
 
         // Nothing written any more: the next new chat has no folder.
         try paneView(controller).composer.string = ""
@@ -122,7 +122,7 @@ extension AgentPaneE2ETests {
         try await hideAndShow()
         _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
         XCTAssertNil(panes.chat?.workplace.folder)
-        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Add folder")
+        XCTAssertEqual(try paneFolders(of: controller), [])
     }
 
     /// (2026-12-22, seen while testing PR 242) Beside a page, a chat that was talked in: the pane hidden and shown again, with

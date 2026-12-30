@@ -59,6 +59,9 @@ public final class PhonePageBlocking {
         (own + scripts).forEach(controller.addUserScript)
     }
 
+    /// A copy of the page there, for paper, loads no more than the page did.
+    public func attach(to copy: WKUserContentController) { attached.forEach(copy.add) }
+
     /// It is there.
     public func arrived(at url: URL?) {
         handled = []

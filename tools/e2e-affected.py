@@ -5,7 +5,7 @@
     tools/e2e-affected.py --base <ref>    changes against another ref
     tools/e2e-affected.py --explain       also say why each class was picked (on stderr)
     tools/e2e-affected.py --rank          instead, "<score> <tab> <test file>" for every test file near the change, nearest
-                                          first (tools/e2e.sh --premerge fills its 3 minutes from the top)
+                                          first (tools/e2e.sh --premerge fills its time from the top)
 
 Prints one test class name per line, or the single word ALL when the change needs the whole suite, or nothing
 when no test can be affected (docs, brand art, benchmarks). Exit status 0, or 2 if git fails.

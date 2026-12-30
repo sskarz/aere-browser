@@ -155,7 +155,7 @@ extension AgentPaneView {
 
     /// The parts that come, go and move over each other's room.
     private var parts: [NSView] {
-        [projectHero, folderLineLabel, changeInContextButton, empty, recentList, plan, queueView, folderLine, composerCard] + [permissionCard].compactMap { $0 }
+        [projectHero, folderLineLabel, changeInContextButton, empty, recentList, plan, queueView, composerCard] + [permissionCard].compactMap { $0 }
     }
 
     private var whatShows: Laid {
@@ -178,7 +178,7 @@ extension AgentPaneView {
         guard keepsItsSize, laid.chat == transcript.shownChat, InkSettle(in: self) != nil else { return [] }
         // The new chat's heading and Recent go with the first message; the plan and the queue when they are done.
         let going: [NSView] = laid.frames[ObjectIdentifier(composerCard)] == nil || !(mode == .chat && !showsEmpty) ? []
-            : [projectHero, empty, recentList, folderLine].filter { !$0.isHidden }
+            : [projectHero, empty, recentList].filter { !$0.isHidden }
         return going.compactMap { part in picture(of: part).map { (part, $0) } }
     }
 
@@ -243,10 +243,10 @@ extension AgentPaneView {
     // MARK: Menus
 
     /// The menu that closes sinks back toward its button.
-    func fadeMenu(_ menu: NSView) {
+    func fadeMenu(_ menu: NSView, rises: Bool = true) {
         guard let run = InkSettle(in: self), let ghost = InkPicture(of: menu)?.ghost(menu.bounds, frame: menu.frame) else { return }
         addSubview(ghost)
-        run.leave(ghost, by: CGVector(dx: 0, dy: InkSettle.T.rise))
+        run.leave(ghost, by: CGVector(dx: 0, dy: rises ? InkSettle.T.rise : 0))
         run.start()
     }
 }
