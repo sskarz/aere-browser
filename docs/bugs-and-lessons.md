@@ -7196,6 +7196,16 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testAFileSentIntoAHiddenFrameIsSaved`, `testAFileAFrameSendsByItselfAsksFirst`.
 - **Lesson:** Try a download with a type the browser can show itself, and from a frame: a zip hides the fault.
 
+### 2490. A website's own Print button did nothing (2026-12-29)
+- **Area:** Aere Browser, printing
+- **Symptom:** `window.print()` on any page, so a Print button of the site: nothing, no word. ⌘P worked. (Google Docs' File ▸ Print is another thing: it sends a PDF as a download, see 2489.)
+- **Root Cause:** WebKit offers `window.print()` only to a private UI delegate method, and drops it without a word when there is none.
+- **Files / Symbols:** `PagePrint.swift`, `PagePrints`, `BrowserWindowController.runPrint`.
+- **Fix / Mitigation:** The method is there and prints the frame that asked. One window for a press; prints nobody pressed for wait longer and longer.
+- **Verification:** `PagePrintsUnitTests`, `testAPagesOwnPrintButtonPrintsThePageAFrameAndAPDF`, `testAPrintViewPrintsOnceByItself`.
+- **Found with it, older:** ⌘P on a PDF cut an inch off its edges, because WebKit cuts a PDF off at the margins it is given. A PDF gets none now (`showsPDF`).
+- **Lesson:** What a page asks of the browser and nobody answers fails in silence. Go through WebKit's delegate headers, not only the features we thought of.
+
 ### 2493. Going from a Space with an agent's page to another one flashed (2026-12-29)
 - **Area:** Spaces, the slide between them; Agents side
 - **Symptom:** Sanskar recorded it. Away from a project's page: after the next Space had slid in, the sidebar of the Space just left showed again for a frame, a web tab lit in it, beside an empty card. Back to it while its agent worked: an empty card slid in, the hidden web tab was lit for about 130 ms, then the page popped in. The Tabs | Agents switch slid each time.

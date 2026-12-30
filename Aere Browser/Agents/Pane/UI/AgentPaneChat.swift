@@ -1007,8 +1007,54 @@ final class AgentPaneChat {
     private func sendQueuedMessage() {
         guard !holdsMessages else { return settleHeldMessages() }
         guard phase == .ready, client != nil, !queuedMessages.isEmpty else { return }
+        if wantsNewStart { return startAgainThenSend() }
+        sendOldestQueued()
+    }
+
+    private func sendOldestQueued() {
+        guard !queuedMessages.isEmpty else { return }
         let next = queuedMessages.removeFirst()
         send(next.text, context: [], contextNames: nil, from: next.from, forward: next.forward, raw: next.raw)
+    }
+
+    // MARK: What the agent asked to change is there (2026-12-29, `ProjectChanges`)
+
+    /// The project has a tool, a skill or instructions for this chat's agent, which it reads only when it starts: it does so before the
+    /// next message that waits for it.
+    private var wantsNewStart = false
+
+    /// Tells the agent how the change it asked for went. The chat's own line says it to the person, so this is no message in the
+    /// transcript. `startsAgain`: the agent's program closes first, when nothing runs in it, and comes back with what is new.
+    func hearAboutChange(_ said: String, startsAgain: Bool) {
+        // (An agent that rests starts anew anyway.)
+        if startsAgain, phase != .resting { wantsNewStart = true }
+        // (Through the queue, so that a chat that is ready starts again first.)
+        guard startsAgain, phase == .ready, !holdsMessages, queuedMessages.isEmpty, contentAfterWake == nil else {
+            if !deliver(said, from: Self.codexAnswerSource, raw: Self.changeNote + said) { wantsNewStart = false }
+            return
+        }
+        queuedMessages.append((said, Self.codexAnswerSource, nil, Self.changeNote + said))
+        startAgainThenSend()
+    }
+
+    /// What Aere says before it. (Its words are Aere's: an agent's own are never repeated as the person's.)
+    static let changeNote = "From Aere (about the change you asked for with project_setup, not a message the person typed):\n"
+
+    private func startAgainThenSend() {
+        wantsNewStart = false
+        Task { [weak self] in
+            guard let self else { return }
+            // (A program left running would end with it: then what is new waits for the agent's next start.)
+            let isBusy = await self.hasCommandsRunning()
+            // (Meanwhile it may have been put to rest, which is as good, or the person may have written: the turn's end comes back here.)
+            if self.phase == .resting, !self.holdsMessages, self.contentAfterWake == nil { return self.sendOldestQueued() }
+            guard self.phase == .ready, self.client != nil, !self.holdsMessages, self.contentAfterWake == nil else {
+                self.wantsNewStart = true
+                return
+            }
+            if !isBusy, !self.worksInBackground, self.changingOption == nil, !self.isNaming, self.forkedTo == nil, !self.isSetAside { _ = self.rest() }
+            self.sendOldestQueued()
+        }
     }
 
     // MARK: The person's queue (2026-12-17, "Add message queueing and interrupt to agent chats")
@@ -2600,6 +2646,9 @@ final class AgentPaneChat {
         // (Review) A .mcp.json card saved while it waited: nothing waits on it after a relaunch (a new start asks again).
         case .projectServers(let folder, let servers, nil):
             card.kind = .projectServers(folder: folder, servers: servers, answer: "notAnswered")
+        // Aere quit, or the chat was closed, while it was made: it may have been made all the same.
+        case .projectChange(let project, nil, _, .working):
+            card.kind = .projectChange(project: project, record: nil, words: "This chat closed before Aere was done. The project’s settings list what was changed", state: .failed)
         default: return saved
         }
         return .card(card)
@@ -3728,9 +3777,22 @@ final class AgentPaneChat {
     /// What goes to the agent right after an answer that can't hold it: files, a picked selection.
     static let withAnswer = "This goes with my answer."
 
-    /// `isInMessage`: a message of the person's says it already (`closeQuestion`).
-    private func answer(requestID: String?, with answer: AgentChatPermissionAnswer, isInMessage: Bool = false) {
+    /// The person's yes to a change of their project (`AgentChatQuestion.change`), from a card that shows all of it. `keys`: what they typed
+    /// there; they go to the Keychain and nowhere else. Nil: it is being made. Else what is wrong, in a sentence, and the card stays.
+    func approveChange(requestID: String, keys: [String: String]) -> String? {
+        guard let request = permissionQueue.first, request.id == requestID, localQuestions.contains(requestID), let change = request.question?.change else {
+            return "That isn\u{2019}t asked any more."
+        }
+        if let problem = ProjectChanges.problem(change, keys: keys, in: projectSpaceID) { return problem }
+        answer(requestID: requestID, with: .selected(optionID: "choice.0"), approvedKeys: keys)
+        return nil
+    }
+
+    /// `isInMessage`: a message of the person's says it already (`closeQuestion`). `approvedKeys`: from `approveChange` only.
+    private func answer(requestID: String?, with answer: AgentChatPermissionAnswer, isInMessage: Bool = false, approvedKeys: [String: String]? = nil) {
         guard let request = permissionQueue.first, request.id == requestID else { return }
+        // Any other card, key or device can only say no to a change of the project: it doesn't show all of it.
+        if let question = request.question, question.change != nil, question.labels(for: answer) != nil, approvedKeys == nil { return }
         let local = localQuestions.contains(request.id)
         guard local || client != nil else { return }
         permissionQueue.removeFirst()
@@ -3769,6 +3831,13 @@ final class AgentPaneChat {
                 return
             }
             guard let question = request.question else { return }
+            if let change = question.change {
+                // (The person's yes shows as the change's own line.)
+                guard answer != .cancelled else { return }
+                if let approvedKeys { return makeProjectChange(change, keys: approvedKeys, isAllowed: true) }
+                return hearAboutChange("The person said no to “\(change.question)” Nothing was changed.",
+                                       startsAgain: false)
+            }
             guard let form = request.form, let isOver else {
                 if !isInMessage { deliverLocalAnswer(question, answer) }
                 return
@@ -4033,7 +4102,7 @@ final class AgentPaneChat {
     /// A row about the person's answer. The agent may be in the middle of a sentence (it waited for nobody): the row then
     /// goes above the text being written, not through it. Returns its id.
     @discardableResult
-    private func placeAnswer(_ kind: AgentPaneEntry.Kind, from: String? = nil, joinsTurn: Bool = false) -> Int {
+    func placeAnswer(_ kind: AgentPaneEntry.Kind, from: String? = nil, joinsTurn: Bool = false) -> Int {
         revealAll()
         finishActivity()
         let isWriting = entries.last?.isStreaming == true && !replyIsWhole

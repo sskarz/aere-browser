@@ -53,6 +53,9 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
         var models: [ProjectModelsView.Row] = []
         /// The "without asking" rules: (rule key, its words).
         var allowed: [Allowed] = []
+        /// (Agents set up their project) Whether agents may change it, and what they changed, the newest first.
+        var agentsMay = ProjectChanges.Rule.ask
+        var changes: [RemoteProjectSettings.AgentChange] = []
         var about = ""
         var isArchived = false
         /// (Project memory) The index, then the notes (newest change first). Empty: nothing saved yet.
