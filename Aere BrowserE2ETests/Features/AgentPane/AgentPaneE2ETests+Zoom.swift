@@ -17,6 +17,8 @@ extension AgentPaneE2ETests {
         let page = try await openTabAndWait(fixtureURL("/pane/page"))
         _ = try await paneOpenChat(rig, in: controller, window: window)
         try await paneSend("A question that is long enough to go over more than one line of this narrow pane", controller: controller, window: window)
+        let hasAnswered = await paneWaitTurn(controller)
+        XCTAssertTrue(hasAnswered)
         let pane = try paneView(controller), beeps = AereSound.silencedBeeps
         let row = try XCTUnwrap(pane.transcript.rows.first { $0 is AgentPaneUserRow })
         window.layoutIfNeeded()
