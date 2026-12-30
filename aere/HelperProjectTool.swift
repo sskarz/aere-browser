@@ -66,8 +66,9 @@ nonisolated enum HelperProjectTool {
             HelperMCP.fallback("\(name) couldn't start: there is no program called \(command) on this Mac.", tool: name)
         }
         // The agent's environment (as for any MCP server it starts) with the person's PATH and the tool's keys; none of
-        // Aere's own variables.
-        var environment = HelperEnvironment.values.filter { !$0.key.hasPrefix("AERE_") }
+        // Aere's own variables, nor the keys of the person's that Aere gave the agent: the tool's card names what it gets.
+        let saved = Set((HelperEnvironment.values["AERE_SAVED_KEYS"] ?? "").split(separator: ",").map(String.init))
+        var environment = HelperEnvironment.values.filter { !$0.key.hasPrefix("AERE_") && !saved.contains($0.key) }
         if let searchPath { environment["PATH"] = searchPath }
         environment.merge(keys) { _, key in key }
         // Never the agent's folder, as in Aere's own check: a program that looks around where it starts (`npx` reads the

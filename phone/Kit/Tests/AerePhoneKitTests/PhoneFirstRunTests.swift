@@ -39,6 +39,12 @@ private final class Stage {
     }
 }
 
+private final class Pace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var now = 0.02
+    var value: Double { get { lock.withLock { now } } set { lock.withLock { now = newValue } } }
+}
+
 final class PhoneFirstRunTests: XCTestCase {
     @MainActor private func wait(_ what: String, line: UInt = #line, _ isSo: () -> Bool) async {
         let end = Date().addingTimeInterval(4)
@@ -263,9 +269,14 @@ final class PhoneFirstRunTests: XCTestCase {
 
     @MainActor func testDigitsDontWaitForGood() async {
         let stage = Stage()
-        stage.macs = PhoneMacs(file: nil, world: stage.mac.world(second: 0.001))
+        // (Time goes fast only once the digits are there: the try to connect has its own limit.)
+        let second = Pace()
+        var world = stage.mac.world()
+        world.pace = { second.value }
+        stage.macs = PhoneMacs(file: nil, world: world)
         let run = stage.run(.mac)
         await digits(stage, run)
+        second.value = 0.001
         stage.mac.answer(true)
         await wait("over") { run.page == .trouble(.nobody) }
         await wait("that Mac forgets it") { stage.mac.allowed.isEmpty }

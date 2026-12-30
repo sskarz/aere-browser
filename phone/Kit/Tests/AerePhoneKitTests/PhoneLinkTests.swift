@@ -239,6 +239,35 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(link.draft(project: project, chat: chat), "Third\n\nMeanwhile")
     }
 
+    /// It says which question was on this screen when it was written: one that comes up while it waits isn't what it answers.
+    @MainActor func testAMessageSaysWhatWasAsked() async {
+        let mac = FakeMac(), link = known(mac)
+        func asked() -> [String?] { mac.requests.compactMap { if case .send(_, _, _, _, _, _, let asked) = $0 { .some(asked) } else { nil } } }
+        link.wake()
+        link.watch(chat)
+        await wait("open") { link.chats[self.chat] != nil }
+        link.sleep()
+        link.send("Yes", project: project, chat: chat)
+        var chat = talk(1)
+        (chat.revision, chat.state.ask) = (2, question("q1"))
+        mac[\.chats] = [self.chat: chat]
+        link.wake()
+        await wait("asks") { link.chats[self.chat]?.state.ask?.id == "q1" }
+        link.sendAgain(link.outgoing[0].id)
+        await wait("arrived") { link.outgoing.isEmpty }
+        link.send("The second one", project: project, chat: self.chat)
+        await wait("arrived too") { link.outgoing.isEmpty }
+        // Left and opened again without a line: the question is still on screen.
+        link.sleep()
+        link.unwatch(self.chat)
+        link.watch(self.chat)
+        link.send("The third", project: project, chat: self.chat)
+        link.wake()
+        link.sendAgain(link.outgoing[0].id)
+        await wait("arrived as well") { link.outgoing.isEmpty }
+        XCTAssertEqual(asked(), ["", "q1", "q1"])
+    }
+
     /// After two minutes, also where the next try to connect is most of a minute away then.
     @MainActor func testAMessageIsGivenUpOnTimeBetweenTwoTries() async {
         let mac = FakeMac(), link = known(mac), second = 0.02
@@ -584,7 +613,7 @@ final class PhoneLinkTests: XCTestCase {
         link.send("Hello there", project: RemoteWire.noProject, chat: id)
         await wait("it has it") { starts() == ["Hello", "Hello", "Hello there"] }
         link.send("And more", project: RemoteWire.noProject, chat: id)
-        await wait("a message like any other") { mac.requests.contains { if case .send(_, RemoteWire.noProject, id, "And more", _, _) = $0 { true } else { false } } }
+        await wait("a message like any other") { mac.requests.contains { if case .send(_, RemoteWire.noProject, id, "And more", _, _, _) = $0 { true } else { false } } }
         XCTAssertEqual(starts().count, 3)
     }
 
@@ -614,7 +643,7 @@ final class PhoneLinkTests: XCTestCase {
         await wait("they are there") { again.isFresh && again.undelivered.isEmpty }
         XCTAssertEqual(again.plainChats?.map(\.title), ["Two", "One"])
         again.send("Two, but better", project: RemoteWire.noProject, chat: two)
-        await wait("a message like any other") { mac.requests.contains { if case .send(_, RemoteWire.noProject, two, "Two, but better", _, _) = $0 { true } else { false } } }
+        await wait("a message like any other") { mac.requests.contains { if case .send(_, RemoteWire.noProject, two, "Two, but better", _, _, _) = $0 { true } else { false } } }
         XCTAssertEqual(mac.requests.filter { if case .newChat = $0 { true } else { false } }.count, 2)
     }
 
@@ -789,7 +818,7 @@ final class PhoneLinkTests: XCTestCase {
         mac.send(.projects(RemoteProjects([now], chats: [], startsThreads: true)))
         await wait("listed once") { again.project(home.id)?.threads.map(\.id) == [id] + before && again.thread(id)?.line != "Starting" }
         again.send("And the footer", project: home.id, chat: id)
-        await wait("a message like any other") { mac.requests.contains { if case .send(_, home.id, id, "And the footer", _, _) = $0 { true } else { false } } }
+        await wait("a message like any other") { mac.requests.contains { if case .send(_, home.id, id, "And the footer", _, _, _) = $0 { true } else { false } } }
 
         // An older Aere is there again: it would make a chat outside the project of it.
         mac.send(.projects(RemoteProjects([now], chats: [])))
@@ -1535,7 +1564,7 @@ final class PhoneLinkTests: XCTestCase {
         mac.send(.commands(RemoteAgentCommands(agent: "claude", chat: thread.id, commands: [RemoteAgentCommand(name: "compact")])))
         await wait("its options") { link.options(in: thread.id) != nil && link.commands(in: thread.id).map(\.name) == ["compact"] }
 
-        func sent() -> [String] { mac.requests.compactMap { if case .send(_, home.id, thread.id, let text, _, let next) = $0 { "\(next?.agent ?? "its own"): \(text)" } else { nil } } }
+        func sent() -> [String] { mac.requests.compactMap { if case .send(_, home.id, thread.id, let text, _, let next, _) = $0 { "\(next?.agent ?? "its own"): \(text)" } else { nil } } }
         mac[\.refusal] = "Not now."
         link.send("Go on", project: home.id, chat: thread.id, next: codex)
         XCTAssertEqual(link.nextAgent(in: thread.id), codex)

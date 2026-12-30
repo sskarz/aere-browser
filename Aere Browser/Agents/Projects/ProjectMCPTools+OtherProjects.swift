@@ -414,6 +414,7 @@ extension ProjectMCPTools {
         guard let chat = pane.startChat(picked, workplace: place, project: AgentProjectStart(spaceID: id, isCoordinator: true), shows: false) else {
             return .failure(Refusal(text: "The coordinator of “\(project.name)” couldn't be started. Ask the person to write to it once."))
         }
+        chat.isBegunElsewhere = true
         chat.wokenForMessage = true  // if its agent can't start, there is no coordinator, as before
         return .success((chat, true))
     }

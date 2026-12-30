@@ -532,10 +532,10 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         composerCard.textView.string = ""
         composerCard.textView.didChangeText()
         cue.sent()
-        let folder = folder?.path, agent = agent?.kind
+        let folder = folder?.path, agent = agent?.kind, asked = shown?.state.ask?.id ?? ""
         link.press({
             if place.isNew, let chat = place.chat { return .newChat(id: $0, chat: chat, folder: folder, agent: agent, text: text) }
-            return .send(id: $0, project: place.project, chat: place.chat, text: text)
+            return .send(id: $0, project: place.project, chat: place.chat, text: text, asked: asked)
         }) { [weak self] problem in
             guard let self else { return }
             if problem == nil, place.isNew, let chat = place.chat { self.onStarted?(chat) }

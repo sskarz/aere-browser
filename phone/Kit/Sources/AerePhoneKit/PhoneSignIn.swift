@@ -181,7 +181,7 @@ extension PhoneLink {
         guard inVainHere[chat.id]?.contains(entry.id) != true, !outgoing.contains(where: { $0.refused != nil && $0.problem == nil && $0.chat == chat.id && $0.text == entry.text }) else { return }
         inVainHere[chat.id, default: []].insert(entry.id)
         let before = chat.entries.prefix { $0.id != entry.id }.last(where: PhoneText.isMine)?.text
-        wait(Outgoing(id: UUID(), project: chat.project, chat: chat.id, text: entry.text, waits: true, refused: .init(before: before)))
+        wait(Outgoing(id: UUID(), project: chat.project, chat: chat.id, text: entry.text, asked: "", waits: true, refused: .init(before: before)))
     }
     private func waitWithLast(in chat: UUID) { if let there = chats[chat], let last = saidInVain(in: chat).last { wait(with: last, of: there) } }
 

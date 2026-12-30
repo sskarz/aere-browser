@@ -88,7 +88,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// `chat` nil: the project's coordinator, started if the project has none yet. `files`: what goes with it, given with `file` before.
     /// `next`: another agent goes on with this thread or coordinator, from this message on. Where that one has the chat already it is a message
     /// like any other. Only where `RemoteProjects.switchesProjectAgents` is said.
-    case send(id: String, project: UUID, chat: UUID?, text: String, files: [UUID]? = nil, next: RemoteNextAgent? = nil)
+    /// `asked`: the question the person had in front of them as they pressed Send (`RemoteAsk.id`), "" for none: only that one is answered by it.
+    /// Nil: from an Aere that doesn't say.
+    case send(id: String, project: UUID, chat: UUID?, text: String, files: [UUID]? = nil, next: RemoteNextAgent? = nil, asked: String? = nil)
     case stop(id: String, chat: UUID)
     /// The person's answer to a question on screen: one of its options, or their own words / several choices.
     case answer(id: String, chat: UUID, request: String, option: String?, words: [String]?)
@@ -195,7 +197,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// The press this is, for the ones that do something.
     public var pressID: String? {
         switch self {
-        case .send(let id, _, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .approve(let id, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
+        case .send(let id, _, _, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .approve(let id, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _, _), .chatFolder(let id, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id), .update(let id, _),
              .changeNote(let id, _), .changeSetting(let id, _), .changePlugin(let id, _, _, _), .artifactEdit(let id, _, _, _), .signIn(let id, _, _), .askGrant(let id, _), .stopWork(let id, _, _): id
         case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .plugins, .settings, .changeKey, .port, .stream, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil

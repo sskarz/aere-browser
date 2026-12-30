@@ -725,7 +725,8 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         let schemeTab = try XCTUnwrap(browser.selectedTab)
         let explained = await waitUntil { schemeTab.state.navigationFailure?.domain == "AereNavigation" }
         XCTAssertTrue(explained, "Unknown schemes show a navigation error")
-        XCTAssertNotNil(driver.findView(identifier: "aere.navigationErrorBanner", in: window))
+        let isShown = await waitUntil { self.driver.findView(identifier: "aere.navigationErrorBanner", in: window) != nil }
+        XCTAssertTrue(isShown, "The banner follows the state a moment later")
 
         // A scheme some app handles (mailto:) is handed off (recorded under tests, never launched).
         let engine = try XCTUnwrap(browser.engine as? WebKitTabEngine)

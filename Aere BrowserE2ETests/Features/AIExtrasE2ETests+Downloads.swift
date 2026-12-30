@@ -504,9 +504,8 @@ extension AIExtrasE2ETests {
         fakeAI.setDelay(.milliseconds(800), for: .downloadNameGuided)
         fakeAI.respond(to: .downloadNameGuided, with: .json(#"{"name":"Kyoto temple photos"}"#))
         let tidier = try self.tidier
-        var items: [DownloadItem] = []
-        for index in 0..<40 {
-            let url = downloadsFolder.appendingPathComponent("IMG_20261207_\(7000 + index).jpg")
+        func finished(_ index: Int) throws -> DownloadItem {
+            let url = downloadsFolder.appendingPathComponent("IMG_20261207_\(index).jpg")
             try? FileManager.default.createDirectory(at: downloadsFolder, withIntermediateDirectories: true)
             try Data("x".utf8).write(to: url)
             let item = DownloadItem(sourceURL: URL(string: "http://127.0.0.1/tidy/photos/kyoto"), pageTitle: longTitle)
@@ -514,6 +513,19 @@ extension AIExtrasE2ETests {
             item.filename = url.lastPathComponent
             item.status = .finished
             item.finishedSignature = FileSignature(of: url)
+            return item
+        }
+        // Cleared from the list, and gone, while the model works: each gives its place back.
+        for index in 0..<DownloadTidier.maxPendingModelJobs { tidier.consider(try finished(6000 + index)) }
+        let areAsked = await waitUntil(timeout: 30) { self.fakeAI.requests.count == DownloadTidier.maxPendingModelJobs }
+        XCTAssertTrue(areAsked)
+        let isFree = await waitUntil(timeout: 30) { tidier.tasks.isEmpty }
+        XCTAssertTrue(isFree)
+        let asked = fakeAI.requests.count
+
+        var items: [DownloadItem] = []
+        for index in 0..<40 {
+            let item = try finished(7000 + index)
             items.append(item)
             tidier.consider(item)
         }
@@ -521,7 +533,7 @@ extension AIExtrasE2ETests {
         XCTAssertEqual(busy, 40 - DownloadTidier.maxPendingModelJobs, "only the cap's worth of jobs wait; the rest end at once")
         let settled = await waitUntil(timeout: 30) { items.allSatisfy { tidier.outcomes[$0.id] != nil } }
         XCTAssertTrue(settled)
-        XCTAssertLessThanOrEqual(fakeAI.requests.count, DownloadTidier.maxPendingModelJobs)
+        XCTAssertLessThanOrEqual(fakeAI.requests.count - asked, DownloadTidier.maxPendingModelJobs)
         // Not on the list, so a late answer ends removedMeanwhile and renames nothing.
         XCTAssertEqual(items.filter { tidier.outcomes[$0.id] == .removedMeanwhile }.count, DownloadTidier.maxPendingModelJobs)
         XCTAssertEqual(names(in: downloadsFolder).filter { $0.hasPrefix("Kyoto") }.count, 0)

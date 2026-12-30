@@ -153,8 +153,9 @@ final class HostChat {
 
     /// What the person wrote in the box. It answers the question that waits, as if typed in its "Something else…" row, or it is a message.
     /// Not the answer to one that takes no words of theirs, nor to a secret or a tool server's form, nor to one that came just as it was sent.
-    func hear(_ text: String) -> String? {
-        if AgentChatQuestion.canBeAnswer(text), ProcessInfo.processInfo.systemUptime - askedAt >= 2, let request = asks.first, let question = request.question, question.allowsOther, !question.hidesAnswer,
+    /// `asked`: which one the person had in front of them (`RemoteRequest.send`).
+    func hear(_ text: String, asked: String? = nil) -> String? {
+        if AgentChatQuestion.canBeAnswer(text), let request = asks.first, asked.map({ $0 == request.id }) ?? (ProcessInfo.processInfo.systemUptime - askedAt >= 2), let question = request.question, question.allowsOther, !question.hidesAnswer,
            isOwnQuestion(request) || kind == .codex || !question.options.isEmpty, answer(request.id, option: nil, words: [text]) { return nil }
         return write(HostMessage(text: text))
     }
