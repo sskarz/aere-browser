@@ -84,6 +84,62 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         open.1.performClose(nil)
     }
 
+    /// (Basics 2) A file's address from another app saves the file and leaves no empty Paper Plane; one that is asked about where it
+    /// goes keeps its window until the answer. A Fold goes too.
+    func testAWindowOpenedOnlyForADownloadCloses() async throws {
+        let browser = try browser, downloads = browser.engine.downloads
+        let below = try await openTabAndWait(fixtureURL("/page-a"))
+        func finished() -> Int { downloads.items.filter { $0.status == .finished }.count }
+
+        let plane = try XCTUnwrap(app.openLittleArc(url: fixtureURL("/download/sample.txt")))
+        let closed = await waitUntil(timeout: 15) { self.app.littleArcControllers.isEmpty }
+        XCTAssertTrue(closed)
+        XCTAssertFalse(plane.window?.isVisible ?? false)
+        let saved = await waitUntil(timeout: 15) { finished() == 1 }
+        XCTAssertTrue(saved, "The file still comes")
+
+        // The save panel may hang on the window: it stays until the panel is answered.
+        let presenter = downloads.savePanelPresenter, asks = AereSettings.shared.askWhereToSaveDownloads
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-plane-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            downloads.savePanelPresenter = presenter
+            AereSettings.shared.askWhereToSaveDownloads = asks
+            try? FileManager.default.removeItem(at: folder)
+        }
+        AereSettings.shared.askWhereToSaveDownloads = true
+        var answer: (@MainActor (URL?) -> Void)?
+        downloads.savePanelPresenter = { _, _, completion in answer = completion }
+        for isKept in [true, false] {
+            let asking = try XCTUnwrap(app.openLittleArc(url: fixtureURL("/download/sample.txt")))
+            let asked = await waitUntil(timeout: 15) { answer != nil && (asking.tab as? WebKitTab)?.hadOnlyADownload == true }
+            XCTAssertTrue(asked)
+            for _ in 0..<20 { await Task.yield() }
+            XCTAssertEqual(app.littleArcControllers.count, 1, "The panel's window stays")
+            answer?(isKept ? folder.appendingPathComponent("kept.txt") : nil)
+            answer = nil
+            let left = await waitUntil(timeout: 15) { self.app.littleArcControllers.isEmpty }
+            XCTAssertTrue(left, isKept ? "Saved" : "Cancelled")
+        }
+        let kept = await waitUntil(timeout: 15) { finished() == 2 }
+        XCTAssertTrue(kept)
+        AereSettings.shared.askWhereToSaveDownloads = false
+
+        browser.selectTab(id: below.id)
+        XCTAssertTrue(browser.showPeek(fixtureURL("/download/sample.txt"), from: below.id))
+        let gone = await waitUntil(timeout: 15) { browser.peek == nil && finished() == 3 }
+        XCTAssertTrue(gone)
+        XCTAssertEqual(browser.selectedTabID, below.id)
+
+        // Without a browser window one opens: nothing else would say that a file came.
+        browser.window?.performClose(nil)
+        let none = await waitUntil { self.app.openBrowserControllers.isEmpty }
+        XCTAssertTrue(none)
+        XCTAssertNotNil(app.openLittleArc(url: fixtureURL("/download/sample.txt")))
+        let shown = await waitUntil(timeout: 15) { self.app.littleArcControllers.isEmpty && !self.app.openBrowserControllers.isEmpty }
+        XCTAssertTrue(shown)
+    }
+
     /// Open in another profile's Space reloads with history and a banner; odd pages promote; Little Arc from incognito stays private.
     ///
     /// Merged from: LittleArcProfilesSmokeE2ETests.testOpenInAnotherProfilesSpaceReloadsThereWithHistoryAndABanner, AdversarialM15aE2ETests.testLittleArcPromotionsOfOddPagesIntoAnotherProfile, M15FollowUpsE2ETests.testLittleArcFromIncognitoIsPrivateAndOpensOnlyIntoItsIncognitoWindow.
