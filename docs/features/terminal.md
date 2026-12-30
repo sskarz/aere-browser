@@ -25,7 +25,7 @@ nobody has written in yet a terminal is the project's own and starts in its firs
 1. **Off until the person at that Mac says yes.** Connecting two machines never includes it. The first press on the button asks there
    (`RemoteGrantCardView`); after a no, only the person asks again.
 2. **The Mac that is opened decides**, for each message (`RemoteHostGrants`, `RemoteBytesDesk.mayUse`). The yes is signed with that Mac's own
-   key. Switched off, everything that device opened ends at once; removing the device does the same.
+   key. Switched off, everything that device opened ends at once; removing the device, or allowing it anew, does the same.
    After each change all of them are signed anew: a copy of the list from before gives nothing back. The card says in Aere's words what is
    asked for, and what a device was called when it was let in, where it has another name now.
 3. **Touch ID or the password on the device that opens it**, on unless switched off there, which asks for the same (`RemoteUnlock`), and again

@@ -450,6 +450,7 @@ final class RemoteHost {
         }
         // It was a Mac here until now: what it had as one ends.
         if asking.isPhone, devices.contains(where: { $0.id == asking.device && !$0.isPhone }) { remove(asking.device) }
+        let wasHere = devices.contains { $0.id == asking.device }
         var list = devices.filter { $0.id != asking.device }
         list.append(RemoteAllowedDevice(id: asking.device, name: asking.name, allowedAt: Date(), lastSeen: Date(),
                                         voucher: asking.connection.identity?.voucher(for: asking.device, kind: asking.isPhone ? .phone : .mac),
@@ -460,6 +461,8 @@ final class RemoteHost {
         if asking.usedSetupLink { mayRegister.insert(asking.device) }
         asking.connection.welcome(asking.device, isPhone: asking.isPhone)
         setDevices(list)
+        // It begins anew: a terminal it had goes with the yes to it.
+        if wasHere { RemoteHostGrants.shared.forget(asking.device) }
         return nil
     }
 
@@ -473,10 +476,12 @@ final class RemoteHost {
             settle()
             asking.connection.refuse(.tryLater)
         }
+        let wasHere = devices.contains { $0.id == device }
         var list = devices.filter { $0.id != device }
         list.append(RemoteAllowedDevice(id: device, name: name, allowedAt: Date(), lastSeen: Date(), voucher: identity.voucher(for: device), isDirect: true))
         RemoteReach.wasConnected()
         setDevices(list)
+        if wasHere { RemoteHostGrants.shared.forget(device) }
         return true
     }
 

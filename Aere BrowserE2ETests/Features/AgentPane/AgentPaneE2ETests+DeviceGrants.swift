@@ -167,4 +167,48 @@ extension AgentPaneE2ETests {
         RemoteHost.shared.setDevices(RemoteHost.shared.devices + [old])
         XCTAssertEqual(grants.grants(of: first), RemoteGrants.none)
     }
+
+    /// Allowed anew, as the same kind of device or as another: it begins without a terminal, and the one it had is over.
+    func testAYesEndsWhenADeviceIsAllowedAnew() async throws {
+        let (_, _) = try await grantsRig()
+        let grants = RemoteHostGrants.shared, host = RemoteHost.shared
+        let mac = Phone(), device = mac.identity.id
+        mac.connect(as: .mac)
+        _ = await waitUntil(timeout: 5) { mac.code != nil }
+        XCTAssertNil(host.answer(allow: true, code: try XCTUnwrap(mac.code)))
+        _ = await waitUntil(timeout: 5) { mac.isIn }
+
+        func opens(_ reach: Reach) async throws -> [RemoteAllowedDevice] {
+            grants.set(.init(terminal: true), for: device)
+            _ = await waitUntil(timeout: 5) { reach.state?.grants.terminal == true }
+            reach.openTerminal()
+            _ = await waitUntil(timeout: 15) { MacTerminals.shared.list.count == 1 }
+            XCTAssertEqual(MacTerminals.shared.list.count, 1)
+            return host.devices
+        }
+        func isOver(_ before: [RemoteAllowedDevice], _ message: String) {
+            XCTAssertTrue(MacTerminals.shared.list.isEmpty, message)
+            XCTAssertEqual(grants.grants(of: device), RemoteGrants.none, message)
+            let now = host.devices
+            host.setDevices(before)
+            XCTAssertEqual(grants.grants(of: device), RemoteGrants.none, "the old list, put back: \(message)")
+            host.setDevices(now)
+        }
+
+        // The person here connected to it as well.
+        let macReach = Reach(mac)
+        var before = try await opens(macReach)
+        let mine = await RemoteMac.identity(), identity = try XCTUnwrap(mine)
+        XCTAssertTrue(host.allow(device, name: "Studio", by: identity))
+        isOver(before, "the same Mac again")
+
+        before = try await opens(macReach)
+        let phone = Phone(mac.identity)
+        phone.connect(as: .phone)
+        _ = await waitUntil(timeout: 5) { phone.code != nil }
+        XCTAssertNil(host.answer(allow: true, code: try XCTUnwrap(phone.code)))
+        _ = await waitUntil(timeout: 5) { phone.isIn }
+        XCTAssertTrue(host.isPhone(device))
+        isOver(before, "a phone from now on")
+    }
 }
