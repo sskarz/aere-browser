@@ -63,6 +63,9 @@ enum DownloadRows {
         return parts.joined(separator: " · ")
     }
 
+    /// What × and ⌫ do: the file goes along while it is the one that was saved.
+    static func removeLabel(_ item: DownloadItem) -> String { DownloadCenter.file(of: item) == .same ? "Move to Trash" : "Remove from List" }
+
     static func row(_ item: DownloadItem, actions: LibraryActions) -> LibraryRowView {
         let id = item.id.uuidString
         var buttons: [LibraryRowView.ButtonSpec] = []
@@ -90,7 +93,7 @@ enum DownloadRows {
             buttons.append(.init(glyph: .folder, identifier: "aere.libraryRevealButton.downloads.\(id)", label: "Show in Finder") {
                 actions.revealDownload(item)
             })
-            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: "Remove from List",
+            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: removeLabel(item),
                                  removesAtOnce: true) {
                 actions.removeDownload(item)
             })
@@ -101,7 +104,7 @@ enum DownloadRows {
                     actions.retryDownload(item)
                 })
             }
-            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: "Remove from List",
+            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: removeLabel(item),
                                  removesAtOnce: true) {
                 actions.removeDownload(item)
             })
@@ -142,8 +145,9 @@ enum DownloadRows {
         if item.status.isActive { own.append(.action(.init("Cancel Download", id("cancel")) { actions.cancelDownload(item) })) }
         var menu = ItemMenu(open: [.init("Open", id("open"), isEnabled: finished) { actions.openDownload(item) }], own: own)
         if !item.status.isActive {
-            menu.delete = [.init("Remove from List", id("remove")) { actions.removeDownload(item) }]
-            if finished { menu.delete.insert(.init("Move to Trash", id("trash")) { actions.trashDownload(item) }, at: 0) }
+            let takesFile = DownloadCenter.file(of: item) == .same
+            if takesFile { menu.delete.append(.init("Remove from List Only", id("removeOnly")) { actions.takeDownloadOffList(item) }) }
+            menu.delete.append(.init(removeLabel(item), id(takesFile ? "trash" : "remove")) { actions.removeDownload(item) })
         }
         return menu.build()
     }

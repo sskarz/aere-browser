@@ -20,8 +20,8 @@
 //  Sections:
 //  - Downloads: a file-type tag, the name, "size · Done · time", grouped Today / Earlier. A click on a finished row opens
 //    the file with its default app (like Chrome); the folder button shows it in Finder; a running row keeps Pause /
-//    Cancel and a red progress line and isn't clickable; right-click: Open, Show in Finder, Copy Download Link, Move to
-//    Trash (the file), Remove from List (the file stays); a finished row drags out to Finder as the file.
+//    Cancel and a red progress line and isn't clickable; right-click: Open, Show in Finder, Copy Download Link, Remove
+//    from List Only (the file stays), Move to Trash (like × and ⌫: the file too); a finished row drags out to Finder as the file.
 //  - History: the archive merged in (owner's call 2026-12-14): "Tabs you put away · kept 30 days" first (favicon with a
 //    tiny archive box, the Space on the right, a Restore pill while pointed at), then the pages visited by day, the
 //    time on the right; a click opens the page in a new tab.
@@ -59,10 +59,10 @@ import SwiftUI
 struct LibraryActions {
     var openDownload: (DownloadItem) -> Void = { _ in }
     var revealDownload: (DownloadItem) -> Void = { _ in }
-    /// Off the list; the file stays.
+    /// Off the list, and its file to the Trash if it is still the one that was saved.
     var removeDownload: (DownloadItem) -> Void = { _ in }
-    /// (Managing things) The file goes to the Trash, and the row with it.
-    var trashDownload: (DownloadItem) -> Void = { _ in }
+    /// Off the list; the file stays.
+    var takeDownloadOffList: (DownloadItem) -> Void = { _ in }
     var cancelDownload: (DownloadItem) -> Void = { _ in }
     /// (Decisions 2026-12-13) Pause / Resume / Try Again.
     var pauseDownload: (DownloadItem) -> Void = { _ in }

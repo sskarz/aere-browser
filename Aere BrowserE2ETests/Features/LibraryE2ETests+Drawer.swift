@@ -160,10 +160,10 @@ extension LibraryE2ETests {
         XCTAssertTrue(driver.pressElement(identifier: "aere.libraryRevealButton.downloads.\(item.id.uuidString)", in: window))
         XCTAssertEqual(downloads.revealedURLs.last?.lastPathComponent, "aere-sample.txt")
 
-        // Right-click. The file leaves only by the command that says so.
+        // Right-click. One command keeps the file; the last does what × and ⌫ do.
         let menu = try XCTUnwrap(DownloadRows.menu(item, actions: card.actions))
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["Open", "Show in Finder", "Copy Download Link", "Move to Trash", "Remove from List"])
+                       ["Open", "Show in Finder", "Copy Download Link", "Remove from List Only", "Move to Trash"])
         XCTAssertTrue(menu.items.filter { !$0.isSeparatorItem }.allSatisfy(\.isEnabled))
         XCTAssertNotNil(row.menu(for: NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
                                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0,

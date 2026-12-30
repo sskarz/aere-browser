@@ -95,7 +95,7 @@ the text. There is one marked row and no multiple selection.
 
 | Section | Menu besides Open / Restore | What removing does |
 |---|---|---|
-| Downloads | Show in Finder, Copy Download Link, Pause / Resume / Try Again / Cancel / Keep Original Name where they apply, Move to Trash, Remove from List | **Remove from List** (×, ⌫, Clear) leaves the file alone. **Move to Trash** moves it when the Undo is over, because Aere may not be let into the Trash to bring it back; a file changed meanwhile stays and is listed again with a notice |
+| Downloads | Show in Finder, Copy Download Link, Pause / Resume / Try Again / Cancel / Keep Original Name where they apply, Remove from List Only, Move to Trash | (2026-12-29) ×, ⌫ and **Move to Trash** take the file along. It goes to the Trash when the Undo is over, because Aere may not be let into the Trash to bring it back. A file that isn't the one that was saved any more (changed, or another one under its name) stays, one that is gone is let go, and the notice says which; the menu then has only Remove from List. One that changes during the Undo, or that the Trash refuses (a disk without one), is listed again with a notice. **Remove from List Only** and **Clear** leave the files alone |
 | History | Copy Link, Delete All from This Site, Delete from History; a tab put away: Copy Link, Delete | Pages leave the store at once; Undo writes them back with title, visits, time, search words and index entry. Tabs put away wait in `ItemDeletions` |
 | Reading List | Open Saved Copy, Mark as Read / Unread, Copy Link, Remove from Reading List | Row and saved copy go when the Undo is over. Adding the page again cancels the removal |
 | Highlights | Edit Highlight…, Send to Note, Add to Sketchbook, Copy Link, Remove Highlight | Gone from the page and the store at once; Undo puts the same record back |
@@ -113,7 +113,7 @@ the text. There is one marked row and no multiple selection.
   and what is new waits beside it. Details, also for the paused ones: see `download-pause-retry-2026-12-13.md`.
 - **Commands:** Reading List and All Highlights (Command Bar and Tools menu) open their places.
 - **A crash during the 8 s** leaves everything in its list, also a download that was to go to the Trash. Gone are History pages
-  and highlights, and a download removed from the list is off it, with its file untouched.
+  and highlights, and a download taken only off the list is off it, with its file untouched.
 
 ## Tests
 

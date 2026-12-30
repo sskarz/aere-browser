@@ -148,7 +148,7 @@ extension LibraryE2ETests {
             window.layoutIfNeeded()
             saveSnapshot(window: window, "library-managing-\(section.rawValue)-dark")
         }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "Remove from List never touches the file")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "A download takes its file along")
         browser.dismissOverlay()
     }
 
@@ -264,8 +264,38 @@ extension LibraryE2ETests {
         XCTAssertEqual(browser.undoToasts.last?.message, "Moved “\(item.displayName)” to the Trash")
         try XCTUnwrap(browser.undoToasts.last).onUndo?()
         XCTAssertNotNil(self.item(item.id.uuidString, in: card))
-        try choose("aere.library.menu.trash", on: item.id.uuidString, in: card)
+        // × does the same.
+        func pressRemove(_ item: DownloadItem) {
+            window.layoutIfNeeded()
+            XCTAssertTrue(driver.pressElement(identifier: "aere.libraryRemoveButton.downloads.\(item.id.uuidString)", in: window))
+        }
+        pressRemove(item)
+        XCTAssertEqual(browser.undoToasts.last?.message, "Moved “\(item.displayName)” to the Trash")
+        XCTAssertEqual(trashed, [])
         try workspace.deletions.finishAll()
+        XCTAssertEqual(trashed, [file])
+
+        // Only off the list; changed since; gone since. Each says so, and the Trash gets none of them.
+        let other = downloads.items[0], name = other.displayName, place = try XCTUnwrap(other.destination)
+        func undo() throws {
+            try XCTUnwrap(browser.undoToasts.last).onUndo?()
+            XCTAssertNotNil(self.item(other.id.uuidString, in: card))
+        }
+        try choose("aere.library.menu.removeOnly", on: other.id.uuidString, in: card)
+        XCTAssertEqual(browser.undoToasts.last?.message, "Removed “\(name)” from the list. The file stays.")
+        try undo()
+        let saved = place.appendingPathExtension("saved")
+        try FileManager.default.moveItem(at: place, to: saved)
+        pressRemove(other)
+        XCTAssertEqual(browser.undoToasts.last?.message, "Removed “\(name)” from the list. Its file wasn’t there any more.")
+        try undo()
+        try Data("somebody else's".utf8).write(to: place)
+        try choose("aere.library.menu.remove", on: other.id.uuidString, in: card)
+        XCTAssertEqual(browser.undoToasts.last?.message, "Removed “\(name)” from the list. Its file has changed, so it stays.")
+        try undo()
+        XCTAssertEqual(try String(contentsOf: place, encoding: .utf8), "somebody else's")
+        try FileManager.default.removeItem(at: place)
+        try FileManager.default.moveItem(at: saved, to: place)
         XCTAssertEqual(trashed, [file])
 
         // A quit keeps the list.
