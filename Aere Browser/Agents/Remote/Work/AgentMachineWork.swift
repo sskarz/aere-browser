@@ -165,6 +165,8 @@ final class AgentMachineWork {
         isOwnCopy ? storage.appendingPathComponent("aere-ssh/ssh") : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".aere\(suffix)/ssh")
     }
     static var shownProgram: String { isOwnCopy ? program.path : "~/.aere\(suffix)/ssh" }
+    /// The one the person uses, not a copy for development or a test: only it writes the skill (`OtherMacsSkill`).
+    static var isUsual: Bool { shownProgram == "~/.aere/ssh" }
     private static var files: (config: URL, key: URL) {
         let folder = storage.appendingPathComponent("Agents", isDirectory: true)
         return (folder.appendingPathComponent("ssh.conf"), folder.appendingPathComponent("ssh.key"))
@@ -184,7 +186,8 @@ final class AgentMachineWork {
             if user != machine.agentUser { RemoteMachines.shared.update(machine.id) { $0.agentUser = user } }
         }
         let aliases = aliases
-        for machine in machines { aliases[machine.id].map { given[$0] = machine.host ?? machine.id.uuidString } }
+        // (One whose key isn't known yet had no yes, and has another owner once it is.)
+        for machine in machines { if let host = machine.host, let alias = aliases[machine.id] { given[alias] = host } }
         for machine in machines where machine.agentAlias != aliases[machine.id] { RemoteMachines.shared.update(machine.id) { $0.agentAlias = aliases[machine.id] } }
         let places = places
         takeBack(places)
@@ -235,6 +238,7 @@ final class AgentMachineWork {
             hasLooked = true
             written = nil
             for file in [Self.program, files.config, files.key] { try? manager.removeItem(at: file) }
+            if Self.isUsual { Task.detached(priority: .utility) { OtherMacsSkill.remove() } }
             return
         }
         hasLooked = true

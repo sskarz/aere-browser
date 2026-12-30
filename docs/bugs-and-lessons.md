@@ -7341,3 +7341,21 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** `.labelStyle(.titleAndIcon)` on the item's label.
 - **Verification:** `BrowserShellE2ETests.testTheHistoryMenuHasTheLastPages` looks at `preferredImageVisibility`; seen in the real menu.
 - **Lesson:** An `image` on a menu item says nothing about whether a person sees it. Open the menu.
+
+### 2520. A command an agent cancelled went on (2026-12-30)
+- **Area:** Agent chats
+- **Symptom:** Found with a stand-in agent that works on another Mac: its turn was stopped, and the command went on there.
+- **Root Cause:** Aere starts agents from a Dispatch thread, which has most signals blocked, SIGTERM and SIGINT among them. A program inherits that, and hands it on to all it starts. The real agents unblock them for themselves; a shell script doesn't.
+- **Files / Symbols:** `AgentChatProcess.start`. (The terminal and the Linux part did it right.)
+- **Fix / Mitigation:** `POSIX_SPAWN_SETSIGMASK` with an empty set.
+- **Verification:** `AgentMachineWorkUnitTests.testAnAgentHearsSignals` starts one from a thread that blocks all.
+- **Lesson:** Whatever starts a program says which signals it ignores and which it blocks. They are two lists.
+
+### 2521. An agent that wasn't told of the other Mac went looking for it (2026-12-30)
+- **Area:** Agents on another Mac
+- **Symptom:** Asked to check something on the other Mac, Antigravity looked on the network and in the person's own `ssh` files.
+- **Root Cause:** The line about it was only in Aere's MCP server's instructions. Antigravity shows its model none of those (2326).
+- **Files / Symbols:** `OtherMacsSkill`, `AgentMachineWork.line`, `HelperMachine`.
+- **Fix / Mitigation:** For Antigravity alone it is a skill, there only while such a Mac is. And in a sandbox `ssh` says that the sandbox is in the way: "Aere isn't open" had sent Codex to the person.
+- **Verification:** `AgentMachineWorkUnitTests.testAntigravityHasItAsASkillWhileThereIsOne`.
+- **Lesson:** What every agent has to know is tried with each of them, by a request in plain words.

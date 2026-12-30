@@ -307,6 +307,8 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
     func testAStepSaysWhereItRuns() {
         let call = AgentChatToolCall(id: "1", title: "`\(AgentMachineWork.shownProgram) mac-mini \"npm test\"`", kind: "execute", status: .completed)
         XCTAssertEqual(AgentPaneToolText.phrase(for: call).text(in: .done), "Ran the tests on Mac mini")
+        let looks = AgentChatToolCall(id: "2", title: "`\(AgentMachineWork.shownProgram) mac-mini \"sw_vers\"`", kind: "execute", status: .completed)
+        XCTAssertEqual(AgentPaneToolText.phrase(for: looks).text(in: .done), "Checked the system on Mac mini")
     }
 
     func testTwoMacsOfOneName() {
@@ -321,6 +323,52 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         work.follow()
         XCTAssertNil(work.name(ofAlias: "mac-mini"), "nobody gets it")
         XCTAssertEqual(work.name(ofAlias: "mac-mini-2"), "Mac mini")
+    }
+
+    /// Its key comes with the first line to it.
+    func testANewMacKeepsItsName() {
+        let new = RemoteMachine(name: "Virtual Mac", host: nil)
+        RemoteMachines.shared.add(new, link: nil)
+        addTeardownBlock { MainActor.assumeIsolated { RemoteMachines.shared.remove(new.id) } }
+        work.follow()
+        XCTAssertEqual(work.name(ofAlias: "virtual-mac"), "Virtual Mac")
+        RemoteMachines.shared.update(new.id) { $0.host = "host-of-the-virtual-one" }
+        work.follow()
+        XCTAssertEqual(work.name(ofAlias: "virtual-mac"), "Virtual Mac")
+        XCTAssertNil(work.name(ofAlias: "virtual-mac-2"))
+    }
+
+    /// Antigravity shows its model only what skills there are.
+    func testAntigravityHasItAsASkillWhileThereIsOne() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-skill-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appendingPathComponent(".gemini/skills/aere-other-macs/SKILL.md")
+        OtherMacsSkill.install(for: .codex, home: home)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".agents").path))
+        OtherMacsSkill.install(for: .antigravity, home: home)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), OtherMacsSkill.text)
+        OtherMacsSkill.remove(home: home)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path))
+        let description = try XCTUnwrap(OtherMacsSkill.text.components(separatedBy: "\n").first { $0.hasPrefix("description: ") })
+        XCTAssertLessThanOrEqual(description.count, ProjectSkill.maxDescriptionCharacters)
+        // YAML: nothing in it reads as another key.
+        XCTAssertFalse(description.dropFirst("description: ".count).contains(": "))
+    }
+
+    /// Aere's threads block signals, and what an agent cancels has to hear them.
+    func testAnAgentHearsSignals() async throws {
+        let agent = AgentChatProcess()
+        var all = sigset_t(), before = sigset_t()
+        sigfillset(&all)
+        pthread_sigmask(SIG_SETMASK, &all, &before)
+        let started = Result { try agent.start(AgentChatLaunch(protocolKind: .acp, executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "kill -TERM $$; sleep 60"],
+                                                                      environment: [:], workingDirectory: nil)) }
+        pthread_sigmask(SIG_SETMASK, &before, nil)
+        try started.get()
+        let isOver = await waitUntil { agent.hasExited }
+        XCTAssertTrue(isOver, "it went on")
+        if !isOver { kill(-agent.processIdentifier, SIGKILL) }
     }
 
     // MARK: This Mac as the one that is worked on

@@ -213,7 +213,7 @@ final class RemoteWorkTests: XCTestCase {
         let unknown = try await run(["localhost", "echo in"])
         XCTAssertEqual(unknown.status, 255)
         XCTAssertEqual(unknown.text, "")
-        XCTAssertTrue(unknown.problem.hasPrefix("None of the machines Aere knows has that name."), unknown.problem)
+        XCTAssertTrue(unknown.problem.hasPrefix("None of the machines Aere knows has that name. It knows: mac-mini."), unknown.problem)
         way.mayUse = false
         let no = try await run(["mac-mini", "echo in"])
         XCTAssertEqual(no.status, 255)

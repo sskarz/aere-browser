@@ -56,6 +56,7 @@ enum ProjectSpaces {
                 ProjectSkill.migrateInstalled()
                 ArtifactSkill.file.migrateInstalled()
                 ChatMemorySkill.file.migrateInstalled()
+                OtherMacsSkill.file.migrateInstalled()
             }
         }
         // (Agent experience PR C) What a thread said with update_status is its status line.

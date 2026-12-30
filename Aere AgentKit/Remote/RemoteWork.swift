@@ -200,9 +200,9 @@ nonisolated public enum RemoteWork {
     /// nowhere, as the person's own `ssh` is the way there.
     public static func clientConfig(_ machines: [Machine], helper: String, socket: String, keyFile: String) -> String? {
         guard [helper, socket, keyFile].allSatisfy(isPlain) else { return nil }
+        let machines = machines.filter { isAccount($0.user) && $0.alias == alias($0.alias) }
         var text = "# Aere writes this file.\n"
         for machine in machines {
-            guard isAccount(machine.user), machine.alias == alias(machine.alias) else { continue }
             text += """
 
             Host \(machine.alias)
@@ -214,7 +214,7 @@ nonisolated public enum RemoteWork {
         return text + """
 
         Host *
-          ProxyCommand /bin/sh -c "echo 'None of the machines Aere knows has that name.' >&2"
+          ProxyCommand /bin/sh -c "echo 'None of the machines Aere knows has that name. It knows: \(machines.map(\.alias).joined(separator: ", ")).' >&2"
           IdentityFile "\(keyFile)"
           IdentitiesOnly yes
           IdentityAgent none

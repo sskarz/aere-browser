@@ -58,9 +58,14 @@ nonisolated enum HelperAttach {
 /// own place for that, where the agent reads it.
 nonisolated enum HelperMachine {
     static func run(id: String, socketPath: String) -> Never {
-        guard case .success(let fd) = HelperSocket.connect(socketPath), HelperHello.send(fd, mode: "machine", argv: [id]) else {
-            HelperText.fail("Aere isn't open on this Mac.", code: 3)
+        let fd: Int32
+        switch HelperSocket.connect(socketPath) {
+        case .success(let line): fd = line
+        // An agent's sandbox. It hears which it is, or it asks the person to open Aere.
+        case .failure(.other(EPERM)), .failure(.other(EACCES)): HelperText.fail("A sandbox around this command keeps it from reaching Aere. It works outside the sandbox.", code: 3)
+        case .failure: HelperText.fail("Aere isn't open on the Mac this command runs on.", code: 3)
         }
+        guard HelperHello.send(fd, mode: "machine", argv: [id]) else { HelperText.fail("Aere closed the connection.", code: 3) }
         let reader = HelperLineReader(fd: fd)
         if let refusal = HelperHello.answer(reader) { HelperText.fail(refusal.message, code: refusal.code == "notAllowed" ? 2 : 3) }
         let early = reader.takeRemainder()

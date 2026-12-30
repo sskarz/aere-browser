@@ -278,6 +278,7 @@ nonisolated public enum AgentStepWords {
         var phrase = !summary.isEmpty ? described(summary) : there.command.isEmpty ? Phrase(verb: verb("open"), rest: "a shell") : command(there.command)
         if !summary.isEmpty, !saysItDeletes(summary) { phrase.deletes = deletion(in: there.command) }
         phrase.place = there.alias
+        if phrase.rest == "this computer" { phrase.rest = "the system" }
         return phrase
     }
 

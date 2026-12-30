@@ -15,9 +15,13 @@ port, no new tool, and nothing of the agent's or the person's own `ssh` is chang
 ## What an agent sees
 
 One line at the end of its instructions (`AgentMachineWork.line`), only while the person has such a Mac: which there are, and how a command
-looks. It stays the same while a Mac is away, so that instructions an agent keeps don't change with every lost line. What goes wrong is said on
+looks. Antigravity shows its model no server's instructions, only what skills there are, so there it is a skill (`OtherMacsSkill`, 70 tokens),
+written when a chat with it starts and removed with the last such Mac. The line stays the same while a Mac is away, so that instructions an agent keeps don't change with every lost line. What goes wrong is said on
 `ssh`'s own error output, as what is so: no answer yet, a no, not connected. After a no, or no answer for 90 seconds, `ssh` ends; an answer that
-comes later reaches the agent as a message that says it is from Aere.
+comes later reaches the agent as a message that says it is from Aere. A name that isn't known is answered with those that are.
+
+In a sandbox that keeps commands from Aere's socket (Codex and Antigravity in Auto) `ssh` says that it is the sandbox. The agent then asks for a
+run outside of it as it does for any other command: Aere changes no sandbox.
 
 ## Who may
 

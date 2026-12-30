@@ -28,7 +28,7 @@ nonisolated struct AereSkillFile {
     private var start: String { "---\nname: \(name)\n" }
 
     /// The home folder to write in; nil: none (a test or /tmp build).
-    private static func home(_ given: URL?) -> URL? {
+    static func home(_ given: URL?) -> URL? {
         if given == nil && ProjectSkill.homeOverride == nil && !ProjectSkill.mayWriteRealHome { return nil }
         return given ?? ProjectSkill.homeOverride ?? FileManager.default.homeDirectoryForCurrentUser
     }
