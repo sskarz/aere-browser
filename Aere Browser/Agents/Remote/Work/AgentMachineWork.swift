@@ -65,7 +65,7 @@ final class AgentMachineWork {
     }
     private func way(_ machine: UUID) -> Way? {
         if let wayForTests { return wayForTests(machine) }
-        guard let link = RemoteMachines.shared.link(machine), link.staleSince == nil, let grants = link.grants else { return nil }
+        guard let link = RemoteMachines.shared.link(machine), link.hasLine, let grants = link.grants else { return nil }
         return Way(there: grants.work, bytes: link.bytes)
     }
     var wayForTests: ((UUID) -> Way?)?

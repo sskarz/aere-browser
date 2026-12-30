@@ -9,7 +9,7 @@ port, no new tool, and nothing of the agent's or the person's own `ssh` is chang
 |---|---|
 | The chat, at the first command | "Let this chat work on Mac mini?" with the command: Deny, Always allow, Allow in this chat. The same question on an iPhone and on another Mac |
 | The chat's header, from the yes on | The Mac's picture and name (`AgentMachineChip`). A press: Stop Working There. Beside the chat's name on an iPhone |
-| The steps | "On Mac mini · npm test" (`AgentPaneToolText`) |
+| The steps | "Ran the tests on Mac mini", several "Ran 3 commands on Mac mini" (`AgentStepWords`). An iPhone and another Mac say `mac-mini` |
 | Settings ▸ Your Machines ▸ Agents may work on | This Mac (for the agents of the others) and each other Mac: Ask in each chat, Always, Never |
 
 ## What an agent sees
@@ -33,7 +33,8 @@ comes later reaches the agent as a message that says it is from Aere.
    with everything else a connected Mac may do. Connecting two Macs says so (`RemoteHost.Asking.powers`), and Never is there for one that shouldn't.
 6. **Which chat asks is what the Mac's process list says** (`AgentSessionCallers`), not what the caller says. A program outside of Aere's
    chats is refused, and so is an agent that came in by this way and wants to go on to a third Mac.
-7. **A phone never opens one.** It may answer the question, but not with "Always".
+7. **A phone never opens one.** It may answer the question, "Always allow" too, after its warning and Face ID (`FreeMode`), as any other
+   lasting yes there.
 8. No project rule and no coordinator answers the question for the person (`ProjectCoordinator`).
 
 ## How it works

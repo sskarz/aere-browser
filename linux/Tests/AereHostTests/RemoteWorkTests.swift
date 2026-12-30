@@ -272,6 +272,25 @@ final class RemoteWorkTests: XCTestCase {
         XCTAssertNil(place("~/.aere/ssh"))
     }
 
+    func testAStepInWords() {
+        func step(_ command: String, _ summary: String? = nil) -> AgentChatToolCall {
+            AgentChatToolCall(id: "1", title: command, kind: "execute", status: .completed, summary: summary)
+        }
+        func words(_ command: String, _ summary: String? = nil) -> String { AgentStepWords.sentence(step(command, summary)) }
+        XCTAssertEqual(words("~/.aere/ssh mac-mini \"npm test\""), "Ran the tests on mac-mini")
+        XCTAssertEqual(words("/bin/zsh -lc \"~/.aere/ssh mac-mini 'ls -la'\""), "Listed files on mac-mini")
+        XCTAssertEqual(words("~/.aere/ssh mac-mini"), "Opened a shell on mac-mini")
+        XCTAssertEqual(words("~/.aere/ssh mac-mini 'rm -rf build'"), "Deleted build on mac-mini")
+        XCTAssertEqual(words("~/.aere/ssh mac-mini 'df -h'", "Show free disk space"), "Showed free disk space on mac-mini")
+        XCTAssertEqual(words("~/.aere/ssh mac-mini 'df -h; rm -rf build'", "Show free disk space"), "Showed free disk space and deleted build on mac-mini")
+        XCTAssertEqual(words("~/.aere/ssh mac-mini 'df -h'", "Check the disk of the Mac Mini"), "Checked the disk of the Mac Mini", "not twice")
+        XCTAssertEqual(words("ssh mac-mini 'npm test'"), "Ran a command", "the person's own ssh")
+        let there = AgentStepWords.group(of: step("~/.aere/ssh mac-mini 'npm test'")), here = AgentStepWords.group(of: step("npm test"))
+        XCTAssertEqual(AgentStepWords.summary(of: [there, there, here]), "Ran 2 commands on mac-mini, ran a command")
+        let several = AgentStepWords.several(there, 2)
+        XCTAssertEqual(several.verb + " " + several.rest, "Running 2 commands on mac-mini")
+    }
+
     func testOnlyAereAsksAboutAMachine() throws {
         let request = AgentChatPermissionRequest.working(on: "Mac mini", command: "npm test", id: "m1")
         XCTAssertEqual(request.machine, "Mac mini")

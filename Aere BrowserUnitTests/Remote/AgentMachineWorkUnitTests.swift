@@ -273,7 +273,7 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
 
     func testAStepSaysWhereItRuns() {
         let call = AgentChatToolCall(id: "1", title: "`\(AgentMachineWork.shownProgram) mac-mini \"npm test\"`", kind: "execute", status: .completed)
-        XCTAssertEqual(AgentPaneToolText.phrase(for: call).rest, "On Mac mini \u{00B7} npm test")
+        XCTAssertEqual(AgentPaneToolText.phrase(for: call).text(in: .done), "Ran the tests on Mac mini")
     }
 
     // MARK: This Mac as the one that is worked on

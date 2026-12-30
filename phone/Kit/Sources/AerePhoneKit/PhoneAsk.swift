@@ -57,7 +57,8 @@ public struct PhoneAsk: Equatable, Sendable {
             (verb, self.machine) = ("work there", PhoneText.visible(machine))
             parts = [.note("Commands there run as you, without asking.")] + (detail.isEmpty ? [] : [.code(PhoneText.visible(detail))])
             isCut = tool.isCut == true
-            return answers(ask, takesLasting)
+            answers(ask, takesLasting)
+            return
         }
         // With a reason in `detail` (Codex), the input stands apart.
         let whole = (tool.input ?? tool.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
