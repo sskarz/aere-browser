@@ -1471,6 +1471,14 @@ public final class PhoneLink: Identifiable {
 
     public func disallow(_ rule: String, in project: UUID) async -> String? { await press { .project(id: $0, .disallow(project: project, rule: rule)) } }
 
+    /// (Only where its settings say what is so now, and so for the next.) Whether its agents may change it.
+    public func change(agentsMay rule: RemoteProjectSettings.AgentsMay, of project: UUID) async -> String? { await press { .project(id: $0, .agentsMay(project: project, rule.rawValue)) } }
+
+    /// Undoes what an agent changed about it, or puts it back.
+    public func change(agentChange change: UUID, of project: UUID, isUndone: Bool) async -> String? {
+        await press { .project(id: $0, .agentChange(project: project, change: change, isUndone: isUndone)) }
+    }
+
     // MARK: Archived projects
 
     /// Those that aren't in its list now. Without one that was brought back or deleted a moment ago.

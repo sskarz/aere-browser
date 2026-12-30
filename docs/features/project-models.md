@@ -47,6 +47,7 @@ in Aere has to change.
 - The coordinator's own model chip changes the same setting. A thread's chip changes only that thread
   (`ProjectChatRecord.pickedModel`); its menu's "Same as the project's threads" goes back.
 - Neither changes the model remembered for chats outside projects.
+- An agent can ask for other models ([how](project-changes.md)); a yes is the same as the person's own pick here.
 
 ## Tests
 

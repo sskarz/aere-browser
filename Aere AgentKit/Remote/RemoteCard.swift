@@ -82,6 +82,8 @@ nonisolated public struct RemoteCard: Decodable, Equatable, Sendable, Identifiab
         case wrote(thread: UUID, name: String, text: String?)
         /// In a thread's own chat: it told the coordinator.
         case reportedBack(at: Date)
+        /// What the chat's agent changed about its project (docs/features/project-changes.md). Undo is there while it is `done`.
+        case change(words: String, state: AgentProjectChange.State)
         case other
     }
 
@@ -99,6 +101,7 @@ nonisolated public struct RemoteCard: Decodable, Equatable, Sendable, Identifiab
 
     /// What a press on a card sends (`RemoteRequest.card`).
     public static let startAll = "startAll"
+    public static let undo = "undo"
     public static func start(_ step: Int) -> String { "start.\(step)" }
 
     private enum CodingKeys: String, CodingKey { case id, kind }
@@ -137,6 +140,7 @@ nonisolated public struct RemoteCard: Decodable, Equatable, Sendable, Identifiab
         case "asked": return .wrote(thread: try part("thread"), name: try part("name"), text: try part("text"))
         case "forwarded": return .wrote(thread: try part("thread"), name: try part("name"), text: nil)
         case "reportedBack": return .reportedBack(at: try part("at"))
+        case "projectChange": return .change(words: try part("words"), state: try part("state"))
         default: return .other
         }
     }

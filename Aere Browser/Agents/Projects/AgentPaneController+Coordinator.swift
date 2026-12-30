@@ -380,6 +380,11 @@ extension AgentPaneController {
             guard action == "use" || action == "decline" else { return }
             let owner = chat?.card(card.id) != nil ? chat : ProjectSpaces.allChats.first { $0.card(card.id) != nil }
             owner?.answerProjectServers(card.id, use: action == "use")
+        case .projectChange(let project, let record?, _, .done) where action == RemoteCard.undo:
+            Task { [weak self] in
+                if let problem = await ProjectChanges.setUndone(true, record, in: project) { self?.browser?.rootView.pageNotice.show(problem, kind: .problem) }
+            }
+        case .projectChange: break
         case .artifact(let artifact):
             if action == "manage" { browser?.showLibrary(section: .artifacts); return }
             guard let id = artifact.artifact else { return }

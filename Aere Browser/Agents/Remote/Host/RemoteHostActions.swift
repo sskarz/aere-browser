@@ -15,6 +15,7 @@ import AppKit
 enum RemoteHostActions {
     static let gone = "That chat isn't there any more."
     static let notWaiting = "That question was already answered, or the agent moved on."
+    static var changeElsewhere: String { "This Aere can\u{2019}t show all of that change yet. Update it, or answer on \(RemoteMac.name)." }
 
     /// Nil: done. Otherwise why not, in words for the person on the other Mac.
     /// `isPhone`: held to `RemotePhoneLimits`.
@@ -32,6 +33,8 @@ enum RemoteHostActions {
         case .answer(_, let key, let request, let option, let words):
             guard case .live(let chat) = RemoteHostChats.find(key) else { return gone }
             guard let waiting = chat.pendingPermission, waiting.id == request else { return notWaiting }
+            // An app from before these cards shows a plain question, which doesn't say what the yes is to (`.approve` is the way).
+            if waiting.question?.change != nil, option != AgentChatQuestion.skipID { return changeElsewhere }
             if let option {
                 guard let picked = waiting.options.first(where: { $0.id == option }) else { return notWaiting }
                 guard !isPhone || waiting.question != nil || RemotePhoneLimits.mayAnswer(kind: picked.kind) else { return RemotePhoneLimits.onlyOnTheMac }
@@ -42,6 +45,12 @@ enum RemoteHostActions {
                 return notWaiting
             }
             return nil
+        case .approve(_, let key, let request, let keys):
+            guard case .live(let chat) = RemoteHostChats.find(key) else { return gone }
+            guard let change = chat.pendingPermission?.question?.change, chat.pendingPermission?.id == request else { return notWaiting }
+            // (Never an unknown name, and nothing endless.)
+            guard Set(keys.keys).isSubset(of: change.keys), keys.values.allSatisfy({ $0.count <= 8_000 }) else { return notWaiting }
+            return chat.approveChange(requestID: request, keys: keys)
         case .move(_, let key, let request, let back):
             guard case .live(let chat) = RemoteHostChats.find(key) else { return gone }
             guard chat.pendingPermission?.id == request else { return notWaiting }
@@ -50,6 +59,10 @@ enum RemoteHostActions {
         case .card(_, let key, let card, let action, let words):
             guard !isPhone || RemotePhoneLimits.mayPress(card: action) else { return RemotePhoneLimits.onlyOnTheMac }
             guard case .live(let chat) = RemoteHostChats.find(key), let card = chat.card(card) else { return gone }
+            if case .projectChange(let project, let record?, _, _) = card.kind {
+                guard action == RemoteCard.undo, project == chat.projectSpaceID else { return nil }
+                return await ProjectChanges.setUndone(true, record, in: project)
+            }
             return press(card, in: chat, action: action, words: words)
         case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)
         case .project(_, let change): return isPhone ? await RemoteHostProjects.changeFromPhone(change) : await RemoteHostProjects.change(change)

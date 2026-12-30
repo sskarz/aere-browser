@@ -73,6 +73,9 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         case projectServers(folder: String, servers: [ClaudeProjectServer], answer: String?)
         /// (Question card) In the chat that asked: what the person answered to `agent`'s questions, once all were asked.
         case answered(agent: String, answers: [Answered])
+        /// (Agents set up their project, 2026-12-29) What this chat's agent changed about its project: a quiet line, with Undo while it is
+        /// done. `record`: `ProjectChanges.Record` (nil: it is being made, or couldn't be).
+        case projectChange(project: UUID, record: UUID?, words: String, state: AgentProjectChange.State)
     }
 
     /// One question and its answer, as the "You answered" card shows it.
@@ -95,7 +98,7 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
              .permission(let thread, _, _, _, _, _, _),
              .question(let thread, _, _, _, _): thread
         case .report(let thread, _, _), .ended(let thread, _, _, _): thread
-        case .reportedBack, .plan, .away, .catchUp, .artifact, .projectServers, .answered: nil
+        case .reportedBack, .plan, .away, .catchUp, .artifact, .projectServers, .answered, .projectChange: nil
         }
     }
 
@@ -789,7 +792,9 @@ enum ProjectCoordinator {
     static func answerQuestion(thread key: UUID, requestID: String, optionID: String) -> Bool {
         guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key }),
               let request = thread.permissionQueue.first, request.id == requestID, request.question != nil,
-              request.options.contains(where: { $0.id == optionID }) else { return false }
+              request.options.contains(where: { $0.id == optionID }),
+              // (Only the card that shows all of a change of the project can say yes to it.)
+              request.question?.change == nil || optionID == AgentChatQuestion.skipID else { return false }
         thread.answerPermission(requestID: requestID, optionID: optionID)
         return true
     }
@@ -1001,7 +1006,7 @@ enum ProjectCoordinator {
             case "user" where entry.from == AgentPaneChat.aereAnswerSource:
                 line = AgentAttentionCaption.singleLine("(Aere passed on the person's pick on your question card: \(entry.text))", limit: 300)
             case "user" where entry.from == AgentPaneChat.codexAnswerSource:
-                line = AgentAttentionCaption.singleLine("(The person answered your questions: \(entry.text))", limit: 300)
+                line = AgentAttentionCaption.singleLine("(Aere passed on the person's answers to your questions, or how a change of the project went: \(entry.text))", limit: 300)
             case "user" where entry.from == AgentPaneChat.forwardedSource:
                 line = AgentAttentionCaption.singleLine("The person (forwarded by the coordinator): " + entry.text, limit: 600)
                 if let note = entry.note {
@@ -1183,6 +1188,7 @@ enum ProjectMessageGuard {
         writers[project] = nil
         across = across.filter { !$0.key.contains(project) }
         ProjectInbox.personWrote(in: project)
+        ProjectChanges.personWrote(in: project)
     }
 
     /// The person wrote in `chat`, in a project or not.
