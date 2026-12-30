@@ -63,13 +63,13 @@ final class ArtifactPresenter {
             // (macOS says this, too, when the Dock and the menu bar go.)
             MainActor.assumeIsolated { if !NSScreen.screens.contains(where: { $0.frame == covered }) { self?.end() } }
         })
-        guard !Self.isTesting else { return window.orderFrontRegardless() }
+        guard !Self.isTesting else { window.orderFrontRegardless(); return }
         // (In a full-screen Space macOS has put them away already, and takes no word on it.)
         if !before.contains(.fullScreen) { NSApp.presentationOptions = [.hideDock, .hideMenuBar] }
         window.alphaValue = 0
         window.makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = AereTheme.reduceMotion ? 0 : AereMotion.Durations.toastFade
+            context.duration = AereTheme.reduceMotion ? 0 : AereMotion.Timing.toastFade
             window.animator().alphaValue = 1
         }
     }

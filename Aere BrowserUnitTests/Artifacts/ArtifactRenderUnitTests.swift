@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AereAgentKit
 import Foundation
 import XCTest
 
