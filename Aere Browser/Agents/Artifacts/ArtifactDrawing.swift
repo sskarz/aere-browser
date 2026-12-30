@@ -30,7 +30,7 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
     /// `file`: a frame of a design (nil: its canvas). The width is the frame's own; a page's is 1,280.
     init(_ artifact: AereArtifact, _ row: AereArtifactVersion, file: String? = nil, design: ArtifactDesign? = nil) {
         let frame = design?.frames.first { $0.file == file }
-        let isBoard = artifact.kind == .design && file == nil
+        let isBoard = artifact.kind.isDesign && file == nil
         handler = ArtifactSchemeHandler(artifactID: artifact.id, version: row.version, kind: artifact.kind, entry: row.entry, page: file)
         height = frame?.height.map { CGFloat($0) }
         let size = isBoard ? Self.board : CGSize(width: CGFloat(frame?.width ?? 1_280), height: min(height ?? 900, Self.tallest))
@@ -83,7 +83,7 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
             let ready = try? await view.evaluateJavaScript("document.documentElement.dataset.aereReady ?? ''", in: nil, contentWorld: ArtifactPageWatcher.world)
             if ready as? String == "1" { break }
         }
-        guard !(handler.kind == .design && handler.page == nil) else { return }
+        guard !(handler.kind.isDesign && handler.page == nil) else { return }
         // (Where scroll bars always show, one would make a tall page narrower than its frame.)
         _ = try? await view.evaluateJavaScript(Self.noBars, in: nil, contentWorld: ArtifactPageWatcher.world)
         if let found = try? await view.evaluateJavaScript(Self.look, in: nil, contentWorld: ArtifactPageWatcher.world) as? [String] {
@@ -112,6 +112,17 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
         let view = view
         return try await inTime { try await WebKitTab.createPDF(view, rect: view.bounds) }
     }
+
+    /// The words on a slide, for a file where they can be changed. They are gone from the page then: what is drawn next is what stands behind them.
+    func takeWords() async throws -> [SlidesFile.Words] {
+        guard let script = Self.words else { throw ArtifactRefusal("The words couldn’t be read.") }
+        let view = view
+        let said = try await inTime { try await view.evaluateJavaScript(script, in: nil, contentWorld: ArtifactPageWatcher.world) as? String }
+        guard let said, let words = try? JSONDecoder().decode([SlidesFile.Words].self, from: Data(said.utf8)) else { throw ArtifactRefusal("The words couldn’t be read.") }
+        return words
+    }
+
+    private static let words = Bundle.main.url(forResource: "slide-words", withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
 
     func end() {
         finish(false)

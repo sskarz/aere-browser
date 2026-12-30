@@ -52,16 +52,16 @@
         const hit = it.hit(x, y, event.target);
         it.setTool('select');
         if (hit?.kind === 'thing' && Page.hasWords(hit.el)) { it.setPick(hit); return it.type(false, x, y); }
-        return hit?.frame ? it.addWords(hit.frame, wx - hit.frame.x, wy - hit.frame.y) : it.addNote(wx - 20, wy - 20);
+        return hit?.frame ? it.addWords(hit.frame, wx - hit.frame.x, wy - hit.frame.y) : it.design.isSlides ? null : it.addNote(wx - 20, wy - 20);
       }
     }
     const hit = it.hit(x, y, event.target);
     const isPicked = hit && it.pick && hit.kind === it.pick.kind && (hit.el ?? hit.frame ?? hit.note ?? hit.line) === (it.pick.el ?? it.pick.frame ?? it.pick.note ?? it.pick.line);
     // A press inside what is picked holds that, not what lies deeper in it.
     const holds = it.pick?.kind === 'thing' && hit?.kind === 'thing' && it.pick.el.contains(hit.el);
-    if (it.isPhone || !it.canEdit) return start(event, { kind: it.canEdit && (isPicked || holds) && hit.kind !== 'line' ? 'move' : 'pan', hit, from: [it.x, it.y], tap: true });
+    if (it.isPhone || !it.canEdit) return start(event, { kind: it.canEdit && (isPicked || holds) && hit.kind !== 'line' && !(hit.kind === 'frame' && it.design.isSlides) ? 'move' : 'pan', hit, from: [it.x, it.y], tap: true });
     if (!hit) { start(event, { kind: 'pan', hit: null, from: [it.x, it.y], tap: true }); return; }
-    if (hit.kind === 'frame' && !hit.isName && !isPicked) return start(event, { kind: 'pan', hit, from: [it.x, it.y], tap: true });
+    if (hit.kind === 'frame' && !hit.isName && (!isPicked || it.design.isSlides)) return start(event, { kind: 'pan', hit, from: [it.x, it.y], tap: true });
     if (!isPicked && !holds) it.setPick(hit);
     start(event, { kind: hit.kind === 'line' ? 'none' : 'move', hit, holds: holds && !isPicked, tap: false });
   });
@@ -276,6 +276,8 @@
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1;
     if (event.ctrlKey || event.metaKey) return it.zoomAt(Math.exp(-event.deltaY * unit * (event.ctrlKey ? 0.01 : 0.002)), event.clientX, event.clientY);
     const [dx, dy] = event.shiftKey && !event.deltaX ? [event.deltaY, 0] : [event.deltaX, event.deltaY];
+    // (A slide that is all in sight stays put.)
+    if (it.design.isSlides && it.isFitted) return;
     it.setView(it.x - dx * unit, it.y - dy * unit, it.zoom);
   }, { passive: false });
   // (A Mac's trackpad in WebKit.)
@@ -316,7 +318,11 @@
       if (pick) return act(() => { const up = pick.kind === 'thing' ? it.pageOf(pick.frame).above(pick.el) : null; it.setPick(up ? { kind: 'thing', frame: pick.frame, el: up } : pick.kind === 'thing' ? { kind: 'frame', frame: pick.frame } : null); });
       return send({ escape: true });
     }
-    if (event.target.closest?.('.ui') && ['Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
+    if (event.target.closest?.('.ui') && (it.design.isSlides && event.target.closest('.strip') ? ['Enter'] : ['Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']).includes(key)) return;
+    if (it.design.isSlides && (!pick || pick.kind === 'frame')) {
+      const by = { ArrowUp: -1, ArrowLeft: -1, PageUp: -1, ArrowDown: 1, ArrowRight: 1, PageDown: 1 }[key];
+      if (by) return act(() => it.turn(by));
+    }
     if (!it.canEdit) return;
     if (tools[key] && !event.altKey && !it.isPhone) return act(() => it.setTool(tools[key]));
     if (!pick) return;
@@ -334,7 +340,7 @@
   addEventListener('pagehide', () => { it.finish(); it.flush(); });
 
   const paste = () => {
-    const pick = it.pick, frame = pick?.frame ?? it.design.frames[0], page = frame && it.pageOf(frame);
+    const pick = it.pick, frame = pick?.frame ?? it.slideAt() ?? it.design.frames[0], page = frame && it.pageOf(frame);
     if (!page?.body) return;
     let copy;
     it.change([frame], () => {

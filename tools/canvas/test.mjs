@@ -7,6 +7,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { files, design } from './shop.mjs';
+import { slides, deck } from './deck.mjs';
+import { wordsOf } from './powerpoint.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -18,7 +20,7 @@ if (shotsAt) fs.mkdirSync(shotsAt, { recursive: true });
 // MARK: The page, as the app writes it, under the rules the app sends with it
 
 const policy = "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
-const scripts = ['canvas-design', 'canvas-page', 'canvas', 'canvas-hands', 'canvas-parts'];
+const scripts = ['canvas-design', 'canvas-page', 'canvas', 'canvas-hands', 'canvas-slides', 'canvas-parts'];
 const pageOf = (state) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><link rel="stylesheet" href="/canvas.css"></head><body><script>window.sent=[];window.aereCanvasHost=(text)=>sent.push(JSON.parse(text))</script><script type="application/json" id="aere-state">${JSON.stringify(state).replace(/</g, '\\u003c')}</script>${scripts.map((name) => `<script src="/${name}.js"></script>`).join('')}</body></html>`;
 let state = {}, asked = [];
 const server = http.createServer((request, response) => {
@@ -655,6 +657,143 @@ test('words nobody sees are not part of what is picked', async (lab) => {
   await lab.settle();
   await lab.click('page', '#p', {}, 0.02);
   assert.equal((await lab.picked()).words, 'Pay now today');
+});
+
+// MARK: Slides
+
+const talk = { state: { files: slides, design: deck } };
+
+test('slides: one at a time, and all of them in the strip', async (lab) => {
+  assert.equal(await lab.page.locator('.thumb').count(), 4);
+  assert.equal(await lab.js(() => canvas.slide), 'start');
+  assert.deepEqual(await lab.js(() => [...canvas.pages.keys()]), ['start'], 'the others wait');
+  assert.ok(await lab.js(() => document.documentElement.dataset.aereReady), 'it stands');
+  await lab.shot('slides');
+  await lab.page.locator('[data-id="slide.2"]').click();
+  await lab.settle();
+  assert.deepEqual(await lab.picked(), { frame: 'sold', frameName: 'Sold out', file: 'sold.html', name: 'Slide 2' });
+  await lab.click('sold', 'h1');
+  assert.equal((await lab.picked()).name, 'Heading on slide 2');
+  await lab.shot('slide-picked');
+  await lab.key('Escape', 'ArrowDown', 'ArrowDown');
+  assert.equal((await lab.picked()).name, 'Slide 4');
+  await lab.key('ArrowDown', 'ArrowUp');
+  assert.equal((await lab.picked()).name, 'Slide 3');
+  assert.deepEqual(await lab.told('changed'), [], 'looking changes nothing');
+  await lab.page.mouse.move(700, 400);
+  await lab.page.mouse.wheel(0, 200);
+  await lab.settle();
+  assert.ok(await lab.js(() => canvas.isFitted), 'it stays put');
+  assert.equal(await lab.page.locator('[data-id="tool.pen"]').isVisible(), false);
+  await lab.key('n', 'p', 'f');
+  assert.equal(await lab.js(() => canvas.tool), 'select');
+}, talk);
+
+test('slides: new, doubled, moved, deleted, and back', async (lab) => {
+  const order = () => lab.js(() => canvas.design.frames.map((frame) => frame.file));
+  await lab.press('slide.2');
+  await lab.press('slide.new');
+  await lab.page.keyboard.type('What sold');
+  await lab.key('Escape');
+  assert.deepEqual(await order(), ['start.html', 'sold.html', 'slide.html', 'prices.html', 'who.html']);
+  const made = (await lab.told('changed')).at(-1);
+  assert.ok(made.files['slide.html'].includes('What sold') && made.files['slide.html'].includes('#F4F6F3'), 'in the look of the one before');
+  assert.deepEqual(JSON.parse(made.design).frames[2], { id: 'frame', name: 'Slide', file: 'slide.html' });
+  assert.equal(JSON.parse(made.design).slides, true);
+  await lab.shot('slide-new');
+  await lab.key(`${command}+z`, `${command}+z`);
+  assert.deepEqual(await order(), ['start.html', 'sold.html', 'prices.html', 'who.html']);
+
+  await lab.press('slide.1');
+  await lab.key(`${command}+d`);
+  assert.deepEqual(await order(), ['start.html', 'start-2.html', 'sold.html', 'prices.html', 'who.html']);
+  assert.equal(await lab.js(() => canvas.slideAt().file), 'start-2.html');
+  await lab.key('Delete');
+  assert.deepEqual(await order(), ['start.html', 'sold.html', 'prices.html', 'who.html']);
+  assert.equal(await lab.js(() => canvas.slide), 'sold', 'the next one takes its place');
+
+  const middle = async (k) => { const box = await lab.page.locator(`[data-id="slide.${k}"]`).boundingBox(); return [box.x + box.width / 2, box.y + box.height / 2]; };
+  const [from, to] = [await middle(1), await middle(3)];
+  await lab.drag(from, [to[0], to[1] + 20]);
+  assert.deepEqual(await order(), ['sold.html', 'prices.html', 'start.html', 'who.html']);
+  assert.equal(await lab.js(() => canvas.slide), 'sold', 'moving one shows no other');
+  await lab.key(`${command}+z`);
+  assert.deepEqual(await order(), ['start.html', 'sold.html', 'prices.html', 'who.html']);
+  await lab.press('slide.2');
+  assert.equal((await lab.picked()).name, 'Slide 2', 'a press after a drag still counts');
+}, talk);
+
+test('slides: words change in the strip, a comment goes to its slide, and a new state keeps it', async (lab) => {
+  await lab.click('start', 'h1', { clickCount: 2 });
+  await lab.key(`${command}+a`);
+  await lab.page.keyboard.type('Winter');
+  await lab.key('Escape');
+  const words = () => lab.js(() => document.querySelector('[data-id="slide.1"] iframe').contentDocument.querySelector('h1').textContent);
+  assert.equal(await words(), 'Winter');
+  await lab.js(() => aereCanvas.comments([{ id: 'c1', number: 1, frame: 'who', selector: 'body > h1', at: [0.5, 0.5], text: 'Shorter', state: 'sent' }]));
+  await lab.settle();
+  assert.equal(await lab.page.locator('[data-id="pin.1"]').isVisible(), false);
+  assert.equal(await lab.page.locator('[data-id="slide.4"] em').innerText(), '1');
+  await lab.js(() => aereCanvas.openComment('c1'));
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.slide), 'who');
+  assert.equal(await lab.page.locator('[data-id="pin.1"]').isVisible(), true);
+  await lab.shot('slide-comment');
+  const next = JSON.parse(deck);
+  next.frames.unshift({ file: 'new.html' });
+  await lab.js(([files, design]) => aereCanvas.load({ files, design }), [{ ...slides, 'new.html': '<h1>New</h1>' }, JSON.stringify(next)]);
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.slideAt().file), 'who.html');
+  next.frames = next.frames.filter((frame) => frame.file !== 'who.html');
+  await lab.js(([files, design]) => aereCanvas.load({ files, design }), [{ ...slides, 'new.html': '<h1>New</h1>' }, JSON.stringify(next)]);
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.slideAt().file), 'prices.html', 'gone: the last one');
+}, talk);
+
+test('slides: only looked at, and as a small picture', async (lab) => {
+  await lab.js(() => aereCanvas.load({ canEdit: false }));
+  await lab.settle();
+  assert.equal(await lab.page.locator('[data-id="slide.new"]').isVisible(), false);
+  await lab.press('slide.3');
+  assert.equal(await lab.js(() => canvas.slide), 'prices');
+  assert.equal(await lab.picked(), null);
+  await lab.key('ArrowUp');
+  assert.equal(await lab.js(() => canvas.slide), 'sold');
+  await lab.js(() => aereCanvas.load({ isStill: true, view: { isFitted: true } }));
+  await lab.settle();
+  assert.equal(await lab.page.locator('.strip').count(), 0);
+}, talk);
+
+test('slides on a phone', async (lab) => {
+  await lab.shot('phone-slides');
+  await lab.page.locator('[data-id="slide.3"]').tap();
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.slide), 'prices');
+  await lab.shot('phone-slide');
+  await lab.press('sheet.remove');
+  assert.deepEqual(await lab.js(() => canvas.design.frames.map((frame) => frame.id)), ['start', 'sold', 'who']);
+  assert.equal(await lab.js(() => canvas.slide), 'who');
+}, { phone: true, ...talk });
+
+test('slides in the dark', async (lab) => { await lab.shot('slides-dark'); }, { dark: true, ...talk });
+
+test('slides: the words for a PowerPoint file, and what stays in the picture', async (lab) => {
+  const found = await wordsOf(lab.page, `<!doctype html><style>body { margin: 40px; font: 20px/30px Georgia, serif; width: 900px } .c { text-align: center; text-transform: uppercase }</style>
+    <p class="c">Tea   <b>and</b>
+      <i>cups</i></p><h2>One<br>Two</h2><ul><li id="li">First</li><li>Second <a href="#">link</a></li></ul>
+    <div>Before<p>Inside</p>after</div><p style="rotate: 4deg">Turned</p><p style="opacity: .5">Pale</p><p style="background: linear-gradient(red, blue); -webkit-background-clip: text; color: transparent">Rainbow</p>
+    <p style="display: none">Hidden</p><div style="position: relative"><p>Under</p><div style="position: absolute; inset: 0; background: #fff"></div></div>
+    <svg width="100" height="30"><text y="20">Drawn</text></svg><p style="height: 60px; overflow: hidden">${'Many words that go on '.repeat(12)}</p><button>Pay</button>`);
+  const said = found.map((block) => block.runs.map((run) => run.text).join(''));
+  assert.deepEqual(said.slice(0, 7), ['TEA AND CUPS', 'One\nTwo', 'First', 'Second link', 'Before', 'Inside', 'after']);
+  assert.ok(said[7].startsWith('Many words') && said[8] === 'Pay' && said.length === 9, String(said));
+  assert.deepEqual([found[0].align, found[0].isLine, found[0].x, found[0].width, found[0].lineHeight], ['center', true, 40, 900, 30]);
+  assert.deepEqual(found[0].runs.map((run) => [run.isBold, run.isItalic]), [[false, false], [true, false], [false, false], [false, true]]);
+  assert.equal(found[1].isLine, true);
+  assert.equal(found[3].runs[1].isUnderlined, true);
+  assert.equal(found[7].isLine, false);
+  // Bullets and borders keep their colour.
+  assert.equal(await lab.js(() => getComputedStyle(document.getElementById('li')).webkitTextFillColor), 'rgb(0, 0, 0)');
 });
 
 // MARK: Running them

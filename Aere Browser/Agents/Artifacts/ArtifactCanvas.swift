@@ -6,6 +6,8 @@
 //  (`ArtifactDesignEdits`), and what is stored now, shown in it. The canvas is Aere's own page and no script of a design's runs in it, so
 //  its messages come from the person; they are read as strictly as if they didn't.
 //
+//  A doc's page (Canvas/doc.js) talks the same way: its Markdown stands where a design has its design.json, and there are no files.
+//
 
 import AereAgentKit
 import WebKit
@@ -54,7 +56,8 @@ final class ArtifactCanvas {
 
     // MARK: From the canvas
 
-    func hear(_ message: [String: Any]) {
+    func hear(_ told: [String: Any]) {
+        let message = AereArtifacts.artifact(artifactID)?.kind.isDesign == true ? told : RemoteDocMessages.only(told)
         if let changed = message["changed"] as? [String: Any] { return take(changed) }
         if message["free"] != nil {
             if let then = onFree {
@@ -150,11 +153,17 @@ final class ArtifactCanvas {
         let mine = shows
         let (id, storage) = (artifactID, AereArtifacts.storage)
         Task { @MainActor in
-            let files = await Task.detached(priority: .userInitiated) { ArtifactFiles.design(of: id, version: row.version, storage: storage) }.value
+            let isDoc = AereArtifacts.artifact(id)?.kind == .doc
+            let (files, doc) = await Task.detached(priority: .userInitiated) { () -> ([String: Data], String) in
+                guard isDoc else { return (ArtifactFiles.design(of: id, version: row.version, storage: storage), "") }
+                let text = ArtifactFiles.data(id, version: row.version, file: row.entry, storage: storage)
+                return (text.map { [ArtifactDesign.file: $0] } ?? [:], text.map { ArtifactRender.docHTML(String(decoding: $0, as: UTF8.self)) } ?? "")
+            }.value
             guard mine == shows, !files.isEmpty else { return }
             let state = ArtifactRender.CanvasState(files)
             // (A change that wasn't told yet is told first, and saved on top of this.)
-            call("return aereCanvas.load({ files, design })", ["files": state.files, "design": state.design], limit: .seconds(5)) { [self] isShown in
+            let told: [String: Any] = isDoc ? ["html": doc, "design": state.design] : ["files": state.files, "design": state.design]
+            call("return aereCanvas.load(state)", ["state": told], limit: .seconds(5)) { [self] isShown in
                 guard isShown as? Bool == true else {
                     isBehind = true
                     // (False: `free` follows. No answer: once or twice more.)

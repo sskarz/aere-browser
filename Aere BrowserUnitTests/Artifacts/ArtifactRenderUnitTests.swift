@@ -30,6 +30,16 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
                            + "img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'")
     }
 
+    /// A page that is all Aere's has the narrower rules, and nothing in it needs the others.
+    func testAeresOwnPagesHaveNoScriptInThem() {
+        XCTAssertTrue(ArtifactRules.ownCSP.contains("script-src 'self';"))
+        XCTAssertFalse(ArtifactRules.ownCSP.contains("https:"))
+        for (kind, entry, text) in [(ArtifactKind.doc, "a.md", "# x\n\n```mermaid\ngraph TD\n```"), (.diagram, "a.mmd", "graph TD"), (.image, "a.png", "")] {
+            let html = ArtifactRender.viewHTML(kind: kind, entry: entry, data: Data(text.utf8))
+            for script in html.components(separatedBy: "<script").dropFirst() { XCTAssertTrue(script.hasPrefix(" src=\"/.aere-") || script.hasPrefix(" type=\"application/json\""), script.prefix(60).description) }
+        }
+    }
+
     /// The last rule that fits an address counts, as in WebKit.
     func testTheContentRulesLeaveOnlyTheCSPsSites() throws {
         let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(ArtifactSchemeHandler.siteRules.utf8)) as? [[String: [String: String]]])
@@ -46,7 +56,7 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
     }
 
     func testADocsRawHTMLShowsAsText() {
-        let html = ArtifactRender.docHTML("""
+        let html = ArtifactDocHTML.html("""
         # <img src=x onerror=a()>
         <script>b()</script> **bold <i>** `<b>`
 
@@ -70,26 +80,26 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
     }
 
     func testDocLinksAndPictures() {
-        XCTAssertEqual(ArtifactRender.inline("[a](https://x.test/?a=1&b=2)"), "<a href=\"https://x.test/?a=1&amp;b=2\">a</a>")
-        XCTAssertEqual(ArtifactRender.inline("[up](#top)"), "<a href=\"#top\">up</a>")
+        XCTAssertEqual(ArtifactDocHTML.inline("[a](https://x.test/?a=1&b=2)"), "<a href=\"https://x.test/?a=1&amp;b=2\">a</a>")
+        XCTAssertEqual(ArtifactDocHTML.inline("[up](#top)"), "<a href=\"#top\">up</a>")
         for bad in ["javascript:a()", "JaVaScRiPt:a()", "data:text/html,x", "file:///etc/passwd", "aere://x"] {
-            XCTAssertFalse(ArtifactRender.inline("[a](\(bad))").contains("<a "), bad)
-            XCTAssertFalse(ArtifactRender.inline("![a](\(bad))").contains("<img"), bad)
+            XCTAssertFalse(ArtifactDocHTML.inline("[a](\(bad))").contains("<a "), bad)
+            XCTAssertFalse(ArtifactDocHTML.inline("![a](\(bad))").contains("<img"), bad)
         }
-        XCTAssertEqual(ArtifactRender.inline("![a \"b\"](./img/one.png)"), "<img alt=\"a &quot;b&quot;\" src=\"img/one.png\">")
-        XCTAssertFalse(ArtifactRender.inline("![a](../x.png)").contains("<img"))
-        XCTAssertEqual(ArtifactRender.inline("![a](https://x.test/p.png)"), "<a href=\"https://x.test/p.png\">a</a>", "a web picture isn't loaded")
-        XCTAssertFalse(ArtifactRender.inline("[a](https://x.test/\"onmouseover=\"b)").contains("\"onmouseover"))
-        XCTAssertEqual(ArtifactRender.inline("snake_case_name and 2 * 3 * 4"), "snake_case_name and 2 * 3 * 4")
+        XCTAssertEqual(ArtifactDocHTML.inline("![a \"b\"](./img/one.png)"), "<img alt=\"a &quot;b&quot;\" src=\"img/one.png\">")
+        XCTAssertFalse(ArtifactDocHTML.inline("![a](../x.png)").contains("<img"))
+        XCTAssertEqual(ArtifactDocHTML.inline("![a](https://x.test/p.png)"), "<a href=\"https://x.test/p.png\">a</a>", "a web picture isn't loaded")
+        XCTAssertFalse(ArtifactDocHTML.inline("[a](https://x.test/\"onmouseover=\"b)").contains("\"onmouseover"))
+        XCTAssertEqual(ArtifactDocHTML.inline("snake_case_name and 2 * 3 * 4"), "snake_case_name and 2 * 3 * 4")
     }
 
     func testLabelsAndTargetsMayNest() {
-        XCTAssertEqual(ArtifactRender.inline("[a [b] c](https://x.test/w_(y)) z"), "<a href=\"https://x.test/w_(y)\">a [b] c</a> z")
-        XCTAssertEqual(ArtifactRender.inline("[![p](a.png)](https://x.test)"), "<a href=\"https://x.test\"><img alt=\"p\" src=\"a.png\"></a>")
-        XCTAssertEqual(ArtifactRender.inline("[**b**](<https://x.test> \"t\")"), "<a href=\"https://x.test\"><strong>b</strong></a>")
-        XCTAssertEqual(ArtifactRender.inline("see [a](<my file (1).html>)."), "see a.", "its address has spaces, and it is no web address")
-        XCTAssertEqual(ArtifactRender.inline("[a] (b) [c"), "[a] (b) [c")
-        XCTAssertEqual(ArtifactRender.inline("see https://x.test/a. <https://y.test>"),
+        XCTAssertEqual(ArtifactDocHTML.inline("[a [b] c](https://x.test/w_(y)) z"), "<a href=\"https://x.test/w_(y)\">a [b] c</a> z")
+        XCTAssertEqual(ArtifactDocHTML.inline("[![p](a.png)](https://x.test)"), "<a href=\"https://x.test\"><img alt=\"p\" src=\"a.png\"></a>")
+        XCTAssertEqual(ArtifactDocHTML.inline("[**b**](<https://x.test> \"t\")"), "<a href=\"https://x.test\"><strong>b</strong></a>")
+        XCTAssertEqual(ArtifactDocHTML.inline("see [a](<my file (1).html>)."), "see a.", "its address has spaces, and it is no web address")
+        XCTAssertEqual(ArtifactDocHTML.inline("[a] (b) [c"), "[a] (b) [c")
+        XCTAssertEqual(ArtifactDocHTML.inline("see https://x.test/a. <https://y.test>"),
                        "see <a href=\"https://x.test/a\">https://x.test/a</a>. <a href=\"https://y.test\">https://y.test</a>")
     }
 
@@ -97,7 +107,7 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
         let columns = (1...15).map { "c\($0)" }
         let table = "|" + columns.joined(separator: "|") + "|\n|" + columns.map { _ in "-" }.joined(separator: "|") + "|\n"
             + (1...300).map { "| r\($0) |" }.joined(separator: "\n")
-        let html = ArtifactRender.docHTML(table)
+        let html = ArtifactDocHTML.html(table)
         XCTAssertTrue(html.contains(">c15</th>"))
         XCTAssertTrue(html.contains(">r300</td><td colspan=\"14\"></td>"), "a short row is filled up")
         XCTAssertFalse(html.contains("<p>"), "no row falls out of the table")
@@ -117,9 +127,9 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
         func fill(_ text: String) -> String { String(repeating: text, count: size / text.utf8.count) }
         for text in ["[" + fill("[a](b) "), fill("["), fill("[a]("), fill("![a](b \""), fill("*a "), fill("**a"), fill("_a*b~~c`"), fill("` `` ``` "),
                      fill("[[a]"), fill("\\["), fill("http://"), fill("http://."), fill("<"), fill("a"), fill("|a|b|\n|-|-|\n"), "|" + fill("a|") + "\n|" ] {
-            quick("doc \(text.prefix(12))") { _ = ArtifactRender.docHTML(text) }
+            quick("doc \(text.prefix(12))") { _ = ArtifactDocHTML.html(text) }
         }
-        quick("a wide table") { _ = ArtifactRender.docHTML(String(repeating: "|a", count: 200_000) + "|\n" + String(repeating: "|-", count: 200_000) + "|\n" + String(repeating: "|\n", count: 400_000)) }
+        quick("a wide table") { _ = ArtifactDocHTML.html(String(repeating: "|a", count: 200_000) + "|\n" + String(repeating: "|-", count: 200_000) + "|\n" + String(repeating: "|\n", count: 400_000)) }
         for html in [fill("<!-- a -->"), fill("<!--"), fill("<!-- "), fill(" "), fill("<!-->")] {
             quick("page \(html.prefix(12))") { _ = ArtifactSchemeHandler.withCSPMeta(Data(html.utf8)) }
         }
@@ -129,8 +139,8 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
     }
 
     func testListsNest() {
-        XCTAssertEqual(ArtifactRender.docHTML("- a\n  - b\n- c\n"), "<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>\n")
-        XCTAssertEqual(ArtifactRender.docHTML("3. a\n4. b"), "<ol start=\"3\"><li>a</li><li>b</li></ol>\n")
+        XCTAssertEqual(ArtifactDocHTML.html("- a\n  - b\n- c\n"), "<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>\n")
+        XCTAssertEqual(ArtifactDocHTML.html("3. a\n4. b"), "<ol start=\"3\"><li>a</li><li>b</li></ol>\n")
     }
 
     func testAViewAsksOnlyForItsOwnVersionsFiles() {

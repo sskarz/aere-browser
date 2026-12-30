@@ -22,7 +22,7 @@ nonisolated enum ArtifactRender {
     static let viewFile = ".aere-view.html"
     static let scriptFile = ".aere-view.js"
     static let mermaidFile = ArtifactRules.mermaidFile
-    static let canvasFile = ArtifactRules.canvasFile, canvasStyleFile = ArtifactRules.canvasStyleFile
+    static let canvasFile = ArtifactRules.canvasFile, canvasStyleFile = ArtifactRules.canvasStyleFile, docFile = ArtifactRules.docFile
 
     /// The address that shows a version: the page itself, or Aere's view of a doc, diagram or image.
     static func viewURL(_ artifactID: UUID, version: Int, kind: ArtifactKind, entry: String) -> URL {
@@ -32,11 +32,13 @@ nonisolated enum ArtifactRender {
     static let mermaidSource: Data? = Bundle.main.url(forResource: "mermaid.min", withExtension: "js").flatMap { try? Data(contentsOf: $0) }
 
     static let canvasSource: Data? = {
-        let parts = ["canvas-design", "canvas-page", "canvas", "canvas-hands", "canvas-parts"].map { name in
+        let parts = ["canvas-design", "canvas-page", "canvas", "canvas-hands", "canvas-slides", "canvas-parts"].map { name in
             Bundle.main.url(forResource: name, withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         }
         return parts.contains(nil) ? nil : Data(parts.compactMap(\.self).joined(separator: "\n").utf8)
     }()
+
+    static let docSource: Data? = Bundle.main.url(forResource: "doc", withExtension: "js").flatMap { try? Data(contentsOf: $0) }
 
     static let canvasStyle: Data? = Bundle.main.url(forResource: "canvas", withExtension: "css").flatMap { try? Data(contentsOf: $0) }
 
@@ -54,13 +56,17 @@ nonisolated enum ArtifactRender {
         }
     }
 
+    /// What a page of Aere's begins with. ("<" can't stand in it: nothing a page or a doc says ends the element.)
+    private static func stateHTML(_ state: some Encodable) -> String {
+        let json = (try? JSONEncoder().encode(state)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return "<script type=\"application/json\" id=\"aere-state\">\(json.replacingOccurrences(of: "<", with: "\\u003c"))</script>"
+    }
+
     static func canvasHTML(_ files: [String: Data]) -> String {
-        // ("<" can't stand in it: nothing a page says ends the element.)
-        let state = (try? JSONEncoder().encode(CanvasState(files))).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
         <link rel="stylesheet" href="aere-artifact://kit/notebook.css"><link rel="stylesheet" href="/\(canvasStyleFile)"></head>
-        <body><script type="application/json" id="aere-state">\(state.replacingOccurrences(of: "<", with: "\\u003c"))</script>\
+        <body>\(stateHTML(CanvasState(files)))\
         <script src="/\(canvasFile)"></script></body></html>
         """
     }
@@ -68,255 +74,28 @@ nonisolated enum ArtifactRender {
     /// Aere's view of a doc, diagram or image whose entry file is `entry` with the bytes `data`.
     static func viewHTML(kind: ArtifactKind, entry: String, data: Data) -> String {
         switch kind {
-        case .page, .design: return String(decoding: data, as: UTF8.self)
+        case .page, .design, .slides: return String(decoding: data, as: UTF8.self)
         case .doc:
-            return document("<main class=\"doc\">\n" + docHTML(String(decoding: data, as: UTF8.self)) + "</main>", kind: "doc")
+            // (Its script does nothing until the viewer says that it may be typed in.)
+            let text = String(decoding: data, as: UTF8.self)
+            return document("<main class=\"doc\">\n" + docHTML(text) + "</main>", kind: "doc", then: stateHTML(["design": text, "file": entry]) + "<script src=\"/\(docFile)\"></script>")
         case .diagram where !entry.lowercased().hasSuffix(".svg"):
-            return document(mermaidHTML(String(decoding: data, as: UTF8.self)), kind: "diagram")
+            return document(ArtifactDocHTML.mermaid(String(decoding: data, as: UTF8.self)), kind: "diagram")
         case .diagram, .image:
-            return document("<img class=\"picture\" alt=\"\" src=\"\(escape(encoded(entry)))\">", kind: "picture")
+            return document("<img class=\"picture\" alt=\"\" src=\"\(ArtifactDocHTML.escape(ArtifactDocHTML.encoded(entry)))\">", kind: "picture")
         }
     }
 
-    private static func document(_ body: String, kind: String) -> String {
+    /// The blocks of a doc's page, each with where it stands in the file.
+    static func docHTML(_ text: String) -> String { ArtifactDocHTML.html(text, isMarked: true) }
+
+    private static func document(_ body: String, kind: String, then more: String = "") -> String {
         let mermaid = body.contains("class=\"aere-mermaid\"") ? "<script src=\"/\(mermaidFile)\"></script>" : ""
         return """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
         <link rel="stylesheet" href="aere-artifact://kit/notebook.css"><style>\(css)</style></head>
-        <body class="\(kind)">\(body)\(mermaid)<script src="/\(scriptFile)"></script></body></html>
+        <body class="\(kind)">\(body)\(mermaid)<script src="/\(scriptFile)"></script>\(more)</body></html>
         """
-    }
-
-    static func escape(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "'", with: "&#39;")
-    }
-
-    private static func encoded(_ path: String) -> String {
-        path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: ":"))) ?? ""
-    }
-
-    // MARK: Docs
-
-    static func mermaidHTML(_ source: String) -> String {
-        "<figure class=\"aere-mermaid\"><div class=\"drawing\"></div><p class=\"problem\" hidden></p><pre class=\"source\" hidden>\(escape(source))</pre></figure>\n"
-    }
-
-    static func docHTML(_ markdown: String) -> String {
-        var anchors: [String: Int] = [:]
-        let budget = SearchBudget()
-        func inline(_ text: String) -> String { Self.inline(text, budget: budget) }
-        return AgentPaneMarkdownParser.parse(markdown, wholeTables: true).map { block -> String in
-            switch block {
-            case .heading(let level, let text):
-                let name = slug(text)
-                let seen = anchors[name, default: 0]
-                anchors[name] = seen + 1
-                return "<h\(level) id=\"\(escape(seen == 0 ? name : "\(name)-\(seen)"))\">\(inline(text))</h\(level)>\n"
-            case .paragraph(let text): return "<p>\(inline(text))</p>\n"
-            case .quote(let text): return "<blockquote>\(inline(text))</blockquote>\n"
-            case .rule: return "<hr>\n"
-            case .code(let language, let text):
-                return language.lowercased() == "mermaid" ? mermaidHTML(text) : "<pre><code>\(escape(text))</code></pre>\n"
-            case .list(let items): return list(items, inline)
-            case .table(let header, let rows, let alignments):
-                func row(_ cells: [String], _ tag: String) -> String {
-                    "<tr>" + cells.enumerated().map { index, cell in
-                        let side = index < alignments.count ? alignments[index] : .left
-                        let name = side == .center ? "center" : side == .right ? "right" : "left"
-                        return "<\(tag) style=\"text-align:\(name)\">\(inline(cell))</\(tag)>"
-                    }.joined() + (cells.count < header.count ? "<\(tag) colspan=\"\(min(1_000, header.count - cells.count))\"></\(tag)>" : "") + "</tr>\n"
-                }
-                return "<div class=\"table\"><table><thead>\(row(header, "th"))</thead><tbody>\(rows.map { row($0, "td") }.joined())</tbody></table></div>\n"
-            }
-        }.joined()
-    }
-
-    /// "Open questions!" → "open-questions".
-    static func slug(_ text: String) -> String {
-        let kept = text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == " " || $0 == "-" || $0 == "_" }
-        return String(String.UnicodeScalarView(kept)).split(separator: " ").joined(separator: "-")
-    }
-
-    private static func list(_ items: [AgentPaneMarkdownListItem], _ inline: (String) -> String) -> String {
-        var html = ""
-        var open: [(depth: Int, tag: String)] = []
-        for item in items {
-            let tag = item.number == nil ? "ul" : "ol"
-            while let last = open.last, last.depth > item.depth || (last.depth == item.depth && last.tag != tag) {
-                html += "</li></\(last.tag)>"
-                open.removeLast()
-            }
-            if open.last?.depth == item.depth {
-                html += "</li>"
-            } else {
-                let start = item.number.flatMap { Int($0.dropLast()) } ?? 1
-                html += start == 1 ? "<\(tag)>" : "<\(tag) start=\"\(start)\">"
-                open.append((item.depth, tag))
-            }
-            let box = item.checked.map { "<input type=\"checkbox\" disabled\($0 ? " checked" : "")> " } ?? ""
-            html += (item.checked == nil ? "<li>" : "<li class=\"task\">") + box + inline(item.text)
-        }
-        for last in open.reversed() { html += "</li></\(last.tag)>" }
-        return html + "\n"
-    }
-
-    /// How much text the searches for closing marks may still go through in one doc. The text is an agent's: one long
-    /// paragraph of marks that never close would otherwise be searched to its end from each of them. Plenty for any real
-    /// doc (at most 2 MB); once it is used up, the rest shows as plain text.
-    final class SearchBudget {
-        private var left: Int
-        init(_ bytes: Int = 24_000_000) { left = bytes }
-
-        var isUsedUp: Bool { left <= 0 }
-
-        func spend(_ bytes: Int) { left -= bytes + 1 }
-
-        /// The first `mark` in `text`.
-        func find(_ mark: String, in text: Substring) -> Range<Substring.Index>? {
-            let found = text.range(of: mark, options: .literal)
-            spend(text.utf8.distance(from: text.startIndex, to: found?.lowerBound ?? text.endIndex))
-            return found
-        }
-    }
-
-    /// One line of Markdown as HTML: `code`, pictures, links, bare addresses, **bold**, *italic*, ~~struck~~.
-    static func inline(_ text: String, depth: Int = 0, budget: SearchBudget = SearchBudget()) -> String {
-        guard depth < 8 else { return escape(text) }
-        budget.spend(text.utf8.count)
-        var html = ""
-        var rest = text[...]
-        var plain = rest.startIndex  // the plain text from here to `rest` isn't in `html` yet
-        func flush() { html += escape(String(text[plain..<rest.startIndex])) }
-        func take(_ piece: String, upTo end: Substring.Index) {
-            flush()
-            html += piece
-            rest = text[end...]
-            plain = end
-        }
-        while let first = rest.first, !budget.isUsedUp {
-            switch first {
-            case "\n":
-                take("<br>", upTo: rest.index(after: rest.startIndex))
-                continue
-            case "\\":
-                if let next = rest.dropFirst().first, "\\`*_{}[]()#+-.!~|<>".contains(next) {
-                    take(escape(String(next)), upTo: rest.index(rest.startIndex, offsetBy: 2))
-                    continue
-                }
-            case "`":
-                let fence = String(rest.prefix { $0 == "`" })
-                let after = rest.dropFirst(fence.count)
-                if let end = budget.find(fence, in: after) {
-                    take("<code>\(escape(String(after[..<end.lowerBound])))</code>", upTo: end.upperBound)
-                } else {
-                    rest = after
-                }
-                continue
-            case "!", "[":
-                if let found = linkParts(rest, budget: budget) {
-                    let label = String(found.label)
-                    take(first == "!" ? picture(found.target, label) : link(found.target, inline(label, depth: depth + 1, budget: budget)), upTo: found.end)
-                    continue
-                }
-            case "h", "<":
-                if rest.hasPrefix("http") || rest.hasPrefix("<http"),
-                   let match = rest.prefixMatch(of: /<?(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*_])>?/) {
-                    take(link(String(match.1), escape(String(match.1))), upTo: match.range.upperBound)
-                    continue
-                }
-            case "*", "_", "~":
-                guard let (mark, tag) = [("**", "strong"), ("__", "strong"), ("~~", "del"), ("*", "em"), ("_", "em")].first(where: { rest.hasPrefix($0.0) }) else { break }
-                let after = rest.dropFirst(mark.count)
-                let wordBefore = rest.startIndex > text.startIndex && (text[text.index(before: rest.startIndex)].isLetter || text[text.index(before: rest.startIndex)].isNumber)
-                if !(mark.hasPrefix("_") && wordBefore), let start = after.first, !start.isWhitespace,
-                   let end = budget.find(mark, in: after), end.lowerBound > after.startIndex, !after[after.index(before: end.lowerBound)].isWhitespace {
-                    take("<\(tag)>\(inline(String(after[..<end.lowerBound]), depth: depth + 1, budget: budget))</\(tag)>", upTo: end.upperBound)
-                } else {
-                    rest = after
-                }
-                continue
-            default: break
-            }
-            rest = rest.dropFirst()
-        }
-        rest = text[text.endIndex...]
-        flush()
-        return html
-    }
-
-    /// The link or picture `text` starts with, `[label](target "title")`: brackets in the label and parentheses in the
-    /// target may nest. Read once, left to right (no pattern: those go back and try again, which an agent's text can
-    /// make take for ever), and a label or a target ends somewhere.
-    private static func linkParts(_ text: Substring, budget: SearchBudget) -> (label: Substring, target: String, end: Substring.Index)? {
-        let limit = 4_000
-        var at = text.startIndex
-        var steps = 0
-        defer { budget.spend(steps) }
-        func next() { at = text.index(after: at); steps += 1 }
-        func skipSpace() { while at < text.endIndex, text[at].isWhitespace, steps < 3 * limit { next() } }
-
-        if text[at] == "!" { next() }
-        guard at < text.endIndex, text[at] == "[" else { return nil }
-        next()
-        let labelStart = at
-        var open = 1
-        while at < text.endIndex, steps < limit {
-            let character = text[at]
-            if character == "\\" {
-                next()
-                if at < text.endIndex { next() }
-                continue
-            }
-            if character == "[" { open += 1 } else if character == "]" { open -= 1 }
-            if open == 0 { break }
-            next()
-        }
-        guard open == 0, at < text.endIndex, text[at] == "]" else { return nil }
-        let label = text[labelStart..<at]
-        next()
-        guard at < text.endIndex, text[at] == "(" else { return nil }
-        next()
-        skipSpace()
-        let isBracketed = at < text.endIndex && text[at] == "<"
-        if isBracketed { next() }
-        let targetStart = at
-        open = 0
-        while at < text.endIndex, steps < 2 * limit {
-            let character = text[at]
-            if character == "<" || character == ">" || character.isNewline { break }
-            if isBracketed { next(); continue }  // ("[Open](</Users/me/My Files/a.html>)")
-            if character.isWhitespace || (character == ")" && open == 0) { break }
-            if character == "(" { open += 1 } else if character == ")" { open -= 1 }
-            next()
-        }
-        guard open == 0 else { return nil }
-        let target = String(text[targetStart..<at])
-        if at < text.endIndex, text[at] == ">" { next() }
-        let beforeSpace = at
-        skipSpace()
-        if at > beforeSpace, at < text.endIndex, text[at] == "\"" || text[at] == "'" {  // a title: read over
-            next()
-            while at < text.endIndex, text[at] != "\"", text[at] != "'", steps < 3 * limit { next() }
-            guard at < text.endIndex else { return nil }
-            next()
-            skipSpace()
-        }
-        guard at < text.endIndex, text[at] == ")" else { return nil }
-        return (label, target, text.index(after: at))
-    }
-
-    private static func link(_ target: String, _ label: String) -> String {
-        guard target.hasPrefix("#") || URL(string: target).map(ArtifactWebView.opensOutside) == true else { return label }
-        return "<a href=\"\(escape(target))\">\(label)</a>"
-    }
-
-    private static func picture(_ target: String, _ label: String) -> String {
-        let path = String((target.hasPrefix("./") ? String(target.dropFirst(2)) : target)).removingPercentEncoding ?? ""
-        if !path.contains(":"), ArtifactFiles.isSafeRelative(path) { return "<img alt=\"\(escape(label))\" src=\"\(escape(encoded(path)))\">" }
-        // A picture from the web isn't loaded (no network): its address stays as a link.
-        return link(target, escape(label.isEmpty ? target : label))
     }
 
     // MARK: Style and script
@@ -353,6 +132,9 @@ nonisolated enum ArtifactRender {
       let round = 0;
       async function draw(report) {
         const blocks = [...document.querySelectorAll('.aere-mermaid')], mine = ++round;
+        // (A doc's first diagram may come while it is open.)
+        if (blocks.length && !window.mermaid) await new Promise((done) => { const el = document.createElement('script'); el.src = '/\#(mermaidFile)'; el.onload = el.onerror = done; document.head.append(el); });
+        if (mine !== round) return;
         if (blocks.length && !window.mermaid) { root.dataset.aereReady = '1'; throw new Error("Mermaid didn't load"); }
         if (blocks.length) mermaid.initialize({
           startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: 'base', darkMode: scheme.matches,
@@ -374,6 +156,7 @@ nonisolated enum ArtifactRender {
         root.dataset.aereReady = '1';
       }
       scheme.addEventListener('change', () => draw(false));
+      document.addEventListener('aere-draw', () => draw(false));
       document.querySelector('img.picture')?.addEventListener('click', (event) => event.target.classList.toggle('actual'));
       draw(true);
     })();

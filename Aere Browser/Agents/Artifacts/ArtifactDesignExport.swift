@@ -20,7 +20,7 @@ enum ArtifactDesignExport {
     /// `file` (one that isn't there: the first).
     static func picture(_ artifact: AereArtifact, _ version: AereArtifactVersion, of file: String?) async throws -> Data {
         let design = ArtifactDesign(reading: try await read(artifact.id, version.version).files[ArtifactDesign.file])
-        guard let frame = design.frames.first(where: { $0.file == file }) ?? design.frames.first else { throw ArtifactRefusal("The design has no frames yet.") }
+        guard let frame = design.frames.first(where: { $0.file == file }) ?? design.frames.first else { throw ArtifactRefusal("There is nothing on it yet.") }
         return try await draw(artifact, version, frame.file, design) { try await $0.png() }
     }
 
@@ -46,7 +46,7 @@ enum ArtifactDesignExport {
                 guard let page = PDFDocument(data: pdf)?.page(at: 0) else { continue }
                 whole.insert(page, at: whole.pageCount)
             }
-            guard whole.pageCount > 0, let data = whole.dataRepresentation() else { throw ArtifactRefusal("The design has no frames yet.") }
+            guard whole.pageCount > 0, let data = whole.dataRepresentation() else { throw ArtifactRefusal("There is nothing on it yet.") }
             try await Task.detached(priority: .userInitiated) { try data.write(to: url, options: .atomic) }.value
         case .frames:
             let payload = try await read(artifact.id, version.version)
@@ -58,9 +58,23 @@ enum ArtifactDesignExport {
                 while pictures["\(free).png"] != nil { (free, number) = ("\(name) \(number)", number + 1) }
                 pictures["\(free).png"] = try await draw(artifact, version, frame.file, design) { try await $0.png() }
             }
-            guard !pictures.isEmpty else { throw ArtifactRefusal("The design has no frames yet.") }
+            guard !pictures.isEmpty else { throw ArtifactRefusal("There is nothing on it yet.") }
             let made = ArtifactPayload(files: pictures, entry: "")
             try await Task.detached(priority: .userInitiated) { try ArtifactExport.writeFolder(made, to: url) }.value
+        case .powerPoint:
+            let payload = try await read(artifact.id, version.version)
+            let design = ArtifactDesign(reading: payload.files[ArtifactDesign.file])
+            var slides: [SlidesFile.Slide] = []
+            for frame in design.frames where payload.files[frame.file] != nil {
+                slides.append(try await draw(artifact, version, frame.file, design) { drawing in
+                    // (First the words, which are then gone from the picture.)
+                    let words = try await drawing.takeWords()
+                    return SlidesFile.Slide(name: frame.name, picture: try await drawing.png(), words: words)
+                })
+            }
+            guard !slides.isEmpty else { throw ArtifactRefusal("There are no slides yet.") }
+            let (all, title) = (slides, artifact.title)
+            try await Task.detached(priority: .userInitiated) { try SlidesFile.powerPoint(all, title: title, made: Date()).write(to: url, options: .atomic) }.value
         case .zip:
             let pages = try await pages(artifact, version)
             let name = DownloadCenter.sanitizedFilename(artifact.title)

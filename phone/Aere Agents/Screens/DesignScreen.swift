@@ -16,12 +16,17 @@ struct PlayScreen: View {
     let page: ArtifactPage
     /// Where a link out of it leads.
     @State private var leads: URL?
+    @State private var isQuiet = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var isHeard
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         ZStack {
-            ArtifactView(page: page, asks: { leads = $0 }, comes: { $0.isThere = true }).opacity(page.isThere ? 1 : 0).ignoresSafeArea()
+            if page.isSlides {
+                Color.black.ignoresSafeArea()
+                view.aspectRatio(ArtifactDesign.slide.width / ArtifactDesign.slide.height, contentMode: .fit)
+            } else { view.ignoresSafeArea() }
             if page.isBroken { Text("It couldn\u{2019}t be opened.").soft() } else if !page.isThere { LoopMark(side: 30).accessibilityLabel("Loading") }
         }
         .animation(.fade, value: page.isThere)
@@ -29,9 +34,22 @@ struct PlayScreen: View {
         .overlay(alignment: .bottom) {
             HStack(spacing: 14) {
                 button(.stop, "Stop") { dismiss() }.keyboardShortcut(.cancelAction)
-                button(.reload, "Start Over") { page.startOver() }
+                if page.isSlides {
+                    button(.back, "Previous") { page.turn(-1) }.disabled(!page.canTurn(-1)).keyboardShortcut(.leftArrow, modifiers: [])
+                    button(.forward, "Next") { page.turn(1) }.disabled(!page.canTurn(1)).keyboardShortcut(.rightArrow, modifiers: [])
+                } else { button(.reload, "Start Over") { page.startOver() } }
             }
             .padding(.bottom, 10)
+            .opacity(isQuiet ? 0 : 1)
+            .allowsHitTesting(!isQuiet)
+        }
+        .animation(.fade, value: isQuiet)
+        // (On slides the buttons go after a moment, and come back with a touch.)
+        .task(id: "\(page.touches) \(page.shown) \(isHeard)") {
+            isQuiet = false
+            guard page.isSlides, !isHeard else { return }
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { isQuiet = true }
         }
         .onPaper()
         .fontDesign(.rounded)
@@ -41,6 +59,8 @@ struct PlayScreen: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text(verbatim: PhoneText.address($0)) }
     }
+
+    private var view: some View { ArtifactView(page: page, asks: { leads = $0 }, comes: { $0.isThere = true }).opacity(page.isThere ? 1 : 0) }
 
     private func button(_ icon: PenIcon, _ name: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) { PenMark(icon, side: 22).foregroundStyle(Color.ink).frame(width: 50, height: 50).onInk(corner: 25, shadow: 3) }

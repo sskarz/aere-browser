@@ -200,5 +200,29 @@ button { cursor: default; -webkit-tap-highlight-color: transparent; }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
+/* Slides: the strip of all of them, and the one that is shown. */
+.fr.away { visibility: hidden; }
+.slides .nm { display: none; }
+.cv.slides { background-image: none; }
+.strip { position: absolute; left: 0; top: 0; bottom: 0; width: var(--strip); z-index: 4; padding: 16px 12px 16px 10px; overflow: hidden auto; border-right: 1px solid var(--line); background: var(--bg); overscroll-behavior: contain;  }
+.rail { display: flex; flex-direction: column; gap: 12px; }
+.thumb { position: relative; display: flex; gap: 6px; align-items: flex-start; flex: none; touch-action: pan-x pan-y; }
+.thumb i { width: 14px; font-style: normal; font-size: 12px; line-height: 16px; text-align: right; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.thumb.on i { color: var(--ink); font-weight: 600; }
+.paper { position: relative; display: block; width: var(--thumb); aspect-ratio: 16 / 9; border-radius: 5px; background: #fff; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent); }
+.thumb.on .paper { box-shadow: 0 0 0 2.5px var(--ink); }
+.small { position: absolute; inset: 0; overflow: hidden; border-radius: 5px; }
+.small iframe { position: absolute; left: 0; top: 0; border: 0; pointer-events: none; transform-origin: 0 0; scale: var(--small); background: #fff; color-scheme: light; }
+.paper em { position: absolute; right: -5px; top: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px 9px 9px 3px; background: var(--ink); color: var(--card); box-shadow: 0 0 0 1.5px var(--card); font: 600 11px/18px var(--aere-font, -apple-system, system-ui, sans-serif); text-align: center; }
+.thumb.held { z-index: 2; opacity: .85; }
+.thumb.before::before, .thumb.after::after { content: ""; position: absolute; left: 18px; right: -2px; height: 2.5px; border-radius: 2px; background: var(--blue); }
+.thumb.before::before { top: -7px; }
+.thumb.after::after { bottom: -7px; }
+.strip > .ib { margin: 10px auto 0 20px; }
+.phone .strip { right: 0; bottom: auto; width: auto; padding: 14px 16px 12px; display: flex; align-items: center; gap: 10px; overflow: auto hidden; border-right: 0; scrollbar-width: none; }
+.phone .rail { flex-direction: row; }
+.phone .thumb i { display: none; }
+.phone .strip > .ib { margin: 0; width: 44px; height: 44px; }
+
 /* Only to be looked at: a small picture of the design. */
 .still .ui, .still .fr .dl { display: none; }

@@ -107,7 +107,7 @@
         "openWorldHint" : false,
         "readOnlyHint" : false
       },
-      "description" : "Save something you made for the person to look at and keep: a design (screens, posters: HTML frames they change by hand), a page (prototype, report, slides), a doc (Markdown), a diagram (Mermaid or SVG) or an image. It shows as a card in your chat. Give `content` (the text) or `path` (a file or folder inside your working folder), not both. Use it for anything visual or longer than a short reply; never for code changes, which belong in the repo. No network except common CDNs. The aere-artifacts skill has the details.",
+      "description" : "Save something you made for the person to look at and keep: a design (screens, posters: HTML frames they change by hand), slides (such a frame each), a page (prototype, report), a doc (Markdown), a diagram (Mermaid or SVG) or an image. It shows as a card in your chat. Give `content` (the text) or `path` (a file or folder inside your working folder), not both. Use it for anything visual or longer than a short reply; never for code changes, which belong in the repo. No network except common CDNs. The aere-artifacts skill has the details.",
       "inputSchema" : {
         "properties" : {
           "content" : {
@@ -118,6 +118,7 @@
             "enum" : [
               "page",
               "design",
+              "slides",
               "doc",
               "diagram",
               "image"
@@ -129,7 +130,7 @@
             "type" : "boolean"
           },
           "path" : {
-            "description" : "A folder needs index.html (page), doc.md (doc) or an .html per frame (design).",
+            "description" : "A folder needs index.html (page), doc.md (doc) or an .html per frame or slide.",
             "type" : "string"
           },
           "summary" : {
@@ -165,7 +166,7 @@
             "type" : "string"
           },
           "file" : {
-            "description" : "A design's frame.",
+            "description" : "A frame or slide.",
             "type" : "string"
           },
           "note" : {

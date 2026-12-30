@@ -20,10 +20,15 @@ import UniformTypeIdentifiers
 
 /// What an artifact is (the `kind` argument and column).
 nonisolated enum ArtifactKind: String, CaseIterable, Sendable, Codable {
-    case page, design, doc, diagram, image
+    case page, design, slides, doc, diagram, image
 
-    /// "Page", "Design", "Doc", "Diagram", "Image".
+    /// "Page", "Design", "Slides", "Doc", "Diagram", "Image".
     var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+
+    /// Drawn and changed on the canvas, a page for each frame or slide (`ArtifactDesign`).
+    var isDesign: Bool { self == .design || self == .slides }
+    /// The person changes it right where it is shown (`ArtifactCanvas`): a design on its canvas, a doc by typing in it.
+    var isTypedIn: Bool { isDesign || self == .doc }
 }
 
 /// (Agent experience PR C) The limits; each refusal names the one it hit.
@@ -101,11 +106,12 @@ nonisolated enum ArtifactFiles {
         let data = Data(content.utf8)
         switch kind {
         case .page: return ArtifactPayload(files: ["index.html": data], entry: "index.html")
-        case .design:
+        case .design, .slides:
             guard content.drop(while: \.isWhitespace).first == "<" else {
-                throw ArtifactRefusal("A design's content is one frame's HTML page. For several frames pass path: a folder with the pages and a design.json.")
+                throw ArtifactRefusal(kind == .slides ? "The content of slides is one slide's HTML page. For several pass path: a folder with a page for each and a design.json."
+                    : "A design's content is one frame's HTML page. For several frames pass path: a folder with the pages and a design.json.")
             }
-            return try settled(design: ArtifactDesign.files(page: data))
+            return try settled(design: ArtifactDesign.files(page: data, isSlides: kind == .slides), isSlides: kind == .slides)
         case .doc: return ArtifactPayload(files: ["doc.md": data], entry: "doc.md")
         case .diagram:
             if looksLikeSVG(content) {
@@ -208,9 +214,12 @@ nonisolated enum ArtifactFiles {
         case .page:
             guard ["html", "htm"].contains(ext) else { throw ArtifactRefusal("A page needs an .html file, or a folder with index.html.") }
             return ArtifactPayload(files: ["index.html": data], entry: "index.html")
-        case .design:
-            guard ["html", "htm"].contains(ext) else { throw ArtifactRefusal("A design needs an .html file (one frame), or a folder with the pages and a design.json.") }
-            return try settled(design: ArtifactDesign.files(page: data))
+        case .design, .slides:
+            guard ["html", "htm"].contains(ext) else {
+                throw ArtifactRefusal(kind == .slides ? "Slides need an .html file (one slide), or a folder with a page for each and a design.json."
+                    : "A design needs an .html file (one frame), or a folder with the pages and a design.json.")
+            }
+            return try settled(design: ArtifactDesign.files(page: data, isSlides: kind == .slides), isSlides: kind == .slides)
         case .doc:
             guard ["md", "markdown", "txt"].contains(ext) else { throw ArtifactRefusal("A doc needs a Markdown (.md) file, or a folder with doc.md.") }
             return ArtifactPayload(files: ["doc.md": data], entry: "doc.md")
@@ -226,13 +235,19 @@ nonisolated enum ArtifactFiles {
     }
 
     /// A design as it is stored: its design.json as the canvas writes it (what can't be drawn left out), every frame with its page. Pages an agent
-    /// gave without a design.json are its frames, side by side. `missing`: a frame may wait for its page (the agent draws them one by one).
-    static func settled(design files: [String: Data], missing: Bool = false) throws -> ArtifactPayload {
+    /// gave without a design.json are its frames, side by side; slides are in the order of their names (2 before 10). `isSlides` is the artifact's
+    /// kind, whatever design.json says. `missing`: a frame may wait for its page (the agent draws them one by one).
+    static func settled(design files: [String: Data], isSlides: Bool = false, missing: Bool = false) throws -> ArtifactPayload {
         var files = files
         var design = ArtifactDesign(reading: files[ArtifactDesign.file])
+        if design.isSlides != isSlides {
+            design.isSlides = isSlides
+            design = ArtifactDesign(reading: design.data)
+        }
         if files[ArtifactDesign.file] == nil { design.add(pages: files) }
         guard !design.frames.isEmpty else {
-            throw ArtifactRefusal(files[ArtifactDesign.file] == nil ? "No page in that folder: a design needs one .html file for each frame."
+            throw ArtifactRefusal(files[ArtifactDesign.file] == nil ? "No page in that folder: \(isSlides ? "slides need one .html file for each slide" : "a design needs one .html file for each frame")."
+                : isSlides ? "design.json has no slides Aere can read. It needs {\"frames\": [{\"name\": \"Start\", \"file\": \"start.html\"}]}, in their order."
                 : "design.json has no frames Aere can read. It needs {\"frames\": [{\"name\": \"Page\", \"file\": \"page.html\", \"width\": 1280, \"x\": 0, \"y\": 0}]}.")
         }
         if !missing, let gone = design.frames.first(where: { files[$0.file] == nil }) { throw ArtifactRefusal("design.json names \(gone.file), which isn't in the folder.") }
@@ -254,7 +269,7 @@ nonisolated enum ArtifactFiles {
         let entry: String
         switch kind {
         case .page: entry = "index.html"
-        case .design: entry = ArtifactDesign.file
+        case .design, .slides: entry = ArtifactDesign.file
         case .doc: entry = "doc.md"
         case .diagram, .image: throw ArtifactRefusal("A \(kind.rawValue) is one file: pass its path, not a folder.")
         }
@@ -294,7 +309,7 @@ nonisolated enum ArtifactFiles {
                 throw ArtifactRefusal("That folder is over 25 MB, the limit for one version.")
             }
         }
-        guard kind == .design || found.contains(where: { $0.relative == entry }) else { throw ArtifactRefusal("No \(entry) in that folder.") }
+        guard kind.isDesign || found.contains(where: { $0.relative == entry }) else { throw ArtifactRefusal("No \(entry) in that folder.") }
         var files: [String: Data] = [:]
         var left = ArtifactLimits.versionBytes
         for item in found {
@@ -304,7 +319,7 @@ nonisolated enum ArtifactFiles {
             guard left >= 0 else { throw ArtifactRefusal("That folder is over 25 MB, the limit for one version.") }
             files[item.relative] = data
         }
-        return kind == .design ? try settled(design: files) : ArtifactPayload(files: files, entry: entry)
+        return kind.isDesign ? try settled(design: files, isSlides: kind == .slides) : ArtifactPayload(files: files, entry: entry)
     }
 
     /// Checks the whole payload against the per-version limits.
@@ -323,16 +338,11 @@ nonisolated enum ArtifactFiles {
     }
 
     /// Line breaks and other characters that don't show: in a file's name they could pass for Aere's own words.
-    private static func isUnseen(_ scalar: Unicode.Scalar) -> Bool {
-        CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar)
-    }
+    private static func isUnseen(_ scalar: Unicode.Scalar) -> Bool { ArtifactRules.isUnseen(scalar) }
 
     /// A relative path with no `..`, no leading `/`, no empty or dot-only parts, and no line breaks or the like.
     static func isSafeRelative(_ path: String) -> Bool {
-        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\\"), !path.unicodeScalars.contains(where: isUnseen) else { return false }
-        return path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { part in
-            !part.isEmpty && part != "." && part != ".."
-        }
+        ArtifactRules.isSafeRelative(path)
     }
 
     // MARK: Disk
