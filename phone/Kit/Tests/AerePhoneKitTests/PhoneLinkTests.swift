@@ -249,7 +249,7 @@ final class PhoneLinkTests: XCTestCase {
         link.sleep()
         link.send("Yes", project: project, chat: chat)
         var chat = talk(1)
-        chat.state.ask = question("q1")
+        (chat.revision, chat.state.ask) = (2, question("q1"))
         mac[\.chats] = [self.chat: chat]
         link.wake()
         await wait("asks") { link.chats[self.chat]?.state.ask?.id == "q1" }
