@@ -111,6 +111,26 @@ final class ZoomE2ETests: AereE2ETestCase {
         XCTAssertEqual(tab.pageZoom, 1.1, accuracy: 0.001)
     }
 
+    /// In a split the side with the focus is zoomed, and the percentage stands over that side.
+    func testASideOfASplitZoomsAndSaysSoThere() async throws {
+        let browser = try browser, window = try XCTUnwrap(browser.window)
+        let left = try await openTabAndWait(fixtureURL("/page-a"))
+        let right = try await openTabAndWait(fixtureURL("/zoom/measure", secondary: true))
+        browser.selectTab(id: left.id)
+        XCTAssertTrue(browser.addToSplit(right.id))
+        for (tab, other) in [(left, right), (right, left)] {
+            browser.selectTab(id: tab.id)
+            window.layoutIfNeeded()
+            zoomKey("=", in: window)
+            browser.rootView.layoutSubtreeIfNeeded()
+            XCTAssertEqual(tab.pageZoom, 1.1, accuracy: 0.001)
+            XCTAssertEqual(other.pageZoom, 1, accuracy: 0.001)
+            let page = try webView(of: tab), place = browser.rootView.convert(page.bounds, from: page)
+            XCTAssertEqual(browser.rootView.zoomIndicator.frame.midX, place.midX, accuracy: 2)
+            zoomKey("0", in: window)
+        }
+    }
+
     /// A card over the page keeps the keys from what is behind it. Reader's own words grow.
     func testNothingHiddenBehindACardIsZoomed() async throws {
         defer { AereSettings.shared.defaults.removeObject(forKey: ReaderCard.zoomKey) }

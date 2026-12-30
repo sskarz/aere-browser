@@ -2279,7 +2279,7 @@ final class AgentPanePlanView: FlippedDrawnView {
     }
     private static let pad = NSSize(width: 16, height: 12)
     private var headerHeight: CGFloat { style.room(18) }
-    private var textX: CGFloat { style.room(40) }
+    private var textX: CGFloat { Self.pad.width + style.room(40 - Self.pad.width) }
     private static let lineGap: CGFloat = 5
 
     override init(frame frameRect: NSRect) {

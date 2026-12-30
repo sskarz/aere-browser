@@ -62,7 +62,7 @@ extension NSWindow {
 
 extension BrowserWindowController {
     private enum ZoomTarget {
-        case chat(beside: Bool)
+        case chat
         case artifact(ArtifactSurfaceView)
         case design(ArtifactCanvas)
         case canvas(UUID)
@@ -82,16 +82,28 @@ extension BrowserWindowController {
             case .centered, .drawer: return nil
             }
         }
-        if isShowingRemoteProject { return .chat(beside: false) }
+        if isShowingRemoteProject { return .chat }
         if let viewer = artifactViewer, hasKeyboard(viewer) {
             return viewer.surface.canvas.map { .design($0) } ?? .artifact(viewer.surface)
         }
-        if isShowingAgentChat { return .chat(beside: false) }
-        if hasAgentPaneController, let pane = agentPaneController.view, hasKeyboard(pane) { return .chat(beside: true) }
+        if isShowingAgentChat { return .chat }
+        if hasAgentPaneController, let pane = agentPaneController.view, hasKeyboard(pane) { return .chat }
         if isShowingLearn || selectedNoteID != nil { return nil }
         if let selectedEaselID { return .canvas(selectedEaselID) }
         if let design = (selectedTab as? ArtifactTab)?.viewer?.surface.canvas { return .design(design) }
         return selectedTab.map { .page($0) }
+    }
+
+    /// The chat the zoom card stands over: the one with the keyboard, else the one in front. Under its header, once it has messages.
+    private var zoomedChat: NSView? {
+        if isShowingRemoteProject {
+            let chats = [remotePage.thread, remotePage.coordinator].filter { !$0.isHiddenOrHasHiddenAncestor }
+            return (chats.first { hasKeyboard($0) } ?? chats.last)?.transcript
+        }
+        var focused = window?.firstResponder as? NSView
+        while let view = focused, !(view is AgentPaneView) { focused = view.superview }
+        guard let pane = focused as? AgentPaneView ?? (hasAgentPaneController ? agentPaneController.view : nil) else { return nil }
+        return pane.transcript.isHidden ? pane : pane.transcript
     }
 
     private func hasKeyboard(_ view: NSView) -> Bool {
@@ -111,10 +123,10 @@ extension BrowserWindowController {
     /// ⌘+ (1), ⌘− (−1), ⌘0 (0).
     func zoom(_ direction: Int) {
         switch zoomTarget {
-        case .chat(let isBeside):
-            rootView.showZoom(AgentChatZoom.step(direction), overAgentPane: isBeside)
+        case .chat:
+            rootView.showZoom(AgentChatZoom.step(direction), over: zoomedChat)
         case .artifact(let surface):
-            rootView.showZoom(surface.stepZoom(direction))
+            rootView.showZoom(surface.stepZoom(direction), over: surface)
         case .design(let design):
             design.stepZoom(direction)
         case .card(let card):
@@ -126,7 +138,7 @@ extension BrowserWindowController {
             if let peek, peek.tab === tab {
                 ZoomIndicatorView.show(zoom: zoom, in: peek.card, over: peek.card.pane.frame)
             } else {
-                rootView.showZoom(zoom)
+                rootView.showZoom(zoom, over: rootView.container.isShowingSplit ? tab.contentView : nil)
                 tipZoomed(direction)
             }
         case nil:

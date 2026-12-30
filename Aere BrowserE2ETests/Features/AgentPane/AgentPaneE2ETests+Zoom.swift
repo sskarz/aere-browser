@@ -37,7 +37,8 @@ extension AgentPaneE2ETests {
         let said = controller.rootView.zoomIndicator
         XCTAssertEqual(said.accessibilityValue() as? String, "150 %")
         let place = pane.convert(pane.bounds, to: controller.rootView)
-        XCTAssertEqual(said.frame.midX, place.midX, accuracy: 2, "said over the chat")
+        XCTAssertEqual(said.frame.midX, place.midX, accuracy: 4, "said over the chat")
+        XCTAssertGreaterThanOrEqual(said.frame.minY, controller.rootView.convert(pane.nameView.bounds, from: pane.nameView).maxY, "under its name")
         await paneSnapshot(window, "agent-pane-zoomed")
 
         // With the keyboard in the page: the page.

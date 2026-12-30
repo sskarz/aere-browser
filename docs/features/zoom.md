@@ -22,7 +22,7 @@ behind it:** where there is nothing to zoom, the keys do nothing.
 With the address bar open the keys go to the page under it (`CommandBarPanel`). A Paper Plane ("Little Arc") and a web app's window answer the keys themselves (`zoom(_:)` in their controllers), and so does the page of a sign-in window (`zoomOwnPage`; not kept). View ▸ Actual Size,
 Zoom In and Zoom Out do the same in whatever window is in front (`AereAppController.zoomFrontWindow`), and nothing in a window that has
 no page or chat: Settings, sheets, the welcome tour, a private window that is locked. The zoom card ("110 %") stands
-over what was zoomed.
+over what was zoomed: the side of a split, the chat (under its header) or the artifact beside it (`BrowserRootView.showZoom(_:over:)`).
 
 ## The keys
 
@@ -53,7 +53,8 @@ American key at that place, ⌘], which is Forward, and a Swedish or Danish one 
 - **New rows and cards must do the same**, in `restyle()` or `resize()`, or their text is cut at 150 %. `ZoomUnitTests` measures the
   common ones.
 - The column grows with the text, so a line keeps its number of words until the window is full.
-- **Not scaled:** buttons, the message box's choices, the header and the lines of other agents at work. They are the window's.
+- The new chat's page grows too: its heading, the folder and Recent.
+- **Not scaled:** buttons, menus ("/" as well), the message box's choices, the header and the lines of other agents at work. They are the window's.
 - Chats on another Mac (`RemoteChatView`) are drawn the same way.
 
 ## iPhone

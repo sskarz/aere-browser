@@ -222,10 +222,10 @@ final class AgentPaneRecentRow: KeyedItemView {
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
     static let height: CGFloat = 40
-    private static let titleFont = AereTheme.nsBodyFont(size: 14, weight: .medium)
-    private static let stateFont = AereTheme.nsBodyFont(size: 13)
+    /// How big the chat round it is drawn.
+    var scale: CGFloat = 1 { didSet { if scale != oldValue { needsDisplay = true } } }
     private static let pad: CGFloat = 12
-    private static let titleX: CGFloat = 42
+    private var titleX: CGFloat { Self.pad + 30 * scale }
 
     init(item: AgentPaneRecentItem, index: Int) {
         self.item = item
@@ -269,11 +269,12 @@ final class AgentPaneRecentRow: KeyedItemView {
             ctx.setFillColor(AereTheme.Swatch.hover.cgColor(dark: dark))
             ctx.fillPath()
         }
-        let logoRect = CGRect(x: Self.pad, y: (bounds.height - 18) / 2, width: 18, height: 18)
+        let logo = 18 * scale
+        let logoRect = CGRect(x: Self.pad, y: (bounds.height - logo) / 2, width: logo, height: logo)
         AgentBrandLogo.forAgent(item.kind.rawValue)?.draw(in: logoRect, ctx: ctx, dark: dark)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
-        let stateAttributes: [NSAttributedString.Key: Any] = [.font: Self.stateFont,
+        let stateAttributes: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 13 * scale),
                                                               .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark)]
         let stateWidth = min(bounds.width * 0.45, ceil((item.state as NSString).size(withAttributes: stateAttributes).width))
         let stateSize = (item.state as NSString).size(withAttributes: stateAttributes)
@@ -281,11 +282,11 @@ final class AgentPaneRecentRow: KeyedItemView {
                                                    width: stateWidth, height: stateSize.height),
                                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                                       attributes: stateAttributes.merging([.paragraphStyle: style]) { $1 })
-        let titleAttributes: [NSAttributedString.Key: Any] = [.font: Self.titleFont, .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
+        let titleAttributes: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 14 * scale, weight: .medium), .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
                                                               .paragraphStyle: style]
         let titleHeight = (item.title as NSString).size(withAttributes: titleAttributes).height
-        (item.title as NSString).draw(with: NSRect(x: Self.titleX, y: (bounds.height - titleHeight) / 2,
-                                                   width: max(0, bounds.width - Self.titleX - Self.pad - stateWidth - 12), height: titleHeight),
+        (item.title as NSString).draw(with: NSRect(x: titleX, y: (bounds.height - titleHeight) / 2,
+                                                   width: max(0, bounds.width - titleX - Self.pad - stateWidth - 12), height: titleHeight),
                                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttributes)
     }
 }
@@ -298,6 +299,17 @@ final class AgentPaneRecentList: FlippedView {
     /// What can be done with a row's chat (its right-click menu and its keys).
     var itemMenu: ((AgentPaneRecentRow) -> ItemMenu?)?
     let keyed = KeyedItemList(markIdentifier: "aere.agentPane.recentFocusMark")
+    /// How big the chat round it is drawn.
+    var scale: CGFloat = 1 {
+        didSet {
+            guard scale != oldValue else { return }
+            caption.font = AereTheme.nsBodyFont(size: 13 * scale)
+            rows.forEach { $0.scale = scale }
+            needsLayout = true
+        }
+    }
+    private var rowHeight: CGFloat { (AgentPaneRecentRow.height * scale).rounded() }
+    private var captionHeight: CGFloat { (26 * scale).rounded() }
     /// Rows that fit (the rest aren't shown).
     var maxRows = 5 { didSet { if maxRows != oldValue { needsLayout = true } } }
 
@@ -322,6 +334,7 @@ final class AgentPaneRecentList: FlippedView {
             rows.forEach { $0.removeFromSuperview() }
             rows = items.enumerated().map { index, item in
                 let row = AgentPaneRecentRow(item: item, index: index)
+                row.scale = scale
                 row.onOpen = { [weak self] in self?.onPick?(item) }
                 row.onSpace = row.onOpen
                 row.itemMenu = { [weak self, weak row] in row.flatMap { self?.itemMenu?($0) } ?? ItemMenu() }
@@ -336,21 +349,20 @@ final class AgentPaneRecentList: FlippedView {
     }
 
     func height(forRows count: Int) -> CGFloat {
-        count == 0 ? 0 : Self.captionHeight + CGFloat(count) * AgentPaneRecentRow.height
+        count == 0 ? 0 : captionHeight + CGFloat(count) * rowHeight
     }
 
     var preferredHeight: CGFloat { height(forRows: min(rows.count, maxRows)) }
-    private static let captionHeight: CGFloat = 26
 
     override func layout() {
         super.layout()
-        caption.frame = NSRect(x: 10, y: 0, width: bounds.width - 20, height: 18)
-        var y = Self.captionHeight
+        caption.frame = NSRect(x: 10, y: 0, width: bounds.width - 20, height: (18 * scale).rounded())
+        var y = captionHeight
         for (index, row) in rows.enumerated() {
             row.isHidden = index >= maxRows
             guard !row.isHidden else { continue }
-            row.frame = NSRect(x: 0, y: y, width: bounds.width, height: AgentPaneRecentRow.height)
-            y += AgentPaneRecentRow.height
+            row.frame = NSRect(x: 0, y: y, width: bounds.width, height: rowHeight)
+            y += rowHeight
         }
     }
 }
