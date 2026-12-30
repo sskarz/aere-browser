@@ -404,7 +404,9 @@ A thread of a project with two or more folders gets a **workbench**: `<copies>/w
 git worktree for each own-copy folder and a link for each work-in-it folder. The agent works in the workbench.
 Agents that advertise ACP `sessionCapabilities.additionalDirectories` also get the real folders (the copies and
 the linked folders) in `session/new` and `session/load`; others, Codex included, just get the workbench. Nothing
-else about how an agent runs changes. Closing the thread removes the workbench (asking first if a copy has
+else about how an agent runs changes. A thread keeps the folders it began with, whatever leaves the project later, also over a
+relaunch of Aere (`ProjectChatRecord.workbench`; before 2026-12-29 a relaunched thread was only told its workbench, so its agent had
+to ask for folders it had worked in, and closing it left its copies to a later launch). Closing the thread removes the workbench (asking first if a copy has
 uncommitted changes); the launch sweep removes workbenches left behind, the way it removes copies, and only ever
 removes the links, never the folders they point at.
 

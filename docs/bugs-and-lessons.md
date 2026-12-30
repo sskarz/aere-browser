@@ -7241,3 +7241,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** `paneRig`, and the base of the unit tests (`testQueuedMessagesGoTogetherOrOnePerTurn` met the same), say memory is fine, and macOS' own word is not heard while a test says so. The tests of the waiting itself use `setPressure` and see it as before. The premerge's limit is 5 minutes in place of 3: the unit tests alone take 94 s by now.
 - **Verification:** The tests named above and those that use `setPressure`, on the Mac mini with other work beside them.
 - **Lesson:** Look at the picture a failed test keeps before you call it slow. What a test doesn't mean to test (memory, power, network) it has to fix.
+
+### 2495. A thread with several folders forgot them when Aere was opened again (2026-12-29)
+- **Area:** Projects, threads in a workbench
+- **Symptom:** Found by reading, while looking at what an agent keeps of a folder. After a relaunch the agent of such a thread was told only its workbench, no longer the folders behind it (`additionalDirectories`), so it may ask for files it had worked on before. Its line said "in the project folder", and closing it left its copies to a later launch.
+- **Root Cause:** The saved chat had the thread's working folder only, and `workplace(forResumedFolder:)` knows an own copy again but took a workbench for a plain folder.
+- **Files / Symbols:** `ProjectChatRecord.workbench`, `AgentPaneController.workplace(ofThread:)`.
+- **Fix / Mitigation:** The workbench is saved with the chat. It isn't read back from the folder: an agent works there and could put a link in it, which Aere would then open to it unasked. Threads saved before stay as they were.
+- **Verification:** `testAThreadOfATwoFolderProjectWorksInAWorkbench`.
+- **Lesson:** What a chat was started with belongs in its record. A rest and a relaunch both open it again, and only one of them still has the chat in memory.

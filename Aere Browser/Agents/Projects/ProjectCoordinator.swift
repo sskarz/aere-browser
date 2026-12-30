@@ -174,6 +174,8 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var branch: String?
     /// The folders added to it (`AgentPaneChat.addedFolders`).
     var folders: [AgentChatFolder]?
+    /// The workbench of a thread that has several folders (nil: one folder, or saved before this was kept).
+    var workbench: AgentChatWorkplace?
     var updatedAt: Date
     var entries: [Entry] = []
 
@@ -909,6 +911,7 @@ enum ProjectCoordinator {
         record.pickedModel = kept.pickedModel
         record.branch = chat.workplace.branch ?? old?.branch
         record.folders = kept.addedFolders.isEmpty ? nil : kept.addedFolders
+        record.workbench = kept.workplace.workbench == nil ? old?.workbench : kept.workplace
         record.origin = chat.isCoordinator ? nil : chat.threadOrigin
         var earlier: [ProjectChatRecord.Session] = []
         let current = record.sessionID.map { ProjectChatRecord.Session(kind: record.kind, id: $0) }

@@ -345,12 +345,21 @@ extension AgentPaneE2ETests {
         await paneSnapshot(window, "agents-redesign-pr3-agents-side-light")
         await paneSnapshot(window, "agents-redesign-pr3-agents-side-dark")
 
+        // After a relaunch it works there as before: the agent is told the same folders again.
+        let saved = try XCTUnwrap(ProjectChatStore.record(chat.projectKey))
+        let read = try JSONDecoder().decode(ProjectChatRecord.self, from: JSONEncoder().encode(saved))
+        XCTAssertEqual(AgentPaneController.workplace(ofThread: read), chat.workplace)
+        var older = read
+        older.workbench = nil
+        XCTAssertEqual(AgentPaneController.workplace(ofThread: older).mode, .sameFolder, "saved by an earlier Aere")
+
         // Closing the thread tidies its workbench (the plain folder stays).
         AgentPaneController.testCopyAnswer = true
         controller.agentPaneController.closeChat(chat, ask: true)
         _ = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: bench.path) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: bench.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: plain.path))
+        XCTAssertNotEqual(AgentPaneController.workplace(ofThread: read).mode, .workbench, "it is gone")
     }
 
     func testTheSweepRemovesWorkbenchesLeftBehind() async throws {
