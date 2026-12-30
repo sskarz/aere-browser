@@ -840,7 +840,7 @@ extension PerfAndDeadCodeE2ETests {
         _ = try await evaluateJavaScript("document.body.innerText = 'abc ABC abc aaaa \"q\" (x) [y]'; 0", in: webView(of: tab))
         func count(_ text: String, _ caseSensitive: Bool) async -> [Int] {
             var results: [Int] = []
-            web.countMatches(of: text, caseSensitive: caseSensitive) { results.append($0) }
+            web.countMatches(of: text, caseSensitive: caseSensitive) { results.append($0 ?? -1) }
             _ = await waitUntil(timeout: 5) { !results.isEmpty }
             try? await Task.sleep(for: .milliseconds(100))
             return results
@@ -870,7 +870,7 @@ extension PerfAndDeadCodeE2ETests {
         let unloaded = try XCTUnwrap(workspace.tab(for: item) as? WebKitTab)
         XCTAssertFalse(unloaded.isLoaded)
         var counts: [Int] = [], readers: [ReaderContent?] = [], scripts: [Any?] = []
-        unloaded.countMatches(of: "fox", caseSensitive: false) { counts.append($0) }
+        unloaded.countMatches(of: "fox", caseSensitive: false) { counts.append($0 ?? -1) }
         unloaded.extractReaderContent { readers.append($0) }
         unloaded.callInAereWorld("return 1;") { scripts.append($0) }
         XCTAssertEqual(counts, [0])
@@ -884,7 +884,7 @@ extension PerfAndDeadCodeE2ETests {
         let closingWeb = try XCTUnwrap(closing as? WebKitTab)
         closingWeb.close()
         var closedCounts: [Int] = [], closedReaders: [ReaderContent?] = []
-        closingWeb.countMatches(of: "fox", caseSensitive: true) { closedCounts.append($0) }
+        closingWeb.countMatches(of: "fox", caseSensitive: true) { closedCounts.append($0 ?? -1) }
         closingWeb.extractReaderContent { closedReaders.append($0) }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(closedCounts, [0])
@@ -895,7 +895,7 @@ extension PerfAndDeadCodeE2ETests {
         let racing = try await openTabAndWait(fixtureURL("/size2/article"))
         let racingWeb = try XCTUnwrap(racing as? WebKitTab)
         var raced: [Int] = []
-        for _ in 0..<20 { racingWeb.countMatches(of: "the", caseSensitive: false) { raced.append($0) } }
+        for _ in 0..<20 { racingWeb.countMatches(of: "the", caseSensitive: false) { raced.append($0 ?? -1) } }
         racingWeb.close()
         try await Task.sleep(for: .milliseconds(800))
         XCTAssertLessThanOrEqual(raced.count, 20, "no question is answered twice")

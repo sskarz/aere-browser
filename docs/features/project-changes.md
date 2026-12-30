@@ -5,7 +5,7 @@
 ## For the person
 
 - **The card** stands where an agent's questions stand: "Add Parcels to Shop?" with what it is. A tool shows the command it runs or its address, and a field for each key it needs. A skill shows all of its text, instructions show the lines that go and come, models show old and new.
-- **The line** in the chat afterwards says "Parcels added to Shop", with **Undo**. Undone, it says "Parcels removed", with **Put Back**.
+- **The line** in the chat afterwards says "Parcels added to Shop", with **Undo**. Undone, it says "Parcels removed".
 - **Settings of the project ▸ Allowed ▸ Agents may change this project**: *Ask me* (from the start), *By themselves*, *Never*. Under it, everything agents changed, newest first, each with Undo or Put Back.
 - **The iPhone** has the same card, line and settings, and Allow needs Face ID as any other yes there.
 
@@ -28,7 +28,7 @@ The question holds no turn, like `ask_person`'s: the agent hears the answer as i
 ## Rules
 
 - **Only a card that shows all of it can say yes** (`AgentPaneChat.approveChange`, `RemoteRequest.approve`). Everything else that can answer a question, a row under "Needs you", a key, an older app, can only say no.
-- **"By themselves" is for skills, instructions and models. A tool always asks.** A program an agent picked would run outside that agent's own sandbox and permissions, in every chat of the project, and Aere itself would talk to a web address it picked. A skill with commands that Claude Code runs as it reads it (``!`…` ``) asks too. After five changes in a row that nobody was asked about, the next one asks, until the person writes in the project again: each change gives its agent another turn.
+- **"By themselves" is for skills, instructions and models. A tool always asks.** A program an agent picked would run outside that agent's own sandbox and permissions, in every chat of the project, and Aere itself would talk to a web address it picked. A skill with commands that Claude Code runs as it reads it (``!`…` ``) asks too, wherever in its file they stand, and so does one that could make such a mark of its arguments. After five changes in a row that nobody was asked about, the next one asks, until the person writes in the project again: each change gives its agent another turn.
 - **Keys are typed on the card** and go to the Keychain. They are never in the chat, in `changes.json`, or in what the agent is told.
 - **An agent never changes its permission mode, nor this setting.** The tool has no word for either.
 - **What the card shows is what is done.** Text with characters that don't show is refused (`AgentProjectChange.hidesText`). Instructions or models that changed while the card waited are left alone, and the agent hears so.

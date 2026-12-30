@@ -466,20 +466,33 @@ extension BrowserWindowController {
         }
     }
 
+    /// A download leaves the list and its file goes to the Trash, unless it isn't the one that was saved any more: that one
+    /// stays. `keepsFile`: it stays anyway.
+    private func removeDownload(_ item: DownloadItem, keepsFile: Bool = false, card: (any DownloadListCard)?) {
+        let file = DownloadCenter.file(of: item)
+        let isTrashing = file == .same && !keepsFile
+        let removed = "Removed “\(item.displayName)”"
+        let message = switch file {
+        case .never: "\(removed) from the list"
+        case .gone: "\(removed). Its file wasn’t found."
+        case .same where isTrashing: "Moved “\(item.displayName)” to the Trash"
+        case .other where !keepsFile: "\(removed). The changed file stays."
+        case .same, .other: "\(removed). The file stays."
+        }
+        removeDownloads([item], trashing: isTrashing, message: message, card: card)
+    }
+
     /// Off the list with Undo; `trashing`: the file goes to the Trash when the Undo is over (see `DownloadCenter.letGo`). With
     /// the list cleared meanwhile Undo only saves the file.
     private func removeDownloads(_ items: [DownloadItem], trashing: Bool = false, message: String, card: (any DownloadListCard)?) {
         let downloads = engine.downloads
-        if trashing, let item = items.first, !downloads.fileIsUnchanged(item) {
-            say("“\(item.displayName)” was changed or moved. Find it in Finder.", in: card)
-            AereSound.beep()
-            return
-        }
         let ids = downloads.takeOff(items, trashing: trashing)
         guard !ids.isEmpty else { return }
         workspace.deletions.begin(ids, in: window) { [weak self] ids in
             for item in downloads.letGo(ids) {
-                self?.rootView.pageNotice.show("“\(item.displayName)” couldn’t be moved to the Trash.", kind: .problem)
+                self?.libraryCard?.takeBackNotice(message)
+                let isListed = downloads.items.contains { $0 === item }
+                self?.rootView.pageNotice.show("“\(item.displayName)” couldn’t be moved to the Trash\(isListed ? ", so it’s back on the list" : "").", kind: .problem)
             }
         }
         showUndoToast(message) { [weak self] in
@@ -509,10 +522,10 @@ extension BrowserWindowController {
         actions.openDownload = { [weak self] item in self?.engine.downloads.open(item) }
         actions.revealDownload = { [weak self] item in self?.engine.downloads.reveal(item) }
         actions.removeDownload = { [weak self, weak card] item in
-            self?.removeDownloads([item], message: "Removed “\(item.displayName)” from the list. The file stays.", card: card)
+            self?.removeDownload(item, card: card)
         }
-        actions.trashDownload = { [weak self, weak card] item in
-            self?.removeDownloads([item], trashing: true, message: "Moved “\(item.displayName)” to the Trash", card: card)
+        actions.takeDownloadOffList = { [weak self, weak card] item in
+            self?.removeDownload(item, keepsFile: true, card: card)
         }
         actions.cancelDownload = { [weak self] item in self?.engine.downloads.cancel(item) }
         actions.pauseDownload = { [weak self] item in self?.engine.downloads.pause(item) }

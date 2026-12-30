@@ -108,8 +108,8 @@ final class NowPlayingController {
         guard let media = tab.state.media else { return nil }
         let state = tab.state
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: media.sessionTitle.isEmpty ? state.displayTitle : media.sessionTitle,
-            MPMediaItemPropertyArtist: media.sessionArtist.isEmpty ? state.displayHost : media.sessionArtist,
+            MPMediaItemPropertyTitle: media.sessionTitle.isEmpty ? state.pageTitle : media.sessionTitle,
+            MPMediaItemPropertyArtist: media.sessionArtist.isEmpty ? state.pageHost : media.sessionArtist,
             MPNowPlayingInfoPropertyMediaType: NSNumber(value: (media.hasVideo ? MPNowPlayingInfoMediaType.video
                                                                 : .audio).rawValue),
         ]

@@ -25,7 +25,7 @@ extension Workspace {
         let state = handle?.captureInteractionState() ?? item.interactionState
         let opener = item.section == .today && item.spaceID == space.id ? item.id : nil
         let copy = openTab(url: url, in: space, after: opener, interactionState: state)
-        copy.title = item.displayTitle
+        copy.title = handle?.state.pageTitle ?? item.displayTitle
         return copy
     }
 }

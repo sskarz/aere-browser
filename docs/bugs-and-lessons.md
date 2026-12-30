@@ -7242,7 +7242,43 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** The tests named above and those that use `setPressure`, on the Mac mini with other work beside them.
 - **Lesson:** Look at the picture a failed test keeps before you call it slow. What a test doesn't mean to test (memory, power, network) it has to fix.
 
-### 2495. A thread with several folders forgot them when Aere was opened again (2026-12-29)
+### 2495. Basics of every browser were missing, and no test could tell (2026-12-29)
+- **Area:** Pages, keys, menus
+- **Symptom:** Sanskar: PDFs from Google Docs weren't saved and ⌘+ did nothing; "features that every browser has" should work. Looking for more: Safari's and Chrome's keys for tabs, ⌘←, side buttons, ⌘-click in a frame, Open File, Find in the menu bar, Save on an open PDF and the location on macOS 26 did nothing. "Search with Google" left for another browser, and a file dropped on a page was refused. Trying the released app as a newcomer would found the rest: a quit left cut-off downloads under their real names, "Open Link in New Window" was held back as a pop-up, Find and Save knew nothing of PDFs, and Esc, ⌘Return, ⇧⌥⌘V, ⇧⌘T without a window and a link dragged to the sidebar did nothing. The play-test of the fixes found two more: a mistyped address was gone from the address bar, and ⌘Q did nothing over an empty or crashed page.
+- **Root Cause:** The tests were written from what Aere has, not from what people bring along from other browsers. Much of it WebKit leaves to the app, and says nothing when the app has no answer: a delegate method that isn't there is a button that does nothing.
+- **Files / Symbols:** `WebKitTab+Basics.swift`, `OpenFile.swift`, `BrowserShortcut.familiarKeys`, `BrowserWindow.historyStep`, `DownloadCenter.save`, `stopForQuit`, `WebKitTab.noteOpenedFromMenu`; on the iPhone `PhoneKey.familiar`, `TabPage.searchSelection`.
+- **Fix / Mitigation:** [What every browser has](features/browser-basics.md).
+- **Verification:** `BrowserBasicsUnitTests`, `BrowserShellE2ETests+Basics`, three tests in `DownloadListUnitTests`, `KeyTests` on the phone.
+- **Lesson:** Go through what the other browsers do, not only through what is built here. For every WebKit delegate method the app doesn't have, ask what the person sees then.
+
+### 2496. Back in a Space, words typed for its chat went nowhere (2026-12-29)
+- **Area:** Spaces, the Agents side; the keyboard
+- **Symptom:** Writing to an agent, over to another Space and back: the chat was there with its words, but typing did nothing until its message box was clicked.
+- **Root Cause:** Another Space takes the chat's view away. Back again, a new one takes the card's place and is given the keyboard at once, but it shows its chat, and so has a message box, only a few lines later. `focusComposer` did nothing, in silence.
+- **Files / Symbols:** `BrowserWindowController.noteChatTypedIn` and `typeOnInChat`, `AgentPaneController.typedIn` and `typeOn`.
+- **Fix / Mitigation:** Leaving a Space keeps which chat was being typed in; when it is back, that chat's box gets the keyboard, unless something outside the card has it. If that chat isn't on screen any more (a thread that left the panel), nobody has it, so its words never land in the coordinator's box.
+- **Verification:** `testTypingGoesOnInTheChatWhenItsSpaceIsBack`, `testTypingGoesOnInTheThreadNotInTheCoordinator`.
+- **Lesson:** A test that only looks at pictures doesn't notice a lost keyboard: type something after every switch.
+
+### 2498. A skill could keep back that it runs a command (2026-12-30)
+- **Area:** Projects, "Agents may change this project" ▸ By themselves
+- **Symptom:** A skill with commands that Claude Code runs while it reads it always asks the person. One that had them in its summary, or before an accent, was added without a question. Found in reviews; in no beta.
+- **Root Cause:** The check read the skill's text, not the file that is made of it, and by whole characters. Claude Code ends a file's head at three dashes in the middle of a line too, so the rest of a summary counted as text.
+- **Files / Symbols:** `ProjectChanges.runsCommands`, `ProjectChanges.file(of:)`.
+- **Fix / Mitigation:** The check reads the plain characters of the whole file, a summary can't end the head, and marks that come together only once arguments are put in count as well (Claude Code 2.1.358 takes care of those itself).
+- **Verification:** `ProjectChangesUnitTests.testToolsAlwaysAsk`.
+- **Lesson:** Check what is written to disk, not what it is made of, and try the other program with it.
+
+### 2499. Find on Page stayed on in the menu bar over a Sketchbook (2026-12-29)
+- **Area:** The menu bar; Sketchbooks, notes, agent chats
+- **Symptom:** Found by the full suite before beta 57. With a Sketchbook selected, Find on Page… was still on until the Edit menu was opened, so VoiceOver and scripts were told it can be used. Find Next, Find Previous and Reload Ignoring Cache too.
+- **Root Cause:** #487 gave the four new items `.disabled(…)`, which SwiftUI only looks at when a menu opens. `PageMenuModel` switches the live items off at once, by a written list of titles, and the four weren't in it.
+- **Files / Symbols:** `PageMenuModel.pageItemTitles`.
+- **Fix / Mitigation:** The four titles are in the list.
+- **Verification:** `EaselCanvasE2ETests/testAnEaselCannotJoinASplitAndPageOnlyActionsAndCommandWDoTheRightThing`.
+- **Lesson:** A menu item that needs a page goes into `pageItemTitles` as well as getting `.disabled(!PageMenuModel.shared.pageActionsEnabled)`.
+
+### 2500. A thread with several folders forgot them when Aere was opened again (2026-12-29)
 - **Area:** Projects, threads in a workbench
 - **Symptom:** Found by reading, while looking at what an agent keeps of a folder. After a relaunch the agent of such a thread was told only its workbench, no longer the folders behind it (`additionalDirectories`), so it may ask for files it had worked on before.
 - **Root Cause:** The saved chat had the thread's working folder only, and `workplace(forResumedFolder:)` takes a workbench for a plain folder.
@@ -7252,7 +7288,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testAThreadOfATwoFolderProjectWorksInAWorkbench`.
 - **Lesson:** What a chat was started with belongs in its record. A rest and a relaunch both open it again, and only one of them still has the chat in memory.
 
-### 2496. The branch of a copy that was gone went with its commits (2026-12-29)
+### 2501. The branch of a copy that was gone went with its commits (2026-12-29)
 - **Area:** Agents, ending a chat in a workbench
 - **Symptom:** Found in review. When the folder of an agent's copy had been taken away by hand, closing a chat with several folders deleted the copy's branch, also when commits were only there.
 - **Root Cause:** `AgentWorktrees.state` says "no commits" of a copy that isn't there, where it can't know, and `removeCopy` took that for a reason to `git branch -D`.

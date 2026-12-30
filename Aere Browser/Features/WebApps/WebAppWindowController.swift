@@ -108,7 +108,7 @@ final class WebAppWindowController: NSWindowController, NSWindowDelegate, TabHos
         binding = ObservationLoop { [weak self] in
             guard let self else { return }
             let state = self.tab.state
-            self.rootView.backButton.isEnabled = state.canGoBack
+            self.rootView.backButton.isEnabled = state.offersBack
             self.rootView.forwardButton.isEnabled = state.canGoForward
             self.rootView.setOutsideHost(self.hostOutsideScope(state.url))
             self.window?.title = state.title.isEmpty ? self.app.name : "\(self.app.name) — \(state.title)"
@@ -176,6 +176,7 @@ final class WebAppWindowController: NSWindowController, NSWindowDelegate, TabHos
         guard let shortcut = BrowserShortcut.match(event) else { return false }
         switch shortcut {
         case .reload: tab.reload()
+        case .hardReload: (tab as? WebKitTab)?.reload(ignoringCache: true)
         case .back: tab.goBack()
         case .forward: tab.goForward()
         case .closeTab, .closeWindow: window?.performClose(nil)

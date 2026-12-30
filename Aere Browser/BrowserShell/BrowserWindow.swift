@@ -53,6 +53,8 @@ enum BrowserShortcut: Hashable {
     case toggleProjectPanel, searchThreads
     /// (Managing things) ⌃⌘S: the arrow keys, Return and ⌫ act on the sidebar's rows.
     case goToSidebar
+    /// (Basics) ⌘O: open files from this Mac in tabs. ⌥⌘R: reload without the cache.
+    case openFile, hardReload
     /// (2026-12-13) ⌃1–⌃8 switch this window to Space N, ⌃9 to the last Space (like ⌘1–⌘9 for tabs).
     case selectSpace(Int)
 
@@ -61,7 +63,7 @@ enum BrowserShortcut: Hashable {
     /// window, page or not (the agent chat, a Sketchbook, a note).
     var actsOnSelectedPage: Bool {
         switch self {
-        case .reload, .stop, .back, .forward, .find, .findNext, .findPrevious, .toggleInspector, .reader, .print, .savePageAs, .copyURL, .summarisePage, .addSplitPane, .removeSplitPane, .duplicateTab: true
+        case .reload, .hardReload, .stop, .back, .forward, .find, .findNext, .findPrevious, .toggleInspector, .reader, .print, .savePageAs, .copyURL, .summarisePage, .addSplitPane, .removeSplitPane, .duplicateTab: true
         default: false
         }
     }
@@ -171,6 +173,72 @@ final class BrowserWindow: NSWindow {
         }
     }
 
+    /// (Basics) ⌘← and ⌘→ go back and forward, as in every browser. They move the caret in a text field, so they are no
+    /// shortcuts of the window: a page sees the key first, and only one it had no use for arrives here.
+    override func keyDown(with event: NSEvent) {
+        if Self.isAtPage(firstResponder), let step = Self.historyStep(for: event) {
+            if !event.isARepeat, shortcutHandler?.perform(step) == true { keyObserver?(step) }
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    /// (Basics) Esc stops a page that is still loading, once the page itself had no use for the key: WebKit then sends this,
+    /// and the key never comes to `keyDown`.
+    override func cancelOperation(_ sender: Any?) {
+        guard !Self.stopsLoading(in: firstResponder) else { return }
+        // (Apple doesn't say that a window has it.)
+        if NSWindow.instancesRespond(to: #selector(NSResponder.cancelOperation(_:))) { super.cancelOperation(sender) }
+    }
+
+    static func stopsLoading(in responder: NSResponder?) -> Bool {
+        guard let tab = (responder as? AereWebView)?.tab, tab.state.isLoading else { return false }
+        tab.stopLoading()
+        return true
+    }
+
+    /// The page has the focus, or a button of the card in its place ("Try Again"), which takes it. A dialog or a banner is no
+    /// such card: the page's question is answered first.
+    static func isAtPage(_ responder: NSResponder?) -> Bool {
+        if responder is AereWebView { return true }
+        var view = (responder as? NSButton)?.superview
+        while let above = view, !(above is TabNoticeView) { view = above.superview }
+        return (view as? TabNoticeView)?.content.coversPage == true
+    }
+
+    static func historyStep(for event: NSEvent) -> BrowserShortcut? {
+        guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else { return nil }
+        switch event.keyCode {
+        case 123: return .back
+        case 124: return .forward
+        default: return nil
+        }
+    }
+
+    /// (Basics) The buttons on the side of a mouse: back and forward, on the page under the pointer (`mouseDownObserver`
+    /// gives a pane of a Split View the focus first). The page doesn't see them.
+    private func takesSideButton(_ event: NSEvent) -> Bool {
+        guard [.otherMouseDown, .otherMouseUp, .otherMouseDragged].contains(event.type),
+              let step = Self.historyStep(forButton: event.buttonNumber) else { return false }
+        if event.type == .otherMouseDown {
+            mouseDownObserver?(event)
+            // (As for every press on it: an agent driving the page pauses.)
+            var view = contentView?.superview.flatMap { contentView?.hitTest($0.convert(event.locationInWindow, from: nil)) }
+            while let above = view, !(above is AereWebView) { view = above.superview }
+            if let page = view as? AereWebView { AgentInputHooks.webViewReceived(.mouse, in: page.tab) }
+            _ = shortcutHandler?.perform(step)
+        }
+        return true
+    }
+
+    static func historyStep(forButton number: Int) -> BrowserShortcut? {
+        switch number {
+        case 3: .back
+        case 4: .forward
+        default: nil
+        }
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown { inputObserver?(event) }
         if let shortcut = BrowserShortcut.match(event), shortcutHandler?.perform(shortcut) == true {
@@ -233,7 +301,7 @@ final class BrowserWindow: NSWindow {
                 return
             }
         }
-        if dropsClick(event) { return }
+        if dropsClick(event) || takesSideButton(event) { return }
         if event.type == .leftMouseDown || event.type == .rightMouseDown { mouseDownObserver?(event) }
         if event.type == .keyDown, event.keyCode == 53,
            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,

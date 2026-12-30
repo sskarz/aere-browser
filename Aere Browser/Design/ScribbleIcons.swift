@@ -807,6 +807,9 @@ class ScribbleIconButton: ScribbleDrawnButton, HoverTipped {
     var iconImage: NSImage? { didSet { if iconImage !== oldValue { needsDisplay = true } } }
     private(set) var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
+    /// (Basics) What a right-click shows.
+    var menuProvider: (() -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() ?? super.menu(for: event) }
 
     init(glyph: ScribbleGlyph, identifier: String, label: String) {
         self.glyph = glyph

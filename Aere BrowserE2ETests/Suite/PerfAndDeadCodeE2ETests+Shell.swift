@@ -1388,6 +1388,7 @@ extension PerfAndDeadCodeE2ETests {
         XCTAssertTrue(shellQABytes(row) == before)
         // The badge letter follows the host.
         ShellDrawCounter.reset()
+        tab.state.navigationFailure = nil  // (aere.test doesn't open; a new load clears this first.)
         tab.state.url = URL(string: "https://zed.test/")
         await shellSpin(0.1)
         shellFlush(window)

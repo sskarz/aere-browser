@@ -38,6 +38,7 @@ enum BrowserShortcut: Hashable {
     case toggleAgentPane
     case flipProjectSide
     case toggleProjectPanel, searchThreads, goToSidebar
+    case openFile, hardReload
     case selectSpace(Int)
 }
 

@@ -183,7 +183,8 @@ extension PerformanceE2ETests {
         audio.state.isPlayingAudio = true
         let form = try await openWK(fixtureURL("/form"))
         try await setInputValue("#name-input", "half a message", in: form)
-        let download = try XCTUnwrap(browser.openTab(url: fixtureURL("/download/slow-large.bin")) as? WebKitTab)
+        let download = try await openWK(fixtureURL("/page-a?title=Download"))
+        download.load(fixtureURL("/download/slow-large.bin"))
         let downloads = browser.engine.downloads
         let started = await waitUntil(timeout: 10) { downloads.items.contains { $0.filename == "slow-large.bin" && $0.status == .inProgress } }
         XCTAssertTrue(started)

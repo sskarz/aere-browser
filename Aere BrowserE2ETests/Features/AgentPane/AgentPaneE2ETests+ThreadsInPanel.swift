@@ -299,6 +299,39 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(coordinator.isRunning)
     }
 
+    /// (#2496) Back in the Space, words meant for the thread go on in it, or nowhere: never into the coordinator's chat.
+    func testTypingGoesOnInTheThreadNotInTheCoordinator() async throws {
+        _ = paneRig()
+        let (controller, window, _, _, thread) = try await pageWithThread("typing-site")
+        let home = controller.currentSpaceID, panes = controller.agentPaneController
+        let other = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("Typing"), theme: .blue,
+                                                         profileID: controller.currentSpace.profileID)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                controller.switchToSpace(home)
+                try? controller.workspace.deleteSpace(other.id)
+            }
+        }
+        for side in [ProjectSide.tabs, .agents] {
+            ProjectSides.set(side, for: other.id)
+            controller.openProjectThread(ObjectIdentifier(thread))
+            window.layoutIfNeeded()
+            panes.threadPane?.focusComposer()
+            XCTAssertTrue(panes.threadPane?.hasFocus ?? false)
+            controller.switchToSpace(other.id)
+            _ = await waitUntil(timeout: 3) { side == .tabs || controller.isShowingAgentChat }
+            controller.switchToSpace(home)
+            let isBack = await waitUntil(timeout: 3) { controller.showsProjectPage && controller.chatsTypedIn[home] == nil }
+            XCTAssertTrue(isBack)
+            XCTAssertFalse(panes.hasFocus, "\(side): not in the coordinator's chat")
+            if panes.panelThread === thread {
+                XCTAssertTrue(window.firstResponder === panes.threadPane?.view?.composer, "\(side): it goes on in the thread")
+            } else {
+                XCTAssertEqual(side, .agents, "the thread is still open after a Space on its Tabs side")
+            }
+        }
+    }
+
     /// (Review) The Command Bar or Find closing puts the keyboard back in the thread it was in, and Esc over a panel that
     /// fills the page never stops the coordinator behind it.
     func testTheKeyboardGoesBackToTheThreadItWasIn() async throws {

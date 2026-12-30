@@ -271,6 +271,6 @@ extension BrowserWindowController {
 
     var handoffPage: (url: URL?, title: String)? {
         guard let tab = handoffTab else { return nil }
-        return (Workspace.pageOnScreenURL(of: tab), tab.state.displayTitle)
+        return (Workspace.pageOnScreenURL(of: tab), tab.state.pageTitle)
     }
 }

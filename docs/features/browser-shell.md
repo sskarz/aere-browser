@@ -254,8 +254,10 @@ Shortcuts are matched in `BrowserWindow.performKeyEquivalent(with:)` **before** 
 | ⇧⌘T | Reopen the closed tab |
 | ⌘S | Toggle the sidebar |
 | ⌘R / ⌘. | Reload / stop. (M10) A stop pressed before WebKit has the navigation's policy answer cancels it at that answer (#96). |
-| ⌘[ / ⌘] | Back / forward |
-| ⌥⌘↓ / ⌥⌘↑, ⌃⇥ / ⌃⇧⇥ | Next / previous tab |
+| ⌥⌘R | Reload ignoring the cache |
+| ⌘O | Open a file from the Mac |
+| ⌘[ / ⌘], ⌘← / ⌘→ on a page | Back / forward |
+| ⌥⌘↓ / ⌥⌘↑, ⌃⇥ / ⌃⇧⇥ | Next / previous tab. Also other browsers' keys: [what every browser has](browser-basics.md) |
 | ⌘1…⌘8, ⌘9 | Tab N, last tab |
 
 - ⌃⇥ never reaches `performKeyEquivalent` (AppKit uses it for key-view looping), so `BrowserWindow.sendEvent` catches it first.

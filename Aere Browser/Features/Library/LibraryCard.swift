@@ -20,8 +20,8 @@
 //  Sections:
 //  - Downloads: a file-type tag, the name, "size · Done · time", grouped Today / Earlier. A click on a finished row opens
 //    the file with its default app (like Chrome); the folder button shows it in Finder; a running row keeps Pause /
-//    Cancel and a red progress line and isn't clickable; right-click: Open, Show in Finder, Copy Download Link, Move to
-//    Trash (the file), Remove from List (the file stays); a finished row drags out to Finder as the file.
+//    Cancel and a red progress line and isn't clickable; right-click: Open, Show in Finder, Copy Download Link, Remove
+//    from List Only (the file stays), Move to Trash (like × and ⌫: the file too); a finished row drags out to Finder as the file.
 //  - History: the archive merged in (owner's call 2026-12-14): "Tabs you put away · kept 30 days" first (favicon with a
 //    tiny archive box, the Space on the right, a Restore pill while pointed at), then the pages visited by day, the
 //    time on the right; a click opens the page in a new tab.
@@ -59,10 +59,10 @@ import SwiftUI
 struct LibraryActions {
     var openDownload: (DownloadItem) -> Void = { _ in }
     var revealDownload: (DownloadItem) -> Void = { _ in }
-    /// Off the list; the file stays.
+    /// Off the list, and its file to the Trash if it is still the one that was saved.
     var removeDownload: (DownloadItem) -> Void = { _ in }
-    /// (Managing things) The file goes to the Trash, and the row with it.
-    var trashDownload: (DownloadItem) -> Void = { _ in }
+    /// Off the list; the file stays.
+    var takeDownloadOffList: (DownloadItem) -> Void = { _ in }
     var cancelDownload: (DownloadItem) -> Void = { _ in }
     /// (Decisions 2026-12-13) Pause / Resume / Try Again.
     var pauseDownload: (DownloadItem) -> Void = { _ in }
@@ -232,6 +232,8 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
     private var downloadsSignature = ""
     private var artifactsObserver: (any NSObjectProtocol)?
     private var downloadsStructure = ""
+    /// What the rows of Downloads were built from (nil in another section).
+    private var drawnDownloads: [String]?
     /// The text of the notice line (tests).
     private(set) var noticeText = ""
 
@@ -526,11 +528,14 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
         refresh(resetScroll: true)
     }
 
+    /// What it said didn't happen, or was undone. A newer line stays.
+    func takeBackNotice(_ text: String) { if noticeText == text { setNotice("") } }
+
     func setNotice(_ text: String) {
         noticeText = text
-        noticeLabel.stringValue = text
+        noticeLabel.stringValue = noticeLabel.fitted(text)
         noticeLabel.setAccessibilityValue(text)
-        noticeLabel.toolTip = noticeLabel.stringValue
+        noticeLabel.toolTip = text
     }
 
     /// Title, search placeholder, filter and footer for the chosen section.
@@ -655,6 +660,13 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
     var shownCount: Int { items.count { $0.entryID != nil } }
 
     private func updateList(resetScroll: Bool) {
+        // (Basics) The stored lists are read again whenever a tab comes or goes, and a tab opened for a download goes by itself:
+        // the same downloads keep their rows.
+        let downloads = section == .downloads ? items.map { Self.downloadRowKey($0) } : nil
+        defer { drawnDownloads = downloads }
+        if let downloads, downloads == drawnDownloads, !resetScroll {
+            return DownloadRows.update(list.cellsInOrder, from: shown.downloads.map(\.item))
+        }
         let style: LibraryListView.Style = switch section {
         case .easels: .grid(columns: 2, height: LibrarySketchTile.height, spacing: 10)
         case .captures: .grid(columns: 3, height: LibraryCaptureCell.height, spacing: 8)
@@ -662,6 +674,15 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
         }
         list.makeCell = { [weak self] index in self?.makeCell(index) ?? NSView() }
         list.reload(count: items.count, style: style, resetScroll: resetScroll)
+    }
+
+    private static func downloadRowKey(_ item: LibraryListItem) -> String {
+        switch item {
+        case .header(let title, _): title
+        // (Its file decides between Move to Trash and Remove from List.)
+        case .download(let entry): DownloadRows.structure(of: [entry.item]) + "|\(DownloadCenter.file(of: entry.item))|\(entry.item.originalFilename ?? "")"
+        default: ""
+        }
     }
 
     private func makeCell(_ index: Int) -> NSView {
@@ -1086,6 +1107,8 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
             right = link.frame.minX - 12
         }
         noticeLabel.frame = NSRect(x: pane.minX, y: footerY + 2, width: max(0, right - pane.minX), height: 16)
+        let shown = noticeLabel.fitted(noticeText)
+        if noticeLabel.stringValue != shown { noticeLabel.stringValue = shown }
         let bottom = footerY - 8
         let detailVisible = !detailBox.isHidden
         let detailTop = detailVisible ? bottom - Self.detailHeight : bottom

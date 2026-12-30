@@ -1311,6 +1311,10 @@ final class AereAppController {
             openIncognitoWindow()
         } else if shortcut == .newTab || shortcut == .openLocation, !launchOptions.isXCTestHost {
             openBrowserWindow()?.showCommandBar(.newTab)
+        } else if shortcut == .openFile, !launchOptions.isXCTestHost {
+            _ = openBrowserWindow()?.perform(.openFile)
+        } else if shortcut == .reopenClosedTab, !launchOptions.isXCTestHost {
+            openBrowserWindow()  // (Basics) the window closed last: its tabs are the Space's
         }
     }
 
@@ -1693,6 +1697,7 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         let launchOptions = AereLaunchOptions.current
         // (Sign-in Slip) Before any window is restored: macOS may have launched Aere only for an app's sign-in.
         AppSignInCenter.shared.install(launchOptions: launchOptions)
+        WebKitTabEngine.registerPageDefaults()
         if !launchOptions.isUITesting { WebKitTabEngine.prewarmWebProcess() }
         AereAppController.applyAppearance(launchOptions.interfaceStyle)
 
@@ -1773,15 +1778,28 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
 
     /// (Your Machines, step 3) With agents at work and the setting on, Aere leaves the screen instead once every page agreed.
     private static func askToQuit(reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
+        guard !isPuttingDownloadsAway else { return .terminateCancel }  // a second ⌘Q: the first one answers
         let stays = KeepWorking.shared.staysWhenQuit
         let answer = AereAppController.shared.askPagesBeforeQuitting { allowed in
+            if allowed, !stays, putDownloadsAway(then: { reply(true) }) { return }
             reply(allowed && !stays)
             if allowed, stays { KeepWorking.shared.goAway() }
         }
-        guard answer == .terminateNow, stays else { return answer }
+        guard answer == .terminateNow else { return answer }
+        guard stays else { return putDownloadsAway(then: { reply(true) }) ? .terminateLater : .terminateNow }
         KeepWorking.shared.goAway()
         return .terminateCancel
     }
+
+    /// (Basics) Running downloads are paused before Aere quits (`DownloadCenter.stopForQuit`). False with none.
+    private static func putDownloadsAway(then quit: @escaping @MainActor () -> Void) -> Bool {
+        isPuttingDownloadsAway = AereAppController.shared.engine.downloads.stopForQuit {
+            isPuttingDownloadsAway = false
+            quit()
+        }
+        return isPuttingDownloadsAway
+    }
+    private static var isPuttingDownloadsAway = false
 
     /// (Decisions 2026-12-13) Tests only: set, a real ⌘Q under the test host asks the pages as a quit does and hands the
     /// answer here (true: Aere would quit) instead of quitting.
@@ -1843,6 +1861,9 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
 /// while a web page has focus); these make them discoverable and cover the Command Bar panel being key.
 struct BrowserCommands: Commands {
     private func perform(_ shortcut: BrowserShortcut) {
+        // (Basics) A Paper Plane or a web app has a page of its own in front: what it doesn't do itself (Find, Reader) isn't done
+        // to a window behind it.
+        if shortcut.actsOnSelectedPage, NSApp.keyWindow is LittleArcPanel || NSApp.keyWindow is WebAppWindow { return AereSound.beep() }
         AereAppController.shared.perform(shortcut)
     }
 
@@ -1888,6 +1909,8 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut(key(.newLittleArc))
             Button("Open Location…") { perform(.openLocation) }
                 .keyboardShortcut(key(.openLocation))
+            Button("Open File…") { perform(.openFile) }
+                .keyboardShortcut(key(.openFile))
             // (Project Spaces, Front door) Pick a folder: a new Space where agents work on it. Not in private windows.
             Button("New Project…") { AereAppController.shared.currentBrowser?.run(.newProject) }
                 .disabled(NotesMenuModel.shared.isIncognito)
@@ -1933,8 +1956,24 @@ struct BrowserCommands: Commands {
         }
         // (M13b) Edit ▸ Copy URL (a key Little Arc window copies its own page).
         CommandGroup(after: .pasteboard) {
+            // (Basics) Without the text's look, as in every browser. The page or the field with the caret takes it.
+            Button("Paste and Match Style") {
+                if !NSApp.sendAction(#selector(NSTextView.pasteAsPlainText(_:)), to: nil, from: nil) { AereSound.beep() }
+            }
+            .keyboardShortcut("v", modifiers: [.command, .option, .shift])
             Button("Copy URL") { AereAppController.shared.copyCurrentURL() }
                 .keyboardShortcut(key(.copyURL))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            // (Basics) Find stands in the Edit menu of every Mac app.
+            Divider()
+            Button("Find on Page…") { perform(.find) }
+                .keyboardShortcut(key(.find))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Find Next") { perform(.findNext) }
+                .keyboardShortcut(key(.findNext))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Find Previous") { perform(.findPrevious) }
+                .keyboardShortcut(key(.findPrevious))
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
         }
         CommandGroup(replacing: .sidebar) {
@@ -1952,6 +1991,9 @@ struct BrowserCommands: Commands {
             }
             Button("Reload Page") { perform(.reload) }
                 .keyboardShortcut(key(.reload))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Reload Ignoring Cache") { perform(.hardReload) }
+                .keyboardShortcut(key(.hardReload))
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             Button("Stop Loading") { perform(.stop) }
                 .keyboardShortcut(key(.stop))

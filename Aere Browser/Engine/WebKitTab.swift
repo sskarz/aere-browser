@@ -27,6 +27,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     var openerID: UUID?
     /// (Your Machines) The page of another Mac that opened this tab's window, until its first address is decided.
     fileprivate var openedByPage: URL?
+    /// (Basics) A link dragged from `page` to the sidebar opens in this tab.
+    func isOpened(by page: URL?) {
+        if RemotePages.shared.site(of: page) != nil { openedByPage = page }
+    }
     /// The address a page of another Mac leads to is being looked up: its load starts in a moment.
     fileprivate(set) var isFollowingToOtherMac = false {
         didSet { if oldValue, !isFollowingToOtherMac { AgentTabEvents.signal(id) } }
@@ -55,6 +59,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private(set) var grantedOrigins: [SitePermission: Set<String>] = [:]
     /// The link under the last right-click (reported by AerePageScript), for "Open Link in Peek".
     private(set) var contextLinkURL: URL?
+    /// (Basics) The picture under it, for "Copy Image Address".
+    private(set) var contextImageURL: URL?
+    func forgetContextTarget() { (contextLinkURL, contextImageURL) = (nil, nil) }
     /// (M16d) The link the pointer is over (from WebKit's native hover callback), for modifier-key changes.
     private(set) var hoveredLinkURL: URL?
     /// (M6) Content blocking can be off per Space; moving the tab re-applies the rule lists.
@@ -169,6 +176,23 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private(set) var popupNotice: PopupBlockedNotice?
     /// "Open It": the one window the next `createWebViewWith` may open without a gesture (address, until).
     private var openOncePopup: (url: URL, until: TimeInterval)?
+    /// (Basics) "Open … in New Tab" was just chosen in the right-click menu: WebKit asks for that window as if the page had
+    /// opened it by itself.
+    private var menuOpen: (url: URL?, until: TimeInterval)?
+    /// `url`: what the item opens, where it is known.
+    func noteOpenedFromMenu(_ url: URL?) { menuOpen = (url, ProcessInfo.processInfo.systemUptime + 2) }
+
+    private func consumeMenuOpen(_ url: URL?) -> Bool {
+        guard let open = menuOpen else { return false }
+        if ProcessInfo.processInfo.systemUptime <= open.until, let expected = open.url, expected != url { return false }
+        menuOpen = nil
+        return ProcessInfo.processInfo.systemUptime <= open.until
+    }
+
+    /// (Basics) The page in front is a PDF, whatever is on its way (`showsPDF` is about the address).
+    var isShowingPDF: Bool {
+        webView?.backForwardList.currentItem.map { pdfAddresses.contains(Self.withoutFragment($0.url)) } ?? false
+    }
     /// (M7) JavaScript dialogs shown by the current page, and whether the user blocked the rest.
     private(set) var dialogsShownOnPage = 0
     private(set) var dialogsBlocked = false
@@ -357,9 +381,28 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             restoreDidCommit = false
             restoreSerial += 1
             webView?.interactionState = saved
+            // (Basics) A tab whose first address never opened has no page to bring back: it stood there white. It is tried again.
+            if let webView, let url = state.url, webView.backForwardList.currentItem == nil, !webView.isLoading {
+                isRestoringSession = false
+                load(url)
+                triesAgain = true
+            }
         } else if let url = state.url {
             load(url)
         }
+    }
+
+    /// (Basics) The load that `wake` began for a tab without a page. Nobody asked for it just now, so a file is asked about first:
+    /// it may have been downloaded before.
+    private var triesAgain = false
+
+    /// The last address of this tab became a download.
+    private var endedAsDownload = false
+
+    /// (Basics) Nothing but a download came of this tab.
+    var hadOnlyADownload: Bool {
+        guard endedAsDownload, !isAgentControlled, let webView = webView as? AereWebView else { return false }
+        return webView.backForwardList.currentItem == nil && !webView.hasCommittedPage
     }
 
     func captureInteractionState() -> Data? {
@@ -700,6 +743,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         userInitiatedURL = url
         downloadStarts.willLoadAddress()
         extensionRequestedURL = fromExtension ? url : nil
+        (triesAgain, endedAsDownload) = (false, false)
         firstLoadHeaderNames = []
         state.navigationFailure = nil
         if url.isFileURL {
@@ -789,7 +833,30 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         stopRequestedAt = nil
         abandonHTTPAuth()
         cancelledHTTPAuthSpaces.removeAll()
-        if webView?.canGoBack == true { webView?.goBack() }
+        if state.isBackToPageUnderFailure {
+            state.navigationFailure = nil
+            return syncState()
+        }
+        guard webView?.canGoBack == true else { return }
+        leaveFailure()
+        webView?.goBack()
+    }
+
+    /// (Basics) A step within the same page (`#there`, `pushState`) starts no load that would take the card away.
+    private func leaveFailure() {
+        guard state.navigationFailure != nil else { return }
+        state.navigationFailure = nil
+        syncState()
+    }
+
+    /// (Basics) Straight to a page of the list the Back and Forward buttons show.
+    func go(to item: WKBackForwardListItem) {
+        endPendingRestoreForUsersNavigation()
+        stopRequestedAt = nil
+        abandonHTTPAuth()
+        cancelledHTTPAuthSpaces.removeAll()
+        leaveFailure()
+        webView?.go(to: item)
     }
 
     func goForward() {
@@ -797,10 +864,15 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         stopRequestedAt = nil
         abandonHTTPAuth()
         cancelledHTTPAuthSpaces.removeAll()
-        if webView?.canGoForward == true { webView?.goForward() }
+        guard webView?.canGoForward == true else { return }
+        leaveFailure()
+        webView?.goForward()
     }
 
-    func reload() {
+    func reload() { reload(ignoringCache: false) }
+
+    /// (Basics) `ignoringCache`: everything from the server again, where there is a page that could be loaded again.
+    func reload(ignoringCache: Bool) {
         stopRequestedAt = nil
         abandonHTTPAuth()
         cancelledHTTPAuthSpaces.removeAll()
@@ -818,6 +890,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         } else if webView.url == nil, !webView.isLoading, let url = state.url ?? userInitiatedURL {
             // The tab's first page was stopped before it arrived: WebKit has nothing to reload.
             load(url)
+        } else if ignoringCache {
+            webView.reloadFromOrigin()
         } else {
             webView.reload()
         }
@@ -993,6 +1067,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             engine?.translation?.tabReachedDynamicLimit(self, session: session)
         case "contextLink":
             contextLinkURL = (body["href"] as? String).flatMap(URL.init(string:))
+            contextImageURL = (body["image"] as? String).flatMap(URL.init(string:))
         case "icons":
             // (M9) Untrusted page text: bounded count and lengths; FaviconStore only fetches http(s).
             guard let pageURL = webView?.url ?? state.url, let raw = body["icons"] as? [[String: Any]] else { return }
@@ -1151,6 +1226,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// Adds "Open Link in Peek" right after WebKit's "Open Link in New Window" (only over a web link), plus any
     /// context-menu items from active web extensions.
     func decorateContextMenu(_ menu: NSMenu) {
+        decorateWebKitItems(of: menu)
         defer {
             Self.pageMenuDecorator?(self, menu)
             appendExtensionMenuItems(to: menu)
@@ -1319,9 +1395,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     // MARK: Find in page (M5)
 
-    /// Counts matches of `text` in the page's visible text (WKFindResult only says whether there is one).
-    func countMatches(of text: String, caseSensitive: Bool, completion: @escaping @MainActor (Int) -> Void) {
+    /// Counts matches of `text` in the page's visible text (WKFindResult only says whether there is one). Nil for a PDF, whose
+    /// text only WebKit has.
+    func countMatches(of text: String, caseSensitive: Bool, completion: @escaping @MainActor (Int?) -> Void) {
         guard !text.isEmpty else { return completion(0) }
+        guard !isShowingPDF else { return completion(nil) }
         callInAereWorld("""
             const haystack = caseSensitive ? (document.body ? document.body.innerText : '')
                                            : (document.body ? document.body.innerText : '').toLocaleLowerCase();
@@ -1501,6 +1579,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         }
         assign(\.url, newURL)
         assign(\.title, title)
+        let file = isTitled ? nil : webView.backForwardList.currentItem?.url
+        let fileName = file.flatMap { isShowingPDF || $0.isFileURL ? PageText.singleLine($0.lastPathComponent) : nil } ?? ""
+        assign(\.fileName, ["", "/"].contains(fileName) ? nil : fileName)
         assign(\.isLoading, webView.isLoading)
         assign(\.estimatedProgress, webView.estimatedProgress)
         assign(\.canGoBack, webView.canGoBack)
@@ -1735,7 +1816,7 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     /// ⌘-click: a tab beside this one.
-    private func openInNewTab(_ url: URL, isBehind: Bool, engine: WebKitTabEngine, host: TabHost) {
+    func openInNewTab(_ url: URL, isBehind: Bool, engine: WebKitTabEngine, host: TabHost) {
         // (M15b) Air Traffic Control may send a link to another site elsewhere.
         if !isAgentControlled, host.tab(self, routesNewTabLinkTo: url) { return }
         let newTab = engine.makeTab(url: url, profile: profile, spaceID: spaceID)
@@ -1882,14 +1963,14 @@ extension WebKitTab: WKNavigationDelegate {
                 return
             }
             // ⇧-click on a link → Peek (an overlay card on the same profile), handled by the host.
-            if isMainFrame, Self.isPeekClick(navigationAction), host != nil, ["http", "https"].contains(scheme) {
+            if isMainFrame || mayLeaveItsFrame(navigationAction, in: webView), Self.isPeekClick(navigationAction), host != nil, ["http", "https"].contains(scheme) {
                 decisionHandler(.cancel)
                 if agentAllowsPopup(navigationAction) { requestPeek(url) }
                 return
             }
             // ⌘-click / middle-click on a link → background tab (⇧ brings it forward), like Safari.
             let flags = navigationAction.modifierFlags
-            if navigationAction.navigationType == .linkActivated, isMainFrame,
+            if navigationAction.navigationType == .linkActivated, isMainFrame || mayLeaveItsFrame(navigationAction, in: webView),
                flags.contains(.command) || navigationAction.buttonNumber == 4,
                let engine, let host {
                 decisionHandler(.cancel)
@@ -2013,7 +2094,7 @@ extension WebKitTab: WKNavigationDelegate {
     /// card or closing the tab answers it with Don't Allow.
     private func confirmOpenExternally(_ url: URL, appName: String, from frame: WKFrameInfo?, byExtension: Bool = false) {
         let frameHost = frame?.securityOrigin.host ?? ""
-        let name = frameHost.isEmpty ? (state.displayHost.isEmpty ? "This page" : state.displayHost) : frameHost
+        let name = frameHost.isEmpty ? (state.pageHost.isEmpty ? "This page" : state.pageHost) : frameHost
         let who = byExtension ? "An extension" : "“\(name)”"
         let scheme = PageText.singleLine(url.scheme ?? "", limit: 40)
         let app = PageText.singleLine(appName, limit: 80)
@@ -2141,7 +2222,9 @@ extension WebKitTab: WKNavigationDelegate {
             let main = navigationResponse.isForMainFrame
             // (Privacy) An upgraded https load got its answer: no fallback to http while a card waits.
             if main { privacyNavigation.didReceiveFile() }
-            return mayStartDownload(isMainLoad: main, pressed: false, name: navigationResponse.response.suggestedFilename,
+            let isUnasked = main && triesAgain
+            if main { triesAgain = false }
+            return mayStartDownload(isMainLoad: main, pressed: false, isUnasked: isUnasked, name: navigationResponse.response.suggestedFilename,
                                     from: navigationResponse.response.url?.host()) {
                 decisionHandler($0 ? .download : .cancel)
             }
@@ -2187,13 +2270,24 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     private func navigationDidBecome(_ download: WKDownload, url: URL?) {
+        engine?.downloads.track(download, sourceURL: url, profile: profile, pageURL: state.currentItemURL)
+        trackPageDownload()
         if let url {
             downloadedNavigationURLs.removeAll { $0 == url }
             downloadedNavigationURLs.append(url)
             if downloadedNavigationURLs.count > 8 { downloadedNavigationURLs.removeFirst() }
         }
-        engine?.downloads.track(download, sourceURL: url, profile: profile, pageURL: state.currentItemURL)
-        trackPageDownload()
+        endedAsDownload = true
+        leaveIfOnlyADownload()
+    }
+
+    /// (Asked when the download begins and when WebKit ends the load, whichever comes last.)
+    private func leaveIfOnlyADownload() {
+        guard hadOnlyADownload else { return }
+        Task { @MainActor [weak self] in
+            guard let self, !self.isClosed, self.hadOnlyADownload, self.webView?.isLoading == false else { return }
+            self.host?.tabHadOnlyADownload(self)
+        }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -2217,6 +2311,8 @@ extension WebKitTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         // (Sign-in Slip) The headed first page committed without a redirect: nothing left to strip.
         firstLoadHeaderNames = []
+        menuOpen = nil
+        triesAgain = false
         grantedOrigins = [:]
         state.navigationFailure = nil
         if isRestoringSession { restoreDidCommit = true }
@@ -2334,6 +2430,7 @@ extension WebKitTab: WKNavigationDelegate {
     private func handleFailure(_ error: Error) {
         forgetStopIfNothingLoads()
         syncState()
+        leaveIfOnlyADownload()
         if var failure = NavigationFailure.from(error, url: userInitiatedURL ?? webView?.url) {
             if let why = RemotePages.shared.whyOff(failure.failingURL) { (failure.title, failure.message) = why }
             state.navigationFailure = failure
@@ -2434,10 +2531,11 @@ extension WebKitTab: WKUIDelegate {
             requestPeek(url)
             return nil
         }
+        let isPersons = consumeMenuOpen(navigationAction.request.url) || PopupBlocker.isUserInitiated(navigationAction, in: webView)
         // (2026-12-10 round 2) A window the page opens on its own needs the site's permission (`PopupBlocker`).
         if !consumeOpenOncePopup(navigationAction.request.url) {
             let decision = PopupBlocker.decide(
-                userInitiated: PopupBlocker.isUserInitiated(navigationAction, in: webView),
+                userInitiated: isPersons,
                 answer: PopupSiteSettings.current.answer(profile: profile, url: popupPageURL))
             switch decision {
             case .userInitiated: break
@@ -2460,12 +2558,12 @@ extension WebKitTab: WKUIDelegate {
         }
         if opensNewWindowsInPlace {
             // Peek / Little Arc have no tab strip: the new window's page replaces this one.
-            if PopupBlocker.isUserInitiated(navigationAction, in: webView) { downloadStarts.openedByPress() }
+            if isPersons { downloadStarts.openedByPress() }
             webView.load(navigationAction.request)
             return nil
         }
         let child = engine.makeRelatedTab(configuration: configuration, opener: self)
-        if PopupBlocker.isUserInitiated(navigationAction, in: webView) { child.downloadStarts.openedByPress() }
+        if isPersons { child.downloadStarts.openedByPress() }
         inheritAgentControl(to: child)
         // (Your Machines) Its first address may mean the other Mac this page comes from.
         if RemotePages.shared.site(of: webView.url) != nil { child.openedByPage = webView.url }
@@ -2589,7 +2687,7 @@ extension WebKitTab: WKUIDelegate {
     private func origin(of frame: WKFrameInfo) -> String {
         let origin = frame.securityOrigin
         if !origin.host.isEmpty { return origin.host }
-        return state.displayHost.isEmpty ? "This page" : state.displayHost
+        return state.pageHost.isEmpty ? "This page" : state.pageHost
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
