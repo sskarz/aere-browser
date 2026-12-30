@@ -232,9 +232,9 @@ final class AereSettingsTabsView: NSView {
         selectedPageID = id
         AereSettings.shared.setSelectedSettingsTab(selectedSectionID)
         let newScroller = scroller(for: id, page: view)
-        // (Under an Undo toast: changing the page doesn't take it away.)
-        if let toast = subviews.first(where: { $0 is ItemUndoToast }) {
-            addSubview(newScroller, positioned: .below, relativeTo: toast)
+        // (Under an Undo toast or a question: changing the page doesn't take it away.)
+        if let over = subviews.first(where: { $0 is ItemUndoToast || $0 is AgentAskingCardView }) {
+            addSubview(newScroller, positioned: .below, relativeTo: over)
         } else {
             addSubview(newScroller)
         }

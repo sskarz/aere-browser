@@ -183,6 +183,19 @@ final class TerminalPanelUnitTests: XCTestCase {
         XCTAssertTrue(isEmpty)
     }
 
+    /// `clear` takes the lines above away as well: the view has to follow, or it shows the place where they were.
+    func testClearLeavesNothingToScroll() throws {
+        source.terminals = [terminal(chat: chat)]
+        let panel = panel(), id = source.terminals[0].id, end = try XCTUnwrap(source.ends[id])
+        func scroller(in view: NSView) -> NSScroller? { view as? NSScroller ?? view.subviews.lazy.compactMap(scroller).first }
+        let bar = try XCTUnwrap(scroller(in: XCTUnwrap(panel.screens[id])))
+        end.say(RemoteTerminalWord.from(0, modes: "", live: 0))
+        end.send(Data((1...200).map { "\($0)\r\n" }.joined().utf8))
+        XCTAssertTrue(bar.isEnabled)
+        end.send(Data("\u{1B}[3J\u{1B}[H\u{1B}[2J".utf8))
+        XCTAssertFalse(bar.isEnabled)
+    }
+
     func testClosedOverADeadLine() {
         source.terminals = [terminal(chat: chat)]
         let panel = panel(), id = source.terminals[0].id
@@ -199,6 +212,20 @@ final class TerminalPanelUnitTests: XCTestCase {
         source.said = []
         panel.refresh()
         XCTAssertEqual(source.said, [])
+    }
+
+    /// Whoever just connected a device has Settings open, over the browser.
+    func testADevicesQuestionIsInTheWindowInFront() throws {
+        let settings = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
+        settings.isReleasedWhenClosed = false
+        defer { settings.close() }
+        let page = try XCTUnwrap(settings.contentView), browser = try XCTUnwrap(window.contentView)
+        XCTAssertIdentical(RemoteHostGrants.place(browser: browser, settings: page, order: [settings, window]), page)
+        XCTAssertIdentical(RemoteHostGrants.place(browser: browser, settings: page, order: [window, settings]), browser)
+        XCTAssertIdentical(RemoteHostGrants.place(browser: browser, settings: page, order: [window]), browser, "Settings is closed")
+        XCTAssertIdentical(RemoteHostGrants.place(browser: nil, settings: page, order: [settings]), page)
+        XCTAssertIdentical(RemoteHostGrants.place(browser: browser, settings: nil, order: [window]), browser)
+        XCTAssertNil(RemoteHostGrants.place(browser: nil, settings: nil, order: []))
     }
 
     func testEachPageRemembersItsDrawer() {

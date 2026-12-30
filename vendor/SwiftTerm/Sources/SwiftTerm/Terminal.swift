@@ -3383,6 +3383,9 @@ open class Terminal {
                 buffer.linesTop = 0
                 buffer.yBase = max (buffer.yBase - scrollBackSize, 0)
                 buffer.yDisp = max (buffer.yDisp - scrollBackSize, 0)
+                // (Aere) The view scrolls by itself: else it goes on showing the place that is gone.
+                updateFullScreen ()
+                tdel?.scrolled (source: self, yDisp: buffer.yDisp)
             }
             break;
         default:

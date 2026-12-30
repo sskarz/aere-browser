@@ -34,6 +34,8 @@ final class RemoteHostGrants {
     private(set) var asking: Asking?
     private(set) var shownCard: RemoteGrantCardView?
     private var timeout: DispatchWorkItem?
+    /// While the card is up: which window is in front.
+    private var observers: [NSObjectProtocol] = []
     private var saidNo: [String: RemoteGrantAsk] = [:]
     /// Questions of a device that got no yes, and until when it may not ask again: a device somebody else holds could go on asking
     /// until a card is pressed by mistake.
@@ -114,6 +116,12 @@ final class RemoteHostGrants {
         saidNo[device] = nil
         asking = Asking(device: device, name: known.name, oldName: known.oldName, isPhone: known.isPhone, ask: ask, picked: has.adding(ask))
         showCard()
+        observers = [NSWindow.didBecomeKeyNotification, NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification].map {
+            // (A moment later: which one is in front then.)
+            NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { RemoteHostGrants.shared.windowsChanged() } }
+            }
+        }
         let work = DispatchWorkItem { MainActor.assumeIsolated { self.answer(nil) } }
         timeout = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTimeout, execute: work)
@@ -163,6 +171,8 @@ final class RemoteHostGrants {
         timeout?.cancel()
         timeout = nil
         asking = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         shownCard?.onAnswer = nil
         shownCard?.removeFromSuperview()
         shownCard = nil
@@ -170,27 +180,35 @@ final class RemoteHostGrants {
 
     // MARK: The card
 
-    /// As with a device that wants to connect: in a window that is there, or in the next one that opens.
-    func windowsChanged() {
-        guard asking != nil else { return }
-        if let card = shownCard, !AereAppController.shared.browserControllers.contains(where: { RemoteHost.canShow($0) && $0.window === card.window }) {
-            card.onAnswer = nil
-            card.removeFromSuperview()
-            shownCard = nil
-        }
-        showCard()
-    }
+    /// The question is in the window in front, and in the next one that opens where there is none.
+    func windowsChanged() { showCard() }
 
     private func showCard() {
-        guard let asking, shownCard == nil, let browser = RemoteHost.browserForCard else { return }
-        let card = RemoteGrantCardView(asking, offers: Self.offers)
+        guard let asking else { return }
+        let settings = AereAppController.shared.settingsController
+        guard let place = Self.place(browser: RemoteHost.browserForCard?.rootView, settings: settings?.tabsView, order: NSApp.orderedWindows.filter { $0.isVisible && $0.isOnActiveSpace }) else {
+            shownCard?.removeFromSuperview()
+            return
+        }
+        guard shownCard?.superview !== place else { return }
+        // (The same card: what was picked on it stays. Its buttons wait again.)
+        let card = shownCard ?? RemoteGrantCardView(asking, offers: Self.offers)
         card.onAnswer = { [weak self] in self?.answer($0) }
-        card.frame = browser.rootView.bounds
-        browser.rootView.addSubview(card, positioned: .above, relativeTo: nil)
+        card.restartGuard()
+        card.frame = place.bounds
+        place.addSubview(card, positioned: .above, relativeTo: nil)
         card.needsLayout = true
         card.layoutSubtreeIfNeeded()
         card.comeIn()
         shownCard = card
+    }
+
+    /// Settings stays open after a device was connected, over the browser's window: a question behind it is one nobody sees.
+    /// `order`: the windows on the screen, the one in front first.
+    static func place(browser: NSView?, settings: NSView?, order: [NSWindow]) -> NSView? {
+        guard let settings, let front = order.firstIndex(where: { $0 === settings.window }) else { return browser }
+        guard let browser, let behind = order.firstIndex(where: { $0 === browser.window }) else { return settings }
+        return front < behind ? settings : browser
     }
 
     func resetForTests() {
