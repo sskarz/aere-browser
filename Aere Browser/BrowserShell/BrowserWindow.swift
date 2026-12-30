@@ -197,12 +197,13 @@ final class BrowserWindow: NSWindow {
         return true
     }
 
-    /// The page has the focus, or a button of the card over it ("Try Again"), which takes it.
+    /// The page has the focus, or a button of the card in its place ("Try Again"), which takes it. A dialog or a banner is no
+    /// such card: the page's question is answered first.
     static func isAtPage(_ responder: NSResponder?) -> Bool {
         if responder is AereWebView { return true }
         var view = (responder as? NSButton)?.superview
         while let above = view, !(above is TabNoticeView) { view = above.superview }
-        return view != nil
+        return (view as? TabNoticeView)?.content.coversPage == true
     }
 
     static func historyStep(for event: NSEvent) -> BrowserShortcut? {

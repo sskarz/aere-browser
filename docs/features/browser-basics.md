@@ -8,7 +8,7 @@ Printing is in [printing.md](printing.md), downloads in [downloads-menu.md](down
 | Thing | How | Where |
 |---|---|---|
 | Next / previous tab | ⇧⌘] / ⇧⌘[ (Safari) and ⌥⌘→ / ⌥⌘← (Chrome) beside Aere's own keys. They aren't shown and nobody's conflict: a shortcut that is given one of them has it, and they stop once the person chose other keys for Next Tab | `BrowserShortcut.familiarKeys`, `ShortcutBindings.shortcut(for:)` |
-| Back / forward | ⌘← / ⌘→, only when the page itself didn't use the key (in a field it moves the cursor), and a mouse's side buttons. In a Paper Plane they are about its own page, as ⌘R, ⌘[ and ⌘. are; before, those went to the window behind it | `BrowserWindow.keyDown`, `takesSideButton`, `historyStep` |
+| Back / forward | ⌘← / ⌘→, only when the page itself didn't use the key (in a field it moves the cursor), and a mouse's side buttons. In a Paper Plane and in a Fold they are about its own page, as ⌘R, ⌘[ and ⌘. are; before, those went to the window behind it | `BrowserWindow.keyDown`, `takesSideButton`, `historyStep` |
 | Open File… ⌘O | Web pages, PDFs, pictures, text, sound and video; each in a tab of its own. Opens a window when there is none | `OpenFile.swift`, `LocalFiles` |
 | A file dropped on a page | A page that takes files gets it. Where it doesn't, WebKit says "not here" and nothing happened; Aere opens it in a tab and the page stays | `AereWebView.answer`, `WebKitTab.openableFiles` |
 | Reload Ignoring Cache ⌥⌘R | Asks for everything again. It was in Developer Mode only | `hardReload()` |

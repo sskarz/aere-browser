@@ -241,7 +241,7 @@ extension BrowserWindowController {
 
     /// The page from the server again, nothing from the cache.
     func hardReload() {
-        guard let tab = selectedTab as? WebKitTab else { return AereSound.beep() }
+        guard let tab = frontTab as? WebKitTab else { return AereSound.beep() }
         devMode.hardReloads += 1
         tab.reload(ignoringCache: true)
     }

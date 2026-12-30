@@ -452,6 +452,54 @@ extension BrowserShellE2ETests {
         XCTAssertEqual(tab.state.displayTitle, "Basics 1")
     }
 
+    /// Back, forward and reload are about the page on top, also when that one didn't open; and a step within the page under a
+    /// failed address takes the card away.
+    func testKeysAreAboutThePageInFront() async throws {
+        relaunchSession(storageID: nil)
+        registerBasicsPages()
+        let browser = try browser, window = try XCTUnwrap(browser.window)
+        let arrow: NSEvent.ModifierFlags = [.command, .function, .numericPad]
+        let tab = try await openTabAndWait(fixtureURL("/basics/page?n=1"))
+        tab.load(fixtureURL("/basics/page?n=2"))
+        let second = await waitForLoad(of: tab, title: "Basics 2")
+        XCTAssertTrue(second)
+
+        XCTAssertTrue(browser.showPeek(fixtureURL("/basics/page?n=5")))
+        let card = try XCTUnwrap(browser.peek?.tab)
+        let shown = await waitForLoad(of: card, title: "Basics 5")
+        XCTAssertTrue(shown)
+        card.load(fixtureURL("/basics/page?n=6"))
+        let next = await waitForLoad(of: card, title: "Basics 6")
+        XCTAssertTrue(next)
+        card.load(try XCTUnwrap(URL(string: "http://exampel.invalid/there")))
+        let failed = await waitUntil(timeout: 20) { card.state.navigationFailure != nil && window.firstResponder is NSButton }
+        XCTAssertTrue(failed)
+        driver.pressKey("\u{F702}", keyCode: 123, modifiers: arrow, in: window)
+        XCTAssertNil(card.state.navigationFailure)
+        XCTAssertEqual(card.state.shownURL?.query(), "n=6", "To the page under the card")
+        _ = browser.perform(.back)
+        let back = await waitForLoad(of: card, title: "Basics 5")
+        XCTAssertTrue(back)
+        _ = browser.perform(.forward)
+        let forward = await waitForLoad(of: card, title: "Basics 6")
+        XCTAssertTrue(forward)
+        XCTAssertEqual(tab.state.title, "Basics 2", "The page behind stays where it is")
+        browser.dismissOverlay()
+
+        // A step within the page.
+        let web = try webView(of: tab)
+        _ = try await evaluateJavaScript("history.pushState({}, '', '#there'); 0", in: web)
+        let stepped = await waitUntil { web.backForwardList.currentItem?.url.fragment() == "there" }
+        XCTAssertTrue(stepped)
+        tab.load(try XCTUnwrap(URL(string: "http://exampel.invalid/there")))
+        let failedAgain = await waitUntil(timeout: 20) { tab.state.navigationFailure != nil && !tab.state.isLoading }
+        XCTAssertTrue(failedAgain)
+        let item = try XCTUnwrap(web.backForwardList.backItem)
+        (tab as? WebKitTab)?.go(to: item)
+        let left = await waitUntil { tab.state.navigationFailure == nil && web.url?.fragment() == nil && web.url?.query() == "n=2" }
+        XCTAssertTrue(left, "The card doesn't stay over the page")
+    }
+
     func testATabWithoutAPageIsTriedAgainOrGoes() async throws {
         relaunchSession(storageID: nil)
         registerBasicsPages()

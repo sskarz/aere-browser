@@ -1421,7 +1421,7 @@ final class TabPaneView: FlippedView {
         noticeView = nil
         guard let notice else {
             // (Basics) The keyboard goes back to the page: else no key reaches it until a click.
-            if hadFocus, let page = hostedContent, page.window != nil { window?.makeFirstResponder(page) }
+            if hadFocus, let window, let page = hostedContent, page.window === window { window.makeFirstResponder(page) }
             return
         }
 

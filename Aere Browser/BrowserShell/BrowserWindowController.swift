@@ -1021,6 +1021,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     // MARK: Peek
 
+    /// (Basics) What the keys for going back and forward, reloading and stopping are about: the page in the card, not the one
+    /// it lies over.
+    var frontTab: BrowserTabHandle? { peek?.tab ?? selectedTab }
+
     /// Opens `url` in a Peek card on the current Space's profile (replacing any open Peek).
     @discardableResult
     func showPeek(_ url: URL, from itemID: UUID? = nil) -> Bool {
@@ -3594,13 +3598,13 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .removeSplitPane: removeFocusedFromSplit()
         case .toggleSidebar: toggleSidebar()
         case .goToSidebar: goToSidebar()
-        case .reload: selectedTab?.reload()
+        case .reload: frontTab?.reload()
         case .hardReload: hardReload()
         case .stop:
             // (M18) ⌘. on an agent-controlled tab stops the agent first (Agents/Sessions answers).
-            if !AgentInputHooks.stop(selectedTab) { selectedTab?.stopLoading() }
-        case .back: selectedTab?.goBack()
-        case .forward: selectedTab?.goForward()
+            if !AgentInputHooks.stop(frontTab) { frontTab?.stopLoading() }
+        case .back: frontTab?.goBack()
+        case .forward: frontTab?.goForward()
         case .recentTabs: tabSwitcher.begin(step: 1)
         case .recentTabsBackward: tabSwitcher.begin(step: -1)
         case .duplicateTab: duplicateSelectedTab()

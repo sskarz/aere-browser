@@ -837,7 +837,16 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             state.navigationFailure = nil
             return syncState()
         }
-        if webView?.canGoBack == true { webView?.goBack() }
+        guard webView?.canGoBack == true else { return }
+        leaveFailure()
+        webView?.goBack()
+    }
+
+    /// (Basics) A step within the same page (`#there`, `pushState`) starts no load that would take the card away.
+    private func leaveFailure() {
+        guard state.navigationFailure != nil else { return }
+        state.navigationFailure = nil
+        syncState()
     }
 
     /// (Basics) Straight to a page of the list the Back and Forward buttons show.
@@ -846,6 +855,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         stopRequestedAt = nil
         abandonHTTPAuth()
         cancelledHTTPAuthSpaces.removeAll()
+        leaveFailure()
         webView?.go(to: item)
     }
 
@@ -854,7 +864,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         stopRequestedAt = nil
         abandonHTTPAuth()
         cancelledHTTPAuthSpaces.removeAll()
-        if webView?.canGoForward == true { webView?.goForward() }
+        guard webView?.canGoForward == true else { return }
+        leaveFailure()
+        webView?.goForward()
     }
 
     func reload() { reload(ignoringCache: false) }
