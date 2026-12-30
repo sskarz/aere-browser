@@ -594,28 +594,36 @@ final class AgentPaneView: ScribbleDrawnView {
 
     /// Opens `newMenu` above `anchor` (a button in the pane), closing any other.
     func openMenu(_ newMenu: AgentPaneMenuView, from anchor: NSView) {
-        // (One that opens another in its place: it stands there at once, where the next press may already go, and only its ink comes.)
-        let replaces = popUpMenu != nil && menuAnchor === anchor
-        closeMenu(isReplaced: replaces)
+        // (One that opens another in its place: it stands there at once, under the picture of the last one, which fades. The next press
+        // may already go to it, and the place is never empty, however long the new one takes to draw.)
+        let replaced = menuAnchor === anchor ? popUpMenu : nil
+        if let replaced { addSubview(newMenu, positioned: .below, relativeTo: replaced) }
+        closeMenu(isReplaced: replaced != nil)
         popUpMenu = newMenu
         menuAnchor = anchor
         menuShield.frame = bounds
-        addSubview(menuShield)
-        addSubview(newMenu)
+        if replaced != nil {
+            addSubview(menuShield, positioned: .below, relativeTo: newMenu)
+        } else {
+            addSubview(menuShield)
+            addSubview(newMenu)
+        }
         (anchor as? AgentPanePillButton)?.isOpen = true
         (anchor as? AgentPaneLinkButton)?.isOpen = true
         placeMenu()
         cue.covered(by: cue.convert(newMenu.frame, from: self))
-        if !AereTheme.reduceMotion {
+        if replaced != nil {
+            newMenu.displayIfNeeded()
+        } else if !AereTheme.reduceMotion {
             // Rises from its button.
             newMenu.alphaValue = 0
             let final = newMenu.frame
-            if !replaces { newMenu.frame = final.offsetBy(dx: 0, dy: 6) }
+            newMenu.frame = final.offsetBy(dx: 0, dy: 6)
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.14
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 newMenu.animator().alphaValue = 1
-                if !replaces { newMenu.animator().frame = final }
+                newMenu.animator().frame = final
             }
         }
     }
