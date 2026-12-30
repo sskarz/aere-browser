@@ -22,7 +22,7 @@ final class AgentPaneAnswersRow: AgentPaneRowView {
 
     private static let pad: CGFloat = 12
     private static let textX: CGFloat = 36
-    private static let headHeight: CGFloat = 36
+    private var headHeight: CGFloat { style.room(36) }
     private static let shortTopic = 40
 
     override init(entry: AgentPaneEntry) {
@@ -47,6 +47,11 @@ final class AgentPaneAnswersRow: AgentPaneRowView {
         if !isSame { apply() }
     }
 
+    override func restyle() {
+        super.restyle()
+        apply()
+    }
+
     /// "You answered Codex", or that they skipped every question.
     static func title(agent: String, answers: [AgentPaneCard.Answered]) -> String {
         guard answers.allSatisfy(\.isSkipped) else { return "You answered \(agent)" }
@@ -58,14 +63,15 @@ final class AgentPaneAnswersRow: AgentPaneRowView {
         isFolded = memory.map { $0.foldedAnswers.contains(entry.id) } ?? isFolded
         lines.forEach { $0.topic.removeFromSuperview(); $0.answer.removeFromSuperview() }
         lines = isFolded ? [] : answers.map { answered in
-            let topic = AgentPaneRowView.label(answered.topic, font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
+            let topic = AgentPaneRowView.label(answered.topic, font: AereTheme.nsBodyFont(size: style.sized(12.5)), swatch: .inkSecondary, selectable: false)
             let isGiven = !answered.isSkipped && !answered.words.isEmpty
-            let answer = AgentPaneRowView.label(AgentAttentionCaption.withoutMarks(answered.line), font: AereTheme.nsBodyFont(size: 12.5, weight: .medium),
+            let answer = AgentPaneRowView.label(AgentAttentionCaption.withoutMarks(answered.line), font: AereTheme.nsBodyFont(size: style.sized(12.5), weight: .medium),
                                                 swatch: isGiven ? .ink : .inkSecondary)
             addSubview(topic)
             addSubview(answer)
             return (topic, answer)
         }
+        heading.font = AereTheme.nsBodyFont(size: style.sized(13), weight: .semibold)
         heading.stringValue = Self.title(agent: agent, answers: answers)
         ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue)
         setAccessibilityValue(answers.map { "\($0.topic): \($0.line)" }.joined(separator: "\n"))
@@ -94,17 +100,17 @@ final class AgentPaneAnswersRow: AgentPaneRowView {
 
     private func measure(width: CGFloat, place: Bool) -> CGFloat {
         if place {
-            heading.frame = NSRect(x: Self.textX - 2, y: 9, width: max(20, width - Self.textX - 32), height: 18)
-            foldButton.frame = NSRect(x: 0, y: 0, width: width, height: Self.headHeight)
+            heading.frame = NSRect(x: Self.textX - 2, y: (headHeight - style.room(18)) / 2, width: max(20, width - Self.textX - 32), height: style.room(18))
+            foldButton.frame = NSRect(x: 0, y: 0, width: width, height: headHeight)
         }
-        guard !lines.isEmpty else { return Self.headHeight }
+        guard !lines.isEmpty else { return headHeight }
         // The topic beside its answer; above it in a narrow pane, or when it is a whole question (it had no short name).
         let inner = max(60, width - Self.textX - Self.pad)
         let isWide = inner >= 320 && lines.allSatisfy { $0.topic.stringValue.count <= Self.shortTopic }
         let topicWidth = isWide ? min(150, floor(inner * 0.34)) : inner
         let answerX = Self.textX + (isWide ? topicWidth + 12 : 0)
         let answerWidth = isWide ? inner - topicWidth - 12 : inner
-        var y = Self.headHeight
+        var y = headHeight
         for line in lines {
             let topicHeight = Self.textHeight(line.topic, width: topicWidth), answerHeight = Self.textHeight(line.answer, width: answerWidth)
             if place {
@@ -130,12 +136,12 @@ final class AgentPaneAnswersRow: AgentPaneRowView {
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         let seed = AereTheme.seed(for: "aere.card.\(entry.id)")
-        ctx.addPath(ScribblePen.checkmark(in: NSRect(x: Self.pad + 1, y: 11, width: 15, height: 13), seed: seed).cgPath)
+        ctx.addPath(ScribblePen.checkmark(in: NSRect(x: Self.pad + 1, y: headHeight / 2 - 7, width: 15, height: 13), seed: seed).cgPath)
         ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
         ctx.setLineWidth(AereTheme.marker)
         ctx.strokePath()
         let glyph: ScribbleGlyph = isFolded ? .chevronDown : .chevronUp
-        ctx.addPath(glyph.path(in: NSRect(x: bounds.width - 28, y: 10, width: 16, height: 16), seed: seed))
+        ctx.addPath(glyph.path(in: NSRect(x: bounds.width - 28, y: headHeight / 2 - 8, width: 16, height: 16), seed: seed))
         ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
         ctx.setLineWidth(1.5)
         ctx.strokePath()

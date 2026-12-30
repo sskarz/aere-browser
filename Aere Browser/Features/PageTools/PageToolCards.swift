@@ -418,6 +418,15 @@ final class ZoomIndicatorView: TransientCardView {
     /// The zoom it shows (the roll's direction).
     private var shownZoom: Double?
 
+    /// Shows it in a window or card of its own (a Fold, a Paper Plane, a web app): over `page`, in `host`'s coordinates.
+    static func show(zoom: Double, in host: NSView, over page: NSRect) {
+        let card = host.subviews.lazy.compactMap { $0 as? ZoomIndicatorView }.first ?? ZoomIndicatorView()
+        if card.superview == nil { host.addSubview(card) }
+        card.frame = NSRect(x: page.midX - size.width / 2, y: host.isFlipped ? page.minY + 14 : page.maxY - 14 - size.height,
+                            width: size.width, height: size.height)
+        card.show(zoom: zoom)
+    }
+
     func show(zoom: Double) {
         let text = "\(Int((zoom * 100).rounded())) %"
         let again = motor.isShowing

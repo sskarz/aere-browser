@@ -116,6 +116,7 @@ extension BrowserWindowController {
         // (2026-12-17) Leaving a project's page: its picture is taken now, at the claim, not in the landing frame.
         if showsProjectDesk, projectPageCapturedAtClaim != currentSpaceID {
             captureProjectPageForPush()
+            noteChatTypedIn()
             projectPageCapturedAtClaim = currentSpaceID
         }
         // The live page when the target has one, else the paper face (Easel, Note, Split View, start page): the push

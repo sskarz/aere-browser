@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Print</title>
+<!-- A page's own Print buttons (docs/features/iphone-browser.md, "Tests"). ?itself prints as it opens, ?often every second. -->
+<style>
+  body { margin: 24px; font: 17px/1.5 -apple-system, sans-serif; }
+  button { display: block; width: 100%; margin: 10px 0; padding: 14px; font: inherit; }
+  @media print { button { display: none; } }
+</style>
+<p>THE PAGE</p>
+<button onclick="print()">The page</button>
+<button onclick="print(); print(); print()">Three times</button>
+<button onclick="receipt()">A window that closes itself</button>
+<button onclick="framed()">A frame</button>
+<button onclick="framed('print.pdf')">A PDF in a frame</button>
+<button onclick="setTimeout(print, 7000)">In seven seconds</button>
+<script>
+  const words = name => `<!doctype html><title>${name}</title><p>${name}</p>`;
+  function receipt() {
+    const other = open('', 'receipt');
+    other.document.write(words('A RECEIPT'));
+    other.document.close();
+    other.print();
+    other.close();
+  }
+  function framed(file) {
+    const frame = document.createElement('iframe');
+    frame.style.display = 'none';
+    if (file) frame.src = file; else frame.srcdoc = words('A FRAME');
+    frame.onload = () => frame.contentWindow.print();
+    document.body.append(frame);
+  }
+  if (location.search === '?itself') onload = () => print();
+  if (location.search === '?often') setInterval(print, 1000);
+</script>

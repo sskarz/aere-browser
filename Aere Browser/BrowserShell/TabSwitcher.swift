@@ -168,7 +168,7 @@ final class TabSwitcherController {
             guard let item = workspace.items[id] else { return nil }
             let space = item.spaceID.flatMap(workspace.space(_:))?.name ?? "Favorites"
             return TabSwitcherEntry(title: item.displayTitle, spaceName: space, kind: item.kind,
-                                    favicon: item.tab?.state.favicon, isCurrent: id == owner.selectedItemID)
+                                    favicon: item.tab?.state.shownIcon, isCurrent: id == owner.selectedItemID)
         }
     }
 

@@ -31,6 +31,8 @@ struct ProjectPageSnapshot {
         var size: CGSize
         var scale: CGFloat
         var dark: Bool
+        /// How big chats are drawn (⌘+ in another Space changes this one's too).
+        var chatZoom: CGFloat
         /// Nil: a chat outside projects.
         var projectID: UUID?
         /// That chat.
@@ -69,7 +71,8 @@ extension BrowserWindowController {
             chats.append("\(ObjectIdentifier(chat).hashValue) \(chat.phase) \(chat.entries.count) \(chat.isNaming) \(chat.title ?? "")")
         }
         return .init(page: .init(size: rootView.container.spacePushContentSize, scale: window?.backingScaleFactor ?? 1,
-                                 dark: AereTheme.Swatch.isDark(rootView.effectiveAppearance), projectID: project,
+                                 dark: AereTheme.Swatch.isDark(rootView.effectiveAppearance), chatZoom: AgentChatZoom.value,
+                                 projectID: project,
                                  plainChat: project == nil ? plain.map(ObjectIdentifier.init) : nil),
                      isChanging: isChanging, chats: chats.sorted())
     }

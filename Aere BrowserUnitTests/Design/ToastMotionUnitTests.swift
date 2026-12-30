@@ -82,6 +82,20 @@ final class ToastMotionUnitTests: AereUnitTestCase {
         XCTAssertEqual(struck("Removed “😀 emoji ” name”"), "“😀 emoji ”")
     }
 
+    /// Where a line is too narrow the name gives way, never what became of it.
+    func testAMessageThatIsTooLongKeepsItsEnd() {
+        func fitted(_ message: String, _ width: Double) -> String { M.fitted(message, width: width) { Double($0.count) } }
+        let moved = "Moved “Quarterly report of the garden.txt” to the Trash", changed = "Removed “date.txt”. The changed file stays."
+        XCTAssertEqual(fitted(moved, 60), moved)
+        XCTAssertEqual(fitted(moved, 34), "Moved “Quarterl….txt” to the Trash")
+        XCTAssertEqual(fitted(changed, 40), "Removed “dat…t”. The changed file stays.")
+        XCTAssertEqual(fitted(changed, 30), "The changed file stays.", "no room for any name")
+        XCTAssertEqual(fitted(moved, 20), moved, "cut off at its end by the label")
+        XCTAssertEqual(fitted("Deleted “A page with a long…” from History", 33), "Deleted “A page wi…” from History")
+        XCTAssertEqual(fitted("Cleared the list. The files stay.", 10), "Cleared the list. The files stay.")
+        XCTAssertEqual(fitted("Deleted “unfinished", 5), "Deleted “unfinished")
+    }
+
     func testGates() {
         typealias Plan = ToastMotion.Plan
         // The XCTest host: nothing moves unless the hook asks.

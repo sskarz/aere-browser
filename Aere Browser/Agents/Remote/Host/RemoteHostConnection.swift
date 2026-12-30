@@ -324,7 +324,7 @@ final class RemoteHostConnection {
             // In the order they came for that agent, and nothing else waits for them.
             guard isPhone, let host, RemoteHostPlugins.kind(agent) != nil else { return }
             carryOut(request, id, after: [host.plugins[agent]]) { host.plugins[agent] = $0 }
-        case .send, .answer, .approve, .card, .move, .register, .project, .newChat, .edit, .queue, .alerts, .tryAlert, .changeNote, .changeSetting, .artifactEdit:
+        case .send, .answer, .approve, .card, .move, .register, .project, .newChat, .chatFolder, .edit, .queue, .alerts, .tryAlert, .changeNote, .changeSetting, .artifactEdit:
             guard let id = request.pressID, let device, let host else { return }
             let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _, _, _) = request { host.picks[chat] } else { nil }
             carryOut(request, id, after: [host.work[device], pick]) { host.work[device] = $0 }

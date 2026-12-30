@@ -129,7 +129,7 @@ LittleArcPanel (NSPanel, aere.littleArcPanel) ── toolbar + TabPaneView
   - Search uses `WKWebView.find(_:configuration:)` with `wraps`, `backwards` and `caseSensitive`.
   - `WKFindResult` has only `matchFound`, so the "N of M" count comes from a short script that counts occurrences in `document.body.innerText`. The script runs in the Aere world (lesson #39).
   - A generation counter drops stale results while you type.
-- **Zoom** (⌘= / ⌘+ / ⇧⌘=, ⌘−, ⌘0):
+- **Zoom** (⌘= / ⌘+ / ⇧⌘=, ⌘−, ⌘0; what they act on beside a page is in `zoom.md`):
   - Zoom is stored per origin and per profile, steps through `zoomSteps`, and is applied with `WKWebView.pageZoom`.
   - `ZoomIndicatorView` (`aere.zoomIndicator`, value like `"125 %"`) briefly shows the level.
   - A tab picks up its origin's zoom on each commit (`tabDidCommitNavigation`).
@@ -144,7 +144,7 @@ LittleArcPanel (NSPanel, aere.littleArcPanel) ── toolbar + TabPaneView
   - Clear (`aere.downloadsClearButton`) drops finished items.
   - `DownloadCenter` is `@Observable` and watches `Progress`.
 - **Site permissions** (`aere.sitePermissionsButton` in the address pill):
-  - Camera and microphone requests come through `requestMediaCapturePermissionFor`. Location comes through `requestGeolocationPermissionFor` on macOS 27+ only, `@available` gated.
+  - Camera and microphone requests come through `requestMediaCapturePermissionFor`. Location comes through `requestGeolocationPermissionFor` on macOS 27, and through WebKit's older private question on macOS 26 ([what every browser has](browser-basics.md)).
   - A request first checks the remembered decision. If there is none, the tab shows the M3 prompt card, and only an answer the user actually gave is remembered (`TabPrompt.wasAnswered`). A prompt cancelled by a new navigation is not remembered.
   - `SitePermissionsCard` (`aere.sitePermissionsCard`) lists each remembered decision with a revoke button (`aere.sitePermissionRevoke.<perm>`) and the zoom with a reset button (`aere.sitePermissionReset.zoom`).
 - **Web Inspector** (⌥⌘I): `WebKitTab.showWebInspector()` calls the private `_inspector` → `show`. Both selectors are checked with `responds(to:)`. Under tests nothing is opened; the request is recorded in `engine.inspectorRequests` (lesson #44).
@@ -177,7 +177,7 @@ LittleArcPanel (NSPanel, aere.littleArcPanel) ── toolbar + TabPaneView
 | Esc | Close an overlay (Peek, reader, cards), then the find bar | `BrowserWindow.escapeHandler` in `sendEvent` |
 | ⌥⌘N | New Little Arc window | keyCode 45 (⌥ changes the character) |
 | ⌘F / ⌘G / ⇧⌘G | Find / next / previous | |
-| ⌘= ⌘+ ⇧⌘= / ⌘− / ⌘0 | Zoom in / out / reset | per origin and profile |
+| ⌘= ⌘+ ⇧⌘= / ⌘− ⇧⌘− / ⌘0 | Zoom in / out / reset | per origin and profile; agent chats too (`zoom.md`) |
 | ⇧⌘R | Reader | |
 | ⌥⌘I | Web Inspector | keyCode 34 |
 
@@ -254,7 +254,7 @@ All fixtures are generated in code. No binary files are checked in.
 ## 9. Known gaps
 
 - **Little Arc promotion across profiles reloads.** A live web view can't change `WKWebsiteDataStore`, so promoting into a Space with a different profile reopens the URL. Page state is lost; cookies come from the target profile.
-- **Geolocation prompts are untested.** The delegate method is macOS 27+ only (`@available`). The test host can't grant TCC location, and the simulated path covers only camera and microphone.
+- **A real location is untested in the suites.** The test host can't grant TCC location; the question itself is tested (`BrowserShellE2ETests+Basics`).
 - **Real camera/microphone grants are untested.** A real grant raises a TCC prompt on the host, so tests drive `WebKitTab.handlePermissionRequest` directly (lesson #43).
 - **The Web Inspector is not opened in tests.** It would open a window on the desktop, so tests check that the request was made, not that the inspector appeared.
 - **PiP relies on a private preference.** If a future WebKit drops `_allowsPictureInPictureMediaPlayback`, the guard skips it, PiP requests return `error:NotSupportedError`, and the PiP test fails loudly instead of passing silently.

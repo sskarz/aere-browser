@@ -147,7 +147,7 @@ enum ProjectDeletion {
     /// Looks at the project's threads and their copies (git answers for each copy).
     static func summary(of projectID: UUID) async -> Summary? {
         guard let project = AereProjects.project(projectID) else { return nil }
-        let copies = await uncommitted(in: worktrees(of: project, threads: threadKeys(in: projectID)))
+        let copies = await uncommitted(in: worktrees(of: project, threads: chatKeys(in: projectID)))
         let artifacts = await artifactSummary(of: projectID, profileID: project.profileID)
         var summary = Summary(projectID: projectID, name: project.name, threads: 0,
                               allowedRules: ProjectCoordinator.allowedKinds(in: projectID).count, working: 0, copies: copies,
@@ -178,6 +178,13 @@ enum ProjectDeletion {
 
     static func threadKeys(in projectID: UUID) -> Set<UUID> {
         Set(liveThreads(in: projectID).map(\.projectKey)).union(shownRecords(in: projectID).filter { $0.role == .thread }.map(\.key))
+    }
+
+    /// With its coordinator's.
+    private static func chatKeys(in projectID: UUID) -> Set<UUID> {
+        threadKeys(in: projectID)
+            .union(ProjectSpaces.allChats.filter { $0.projectSpaceID == projectID && $0.isCoordinator }.map(\.projectKey))
+            .union(ProjectChatStore.records(in: projectID).filter { $0.role == .coordinator }.map(\.key))
     }
 
     // MARK: What can't come back
@@ -252,7 +259,8 @@ enum ProjectDeletion {
         var workplace: AgentChatWorkplace?
     }
 
-    /// The worktrees of the threads in `keys`: each chat's own copy, or every copy in its workbench.
+    /// The worktrees of the threads in `keys`: each chat's own copy, or every copy in its workbench, and those of folders added to it.
+    /// A coordinator has only the last kind.
     static func worktrees(of project: AereProject, threads keys: Set<UUID>) -> [Worktree] {
         let folders = project.folders.map(\.url)
         var found: [Worktree] = []
@@ -264,8 +272,10 @@ enum ProjectDeletion {
                   AgentWorktrees.isWorktreeFolder(url), AgentWorktrees.entry(of: url, in: projects) != nil else { return }
             found.append(Worktree(label: label, url: url.standardizedFileURL, projects: projects, workplace: workplace))
         }
-        for chat in ProjectSpaces.allChats where chat.projectSpaceID == project.id && !chat.isCoordinator && keys.contains(chat.projectKey) {
-            let label = threadLabel(number: chat.projectThreadNumber, title: ProjectSpaces.title(of: chat))
+        for chat in ProjectSpaces.allChats where chat.projectSpaceID == project.id && keys.contains(chat.projectKey) {
+            let label = chat.isCoordinator ? "Coordinator" : threadLabel(number: chat.projectThreadNumber, title: ProjectSpaces.title(of: chat))
+            for copy in chat.addedFolders.compactMap(\.copy) { copy.copy.map { add($0, label, [copy.folder].compactMap { $0 } + folders, copy) } }
+            guard !chat.isCoordinator else { continue }
             let place = chat.workplace
             if let copy = place.copy { add(copy, label, [place.folder].compactMap { $0 } + folders, place) }
             for part in place.parts ?? [] where part.ownCopy {
@@ -277,11 +287,14 @@ enum ProjectDeletion {
                 add(entry, label, [part.folder] + folders, own)
             }
         }
-        for record in ProjectChatStore.records(in: project.id) where record.role == .thread && keys.contains(record.key) {
-            guard let cwd = record.cwd else { continue }
+        for record in ProjectChatStore.records(in: project.id) where keys.contains(record.key) {
+            let label = record.role == .coordinator ? "Coordinator" : threadLabel(number: record.number, title: record.title ?? "")
+            for copy in (record.folders ?? []).compactMap(\.copy) {
+                copy.copy.map { add($0, label, [copy.folder].compactMap { $0 } + folders, nil) }
+            }
+            guard record.role == .thread, let cwd = record.cwd else { continue }
             let folder = URL(fileURLWithPath: cwd, isDirectory: true)
             guard AgentWorktrees.isAereCopy(folder) else { continue }
-            let label = threadLabel(number: record.number, title: record.title ?? "")
             add(folder, label, folders, nil)
             // A workbench: the copies right inside it (never through its links).
             for inner in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isSymbolicLinkKey])) ?? []
@@ -550,7 +563,7 @@ enum ProjectDeletion {
     static func begin(_ summary: Summary, keepCopies: Bool, in window: NSWindow?) -> Bool {
         let id = summary.projectID
         guard let project = AereProjects.project(id), pending[id] == nil else { return false }
-        let worktrees = worktrees(of: project, threads: threadKeys(in: id))
+        let worktrees = worktrees(of: project, threads: chatKeys(in: id))
         let sessions = sessions(inProject: id)
         let chats = close(ProjectSpaces.allChats.filter { $0.projectSpaceID == id })
         AereProjects.setHidden(id, true)

@@ -49,6 +49,8 @@ final class AgentPaneDrafts {
     private var files: [Box: [AgentPaneCarriedFiles]] = [:]
     /// The folder picked for what waits in the plain new chat box.
     var folder: (url: URL, mode: AgentChatWorkplace.Mode)?
+    /// The folders added to what waits in a box.
+    private var folders: [Box: [AgentChatFolder]] = [:]
 
     func hasDraft(in box: Box) -> Bool { words[box] != nil || files[box]?.isEmpty == false }
     var isEmpty: Bool { words.isEmpty && files.values.allSatisfy(\.isEmpty) }
@@ -91,12 +93,24 @@ final class AgentPaneDrafts {
 
     func takeFiles(_ box: Box) -> [AgentPaneCarriedFiles] { files.removeValue(forKey: box) ?? [] }
 
+    /// They wait with the words and files of `box`: without any they were for that chat only.
+    func keepFolders(of chat: AgentPaneChat, in box: Box) {
+        guard hasDraft(in: box), !chat.folders.isEmpty else { return }
+        folders[box] = chat.folders.map(\.again)
+    }
+
+    /// For the box that starts next.
+    func putBy(_ list: [AgentChatFolder], in box: Box) { folders[box] = list.isEmpty ? nil : list }
+
+    func takeFolders(_ box: Box) -> [AgentChatFolder] { folders.removeValue(forKey: box) ?? [] }
+
     /// The window closes: nothing will take them.
     func drop() {
         files.values.joined().forEach { $0.discard() }
         files = [:]
         words = [:]
         folder = nil
+        folders = [:]
     }
 
     // MARK: Before Aere restarts by itself

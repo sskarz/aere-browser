@@ -264,16 +264,23 @@ struct SidebarTests {
         #expect(make().engineID == "duckDuckGo" && !make().suggests)
         #expect(browser.url(for: "two words")?.host() == "duckduckgo.com")
         #expect(browser.url(for: "example.com")?.host() == "example.com")
+        // Held words are looked for even where they are an address, on one line.
+        let held = browser.searchURL(forHeld: " example.com\n and  more ")
+        #expect(held?.host() == "duckduckgo.com" && held?.query()?.contains("example.com") == true && held?.query()?.contains("0A") == false)
+        #expect(browser.searchURL(forHeld: " \n ") == nil)
+        #expect((browser.searchURL(forHeld: String(repeating: "a", count: 5000))?.absoluteString.count ?? 0) < 1100)
     }
 }
 
 struct PageRulesTests {
-    @Test func otherAppsOnlyAfterAPress() {
+    @Test func otherAppsOnlyAfterAPress() throws {
         #expect(PhonePageRules.answer(for: url("https://a.example/"), isTouched: false) == .load)
         #expect(PhonePageRules.answer(for: url("mailto:a@b.example"), isTouched: true) == .ask(url("mailto:a@b.example")))
         #expect(PhonePageRules.answer(for: url("someapp://x"), isTouched: false) == .refuse)
         #expect(PhonePageRules.answer(for: url("FILE:///etc/passwd"), isTouched: true) == .refuse)
         #expect(PhonePageRules.answer(for: nil, isTouched: true) == .refuse)
+        let empty = try #require(URLComponents().url)
+        #expect(PhonePageRules.answer(for: empty, isTouched: false) == .load, "window.open('')")
     }
 
     @Test func otherAppsHandOverWebPagesOnly() {

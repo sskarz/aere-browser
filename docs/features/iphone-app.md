@@ -93,6 +93,7 @@ By Bluetooth or a cable (`Shared/RealKeyboard.swift`, `Shortcuts`). None of it i
 | ⌘1, ⌘2, ⌘3, ⌘[ | Chats, Projects, Needs you; back |
 | ⌘. | Stop, which asks first |
 | ⌘, | Settings |
+| ⌘+, ⌘−, ⌘0 | larger words, smaller, as iOS has them (`zoom.md`) |
 | Esc | closes what lies over the page, then ends the writing |
 | In a question: 1 to 9, Return | picks an answer, sends it |
 | In what wants to be allowed: ⌘Return | Allow. Return alone does nothing there |
@@ -170,8 +171,9 @@ And in the app:
   person's defaults applied (`AgentPaneOptionsMemory.predicted`), for a chat that is there what its chips show on the Mac. It travels apart from the
   chat (`RemoteEvent.options`) and only when it changed, since some agents list hundreds of models. A pick shows at once and goes back if the Mac
   refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, and a message to that chat waits for it (`RemoteHost.picks`). As on the
-  Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Mac and
-  folder stay once a chat has started. [Another agent can go on](earlier-chat-and-memory.md#aere-agents-on-iphone), in a project's threads and with its coordinator too.
+  Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. The Mac
+  and the folder a chat began in stay. More folders come and go in any chat, behind + in the box *(2026-12-29,
+  `RemoteRequest.chatFolder`, `RemoteChatState.folders`, [what they do](agent-chats-and-folders.md))*: only those the Mac's own list shows a phone. [Another agent can go on](earlier-chat-and-memory.md#aere-agents-on-iphone), in a project's threads and with its coordinator too.
   The mode's chip opens a list of its own, "What Codex may do", with the symbols and words the Mac has; those only the Mac may pick stand there too, dimmed.
   In the message box the thinking level stands beside the model by its own name, never as bars: those were read as the phone's signal. The agent's own
   default isn't named. Where it's narrow the arrows go first, then the level, and the model's name last.

@@ -118,6 +118,7 @@ final class FakePaneChatClient: AgentChatClient {
                                       canListSessions: history != nil, canLoadSessions: history != nil)
         info.canDeleteSessions = history != nil && deletesSessions
         info.acceptsAdditionalDirectories = acceptsAdditionalDirectories
+        info.changesFolders = acceptsAdditionalDirectories
         info.acceptsInstructions = acceptsInstructions
         info.steering = steering
         return info
@@ -125,6 +126,14 @@ final class FakePaneChatClient: AgentChatClient {
 
     /// (Project skills) Whether it takes extra roots, as Claude Code and Antigravity do.
     var acceptsAdditionalDirectories = true
+    /// The folders it was given while the chat went on, each time all of them.
+    private(set) var folderChanges: [[URL]] = []
+    func changeFolders(_ folders: [URL]) async throws -> AgentChatFolderChange {
+        guard !closed else { throw AgentChatError.closed }
+        guard acceptsAdditionalDirectories, !inTurn else { throw AgentChatError.protocolError("not now") }
+        folderChanges.append(folders)
+        return AgentChatFolderChange(options: offeredOptions)
+    }
     /// (Project instructions) Whether it takes words to add to its own instructions, as every agent but an old one does.
     var acceptsInstructions = true
 
@@ -858,6 +867,8 @@ extension AgentPaneE2ETests {
         let savedKeys = AgentPaneServices.keys
         AgentPaneServices.launcher = launcher
         AgentPaneServices.keys = keys
+        // Chats don't take turns because this Mac is short of memory; a test of that says so itself (`setPressure`).
+        AgentRunSlots.shared.kernelLevelOverride = { .normal }
         // The folders of chats without one: never among the real ones of this Mac.
         let chatFolders = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-chats-\(UUID().uuidString)", isDirectory: true)
         AgentChatFolders.rootOverride = chatFolders
@@ -951,17 +962,46 @@ extension AgentPaneE2ETests {
         return try XCTUnwrap(driver.findView(identifier: id, in: window), "no \(id)")
     }
 
-    /// Opens a composer menu (`add`, `model`, `options`, `agent`) or one of the folder line's under the box (`workIn` in a new
-    /// chat, `folder` in a started one, `workMode`) by a real click on its button; returns the menu.
+    /// Opens a composer menu (`add`, `model`, `options`, `agent`), or + ▸ Folder (`workIn`), by real clicks; returns the menu.
     @discardableResult
     func paneOpenMenu(_ name: String, in window: NSWindow) throws -> AgentPaneMenuView {
         if let open = driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView, open.name == name { return open }
-        let button = ["agent": "agentChip", "model": "modelChip", "workIn": "workplace", "folder": "workplace", "workMode": "workplace.mode"][name] ?? name
-        paneClick(try paneFind("aere.agentPane.\(button)", in: window), in: window)
+        if name == "workIn" {
+            try paneOpenMenu("add", in: window)
+            paneClick(try paneFind("aere.agentPane.add.folder", in: window), in: window)
+        } else {
+            let button = ["agent": "agentChip", "model": "modelChip"][name] ?? name
+            paneClick(try paneFind("aere.agentPane.\(button)", in: window), in: window)
+        }
         window.layoutIfNeeded()
         let menu = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView, "the \(name) menu opened")
         XCTAssertEqual(menu.name, name)
         return menu
+    }
+
+    /// + ▸ Folder ▸ one of the chat's folders: that folder's own page, by real clicks.
+    @discardableResult
+    func paneOpenFolderPage(_ folder: String, in window: NSWindow) throws -> AgentPaneMenuView {
+        let row = try XCTUnwrap(try paneOpenMenu("workIn", in: window).rows.first { $0.item.isOn && $0.item.title == folder }, "\(folder) is the chat's")
+        paneClick(row, in: window)
+        window.layoutIfNeeded()
+        let page = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView)
+        XCTAssertEqual(page.name, "folder")
+        return page
+    }
+
+    /// The folders + ▸ Folder ticks: the chat's.
+    func paneFolders(of controller: BrowserWindowController) throws -> [String] {
+        let window = try XCTUnwrap(controller.window)
+        defer { controller.agentPaneController.view?.closeMenu() }
+        return try paneOpenMenu("workIn", in: window).rows.filter(\.item.isOn).map(\.item.title)
+    }
+
+    /// `AgentPaneController.testFolderPanelResult` picked in the folder panel, and the menu it comes back to closed: a new chat then starts
+    /// again there.
+    func panePickFolder(_ controller: BrowserWindowController) {
+        controller.agentPaneController.chooseFolder()
+        controller.agentPaneController.view?.closeMenu()
     }
 
     /// What the working mark says the agent does (nil while hidden).

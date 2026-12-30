@@ -30,6 +30,15 @@ struct KeyTests {
         #expect(source.contains(#"case .selectSpace(let n): return [KeyCombo("\(n)", .control)]"#))
         #expect(Set(PhoneKey.all) == Set(names.map(\.0) + [.settings] + (1...9).flatMap { [.tab($0), .space($0)] }))
     }
+    @Test func otherBrowsersKeysAreTheMacs() throws {
+        let root = (0..<5).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+        let source = try String(contentsOf: root.appending(path: "Aere Browser/Features/Shortcuts/ShortcutBindings.swift"), encoding: .utf8)
+        for (key, name) in [(PhoneKey.nextTab, "nextTab"), (.previousTab, "previousTab")] {
+            let line = try #require(source.split(separator: "\n").first { $0.contains("KeyCombo(") && $0.hasSuffix("]): .\(name),") }, "the Mac has none for \(name)")
+            #expect(key.familiar.map(written) == combos(in: String(line)), "\(name)")
+        }
+        #expect(PhoneKey.all.filter { !$0.familiar.isEmpty } == [.nextTab, .previousTab])
+    }
     private func written(_ stroke: PhoneKey.Stroke) -> String {
         "\(stroke.key)" + (stroke.command ? " command" : "") + (stroke.control ? " control" : "") + (stroke.option ? " option" : "") + (stroke.shift ? " shift" : "")
     }
@@ -42,7 +51,7 @@ struct KeyTests {
     }
 
     @Test func noKeyDoesTwoThings() {
-        let strokes = PhoneKey.all.flatMap(\.strokes)
+        let strokes = PhoneKey.all.flatMap { $0.strokes + $0.familiar }
         #expect(Set(strokes).count == strokes.count)
         // (Without one of these it would be a letter in a field.)
         #expect(strokes.allSatisfy { $0.command || $0.control })

@@ -152,6 +152,19 @@ nonisolated extension ManagedItems {
             sources: [.row("ProjectFolderRowView"), .row("ProjectContextListRowView")]
         ),
         .init(
+            name: "Folder of a chat",
+            found: "+ in the message box, then Folder: the chat’s are on top, ticked.",
+            made: "Pick one there, or Open a Folder….",
+            opened: "Click it: its own page has Show in Finder.",
+            renamed: nil,
+            closed: nil,
+            removed: "Remove on its page. The folder itself stays, and so does the one a chat began in.",
+            removal: .nothingLost(because: "It stays in the same list, a click from coming back."),
+            sources: [],
+            noSource: "Kept with its chat; a line of the + menu.",
+            noRow: "It is a line of a menu."
+        ),
+        .init(
             name: "Instructions of a project",
             found: "At the top of the project’s Context tab.",
             made: "Click there: the project’s settings open, with a box to write them in.",

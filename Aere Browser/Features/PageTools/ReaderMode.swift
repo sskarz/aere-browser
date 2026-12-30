@@ -48,7 +48,36 @@ extension ReaderContent {
 /// The Reader card: the article's title, then the text in a scroll view. (Reading round 2026-12-10) A Listen button
 /// (`aere.readerListenButton`) reads the article aloud; while its page is being read, the sentence being spoken is
 /// underlined in red (`markedRange`).
-final class ReaderCard: OverlayCardView {
+final class ReaderCard: OverlayCardView, ZoomingCard {
+    /// ⌘+ and ⌘− in it: one size for all articles, kept across launches.
+    static let zoomKey = "aere.reader.zoom"
+    private static var zoom: Double {
+        let kept = AereSettings.shared.defaults.double(forKey: zoomKey)
+        return kept.isFinite && kept > 0 ? min(max(kept, Workspace.zoomSteps.first!), Workspace.zoomSteps.last!) : 1
+    }
+
+    func stepZoom(_ direction: Int) -> Double {
+        let next = Workspace.zoomStep(direction, from: Self.zoom)
+        guard next != Self.zoom else { return next }
+        AereSettings.shared.defaults.set(next == 1 ? nil : next, forKey: Self.zoomKey)
+        // (The reader stays at the same part of the article.)
+        let clip = scrollView.contentView, before = textView.frame.height
+        let read = before > clip.bounds.height ? clip.bounds.minY / before : 0
+        drawBody()
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: read * textView.frame.height), size: clip.bounds.size)).origin)
+        scrollView.reflectScrolledClipView(clip)
+        return next
+    }
+
+    private func drawBody() {
+        textView.textStorage?.setAttributedString(content.attributedBody().sized(by: Self.zoom))
+        let marked = markedRange
+        markedRange = nil
+        mark(marked)
+    }
+
     let content: ReaderContent
     let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.readerCloseButton", label: "Close Reader")
     let listenButton = ScribbleIconButton(glyph: .speaker, identifier: "aere.readerListenButton", label: "Listen to Page")
@@ -78,7 +107,7 @@ final class ReaderCard: OverlayCardView {
         textView.isVerticallyResizable = true
         textView.autoresizingMask = [.width]
         ScribbleLabels.identify(textView, "aere.readerText")
-        textView.textStorage?.setAttributedString(content.attributedBody())
+        textView.textStorage?.setAttributedString(content.attributedBody().sized(by: Self.zoom))
         scrollView.documentView = textView
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
@@ -114,10 +143,7 @@ final class ReaderCard: OverlayCardView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        textView.textStorage?.setAttributedString(content.attributedBody())
-        let marked = markedRange
-        markedRange = nil
-        mark(marked)
+        drawBody()
     }
 
     override func viewDidMoveToWindow() {

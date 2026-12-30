@@ -248,7 +248,8 @@ enum ProjectInbox {
             chat.resolvesWhenTurnEnds = false
             if outcome == .finished, background != .running {
                 Task { @MainActor [weak chat] in
-                    guard let chat, chat.phase == .ready, !chat.needsAnswer, !chat.isBusy,
+                    // (It rests already when a folder was taken out of it meanwhile.)
+                    guard let chat, chat.phase == .ready || chat.phase == .resting, !chat.needsAnswer, !chat.isBusy,
                           chat.queuedMessages.isEmpty, let owner = ProjectSpaces.controller(of: chat) else { return }
                     owner.resolveThread(chat, note: ProjectThreadResolving.markedDone)
                 }

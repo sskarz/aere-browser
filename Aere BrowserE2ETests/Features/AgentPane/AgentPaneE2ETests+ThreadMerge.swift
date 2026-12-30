@@ -155,7 +155,6 @@ extension AgentPaneE2ETests {
     func testManyBranchesThatClashLeaveEveryReportInTheNotes() async throws {
         _ = paneRig()
         useTestCopies()
-        AgentRunSlots.shared.kernelLevelOverride = { .normal }
         let many = 12
         let git = try makeGitProject("merge-many")
         let (controller, _, space, _) = try coordinatorProject("merge-many-coord")

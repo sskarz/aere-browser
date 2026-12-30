@@ -98,12 +98,14 @@ final class AgentQuestionChoiceButton: ScribbleNSButton {
     /// The arrow keys or its number are on it: Return picks it.
     var isMarked = false { didSet { if isMarked != oldValue { needsDisplay = true } } }
 
-    private static let labelFont = AereTheme.nsBodyFont(size: 13.5, weight: .semibold)
-    private static let detailFont = AereTheme.nsBodyFont(size: 12)
-    private static let tagFont = AereTheme.nsBodyFont(size: 10.5, weight: .semibold)
+    /// How big the chat is drawn: the words grow, the key stays.
+    var scale: CGFloat = 1 { didSet { if scale != oldValue { needsDisplay = true } } }
+    private var labelFont: NSFont { AereTheme.nsBodyFont(size: 13.5 * scale, weight: .semibold) }
+    private var detailFont: NSFont { AereTheme.nsBodyFont(size: 12 * scale) }
+    private var tagFont: NSFont { AereTheme.nsBodyFont(size: 10.5 * scale, weight: .semibold) }
     private static let tag = "Recommended"
-    private static let tagHeight: CGFloat = 17
-    private static var tagWidth: CGFloat { ceil((tag as NSString).size(withAttributes: [.font: tagFont]).width) + 14 }
+    private var tagHeight: CGFloat { (17 * scale).rounded() }
+    private var tagWidth: CGFloat { ceil((Self.tag as NSString).size(withAttributes: [.font: tagFont]).width) + 14 }
 
     init(_ choice: AgentChatQuestion.Choice, key: Key, identifier: String) {
         self.key = key
@@ -143,20 +145,21 @@ final class AgentQuestionChoiceButton: ScribbleNSButton {
                                                         options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
             return NSSize(width: min(room, ceil(found.width) + 1), height: ceil(found.height))
         }
-        let label = size(title, Self.labelFont)
+        let labelFont = labelFont, tagWidth = tagWidth, tagHeight = tagHeight
+        let label = size(title, labelFont)
         var words = Words(label: NSRect(origin: .zero, size: label), height: label.height)
         if isRecommended {
             // Beside a one-line label when it fits, else under it.
-            let oneLine = ceil((title as NSString).size(withAttributes: [.font: Self.labelFont]).width) + 1
-            if oneLine + 8 + Self.tagWidth <= room {
-                words.tag = NSRect(x: oneLine + 7, y: floor((label.height - Self.tagHeight) / 2), width: Self.tagWidth, height: Self.tagHeight)
+            let oneLine = ceil((title as NSString).size(withAttributes: [.font: labelFont]).width) + 1
+            if oneLine + 8 + tagWidth <= room {
+                words.tag = NSRect(x: oneLine + 7, y: floor((label.height - tagHeight) / 2), width: tagWidth, height: tagHeight)
             } else {
-                words.tag = NSRect(x: 0, y: label.height + 2, width: min(room, Self.tagWidth), height: Self.tagHeight)
-                words.height += Self.tagHeight + 4
+                words.tag = NSRect(x: 0, y: label.height + 2, width: min(room, tagWidth), height: tagHeight)
+                words.height += tagHeight + 4
             }
         }
         if !detail.isEmpty {
-            let below = size(detail, Self.detailFont)
+            let below = size(detail, detailFont)
             words.detail = NSRect(x: 0, y: words.height + 1, width: room, height: below.height)
             words.height += below.height + 1
         }
@@ -171,7 +174,7 @@ final class AgentQuestionChoiceButton: ScribbleNSButton {
 
     /// As wide as its label on one line, or `maxWidth` with the label wrapped.
     override func fittingSize(maxWidth: CGFloat) -> NSSize {
-        let label = ceil((title as NSString).size(withAttributes: [.font: Self.labelFont]).width) + 2
+        let label = ceil((title as NSString).size(withAttributes: [.font: labelFont]).width) + 2
         let width = min(maxWidth, AgentQuestionFace.textX + label + 34)
         return NSSize(width: width, height: height(forWidth: width))
     }
@@ -186,20 +189,21 @@ final class AgentQuestionChoiceButton: ScribbleNSButton {
                                           inkEdge: isLit || isPicked || isHighlighted, dark: dark)
         drawKeyCap(ctx, in: face, isLit: isLit || isHighlighted, dark: dark)
 
+        let labelFont = labelFont, detailFont = detailFont, tagFont = tagFont
         let words = self.words(width: bounds.width)
         let origin = NSPoint(x: AgentQuestionFace.textX, y: floor(face.midY - words.height / 2))
         func write(_ text: String, _ font: NSFont, _ swatch: AereTheme.Swatch, in rect: NSRect) {
             (text as NSString).draw(with: rect.offsetBy(dx: origin.x, dy: origin.y), options: [.usesLineFragmentOrigin, .usesFontLeading],
                                     attributes: [.font: font, .foregroundColor: swatch.resolved(dark: dark)])
         }
-        write(title, Self.labelFont, .ink, in: words.label)
-        if let rect = words.detail { write(detail, Self.detailFont, .inkSecondary, in: rect) }
+        write(title, labelFont, .ink, in: words.label)
+        if let rect = words.detail { write(detail, detailFont, .inkSecondary, in: rect) }
         if let rect = words.tag {
             let pill = rect.offsetBy(dx: origin.x, dy: origin.y)
             ctx.addPath(CGPath(roundedRect: pill, cornerWidth: pill.height / 2, cornerHeight: pill.height / 2, transform: nil))
             ctx.setFillColor(AereTheme.Swatch.accentTint.cgColor(dark: dark))
             ctx.fillPath()
-            write(Self.tag, Self.tagFont, .accent, in: rect.insetBy(dx: 7, dy: 2))
+            write(Self.tag, tagFont, .accent, in: rect.insetBy(dx: 7, dy: 2))
         }
         if key != .box, isLit || isHighlighted {
             let x = face.maxX - 26
@@ -324,14 +328,24 @@ final class AgentQuestionOwnAnswer: FlippedDrawnView, NSTextFieldDelegate {
     private(set) var isFocused = false { didSet { if isFocused != oldValue { needsDisplay = true } } }
     private let note = NSTextField(labelWithString: AgentQuestionOwnAnswer.secretNote)
     private let seed: Int
+    private let placeholder: String
+    /// How big the chat is drawn (what is typed stays).
+    var scale: CGFloat = 1 {
+        didSet {
+            guard scale != oldValue else { return }
+            setFonts()
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
 
     init(identifier: String, hasChoices: Bool, isSecret: Bool) {
         self.isSecret = isSecret
         seed = AereTheme.seed(for: identifier)
         let plain = AgentQuestionField(frame: .zero), hidden = AgentQuestionSecretField(frame: .zero)
         field = isSecret ? hidden : plain
+        placeholder = hasChoices ? Self.otherPlaceholder : Self.onlyPlaceholder
         super.init(frame: .zero)
-        let placeholder = hasChoices ? Self.otherPlaceholder : Self.onlyPlaceholder
         ScribbleLabels.makePlain(field, font: AereTheme.nsBodyFont(size: 13.5, weight: .medium), multiline: false, placeholder: placeholder)
         ScribbleLabels.identify(field, identifier, label: hasChoices ? "Your own answer" : "Your answer")
         field.delegate = self
@@ -353,8 +367,20 @@ final class AgentQuestionOwnAnswer: FlippedDrawnView, NSTextFieldDelegate {
 
     var words: String { field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var noteHeight: CGFloat { isSecret ? 20 : 0 }
-    var preferredHeight: CGFloat { AgentQuestionFace.minHeight + AgentQuestionFace.above + AgentQuestionFace.below + noteHeight }
+    private func setFonts() {
+        let font = AereTheme.nsBodyFont(size: 13.5 * scale, weight: .medium)
+        field.font = font
+        (field.currentEditor() as? NSTextView)?.font = font
+        field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
+            .font: font, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+        ])
+        note.font = AereTheme.nsBodyFont(size: 11.5 * scale)
+    }
+
+    private var noteHeight: CGFloat { isSecret ? (20 * scale).rounded() : 0 }
+    var preferredHeight: CGFloat {
+        max(AgentQuestionFace.minHeight, (AgentQuestionFace.minHeight * scale).rounded()) + AgentQuestionFace.above + AgentQuestionFace.below + noteHeight
+    }
     private var faceBounds: NSRect { NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - noteHeight) }
 
     override func layout() {
@@ -364,7 +390,8 @@ final class AgentQuestionOwnAnswer: FlippedDrawnView, NSTextFieldDelegate {
         // (A field draws its words 2 pt in from its sides.)
         field.frame = NSRect(x: AgentQuestionFace.textX - 2, y: floor(face.midY - height / 2), width: max(20, bounds.width - AgentQuestionFace.textX - 10),
                              height: height)
-        note.frame = NSRect(x: AgentQuestionFace.textX - 2, y: faceBounds.maxY - 1, width: max(20, bounds.width - AgentQuestionFace.textX), height: 16)
+        note.frame = NSRect(x: AgentQuestionFace.textX - 2, y: faceBounds.maxY - 1, width: max(20, bounds.width - AgentQuestionFace.textX),
+                            height: (16 * scale).rounded())
     }
 
     override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }

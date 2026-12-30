@@ -64,6 +64,24 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         open = try await plane()
         app.closeTabOrFrontWindow(keyWindow: open.1)
         assertClosed(open, "File ▸ Close Tab")
+
+        // (Basics) ⌘R, ⌘[ and ⌘← are about its own page too, not the tab behind it.
+        open = try await plane()
+        XCTAssertTrue(open.1.makeFirstResponder(try webView(of: open.0.tab)))
+        let forms = fixtureServer.requestCount(matchingPath: "/form"), pages = fixtureServer.requestCount(matchingPath: "/page-b")
+        driver.sendKeyEquivalent(characters: "r", modifierFlags: .command, keyCode: 15, in: open.1)
+        let again = await waitUntil { self.fixtureServer.requestCount(matchingPath: "/form") > forms }
+        XCTAssertTrue(again)
+        open.0.tab.load(fixtureURL("/page-a"))
+        let moved = await waitForLoad(of: open.0.tab, title: "Page A")
+        XCTAssertTrue(moved)
+        driver.sendKeyEquivalent(characters: "[", modifierFlags: .command, keyCode: 33, in: open.1)
+        let back = await waitForLoad(of: open.0.tab, title: "Fixture Form")
+        XCTAssertTrue(back)
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/page-b"), pages, "The tab behind it isn't loaded again")
+        XCTAssertEqual(browser.selectedTabID, selected.id)
+        XCTAssertEqual(browser.selectedTab?.state.url?.path, "/page-b")
+        open.1.performClose(nil)
     }
 
     /// Open in another profile's Space reloads with history and a banner; odd pages promote; Little Arc from incognito stays private.

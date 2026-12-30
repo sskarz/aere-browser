@@ -18,7 +18,7 @@ public nonisolated enum PhoneKey: Hashable, Sendable {
 
     /// With what is held.
     public nonisolated struct Stroke: Hashable, Sendable {
-        /// As the Mac's `KeyCombo` calls it: a character, or "tab", "up", "down".
+        /// As the Mac's `KeyCombo` calls it: a character, or "tab", "up", "down", "left", "right".
         public let key: String
         public let command: Bool, shift: Bool, option: Bool, control: Bool
 
@@ -69,11 +69,20 @@ public nonisolated enum PhoneKey: Hashable, Sendable {
         case .findNext: [Stroke("g")]
         case .findPrevious: [Stroke("g", shift: true)]
         case .larger: [Stroke("="), Stroke("=", shift: true)]
-        case .smaller: [Stroke("-")]
+        case .smaller: [Stroke("-"), Stroke("-", shift: true)]
         case .usualSize: [Stroke("0")]
         case .history: [Stroke("y")]
         case .library: [Stroke("l", shift: true)]
         case .settings: [Stroke(",")]
+        }
+    }
+
+    /// What other browsers have for the same thing (Safari's ⇧⌘], Chrome's ⌥⌘→). They work and aren't in the list, as on the Mac (`BrowserShortcut.familiarKeys`).
+    public var familiar: [Stroke] {
+        switch self {
+        case .nextTab: [Stroke("]", shift: true), Stroke("right", option: true)]
+        case .previousTab: [Stroke("[", shift: true), Stroke("left", option: true)]
+        default: []
         }
     }
 

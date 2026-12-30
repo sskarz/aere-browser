@@ -86,6 +86,8 @@ final class WebKitTabEngine: TabEngine {
         self.isTesting = isTesting
         favicons = FaviconStore(directory: faviconDirectory)
         downloads.isTesting = isTesting
+        // (× on a download takes its file along: no test fills the real Trash.)
+        if isTesting { downloads.moveToTrash = { try FileManager.default.removeItem(at: $0) } }
         favicons.engine = self
         // (M12b) "Ask where to save each download" uses the same save panel (and test hook) as Export as PDF.
         downloads.savePanelPresenter = { [weak self] request, window, completion in
@@ -400,6 +402,13 @@ final class WebKitTabEngine: TabEngine {
         typealias Getter = @convention(c) (AnyObject, Selector, AnyObject) -> Bool
         let getter = unsafeBitCast(preferences.method(for: selector), to: Getter.self)
         return getter(preferences, selector, feature)
+    }
+
+    /// (Basics) Pages underline misspelled words while the person types, as in every browser. WebKit reads this once, when it
+    /// starts, and has it off unless the app says otherwise. A registered default is no answer of the person's: "Check
+    /// Spelling While Typing" in a field's right-click menu still turns it off for good.
+    static func registerPageDefaults(in defaults: UserDefaults = .standard) {
+        defaults.register(defaults: ["WebContinuousSpellCheckingEnabled": true])
     }
 
     /// (M17) The process pool holding the web process `prewarmWebProcess()` started, until the first web view takes it.

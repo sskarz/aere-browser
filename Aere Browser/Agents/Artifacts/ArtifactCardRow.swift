@@ -63,6 +63,11 @@ final class ArtifactCardRow: AgentPaneRowView {
         if old != card { apply() }
     }
 
+    override func restyle() {
+        super.restyle()
+        apply()
+    }
+
     @objc private func artifactsChanged(_ note: Notification) {
         guard let id = artifactCard?.artifact, note.object == nil || note.object as? UUID == id else { return }
         apply()
@@ -126,7 +131,10 @@ final class ArtifactCardRow: AgentPaneRowView {
         default:
             detailLabel.stringValue = "\(shown.handle) · \(title) was deleted"
         }
-        titleLabel.font = AereTheme.nsBodyFont(size: look == "refused" ? 13 : 14, weight: .bold)
+        titleLabel.font = AereTheme.nsBodyFont(size: style.sized(look == "refused" ? 13 : 14), weight: .bold)
+        handleLabel.font = AereTheme.nsBodyFont(size: style.sized(10.5), weight: .bold)
+        // (An updated card's line has its own fonts.)
+        if look != "updated" { detailLabel.font = AereTheme.nsBodyFont(size: style.sized(12)) }
         if titleLabel.stringValue.count > 20 { titleLabel.toolTip = title }
         if pictureData != live?.thumbnail || picture == nil {
             pictureData = live?.thumbnail
@@ -143,10 +151,10 @@ final class ArtifactCardRow: AgentPaneRowView {
 
     /// "Updated **a4 · Pricing page** to v2 — Shorter heading, red CTA".
     private func updatedLine(_ shown: ArtifactCard, title: String) -> NSAttributedString {
-        let quiet: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 12), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor]
+        let quiet: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: style.sized(12)), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor]
         let line = NSMutableAttributedString(string: "Updated ", attributes: quiet)
         line.append(NSAttributedString(string: "\(shown.handle) · \(title)", attributes: [
-            .font: AereTheme.nsBodyFont(size: 12, weight: .bold), .foregroundColor: AereTheme.Swatch.ink.nsColor,
+            .font: AereTheme.nsBodyFont(size: style.sized(12), weight: .bold), .foregroundColor: AereTheme.Swatch.ink.nsColor,
         ]))
         var rest = " to v\(shown.version)"
         if shown.isFromThread { rest += " · from \(shown.by)" }
@@ -196,27 +204,30 @@ final class ArtifactCardRow: AgentPaneRowView {
         case "making", "saved":
             let isWide = rect.width >= Self.wideWidth
             let column = isWide ? buttons.map(buttonWidth).max() ?? 0 : 0
-            let height = Self.cardHeight + (isWide || buttons.isEmpty ? 0 : Self.buttonHeight + 8)
+            // The handle, the title and what it is, each on its line, beside the picture.
+            let words = style.room(55), top = max(Self.cardHeight, words + 33)
+            let height = top + (isWide || buttons.isEmpty ? 0 : Self.buttonHeight + 8)
             if place {
-                pictureRect = NSRect(origin: NSPoint(x: rect.minX + Self.pad, y: rect.minY + 8), size: Self.pictureSize)
+                pictureRect = NSRect(origin: NSPoint(x: rect.minX + Self.pad, y: rect.minY + (top - Self.pictureSize.height) / 2), size: Self.pictureSize)
                 trail.frame = NSRect(x: pictureRect.midX - 22, y: pictureRect.midY - 9, width: 44, height: 18)
                 let x = pictureRect.maxX + 14
                 let textWidth = max(40, right - x - (column > 0 ? column + 10 : 0))
-                var y = rect.minY + (handleLabel.stringValue.isEmpty ? 26 : 16)
-                handleLabel.frame = NSRect(x: x + 20, y: y, width: max(20, textWidth - 20), height: 14)
-                if !handleLabel.stringValue.isEmpty { y += 18 }
-                titleLabel.frame = NSRect(x: x, y: y, width: textWidth, height: 20)
-                detailLabel.frame = NSRect(x: x, y: y + 21, width: textWidth, height: 16)
+                var y = rect.minY + floor((top - words) / 2) + (handleLabel.stringValue.isEmpty ? style.room(10) : 0)
+                let glyph = style.room(14) + 6
+                handleLabel.frame = NSRect(x: x + glyph, y: y, width: max(20, textWidth - glyph), height: style.room(14))
+                if !handleLabel.stringValue.isEmpty { y += style.room(18) }
+                titleLabel.frame = NSRect(x: x, y: y, width: textWidth, height: style.room(20))
+                detailLabel.frame = NSRect(x: x, y: y + style.room(21), width: textWidth, height: style.room(16))
                 if isWide {
-                    var top = rect.minY + (Self.cardHeight - CGFloat(buttons.count) * Self.buttonHeight - 4) / 2
+                    var buttonY = rect.minY + (top - CGFloat(buttons.count) * Self.buttonHeight - 4) / 2
                     for button in buttons {
-                        button.frame = NSRect(x: right - buttonWidth(button), y: top, width: buttonWidth(button), height: Self.buttonHeight)
-                        top += Self.buttonHeight + 4
+                        button.frame = NSRect(x: right - buttonWidth(button), y: buttonY, width: buttonWidth(button), height: Self.buttonHeight)
+                        buttonY += Self.buttonHeight + 4
                     }
                 } else {
                     var left = rect.minX + Self.pad
                     for button in buttons {
-                        button.frame = NSRect(x: left, y: rect.minY + Self.cardHeight, width: buttonWidth(button), height: Self.buttonHeight)
+                        button.frame = NSRect(x: left, y: rect.minY + top, width: buttonWidth(button), height: Self.buttonHeight)
                         left += buttonWidth(button) + 6
                     }
                 }
@@ -226,7 +237,7 @@ final class ArtifactCardRow: AgentPaneRowView {
             let button = buttons.first
             let x = rect.minX + Self.pad + Self.smallPictureSize.width + 10
             let textWidth = max(40, right - x - (button.map(buttonWidth) ?? 0) - 10)
-            let textHeight = min(34, Self.textHeight(detailLabel, width: textWidth))
+            let textHeight = min(style.room(34), Self.textHeight(detailLabel, width: textWidth))
             let height = max(52, textHeight + 18)
             if place {
                 pictureRect = NSRect(origin: NSPoint(x: rect.minX + Self.pad, y: rect.minY + (height - Self.smallPictureSize.height) / 2), size: Self.smallPictureSize)
@@ -241,18 +252,18 @@ final class ArtifactCardRow: AgentPaneRowView {
             let x = rect.minX + Self.pad + 32
             let textWidth = max(40, right - x - (button.map { buttonWidth($0) + 10 } ?? 0))
             let textHeight = Self.textHeight(detailLabel, width: textWidth)
-            let height = max(52, 10 + 19 + textHeight + 10)
+            let height = max(52, 10 + style.room(19) + textHeight + 10)
             if place {
-                titleLabel.frame = NSRect(x: x, y: rect.minY + 10, width: textWidth, height: 18)
-                detailLabel.frame = NSRect(x: x, y: rect.minY + 29, width: textWidth, height: textHeight)
+                titleLabel.frame = NSRect(x: x, y: rect.minY + 10, width: textWidth, height: style.room(18))
+                detailLabel.frame = NSRect(x: x, y: rect.minY + 10 + style.room(19), width: textWidth, height: textHeight)
                 if let button {
                     button.frame = NSRect(x: right - buttonWidth(button), y: rect.minY + (height - Self.buttonHeight) / 2, width: buttonWidth(button), height: Self.buttonHeight)
                 }
             }
             return height + extra
         default:
-            if place { detailLabel.frame = NSRect(x: rect.minX + Self.pad, y: rect.minY + 11, width: right - rect.minX - Self.pad, height: 16) }
-            return 38 + extra
+            if place { detailLabel.frame = NSRect(x: rect.minX + Self.pad, y: rect.minY + 11, width: right - rect.minX - Self.pad, height: style.room(16)) }
+            return 22 + style.room(16) + extra
         }
     }
 
@@ -279,7 +290,7 @@ final class ArtifactCardRow: AgentPaneRowView {
         case "saved":
             AgentPaneStyle.drawField(ctx, rect, dark: dark)
             drawPicture(ctx, shown, dark: dark)
-            drawGlyph(ctx, shown.kind ?? .page, in: NSRect(x: titleLabel.frame.minX, y: handleLabel.frame.minY, width: 14, height: 14), .inkSecondary, dark: dark)
+            drawGlyph(ctx, shown.kind ?? .page, in: NSRect(x: titleLabel.frame.minX, y: handleLabel.frame.minY, width: style.room(14), height: style.room(14)), .inkSecondary, dark: dark)
         case "updated":
             AgentPaneStyle.drawField(ctx, rect, dark: dark)
             drawPicture(ctx, shown, dark: dark)

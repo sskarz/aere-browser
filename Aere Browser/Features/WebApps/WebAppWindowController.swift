@@ -108,7 +108,7 @@ final class WebAppWindowController: NSWindowController, NSWindowDelegate, TabHos
         binding = ObservationLoop { [weak self] in
             guard let self else { return }
             let state = self.tab.state
-            self.rootView.backButton.isEnabled = state.canGoBack
+            self.rootView.backButton.isEnabled = state.offersBack
             self.rootView.forwardButton.isEnabled = state.canGoForward
             self.rootView.setOutsideHost(self.hostOutsideScope(state.url))
             self.window?.title = state.title.isEmpty ? self.app.name : "\(self.app.name) — \(state.title)"
@@ -176,13 +176,14 @@ final class WebAppWindowController: NSWindowController, NSWindowDelegate, TabHos
         guard let shortcut = BrowserShortcut.match(event) else { return false }
         switch shortcut {
         case .reload: tab.reload()
+        case .hardReload: (tab as? WebKitTab)?.reload(ignoringCache: true)
         case .back: tab.goBack()
         case .forward: tab.goForward()
         case .closeTab, .closeWindow: window?.performClose(nil)
         case .copyURL: copyURL()
-        case .zoomIn: tab.pageZoom = min(3, tab.pageZoom + 0.1)
-        case .zoomOut: tab.pageZoom = max(0.5, tab.pageZoom - 0.1)
-        case .zoomReset: tab.pageZoom = 1
+        case .zoomIn: zoom(1)
+        case .zoomOut: zoom(-1)
+        case .zoomReset: zoom(0)
         case .openLocation: openPageInBrowser()
         case .newTab:
             ignoredKeys += 1
@@ -190,6 +191,12 @@ final class WebAppWindowController: NSWindowController, NSWindowDelegate, TabHos
             return false
         }
         return true
+    }
+
+    /// ⌘+ (1), ⌘− (−1), ⌘0 (0): the website's zoom, as in the browser.
+    func zoom(_ direction: Int) {
+        guard let zoom = workspace.stepPageZoom(direction, of: tab) else { return AereSound.beep() }
+        ZoomIndicatorView.show(zoom: zoom, in: rootView, over: rootView.pane.frame)
     }
 
     /// ⌘L: the page shown, as a tab in the browser (the app window stays).
@@ -266,8 +273,7 @@ final class WebAppWindowController: NSWindowController, NSWindowDelegate, TabHos
     func tab(_ tab: BrowserTabHandle, didRequestPeek url: URL) { WebAppCenter.shared.openInBrowser(url, from: app) }
 
     func tabDidCommitNavigation(_ tab: BrowserTabHandle) {
-        let zoom = workspace.pageZoom(for: tab.state.url, profileID: app.profileID)
-        if tab.pageZoom != zoom { tab.pageZoom = zoom }
+        workspace.applyPageZoom(to: tab)
     }
 
     func tab(_ tab: BrowserTabHandle, rememberedDecisionFor permission: SitePermission, origin: String) -> Bool? {

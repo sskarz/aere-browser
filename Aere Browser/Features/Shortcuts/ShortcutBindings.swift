@@ -26,13 +26,13 @@ import SwiftUI
 extension BrowserShortcut {
     /// Every shortcut, in the editor's order (sections in `section`).
     static let all: [BrowserShortcut] = [
-        .newTab, .newNote, .tidyTabs, .newWindow, .newIncognitoWindow, .newLittleArc, .openLocation, .closeTab, .closeWindow,
+        .newTab, .newNote, .tidyTabs, .newWindow, .newIncognitoWindow, .newLittleArc, .openLocation, .openFile, .closeTab, .closeWindow,
         .reopenClosedTab, .nextTab, .previousTab, .recentTabs, .recentTabsBackward, .duplicateTab, .showLibrary,
         .selectTab(1), .selectTab(2), .selectTab(3), .selectTab(4), .selectTab(5), .selectTab(6), .selectTab(7),
         .selectTab(8), .selectTab(9),
         .selectSpace(1), .selectSpace(2), .selectSpace(3), .selectSpace(4), .selectSpace(5), .selectSpace(6),
         .selectSpace(7), .selectSpace(8), .selectSpace(9),
-        .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector,
+        .back, .forward, .reload, .hardReload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector,
         .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset,
         .toggleSidebar, .goToSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane, .flipProjectSide,
         .toggleProjectPanel, .searchThreads,
@@ -49,11 +49,11 @@ extension BrowserShortcut {
 
     var section: Section {
         switch self {
-        case .newTab, .newNote, .tidyTabs, .newWindow, .newIncognitoWindow, .newLittleArc, .openLocation, .closeTab, .closeWindow,
+        case .newTab, .newNote, .tidyTabs, .newWindow, .newIncognitoWindow, .newLittleArc, .openLocation, .openFile, .closeTab, .closeWindow,
              .reopenClosedTab, .nextTab, .previousTab, .recentTabs, .recentTabsBackward, .duplicateTab, .showLibrary: .tabsAndWindows
         case .selectTab: .selectTab
         case .selectSpace: .selectSpace
-        case .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector: .page
+        case .back, .forward, .reload, .hardReload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector: .page
         case .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset: .findAndZoom
         case .toggleSidebar, .goToSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane, .flipProjectSide, .toggleProjectPanel, .searchThreads: .layout
         }
@@ -67,12 +67,14 @@ extension BrowserShortcut {
         case .tidyTabs: "tidyTabs"
         case .newWindow: "newWindow"
         case .openLocation: "openLocation"
+        case .openFile: "openFile"
         case .closeTab: "closeTab"
         case .closeWindow: "closeWindow"
         case .reopenClosedTab: "reopenClosedTab"
         case .toggleSidebar: "toggleSidebar"
         case .goToSidebar: "goToSidebar"
         case .reload: "reload"
+        case .hardReload: "hardReload"
         case .stop: "stop"
         case .back: "back"
         case .forward: "forward"
@@ -117,12 +119,14 @@ extension BrowserShortcut {
         case .tidyTabs: "Group Today Tabs"
         case .newWindow: "New Window"
         case .openLocation: "Open Location"
+        case .openFile: "Open File"
         case .closeTab: "Close Tab"
         case .closeWindow: "Close Window"
         case .reopenClosedTab: "Reopen Closed Item"
         case .toggleSidebar: "Toggle Sidebar"
         case .goToSidebar: "Go to Sidebar"
         case .reload: "Reload Page"
+        case .hardReload: "Reload Ignoring Cache"
         case .stop: "Stop Loading"
         case .back: "Back"
         case .forward: "Forward"
@@ -169,6 +173,7 @@ extension BrowserShortcut {
         case .newIncognitoWindow: "New Private Window"
         case .newLittleArc: "New Paper Plane Window"
         case .openLocation: "Open Location…"
+        case .openFile: "Open File…"
         case .reopenClosedTab: "Reopen Closed Item"
         case .closeTab: "Close Tab"
         case .closeWindow: "Close Window"
@@ -177,9 +182,16 @@ extension BrowserShortcut {
         case .toggleSidebar: "Toggle Sidebar"
         case .goToSidebar: "Go to Sidebar"
         case .reload: "Reload Page"
+        case .hardReload: "Reload Ignoring Cache"
+        case .zoomIn: "Zoom In"
+        case .zoomOut: "Zoom Out"
+        case .zoomReset: "Actual Size"
         case .stop: "Stop Loading"
         case .back: "Back"
         case .forward: "Forward"
+        case .find: "Find on Page…"
+        case .findNext: "Find Next"
+        case .findPrevious: "Find Previous"
         case .showHistory: "Show All History"
         case .nextTab: "Next Tab"
         case .previousTab: "Previous Tab"
@@ -209,6 +221,7 @@ extension BrowserShortcut {
         case .tidyTabs: return [KeyCombo("t", [.control, .command])]
         case .newWindow: return [KeyCombo("n", cmd)]
         case .openLocation: return [KeyCombo("l", cmd)]
+        case .openFile: return [KeyCombo("o", cmd)]
         case .closeTab: return [KeyCombo("w", cmd)]
         case .closeWindow: return [KeyCombo("w", shiftCmd)]
         case .reopenClosedTab: return [KeyCombo("t", shiftCmd)]
@@ -219,7 +232,7 @@ extension BrowserShortcut {
         case .findNext: return [KeyCombo("g", cmd)]
         case .findPrevious: return [KeyCombo("g", shiftCmd)]
         case .zoomIn: return [KeyCombo("=", cmd), KeyCombo("=", shiftCmd)]
-        case .zoomOut: return [KeyCombo("-", cmd)]
+        case .zoomOut: return [KeyCombo("-", cmd), KeyCombo("-", shiftCmd)]
         case .zoomReset: return [KeyCombo("0", cmd)]
         case .reader: return [KeyCombo("r", shiftCmd)]
         case .showHistory: return [KeyCombo("y", cmd)]
@@ -232,6 +245,7 @@ extension BrowserShortcut {
         case .toggleSidebar: return [KeyCombo("s", cmd)]
         case .goToSidebar: return [KeyCombo("s", [.control, .command])]
         case .reload: return [KeyCombo("r", cmd)]
+        case .hardReload: return [KeyCombo("r", optCmd)]
         case .stop: return [KeyCombo(".", cmd)]
         case .back: return [KeyCombo("[", cmd)]
         case .forward: return [KeyCombo("]", cmd)]
@@ -252,6 +266,15 @@ extension BrowserShortcut {
         case .selectSpace(let n): return [KeyCombo("\(n)", .control)]
         }
     }
+}
+
+extension BrowserShortcut {
+    /// (Basics) What the other browsers have for the same thing (Safari's ⇧⌘], Chrome's and Firefox's ⌥⌘→): works while the
+    /// shortcut has its own default keys and no shortcut was given the combo. Not shown, and nobody's conflict.
+    static let familiarKeys: [KeyCombo: BrowserShortcut] = [
+        KeyCombo("]", [.command, .shift]): .nextTab, KeyCombo("right", [.command, .option]): .nextTab,
+        KeyCombo("[", [.command, .shift]): .previousTab, KeyCombo("left", [.command, .option]): .previousTab,
+    ]
 }
 
 /// Why a combo can't be given to a shortcut.
@@ -365,7 +388,8 @@ final class ShortcutBindings {
 
     func shortcut(for event: NSEvent) -> BrowserShortcut? {
         guard let combo = KeyCombo(event: event), combo.hasRequiredModifier else { return nil }
-        return lookup[combo]
+        if let shortcut = lookup[combo] { return shortcut }
+        return BrowserShortcut.familiarKeys[combo].flatMap { isCustomised($0) ? nil : $0 }
     }
 
     /// "⇧⌘T", "⌥⌘↓ or ⌃⇥", "None".

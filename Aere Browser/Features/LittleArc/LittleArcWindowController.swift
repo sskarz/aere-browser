@@ -32,6 +32,10 @@ final class LittleArcPanel: NSPanel {
 
     /// (M13b) ⇧⌘C (or its custom binding) copies this window's page, before a focused web field sees the key.
     var onCopyURL: (() -> Void)?
+    /// (Basics) Back, forward, reload and stop are about this window's page. Left to the menus they did it to the main window's.
+    var onPageKey: ((BrowserShortcut) -> Void)?
+    /// ⌘+ (1), ⌘− (−1), ⌘0 (0).
+    var onZoom: ((Int) -> Void)?
 
     /// The shortcuts this window answers itself. (Lesson #2223) ⌘W has to be one: left to the menus, Close Tab goes to the
     /// main window (a panel is never main) and closed a tab there, with this window in front.
@@ -40,6 +44,12 @@ final class LittleArcPanel: NSPanel {
         case .copyURL:
             guard let onCopyURL else { return false }
             onCopyURL()
+        case .back?, .forward?, .reload?, .hardReload?, .stop?:
+            guard let onPageKey, let shortcut = BrowserShortcut.match(event) else { return false }
+            onPageKey(shortcut)
+        case .zoomIn: onZoom?(1)
+        case .zoomOut: onZoom?(-1)
+        case .zoomReset: onZoom?(0)
         case .closeTab, .closeWindow:
             // (Held down, it closes this window only, not what comes to the front after it.)
             if !event.isARepeat { performClose(nil) }
@@ -59,7 +69,22 @@ final class LittleArcPanel: NSPanel {
         if event.type == .keyDown, event.modifierFlags.contains(.control), !event.modifierFlags.contains(.command), handle(event) {
             return
         }
+        // (Basics) A mouse's side buttons, as in a browser window.
+        if [.otherMouseDown, .otherMouseUp, .otherMouseDragged].contains(event.type), let step = BrowserWindow.historyStep(forButton: event.buttonNumber) {
+            if event.type == .otherMouseDown { onPageKey?(step) }
+            return
+        }
         super.sendEvent(event)
+    }
+
+    /// (Basics) ⌘← and ⌘→ the page had no use for.
+    override func keyDown(with event: NSEvent) {
+        guard BrowserWindow.isAtPage(firstResponder), let step = BrowserWindow.historyStep(for: event) else { return super.keyDown(with: event) }
+        if !event.isARepeat { onPageKey?(step) }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if !BrowserWindow.stopsLoading(in: firstResponder) { super.cancelOperation(sender) }
     }
 
     /// The standard close button is hidden, so the default `performClose` would only beep.
@@ -134,6 +159,17 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
         super.init(window: panel)
         panel.delegate = self
         panel.onCopyURL = { [weak self] in self?.copyURL() }
+        panel.onPageKey = { [weak self] shortcut in
+            guard let tab = self?.tab else { return }
+            switch shortcut {
+            case .back: tab.goBack()
+            case .forward: tab.goForward()
+            case .stop: tab.stopLoading()
+            case .hardReload: (tab as? WebKitTab)?.reload(ignoringCache: true)
+            default: tab.reload()
+            }
+        }
+        panel.onZoom = { [weak self] in self?.zoom($0) }
         tab.host = self
 
         rootView.addressBox.field.delegate = self
@@ -156,12 +192,12 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
             guard let self else { return }
             let state = self.tab.state
             let field = self.rootView.addressBox.field
-            if field.currentEditor() == nil, let url = state.url { field.stringValue = url.absoluteString }
-            if self.rootView.favicon.image !== state.favicon {
-                self.rootView.favicon.image = state.favicon
+            if field.currentEditor() == nil, let url = state.failedURL ?? state.url { field.stringValue = url.absoluteString }
+            if self.rootView.favicon.image !== state.shownIcon {
+                self.rootView.favicon.image = state.shownIcon
                 self.rootView.needsLayout = true
             }
-            self.rootView.backButton.isEnabled = state.canGoBack
+            self.rootView.backButton.isEnabled = state.offersBack
             self.rootView.forwardButton.isEnabled = state.canGoForward
             self.window?.title = state.displayTitle
         }
@@ -283,7 +319,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
     /// window's pasteboard, and (M13b) the "Copied" toast over the page.
     func copyURL() {
         let anchor = rootView.pane.frame
-        guard let url = tab.state.url else {
+        guard let url = tab.state.failedURL ?? tab.state.url else {
             AereSound.beep()
             CopiedToastView.show("Nothing to copy", detail: "This page has no address.", success: false, in: rootView,
                                  anchor: anchor)
@@ -293,6 +329,12 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
         pasteboard.clearContents()
         pasteboard.setString(shared.absoluteString, forType: .string)
         CopiedToastView.show("Copied", detail: shared.absoluteString, in: rootView, anchor: anchor)
+    }
+
+    /// ⌘+ (1), ⌘− (−1), ⌘0 (0): the website's zoom, as in a browser window.
+    func zoom(_ direction: Int) {
+        guard let zoom = workspace.stepPageZoom(direction, of: tab) else { return AereSound.beep() }
+        ZoomIndicatorView.show(zoom: zoom, in: rootView, over: rootView.pane.frame)
     }
 
     @objc private func closeAction() { window?.close() }
@@ -347,6 +389,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
     }
 
     func tabDidRequestClose(_ tab: BrowserTabHandle) { window?.close() }
+    func tabDidCommitNavigation(_ tab: BrowserTabHandle) { workspace.applyPageZoom(to: tab) }
     func tabDidFinishNavigation(_ tab: BrowserTabHandle) {}
     func tabDidChangeTitle(_ tab: BrowserTabHandle) {}
     func tab(_ tab: BrowserTabHandle, didRequestPeek url: URL) { follow(url) }

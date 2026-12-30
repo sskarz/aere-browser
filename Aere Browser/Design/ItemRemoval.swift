@@ -69,7 +69,7 @@ extension BrowserWindowController {
         let toast = offerUndoToast(message, identifier: identifier, undoIdentifier: undoIdentifier, link: link)
         toast.onUndo = { [weak self, weak toast] in
             toast?.removeFromSuperview()
-            if !undo() { self?.sayAlreadyDeleted() }
+            if undo() { self?.libraryCard?.takeBackNotice(message) } else { self?.sayAlreadyDeleted() }
         }
         return toast
     }
@@ -81,7 +81,7 @@ extension BrowserWindowController {
         let toast = offerUndoToast(message, identifier: identifier, undoIdentifier: undoIdentifier, link: link)
         toast.onUndo = { [weak self, weak toast] in
             toast?.removeFromSuperview()
-            Task { if await !undo() { self?.sayAlreadyDeleted() } }
+            Task { if await undo() { self?.libraryCard?.takeBackNotice(message) } else { self?.sayAlreadyDeleted() } }
         }
         return toast
     }

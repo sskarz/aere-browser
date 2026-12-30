@@ -343,6 +343,9 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     static let landing: CGFloat = 30
     private static let textX: CGFloat = 46
     private var font: NSFont { AereTheme.nsBodyFont(size: style.stepSize) }
+    private var lineRoom: CGFloat { style.room(Self.lineHeight) }
+    /// The middle of the line: the curl and the paper note are drawn there.
+    private var middle: CGFloat { style.sized(12.5) }
 
     /// What it says; nil: its entry is part of a line above, and the row takes no room.
     var line: ProjectNoteLine? { didSet { if line != oldValue { apply() } } }
@@ -467,7 +470,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
 
     override func height(forWidth width: CGFloat) -> CGFloat {
         guard line != nil else { return 0 }
-        return Self.lineHeight + (isUnfolded ? Self.textHeight(words, width: max(0, width - Self.textX)) + 6 : 0)
+        return lineRoom + (isUnfolded ? Self.textHeight(words, width: max(0, width - Self.textX)) + 6 : 0)
     }
 
     override func resetCursorRects() {
@@ -495,7 +498,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
                 width = links.count == 1 ? max(min(width, left / 2), width - over) : min(width, share)
             }
             width = min(width, left)
-            let height: CGFloat = 18
+            let height = style.room(18)
             // (A label draws its words 2 pt in from its sides.)
             part.frame = part is ProjectNoteLink ? NSRect(x: x, y: 3, width: width, height: height)
                 : NSRect(x: x - 2, y: 3, width: width + 4, height: height)
@@ -503,12 +506,12 @@ final class ProjectNoteLineRow: AgentPaneRowView {
             x += width
             left -= width
         }
-        if !stepsButton.isHidden { stepsButton.frame = NSRect(x: x + 5, y: 3, width: stepsWidth, height: 18) }
+        if !stepsButton.isHidden { stepsButton.frame = NSRect(x: x + 5, y: 3, width: stepsWidth, height: style.room(18)) }
         guard let message, let said = parts.last else { return wordsButton.isHidden = true }
         let isCut = over > 0 || AgentAttentionCaption.singleLine(message, limit: 200) != message
         wordsButton.isHidden = !isCut && !isUnfolded
-        wordsButton.frame = isUnfolded ? NSRect(x: said.frame.minX, y: 0, width: max(18, left), height: Self.lineHeight) : said.frame
-        words.frame = NSRect(x: Self.textX, y: Self.lineHeight, width: max(0, bounds.width - Self.textX), height: max(0, bounds.height - Self.lineHeight - 6))
+        wordsButton.frame = isUnfolded ? NSRect(x: said.frame.minX, y: 0, width: max(18, left), height: lineRoom) : said.frame
+        words.frame = NSRect(x: Self.textX, y: lineRoom, width: max(0, bounds.width - Self.textX), height: max(0, bounds.height - lineRoom - 6))
         window?.invalidateCursorRects(for: self)
     }
 
@@ -518,14 +521,14 @@ final class ProjectNoteLineRow: AgentPaneRowView {
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         drawHook(ctx, out: line.isOutgoing, dark: dark)
-        ProjectNoteGlyph.draw(ctx, center: CGPoint(x: Self.landing, y: 12.5), dark: dark)
+        ProjectNoteGlyph.draw(ctx, center: CGPoint(x: Self.landing, y: middle), dark: dark)
     }
 
     /// Down and out to a thread, or up from one.
     private func drawHook(_ ctx: CGContext, out: Bool, dark: Bool) {
         ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.resolved(dark: dark).withAlphaComponent(0.7).cgColor)
         ctx.setLineWidth(1.4)
-        let y: CGFloat = 12.5, turn: CGFloat = out ? -1 : 1
+        let y = middle, turn: CGFloat = out ? -1 : 1
         ctx.move(to: CGPoint(x: 1.5, y: y + 8.5 * turn))
         ctx.addLine(to: CGPoint(x: 1.5, y: y + 4 * turn))
         ctx.addCurve(to: CGPoint(x: 5.5, y: y), control1: CGPoint(x: 1.5, y: y + 1.5 * turn), control2: CGPoint(x: 3, y: y))
@@ -556,7 +559,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
         let mask = CALayer()
         mask.backgroundColor = .black
         mask.anchorPoint = .zero
-        mask.frame = CGRect(x: -4, y: -4, width: 4_000, height: Self.lineHeight + 8)
+        mask.frame = CGRect(x: -4, y: -4, width: 4_000, height: lineRoom + 8)
         layer.mask = mask
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak layer, weak mask] in

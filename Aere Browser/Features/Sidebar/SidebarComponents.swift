@@ -707,7 +707,7 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
         let state = tab.state
         apply(title: state.displayTitle, host: state.displayHost, loading: state.isLoading,
               crashed: state.isCrashed, hibernated: state.isHibernated)
-        favicon = state.favicon
+        favicon = state.shownIcon
         applySound(audible: state.isAudible, muted: state.isAudioMuted)
         rawTitle = state.title
         updateUnreadBadge()
@@ -1419,7 +1419,7 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
             let state = self.tab.state
             let host = state.displayHost, title = state.displayTitle
             self.letter = String((host.isEmpty ? title : host).prefix(1)).uppercased()
-            self.favicon = state.favicon
+            self.favicon = state.shownIcon
             self.setAccessibilityLabel(title)
             self.toolTip = title
             if self.muteButton.showSound(audible: state.isAudible, muted: state.isAudioMuted) { self.needsLayout = true }

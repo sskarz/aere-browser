@@ -73,6 +73,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private var isLeavingSpace = false
     /// The Space whose project page a slide's claim already pictured (`performSwitch` then takes none at landing).
     var projectPageCapturedAtClaim: UUID?
+    /// (2026-12-29) The chat that was being typed in when its Space was left: typing goes on there when the Space is back.
+    var chatsTypedIn: [UUID: AgentPaneController.TypedIn] = [:]
     /// (2026-12-16) Chats outside projects this window closed (⌘W, the strip's ×), newest last: ⇧⌘T on the Agents side
     /// reopens them (AgentChatRemoval).
     var closedAgentChats: [AgentPaneLastChat] = []
@@ -471,6 +473,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 && self.workspace.canDrop(id, on: target, in: self.currentSpace, foreign: foreign)
         }
         sidebar.onDrop = { [weak self] id, target in self?.handleSidebarDrop(id, on: target) ?? false }
+        sidebar.onDropLink = { [weak self] url, page in
+            guard let self, !self.privateLock.isLocked else { return }
+            self.leaveLibrary()
+            (self.openTab(url: url) as? WebKitTab)?.isOpened(by: page)
+        }
         sidebar.onDropSharedSpaceFile = { [weak self] url in self?.openSharedSpace(file: url) ?? false }
         // (Project Spaces, Front door) A folder dragged in from Finder: a new project, or (on a Space's dot) that Space
         // becomes one.
@@ -526,6 +533,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         header.backButton.action = #selector(backAction)
         header.forwardButton.target = self
         header.forwardButton.action = #selector(forwardAction)
+        header.backButton.menuProvider = { [weak self] in self?.historyMenu(back: true) }
+        header.forwardButton.menuProvider = { [weak self] in self?.historyMenu(back: false) }
         header.reloadStopButton.target = self
         header.reloadStopButton.action = #selector(reloadStopAction)
 
@@ -1012,6 +1021,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     // MARK: Peek
 
+    /// (Basics) What the keys for going back and forward, reloading and stopping are about: the page in the card, not the one
+    /// it lies over.
+    var frontTab: BrowserTabHandle? { peek?.tab ?? selectedTab }
+
     /// Opens `url` in a Peek card on the current Space's profile (replacing any open Peek).
     @discardableResult
     func showPeek(_ url: URL, from itemID: UUID? = nil) -> Bool {
@@ -1022,6 +1035,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         let tab = engine.makeTab(url: url, profile: profile.tabProfile, spaceID: currentSpaceID)
         let session = PeekSession(tab: tab, sourceItemID: itemID ?? selectedItemID)
         tab.host = session
+        session.onCommit = { [weak self] tab in self?.workspace.applyPageZoom(to: tab) }
         session.onRequestClose = { [weak self] in self?.dismissOverlay() }
         session.card.onClose = { [weak self] in self?.dismissOverlay() }
         session.card.onExpand = { [weak self] in self?.expandPeek() }
@@ -1130,6 +1144,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// ⌘F: opens the find bar on the focused tab (or focuses it again, text selected).
     func showFind() {
         guard let tab = selectedTab as? WebKitTab, tab.isLoaded else { return AereSound.beep() }
+        commandBar.dismiss()  // (Basics) ⌘F with the address bar open
         leaveLibrary()
         rootView.showFindBar(findSession.bar)
         findSession.retarget(tab)
@@ -1145,23 +1160,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         findSession.bar.setAskMode(false)
         rootView.hideFindBar()
         focusSelectedContent()
-    }
-
-    /// ⌘+ (+1), ⌘− (−1), ⌘0 (0): steps the page zoom, remembered for the page's origin in this profile.
-    func zoom(_ direction: Int) {
-        guard let tab = selectedTab, let url = tab.state.url, Workspace.origin(of: url) != nil,
-              let profileID = workspace.items[tab.id]?.profileID else { return AereSound.beep() }
-        let steps = Workspace.zoomSteps
-        let current = tab.pageZoom
-        let next: Double
-        switch direction {
-        case 0: next = 1
-        case 1...: next = steps.first { $0 > current + 0.001 } ?? steps.last!
-        default: next = steps.last { $0 < current - 0.001 } ?? steps.first!
-        }
-        workspace.setPageZoom(next, for: url, profileID: profileID)
-        rootView.zoomIndicator.show(zoom: next)
-        tipZoomed(direction)
     }
 
     /// ⇧⌘R: the page's article in a Reader card (only when the page looks like one).
@@ -1369,7 +1367,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (2026-12-17) A project page being left is kept as a picture: the slide back brings it in (no pop-in). A slide
         // took it at its claim, not in its landing frame; the target's own picture is done with.
         if id != currentSpaceID {
-            if projectPageCapturedAtClaim != currentSpaceID { captureProjectPageForPush() }
+            if projectPageCapturedAtClaim != currentSpaceID {
+                captureProjectPageForPush()
+                noteChatTypedIn()
+            }
             projectPageCapturedAtClaim = nil
             projectPageSnapshots[id] = nil
         }
@@ -1398,6 +1399,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         scheduleNeighbourWarming()
         if hasAgentPaneController { agentPaneController.projectContextChanged() }  // (Project Spaces) "Work in" follows
         if straight { showAgentsPageNow() } else { showAgentsPageSoon() }
+        if !opensOnAgentsPage { typeOnInChat() }  // (the chat beside the page; the agents' page does it once it shows)
     }
 
     private func toggleFolder(_ id: UUID) {
@@ -1544,6 +1546,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     func workspace(_ workspace: Workspace, closeRequestedFor itemID: UUID) {
+        if itemID == selectedItemID { commandBar.tabGoesAway() }
         closeTab(id: itemID)
     }
 
@@ -2060,9 +2063,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             CommandBarSuggestion.Entry(id: item.id, kind: kind, title: item.displayTitle,
                                        url: item.tab?.state.url ?? item.url)
         }
-        let current = workspace.todayItems(in: space).filter { $0.kind == .tab }.map { entry($0, .tab) }
+        let all = workspace.todayItems(in: space).filter { $0.kind == .tab }.map { entry($0, .tab) }
             + workspace.pinnedTree(in: space, visibleOnly: false).map(\.item).filter { $0.kind == .tab }.map { entry($0, .pinned) }
             + workspace.favorites(for: space.profileID).map { entry($0, .favorite) }
+        // (Basics) ⌘L is about the tab in front: "Switch to Tab" would lead nowhere.
+        let current = commandBar.mode == .currentTab ? all.filter { $0.id != selectedItemID } : all
         // Tabs of the other Spaces come after this Space's (they switch Space first). Not for a split pane: a
         // split only holds tabs of one Space.
         // Nor what is on the page already: Return on the tab in front would do nothing.
@@ -2152,6 +2157,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// the agent chat); Reader also needs the page to have an article. Web Inspector has no setting of its own: every page
     /// is inspectable (`WebKitTab` sets `isInspectable`), so it follows the page.
     func pageToolIsAvailable(_ command: AppCommand) -> Bool {
+        if [.zoomIn, .zoomOut, .actualSize].contains(command) { return canZoom }
         guard !hasNoPageSelected, let tab = selectedTab as? WebKitTab, !tab.isClosed else { return false }
         return command != .reader || tab.state.isReaderAvailable
     }
@@ -3392,6 +3398,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     @objc private func backAction() { selectedTab?.goBack() }
     @objc private func forwardAction() { selectedTab?.goForward() }
 
+    /// (Basics) A right-click on Back or Forward: the pages of this tab in that direction, the nearest first.
+    func historyMenu(back: Bool) -> NSMenu? {
+        guard let tab = selectedTab as? WebKitTab, let list = tab.webView?.backForwardList else { return nil }
+        let underFailure = back && tab.state.isBackToPageUnderFailure ? [list.currentItem].compactMap(\.self) : []
+        let items = (back ? underFailure + list.backList.reversed() : list.forwardList).prefix(15)
+        guard !items.isEmpty else { return nil }
+        let menu = NSMenu()
+        for (index, item) in items.enumerated() {
+            let title = item.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            menu.addAction(title.isEmpty ? item.url.absoluteString : String(title.prefix(80)),
+                           "aere.menu.\(back ? "back" : "forward").\(index)") { [weak tab] in
+                if index < underFailure.count { tab?.goBack() } else { tab?.go(to: item) }
+            }
+        }
+        return menu
+    }
+
     @objc private func reloadStopAction() {
         guard let tab = selectedTab else { return }
         if tab.state.isLoading { tab.stopLoading() } else { tab.reload() }
@@ -3541,6 +3564,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .tidyTabs: tidyToday()
         case .newTab: showCommandBar(.newTab)
         case .openLocation: showCommandBar(.currentTab)
+        case .openFile: openFile()
         case .closeTab:
             if rootView.overlay != nil {
                 dismissOverlay()
@@ -3563,16 +3587,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
                 showFind()
             }
         case .toggleInspector: toggleInspector()
-        case .zoomIn, .zoomOut, .zoomReset:
-            // (Easel canvas round) With an Easel in front the zoom keys zoom the canvas, else the page.
-            let direction = shortcut == .zoomIn ? 1 : (shortcut == .zoomOut ? -1 : 0)
-            if hasNoPageSelected, let easelID = selectedEaselID {
-                easelCanvas(for: easelID).zoomStep(direction)
-            } else if selectedNoteID != nil, peek == nil {
-                break  // a note has no page to zoom
-            } else if !zoomDesign(direction) {
-                zoom(direction)
-            }
+        case .zoomIn, .zoomOut, .zoomReset: zoom(shortcut.zoomDirection ?? 0)
         case .reader: showReader()
         case .showHistory: showHistory()
         case .showLibrary: showLibrary()
@@ -3587,12 +3602,13 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .removeSplitPane: removeFocusedFromSplit()
         case .toggleSidebar: toggleSidebar()
         case .goToSidebar: goToSidebar()
-        case .reload: selectedTab?.reload()
+        case .reload: frontTab?.reload()
+        case .hardReload: hardReload()
         case .stop:
             // (M18) ⌘. on an agent-controlled tab stops the agent first (Agents/Sessions answers).
-            if !AgentInputHooks.stop(selectedTab) { selectedTab?.stopLoading() }
-        case .back: selectedTab?.goBack()
-        case .forward: selectedTab?.goForward()
+            if !AgentInputHooks.stop(frontTab) { frontTab?.stopLoading() }
+        case .back: frontTab?.goBack()
+        case .forward: frontTab?.goForward()
         case .recentTabs: tabSwitcher.begin(step: 1)
         case .recentTabsBackward: tabSwitcher.begin(step: -1)
         case .duplicateTab: duplicateSelectedTab()

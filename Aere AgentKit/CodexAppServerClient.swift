@@ -56,6 +56,9 @@ public actor CodexAppServerClient: AgentChatClient {
     private var threadID: String?
     /// (Session history) The folder the thread runs in (as codex reported it, else as sent).
     private var sessionCwd: String?
+    /// The folders the person added to this chat, and whether Codex has yet to be told of a change.
+    private var addedFolders: [URL] = []
+    private var owesFolders = false
     private var started = false
     private var exitedEmitted = false
     private var closed = false
@@ -309,6 +312,7 @@ public actor CodexAppServerClient: AgentChatClient {
         // (2026-12-17, queueing) `turn/steer` is part of the stable v2 API.
         info.steering = .codexTurnSteer
         info.acceptsInstructions = true
+        (info.changesFolders, info.takesFoldersBack) = (true, true)
         return info
     }
 
@@ -335,6 +339,7 @@ public actor CodexAppServerClient: AgentChatClient {
         }
         threadID = id
         threadIsNew = true
+        addedFolders = options.addedFolders
         let object = answer?.object ?? [:]
         sessionCwd = (object["cwd"] as? String) ?? folder?.path
         await adoptThread(object, options: options)
@@ -514,6 +519,7 @@ public actor CodexAppServerClient: AgentChatClient {
         let thread = object["thread"] as? [String: Any]
         if let resumed = thread?["id"] as? String, !resumed.isEmpty { threadID = resumed }
         sessionCwd = (object["cwd"] as? String) ?? (thread?["cwd"] as? String) ?? folder?.path
+        addedFolders = options.addedFolders
         replay(thread?["turns"])
         await adoptThread(object, options: options)
         await refreshCommands(reload: false)
@@ -522,6 +528,25 @@ public actor CodexAppServerClient: AgentChatClient {
     }
 
     public func sessionWorkingDirectory() async -> String? { sessionCwd }
+
+    /// Codex takes them with a turn, and keeps them until another list comes.
+    public func changeFolders(_ folders: [URL]) async throws -> AgentChatFolderChange {
+        guard threadID != nil else { throw AgentChatError.notReady("The chat hasn't started yet.") }
+        guard activeTurn == nil else { throw AgentChatError.notReady("It's still answering.") }
+        (addedFolders, owesFolders) = (folders, true)
+        return AgentChatFolderChange(options: configOptions)
+    }
+
+    private var addedPaths: [String] {
+        var seen = Set([sessionCwd].compactMap { $0 })
+        return addedFolders.map(\.standardizedFileURL.path).filter { seen.insert($0).inserted }
+    }
+
+    /// The folders of the chat, in `turn/start`: only when the person added some, or just took the last one out.
+    private func folderParams() -> [String: Any] {
+        guard let sessionCwd, owesFolders || !addedPaths.isEmpty else { return [:] }
+        return ["runtimeWorkspaceRoots": [sessionCwd] + addedPaths]
+    }
 
     /// A resumed thread's `turns[].items[]` as events: the person's messages (`userMessage`, its text parts joined) and
     /// the agent's (`agentMessage`); every other item is left out. Missing or odd fields are skipped.
@@ -854,7 +879,16 @@ public actor CodexAppServerClient: AgentChatClient {
         if let chosenEffort, !models.isEmpty { params["effort"] = chosenEffort }
         try await closeAgain(threadID)
         params.merge(try permissionParams()) { _, new in new }
-        return try await awaitTurn(turn, threadID: threadID, starting: "turn/start", params)
+        params.merge(folderParams()) { _, new in new }
+        let owed = owesFolders
+        owesFolders = false
+        do {
+            return try await awaitTurn(turn, threadID: threadID, starting: "turn/start", params)
+        } catch {
+            // (It may not have come to it: said once more, it changes nothing.)
+            if owed { owesFolders = true }
+            throw error
+        }
     }
 
     /// The picked mode, as a turn takes it. Only when the person picked one; otherwise Codex keeps its own config.
@@ -864,7 +898,7 @@ public actor CodexAppServerClient: AgentChatClient {
         defer { if (params["sandboxPolicy"] as? [String: Any])?["type"] as? String == Self.everything { fullAccessSent = true } }
         if let chosenPermission, let preset = offeredPresets.first(where: { $0.value == chosenPermission }) {
             params["approvalPolicy"] = preset.approval
-            params["sandboxPolicy"] = preset.sandbox == PermissionPreset.folder ? workspacePolicy ?? Self.workspacePolicy([:]) : ["type": preset.sandbox]
+            params["sandboxPolicy"] = withAddedFolders(preset.sandbox == PermissionPreset.folder ? workspacePolicy ?? Self.workspacePolicy([:]) : ["type": preset.sandbox])
             if let reviewer = reviewers.contains(preset.reviewer) ? preset.reviewer : reviewers.first { params["approvalsReviewer"] = reviewer }
             presetSent = true
         } else if let chosenPermission, let profile = ownProfile(chosenPermission) {
@@ -878,10 +912,19 @@ public actor CodexAppServerClient: AgentChatClient {
         } else if presetSent, let configApproval, let policy = Self.sandboxPolicy(configSandbox) {
             // Back to the person's own config after a preset: send what the thread started with.
             params["approvalPolicy"] = configApproval
-            if let configProfile { params["permissions"] = configProfile } else { params["sandboxPolicy"] = policy }
+            if let configProfile { params["permissions"] = configProfile } else { params["sandboxPolicy"] = withAddedFolders(policy) }
             if let configReviewer { params["approvalsReviewer"] = configReviewer }
         }
         return params
+    }
+
+    /// A mode in which Codex works in its folders says itself which those are: the ones the person added too.
+    private func withAddedFolders(_ policy: [String: Any]) -> [String: Any] {
+        guard !addedPaths.isEmpty, policy["type"] as? String == PermissionPreset.folder else { return policy }
+        var policy = policy
+        let own = policy["writableRoots"] as? [String] ?? []
+        policy["writableRoots"] = own + addedPaths.filter { !own.contains($0) }
+        return policy
     }
 
     /// After Full access, before a policy that is less: what the person's profile keeps out is closed again.
