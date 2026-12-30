@@ -50,6 +50,23 @@ final class ArtifactCanvas {
         served = row.version
         known = row.sha256
         self.view = view
+        Self.all.add(self)
+    }
+
+    private static let all = NSHashTable<ArtifactCanvas>.weakObjects()
+
+    /// Before Aere quits: what is still being typed, or was changed a moment ago, is stored first. False: no design is on screen, and
+    /// `done` isn't called.
+    static func saveAllForQuit(done: @escaping @MainActor () -> Void) -> Bool {
+        let open = all.allObjects.filter(\.isReady)
+        var left = open.count
+        for canvas in open {
+            canvas.saved {  // (within a few seconds, also when its page hangs: `call`)
+                left -= 1
+                if left == 0 { done() }
+            }
+        }
+        return !open.isEmpty
     }
 
     // MARK: From the canvas

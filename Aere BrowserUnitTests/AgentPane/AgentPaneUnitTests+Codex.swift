@@ -157,13 +157,17 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(reported, log.text)
         // What the person said no to is no failure.
         try await ask(client, "notallowed")
-        let declined = log.events.compactMap { event -> AgentChatToolCall? in
-            switch event {
-            case .toolCall(let call), .toolCallUpdate(let call): call.id == "c3" ? call : nil
-            default: nil
-            }
-        }.last
-        XCTAssertEqual(declined?.wasRefused, true)
+        func isDeclined() -> Bool {
+            log.events.compactMap { event -> AgentChatToolCall? in
+                switch event {
+                case .toolCall(let call), .toolCallUpdate(let call): call.id == "c3" ? call : nil
+                default: nil
+                }
+            }.last?.wasRefused == true
+        }
+        // (The step's last word can land just after the prompt's answer.)
+        _ = await waitUntil { isDeclined() }
+        XCTAssertTrue(isDeclined())
         await client.close()
     }
 

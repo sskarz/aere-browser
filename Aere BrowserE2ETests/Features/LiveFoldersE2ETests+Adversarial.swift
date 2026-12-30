@@ -43,6 +43,36 @@ extension LiveFoldersE2ETests {
         return longest
     }
 
+    /// The most work the main thread did between two runs of a timer while `body` ran. Its work, not the time that passes: a
+    /// busy Mac adds only to the second. A wait costs no work: `serveOnceMainRuns` finds that.
+    private func longestMainThreadWork(during body: () async throws -> Void) async rethrows -> TimeInterval {
+        var last = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        var longest: TimeInterval = 0
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                let now = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                longest = max(longest, Double(now - last) / 1e9)
+                last = now
+            }
+        }
+        defer { timer.invalidate() }
+        try await body()
+        return max(longest, Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - last) / 1e9)
+    }
+
+    /// Serves `body` at `path` only once the main thread ran something after the request came. A fetch that the main thread
+    /// waits for never gets it (an empty 500 instead).
+    private func serveOnceMainRuns(_ path: String, body: Data, omitsContentLength: Bool = false) {
+        fixtureServer.registerRoute(path) { _ in
+            let ran = DispatchSemaphore(value: 0)
+            DispatchQueue.main.async { ran.signal() }
+            guard ran.wait(timeout: .now() + 10) == .success else {
+                return .init(statusCode: 500, statusText: "Main thread held", body: Data())
+            }
+            return .init(contentType: "application/rss+xml", body: body, omitsContentLength: omitsContentLength)
+        }
+    }
+
     // MARK: Parser
 
     /// [testTitlesAreOneLinePlainTextWithoutControlOrBidiCharacters] 
@@ -272,10 +302,10 @@ extension LiveFoldersE2ETests {
         try await scenario("AdversarialLiveFoldersE2ETests.testOversizedFeedsAreRefusedAndTheAppStaysResponsive") {
             _ = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let big = Data(repeating: UInt8(ascii: " "), count: 6 * 1_048_576)
-            fixtureServer.registerRoute("/big.xml") { _ in .init(contentType: "application/rss+xml", body: big) }
-            fixtureServer.registerRoute("/big-stream.xml") { _ in .init(contentType: "application/rss+xml", body: big, omitsContentLength: true) }
+            serveOnceMainRuns("/big.xml", body: big)
+            serveOnceMainRuns("/big-stream.xml", body: big, omitsContentLength: true)
             var results: [LiveFolderStatus] = []
-            let stall = try await longestMainThreadStall {
+            let work = try await longestMainThreadWork {
                 results.append(try await create("/big.xml").status)
                 results.append(try await create("/big-stream.xml").status)
             }
@@ -283,7 +313,7 @@ extension LiveFoldersE2ETests {
                 XCTAssertTrue(status.lastError?.contains("larger than 5 MB") ?? false, "\(String(describing: status.lastError))")
                 XCTAssertEqual(status.unread, 0)
             }
-            XCTAssertLessThan(stall, 0.5, "Fetching and refusing a 6 MB feed never blocks the main thread")
+            XCTAssertLessThan(work, 0.5, "Fetching and refusing a 6 MB feed is no work for the main thread")
         }
 
         try await scenario("AdversarialLiveFoldersE2ETests.testASlowFeedTimesOutWithAStatus") {

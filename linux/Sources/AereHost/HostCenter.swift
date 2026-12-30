@@ -170,25 +170,25 @@ public final class HostCenter {
     func chat(withToken token: String) -> HostChat? { chats.values.first { $0.token == token } }
 
     /// The person wrote. `chat` nil: to the coordinator, made now if the project has none.
-    func send(_ text: String, to key: UUID?, in projectID: UUID) async -> HostRefusal? {
+    func send(_ text: String, to key: UUID?, in projectID: UUID, asked: String? = nil) async -> HostRefusal? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         guard text.count <= RemoteWire.maxMessageCharacters else { return .init("That message is too long.") }
         guard let project = project(projectID) else { return .goneProject }
         if let key {
             guard let chat = chats[key], chat.record.project == projectID else { return .goneChat }
-            return chat.hear(text).map { .init($0) }
+            return chat.hear(text, asked: asked).map { .init($0) }
         }
-        if let chat = coordinator(of: projectID) { return chat.hear(text).map { .init($0) } }
+        if let chat = coordinator(of: projectID) { return chat.hear(text, asked: asked).map { .init($0) } }
         await agents.look()
         // Someone wrote first meanwhile.
-        if let chat = coordinator(of: projectID) { return chat.hear(text).map { .init($0) } }
+        if let chat = coordinator(of: projectID) { return chat.hear(text, asked: asked).map { .init($0) } }
         guard let kind = pick(project.agent) else {
             return .init("No agent is installed on this machine. Install Claude Code, Codex, Antigravity, OpenCode or GitHub Copilot there first.")
         }
         let chat = HostChat(HostRecord(key: UUID(), project: projectID, isCoordinator: true, kind: kind, title: project.name), center: self)
         chats[chat.key] = chat
-        return chat.hear(text).map { .init($0) }
+        return chat.hear(text, asked: asked).map { .init($0) }
     }
 
     func pick(_ wanted: HostAgentKind?) -> HostAgentKind? {

@@ -3,8 +3,7 @@
 //  Aere Browser
 //
 //  (iPhone, 2026-12-29) What Settings ▸ AI Agents says about how agents work, for the phone that shows and changes it
-//  (docs/features/iphone-app.md): how each agent's new chats begin, whether projects may answer each other, and how many agents work at once.
-//  Each change is what the person's own press there does.
+//  (docs/features/iphone-app.md): how each agent's new chats begin, and whether projects may answer each other. Each change is what the person's own press there does.
 //
 
 import AereAgentKit

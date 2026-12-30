@@ -365,12 +365,18 @@ final class BackupCenter {
     }
     private static let savedTabsCleanKey = "aere.backups.savedTabsClean"
 
-    /// The Settings export: this launch's `aere.*` defaults, minus the backup switch itself (a restore must not undo it).
+    /// Which settings go into a backup and come back with one. Not the backups' own, which a restore must not undo, nor (2026-12-29) this
+    /// Mac's paired Macs and iPhones: they are as they are now.
+    static func isBackedUp(_ key: String) -> Bool {
+        key.hasPrefix("aere.") && !key.hasPrefix("aere.backups.") && key != RemoteHost.sharingKey && key != RemoteHost.devicesKey
+    }
+
+    /// The Settings export: this launch's `aere.*` defaults (`isBackedUp`).
     static func settingsPlist() -> Data? {
         let defaults = AereSettings.shared.defaults
         var values: [String: Any] = [:]
         for (key, value) in defaults.dictionaryRepresentation()
-        where key.hasPrefix("aere.") && !key.hasPrefix("aere.backups.") && PropertyListSerialization.propertyList(value, isValidFor: .xml) {
+        where isBackedUp(key) && PropertyListSerialization.propertyList(value, isValidFor: .xml) {
             values[key] = value
         }
         return try? PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
@@ -470,10 +476,8 @@ final class BackupCenter {
               Int64(data.count) == entry.size,
               SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == entry.sha256,
               let stored = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else { return }
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("aere.") && !key.hasPrefix("aere.backups.") {
-            defaults.removeObject(forKey: key)
-        }
-        for (key, value) in stored where key.hasPrefix("aere.") && !key.hasPrefix("aere.backups.") { defaults.set(value, forKey: key) }
+        for key in defaults.dictionaryRepresentation().keys where isBackedUp(key) { defaults.removeObject(forKey: key) }
+        for (key, value) in stored where isBackedUp(key) { defaults.set(value, forKey: key) }
         AereSettings.reload(for: AereLaunchOptions.current)
     }
 

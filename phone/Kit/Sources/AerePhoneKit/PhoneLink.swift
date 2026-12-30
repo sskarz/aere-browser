@@ -27,7 +27,9 @@ public struct PhoneWorld: Sendable {
     /// To a Mac without SSH.
     public var direct: @MainActor @Sendable (PhoneDirectPlace) -> any PhonePipe
     /// How long a second of waiting takes.
-    public var second: Double
+    public var second: Double { pace() }
+    /// (Tests) Asked anew for each wait, so that a test can let time go faster from some moment on.
+    public var pace: @Sendable () -> Double
     /// Where the files of messages are kept.
     public var files: URL
 
@@ -38,7 +40,7 @@ public struct PhoneWorld: Sendable {
         self.keys = keys
         self.alertKeys = alertKeys
         self.name = name
-        self.second = second
+        pace = { second }
         self.files = files
         self.pipe = pipe
         self.direct = direct
@@ -85,6 +87,8 @@ public final class PhoneLink: Identifiable {
         public internal(set) var start: Start?
         /// (A project's thread or its coordinator) The agent that goes on there from this message on.
         public internal(set) var next: RemoteNextAgent?
+        /// The question that was on screen as it was sent, "" for none (`RemoteRequest.send`).
+        var asked: String?
         /// Another one may have started that chat before: that the chat is there says nothing about this one.
         var isChanged: Bool?
         /// It is here until its agent is signed in (`PhoneSignIn`), and then goes by itself. Kept with the app closed.
@@ -103,7 +107,7 @@ public final class PhoneLink: Identifiable {
             return (files?.count ?? 0) > RemoteWire.maxSentFiles ? "One message takes \(RemoteWire.maxSentFiles) files." : nil
         }
 
-        private enum CodingKeys: String, CodingKey { case id, project, chat, text, files, problem, startsChat, start, isChanged, waits, refused, next }
+        private enum CodingKeys: String, CodingKey { case id, project, chat, text, files, problem, startsChat, start, isChanged, waits, refused, next, asked }
     }
 
     /// What a new chat was given besides its first message.
@@ -1074,6 +1078,7 @@ public final class PhoneLink: Identifiable {
         watching[chat] = nil
         most[chat] = nil
         fetching.remove(chat)
+        lastAsk[chat] = chats[chat].map { $0.state.ask?.id ?? "" } ?? lastAsk[chat]
         (chats[chat], began[chat]) = (nil, nil)
         (chatOptions[chat], optionsAgents[chat]) = (nil, nil)
         chatCommands[chat] = nil
@@ -1638,8 +1643,15 @@ public final class PhoneLink: Identifiable {
         let text = Self.said(text, with: files)
         guard !text.isEmpty else { return }
         // (Written behind the one that brings it: it is for that agent too, whatever becomes of the first.)
-        send(Outgoing(id: UUID(), project: project, chat: chat, text: text, files: files.isEmpty ? nil : files, next: next ?? chat.flatMap(nextAgent(in:))))
+        send(Outgoing(id: UUID(), project: project, chat: chat, text: text, files: files.isEmpty ? nil : files, next: next ?? chat.flatMap(nextAgent(in:)), asked: asked(in: chat, of: project)))
     }
+
+    /// The question on screen there, "" for none. A chat that was left shows what it had until that Mac has sent it again.
+    private func asked(in chat: UUID?, of project: UUID) -> String? {
+        guard let chat = chat ?? self.project(project)?.coordinator?.id else { return "" }
+        return chats[chat].map { $0.state.ask?.id ?? "" } ?? lastAsk[chat]
+    }
+    @ObservationIgnored private var lastAsk: [UUID: String] = [:]
 
     /// The agent that is about to go on with this chat of a project: a message to it is on its way.
     public func nextAgent(in chat: UUID) -> RemoteNextAgent? {
@@ -1937,7 +1949,7 @@ public final class PhoneLink: Identifiable {
         let files = message.files?.map(\.id), chat = chatOf(message), said = Said(message: message.id, text: message.text, seen: Set(chat.flatMap { chats[$0] }?.entries.map(\.id) ?? []), isAgain: message.refused != nil)
         press({ id in
             if message.startsChat == true, let chat = message.chat { return .newChat(id: id, chat: chat, folder: message.start?.folder, agent: message.start?.agent, text: message.text, setup: message.start?.setup, files: files, project: message.start?.project) }
-            return .send(id: id, project: message.project, chat: message.chat, text: message.text, files: files, next: message.next)
+            return .send(id: id, project: message.project, chat: message.chat, text: message.text, files: files, next: message.next, asked: message.asked)
         }) { [weak self] problem in
             guard let self else { return }
             given.remove(message.id)
@@ -2220,7 +2232,7 @@ public final class PhoneLink: Identifiable {
     public func sendAgain(_ message: UUID) {
         guard let old = outgoing.first(where: { $0.id == message }), old.problem != nil else { return }
         outgoing.removeAll { $0.id == message }
-        send(Outgoing(id: UUID(), project: old.project, chat: old.chat, text: old.text, files: old.files, startsChat: old.startsChat, start: old.start, next: old.next, isChanged: old.isChanged))
+        send(Outgoing(id: UUID(), project: old.project, chat: old.chat, text: old.text, files: old.files, startsChat: old.startsChat, start: old.start, next: old.next, asked: old.asked, isChanged: old.isChanged))
     }
 
     /// Back in the box, to be changed: for one that is too long, or that was meant for something else. Also one whose files are still on
