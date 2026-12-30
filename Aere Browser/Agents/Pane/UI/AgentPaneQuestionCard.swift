@@ -404,7 +404,6 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
     private static let pad: CGFloat = 14
     private var headerHeight: CGFloat { max(28, style.room(28)) }
     private static let footerHeight: CGFloat = 34
-    private static let peekStep: CGFloat = 7
     private static let peekInset: CGFloat = 14
 
     override func resize() {
@@ -531,26 +530,6 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
                                          lineWidth: 1.4, anchored: true)
         }
         ScribbleCardPainter.drawCard(ctx, rect: sheet, seed: Self.seed, dark: dark, radius: Self.radius, offset: 0, anchored: true)
-    }
-
-    // MARK: Motion
-
-    /// It rises into place; a form's next question comes forward from the sheets behind. (Reduce Motion: it is just there.)
-    func arrive(fromBehind: Bool) {
-        guard !AereTheme.reduceMotion, window != nil else { return }
-        wantsLayer = true
-        guard let layer else { return }
-        let rise = CABasicAnimation(keyPath: "transform.translation.y")
-        rise.fromValue = fromBehind ? -Self.peekStep : 10
-        rise.toValue = 0
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = fromBehind ? 0.5 : 0
-        fade.toValue = 1
-        let both = CAAnimationGroup()
-        both.animations = [rise, fade]
-        both.duration = AereMotion.Timing.peekIn
-        both.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        layer.add(both, forKey: "question.arrive")
     }
 }
 

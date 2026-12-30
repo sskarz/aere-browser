@@ -145,6 +145,25 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(agent.prompts, ["First"], "nothing more to send")
     }
 
+    /// (Play-test, 2026-12-29: "Appro", "demo added to Play", "ve the card") The person says yes while the agent still writes.
+    func testTheLineOfAnAllowedChangeDoesntCutASentenceInTwo() async throws {
+        let settles = AgentPaneChat.settlesStreamingText
+        AgentPaneChat.settlesStreamingText = true
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneChat.settlesStreamingText = settles } }
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .steeringRequest, agent: agent)
+        // (No such project: the change fails, and its line stands there all the same.)
+        chat.projectSpaceID = UUID()
+        agent.say(.messageChunk("Appro"))
+        let shown = await until { chat.entries.last?.kind == .agent(text: "Appro") }
+        XCTAssertTrue(shown, "\(chat.entries)")
+        chat.makeProjectChange(AgentProjectChange(project: "Shop", instructions: .init(old: "", new: "Use pnpm.")), isAllowed: true)
+        agent.say(.messageChunk("ve the card."))
+        let whole = await until { chat.entries.last?.kind == .agent(text: "Approve the card.") }
+        XCTAssertTrue(whole, "\(chat.entries)")
+        XCTAssertEqual(chat.entries.filter { if case .card = $0.kind { true } else { false } }.count, 1)
+    }
+
     /// Cue and the phone's lists tell a turn that went well from one that ended.
     func testACrashAfterAGoodTurnDidntGoWell() async throws {
         let agent = FakeAgent()

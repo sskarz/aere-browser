@@ -27,6 +27,8 @@ enum RemoteHostProjectSettings {
                               folders: project.folders.map(folder), parts: parts(of: project.id),
                               allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(id: $0, name: ProjectCoordinator.kindName($0).replacing("`", with: "")) }, agentItems: RemoteHostPlugins.items(in: project.id))
         if RemoteHostPlugins.isReadingItems { settings.isReadingAgentItems = true }
+        settings.agentsMay = ProjectChanges.rule(in: project.id).rawValue
+        settings.changes = ProjectChanges.listed(in: project.id)
         return settings
     }
 
@@ -65,6 +67,13 @@ enum RemoteHostProjectSettings {
         case .disallow(let id, let rule):
             guard RemoteHostChats.isOpen(id) else { return gone }
             if ProjectCoordinator.allowedKinds(in: id).contains(rule) { ProjectCoordinator.revoke(rule, in: id) }
+        case .agentsMay(let id, let rule):
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            guard let rule = ProjectChanges.Rule(rawValue: rule) else { return RemotePhoneLimits.onlyOnTheMac }
+            guard ProjectChanges.rule(in: id) == rule || ProjectChanges.setRule(rule, in: id) else { return ProjectKit.saveFailure }
+        case .agentChange(let id, let change, let isUndone):
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            return await ProjectChanges.setUndone(isUndone, change, in: id)
         case .archive(let id):
             // (Asked once more after a line that broke, or archived here meanwhile.)
             guard RemoteHostChats.isOpen(id) else { return nil }

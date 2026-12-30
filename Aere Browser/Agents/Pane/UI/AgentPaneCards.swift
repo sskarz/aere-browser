@@ -142,7 +142,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
             if let position = question.position { text += " (\(position.index + 1) of \(position.count))" }
             if question.multiSelect { text += "\nPick any of: " + question.options.map(\.shownLabel).joined(separator: ", ") }
             body.stringValue = text
-            let oneChoice = !question.multiSelect && !question.isSecret && !question.options.isEmpty
+            // (A change of the project is only said yes to where all of it shows: in its thread.)
+            let oneChoice = !question.multiSelect && !question.isSecret && !question.options.isEmpty && question.change == nil
             // (2026-12-14) The person's own words, here too (the thread's card had the field, this one didn't).
             let ownWords = !question.multiSelect && !question.isSecret && question.allowsOther
             if answer == nil {
@@ -169,7 +170,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
                     skip.refusesFirstResponder = true
                     addRow(skip, "skip")
                 } else if !ownWords {
-                    add("Answer in thread", "view", primary: true)
+                    add(question.change == nil ? "Answer in thread" : "View thread", "view", primary: true)
                 }
             }
             if answer != nil || oneChoice || ownWords { add("View thread", "view") }
@@ -226,8 +227,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
                 add("Don't", "decline")
             }
             value = answer ?? "waiting"
-        case .artifact, .away, .answered, .threadStarted, .asked, .forwarded, .report, .ended, .reportedBack:
-            break  // ArtifactCardRow, AwaySummaryRow and AgentPaneAnswersRow draw the first three, ProjectNoteLineRow the rest
+        case .artifact, .away, .answered, .projectChange, .threadStarted, .asked, .forwarded, .report, .ended, .reportedBack:
+            break  // ArtifactCardRow, AwaySummaryRow, AgentPaneAnswersRow and AgentProjectChangeRow draw the first four, ProjectNoteLineRow the rest
         }
         setFonts()
         ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue.isEmpty ? body.stringValue : heading.stringValue)
