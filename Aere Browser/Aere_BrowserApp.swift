@@ -1223,6 +1223,7 @@ final class AereAppController {
             next.updateNotesMenu()
         } else {
             PageMenuModel.shared.apply(pageActionsEnabled: false)
+            RecentPagesMenu.shared.follow(nil)
             if NotesMenuModel.shared.isIncognito { NotesMenuModel.shared.isIncognito = false }
         }
         if activeMainWindow === controller.window {
@@ -2070,6 +2071,20 @@ struct BrowserCommands: Commands {
             Button("Forward") { perform(.forward) }
                 .keyboardShortcut(key(.forward))
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            let recent = RecentPagesMenu.shared
+            if !recent.pages.isEmpty {
+                Section("Recently Visited") {
+                    ForEach(Array(recent.pages.enumerated()), id: \.offset) { index, page in
+                        Button { recent.open(index) } label: {
+                            Label {
+                                Text(verbatim: page.menuTitle)
+                            } icon: {
+                                if let icon = recent.icon(of: page) { Image(nsImage: icon) } else { Image(systemName: "globe") }
+                            }
+                        }
+                    }
+                }
+            }
             Divider()
             Button("Show All History") { perform(.showHistory) }
                 .keyboardShortcut(key(.showHistory))

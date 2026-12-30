@@ -68,5 +68,6 @@ extension BrowserWindowController {
         validatePageAI()
         guard AereAppController.shared.currentBrowser === self else { return }
         PageMenuModel.shared.apply(pageActionsEnabled: !hasNoPageSelected)
+        RecentPagesMenu.shared.follow(self)
     }
 }
