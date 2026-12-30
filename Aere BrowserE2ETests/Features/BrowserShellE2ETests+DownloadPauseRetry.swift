@@ -329,6 +329,10 @@ extension BrowserShellE2ETests {
         DownloadTagView.doneHold = 60
         defer { DownloadTagView.doneHold = 4.5 }
 
+        // (A tab that was only opened for a download goes; this page stays.)
+        let page = browser.openTab(url: fixtureURL("/basics/page?n=1"))
+        let opened = await waitForLoad(of: page)
+        XCTAssertTrue(opened)
         browser.openTab(url: fixtureURL("/dl/drop.bin?name=cut.bin"))
         let failed = await waitUntil(timeout: 15) { downloads.items.last?.status.isFailure == true }
         XCTAssertTrue(failed, "The cut-off download fails")
