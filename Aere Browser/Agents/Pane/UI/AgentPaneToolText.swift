@@ -64,6 +64,7 @@ extension AgentStepWords {
         if tool == ProjectMemoryTool.name { return .memory }
         if tool == ProjectMCPTools.askTool { return .ask }
         if tool == EarlierChatTool.name { return .earlier }
+        if tool == ProjectMCPTools.setupTool { return .setup }
         if ProjectMCPTools.coordinatorTools.contains(tool) || ProjectMCPTools.threadTools.contains(tool) { return .threads }
         return ArtifactMCPTools.handles(tool) ? .artifacts : .aere
     }

@@ -14,7 +14,7 @@ throughout the browser and make sure they have smooth animations." Of two mockup
 | Rows that come, go or change places (threads, Resolved folded, a filter, the sidebar, Favorites, Spaces, projects) | The ones that stay glide, new ones come in, gone ones fade where they were. |
 | The Library | Comes in at the window's edge and pushes the sidebar and the page aside ([more](library-push.md)). |
 | Recent downloads | Open out of the shelf button, or the download's note grows into them ([more](downloads-menu.md)). |
-| Tabs \| Agents | The switch's ink face slides, each word turning as it passes; the list goes along. |
+| Tabs \| Agents | The switch's ink face slides, each word turning as it passes; the list goes along. Not when the Space changes: another Space simply is on its own side. |
 | Now playing, the update card, developer bar, page tools | Rise in or sink out; the list between them makes room. |
 | A web page, the start page, a chat, a Sketchbook or a note in the page card; another project's page | Cross-fade (0.13 s). |
 | A chat's new message, step or card | Comes in from just below and pushes the rest up. Steps unfold and fold. |

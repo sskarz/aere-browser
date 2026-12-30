@@ -92,6 +92,7 @@ By Bluetooth or a cable (`Shared/RealKeyboard.swift`, `Shortcuts`). None of it i
 | ⌘1, ⌘2, ⌘3, ⌘[ | Chats, Projects, Needs you; back |
 | ⌘. | Stop, which asks first |
 | ⌘, | Settings |
+| ⌘+, ⌘−, ⌘0 | larger words, smaller, as iOS has them (`zoom.md`) |
 | Esc | closes what lies over the page, then ends the writing |
 | In a question: 1 to 9, Return | picks an answer, sends it |
 | In what wants to be allowed: ⌘Return | Allow. Return alone does nothing there |
@@ -107,9 +108,10 @@ The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHo
 - It switches, updates and removes what each agent has for all of its chats, and leaves one out of a project (`RemoteHostPlugins`). It adds nothing. An update that would run something new is done only once the person was told what ([more](agent-plugins.md#on-the-iphone)).
 - It reads, writes, deletes and puts back the notes chats outside projects share, and turns them on and off ([more](earlier-chat-and-memory.md#aere-agents-on-iphone)), and those of each open project.
 - It says when a newer Aere that the Mac found itself goes in, and updates that Mac's Codex and OpenCode with their own updaters. It may start an update, not choose one ([more](update-from-iphone.md)).
+- It says yes or no to a tool, skill, instructions or models an agent asks for, from a page that shows all of it, types the keys of such a tool, undoes such a change, and says whether agents may make them ([more](project-changes.md)).
 - It allows something for good ("Always allow"), and picks a mode in which an agent doesn't ask (`RemoteOption.Choice.onlyThere`); such a mode only when it says that the person was warned (`isSure`). Sanskar's choice, 2026-12-29: "with a warning and Face ID".
 - It changes what that Mac's Settings say of its agents (`RemoteAgentSettings`, `RemoteHostSettings`): the model, thinking and mode new chats begin with, whether projects may answer each other. And it gives an agent a key of the person's, another one or none ([more](own-api-keys.md)). It never gets one back.
-- Any other option of an agent's, a new tool, skill or plugin, a folder anywhere else and letting devices in: only at the Mac.
+- Any other option of an agent's, a new tool, skill or plugin that no agent asked for, a folder anywhere else and letting devices in: only at the Mac.
 - Sign-ins too, with one exception: it may **start, not choose**. An agent that was signed in on that Mac before can be signed in again, on the agent's own page and with the same account ([how, and what holds it to that](agent-sign-in-from-iphone.md)).
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
 - It gets no sites of the Mac (`RemoteProjects.opensPorts` is nil for it).

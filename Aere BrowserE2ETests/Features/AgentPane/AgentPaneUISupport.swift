@@ -858,6 +858,8 @@ extension AgentPaneE2ETests {
         let savedKeys = AgentPaneServices.keys
         AgentPaneServices.launcher = launcher
         AgentPaneServices.keys = keys
+        // Chats don't take turns because this Mac is short of memory; a test of that says so itself (`setPressure`).
+        AgentRunSlots.shared.kernelLevelOverride = { .normal }
         // The folders of chats without one: never among the real ones of this Mac.
         let chatFolders = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-chats-\(UUID().uuidString)", isDirectory: true)
         AgentChatFolders.rootOverride = chatFolders

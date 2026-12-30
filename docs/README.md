@@ -42,6 +42,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 
 **Browsing features**
 [Split View, Peek, Little Arc, page tools, media](features/split-peek-littlearc-chrome-media.md) ·
+[Zoom: ⌘+, ⌘− and ⌘0](features/zoom.md) ·
 [Split View layouts, drag and drop (M15a)](features/m15a-split-dnd-colour-littlearc.md) ·
 [Split tabs stapled in the sidebar](features/split-staples.md) ·
 [ATC, blocking, Boosts, extensions, Easels](features/atc-blocking-boosts-extensions-easels.md) ·
@@ -114,6 +115,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [a project's own tools (MCP servers only its chats load)](features/project-tools.md) ·
 [a project's own skills](features/project-skills.md) ·
 [a project's instructions](features/project-instructions.md) ·
+[agents set up their own project](features/project-changes.md) ·
 [the marketplace for a project's tools and skills](features/project-marketplace.md) ·
 [signing in to a project's tool (OAuth)](features/project-sign-in.md) ·
 [projects of another Mac, and the guide that sets it up](features/your-machines.md) ·

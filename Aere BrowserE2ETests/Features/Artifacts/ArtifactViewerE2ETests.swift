@@ -79,6 +79,45 @@ final class ArtifactViewerE2ETests: AereE2ETestCase {
         XCTAssertEqual(browser.workspace.items[tab.id]?.displayTitle, "Plans")
     }
 
+    /// ⌘+ on an artifact's tab is its page's own zoom, there again when it is opened again. A design's canvas has its own.
+    func testTheZoomKeysZoomAnArtifactAndADesign() async throws {
+        let browser = try browser, window = try XCTUnwrap(browser.window)
+        func press(_ key: String) { XCTAssertTrue(driver.sendKeyEquivalent(characters: key, modifierFlags: .command, in: window)) }
+        let artifact = try await makeArtifact(browser)
+        browser.openArtifactTab(artifact.id)
+        var tab = try XCTUnwrap(browser.selectedTab as? ArtifactTab)
+        press("=")
+        press("=")
+        window.layoutIfNeeded()
+        XCTAssertEqual(try XCTUnwrap(tab.viewer?.surface.webView).pageZoom, 1.25, accuracy: 0.001)
+        browser.closeTab(id: tab.id)
+        browser.openArtifactTab(artifact.id)
+        tab = try XCTUnwrap(browser.selectedTab as? ArtifactTab)
+        let isKept = await waitUntil { abs((tab.viewer?.surface.zoom ?? 1) - 1.25) < 0.001 }
+        XCTAssertTrue(isKept)
+        press("0")
+
+        let files = ["cart.html": Data("<!doctype html><h1>Cart</h1>".utf8)]
+        let design = try await AereArtifacts.create(title: "Shop", kind: .design, summary: "", payload: ArtifactFiles.settled(design: files), by: maker(browser))
+        browser.openArtifactTab(design.id)
+        let surface = try XCTUnwrap((browser.selectedTab as? ArtifactTab)?.viewer?.surface)
+        let isReady = await waitUntil(timeout: 10) { surface.canvas?.isReady == true }
+        XCTAssertTrue(isReady)
+        let canvas = try XCTUnwrap(surface.canvas)
+        func zoom() async throws -> Double {
+            let view = try await canvas.view.callAsyncJavaScript("return aereCanvas.view().zoom", contentWorld: .page)
+            return try XCTUnwrap(view as? Double)
+        }
+        let whole = try await zoom()
+        press("=")
+        let larger = try await zoom()
+        XCTAssertEqual(larger, whole * 1.25, accuracy: 0.001)
+        XCTAssertEqual(canvas.view.pageZoom, 1, accuracy: 0.001)
+        press("0")
+        let again = try await zoom()
+        XCTAssertEqual(again, whole, accuracy: 0.001)
+    }
+
     /// (Managing things) At once, with Undo and no question. Its menus are in the standard order, with Rename.
     func testDeletingHidesAndUndoes() async throws {
         let browser = try browser

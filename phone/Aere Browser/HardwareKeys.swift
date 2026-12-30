@@ -271,6 +271,8 @@ struct BrowserKeys: View {
                 ForEach(PhoneKey.all.filter { $0 != .settings }, id: \.self) { key in
                     ForEach(key.strokes, id: \.self) { stroke in Button(key.title) { model.press(key) }.keyboardShortcut(stroke.shortcut) }
                 }
+                // (A "+" with a key of its own, as on a German or Swedish keyboard: the Mac folds it into "=".)
+                Button(PhoneKey.larger.title) { model.press(.larger) }.keyboardShortcut(KeyboardShortcut("+", modifiers: .command, localization: .custom))
             }
             // Only while there is something to do: everything else without ⌘ is the page's, or a field's.
             if model.canPutAway { Button("Close") { if !BrowserModel.isPresenting { model.putAway() } }.keyboardShortcut(.escape, modifiers: []) }

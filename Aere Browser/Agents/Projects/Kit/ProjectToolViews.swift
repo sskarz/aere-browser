@@ -37,8 +37,10 @@ extension ProjectContextView {
             isWeb = tool.isWeb
             origin = tool.origin?.agents ?? []
             signIn = SignInLook([tool])
-            hasProblem = tool.isOn && tool.problem != nil && signIn != .waiting || signIn == .wanted || signIn == .wantsMore
-            if !tool.isOn {
+            hasProblem = tool.isOn && tool.problem != nil && signIn != .waiting || signIn == .wanted || signIn == .wantsMore || tool.missingKeys != nil
+            if let missing = tool.missingKeys {
+                line = "Type its \(missing.count == 1 ? "key" : "keys") again: \(missing.joined(separator: ", "))"
+            } else if !tool.isOn {
                 line = "Off · chats don’t load it"
             } else if signIn == .waiting {
                 line = "Waiting for you to sign in…"
@@ -208,8 +210,13 @@ final class ProjectToolCard: OverlayCardView {
         onSubmit = { [weak self] in self?.saveClicked() }
         [nameBox, targetBox, targetHint, addKeyButton, keyHint, statusLabel, saveButton, checkButton, cancelButton].forEach(addSubview)
         tool?.keyNames.forEach { addKeyRow(savedName: $0) }
+        let missing = (tool?.missingKeys ?? []).compactMap { name in
+            let row = addKeyRow(savedName: nil)
+            row?.nameBox.field.stringValue = name
+            return row
+        }
         show(.idle)
-        focus(nameBox.field)
+        focus(missing.first?.valueBox.field ?? nameBox.field)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

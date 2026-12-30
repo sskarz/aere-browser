@@ -22,6 +22,21 @@ final class BrowserRootView: NSView {
     let container = WebViewHostContainerView()
     let bezel = SpaceBezelView(frame: .zero)
     let zoomIndicator = ZoomIndicatorView()
+    /// What was zoomed, when that isn't all of the card: a side of a split, a chat, an artifact beside one.
+    private weak var zoomedView: NSView?
+
+    /// "110 %" for a moment, over what was zoomed (nil: the page that fills the card).
+    func showZoom(_ zoom: Double, over view: NSView? = nil) {
+        zoomedView = view
+        needsLayout = true
+        zoomIndicator.show(zoom: zoom)
+    }
+
+    private var zoomedPart: NSRect? {
+        guard let view = zoomedView, view.isDescendant(of: self), !view.isHiddenOrHasHiddenAncestor else { return nil }
+        let part = convert(view.bounds, from: view).intersection(bounds)
+        return part.width >= ZoomIndicatorView.size.width ? part : nil
+    }
     /// (M12b) "Saved …" / why a page couldn't be printed or saved, at the bottom of the page card.
     let pageNotice = PageNoticeView()
     /// Message boxes and questions of the chats on the page card (`BrowserWindowController.chatControlsOnCard`): the notice
@@ -987,7 +1002,8 @@ final class BrowserRootView: NSView {
         // (Pushed aside by the Library, the page card runs off the window: what is said on it stays in view.)
         let seen = seenPart(of: card)
         let zoomSize = ZoomIndicatorView.size
-        zoomIndicator.frame = NSRect(x: seen.midX - zoomSize.width / 2, y: card.minY + 14, width: zoomSize.width,
+        let zoomed = zoomedPart ?? seen
+        zoomIndicator.frame = NSRect(x: zoomed.midX - zoomSize.width / 2, y: zoomed.minY + 14, width: zoomSize.width,
                                      height: zoomSize.height)
         if !cue.isHidden {
             let cueWidth = cue.preferredWidth(maxWidth: max(CueView.mascotSize, card.width - 32))

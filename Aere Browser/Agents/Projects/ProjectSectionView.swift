@@ -151,7 +151,8 @@ final class ProjectSectionView: FlippedView {
     // MARK: Content
 
     /// `settles`: rows that stay glide to their new places (another Space's come in with it, another side's with the list).
-    func apply(_ model: ProjectSectionModel?, settles: Bool = false) {
+    /// `sameSpace`: it is still the same Space's (then the switch slides to another side).
+    func apply(_ model: ProjectSectionModel?, settles: Bool = false, sameSpace: Bool = true) {
         let moves = settles && model?.side == self.model?.side
         waiting = nil
         guard model != self.model else { return }
@@ -178,7 +179,7 @@ final class ProjectSectionView: FlippedView {
             preferredHeight = 0
             return
         }
-        sideSwitch.apply(side: model.side, attention: model.waitingCount)
+        sideSwitch.apply(side: model.side, attention: model.waitingCount, slides: sameSpace)
         answerCard.apply(model.side == .tabs ? model.attention : nil)
         let answers = !answerCard.isHidden
         // Chats out of view have no row: the same list as before is no change of places.

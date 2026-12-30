@@ -152,12 +152,13 @@ The card and its outline stay still; the contents move by frame origin, the leav
 | Web page | The live web view, unless another window shows it (#662) |
 | Split View | Its live panes, in a split of the push's own |
 | Sketchbook, note, start page | The window's own view, lent to the push. Never a second editor: two live ones of one document would both save. The start page has a spare: from one empty Space to another, one leaves while the other comes in, and they swap at landing; its logo stands still until then |
-| A project's page | A picture taken when its Space was left. Two per window, under 2 minutes old, same size and look, no agent working |
+| A project's page, a chat | A picture taken when its Space was left. Two per window, under half an hour old, same page, size and look. If the page went on meanwhile (an agent works, more in a chat), the picture stays over the page at the landing and fades off it (`uncover`), after the page is drawn |
 | None of these ready | A blank face: paper for a Sketchbook, the card's colour otherwise (#697) |
 
 - A page still loading gets that face behind it. WebKit's own colour there is dark grey, in Light too (#696).
 - The incoming side takes no clicks and is hidden from accessibility (#668).
 - **Landing**, in one turn: the target covers the card, what left goes back behind it, the switch moves the same views into the card (#684). A cancel takes them out again.
+- **A Space on its Agents side lands on its page at once** (`performSwitch(landing:)`), never on its selected tab first; its preview lights no tab and names none in the address pill. While the Space before it puts its chat away, neither the sidebar nor the card is refreshed: they would show that Space again (#2493).
 - **Video:** one in the miniplayer that the target shows goes back into its page at the claim, so it doesn't land on WebKit's placeholder. The panel is hidden first, and a click slide waits 0.04 s so WebKit can draw it. A cancelled slide puts it back. A video left behind pops out once, at the landing (#673).
 
 ## Why this way, and what was dropped
@@ -188,7 +189,7 @@ To look at a real gesture, launch with `AERE_LOG_SWIPE=1`: each event and decisi
 
 - **`SpaceSwipeE2ETests`:** model rules with recorded sequences, the same as real events, start regions, claims and refusals, held-back events, wheel, haptic count, colour blend, interruptions, floating sidebar.
 - **`SpaceSwitchE2ETests`:** claim cost, stock never stale, warming, live pages, wrap, push geometry, blank faces, two windows, profiles. `testSpaceSwitchShowsNothingPoppingIn` compares ids and pixels across the landing frame.
-- **`FloatingSidebarPaintE2ETests`** (a slide stays inside the floating card), **`AgentPaneE2ETests.testSlidingBackToAProjectPageShowsItWithNothingPoppingIn`**, **`MotionE2ETests`** (lengths and curves).
+- **`FloatingSidebarPaintE2ETests`** (a slide stays inside the floating card), **`AgentPaneE2ETests.testSlidingBackToAProjectPageShowsItWithNothingPoppingIn`, `testSlidingAwayAndBackWhileAnAgentWorksShowsNothingInBetween`**, **`MotionE2ETests`** (lengths and curves).
 - Hooks (`SwipeHooks` resets them): `SpaceSlideController.animationOverride`, `animatesUnderTests`, `holdsClock` with `advance(toFraction:)`; `SpaceWarming.enabledUnderTests` (warming and the push are off in tests otherwise, #666) and `preparesPreviewsUnderTests`.
 - An event made from a `CGEvent` has no window and no time: its place is on the screen, and tests stamp the time (#190, #191).
 - Numbers are printed as `SWIPE-CLAIM-METRIC`, `INSTANT-SWITCH-METRIC`, `SPACE-PUSH-METRIC` and `SPACE-POPIN-METRIC` lines. Pictures from `cacheDisplay` draw on demand, so what draws late on screen shows only in a recording of the real app, with its window uncovered.
