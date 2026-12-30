@@ -121,12 +121,7 @@ final class RemoteHostGrants {
         saidNo[device] = nil
         asking = Asking(device: device, name: known.name, oldName: known.oldName, isPhone: known.isPhone, ask: ask, picked: has.adding(ask))
         showCard()
-        observers = [NSWindow.didBecomeKeyNotification, NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification].map {
-            // (A moment later: which one is in front then.)
-            NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { _ in
-                DispatchQueue.main.async { MainActor.assumeIsolated { RemoteHostGrants.shared.windowsChanged() } }
-            }
-        }
+        observers = Self.followWindows { RemoteHostGrants.shared.windowsChanged() }
         let work = DispatchWorkItem { MainActor.assumeIsolated { self.answer(nil) } }
         timeout = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTimeout, execute: work)
@@ -190,10 +185,7 @@ final class RemoteHostGrants {
 
     private func showCard() {
         guard let asking else { return }
-        let settings = AereAppController.shared.settingsController
-        // (Right after a click the list is still in the old order; the window that has the keys is the one in front.)
-        let order = ([NSApp.keyWindow].compactMap { $0 } + NSApp.orderedWindows).filter { $0.isVisible && $0.isOnActiveSpace }
-        guard let place = Self.place(browser: RemoteHost.browserForCard?.rootView, settings: settings?.tabsView, order: order) else {
+        guard let place = Self.frontPlace else {
             shownCard?.removeFromSuperview()
             return
         }
@@ -208,6 +200,23 @@ final class RemoteHostGrants {
         card.layoutSubtreeIfNeeded()
         card.comeIn()
         shownCard = card
+    }
+
+    /// Another window may be in front now. (For this question, and for the one whether a device is let in at all.)
+    static func followWindows(_ changed: @escaping @MainActor @Sendable () -> Void) -> [NSObjectProtocol] {
+        [NSWindow.didBecomeKeyNotification, NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification].map {
+            // (A moment later: which one is in front then.)
+            NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { changed() } }
+            }
+        }
+    }
+
+    /// Where a question is seen now.
+    static var frontPlace: NSView? {
+        // (Right after a click the list is still in the old order; the window that has the keys is the one in front.)
+        let order = ([NSApp.keyWindow].compactMap { $0 } + NSApp.orderedWindows).filter { $0.isVisible && $0.isOnActiveSpace }
+        return place(browser: RemoteHost.browserForCard?.rootView, settings: AereAppController.shared.settingsController?.tabsView, order: order)
     }
 
     /// Settings stays open after a device was connected, over the browser's window: a question behind it is one nobody sees.
