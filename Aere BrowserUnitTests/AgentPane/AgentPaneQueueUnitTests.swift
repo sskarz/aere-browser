@@ -997,6 +997,16 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         await wrapper.close()
     }
 
+    /// And for what Aere itself tells an agent.
+    func testTheDeferredClientPassesOnWhatAnAgentIsTold() async throws {
+        let agent = SteeringAgent()
+        let wrapper = AgentPaneDeferredClient { .init(client: agent, cleanup: {}) }
+        _ = try await wrapper.start()
+        try await wrapper.tell("There is another Mac.")
+        XCTAssertEqual(agent.told, ["There is another Mac."])
+        await wrapper.close()
+    }
+
     /// A saved key is read while the launch is worked out, inside the wrapper: whoever starts it still hears of macOS' question.
     func testAQuestionInsideTheDeferredClientReachesWhoeverStartsIt() async throws {
         actor Heard {
@@ -1031,6 +1041,9 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         private var approvals: [Data] = []
         var allowed: [Data] { lock.withLock { approvals } }
         func allowHeld(_ approval: Data) async throws { lock.withLock { approvals.append(approval) } }
+        private var words: [String] = []
+        var told: [String] { lock.withLock { words } }
+        func tell(_ words: String) async throws { lock.withLock { self.words.append(words) } }
         func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
         func cancel() async {}
         func close() async { feed.finish() }

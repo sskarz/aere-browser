@@ -16,6 +16,7 @@
 //  - `AgentChatProfiles`: whose logins each chat browses with (#2415). The agent's own list of its chats doesn't know.
 //
 
+import CryptoKit
 import Foundation
 
 /// One id list or map per agent in Aere's defaults.
@@ -129,6 +130,22 @@ enum AgentChatModes {
     /// The agent's own value for the mode.
     static func mode(of sessionID: String, kind: AgentPaneAgentKind) -> String? { facts.value(of: sessionID, kind: kind) }
     static func set(_ mode: String?, of sessionID: String, kind: AgentPaneAgentKind) { facts.set(mode, of: sessionID, kind: kind) }
+    static func clear() { facts.clear() }
+}
+
+/// Which of the person's other Macs a Codex chat was told of last (`AgentMachineWork.codexLine`): a hash of their names. Not of the whole
+/// line: another wording in an update of Aere, or another name of this Mac, is no news.
+@MainActor
+enum AgentChatMacs {
+    static let defaultsKey = "aere.agentPane.chatMacs"
+    private static let facts = AgentChatFacts(defaultsKey: defaultsKey, maxKept: AgentPaneRecentChats.maxKept * 2)
+
+    static func mark(_ names: [String]) -> String {
+        SHA256.hash(data: Data(names.sorted().joined(separator: "\n").utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func told(_ sessionID: String) -> String? { facts.value(of: sessionID, kind: .codex) }
+    static func set(_ mark: String?, of sessionID: String) { facts.set(mark, of: sessionID, kind: .codex) }
     static func clear() { facts.clear() }
 }
 

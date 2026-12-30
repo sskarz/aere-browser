@@ -177,6 +177,7 @@ enum AgentPaneServices {
         AgentChatNames.clear()
         AgentChatModes.clear()
         AgentChatProfiles.clear()
+        AgentChatMacs.clear()
         AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey)
         AgentPaneSignInMemory.clear()
     }

@@ -124,6 +124,11 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
         try await client.allowHeld(approval)
     }
 
+    func tell(_ words: String) async throws {
+        guard let client = current else { throw AgentChatError.notReady("The agent hasn't started yet.") }
+        try await client.tell(words)
+    }
+
     func hasCommandsRunning() async -> Bool? { await current?.hasCommandsRunning() }
 
     func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
