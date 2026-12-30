@@ -70,6 +70,10 @@ final class ProjectContextActions {
     var onLocate: ((Int) -> Void)?
     var onShowInFinder: ((Int) -> Void)?
     var onRevoke: ((String) -> Void)?
+    // (Agents set up their project)
+    var onAgentsMay: ((ProjectChanges.Rule) -> Void)?
+    /// Undo (true) or Put Back.
+    var onUndoChange: ((UUID, Bool) -> Void)?
     // (Project memory)
     var onNewNote: (() -> Void)?
     var onOpenNote: ((String) -> Void)?

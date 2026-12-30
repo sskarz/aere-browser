@@ -42,6 +42,7 @@ actions: Take over already paused the agent and opened its tab.
 | Library's capture | Dock: Sketchbook, ⋯, Copy |
 | An agent asks for a site, or to be let in | Always allow, Show page (bare); Deny, Allow |
 | A chat's permission | a numbered row per answer of the agent's |
+| An agent's [change of its project](../features/project-changes.md) | Don't add, Add (Don't change, Change) |
 | The page's chip, an agent outside the pane | Stop, Take over (Give back) |
 | Spaces & More, Share a Space | rows |
 | Notices, update, undo, bug report, highlight, Ask AI, summary | the one row |
