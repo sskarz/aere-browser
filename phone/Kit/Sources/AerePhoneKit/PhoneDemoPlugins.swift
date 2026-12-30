@@ -29,12 +29,12 @@ struct PhoneDemoPlugins {
             RemotePlugins(agent: "claude", items: [
                 plugin("Superpowers", "Plans, tests and reviews its own work", newer: "5.2.0"), plugin("Context7", "Looks up the docs of a library", newer: "1.4.1"),
                 plugin("Frontend Design", "Draws pages that don\u{2019}t look like a template", isOn: false), tool("Home Library", "Added by you"), tool("Gmail", "From your Claude account", needsSignIn: true),
-                skill("photo-grid", "Lays photos out in a grid that loads fast"), skill("release-notes", "Writes what is new for the people who use it", others: ["Codex"]),
+                skill("photo-grid", "Lays photos out in a grid that loads fast", others: ["OpenCode"]), skill("release-notes", "Writes what is new for the people who use it", others: ["Codex"]),
                 .init(id: "extra/helper/proofreader", group: .helper, name: "proofreader", line: "Reads a text for mistakes and changes none", picture: .init(.helper), removal: .init(isToTrash: true)),
             ]),
             RemotePlugins(agent: "codex", items: [plugin("Superpowers", "Plans, tests and reviews its own work"), plugin("Figma", "Reads designs and their sizes"), skill("release-notes", "Writes what is new for the people who use it", others: ["Claude Code"])]),
             RemotePlugins(agent: "antigravity", items: [plugin("Context7", "Looks up the docs of a library"), skill("maps", "Plans a route and checks the times", isOn: nil)]),
-            RemotePlugins(agent: "opencode", problem: "OpenCode isn\u{2019}t on that Mac."),
+            RemotePlugins(agent: "opencode", items: [tool("Home Library", "Added by you"), skill("photo-grid", "Lays photos out in a grid that loads fast", others: ["Claude Code"])]),
         ].map { ($0.agent, $0) })
     }
 

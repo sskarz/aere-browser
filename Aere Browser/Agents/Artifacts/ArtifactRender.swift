@@ -10,6 +10,9 @@
 //  HTML shows as text. Links keep http, https, mailto and #anchors; pictures must be files of the artifact.
 //  Mermaid (bundled, Mermaid/mermaid.min.js, no network) draws diagrams and ```mermaid blocks with its "strict" level.
 //
+//  A design is shown on Aere's canvas (Canvas/, docs/features/designs.md), which gets its pages as text and draws them in frames where no
+//  script runs.
+//
 
 import AereAgentKit
 import AppKit
@@ -19,6 +22,7 @@ nonisolated enum ArtifactRender {
     static let viewFile = ".aere-view.html"
     static let scriptFile = ".aere-view.js"
     static let mermaidFile = ArtifactRules.mermaidFile
+    static let canvasFile = ArtifactRules.canvasFile, canvasStyleFile = ArtifactRules.canvasStyleFile
 
     /// The address that shows a version: the page itself, or Aere's view of a doc, diagram or image.
     static func viewURL(_ artifactID: UUID, version: Int, kind: ArtifactKind, entry: String) -> URL {
@@ -27,10 +31,44 @@ nonisolated enum ArtifactRender {
 
     static let mermaidSource: Data? = Bundle.main.url(forResource: "mermaid.min", withExtension: "js").flatMap { try? Data(contentsOf: $0) }
 
+    static let canvasSource: Data? = {
+        let parts = ["canvas-design", "canvas-page", "canvas", "canvas-hands", "canvas-parts"].map { name in
+            Bundle.main.url(forResource: name, withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        }
+        return parts.contains(nil) ? nil : Data(parts.compactMap(\.self).joined(separator: "\n").utf8)
+    }()
+
+    static let canvasStyle: Data? = Bundle.main.url(forResource: "canvas", withExtension: "css").flatMap { try? Data(contentsOf: $0) }
+
+    /// What the canvas begins with. Aere makes it one that can be changed (`ArtifactDesignPipe`); anything else that loads this page, for a small
+    /// picture or a file, only looks.
+    struct CanvasState: Encodable {
+        var files: [String: String]
+        var design: String
+        var canEdit = false
+        var isStill = true
+
+        init(_ files: [String: Data]) {
+            self.files = files.filter { ArtifactDesign.isFile($0.key) }.mapValues { String(decoding: $0, as: UTF8.self) }
+            design = String(decoding: files[ArtifactDesign.file] ?? Data(), as: UTF8.self)
+        }
+    }
+
+    static func canvasHTML(_ files: [String: Data]) -> String {
+        // ("<" can't stand in it: nothing a page says ends the element.)
+        let state = (try? JSONEncoder().encode(CanvasState(files))).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return """
+        <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+        <link rel="stylesheet" href="aere-artifact://kit/notebook.css"><link rel="stylesheet" href="/\(canvasStyleFile)"></head>
+        <body><script type="application/json" id="aere-state">\(state.replacingOccurrences(of: "<", with: "\\u003c"))</script>\
+        <script src="/\(canvasFile)"></script></body></html>
+        """
+    }
+
     /// Aere's view of a doc, diagram or image whose entry file is `entry` with the bytes `data`.
     static func viewHTML(kind: ArtifactKind, entry: String, data: Data) -> String {
         switch kind {
-        case .page: return String(decoding: data, as: UTF8.self)
+        case .page, .design: return String(decoding: data, as: UTF8.self)
         case .doc:
             return document("<main class=\"doc\">\n" + docHTML(String(decoding: data, as: UTF8.self)) + "</main>", kind: "doc")
         case .diagram where !entry.lowercased().hasSuffix(".svg"):

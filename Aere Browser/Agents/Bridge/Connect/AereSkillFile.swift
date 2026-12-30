@@ -2,7 +2,8 @@
 //  AereSkillFile.swift
 //  Aere Browser
 //
-//  One of Aere's skills for chats (`ArtifactSkill`, `ChatMemorySkill`): a `SKILL.md` in each agent's own skills folder.
+//  One of Aere's skills for chats (`ArtifactSkill`, `ChatMemorySkill`): a `SKILL.md` in each agent's own skills folder,
+//  and beside it at most one more file, which only an agent that needs it reads.
 //  Only Aere's own file is replaced (it begins with its name), and never from a /tmp or test build (`ProjectSkill`).
 //
 
@@ -11,6 +12,14 @@ import Foundation
 nonisolated struct AereSkillFile {
     var name: String
     var text: String
+    var guide: Guide?
+
+    /// A file beside `SKILL.md`, which points to it. Its first line is Aere's mark.
+    struct Guide {
+        var file: String
+        var text: String
+        var start: String { String(text.prefix { $0 != "\n" }) + "\n" }
+    }
 
     func relativeFolder(for kind: AgentPaneAgentKind) -> String? {
         ProjectSkill.relativeFolder(for: kind).map { ($0 as NSString).deletingLastPathComponent + "/" + name }
@@ -30,7 +39,9 @@ nonisolated struct AereSkillFile {
         for kind in AgentPaneAgentKind.allCases {
             guard let relative = relativeFolder(for: kind) else { continue }
             let file = home.appendingPathComponent(relative, isDirectory: true).appendingPathComponent("SKILL.md")
-            guard let existing = try? String(contentsOf: file, encoding: .utf8), existing != text, existing.hasPrefix(start) else { continue }
+            guard let existing = try? String(contentsOf: file, encoding: .utf8), existing.hasPrefix(start) else { continue }
+            let beside = guide.flatMap { try? String(contentsOf: file.deletingLastPathComponent().appendingPathComponent($0.file), encoding: .utf8) }
+            guard existing != text || beside != guide?.text else { continue }
             install(for: kind, home: home)
         }
     }
@@ -39,12 +50,16 @@ nonisolated struct AereSkillFile {
     @discardableResult
     func install(for kind: AgentPaneAgentKind, home given: URL? = nil) -> String? {
         guard let home = Self.home(given), let relative = relativeFolder(for: kind) else { return nil }
-        let file = home.appendingPathComponent(relative, isDirectory: true).appendingPathComponent("SKILL.md")
-        let existing = try? String(contentsOf: file, encoding: .utf8)
-        if existing == text { return file.path }
-        let ours = existing?.hasPrefix(start) ?? true
+        let folder = home.appendingPathComponent(relative, isDirectory: true), file = folder.appendingPathComponent("SKILL.md")
+        func put(_ text: String, _ start: String, at file: URL) throws {
+            let existing = try? String(contentsOf: file, encoding: .utf8)
+            guard existing != text else { return }
+            _ = try AgentConnectFiles.write(Data(text.utf8), to: file, home: home, backup: existing?.hasPrefix(start) == false, insideHome: true)
+        }
         do {
-            try AgentConnectFiles.write(Data(text.utf8), to: file, home: home, backup: !ours, insideHome: true)
+            // (First, so that `SKILL.md` never points to nothing.)
+            if let guide { try put(guide.text, guide.start, at: folder.appendingPathComponent(guide.file)) }
+            try put(text, start, at: file)
             return file.path
         } catch {
             AgentPaneLog.notice("couldn't write the \(name) skill for \(kind.rawValue): \(error.localizedDescription)")

@@ -60,7 +60,7 @@ nonisolated public struct RemoteArtifact: Codable, Equatable, Sendable {
 
     public var state: State
     public var title: String?
-    /// "page", "doc", "diagram" or "image".
+    /// "page", "doc", "diagram", "image" or "design".
     public var kind: String?
     /// The newest.
     public var version: Int?
@@ -75,6 +75,17 @@ nonisolated public struct RemoteArtifact: Codable, Equatable, Sendable {
     public var part: Part?
     /// Those that are kept, the newest first. Nil: an Aere from before `RemoteProjects.listsArtifacts`.
     public var versions: [RemoteArtifactVersion]?
+    /// Of what is in the newest version, or with a part, in the one it is of. (Changes of one sitting on a design are one version, which is
+    /// written again.) Nil: an Aere from before `RemoteProjects.changesDesigns`, where a version never changes.
+    public var stamp: String?
+    /// (A design) The change of a phone's that made the newest version what it is, and nothing else did.
+    public var change: UUID?
+    /// (A design) Those that aren't resolved.
+    public var comments: [RemoteDesignComment]?
+    /// (A design) Its agent is drawing it: a frame without its page isn't broken.
+    public var isWorking: Bool?
+    /// (A design) Those of its project's house style.
+    public var colours: [String]?
 
     public init(_ state: State) { self.state = state }
 }
@@ -89,9 +100,12 @@ nonisolated public struct RemoteArtifactVersion: Codable, Equatable, Sendable, I
     /// As in `RemoteArtifact`.
     public var view: String
     public var file: String
+    /// As in `RemoteArtifact`.
+    public var stamp: String?
     public var id: Int { version }
 
-    public init(version: Int, by: String, note: String = "", made: Date, view: String, file: String) {
+    public init(version: Int, by: String, note: String = "", made: Date, view: String, file: String, stamp: String? = nil) {
+        self.stamp = stamp
         self.version = version
         self.by = by
         self.note = note
@@ -109,6 +123,8 @@ nonisolated public enum RemoteArtifactEdit: Codable, Equatable, Sendable {
     case makeLatest(version: Int)
     /// Another one with its newest version, known by this id: asked twice, there is still one. Only where `RemoteProjects.setsUpProjects` is said.
     case duplicate(as: UUID)
+    /// What the person does on a design's canvas. Only where `RemoteProjects.changesDesigns` is said.
+    case design(RemoteDesignEdit)
 }
 
 /// One of a list (`RemoteEvent.artifacts`).
@@ -152,6 +168,11 @@ nonisolated public enum ArtifactRules {
     /// A phone asks for that one by this name. Agents can't store files that begin with a dot.
     public static let kitName = ".aere-kit.css"
     public static let mermaidFile = ".aere-mermaid.js"
+    /// Of a design: the canvas that shows it, and what is in it (`RemoteDesignState`).
+    public static let canvasFile = ".aere-canvas.js", canvasStyleFile = ".aere-canvas.css", designFile = ".aere-design.json"
+    /// (To a phone) A design as "pdf", "png" (its first frame) or "zip", made there.
+    public static func exportFile(_ format: String) -> String { ".aere-export.\(format)" }
+    public static func format(ofExport file: String) -> String? { file.hasPrefix(".aere-export.") ? String(file.dropFirst(13)) : nil }
     /// The sites a page may load libraries and fonts from.
     public static let libraries = ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com", "fonts.gstatic.com"]
 

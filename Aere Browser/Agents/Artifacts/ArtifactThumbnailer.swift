@@ -18,7 +18,7 @@ enum ArtifactThumbnailer {
 
     private static var observer: NSObjectProtocol?
     private static var waiting: [UUID] = []
-    /// "<id>|<version>" that were tried.
+    /// What was tried (`key`): a version, as it was then.
     private static var tried = Set<String>()
     private static var job: ArtifactThumbnailJob?
 
@@ -31,6 +31,22 @@ enum ArtifactThumbnailer {
         }
     }
 
+    /// Those with a picture of what they were before, and since when nothing changed.
+    private static var old: [UUID: Date] = [:]
+    static var pause: Duration = .seconds(4)
+
+    /// The picture is one of before: it stays until there is a new one, made once nothing changed for `pause`.
+    static func isOld(_ id: UUID) {
+        let now = Date()
+        old[id] = now
+        Task { @MainActor in
+            try? await Task.sleep(for: pause)
+            if old[id] == now { look(id) }
+        }
+    }
+
+    private static func key(_ row: AereArtifactVersion) -> String { "\(row.artifactID)|\(row.version)|\(row.sha256)" }
+
     private static func look(_ id: UUID?) {
         let found = id.map { [$0] } ?? AereArtifacts.all.values.sorted { $0.updatedAt > $1.updatedAt }.map(\.id)
         for id in found where !waiting.contains(id) && needsPicture(id) { waiting.append(id) }
@@ -38,8 +54,9 @@ enum ArtifactThumbnailer {
     }
 
     private static func needsPicture(_ id: UUID) -> Bool {
-        guard let artifact = AereArtifacts.artifact(id), artifact.thumbnail == nil else { return false }
-        return !tried.contains("\(id)|\(artifact.latestVersion)") && AereArtifacts.version(artifact.latestVersion, of: id) != nil
+        guard let artifact = AereArtifacts.artifact(id), let row = AereArtifacts.version(artifact.latestVersion, of: id), !tried.contains(key(row)) else { return false }
+        let seconds: Double = pause / Duration.seconds(1) - 0.1  // (a timer may be a moment early)
+        return artifact.thumbnail == nil || old[id].map { Date().timeIntervalSince($0) >= seconds } ?? false
     }
 
     private static func next() {
@@ -48,10 +65,11 @@ enum ArtifactThumbnailer {
             let id = waiting.removeFirst()
             guard needsPicture(id), let artifact = AereArtifacts.artifact(id),
                   let row = AereArtifacts.version(artifact.latestVersion, of: id) else { continue }
-            tried.insert("\(id)|\(row.version)")
+            tried.insert(key(row))
+            old[id] = nil
             job = ArtifactThumbnailJob(artifact, row, limit: limit) { png in
                 job = nil
-                if let png, AereArtifacts.artifact(id)?.latestVersion == row.version { AereArtifacts.setThumbnail(id, png: png) }
+                if let png, AereArtifacts.artifact(id)?.latestVersion == row.version, old[id] == nil { AereArtifacts.setThumbnail(id, png: png) }
                 look(id)
             }
             return
