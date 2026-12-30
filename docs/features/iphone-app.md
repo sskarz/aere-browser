@@ -92,6 +92,7 @@ By Bluetooth or a cable (`Shared/RealKeyboard.swift`, `Shortcuts`). None of it i
 | ⌘1, ⌘2, ⌘3, ⌘[ | Chats, Projects, Needs you; back |
 | ⌘. | Stop, which asks first |
 | ⌘, | Settings |
+| ⌘+, ⌘−, ⌘0 | larger words, smaller, as iOS has them (`zoom.md`) |
 | Esc | closes what lies over the page, then ends the writing |
 | In a question: 1 to 9, Return | picks an answer, sends it |
 | In what wants to be allowed: ⌘Return | Allow. Return alone does nothing there |

@@ -149,7 +149,7 @@ final class TabPage: NSObject {
     }
 
     /// What it gets against ads and cookie banners.
-    @ObservationIgnored private var blocking: PhonePageBlocking?
+    @ObservationIgnored private(set) var blocking: PhonePageBlocking?
     @ObservationIgnored private var corner: PageCorner?
     @ObservationIgnored private var size = CGSize.zero
     @ObservationIgnored private let band = UIView()
@@ -184,6 +184,13 @@ final class TabPage: NSObject {
     @ObservationIgnored private var asked = 0
     @ObservationIgnored private var isSilenced = false
     @ObservationIgnored private var isAboutToAsk = false
+    /// Its own Print button.
+    @ObservationIgnored var prints = PhonePrints()
+    @ObservationIgnored var printsSince: Date?
+    /// The next page is the person's doing, so it may print by itself at once.
+    @ObservationIgnored private var opensByPerson = false
+    /// Its script went on and closed it while it is printed ("print(); close()").
+    @ObservationIgnored var closesAfterPrint = false
     /// When the person last answered whether another app may open.
     @ObservationIgnored private var answered = Date.distantPast
     /// How many pages were here.
@@ -192,7 +199,7 @@ final class TabPage: NSObject {
     @ObservationIgnored private var isDrawn = false
     /// A button of the page can open another app too: then its script does, right after the person's press.
     @ObservationIgnored private let tap = UITapGestureRecognizer()
-    @ObservationIgnored private var tapped = Date.distantPast
+    @ObservationIgnored private(set) var tapped = Date.distantPast
     /// The press that is followed here at the moment. (For where a server sends it on to, WebKit says "a link was pressed" once more.)
     @ObservationIgnored private var followed: Date?
     @ObservationIgnored private var committedHost: String?
@@ -220,6 +227,7 @@ final class TabPage: NSObject {
         }
         // Its own, also in a window that a page opened: that one comes with its opener's.
         let scripts = WKUserContentController()
+        let printEvent = UUID().uuidString
         // (The first one: it keeps a wrong size from all the others.)
         scripts.addUserScript(WKUserScript(source: PhoneSizeScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneCornerScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
@@ -229,6 +237,8 @@ final class TabPage: NSObject {
         if UserDefaults.standard.string(forKey: "smallvideo") == "made-up" { scripts.addUserScript(WKUserScript(source: Self.madeUpSmallVideo, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner)) }
         #endif
         scripts.addUserScript(WKUserScript(source: PhoneVideoScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner))
+        scripts.addUserScript(WKUserScript(source: PhonePrintScript.pageSource(event: printEvent), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        scripts.addUserScript(WKUserScript(source: PhonePrintScript.source(event: printEvent), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneParts.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneMarkScript.source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PageTranslation.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
@@ -245,6 +255,7 @@ final class TabPage: NSObject {
         scripts.addScriptMessageHandler(CornerMessages(page: self), contentWorld: .corner, name: PhoneCornerScript.name)
         scripts.add(IconMessages(page: self), contentWorld: .corner, name: PhoneIcons.name)
         scripts.add(VideoMessages(page: self), contentWorld: .corner, name: PhoneVideoScript.name)
+        scripts.add(PrintMessages(page: self), contentWorld: .corner, name: PhonePrintScript.name)
         scripts.add(PageTranslation.Messages(translation), contentWorld: .corner, name: PageTranslation.name)
         scripts.addScriptMessageHandler(MarkMessages(page: self), contentWorld: .corner, name: PhoneMarkScript.name)
         scripts.add(PartMessages(page: self), contentWorld: .corner, name: PhoneParts.messageName)
@@ -536,6 +547,7 @@ final class TabPage: NSObject {
         isRestoring = false
         isOnItsWay = true
         self.url = url
+        opensByPerson = true
         web.load(URLRequest(url: url))
     }
 
@@ -774,7 +786,7 @@ final class TabPage: NSObject {
     // MARK: Questions
 
     /// One box at a time, and only for the page that is on screen: another one can't talk over it.
-    private var mayAsk: Bool { question == nil && !isSilenced && model?.isInFront(self) == true && model?.asked == nil && model?.canAsk == true }
+    var mayAsk: Bool { question == nil && !isSilenced && model?.isInFront(self) == true && model?.asked == nil && model?.canAsk == true }
 
     private func ask(_ kind: Question.Kind, title: String, text: String) async -> String? {
         guard mayAsk || model?.screen == .menu && model?.page === self && question == nil && !isSilenced, !isAboutToAsk else { return nil }
@@ -994,6 +1006,7 @@ extension TabPage: WKNavigationDelegate {
             if isPage {
                 web.customUserAgent = isDesktop ? Self.desktopAgent : nil
                 if action.navigationType == .linkActivated { followed = tapped }
+                if isTouched(action) { opensByPerson = true }
             }
             // What a form led to is only sent again when the person asks for it, never because the app started. (The Mac's lesson 312.)
             // One that the person sends off meanwhile, from the page that is still there, does go.
@@ -1090,6 +1103,8 @@ extension TabPage: WKNavigationDelegate {
         nudgedUntil = startsAtTop ? Date(timeIntervalSinceNow: 10) : .distantPast
         isDrawn = true
         commits += 1
+        if opensByPerson { prints.personOpenedPage() }
+        opensByPerson = false
         pulling.forgetSite()
         whenLaidOut { [weak self] in self?.pulling.drawn() }
         (reader, hasArticle) = (nil, false)
@@ -1193,6 +1208,7 @@ extension TabPage: WKUIDelegate {
     func webViewDidClose(_ webView: WKWebView) {
         // Only a window a page opened may be closed by a page.
         guard let opener else { return }
+        if isPrinting { return closesAfterPrint = true }
         if model?.page === self, model?.sidebar[opener] != nil { model?.show(opener) }
         model?.closeEmpty(id)
     }

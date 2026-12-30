@@ -129,7 +129,7 @@ LittleArcPanel (NSPanel, aere.littleArcPanel) ── toolbar + TabPaneView
   - Search uses `WKWebView.find(_:configuration:)` with `wraps`, `backwards` and `caseSensitive`.
   - `WKFindResult` has only `matchFound`, so the "N of M" count comes from a short script that counts occurrences in `document.body.innerText`. The script runs in the Aere world (lesson #39).
   - A generation counter drops stale results while you type.
-- **Zoom** (⌘= / ⌘+ / ⇧⌘=, ⌘−, ⌘0):
+- **Zoom** (⌘= / ⌘+ / ⇧⌘=, ⌘−, ⌘0; what they act on beside a page is in `zoom.md`):
   - Zoom is stored per origin and per profile, steps through `zoomSteps`, and is applied with `WKWebView.pageZoom`.
   - `ZoomIndicatorView` (`aere.zoomIndicator`, value like `"125 %"`) briefly shows the level.
   - A tab picks up its origin's zoom on each commit (`tabDidCommitNavigation`).
@@ -177,7 +177,7 @@ LittleArcPanel (NSPanel, aere.littleArcPanel) ── toolbar + TabPaneView
 | Esc | Close an overlay (Peek, reader, cards), then the find bar | `BrowserWindow.escapeHandler` in `sendEvent` |
 | ⌥⌘N | New Little Arc window | keyCode 45 (⌥ changes the character) |
 | ⌘F / ⌘G / ⇧⌘G | Find / next / previous | |
-| ⌘= ⌘+ ⇧⌘= / ⌘− / ⌘0 | Zoom in / out / reset | per origin and profile |
+| ⌘= ⌘+ ⇧⌘= / ⌘− ⇧⌘− / ⌘0 | Zoom in / out / reset | per origin and profile; agent chats too (`zoom.md`) |
 | ⇧⌘R | Reader | |
 | ⌥⌘I | Web Inspector | keyCode 34 |
 

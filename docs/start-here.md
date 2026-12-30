@@ -43,6 +43,7 @@ Paths are in `docs/features/` unless linked. "Arch N" is section N of `architect
 | Command Bar, shortcuts | `m13b-shortcuts-search-pip.md` |
 | Keys, mouse buttons, right-click menu, opening files | `browser-basics.md` |
 | Split View, Peek, Little Arc | `split-peek-littlearc-chrome-media.md`, `m15a-split-dnd-colour-littlearc.md` |
+| Zoom (⌘+, ⌘−, ⌘0) of pages, chats, Sketchbooks | `zoom.md` |
 | Video, miniplayer | `miniplayer.md` |
 | Ad blocking | `fixround-2026-12-08-adblock.md` |
 | Extensions | `m15b-extensions-easels-atc.md`, `fixround-2026-12-08-extensions.md` |

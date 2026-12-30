@@ -805,7 +805,6 @@ extension AgentPaneE2ETests {
     /// something, every one's report reaches it, and none is lost.
     func testFortyThreadsWorkAtOnce() async throws {
         let rig = paneRig()
-        AgentRunSlots.shared.kernelLevelOverride = { .normal }  // (whatever this Mac's memory is like)
         rig.launcher.claudeKeepsSessions()
         rig.launcher.chunkDelay = 0.002
         let many = 40

@@ -43,6 +43,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 
 **Browsing features**
 [Split View, Peek, Little Arc, page tools, media](features/split-peek-littlearc-chrome-media.md) ·
+[Zoom: ⌘+, ⌘− and ⌘0](features/zoom.md) ·
 [Split View layouts, drag and drop (M15a)](features/m15a-split-dnd-colour-littlearc.md) ·
 [Split tabs stapled in the sidebar](features/split-staples.md) ·
 [ATC, blocking, Boosts, extensions, Easels](features/atc-blocking-boosts-extensions-easels.md) ·

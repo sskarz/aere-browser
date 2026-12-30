@@ -7206,6 +7206,24 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Found with it, older:** ⌘P on a PDF cut an inch off its edges, because WebKit cuts a PDF off at the margins it is given. A PDF gets none now (`showsPDF`).
 - **Lesson:** What a page asks of the browser and nobody answers fails in silence. Go through WebKit's delegate headers, not only the features we thought of.
 
+### 2491. ⌘+ and ⌘− did nothing in agent chats, in files and in some windows (2026-12-29)
+- **Area:** Zoom
+- **Symptom:** Sanskar: "magnifying the browser or page or agent doesn't work at all". In a chat the keys zoomed the page hidden behind it, or beeped. They beeped on a file from this Mac, did nothing in a Paper Plane, and zoomed the page behind an open Fold. There was no Zoom In in the menus.
+- **Root Cause:** Zoom was written once, for `selectedTab` with an http address, and its tests pressed the keys only there. Whatever came later (chats, Folds, Paper Planes, artifacts) never got it.
+- **Files / Symbols:** `BrowserWindowController+Zoom.swift` (`zoomTarget`), `Workspace.stepPageZoom`, `placeZooms`, `AgentChatZoom`, `AgentPaneStyle.scale`, `AereAppController.zoomFrontWindow`.
+- **Fix / Mitigation:** One place decides what is in front, and everything that can be there has a size (`docs/features/zoom.md`).
+- **Verification:** `ZoomE2ETests`, `testAChatIsZoomedWhereTheKeyboardIsAndInATab`, `ZoomUnitTests`.
+- **Lesson:** A key everybody knows from other apps works on whatever is in front. A new kind of thing in front has to answer the old keys: ⌘+, ⌘F, ⌘P, ⌘R, ⌘W.
+
+### 2492. ⌘+ on a German keyboard went forward, on a Swedish one it zoomed out (2026-12-29)
+- **Area:** Keyboard shortcuts
+- **Symptom:** With a layout that has "+" on a key of its own, ⌘+ did what the American key at that place does: ⌘] or ⌘−.
+- **Root Cause:** The rule of #239: a symbol that takes ⇧ on an American keyboard, typed without ⇧, is named by the key's place. It is right for AZERTY's "&". The number pad's "+" had been left out of it, the other layouts' hadn't.
+- **Files / Symbols:** `KeyCombo.init(keyCode:characters:flags:shiftedCharacters:)`.
+- **Fix / Mitigation:** "+" is always "=".
+- **Verification:** `ZoomUnitTests.testZoomKeysOnEveryKeyboard`, `ZoomE2ETests.testTheKeysOfOtherKeyboardsAndTheNumberPad`.
+- **Lesson:** Try a shortcut with a symbol on the layouts where that symbol has its own key.
+
 ### 2493. Going from a Space with an agent's page to another one flashed (2026-12-29)
 - **Area:** Spaces, the slide between them; Agents side
 - **Symptom:** Sanskar recorded it. Away from a project's page: after the next Space had slid in, the sidebar of the Space just left showed again for a frame, a web tab lit in it, beside an empty card. Back to it while its agent worked: an empty card slid in, the hidden web tab was lit for about 130 ms, then the page popped in. The Tabs | Agents switch slid each time.
@@ -7215,7 +7233,16 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testSlidingAwayAndBackWhileAnAgentWorksShowsNothingInBetween`.
 - **Lesson:** What a change does on its way counts as shown: any step in between can reach the screen. A fade that hides slow drawing must begin after that drawing.
 
-### 2492. Basics of every browser were missing, and no test could tell (2026-12-29)
+### 2494. App tests of the agent chats failed now and then on a busy Mac (2026-12-29)
+- **Area:** Aere Browser, tests
+- **Symptom:** Another one each time (`testAReportGoesWhenItsThreadIsDone`, `testASecondWindowFollowsTheCoordinator`, `testOneMoreChatJustOpensAndTheOldestIdleOneSleeps`, `testWhatUnfoldsLeavesNothingFoldedAfterIt`), only while other builds ran; alone they passed.
+- **Root Cause:** Not slowness: the pictures of the last two show a chat that says "Waiting for memory to free up". Aere's chats take turns while macOS says memory is short, and the tests read this Mac's real memory.
+- **Files / Symbols:** `AgentPaneE2ETests.paneRig`, `AereUnitTestCase`, `AgentRunSlots.kernelLevelOverride`.
+- **Fix / Mitigation:** `paneRig`, and the base of the unit tests (`testQueuedMessagesGoTogetherOrOnePerTurn` met the same), say memory is fine, and macOS' own word is not heard while a test says so. The tests of the waiting itself use `setPressure` and see it as before. The premerge's limit is 5 minutes in place of 3: the unit tests alone take 94 s by now.
+- **Verification:** The tests named above and those that use `setPressure`, on the Mac mini with other work beside them.
+- **Lesson:** Look at the picture a failed test keeps before you call it slow. What a test doesn't mean to test (memory, power, network) it has to fix.
+
+### 2495. Basics of every browser were missing, and no test could tell (2026-12-29)
 - **Area:** Pages, keys, menus
 - **Symptom:** Sanskar: PDFs from Google Docs weren't saved and ⌘+ did nothing; "features that every browser has" should work. Looking for more: Safari's and Chrome's keys for tabs, ⌘←, side buttons, ⌘-click in a frame, Open File, Find in the menu bar, Save on an open PDF and the location on macOS 26 did nothing. "Search with Google" left for another browser, and a file dropped on a page was refused. Trying the released app as a newcomer would found the rest: a quit left cut-off downloads under their real names, "Open Link in New Window" was held back as a pop-up, Find and Save knew nothing of PDFs, and Esc, ⌘Return, ⇧⌥⌘V, ⇧⌘T without a window and a link dragged to the sidebar did nothing. The play-test of the fixes found two more: a mistyped address was gone from the address bar, and ⌘Q did nothing over an empty or crashed page.
 - **Root Cause:** The tests were written from what Aere has, not from what people bring along from other browsers. Much of it WebKit leaves to the app, and says nothing when the app has no answer: a delegate method that isn't there is a button that does nothing.

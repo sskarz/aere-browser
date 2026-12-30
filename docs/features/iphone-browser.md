@@ -140,6 +140,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **In iOS's own question boxes what matters is in the title.** The words below it are always iOS's grey and a destructive button is always red, both hard to read on dark glass, so buttons there have no such role and are ink (`inkButtons`).
 - What stays as iOS has it: "Save Password?" comes over the second box after a wrong password, since iOS offers it as soon as the first box is gone and doesn't ask the app; and with the largest text a box scrolls inside, because an app can't set its text size.
 - iOS's box for Find in Page starts empty each time: with the old word in it, iOS writes the new one behind it.
+- **A page's own Print button** (`window.print()`, `PagePrinting.swift`) opens iOS's print sheet. WebKit has nothing documented for it, so Aere puts its own `print` in the page's world. As in Safari on an iPhone, the script goes on at once; a window that closes itself right after (`print(); close()`) stays until the sheet is gone. iOS prints only whole pages, so a frame is printed from a copy without its scripts: what was typed or drawn in it isn't there. A PDF in a frame is printed as the file it is. A page that prints without a press waits longer and longer (`PagePrints`, the Mac's).
 - http pages are tried with https first (`preferredHTTPSNavigationPolicy`), and say "Not private" when that didn't work.
 
 ## Default browser
@@ -223,6 +224,8 @@ Sync without iCloud (Debug builds): `-sync-practice-cloud <folder>`, the same fo
 simulator. Files with these names in it switch it while the app runs: `offline`, `signedout`, `full`; and from the next start on `account2`, another Apple Account with a copy of its own. A folder `rules` in it, made with the next command, takes the place of the ad rules everybody gets. What is practiced with has a folder of its own on the phone.
 
 Pulling down: the same server's `pull.html` counts how often it was loaded, in its title too. `?kind=` makes it `short`, `inner` (a list that scrolls inside), `contain`, `own` (does it itself), `fixed` (a header that stays) or `wide` (made for computers), and `&wait=3` lets it take three seconds.
+
+A page's own Print buttons: the same server's `print.html`, with `?itself` or `?often` for one that prints by itself.
 
 A page whose parts get their size from a script, as old portals do: `tools/phone-pages/serve.py`, then `http://127.0.0.1:8737/sizes.html` in the simulator. It says "Fits" or "Wrong size" as its title, and the server prints every size it heard about.
 

@@ -322,6 +322,15 @@ final class AgentPaneQueueView: FlippedDrawnView {
         let edit = AgentPaneLinkButton(frame: .zero)
         let remove = AgentPaneLinkButton(frame: .zero)
         var row: Row
+        var style = AgentPaneStyle.side {
+            didSet {
+                guard style.scale != oldValue.scale else { return }
+                badge.font = AereTheme.nsBodyFont(size: style.sized(12))
+                text.font = AereTheme.nsBodyFont(size: style.sized(13), weight: .medium)
+                [sendNow, edit, remove].forEach { $0.textSize = style.sized(12.5) }
+                needsLayout = true
+            }
+        }
 
         init(row: Row, index: Int) {
             self.row = row
@@ -360,17 +369,17 @@ final class AgentPaneQueueView: FlippedDrawnView {
         override func layout() {
             super.layout()
             let tagWidth = ceil((badge.stringValue as NSString).size(withAttributes: [.font: badge.font as Any]).width) + 6
-            badge.frame = NSRect(x: 0, y: 6, width: tagWidth, height: 16)
+            badge.frame = NSRect(x: 0, y: style.room(6), width: tagWidth, height: style.room(16))
             var right = bounds.width
             if row.held {
                 for button in [remove, edit, sendNow] {
                     let w = button.textWidth + 4
                     right -= w
-                    button.frame = NSRect(x: right, y: 4, width: w, height: 20)
+                    button.frame = NSRect(x: right, y: style.room(4), width: w, height: style.room(20))
                     right -= 8
                 }
             }
-            text.frame = NSRect(x: tagWidth + 4, y: 5, width: max(0, right - tagWidth - 8), height: 18)
+            text.frame = NSRect(x: tagWidth + 4, y: style.room(5), width: max(0, right - tagWidth - 8), height: style.room(18))
         }
     }
 
@@ -379,7 +388,15 @@ final class AgentPaneQueueView: FlippedDrawnView {
     var onSendNow: ((Int) -> Void)?
     var onEdit: ((Int) -> Void)?
     var onRemove: ((Int) -> Void)?
-    static let rowHeight: CGFloat = 28
+    /// How the chat is drawn.
+    var style = AgentPaneStyle.side {
+        didSet {
+            guard style.scale != oldValue.scale else { return }
+            rowViews.forEach { $0.style = style }
+            needsLayout = true
+        }
+    }
+    private var rowHeight: CGFloat { style.room(28) }
     private static let pad: CGFloat = 14
 
     override init(frame frameRect: NSRect) {
@@ -396,6 +413,7 @@ final class AgentPaneQueueView: FlippedDrawnView {
             rowViews.forEach { $0.removeFromSuperview() }
             rowViews = rows.enumerated().map { index, row in
                 let view = QueuedMessageRowView(row: row, index: index)
+                view.style = style
                 view.sendNow.target = self
                 view.sendNow.action = #selector(sendNowPressed(_:))
                 view.edit.target = self
@@ -422,13 +440,13 @@ final class AgentPaneQueueView: FlippedDrawnView {
     @objc private func removePressed(_ sender: NSButton) { if let id = id(of: sender) { onRemove?(id) } }
 
     func height(forWidth width: CGFloat) -> CGFloat {
-        rows.isEmpty ? 0 : CGFloat(rows.count) * Self.rowHeight + 10
+        rows.isEmpty ? 0 : CGFloat(rows.count) * rowHeight + 10
     }
 
     override func layout() {
         super.layout()
         for (index, view) in rowViews.enumerated() {
-            view.frame = NSRect(x: Self.pad, y: 5 + CGFloat(index) * Self.rowHeight, width: max(0, bounds.width - 2 * Self.pad), height: Self.rowHeight)
+            view.frame = NSRect(x: Self.pad, y: 5 + CGFloat(index) * rowHeight, width: max(0, bounds.width - 2 * Self.pad), height: rowHeight)
         }
     }
 

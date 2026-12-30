@@ -183,6 +183,9 @@ extension BrowserShortcut {
         case .goToSidebar: "Go to Sidebar"
         case .reload: "Reload Page"
         case .hardReload: "Reload Ignoring Cache"
+        case .zoomIn: "Zoom In"
+        case .zoomOut: "Zoom Out"
+        case .zoomReset: "Actual Size"
         case .stop: "Stop Loading"
         case .back: "Back"
         case .forward: "Forward"
@@ -229,7 +232,7 @@ extension BrowserShortcut {
         case .findNext: return [KeyCombo("g", cmd)]
         case .findPrevious: return [KeyCombo("g", shiftCmd)]
         case .zoomIn: return [KeyCombo("=", cmd), KeyCombo("=", shiftCmd)]
-        case .zoomOut: return [KeyCombo("-", cmd)]
+        case .zoomOut: return [KeyCombo("-", cmd), KeyCombo("-", shiftCmd)]
         case .zoomReset: return [KeyCombo("0", cmd)]
         case .reader: return [KeyCombo("r", shiftCmd)]
         case .showHistory: return [KeyCombo("y", cmd)]

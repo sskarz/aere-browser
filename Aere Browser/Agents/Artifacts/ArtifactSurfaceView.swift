@@ -45,6 +45,13 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     private(set) var carried: Any?
     /// The width the page is laid out at, scaled down to fit (nil: the view's own width).
     var layoutWidth: CGFloat? { didSet { needsLayout = true } }
+    /// The person's own zoom (⌘+ and ⌘−), over that.
+    var zoom: Double = 1 { didSet { if zoom != oldValue { needsLayout = true } } }
+
+    func stepZoom(_ direction: Int) -> Double {
+        zoom = Workspace.zoomStep(direction, from: zoom)
+        return zoom
+    }
 
     private var handler: ArtifactSchemeHandler?
     private var errors: [String] = []
@@ -231,15 +238,17 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     override func layout() {
         super.layout()
         defer { onLayout?() }
+        // (A design's canvas has a zoom of its own.)
+        let own = canvas == nil ? zoom : 1
         for view in [previous, webView].compactMap({ $0 }) {
             guard let wide = layoutWidth, wide > 0, bounds.width > 0 else {
-                view.pageZoom = 1
+                view.pageZoom = own
                 view.frame = bounds
                 continue
             }
             // Zooming out gives the page a `wide` viewport in fewer points.
             let width = min(bounds.width, wide)
-            view.pageZoom = width / wide
+            view.pageZoom = width / wide * own
             view.frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: 0, width: width, height: bounds.height)
         }
     }

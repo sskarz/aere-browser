@@ -29,8 +29,8 @@ final class AgentProjectChangeCard: AgentPanePermissionCard, NSTextFieldDelegate
     let yesButton = ScribbleNSButton(frame: .zero)
     let noButton = ScribbleNSButton(frame: .zero)
     private(set) var keyBoxes: [(name: String, box: ScribbleFieldBox)] = []
-    /// What a yes does, one under the other. Each with the room above it.
-    private var parts: [(view: NSTextField, gap: CGFloat)] = []
+    /// What a yes does, one under the other. Each with its words at their usual size and the room above it.
+    private var parts: [(view: NSTextField, words: NSAttributedString, gap: CGFloat)] = []
     let scroll = AgentPaneInnerScrollView()
     private let document = Document(frame: .zero)
 
@@ -68,7 +68,7 @@ final class AgentProjectChangeCard: AgentPanePermissionCard, NSTextFieldDelegate
             label.allowsEditingTextAttributes = true  // (or a click makes it plain)
             label.attributedStringValue = text
             document.addSubview(label)
-            parts.append((label, gap))
+            parts.append((label, text, gap))
         }
         if let tool = change.tool {
             // (A command is broken anywhere, so that all of it shows.)
@@ -138,6 +138,14 @@ final class AgentProjectChangeCard: AgentPanePermissionCard, NSTextFieldDelegate
         noButton.action = #selector(noPressed)
         yesButton.action = #selector(yesPressed)
         if let skip = request.options.first(where: { $0.id == AgentChatQuestion.skipID }) { buttons = [(skip, noButton)] }
+    }
+
+    /// The words again at the chat's size.
+    override func resize() {
+        super.resize()
+        titleLabel.font = AereTheme.nsTitleFont(size: style.sized(17), weight: .bold)
+        problemLabel.font = AereTheme.nsBodyFont(size: style.sized(12.5))
+        for part in parts { part.view.attributedStringValue = style.sized(part.words) }
     }
 
     // MARK: Answering

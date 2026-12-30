@@ -11,7 +11,8 @@
 //  - Printable keys use `charactersIgnoringModifiers` lower-cased (layout aware: ⌘T is "t" on Dvorak too), with
 //    the shifted symbol folded back to its base key ("+" → "=", "{" → "[", "?" → "/") when ⇧ is held, so ⇧⌘= and
 //    ⇧⌘+ are one combo. (M13b QA, #239) Without ⇧, a key that types the digit with ⇧ (AZERTY's number row) is that
-//    digit, and an ANSI-shifted symbol typed without ⇧ (another layout's own character) is named by its key code.
+//    digit, and an ANSI-shifted symbol typed without ⇧ (another layout's own character) is named by its key code;
+//    only "+" with a key of its own is "+", so ⌘+ zooms in on German or Nordic keyboards too.
 //  - When ⌥ turned the character into something non-ASCII ("˜" for ⌥N), the ANSI key code decides ("n").
 //
 //  Stored as "<modifier bits>:<key>" (e.g. "9:t" for ⇧⌘T) in the defaults; never the user's text.
@@ -108,6 +109,12 @@ nonisolated struct KeyCombo: Hashable, Sendable {
                 let lowered = characters.lowercased()
                 if modifiers.contains(.shift) {
                     self.init(Self.unshifted[lowered] ?? lowered, modifiers)
+                    return
+                }
+                // A "+" with a key of its own (German, Swiss, Nordic, Spanish and Italian keyboards) is "+", as on the
+                // number pad, and not the key an American keyboard has there ("]" or "-").
+                if lowered == "+" {
+                    self.init("=", modifiers)
                     return
                 }
                 // (M13b QA, #239) Folding "&" to "7" is only right when ⇧ made the "&" (ANSI). Without ⇧ it is the

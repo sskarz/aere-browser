@@ -18,7 +18,13 @@
 import AppKit
 import WebKit
 
-final class ReadingListViewerCard: OverlayCardView {
+final class ReadingListViewerCard: OverlayCardView, ZoomingCard {
+    func stepZoom(_ direction: Int) -> Double {
+        let next = Workspace.zoomStep(direction, from: webView.pageZoom)
+        webView.pageZoom = next
+        return next
+    }
+
     let webView: WKWebView
     let noticeLabel: NSTextField
     private(set) var tryAgainButton: ScribbleNSButton!
