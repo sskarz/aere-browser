@@ -64,6 +64,7 @@ extension BrowserWindowController {
     private enum ZoomTarget {
         case chat(beside: Bool)
         case artifact(ArtifactSurfaceView)
+        case design(ArtifactCanvas)
         case canvas(UUID)
         case page(any BrowserTabHandle)
         case card(any ZoomingCard)
@@ -82,11 +83,14 @@ extension BrowserWindowController {
             }
         }
         if isShowingRemoteProject { return .chat(beside: false) }
-        if let viewer = artifactViewer, hasKeyboard(viewer) { return .artifact(viewer.surface) }
+        if let viewer = artifactViewer, hasKeyboard(viewer) {
+            return viewer.surface.canvas.map { .design($0) } ?? .artifact(viewer.surface)
+        }
         if isShowingAgentChat { return .chat(beside: false) }
         if hasAgentPaneController, let pane = agentPaneController.view, hasKeyboard(pane) { return .chat(beside: true) }
         if isShowingLearn || selectedNoteID != nil { return nil }
         if let selectedEaselID { return .canvas(selectedEaselID) }
+        if let design = (selectedTab as? ArtifactTab)?.viewer?.surface.canvas { return .design(design) }
         return selectedTab.map { .page($0) }
     }
 
@@ -100,7 +104,7 @@ extension BrowserWindowController {
         switch zoomTarget {
         case nil: false
         case .page(let tab): tab.state.url != nil
-        case .chat, .artifact, .canvas, .card: true
+        case .chat, .artifact, .design, .canvas, .card: true
         }
     }
 
@@ -111,6 +115,8 @@ extension BrowserWindowController {
             rootView.showZoom(AgentChatZoom.step(direction), overAgentPane: isBeside)
         case .artifact(let surface):
             rootView.showZoom(surface.stepZoom(direction))
+        case .design(let design):
+            design.stepZoom(direction)
         case .card(let card):
             ZoomIndicatorView.show(zoom: card.stepZoom(direction), in: card, over: card.faceRect)
         case .canvas(let easelID):

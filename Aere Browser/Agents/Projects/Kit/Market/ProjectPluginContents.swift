@@ -109,15 +109,17 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
     /// `isAntigravity`: from its marketplace, whose plugins have files of their own that mean something to it only.
     /// `isWhole`: the agent itself gets the plugin, not a project. Then what only the agent can use is in it too: `unusable` has
     /// the servers Aere can't start, each as it is written. An agent has its own order of the plugin's manifests, and of two servers
-    /// with one name: what any of them says is in it.
-    static func read(_ folder: URL, isAntigravity: Bool = false, isWhole: Bool = false) throws -> ProjectPluginContents {
+    /// with one name: what any of them says is in it. `entry`: what the marketplace says of a plugin that has a manifest too; Claude
+    /// Code adds these lists of it to the plugin's.
+    static func read(_ folder: URL, isAntigravity: Bool = false, isWhole: Bool = false, entry: [String: Any] = [:]) throws -> ProjectPluginContents {
         let reader = Reader(root: folder, isAntigravity: isAntigravity, isWhole: isWhole)
         // (Google's own for its services: Antigravity fetches their programs and signs them in.)
         let fetched = isAntigravity ? reader.list("binaries.json") : nil
         if fetched != nil, !isWhole {
             throw AgentToolsFailure("It works only in Antigravity, which has programs and a sign-in of its own for it.")
         }
-        let said = isWhole ? manifests.compactMap { reader.object($0) } : Array(manifests.lazy.compactMap { reader.object($0) }.prefix(1))
+        var said = isWhole ? manifests.compactMap { reader.object($0) } : Array(manifests.lazy.compactMap { reader.object($0) }.prefix(1))
+        if isWhole, !said.isEmpty { said.append(entry.filter { ["skills", "commands", "agents", "hooks"].contains($0.key) }) }
         let manifest = said.first ?? [:]
         func all(_ find: ([String: Any]) -> Any?) -> [Any] { said.compactMap(find).flatMap { $0 as? [Any] ?? [$0] } }
         func paths(_ key: String) -> [String] { all { $0[key] }.compactMap { $0 as? String } }

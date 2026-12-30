@@ -16,6 +16,21 @@ extension AgentPaneUnitTests {
         log.events.compactMap { if case .notice(let text) = $0 { text } else { nil } }
     }
 
+    /// (Plugins & Skills, 2026-12-29) OpenCode lists a skill as a command in a chat that goes without it too.
+    func testOpenCodesListLeavesOutTheSkillsThatAreOff() async throws {
+        for (flags, names) in [(["--opencode"], ["review"]), ([], ["review", "web"])] {
+            let scratch = try makeScratch(), client = ACPClient(launch: try fakeLaunch(flags, scratch: scratch)), log = AgentChatLog(client)
+            _ = try await client.start()
+            var options = AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]), projectFolder: scratch.folder)
+            options.leftOut = .init(skills: ["web"])
+            _ = try await client.newSession(options)
+            try await ask(client, "commands")
+            _ = await waitUntil { !self.commands(log).isEmpty }
+            XCTAssertEqual(commands(log).map(\.name), names)
+            await client.close()
+        }
+    }
+
     // MARK: Codex
 
     func testCodexListsItsBuiltinsAndItsSkillsAndRefreshesOnSkillsChanged() async throws {

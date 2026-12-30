@@ -12,7 +12,8 @@ behind it:** where there is nothing to zoom, the keys do nothing.
    copy (`ZoomingCard`). Any other card in the middle, and the Library, keep the keys from what is behind. A small card beside the
    page (Share, Downloads) leaves the page in view, so the page is zoomed.
 2. A project of another Mac: its chat.
-3. An artifact beside a chat, if the keyboard is in it (until it is closed).
+3. An artifact beside a chat, if the keyboard is in it (until it is closed). A design zooms its own canvas, which says its percentage
+   itself; ⌘0 shows all of it.
 4. An agent chat in front, wherever the keyboard is.
 5. The agent chat beside a page, if the keyboard is in it. Else the page.
 6. A Sketchbook's canvas. A note and Learn have nothing to zoom, and stay quiet.

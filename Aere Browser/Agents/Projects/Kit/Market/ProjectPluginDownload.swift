@@ -67,8 +67,10 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
             let contents = try await AgentToolsFiles.offMain {
                 // (Throws for a link that leads out of it.)
                 _ = try ProjectSkillCopies.entries(of: folder, limits: .plugin)
+                let hasOwn = FileManager.default.fileExists(atPath: folder.appendingPathComponent(ProjectPluginContents.manifests[0]).path)
+                let entry = hasOwn ? manifest.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } : nil
                 if let manifest { try complete(folder, with: manifest) }
-                return try ProjectPluginContents.read(folder, isAntigravity: isAntigravity, isWhole: isWhole)
+                return try ProjectPluginContents.read(folder, isAntigravity: isAntigravity, isWhole: isWhole, entry: entry ?? [:])
             }
             guard !contents.isEmpty || isWhole && !(contents.unusable.isEmpty && contents.apps == nil) else { throw AgentToolsFailure("There is nothing in it that agents can use.") }
             return ProjectPluginDownload(folder: folder, source: source, contents: contents, manifest: manifest)

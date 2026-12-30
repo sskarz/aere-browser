@@ -113,7 +113,11 @@ final class ArtifactCommentsController: NSObject {
 
     var isCommenting: Bool { overlay.isCommenting }
 
-    @objc private func commentPressed() { setCommenting(!isCommenting) }
+    @objc private func commentPressed() {
+        // A design's canvas has the tool itself.
+        if let canvas = viewer?.surface.canvas { return canvas.call("aereCanvas.tool('comment')") }
+        setCommenting(!isCommenting)
+    }
 
     func setCommenting(_ on: Bool) {
         guard on != isCommenting, !on || artifactID != nil else { return }
@@ -164,9 +168,10 @@ final class ArtifactCommentsController: NSObject {
             clearedToast?.removeFromSuperview()
             if let shown { ArtifactComments.load(shown) } else { setCommenting(false) }
         }
-        guard let artifactID, let artifact = viewer?.artifact else {
+        guard let artifactID, let artifact = viewer?.artifact, artifact.kind != .design else {
             tray.show(.init())
             overlay.setPins([]) { _ in }
+            viewer?.tellComments()
             return
         }
         let comments = ArtifactComments.open(artifactID)
@@ -520,6 +525,12 @@ final class ArtifactCommentsController: NSObject {
         offerUndo(ArtifactComments.remove([id], of: artifactID), verb: "Removed")
     }
 
+    /// (A design's) The person is done with it.
+    func resolve(_ id: UUID) {
+        guard let artifactID else { return }
+        offerUndo(ArtifactComments.remove([id], of: artifactID), verb: "Resolved")
+    }
+
     func clear() {
         guard let artifactID else { return }
         endNote(saving: true)
@@ -538,7 +549,7 @@ final class ArtifactCommentsController: NSObject {
         }
         guard let viewer else { return }
         viewer.layoutSubtreeIfNeeded()
-        toast.offer(gone.count == 1 ? "\(verb) 1 comment" : "\(verb) \(gone.count) comments", in: viewer, anchor: viewer.surface.frame)
+        toast.offer(gone.count == 1 ? "\(verb) 1 comment" : "\(verb) \(gone.count) comments", in: viewer, anchor: viewer.toastPlace)
         clearedToast = toast
     }
 

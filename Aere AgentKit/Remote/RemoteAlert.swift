@@ -17,9 +17,9 @@ import CryptoKit
 import Foundation
 
 nonisolated public struct RemoteAlert: Codable, Equatable, Sendable {
-    /// "t3, New grid"
+    /// "Codex needs your approval"
     public var title: String
-    /// "Wants to run: git push"
+    /// "It wants to run a command in “New grid”."
     public var line: String
     /// Nil: only a try.
     public var project: UUID?

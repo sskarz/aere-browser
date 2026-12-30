@@ -311,7 +311,7 @@ extension AgentPaneE2ETests {
         XCTAssertNotNil(chat.pendingPermission)
         KeepWorking.shared.look()
         XCTAssertEqual(notes().count, 1, "\(notes())")
-        XCTAssertTrue(notes().first?.title.hasSuffix("needs you") ?? false)
+        XCTAssertEqual(notes().first?.title, "Claude Code needs your approval")
 
         // A click on it goes to the chat that asks.
         XCTAssertFalse(KeepWorkingActions.shared.follow(note: "aere.keepWorking.done"))

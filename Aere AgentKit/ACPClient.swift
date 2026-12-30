@@ -72,6 +72,8 @@ public actor ACPClient: AgentChatClient {
     private var followStoppedAt: Date?
     /// (Review) The commands the agent listed (`available_commands_update`): only those are followed.
     private var listedCommands = Set<String>()
+    /// The skills this session goes without. OpenCode leaves them out of the chat, and still lists them as commands.
+    private var skillsLeftOut = Set<String>()
     /// (2026-12-15) The agent can say what it left running in the background (`backgroundFeed`), and what it said last.
     private var reportsBackgroundWork = false
     /// (Project instructions, 2026-12-22) How the agent takes words to add to its own instructions, if it does.
@@ -262,6 +264,7 @@ public actor ACPClient: AgentChatClient {
     /// (2026-12-22) the project's own instructions, its plugins and the servers it goes without, each only for an agent that has a
     /// way to take them.
     private func addExtras(_ options: AgentChatSessionOptions, to params: inout [String: Any]) {
+        skillsLeftOut = info?.name == "OpenCode" ? Set(options.leftOut.skills) : []
         var meta: [String: Any] = [:]
         if reportsBackgroundWork {
             var claude: [String: Any] = ["emitRawSDKMessages": Self.backgroundFeed]
@@ -1163,7 +1166,9 @@ public actor ACPClient: AgentChatClient {
             configOptions[index].currentValue = mode
             continuation.yield(.configOptions(paidOptions))
         case "available_commands_update":
-            let commands: [AgentChatCommand] = (update["availableCommands"] as? [[String: Any]] ?? []).prefix(100).compactMap {
+            let commands: [AgentChatCommand] = (update["availableCommands"] as? [[String: Any]] ?? []).filter {
+                !skillsLeftOut.contains($0["name"] as? String ?? "")
+            }.prefix(100).compactMap {
                 guard let name = $0["name"] as? String, !name.isEmpty else { return nil }
                 let hint = ($0["input"] as? [String: Any])?["hint"] as? String
                 return AgentChatCommand(name: AgentChatText.line(name), description: AgentChatText.line(($0["description"] as? String) ?? ""),

@@ -29,7 +29,7 @@ nonisolated enum AgentConnectRemoval {
         try FileManager.default.trashItem(at: file, resultingItemURL: nil)
     }
 
-    /// One of Aere's skills in an agent's skills folder: its `SKILL.md`, and for the browsing skill the `aere` command beside it.
+    /// One of Aere's skills in an agent's skills folder: its `SKILL.md`, and what Aere put beside it (the browsing skill's `aere` command, a guide).
     struct Skill: Equatable, Sendable {
         var name: String
         var folder: URL
@@ -45,6 +45,10 @@ nonisolated enum AgentConnectRemoval {
         var files: [(url: URL, state: File)] = []
         if let text = try text("SKILL.md"), text.hasPrefix("---\nname: \(skill.name)\n") {
             files.append((skill.folder.appendingPathComponent("SKILL.md"), AgentSkillVersions.isShipped(text, skill: skill.name) ? .unchanged : .edited))
+        }
+        if skill.name == ArtifactSkill.folderName, let guide = ArtifactSkill.file.guide, let text = try text(guide.file), text.hasPrefix(guide.start) {
+            let isOurs = AgentSkillVersions.isShipped(text, skill: "\(skill.name)/\(guide.file)")
+            files.append((skill.folder.appendingPathComponent(guide.file), isOurs ? .unchanged : .edited))
         }
         if skill.name == "aere", let text = try text("aere"), text.contains("# Written by Aere Browser") {
             files.append((skill.folder.appendingPathComponent("aere"), AgentSkillVersions.isShippedCommand(text) ? .unchanged : .edited))

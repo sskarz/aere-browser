@@ -90,10 +90,26 @@ extension BrowserWindowController {
     /// Esc in the viewer: its rename field first, then the viewer. Called after the page's own fields and cards and before
     /// going back from a thread.
     func artifactViewerEscape() -> Bool {
+        if !isShowingAgentChat, let viewer = (selectedTab as? ArtifactTab)?.viewer, viewer.playing != nil {
+            viewer.endPlay()
+            return true
+        }
         guard let viewer = artifactViewer else { return false }
         if viewer.comments.escape() { return true }
+        if viewer.playing != nil {
+            viewer.endPlay()
+            return true
+        }
+        // A design's canvas ends what it is in the middle of first (typing, a tool, what is picked), and says when nothing is left.
+        if designTakesEscape { return false }
         if viewer.isRenaming { viewer.endRename(commit: false) } else { closeArtifactViewer() }
         return true
+    }
+
+    /// The keyboard is in a design's canvas: Esc is for it, not for what lies around it.
+    var designTakesEscape: Bool {
+        guard let web = artifactViewer?.surface.canvas?.view else { return false }
+        return (window?.firstResponder as? NSView)?.isDescendant(of: web) == true
     }
 
     // MARK: Renaming and deleting

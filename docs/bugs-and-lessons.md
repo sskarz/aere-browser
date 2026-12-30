@@ -7187,6 +7187,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testFinishAPointedCardStaysUntilThePointerLeaves`.
 - **Lesson:** Something that goes by itself must not go while somebody points at it.
 
+### 2489. A PDF from Google Docs was never saved (2026-12-29)
+- **Area:** Aere Browser, downloads
+- **Symptom:** Sanskar: File ▸ Download ▸ PDF in Google Docs does nothing, no file and no word.
+- **Root Cause:** The site sends the file into a hidden frame. Aere took `Content-Disposition: attachment` as a download only for the main frame, so a PDF, which WebKit can show, was shown in that frame, where nobody sees it. A Word file from the same menu was saved: WebKit can't show it. The iPhone app asks every frame's answer and never had this.
+- **Files / Symbols:** `WebKitTab.becomesDownload`.
+- **Fix / Mitigation:** An attachment is a download in any frame. One nobody pressed for is asked about first, as before (`PageDownloadStarts`), and an agent's tab asks its gate.
+- **Verification:** `testAFileSentIntoAHiddenFrameIsSaved`, `testAFileAFrameSendsByItselfAsksFirst`.
+- **Lesson:** Try a download with a type the browser can show itself, and from a frame: a zip hides the fault.
+
 ### 2490. ⌘+ and ⌘− did nothing in agent chats, in files and in some windows (2026-12-29)
 - **Area:** Zoom
 - **Symptom:** Sanskar: "magnifying the browser or page or agent doesn't work at all". In a chat the keys zoomed the page hidden behind it, or beeped. They beeped on a file from this Mac, did nothing in a Paper Plane, and zoomed the page behind an open Fold. There was no Zoom In in the menus.

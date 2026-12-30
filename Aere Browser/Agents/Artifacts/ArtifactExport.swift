@@ -15,9 +15,11 @@ import WebKit
 enum ArtifactExport {
     enum Format: String, CaseIterable {
         /// The version's own file(s), in the artifact's own format.
-        case html, folder, markdown, mermaid, svg, image
+        case html, folder, markdown, mermaid, svg, image, zip
         /// Made from the view.
         case pdf, png
+        /// A design's: a picture of each.
+        case frames
 
         var title: String {
             switch self {
@@ -29,6 +31,8 @@ enum ArtifactExport {
             case .image: "Original Image"
             case .pdf: "PDF"
             case .png: "PNG"
+            case .zip: "ZIP"
+            case .frames: "PNG, All Frames"
             }
         }
 
@@ -43,6 +47,7 @@ enum ArtifactExport {
     static func formats(_ artifact: AereArtifact, version: AereArtifactVersion, fileCount: Int) -> [Format] {
         let ext = (version.entry as NSString).pathExtension.lowercased()
         switch artifact.kind {
+        case .design: return [.png, .frames, .pdf, .folder, .zip]
         case .page: return [fileCount > 1 ? .folder : .html, .pdf, .png]
         case .doc: return [fileCount > 1 ? .folder : .markdown, .pdf, .png]
         case .diagram: return [ext == "svg" ? .svg : .mermaid, .pdf, .png]
@@ -54,7 +59,8 @@ enum ArtifactExport {
         switch format {
         case .html: "html"
         case .markdown: "md"
-        case .folder: ""
+        case .folder, .frames: ""
+        case .zip: "zip"
         case .mermaid, .svg, .image: (entry as NSString).pathExtension.lowercased()
         case .pdf: "pdf"
         case .png: "png"
@@ -67,6 +73,7 @@ enum ArtifactExport {
     static func copyTitle(_ artifact: AereArtifact, entry: String) -> String {
         switch artifact.kind {
         case .page: "Copy HTML"
+        case .design: "Copy Picture"
         case .doc: "Copy Markdown"
         case .diagram: entry.lowercased().hasSuffix(".svg") ? "Copy SVG" : "Copy Mermaid"
         case .image: "Copy Image"
@@ -76,9 +83,15 @@ enum ArtifactExport {
     /// Copies the version's text (an image: the picture), read off the main thread. Returns whether there was something
     /// to copy; if the person copied something else meanwhile, theirs stays.
     @discardableResult
-    static func copy(_ artifact: AereArtifact, version: AereArtifactVersion) async -> Bool {
+    static func copy(_ artifact: AereArtifact, version: AereArtifactVersion, frame: String? = nil) async -> Bool {
         let board = URLCopier.pasteboard
         let before = board.changeCount
+        if artifact.kind == .design {
+            guard let png = try? await ArtifactDesignExport.picture(artifact, version, of: frame) else { return false }
+            guard board.changeCount == before else { return true }
+            board.clearContents()
+            return board.setData(png, forType: .png)
+        }
         let (id, number, entry, storage) = (artifact.id, version.version, version.entry, AereArtifacts.storage)
         let isImage = artifact.kind == .image
         let read = await Task.detached(priority: .userInitiated) { () -> (text: String?, tiff: Data?) in
@@ -110,14 +123,16 @@ enum ArtifactExport {
     }
 
     /// Asks where, then writes. `webView`: the view showing that version (needed for a PDF or PNG of it).
-    static func save(_ artifact: AereArtifact, version: AereArtifactVersion, as format: Format, webView: WKWebView?,
+    /// `frame`: the one a design's picture is of.
+    static func save(_ artifact: AereArtifact, version: AereArtifactVersion, as format: Format, frame: (file: String, name: String)? = nil, webView: WKWebView?,
                      window: NSWindow?, done: @escaping (Outcome) -> Void) {
         let ext = fileExtension(format, entry: version.entry)
         let name: String
         if ext.isEmpty {
             name = DownloadCenter.sanitizedFilename(artifact.title)
         } else {
-            name = PageOutput.suggestedFilename(title: artifact.title, url: nil, pathExtension: ext)
+            let title = format == .png ? frame.map { "\(artifact.title) \($0.name)" } ?? artifact.title : artifact.title
+            name = PageOutput.suggestedFilename(title: title, url: nil, pathExtension: ext)
         }
         let types = ext.isEmpty ? [] : [UTType(filenameExtension: ext)].compactMap { $0 }
         let request = SavePanelRequest(purpose: .artifact, suggestedFilename: name, allowedContentTypes: types, directory: nil,
@@ -126,7 +141,7 @@ enum ArtifactExport {
             guard let url else { return done(.cancelled) }
             Task { @MainActor in
                 do {
-                    try await write(artifact, version: version, as: format, webView: webView, to: url)
+                    try await write(artifact, version: version, as: format, frame: frame?.file, webView: webView, to: url)
                     done(.saved(url))
                 } catch let refusal as ArtifactRefusal {
                     done(.failed(refusal.text))
@@ -137,8 +152,9 @@ enum ArtifactExport {
         }
     }
 
-    static func write(_ artifact: AereArtifact, version: AereArtifactVersion, as format: Format, webView: WKWebView?,
+    static func write(_ artifact: AereArtifact, version: AereArtifactVersion, as format: Format, frame: String? = nil, webView: WKWebView?,
                       to url: URL) async throws {
+        if artifact.kind == .design { return try await ArtifactDesignExport.write(artifact, version, as: format, frame: frame, to: url) }
         let storage = AereArtifacts.storage
         let id = artifact.id, number = version.version, entry = version.entry
         if format == .folder {
