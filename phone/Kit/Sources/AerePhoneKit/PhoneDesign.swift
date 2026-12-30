@@ -46,7 +46,6 @@ public final class PhoneDesign {
     /// The comment just written: it opens once that Mac has it.
     @ObservationIgnored private var written: String?
     /// "a4": what agents call it.
-    private var handle: String? { link?.artifacts(of: project).first { $0.id == artifact.id }.map { "a\($0.number)" } }
 
     public init(_ link: PhoneLink, _ artifact: PhoneArtifact, of project: UUID, version: Int, isLatest: Bool = true) {
         (self.link, self.artifact, self.project, self.version, self.isLatest, known) = (link, artifact, project, version, isLatest, "")
@@ -77,7 +76,6 @@ public final class PhoneDesign {
         var design: String?
         var changed: Changed?
         var ask: Ask?
-        var askDials: Bool?
         var fix: Fix?
         var comment: Comment?
         var play: Play?
@@ -97,7 +95,7 @@ public final class PhoneDesign {
     /// One message of the canvas, as JSON. No script of a design's runs in it, and what it says is read as if one did.
     public func hear(_ message: Data) {
         guard var told = try? JSONDecoder().decode(Told.self, from: message) else { return }
-        if !ArtifactRules.isDesign(artifact.about?.kind) { (told.askDials, told.fix, told.comment, told.play) = (nil, nil, nil, nil) }
+        if !ArtifactRules.isDesign(artifact.about?.kind) { (told.fix, told.comment, told.play) = (nil, nil, nil) }
         if told.ready != nil {
             (isReady, base) = (true, told.design)
             say(isNew: true)
@@ -116,7 +114,6 @@ public final class PhoneDesign {
             let name = fix.name ?? "Frame"
             return send(.say("Fix this frame: \(RemoteNames.oneLine(problem, limit: 300)).", about: RemoteDesignPart(name: name, frame: fix.frame, frameName: name, file: fix.file)))
         }
-        if told.askDials != nil { return send(.say("Add dials to \(handle ?? "this design"), for what I would want to try in it.", about: nil)) }
         guard let comment = told.comment else { return }
         if let id = comment.resolve { send(.resolveComment(id)) } else if let id = comment.send { send(.sendComment(id)) } else if let text = comment.text, let place = part?.comment {
             written = text

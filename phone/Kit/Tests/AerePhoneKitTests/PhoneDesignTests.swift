@@ -119,10 +119,10 @@ final class PhoneDesignTests: XCTestCase {
         stored(3, "c", kind: "doc")
         // What only a design's canvas says isn't heard from it.
         let before = edits.count
-        for other in [#"{"askDials":true}"#, #"{"fix":{"problem":"x"}}"#, #"{"comment":{"text":"x","name":"y"}}"#, #"{"play":{"frame":"a"}}"#] { design.hear(Data(other.utf8)) }
+        for other in [#"{"fix":{"problem":"x"}}"#, #"{"comment":{"text":"x","name":"y"}}"#, #"{"play":{"frame":"a"}}"#] { design.hear(Data(other.utf8)) }
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(edits.count, before)
-        XCTAssertEqual(Set(RemoteDocMessages.only(["ready": true, "design": "", "askDials": true, "play": 1]).keys), ["ready", "design"])
+        XCTAssertEqual(Set(RemoteDocMessages.only(["ready": true, "design": "", "fix": true, "play": 1]).keys), ["ready", "design"])
         mac[\.artifactFiles] = ["3/\(ArtifactRules.designFile)": ("application/json", try JSONEncoder().encode(RemoteDesignState(doc: "# Both", html: "<h1>Both</h1>")))]
         await one.look()
         design.follow()
@@ -204,16 +204,14 @@ final class PhoneDesignTests: XCTestCase {
         design.hear(Data(#"{"ask":{"text":"Make it red","name":"Button on Home","frame":"home","file":"home.html","selector":"a.cta"}}"#.utf8))
         design.hear(Data(#"{"ask":{"text":"Another page"}}"#.utf8))
         design.hear(Data(#"{"fix":{"frame":"home","name":"Home","file":"home.html","problem":"nothing\nshows"}}"#.utf8))
-        design.hear(Data(#"{"askDials":true}"#.utf8))
         design.hear(Data(#"{"play":{"frame":"home"}}"#.utf8))
         design.hear(Data(#"{"comment":{"name":"Home","frame":"home","file":"home.html","at":[0.5,0.5],"on":[0.1,0.2],"text":"Bigger"}}"#.utf8))
         design.hear(Data("{\"comment\":{\"resolve\":\"\(sketch)\"}}".utf8))
         design.hear(Data("nonsense".utf8))
-        await wait("all of it") { edits.count == 6 }
+        await wait("all of it") { edits.count == 5 }
         let button = RemoteDesignPart(name: "Button on Home", frame: "home", file: "home.html", selector: "a.cta")
         for edit in [RemoteDesignEdit.say("Make it red", about: button), .say("Another page", about: nil),
                      .say("Fix this frame: nothing shows.", about: RemoteDesignPart(name: "Home", frame: "home", frameName: "Home", file: "home.html")),
-                     .say("Add dials to a4, for what I would want to try in it.", about: nil),
                      .comment("Bigger", RemoteDesignPart(name: "Home", frame: "home", file: "home.html", at: [0.5, 0.5], on: [0.1, 0.2])), .resolveComment(sketch)] {
             XCTAssertTrue(edits.contains(edit), "\(edit)")
         }

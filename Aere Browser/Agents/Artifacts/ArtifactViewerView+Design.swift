@@ -64,7 +64,6 @@ extension ArtifactViewerView {
                 if let browser, browser.hasAgentPaneController { browser.agentPaneController.focusLastComposer() }
             }
         }
-        if message["askDials"] != nil { say("Add dials to \(artifact.handle), for what I would want to try in it.", about: nil) }
         if let fix = message["fix"] as? [String: Any], let problem = fix["problem"] as? String {
             let frame = AgentPanePickedPart(["name": fix["name"] ?? "", "frameName": fix["name"] ?? "", "file": fix["file"] ?? ""], of: artifact)
             say("Fix this \(isSlides ? "slide" : "frame"): \(AgentAttentionCaption.singleLine(problem, limit: 300)).", about: frame)

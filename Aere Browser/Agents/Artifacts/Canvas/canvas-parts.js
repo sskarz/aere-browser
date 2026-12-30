@@ -308,7 +308,7 @@
   });
 
   const drawDials = () => {
-    if (!it.design.dials.length) return [make('p', 'none', {}, 'No dials yet'), button('dials.ask', 'Ask for some', 'Ask for some', () => send({ askDials: true }), 'press mid')];
+    if (!it.design.dials.length) return [make('p', 'none', {}, 'No dials yet')];
     return it.design.dials.flatMap((dial) => {
       const id = `dial.${dial.id}`, set = (value) => it.change([], () => it.setDial(dial, value));
       if (dial.kind === 'range') return [slider(id, dial.name, dial.min, dial.max, dial.step, dial.value, '', (now) => it.setDial(dial, now), () => it.begin([]), () => it.commit())];
