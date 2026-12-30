@@ -64,8 +64,8 @@ public final class RemoteWorkSession {
         pump.start()
         let finish = end.onFinish
         end.onFinish = { [weak self] in
-            finish?()
             self?.clean()
+            finish?()
         }
     }
 
@@ -78,7 +78,8 @@ public final class RemoteWorkSession {
     private var isCleaning = false
 
     /// A command without a terminal goes on when its `ssh` is gone. One that was cut off ends here; one that ended itself has left its
-    /// `sshd`, and so has what it was told to leave running.
+    /// `sshd`, and so has what it was told to leave running. Before the socket is closed: an `sshd` that is gone by then no longer tells whose
+    /// they are.
     private func clean() {
         guard !isCleaning, !isOver else { return }
         isCleaning = true
@@ -96,7 +97,8 @@ public final class RemoteWorkSession {
     @discardableResult
     nonisolated private static func end(_ left: [WorkProcess], with signal: Int32 = SIGKILL) -> Bool {
         let still = Set(WorkProcess.list()).intersection(left)
-        for one in still { kill(one.pid, signal) }
+        // And what they started since.
+        for one in signal == SIGKILL ? still.union(still.flatMap { WorkProcess.all(under: $0.pid) }) : still { kill(one.pid, signal) }
         return still.isEmpty
     }
 

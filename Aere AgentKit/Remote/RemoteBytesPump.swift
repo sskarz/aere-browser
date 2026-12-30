@@ -12,7 +12,7 @@ import Foundation
 
 @MainActor
 public final class RemoteBytesPump {
-    /// Once: both directions are done, or it broke. The socket is closed by then or soon.
+    /// Once: both directions are done, or it broke. The socket is closed after it.
     public var onEnd: ((RemoteBytesProblem?) -> Void)?
     private let end: RemoteBytesEnd
     private let io: DispatchIO
@@ -102,9 +102,9 @@ public final class RemoteBytesPump {
     private func over(_ problem: RemoteBytesProblem?) {
         guard !isOver else { return }
         isOver = true
-        io.close(flags: problem == nil ? [] : .stop)
         let told = onEnd
         onEnd = nil
         told?(problem)
+        io.close(flags: problem == nil ? [] : .stop)
     }
 }
