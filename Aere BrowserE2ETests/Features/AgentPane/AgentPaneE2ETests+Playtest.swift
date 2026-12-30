@@ -17,8 +17,9 @@ extension AgentPaneE2ETests {
     // MARK: Helpers
 
     /// Agents on, the real launcher and keys, Claude Code as the only choice, every chat started as `script` with `extra`
-    /// arguments (pid in `agent-<n>.pid`, a new file per launch).
-    private func playtestSetup(scratch: AgentPaneScratch, hostile: Bool = false, _ extra: [String]) async throws {
+    /// arguments (pid in `agent-<n>.pid`, a new file per launch). Returns how many were launched so far.
+    @discardableResult
+    private func playtestSetup(scratch: AgentPaneScratch, hostile: Bool = false, _ extra: [String]) async throws -> () -> Int {
         try await startAgentsForPane(scratch: scratch)
         AgentPaneLauncher.install()
         AgentPaneServices.testChoicesOverride = [
@@ -42,6 +43,7 @@ extension AgentPaneE2ETests {
                 AgentWorkplaceMemory.resetForTests()
             }
         }
+        return { launches }
     }
 
     /// Aere's copies go to a temporary folder for this test.
@@ -270,7 +272,7 @@ extension AgentPaneE2ETests {
 
     func testPlaytestClosingAChatWaitsForItsAgentBeforeTidyingTheCopy() async throws {
         let scratch = try makeScratch()
-        try await playtestSetup(scratch: scratch, ["--slow-exit-write", "late.txt"])
+        let launches = try await playtestSetup(scratch: scratch, ["--slow-exit-write", "late.txt"])
         _ = playtestCopiesFolder()
         let project = try makeGitProject("notes")
         let (controller, window) = try paneWindow()
@@ -278,7 +280,9 @@ extension AgentPaneE2ETests {
         let copy = try XCTUnwrap(chat.workplace.copy)
         try await paneSend("stream please", controller: controller, window: window)
         _ = await paneWaitTurn(controller, timeout: 10)
-        let agent = try XCTUnwrap(scratch.pid("agent-1.pid", timeout: 0))
+        // (The newest: the ones from before the folder was picked are gone, some before they wrote a pid.)
+        let newest = await scratch.awaitPid("agent-\(launches()).pid")
+        let agent = try XCTUnwrap(newest)
 
         // The agent writes a file as it closes: the copy has a change by the time it is checked, so it is kept (asked).
         AgentPaneController.testCopyAnswer = false
