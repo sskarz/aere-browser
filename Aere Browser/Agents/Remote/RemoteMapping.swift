@@ -136,6 +136,7 @@ enum RemoteOut {
                             question: request.question, form: request.form)
         if !holdsTurn { ask.holdsTurn = false }
         if request.isHeld { ask.isHeld = true }
+        ask.machine = request.machine
         ask.tool.input = request.toolCall.input
         if RemoteAskText.isHere(ask.tool.input ?? ask.tool.detail, folder: folder) { ask.isHere = true }
         if request.toolCall.isInputCut || request.toolCall.areChangesCut { ask.tool.isCut = true }
@@ -242,6 +243,7 @@ enum RemoteIn {
                                                  options: remote.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
                                                  question: remote.question, form: remote.form)
         request.isHeld = remote.isHeld == true
+        request.machine = remote.machine.map { AgentAttentionCaption.singleLine($0, limit: 80) }
         return request
     }
 

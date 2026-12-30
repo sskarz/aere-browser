@@ -20,6 +20,7 @@ struct ProjectScreen: View {
             ChatView(link: link, project: project, chat: found.coordinator?.id, placeholder: "Message the coordinator")
                 .safeAreaInset(edge: .top, spacing: 0) { 
                     TopLine(title: found.name, mark: .project(found.icon), rename: app.naming == Naming(chat: project, place: .top) ? { app.rename(project: project, $0, on: link) } : nil) { app.acts(for: found, on: link, in: .top) }
+                        .works(link, found.coordinator?.id)
                 }
                 .navigationTitle(found.name)
                 .toolbar(.hidden, for: .navigationBar)

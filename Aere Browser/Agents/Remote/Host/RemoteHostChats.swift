@@ -231,6 +231,8 @@ enum RemoteHostChats {
         if chat.hasUnseenFinish || chat.turnProblem != nil { state.isUnseen = true }
         if chat.lastTurnWentWell { state.wentWell = true }
         state.steps = RemoteStep.all(chat.plan)
+        let machines = AgentMachineWork.shared.shown(for: chat.projectKey)
+        if !machines.isEmpty { state.machines = machines }
         if let shown {
             state.folder = RemoteFolderLook.short(shown.path, home: RemoteHostProjects.home)
             if chat.workplace.mode == .ownCopy { state.isOwnCopy = true }

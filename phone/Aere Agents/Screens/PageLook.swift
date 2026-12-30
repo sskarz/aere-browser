@@ -62,6 +62,8 @@ struct TopLine: View {
     var menu: AnyView?
     /// What pressing and holding it offers.
     var acts: () -> [HoldAct] = { [] }
+    /// (Agents on other machines) Beside the name: the Macs this chat's agent works on.
+    var works: (link: PhoneLink, chat: UUID)?
     /// It has a row of its own (`RowButtons.isFull`), also until the page is as wide as it gets: between the buttons it was cut for a moment.
     @State private var isBelow: Bool?
     /// The same name in another place: it doesn't fade into itself.
@@ -72,7 +74,7 @@ struct TopLine: View {
 
     var body: some View {
         let isBelow = isBelow ?? buttons.isFull, isAway = isAtRest == true, isOver = isAtRest != nil && (buttons.isEmpty || isBelow)
-        Named(title: title, menu: menu, isRenamed: rename != nil) {
+        HStack(spacing: 8) { Named(title: title, menu: menu, isRenamed: rename != nil) {
             HStack(spacing: 9) {
                 mark
                 Group {
@@ -86,11 +88,13 @@ struct TopLine: View {
             .frame(height: 40)
             .onInk(corner: 16, shadow: 3)
         }
+        .holds(acts)
+        if let works, rename == nil { WorksOnChip(link: works.link, chat: works.chat) }
+        }
         .opacity(isAway ? 0 : 1)
         .offset(y: isAway && !isCalm ? -12 : 0)
         .animation(isCalm ? .fade : Feel.quiet.animation, value: isAway)
         .animation(isCalm ? .fade : Feel.quiet.animation, value: rename != nil)
-        .holds(acts)
         .accessibilityHidden(isAway)
         .frame(maxWidth: 420)
         // In the middle of what the buttons leave: beside the clock of an iPhone Duo that isn't the page's.
@@ -115,6 +119,45 @@ struct TopLine: View {
             isMoving = true
             withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isBelow = new } completion: { isMoving = false }
         }
+    }
+}
+
+extension TopLine {
+    /// The Macs that chat's agent works on stand beside the name.
+    func works(_ link: PhoneLink, _ chat: UUID?) -> TopLine {
+        var line = self
+        line.works = chat.map { (link, $0) }
+        return line
+    }
+}
+
+/// (Agents on other machines) Which of the person's other Macs a chat's agent works on; a press takes that back. Nothing where there is none.
+private struct WorksOnChip: View {
+    let link: PhoneLink
+    let chat: UUID
+    @State private var problem: String?
+
+    var body: some View {
+        let machines = link.chats[chat]?.state.machines ?? []
+        Group {
+            if !machines.isEmpty {
+                Menu {
+                    ForEach(machines) { machine in
+                        Section(machine.name) {
+                            Button("Stop Working There") { Task { problem = await link.press { .stopWork(id: $0, chat: chat, machine: machine.id) } } }.disabled(!link.isOn)
+                        }
+                    }
+                } label: {
+                    PenMark(.mac, side: 21).frame(width: 40, height: 40).onInk(corner: 16, shadow: 3)
+                }
+                .buttonStyle(.press)
+                .foregroundStyle(Color.ink)
+                .accessibilityLabel("Works on \(machines.map(\.name).formatted(.list(type: .and)))")
+                .transition(.opacity)
+            }
+        }
+        .animation(.fade, value: machines)
+        .alert("It may still work there", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) { Button("OK") {} } message: { Text(problem ?? "") }
     }
 }
 

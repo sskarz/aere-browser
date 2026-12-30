@@ -12,7 +12,7 @@ optional Lead (an ordinary agent session with Aere's project MCP tools and skill
 
 Rules this follows (owner): Aere provides only UI, skill and MCP and never changes how a harness behaves (one
 owner-approved exception: a Codex project chat gets a fixed two-sentence role note as developer instructions, ahead of
-the person's own; `ProjectMCPTools.roleNote`); no model names in code; plain-language UI in the Notebook style, light and dark.
+the person's own, and any Codex chat a line about the person's other Macs while one lets agents in; `ProjectMCPTools.roleNote`); no model names in code; plain-language UI in the Notebook style, light and dark.
 
 ## What people see
 

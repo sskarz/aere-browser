@@ -109,7 +109,7 @@ nonisolated enum HelperSocket {
             var gid: gid_t = 0
             guard getpeereid(fd, &uid, &gid) == 0, uid == getuid() else {
                 close(fd)
-                return .failure(.other(EPERM))
+                return .failure(.other(EAUTH))
             }
             return .success(fd)
         }

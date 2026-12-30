@@ -17,12 +17,15 @@ import Foundation
 /// What a stream is for.
 nonisolated public enum RemoteBytesKind: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
     case terminal, screen
+    /// An agent's `ssh` (RemoteWork.swift).
+    case ssh
 
     /// How much of one stream may be under way. A terminal's little: what the person types is answered behind it.
     public var window: Int {
         switch self {
         case .terminal: 128 * 1_024
         case .screen: 1_024 * 1_024
+        case .ssh: 512 * 1_024
         }
     }
 }

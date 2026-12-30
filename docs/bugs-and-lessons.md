@@ -7341,3 +7341,30 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** `.labelStyle(.titleAndIcon)` on the item's label.
 - **Verification:** `BrowserShellE2ETests.testTheHistoryMenuHasTheLastPages` looks at `preferredImageVisibility`; seen in the real menu.
 - **Lesson:** An `image` on a menu item says nothing about whether a person sees it. Open the menu.
+
+### 2520. A command an agent cancelled went on (2026-12-30)
+- **Area:** Agent chats
+- **Symptom:** Found with a stand-in agent that works on another Mac: its turn was stopped, and the command went on there.
+- **Root Cause:** Aere starts agents from a Dispatch thread, which has most signals blocked, SIGTERM and SIGINT among them. A program inherits that, and hands it on to all it starts. The real agents unblock them for themselves; a shell script doesn't.
+- **Files / Symbols:** `AgentChatProcess.start`. (The terminal and the Linux part did it right.)
+- **Fix / Mitigation:** `POSIX_SPAWN_SETSIGMASK` with an empty set.
+- **Verification:** `AgentMachineWorkUnitTests.testAnAgentHearsSignals` starts one from a thread that blocks all.
+- **Lesson:** Whatever starts a program says which signals it ignores and which it blocks. They are two lists.
+
+### 2521. An agent that wasn't told of the other Mac went looking for it (2026-12-30)
+- **Area:** Agents on another Mac
+- **Symptom:** Asked to check something on the other Mac, Antigravity looked on the network and in the person's own `ssh` files. Codex took this Mac for the other one: twice it answered with this Mac's numbers, twice it tried to write the file here.
+- **Root Cause:** The line about it was only in Aere's MCP server's instructions. Antigravity shows its model none of those (2326). Codex shows them only once its model has looked for tools, and of a skill often no more than its name.
+- **Files / Symbols:** `OtherMacsSkill`, `AgentMachineWork.line`, `HelperMachine`.
+- **Fix / Mitigation:** Antigravity gets a skill, there only while such a Mac is. Codex gets the line in its own instructions, with where its commands run and the two parameters a run outside its sandbox takes. And in a sandbox `ssh` says that the sandbox is in the way: "Aere isn't open" had sent Codex to the person.
+- **Verification:** 28 Codex chats on two models: with a skill its small model still took the wrong Mac in 3 of 8, with the line both went to the right one (8 of 8). `AgentMachineWorkUnitTests.testAntigravityHasItAsASkillWhileThereIsOne`.
+- **Lesson:** What every agent has to know is tried with each of them, by a request in plain words, and with its smallest model too.
+
+### 2530. Five more menu items said the wrong thing until the menu opened (2026-12-30)
+- **Area:** The menu bar; Sketchbooks, notes, agent chats, private windows
+- **Symptom:** Known since 2499. Without a page, Add to Reading List, Listen to Page, Highlight Selection and Summarise Page stayed on for VoiceOver and scripts. In a private window Add to Dock… was switched on, though it does nothing there.
+- **Root Cause:** The written list took these titles from `AppCommand.menuTitle`, which ends in "…"; the items in the menu bar don't. And the list knew only whether there is a page, not whether the window is private.
+- **Files / Symbols:** `PageMenuModel.pageItemTitles`, `keepingItemTitles`, `isOn`.
+- **Fix / Mitigation:** The four titles are in the list as the menu shows them, and the two items that keep something are off in a private window.
+- **Verification:** `BrowserBasicsUnitTests.testThePageItemsOfTheMenuBarAreOffWithoutAPageAndTheKeepingOnesInPrivate`, `EaselsE2ETests` (the shortcut audit).
+- **Lesson:** A list of titles is checked against the menu bar itself, not against the names of the commands.

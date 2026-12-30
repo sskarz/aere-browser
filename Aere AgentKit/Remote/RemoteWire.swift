@@ -179,6 +179,8 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case offersBrowser(Bool)
     /// The person here is being asked something (true), or answered it, before `RemoteEvent.browse` with this id can go on.
     case browseWaits(id: String, Bool)
+    /// "Stop working there": one of `RemoteChatState.machines`.
+    case stopWork(id: String, chat: UUID, machine: UUID)
     /// What came of it: the app's own result or error, as JSON. `mayRead`: the page it left may be read without asking again.
     case browsed(id: String, result: String?, error: String?, mayRead: Bool)
     /// (Direct connection) The person allowed the host on this Mac too, so it may open this one's projects now. Said after every welcome
@@ -197,7 +199,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
         switch self {
         case .send(let id, _, _, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .approve(let id, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _, _), .chatFolder(let id, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id), .update(let id, _),
-             .changeNote(let id, _), .changeSetting(let id, _), .changePlugin(let id, _, _, _), .artifactEdit(let id, _, _, _), .signIn(let id, _, _), .askGrant(let id, _): id
+             .changeNote(let id, _), .changeSetting(let id, _), .changePlugin(let id, _, _, _), .artifactEdit(let id, _, _, _), .signIn(let id, _, _), .askGrant(let id, _), .stopWork(let id, _, _): id
         case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .plugins, .settings, .changeKey, .port, .stream, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
     }
@@ -790,6 +792,18 @@ nonisolated public struct RemoteStep: Codable, Equatable, Sendable {
     }
 }
 
+/// Another machine of the person's that a chat's agent works on (`RemoteWork`). `kind`: a `RemoteMachineKind`, for its picture.
+nonisolated public struct RemoteChatMachine: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var kind: String?
+    public init(id: UUID, name: String, kind: String? = nil) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+    }
+}
+
 /// A message of the person's that Aere there still holds.
 nonisolated public struct RemoteHeld: Codable, Equatable, Sendable {
     /// Of the messages in this chat.
@@ -879,6 +893,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var earlier: UUID?
     /// The agent's own list of what it has to do. Nil: it made none this turn.
     public var steps: [RemoteStep]?
+    /// The person's other machines its agent may work on now. Nil: none.
+    public var machines: [RemoteChatMachine]?
 
     public init(title: String, agent: String, agentName: String, isCoordinator: Bool = false, status: String = "ready",
                 line: String = "", turnSeconds: Double? = nil, turn: Int? = nil, waiting: [String] = [], ask: RemoteAsk? = nil,
@@ -1109,6 +1125,8 @@ nonisolated public struct RemoteAsk: Codable, Equatable, Sendable, Identifiable 
     public var isHeld: Bool?
     /// The folder in the tool's input is the one the chat is said to work in. (Nil on an older Aere, and where they differ.)
     public var isHere: Bool?
+    /// That Aere asks whether the chat may work on this machine (`AgentChatPermissionRequest.machine`).
+    public var machine: String?
 
     public init(id: String, tool: RemoteTool, options: [Option], question: AgentChatQuestion? = nil, form: String? = nil) {
         self.form = form

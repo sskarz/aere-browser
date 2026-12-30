@@ -53,6 +53,8 @@
   // (In the order they are read in.)
   const all = [...blocks].flatMap(([block, parts]) => parts.map((nodes) => [block, nodes])).sort(([, a], [, b]) => a[0].compareDocumentPosition(b[0]) & 4 ? -1 : 1);
   for (const [block, nodes] of all) {
+    // (More than that stays in the picture.)
+    if (found.length === 400) break;
     const s = style(block), rects = [], runs = [], keeps = /^(?:pre|break-spaces)/.test(s.whiteSpace);
     let isGood = isPlain(block);
     for (const node of nodes) {
@@ -103,5 +105,5 @@
     cover.append(node);
     for (let el = cover.parentElement; el && isInline(el); el = el.parentElement) el.style.setProperty('text-decoration-color', 'transparent', 'important');
   }
-  return JSON.stringify(found.slice(0, 400));
+  return JSON.stringify(found);
 })()

@@ -96,6 +96,7 @@ final class AgentBridgeServer {
                     }
                     let entry = AgentBridgeClient(connection: connection, server: self, caller: caller)
                     holder.client = entry
+                    entry.box = holder
                     self.clients[connection.id] = entry
                     connection.start()
                 }
@@ -197,7 +198,7 @@ nonisolated enum AgentBridgeWire {
 /// One accepted connection: waits for the hello, then is an MCP or a command-line client.
 @MainActor
 final class AgentBridgeClient {
-    enum Mode { case hello, mcp(AgentMCPServer), cli, script, tool, attach(RemoteHostConnection), devices(code: String), closed }
+    enum Mode { case hello, mcp(AgentMCPServer), cli, script, tool, attach(RemoteHostConnection), devices(code: String), machine(run: UUID), closed }
 
     /// Calls an `aere script` connection may have queued before Aere answered the running one (its helper sends one at a
     /// time, so more is a misbehaving client).
@@ -281,7 +282,7 @@ final class AgentBridgeClient {
                 let problem = RemoteHost.shared.answer(allow: answer.allow, code: code)
                 connection.send(RemoteWire.line(RemoteDeviceResult(problem: problem)))
                 end(forced: false)
-            case .cli, .tool, .closed: break  // one request per command-line connection
+            case .cli, .tool, .machine, .closed: break  // one request per command-line connection
             }
         }
     }
@@ -357,6 +358,11 @@ final class AgentBridgeClient {
             connection.send(AgentBridgeWire.line(["ready": true]))
             connection.send(RemoteWire.line(RemoteDeviceQuestion(name: asking.name, code: asking.code)))
             return
+        }
+        // (Agents on other machines, 2026-12-29) An `ssh` with Aere's file wants to reach one of the person's Macs.
+        if modeName == "machine" {
+            server?.noteHello(mode: modeName, parent: parent, caller: caller, clientID: nil)
+            return reachMachine((hello["argv"] as? [Any])?.first as? String ?? "")
         }
         // (Phase 5) A chat key of the Agent pane: MCP only, and only while that chat's session is open.
         var paneSession: (any AgentSessionHandle)?
@@ -441,6 +447,44 @@ final class AgentBridgeClient {
             refuse("protocol", "Unknown mode \"\(modeName)\".", "Use aere mcp or aere <command>.")
         }
     }
+
+    /// Which chat asks is what this Mac's process list says, never what the helper does.
+    private func reachMachine(_ id: String) {
+        let chats = ProjectSpaces.allChats
+        guard let caller, let index = AgentSessionCallers.chatIndex(callerChain: AgentSessionCallers.chain(from: caller.parentPID),
+                                                                    agentPIDs: chats.map(\.agentProcessIdentifier)) else {
+            return refuse("notAllowed", "Only an agent in one of Aere's chats can use this.")
+        }
+        let run = UUID(), work = AgentMachineWork.shared
+        mode = .machine(run: run)
+        work.open(id, for: chats[index], run: run, command: work.command(under: caller, for: id)) { [weak self] result in
+            guard let self, case .machine = self.mode else {
+                if case .success(let opened) = result { opened.end.end() }
+                return
+            }
+            switch result {
+            case .failure(let problem): self.refuse("machine", problem.text)
+            case .success(let opened):
+                let isTaken = self.connection.handOver(after: AgentBridgeWire.line(["ready": true])) { socket in
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard socket >= 0 else {
+                                opened.end.end()
+                                return work.left(run)
+                            }
+                            opened.carry(RemoteBytesPump(socket, opened.end))
+                        }
+                    }
+                }
+                guard isTaken else { return self.end(forced: false) }
+                self.mode = .closed
+                self.server?.clientDidClose(self)
+                self.box?.client = nil
+            }
+        }
+    }
+    /// What hands it the connection's events.
+    fileprivate weak var box: AgentBridgeClientBox?
 
     private func callerName(parent: String) -> String {
         let name = caller.map { AgentBridgeText.cleaned($0.name, limit: 60) } ?? parent
@@ -539,6 +583,7 @@ final class AgentBridgeClient {
         if case .closed = mode { return }
         if case .mcp(let server) = mode { server.connectionClosed() }
         if case .attach(let remote) = mode { remote.closed() }
+        if case .machine(let run) = mode { AgentMachineWork.shared.left(run) }
         cliTask?.cancel()
         // A script without a Connect key had a session of its own: it ends with the script (tabs it opened close).
         if case .script = mode, let scriptSession {

@@ -69,6 +69,15 @@ test('Two changes in one paragraph, and its lines still end where they did', asy
   assert.equal(await lab.text(), doc.replace('The sale runs', 'Note: The sale runs').replace('Every kettle', 'Every kettles').replace('by a fifth.', 'by a fifth. Tell Ana.'));
 });
 
+test('Typing without a pause is told every few seconds', async (lab) => {
+  await lab.mark('by a fifth.', 'after');
+  const until = Date.now() + 4000;
+  while (Date.now() < until) { await lab.page.keyboard.type('a'); await lab.page.waitForTimeout(100); }
+  const told = await lab.told('changed');
+  assert.ok(told.length >= 1 && told.length <= 2, `${told.length}`);
+  assert.match(told[0].design, /by a fifth\.a{5,}/);
+});
+
 test('A sign that is only a word never begins a line of its own', async (lab) => {
   await lab.mark('returns', 'after');
   await lab.type(' only');

@@ -162,8 +162,9 @@ final class TerminalRoomUnitTests: XCTestCase {
         defer { world.end() }
         let first = Screen()
         first.open(in: world)
-        first.type("stty -echo; echo ask=$((1+1))\n")
-        await wait("it ran") { first.text.contains("ask=2") }
+        // (No prompt: one that comes after the second has joined is new to it, and it may answer that.)
+        first.type("stty -echo; PS1=; echo ask=$((1+1))\n")
+        await wait("it ran") { first.text.contains("ask=2\r\n") }
         // The second answers whatever it is sent: a shell would run it.
         let second = Screen(first.id)
         second.reader.onBytes = { [unowned second] in

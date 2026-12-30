@@ -27,6 +27,9 @@ extension AgentStepWords {
         return shown.caseInsensitiveCompare(title) == .orderedSame || shown.hasSuffix(title) ? nil : title
     }
 
+    /// (Agents on other machines, 2026-12-29) The name of the Mac that its `ssh` calls `alias`.
+    private static func machine(_ alias: String) -> String { AgentMachineWork.shared.name(ofAlias: alias) ?? alias }
+
     static func phrase(for call: AgentChatToolCall) -> Phrase {
         if call.plan != nil, call.kind == "switch_mode" {
             // (No verb: whether it was approved is the answer's business.)
@@ -35,7 +38,9 @@ extension AgentStepWords {
         // (Project tools) "Used Discord: send message".
         let isDescribed = ["execute", "think"].contains(call.kind) && call.summary?.isEmpty == false
         if !isDescribed, let words = ProjectToolNames.words(for: call) { return Phrase(verb: verb("use"), rest: words) }
-        return phrase(of: call)
+        var phrase = phrase(of: call)
+        phrase.place = phrase.place.map(machine)
+        return phrase
     }
 
     /// The step on the one line: Aere's own tools too ("Opening apple.com/mac").
@@ -60,7 +65,10 @@ extension AgentStepWords {
     private static func group(for call: AgentChatToolCall) -> Group {
         // (Project memory) Its calls aren't the browser, nor are the project's thread tools ("Used the browser 2 times" for
         // resolve_thread) or artifacts.
-        guard let tool = AgentPanePermissionText.aereTool(call) else { return group(of: call) }
+        guard let tool = AgentPanePermissionText.aereTool(call) else {
+            let group = group(of: call)
+            return if case .there(let alias) = group { .there(machine(alias)) } else { group }
+        }
         if tool == ProjectMemoryTool.name { return .memory }
         if tool == ProjectMCPTools.askTool { return .ask }
         if tool == EarlierChatTool.name { return .earlier }

@@ -683,6 +683,8 @@ final class AereAppController {
         ArtifactDeletion.finishAllForQuit()
         // (2026-12-16) Deleted chats still in their Undo time are forgotten now; their agents are asked at the next launch.
         AgentChatRemoval.finishAllForQuit()
+        AgentMachineWork.shared.endAll()
+        RemoteHostWork.shared.endAll()
         RemoteHost.shared.endAll(.quitting)
         RemoteMac.finishSavingStamp()
         RemoteMachines.shared.endAll()

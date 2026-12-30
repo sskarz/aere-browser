@@ -75,8 +75,8 @@ final class RemoteHost {
         /// What an Allow lets it do.
         @MainActor var powers: String {
             isPhone ? "It can then read and start chats, look through its folders, send messages, stop agents, answer their questions, sign agents in, update Aere and its agents, and change or delete projects and what agents made. It can also allow agents things for good, choose how much they ask, and add or remove your API keys."
-                : isDirect ? "Each Mac can then open the other\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run there."
-                : "It can then open this Mac\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run here."
+                : isDirect ? "Each Mac can then open the other\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run there. Its agents can run commands there after a yes in their chat."
+                : "It can then open this Mac\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run here. Its agents can run commands here after a yes in their chat."
         }
         var itself: String { isPhone ? "iPhone" : "other Mac" }
         @MainActor var isDirect: Bool { connection.isDirect }
@@ -172,7 +172,7 @@ final class RemoteHost {
     func isConnected(_ device: String) -> Bool { connections.contains { $0.device == device } }
 
     /// It has a terminal or the screen open here now.
-    func isUsing(_ device: String) -> Bool { connections.contains { $0.device == device && $0.streams > 0 } }
+    func isUsing(_ device: String) -> Bool { connections.contains { $0.device == device && $0.ownStreams > 0 } }
 
     /// Whether the person here allowed that Mac: the list alone can be written by any program of this user.
     func isVouched(_ device: String, by identity: RemoteIdentity) -> Bool {

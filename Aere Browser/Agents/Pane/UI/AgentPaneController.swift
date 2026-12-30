@@ -1029,6 +1029,9 @@ final class AgentPaneController {
                 self?.refreshPhase()
             }
         })
+        observers.append(center.addObserver(forName: AgentMachineWork.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshMachines() }
+        })
         observers.append(center.addObserver(forName: AgentSessionDirectory.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshSessions() }
         })
@@ -3228,9 +3231,21 @@ final class AgentPaneController {
         }
     }
 
+    /// Which other Macs the chat's agent works on, in the same places as the rings.
+    private func refreshMachines() {
+        guard let pane = view else { return }
+        if isThreadPane {
+            browser?.projectDeskStorage?.threadsPanel.threadBar.machineChip.show(chat?.projectKey)
+        } else {
+            pane.machineChip.show(chat?.projectKey)
+            browser?.projectDeskStorage?.header.machineChip.show(chat?.projectKey)
+        }
+    }
+
     /// The rings (the pane's and, on a project's page, its header's) and an open Inkwell menu show the chat's usage now.
     private func refreshUsage() {
         guard let pane = view else { return }
+        refreshMachines()
         if isThreadPane {
             browser?.projectDeskStorage?.threadsPanel.threadBar.showUsage(chat?.usage)
         } else {

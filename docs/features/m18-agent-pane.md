@@ -20,8 +20,8 @@ Lessons #1711 to #1724, #1730 to #1748, 2316 to 2331 and 2399 in `docs/bugs-and-
 
 - **Aere doesn't steer the harness.** It gives the window, its skill and its MCP server, no system prompt, instructions or tool policy. What
   it sets is only what the agent lists and the person picked, in the chat, for a project or in Settings (see "Settings of a chat"). One
-  exception, approved by the owner: a Codex project chat gets a fixed role note as developer instructions (`ProjectMCPTools.roleNote`,
-  2326, 2327). A project's own instructions, written by the person, go to its agents word for word
+  exception, approved by the owner: a Codex project chat gets a fixed role note as developer instructions, and any Codex chat a line about the person's other
+  Macs while one lets agents in (`ProjectMCPTools.roleNote`, 2326, 2327, 2521). A project's own instructions, written by the person, go to its agents word for word
   ([project-instructions.md](project-instructions.md)).
 - **Someone used to a harness's commands uses them here the same way.** Only the window differs.
 - **Nothing runs before it is needed:** no detection before `choices()` is asked, no agent before the pane was opened, none with Agents off.

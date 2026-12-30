@@ -92,6 +92,10 @@ if arguments.first == "script" {
 if arguments == ["attach"] {
     HelperAttach.run(socketPath: socketPath)
 }
+// (Agents on other machines) Only `ssh` with Aere's own file runs this one; not in the usage.
+if arguments.first == "machine", arguments.count == 2 {
+    HelperMachine.run(id: arguments[1], socketPath: socketPath)
+}
 // (Screen and terminal) Only Aere itself runs this one; not in the usage.
 if arguments.first == TerminalStart.mode, arguments.count == 2 {
     exit(TerminalStart.run(arguments[1]))

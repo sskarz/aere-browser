@@ -456,7 +456,7 @@ const DocText = (() => {
 
   // MARK: Undo, and telling the app
 
-  let past = [], next = [], burst = null, steps = 0, isUntold = false, timer = 0, told = '', lastKey = 0, isComposing = false;
+  let past = [], next = [], burst = null, steps = 0, isUntold = false, untoldSince = 0, timer = 0, told = '', lastKey = 0, isComposing = false;
   const htmls = new WeakMap();
   const picture = () => ({ blocks: [...main.children].map((el) => { const html = el.localName === 'figure' ? null : el.innerHTML, had = htmls.get(el); if (had !== html) htmls.set(el, html); return [el, had === html ? had : html]; }), at: places() });
   /// Before something changes. `kind`: more of the same, without a pause, is one step.
@@ -488,13 +488,15 @@ const DocText = (() => {
   const touched = (by = 0) => {
     steps += by;
     lastKey = Date.now();
+    if (!isUntold) untoldSince = lastKey;
     isUntold = true;
     if (!main.firstElementChild) main.append(filled(make('p')));
     // (What the browser takes along when it joins words.)
     for (const el of main.querySelectorAll('[style]')) if (!el.closest('.drawing') && !/^t[hd]$/.test(el.localName)) el.removeAttribute('style');
     main.classList.toggle('blank', main.children.length === 1 && main.firstElementChild.localName === 'p' && isEmpty([main.firstElementChild]));
     clearTimeout(timer);
-    timer = setTimeout(flush, 600);
+    // (At a pause, and every few seconds where there is none.)
+    timer = setTimeout(flush, Math.max(0, Math.min(600, untoldSince + 3000 - lastKey)));
     tellUndo();
     look();
   };

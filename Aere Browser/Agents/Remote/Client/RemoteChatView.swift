@@ -316,6 +316,10 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
 
     /// The box, the card, the working line: what stands around the entries.
     func refreshState() {
+        if machines != saidMachines {
+            saidMachines = machines
+            onMachines?(machines)
+        }
         let state = shown?.state, name = link?.name ?? "that Mac"
         let isGone = place?.chat.map { link?.gone.contains($0) ?? false } ?? false
         let closed = isGone ? "This chat isn\u{2019}t on \(name) any more." : state?.closed
@@ -554,6 +558,12 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         refreshState()
         transcript.scrollToBottom()
     }
+
+    /// (Agents on other machines) What its agent works on, for the page's header.
+    var machines: [RemoteChatMachine] { shown?.state.machines ?? [] }
+    var onMachines: (([RemoteChatMachine]) -> Void)?
+    private var saidMachines: [RemoteChatMachine] = []
+    func stopWork(on machine: UUID) { press { id, chat in .stopWork(id: id, chat: chat, machine: machine) } }
 
     @objc private func stopPressed() {
         cue.stopped()

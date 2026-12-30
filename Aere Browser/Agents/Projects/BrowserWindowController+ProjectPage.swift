@@ -214,6 +214,7 @@ extension BrowserWindowController {
                                      thread.map { .init(kind: $0.choice.kind, title: ProjectSpaces.title(of: $0), threadID: ProjectSpaces.threadID(of: $0)) })
         if let thread {
             desk.threadsPanel.threadBar.showUsage(thread.usage)
+            desk.threadsPanel.threadBar.machineChip.show(thread.projectKey)
             if thread.isOnScreen() { thread.markSeen(isLook: false) }
         }
         desk.isArchived = project.isArchived
@@ -221,6 +222,7 @@ extension BrowserWindowController {
                                 panelShown: desk.panelWanted))
         // (Inkwell review) A chat that already reported its usage shows its ring as soon as the page shows it.
         desk.header.usageButton.show(shown?.usage)
+        desk.header.machineChip.show(shown?.projectKey)
         let settings = projectSettingsCard
         guard desk.threadsPanel.tab == .context || settings != nil else { return }
         let context = contextModel(for: project)

@@ -32,6 +32,8 @@ nonisolated public struct RemoteGrants: Codable, Equatable, Hashable, Sendable {
         switch kind {
         case .terminal: terminal
         case .screen: screen != .off
+        // That Mac's own rule, for all of them (`RemoteWorkHere`).
+        case .ssh: false
         }
     }
 
@@ -70,11 +72,14 @@ nonisolated public struct RemoteGrantState: Codable, Equatable, Sendable {
     public var asking: RemoteGrantAsk?
     /// The last one got a no.
     public var saidNo: RemoteGrantAsk?
-    public init(_ grants: RemoteGrants, offers: [RemoteBytesKind], asking: RemoteGrantAsk? = nil, saidNo: RemoteGrantAsk? = nil) {
+    /// Agents that work on that Mac. Nil: an Aere that has no such thing, or this is a phone.
+    public var work: RemoteWorkHere?
+    public init(_ grants: RemoteGrants, offers: [RemoteBytesKind], asking: RemoteGrantAsk? = nil, saidNo: RemoteGrantAsk? = nil, work: RemoteWorkHere? = nil) {
         self.grants = grants
         self.offers = offers.map(\.rawValue)
         self.asking = asking
         self.saidNo = saidNo
+        self.work = work
     }
     public func offers(_ kind: RemoteBytesKind) -> Bool { offers.contains(kind.rawValue) }
 }

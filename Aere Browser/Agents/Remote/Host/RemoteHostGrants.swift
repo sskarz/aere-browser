@@ -64,7 +64,8 @@ final class RemoteHostGrants {
     }
 
     func state(for device: String) -> RemoteGrantState {
-        RemoteGrantState(grants(of: device), offers: Self.offers, asking: asking?.device == device ? asking?.ask : nil, saidNo: saidNo[device])
+        RemoteGrantState(grants(of: device), offers: Self.offers, asking: asking?.device == device ? asking?.ask : nil, saidNo: saidNo[device],
+                         work: RemoteHostWork.shared.state(for: device))
     }
 
     /// The person here decided, in Settings or on the card.

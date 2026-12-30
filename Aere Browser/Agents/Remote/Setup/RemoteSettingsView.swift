@@ -16,6 +16,7 @@
 //    `aere.settings.machines.device.<n>`, `.remove.<n>`       a device that only opens this Mac: an iPhone, or one connected over SSH
 //    `aere.settings.machines.system`, `….open`            macOS keeps back what a device may (hidden else)
 //    `aere.settings.machines.grant.<n>`, `….<n>.terminal.On`  what each device may do here besides the projects
+//    `aere.settings.machines.agents.this`, `….<n>`            whether agents of the other Macs may work here, and this one's there
 //    `aere.settings.machines.asks`                            Touch ID before another Mac's terminal opens here
 //
 
@@ -50,8 +51,15 @@ final class RemoteSettingsView: SettingsFormView {
     /// Whose rows these are. Nil: not made yet.
     private var granted: [String]?
     private var asksRow: SettingsRowView!
+<<<<<<< HEAD
     /// macOS keeps back what the person here allowed a device.
     private(set) var systemRow: SettingsRowView!
+=======
+    private let workGroup = SettingsGroupView("Agents may work on", [])
+    /// Made anew when there are other machines.
+    private(set) var workSet = SettingsRowSet()
+    private var worked: [String]?
+>>>>>>> origin/main
     private var observers: [NSObjectProtocol] = []
     private var windowObservers: [NSObjectProtocol] = []
 
@@ -77,8 +85,13 @@ final class RemoteSettingsView: SettingsFormView {
         helpGroup = SettingsGroupView("If another device doesn\u{2019}t show up", helpRows())
         helpGroup.isHidden = true
         problemGroup.isHidden = true
+<<<<<<< HEAD
         asksRow = rowSet.row(SettingsRowSpec(label: "Touch ID to open another Mac\u{2019}s screen or terminal", control: .toggle(identifier: "aere.settings.machines.asks", isOn: { RemoteUnlock.isOn }, set: { [weak self] in RemoteUnlock.set($0) { self?.refresh() } })))
         setGroups([thisMacGroup, pairingGroup, problemGroup, machinesGroup, foundGroup, helpGroup, devicesGroup, grantsGroup])
+=======
+        asksRow = rowSet.row(SettingsRowSpec(label: "Touch ID to open another Mac\u{2019}s terminal", control: .toggle(identifier: "aere.settings.machines.asks", isOn: { RemoteUnlock.isOn }, set: { [weak self] in RemoteUnlock.set($0) { self?.refresh() } })))
+        setGroups([thisMacGroup, pairingGroup, problemGroup, machinesGroup, foundGroup, helpGroup, devicesGroup, workGroup, grantsGroup])
+>>>>>>> origin/main
         let center = NotificationCenter.default
         for name in [RemoteMachines.didChange, RemoteHost.didChange, RemotePairing.didChange, RemoteNearbyFinder.didChange, AereSettings.agentsEnabledDidChange] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -180,6 +193,7 @@ final class RemoteSettingsView: SettingsFormView {
         refreshMachines()
         refreshFound()
         refreshDevices()
+        refreshWork()
         refreshGrants()
         settingsHeightChanged()
         // The question comes up softly, and in sight.
@@ -562,6 +576,42 @@ final class RemoteSettingsView: SettingsFormView {
         // (Asked, Aere stands in the list there.)
         if missing == .look { MacScreen.askSystem() } else { ScreenHands.askSystem() }
         RemoteGuideLinks.openPrivacy(missing == .look ? "ScreenCapture" : "Accessibility")
+    }
+
+    // MARK: Agents on other machines (2026-12-29)
+
+    private static let workRules: [(id: String, title: String)] = [
+        (RemoteWorkRule.ask.rawValue, "Ask in each chat"), (RemoteWorkRule.always.rawValue, "Always"), (RemoteWorkRule.never.rawValue, "Never"),
+    ]
+
+    private func refreshWork() {
+        let isOn = AereSettings.shared.agentsEnabled
+        // (Agents reach a Linux machine by the person's own `ssh`.)
+        let list = isOn ? RemoteMachines.shared.list.filter { $0.isLinux != true } : []
+        let letsIn = isOn && RemoteHost.shared.devices.contains { !$0.isPhone && $0.isUnconfirmed != true }
+        workGroup.isHidden = list.isEmpty && !letsIn
+        let shown = (letsIn ? ["this"] : []) + list.map { "\($0.id) \($0.name) \($0.shownKind)" }
+        if shown != worked {
+            worked = shown
+            workSet = SettingsRowSet()
+            workSet.onChange = { [weak self] in self?.refresh() }
+            var rows: [SettingsRowView] = []
+            if letsIn {
+                rows.append(workSet.row(SettingsRowSpec(
+                    label: "This Mac", control: .menu(identifier: "aere.settings.machines.agents.this", choices: Self.workRules, selected: { RemoteHostWork.shared.rule.rawValue },
+                                                      set: { RemoteWorkRule(rawValue: $0).map(RemoteHostWork.shared.set) }),
+                    notes: [SettingsNote { "For the agents on your other Macs." }])))
+            }
+            for (index, machine) in list.enumerated() {
+                let id = machine.id
+                rows.append(workSet.row(SettingsRowSpec(
+                    label: machine.name, control: .menu(identifier: "aere.settings.machines.agents.\(index)", choices: Self.workRules, selected: {
+                        RemoteMachines.shared.machine(id).map { AgentMachineWork.shared.rule(for: $0).rawValue } ?? RemoteWorkRule.ask.rawValue
+                    }, set: { choice in RemoteWorkRule(rawValue: choice).map { AgentMachineWork.shared.set($0, for: id) } }))))
+            }
+            workGroup.setBlocks(rows)
+        }
+        workSet.refresh()
     }
 
     // MARK: Devices that only open this Mac

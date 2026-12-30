@@ -182,6 +182,7 @@ final class RemoteHostAlerts {
         let agent = chat.choice.displayName, name = ProjectSpaces.title(of: chat), call = request.toolCall
         // An MCP server's question already says who asks in its title.
         if let question = request.question { return ("\(agent) has a question", RemoteAskText.quoted(question.source == nil ? question.text : call.title, limit: 200)) }
+        if let machine = request.machine { return ("\(agent) wants to work on \(RemoteAskText.visible(machine))", name.isEmpty ? "Open it to answer." : "In \(RemoteAskText.quoted(name)).") }
         if call.plan != nil { return ("\(agent) has a plan for you", name.isEmpty ? "Open it to read it." : "Read it in \(RemoteAskText.quoted(name)).") }
         return RemoteAskText.notice(agent: agent, kind: call.kind, what: AgentPanePermissionText.aereAsk(call), isHeld: request.isHeld, chat: name)
     }

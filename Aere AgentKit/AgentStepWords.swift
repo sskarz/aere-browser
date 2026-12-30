@@ -72,6 +72,8 @@ nonisolated public enum AgentStepWords {
         /// What it does with git besides ("Running the tests and pushing changes").
         public var saves: Saves?
         public enum Saves: Equatable, Sendable { case commits, pushes }
+        /// The other machine it does that on ("Running the tests on Mac mini").
+        public var place: String?
 
         public init(verb: Verb?, link: String = "", rest: String, isVague: Bool = false) {
             self.verb = verb
@@ -81,10 +83,17 @@ nonisolated public enum AgentStepWords {
         }
 
         public func text(in tense: Tense) -> String {
-            guard let verb else { return asked(capitalized(rest) + also(tense), tense) }
+            guard let verb else { return asked(capitalized(rest) + also(tense) + on, tense) }
             // (Play-test) "List files, show the name and check disk space": every verb of the list in the tense.
             let tail = tense == .runs || tense == .done ? laterVerbs(in: rest, isDone: tense == .done) : rest
-            return capitalized([Self.start(verb, tense), link, tail].filter { !$0.isEmpty }.joined(separator: " ")) + also(tense)
+            return capitalized([Self.start(verb, tense), link, tail].filter { !$0.isEmpty }.joined(separator: " ")) + also(tense) + on
+        }
+
+        /// Not said twice: the agent's own words may name it.
+        private var on: String {
+            func words(_ text: String) -> [Substring] { text.lowercased().split { !$0.isLetter && !$0.isNumber } }
+            guard let place, !words(rest).contains(words(place)) else { return "" }
+            return " on " + place
         }
 
         private func also(_ tense: Tense) -> String {
@@ -101,8 +110,8 @@ nonisolated public enum AgentStepWords {
 
         /// The sentence in the parts that change by themselves on the one line, while it runs or right after it.
         public func parts(in tense: Tense) -> (verb: String, link: String, rest: String) {
-            guard let verb else { return ("", "", asked(capitalized(rest) + also(tense), tense)) }
-            return (capitalized(Self.start(verb, tense)), link, tense == .runs ? laterVerbs(in: rest, isDone: false) + also(tense) : rest + also(tense))
+            guard let verb else { return ("", "", asked(capitalized(rest) + also(tense) + on, tense)) }
+            return (capitalized(Self.start(verb, tense)), link, tense == .runs ? laterVerbs(in: rest, isDone: false) + also(tense) + on : rest + also(tense) + on)
         }
 
         private static func start(_ verb: Verb, _ tense: Tense) -> String {
@@ -198,6 +207,7 @@ nonisolated public enum AgentStepWords {
 
     public static func phrase(of step: some AgentStepSaid) -> Phrase {
         if let words = step.said.map({ oneLine($0, limit: 160) }), !words.isEmpty { return said(words) }
+        if let there = elsewhere(step) { return there }
         // (Review) Only a shell or task step's `description` says what the step is for; another tool's (an issue's
         // body for a tracker's "create issue") is its content.
         if step.kind == "execute" || step.kind == "think" || step.isHelper,
@@ -259,6 +269,23 @@ nonisolated public enum AgentStepWords {
             if title.lowercased().hasPrefix("mcp__") || title.lowercased().hasPrefix("mcp tool ") { return mcp(title) }
             return title.isEmpty ? Phrase(verb: verb("use"), rest: "a tool", isVague: true) : words(title)
         }
+    }
+
+    /// A command that another machine runs (`RemoteWork`): what it does there.
+    private static func elsewhere(_ step: some AgentStepSaid) -> Phrase? {
+        guard let there = place(of: step) else { return nil }
+        let summary = step.summary.map { oneLine($0, limit: 100) } ?? ""
+        var phrase = !summary.isEmpty ? described(summary) : there.command.isEmpty ? Phrase(verb: verb("open"), rest: "a shell") : command(there.command)
+        if !summary.isEmpty, !saysItDeletes(summary) { phrase.deletes = deletion(in: there.command) }
+        phrase.place = there.alias
+        if phrase.rest == "this computer" { phrase.rest = "the system" }
+        return phrase
+    }
+
+    private static func place(of step: some AgentStepSaid) -> (alias: String, command: String)? {
+        guard step.kind == "execute" else { return nil }
+        let line = commandLine(of: step)
+        return line.contains("ssh") ? RemoteWork.place(in: shellCommand(line)) : nil
     }
 
     /// Code that calls one tool reads as that tool ("Using linear: list issues"), other code as a script.
@@ -538,7 +565,11 @@ nonisolated public enum AgentStepWords {
 
     // MARK: A turn's steps in one line
 
-    public enum Group: Sendable { case web, page, read, change, command, script, search, tool, think, helper, aere, memory, earlier, ask, threads, setup, artifacts }
+    public enum Group: Equatable, Sendable {
+        /// Commands on another machine.
+        case there(String)
+        case web, page, read, change, command, script, search, tool, think, helper, aere, memory, earlier, ask, threads, setup, artifacts
+    }
 
     public static func group(of step: some AgentStepSaid) -> Group {
         if step.isHelper { return .helper }
@@ -554,7 +585,9 @@ nonisolated public enum AgentStepWords {
         }
         if isWeb(step, title) { return isWebSearch(title) || webQuery(title, input: step.detail.flatMap { jsonObject(in: $0) } ?? [:]) != nil ? .web : .page }
         switch step.kind {
-        case "execute": return title.hasPrefix("mcp tool ") ? .tool : isAereCommand(shellCommand(commandLine(of: step))) ? .aere : .command
+        case "execute":
+            if let there = place(of: step) { return .there(there.alias) }
+            return title.hasPrefix("mcp tool ") ? .tool : isAereCommand(shellCommand(commandLine(of: step))) ? .aere : .command
         case "read": return .read
         case "edit", "delete", "move": return .change
         case "search": return .search
@@ -586,6 +619,7 @@ nonisolated public enum AgentStepWords {
         case .read: "read " + many("a file", "files")
         case .change: "changed " + many("a file", "files")
         case .command: "ran " + many("a command", "commands")
+        case .there(let machine): "ran " + many("a command", "commands") + " on " + machine
         case .script: "ran " + many("a script", "scripts")
         case .search: "searched " + (n == 1 ? "once" : "\(n) times")
         case .tool: "used " + many("a tool", "tools")
@@ -609,6 +643,7 @@ nonisolated public enum AgentStepWords {
         case .read: ("Reading", "", "\(n) files")
         case .change: ("Changing", "", "\(n) files")
         case .command: ("Running", "", "\(n) commands")
+        case .there(let machine): ("Running", "", "\(n) commands on \(machine)")
         case .script: ("Running", "", "\(n) scripts")
         case .search: ("Searching", "for", "\(n) things")
         case .helper: ("\(n) helpers", "", "at work")

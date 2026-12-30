@@ -133,7 +133,12 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         // inherited by the agent and everything it starts: the bridge's listening socket (a child could `accept` helper
         // connections and read their hellos, pane keys included), live helper connections and other chats' pipes.
         // `POSIX_SPAWN_SETSIGDEF` for SIGPIPE: Aere ignores SIGPIPE (native messaging), which a child would inherit.
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        // (2026-12-30) A Dispatch thread's blocked signals would go along, SIGTERM and SIGINT among them: a command that an agent
+        // cancelled went on.
+        var blocked = sigset_t()
+        sigemptyset(&blocked)
+        posix_spawnattr_setsigmask(&attributes, &blocked)
         posix_spawnattr_setpgroup(&attributes, 0)
         var defaultSignals = sigset_t()
         sigemptyset(&defaultSignals)
