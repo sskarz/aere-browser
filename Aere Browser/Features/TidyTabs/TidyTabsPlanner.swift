@@ -64,9 +64,9 @@ final class TidyTabsPlanner {
     static var maxCalls = 10
     /// A split after an invalid answer goes this deep.
     static let maxSplitDepth = 2
-    /// Quality tests only: told why an answer was rejected (the validation error and the raw answer). Never set in the app.
     /// Quality tests only: forces every tidy task's use case (nil keeps each task's own).
     static var useCaseOverride: AIUseCase?
+    /// Quality tests only: told why an answer was rejected (the validation error and the raw answer). Never set in the app.
     static var rejectionHook: ((String, String) -> Void)?
     /// The cosine threshold (of mean-centred vectors) for clustering.
     static var clusterThreshold: Float = 0.20

@@ -586,7 +586,10 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertNotNil(chat.question(forMessageFromAfar: "/Users/me/app is the folder"), "a path is")
         AgentPaneChat.afarReadingTime = 60
         XCTAssertNil(chat.question(forMessageFromAfar: "Yes"), "written before the question could be read there")
-        XCTAssertNotNil(chat.questionForMessage)
+        let open = try XCTUnwrap(chat.questionForMessage)
+        XCTAssertNotNil(chat.question(forMessageFromAfar: "Yes", asked: open.id), "it says which question it answers")
+        AgentPaneChat.afarReadingTime = 0
+        for other in ["", "another"] { XCTAssertNil(chat.question(forMessageFromAfar: "Yes", asked: other), "it waited there for the line") }
     }
 
     /// An answer that is still queued and is taken back: the question is up again, and the message written then answers it.

@@ -627,8 +627,14 @@ final class BackupsE2ETests: AereE2ETestCase {
     func testAHostileSettingsFileCannotChangeAnythingButAereSettings() async throws {
         let id = UUID()
         launch(id)
+        let paired = Data("[]".utf8)
+        AereSettings.shared.defaults.set(paired, forKey: RemoteHost.devicesKey)
         let good = try await backUp(day(1))
+        let kept = try XCTUnwrap(try PropertyListSerialization.propertyList(
+            from: Data(contentsOf: good.url.appendingPathComponent(BackupFiles.settingsName)), format: nil) as? [String: Any])
+        XCTAssertNil(kept[RemoteHost.devicesKey], "the paired devices don't go into a backup")
         let hostile: [String: Any] = [
+            RemoteHost.sharingKey: true, RemoteHost.devicesKey: Data("[{}]".utf8),
             AereSettings.sidebarWidthKey: "wide", AereSettings.aiEnabledKey: [1, 2, 3], AereSettings.backupsAutomaticKey: false,
             "evil.key": 1, "NSGlobalDomain": ["x": 1], "aere.huge": String(repeating: "x", count: 500_000),
             "aere.nested": ["a": [1, 2, ["b": Date()]]], AereSettings.showEaselButtonKey: "yes"]
@@ -649,6 +655,8 @@ final class BackupsE2ETests: AereE2ETestCase {
         let defaults = AereSettings.shared.defaults
         XCTAssertNil(defaults.object(forKey: "evil.key"), "Keys outside aere.* are ignored")
         XCTAssertNil(defaults.object(forKey: "NSGlobalDomain"))
+        XCTAssertEqual(defaults.data(forKey: RemoteHost.devicesKey), paired, "the paired devices are as they are now")
+        XCTAssertFalse(defaults.bool(forKey: RemoteHost.sharingKey))
         XCTAssertTrue(AereSettings.shared.backupsAutomatic, "The backup switch is not something a backup can turn off")
         XCTAssertEqual(AereSettings.shared.sidebarWidth, SidebarWidth.default, "A string where a number belongs reads as the default")
         XCTAssertFalse(AereSettings.shared.aiEnabled, "An array where a switch belongs reads as off")

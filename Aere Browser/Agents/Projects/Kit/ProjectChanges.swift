@@ -419,17 +419,23 @@ extension AgentPaneChat {
         Task { [weak self] in
             let result = await ProjectChanges.make(change, keys: keys, by: by, in: project)
             let yes = isAllowed ? "The person said yes. " : ""
+            // (Another agent may have this chat meanwhile, and gives it back when it can't start.)
+            var shown = ProjectSpaces.allChats.filter { $0.shows(card: card.id) }
+            let asker = shown.last { !$0.isBehind && !$0.isSetAside } ?? self
+            if let self, !shown.contains(where: { $0 === self }) { shown.append(self) }
             switch result {
             case .success(let made):
                 ProjectChanges.tellWindows(project)
-                self?.updateCard(card.id) { $0.kind = ProjectChanges.card(made.record, in: project) }
+                for chat in shown { chat.updateCard(card.id) { $0.kind = ProjectChanges.card(made.record, in: project) } }
                 let loads = change.tool != nil || change.skill != nil || change.instructions != nil
-                self?.hearAboutChange(yes + made.said + (loads ? " If you don’t have it yet, you will when your agent next starts." : ""), startsAgain: loads)
+                asker?.hearAboutChange(yes + made.said + (loads ? " If you don’t have it yet, you will when your agent next starts." : ""), startsAgain: loads)
             case .failure(let failure):
-                self?.updateCard(card.id) {
-                    $0.kind = .projectChange(project: project, record: nil, words: "\(change.line(.failed)): \(failure.why)", state: .failed)
+                for chat in shown {
+                    chat.updateCard(card.id) {
+                        $0.kind = .projectChange(project: project, record: nil, words: "\(change.line(.failed)): \(failure.why)", state: .failed)
+                    }
                 }
-                self?.hearAboutChange("\(yes)But it couldn’t be done, and nothing was changed: \(failure.why)", startsAgain: false)
+                asker?.hearAboutChange("\(yes)But it couldn’t be done, and nothing was changed: \(failure.why)", startsAgain: false)
             }
         }
     }

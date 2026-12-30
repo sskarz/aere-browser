@@ -43,7 +43,7 @@ final class DownloadTidier {
     }
 
     @ObservationIgnored private weak var center: DownloadCenter?
-    @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private(set) var tasks: [UUID: Task<Void, Never>] = [:]
     /// Why each considered item ended up as it did.
     private(set) var outcomes: [UUID: Outcome] = [:]
     /// How long a model answer may take.
@@ -106,6 +106,7 @@ final class DownloadTidier {
         let request = Self.modelRequest(inputs)
         let id = item.id
         tasks[id] = Task { [weak self, weak item] in
+            defer { self?.tasks[id] = nil }  // (also when the download was cleared from the list meanwhile)
             do {
                 let answer = try await service.generate(request, as: DownloadNameSuggestion.self)
                 guard let self, let item else { return }
