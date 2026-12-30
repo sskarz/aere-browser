@@ -78,6 +78,7 @@ final class ChatMemoryUnitTests: AereUnitTestCase {
         }
         let chat = chat(.antigravity, "Antigravity"), view = #"{"command":"view","path":"/memories"}"#
         XCTAssertEqual(ChatMemory.readingAnswer(for: asks("memory", view), in: chat), "yes")
+        XCTAssertEqual(ChatMemory.readingAnswer(for: asks("memory", view, server: "aere_chat"), in: chat), "yes")
         XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", #"{"command":"delete","path":"/memories/a.md"}"#), in: chat), "a change is asked")
         XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", #"{"command":"create","path":"/memories/a.md","file_text":"x"}"#), in: chat))
         XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", view, server: "notes"), in: chat), "another server's tool of that name")

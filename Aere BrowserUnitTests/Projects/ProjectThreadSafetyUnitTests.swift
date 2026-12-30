@@ -124,6 +124,34 @@ final class ProjectThreadSafetyUnitTests: AereUnitTestCase {
         XCTAssertFalse(AereProjects.isThreadScratchName("thread-0a1b2"))
         XCTAssertFalse(AereProjects.isThreadScratchName("project-0a1b2c"))
     }
+
+    func testCoordinatorWorkplaceIncludesOtherProjectFolders() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent("coord-workplace-\(UUID().uuidString)", isDirectory: true)
+        let first = root.appendingPathComponent("first", isDirectory: true)
+        let second = root.appendingPathComponent("second", isDirectory: true)
+        let third = root.appendingPathComponent("third", isDirectory: true)
+        let missing = root.appendingPathComponent("missing", isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+        for dir in [first, second, third] { try manager.createDirectory(at: dir, withIntermediateDirectories: true) }
+
+        let one = AereProject(id: UUID(), profileID: UUID(), name: "One", icon: .stamp(.star, .ink),
+                              folders: [.init(path: first.path, mode: .inPlace, isGit: false)], coordinator: nil)
+        let onePlace = try XCTUnwrap(ProjectCoordinator.workplace(for: one))
+        XCTAssertEqual(onePlace.mode, .sameFolder)
+        XCTAssertEqual(onePlace.workingFolder?.path, first.standardizedFileURL.path)
+        XCTAssertEqual(onePlace.foldersToTell, [])
+
+        let many = AereProject(id: UUID(), profileID: UUID(), name: "Many", icon: .stamp(.star, .ink),
+                               folders: [.init(path: missing.path, mode: .inPlace, isGit: false),
+                                         .init(path: first.path, mode: .ownCopy, isGit: true),
+                                         .init(path: second.path, mode: .inPlace, isGit: false),
+                                         .init(path: third.path, mode: .ownCopy, isGit: true)], coordinator: nil)
+        let manyPlace = try XCTUnwrap(ProjectCoordinator.workplace(for: many))
+        XCTAssertEqual(manyPlace.mode, .sameFolder)
+        XCTAssertEqual(manyPlace.workingFolder?.path, first.standardizedFileURL.path)
+        XCTAssertEqual(manyPlace.foldersToTell.map(\.path), [second.standardizedFileURL.path, third.standardizedFileURL.path])
+    }
 }
 
 /// (2026-12-18, thread safety PR 2) How a thread's branch check reads, and what the person's fix request asks.

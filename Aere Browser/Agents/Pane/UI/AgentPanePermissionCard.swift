@@ -503,7 +503,7 @@ enum AgentPanePermissionText {
 
     /// (Perf) Compiled once: `aereTool` runs on every redraw of the working line and for every tool step shown.
     private nonisolated static let aereTitlePattern = try? NSRegularExpression(
-        pattern: #"^(?:mcp_+aere_+|aere[./]|aere:\s?)?([a-z_]+)(?:\s*\((.*)\)|\s*(\{.*\}))?$"#,
+        pattern: #"^(?:mcp_+aere(?:_chat)?_+|aere(?:_chat)?[./]|aere(?:_chat)?:\s?)?([a-z_]+)(?:\s*\((.*)\)|\s*(\{.*\}))?$"#,
         options: [.caseInsensitive, .dotMatchesLineSeparators])
 
     /// `tool` when it is one of Aere's (project or browser tools) and `arguments` are only ones it takes.
@@ -541,13 +541,14 @@ enum AgentPanePermissionText {
 
     /// (Play-test 2026-12-14) Antigravity's real permission request for an MCP tool: the title "MCP Tool navigate" and
     /// the detail {"Arguments": {…} (or the same as a JSON string), "ServerName": "aere_5bf1d3d7", "ToolName": "navigate"}.
-    /// Only the whole detail as that one object (review: nothing around it), only Aere's own server ("aere", or "aere_"
-    /// and a hex id), only those three keys; the tool's name must be the title's ("MCP Tool <name>" or the bare name).
+    /// Only the whole detail as that one object (review: nothing around it), only Aere's own server ("aere",
+    /// "aere_chat", or "aere_" and a hex id), only those three keys; the tool's name must be the title's ("MCP Tool
+    /// <name>" or the bare name).
     static func mcpEnvelope(_ call: AgentChatToolCall) -> (tool: String, arguments: [String: Any])? {
         guard let object = strictJSONObject(call.detail ?? ""),
               Set(object.keys).isSubset(of: ["Arguments", "ServerName", "ToolName"]),
               let server = object["ServerName"] as? String,
-              server.range(of: #"^aere(_[0-9a-f]{4,})?$"#, options: .regularExpression) != nil,
+              server.range(of: #"^aere(_chat|_[0-9a-f]{4,})?$"#, options: .regularExpression) != nil,
               let tool = (object["ToolName"] as? String)?.lowercased(),
               tool.range(of: #"^[a-z_]+$"#, options: .regularExpression) != nil else { return nil }
         let title = call.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

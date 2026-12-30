@@ -574,7 +574,8 @@ nonisolated public enum AgentStepWords {
     public static func group(of step: some AgentStepSaid) -> Group {
         if step.isHelper { return .helper }
         let title = oneLine(step.title, limit: 300).lowercased()
-        if step.said != nil || title.hasPrefix("aere.") || title.hasPrefix("mcp__aere__") { return .aere }
+        if step.said != nil || title.hasPrefix("aere.") || title.hasPrefix("aere_chat.")
+            || title.hasPrefix("mcp__aere__") || title.hasPrefix("mcp__aere_chat__") { return .aere }
         if step.words != nil { return .tool }
         if title == "execute", ["execute", "other", ""].contains(step.kind) {
             switch phrase(of: step).rest {

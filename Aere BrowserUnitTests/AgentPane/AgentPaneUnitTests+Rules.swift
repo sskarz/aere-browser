@@ -286,4 +286,30 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(rows.map(\.kind), [.agentThread, .agentThread])
         XCTAssertEqual(rows.last?.action, .startThreadInNewProject(.antigravity, task: "research ACP"))
     }
+
+    /// Antigravity renames colliding `"aere"` MCP servers to `aere_<8hex>` every session, so only Antigravity gets
+    /// `"aere_chat"`; every other harness keeps `"aere"`, and Aere's parsers treat `"aere_chat"` as Aere's own server.
+    func testAntigravityUsesStableAereChatServerName() {
+        XCTAssertEqual(AgentPaneLauncher.mcpServerName(for: .antigravity), "aere_chat")
+        for kind in [AgentPaneAgentKind.claude, .codex, .opencode, .copilot] {
+            XCTAssertEqual(AgentPaneLauncher.mcpServerName(for: kind), "aere", kind.rawValue)
+        }
+        let env = AgentChatToolCall(id: "1", title: "MCP Tool navigate", kind: "execute", status: .pending,
+                                    detail: #"{"Arguments":{"url":"https://example.org/"},"ServerName":"aere_chat","ToolName":"navigate"}"#)
+        XCTAssertEqual(AgentPanePermissionText.aereTool(env), "navigate")
+        XCTAssertEqual(AgentPanePermissionText.stepLine(env), "open a page · https://example.org/")
+        XCTAssertEqual(AgentPaneChat.workingPhrase(for: env), "using the browser")
+
+        for title in ["mcp__aere_chat__ask_person", "mcp_aere_chat_ask_person", "aere_chat.ask_person", "aere_chat/ask_person", "aere_chat: ask_person"] {
+            let call = AgentChatToolCall(id: "t", title: title, kind: "other", status: .pending, detail: #"{"question":"OK?"}"#)
+            XCTAssertEqual(AgentPanePermissionText.aereTool(call), "ask_person", title)
+        }
+        XCTAssertEqual(AgentPaneChat.workingPhrase(for: AgentChatToolCall(id: "w", title: "aere_chat.tabs", kind: "other", status: .pending)),
+                       "using the browser")
+        for spoof in ["aere_chat_evil", "evil_aere_chat", "aere_nothex"] {
+            let bad = AgentChatToolCall(id: "s", title: "MCP Tool navigate", kind: "execute", status: .pending,
+                                        detail: #"{"Arguments":{"url":"https://x.test"},"ServerName":"\#(spoof)","ToolName":"navigate"}"#)
+            XCTAssertNil(AgentPanePermissionText.aereTool(bad), spoof)
+        }
+    }
 }

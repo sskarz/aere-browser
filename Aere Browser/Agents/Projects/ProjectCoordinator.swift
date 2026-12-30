@@ -1055,11 +1055,15 @@ enum ProjectCoordinator {
 
     // MARK: Where the coordinator works
 
-    /// The project's first folder that is there (the coordinator reads and plans; threads do the work), or its scratch
-    /// folder when it has none. Nil: its folders are gone.
+    /// The project's first folder that is there (the coordinator reads and plans; threads do the work), with the rest
+    /// behind it so agents that take extra roots receive every folder of the project, or its scratch folder when it
+    /// has none. Nil: its folders are gone.
     static func workplace(for project: AereProject) -> AgentChatWorkplace? {
         if project.folders.isEmpty { return AereProjects.scratchFolder(for: project).map { .sameFolder($0) } }
-        return project.folders.first { AgentWorkplaceMemory.isFolder($0.path) }.map { .sameFolder($0.url) }
+        let present = project.folders.filter { AgentWorkplaceMemory.isFolder($0.path) }
+        guard var place = present.first.map({ AgentChatWorkplace.sameFolder($0.url) }) else { return nil }
+        if present.count > 1 { place.foldersBehind = present.dropFirst().map { $0.url.standardizedFileURL } }
+        return place
     }
 
     /// (2026-12-24) The project whose coordinator chat `key` is, open or saved; nil: a thread's, or none.

@@ -417,12 +417,13 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
     // MARK: The agent's line for the call
 
     func testArtifactCallsAreFoundInEveryHarnessesForm() {
-        for title in ["create_artifact", "mcp__aere__create_artifact", "aere.create_artifact", "aere/create_artifact", "aere_create_artifact", "aere-create_artifact",
-                      "mcp_aere_5bf1d3d7_create_artifact", "create_artifact (aere MCP Server)", "create_artifact({\"title\":\"x\"})", "MCP Tool create_artifact"] {
+        for title in ["create_artifact", "mcp__aere__create_artifact", "mcp__aere_chat__create_artifact", "aere.create_artifact", "aere_chat.create_artifact", "aere/create_artifact", "aere_create_artifact", "aere-create_artifact",
+                      "mcp_aere_5bf1d3d7_create_artifact", "mcp_aere_chat_create_artifact", "create_artifact (aere MCP Server)", "create_artifact({\"title\":\"x\"})", "MCP Tool create_artifact"] {
             XCTAssertEqual(ArtifactCards.tool(of: step("1", title)), "create_artifact", title)
         }
         XCTAssertEqual(ArtifactCards.tool(of: step("1", "MCP Tool update_artifact", kind: "execute")), "update_artifact", "Antigravity's kind")
         XCTAssertEqual(ArtifactCards.tool(of: step("1", "Use a tool", "{\"ServerName\":\"aere\",\"ToolName\":\"edit_artifact\",\"Arguments\":{}}")), "edit_artifact")
+        XCTAssertEqual(ArtifactCards.tool(of: step("1", "Use a tool", "{\"ServerName\":\"aere_chat\",\"ToolName\":\"edit_artifact\",\"Arguments\":{}}")), "edit_artifact")
         for (title, kind) in [("create_artifact", "execute"), ("echo create_artifact; rm -rf x", "execute"), ("Write create_artifact.swift", "edit"),
                               ("create_artifact", "edit"), ("read_artifact", "other"), ("recreate_artifact", "other")] {
             XCTAssertNil(ArtifactCards.tool(of: step("1", title, kind: kind)), "\(kind) \(title)")

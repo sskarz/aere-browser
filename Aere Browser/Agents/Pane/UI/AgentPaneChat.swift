@@ -2853,7 +2853,8 @@ final class AgentPaneChat {
             agentInfo = info
             noteWhatItStartedFrom(before)
             AgentChatRemoval.noteAgent(choice.kind, deletesSessions: info.canDeleteSessions)
-            let server = try launcher.mcpServer(for: handle.id, of: client)
+            var server = try launcher.mcpServer(for: handle.id, of: client)
+            server.name = AgentPaneLauncher.mcpServerName(for: choice.kind)
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
             options.additionalDirectories = workplace.foldersToTell
             options.addedFolders = foldersThere
@@ -4946,7 +4947,7 @@ final class AgentPaneChat {
             if tool == ProjectMemoryTool.name { return "checking Aere's memory" }
             return AgentPanePermissionText.aereToolArguments[tool] != nil ? "working with the project" : "using the browser"
         }
-        if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "using the browser" }
+        if title.hasPrefix("aere.") || title.hasPrefix("aere_chat.") || title.contains("mcp__aere") { return "using the browser" }
         if call.kind == "execute" || call.kind.isEmpty || call.kind == "other", isAereCommand(title) { return "using the browser" }
         switch call.kind {
         case "read": return title.contains("page") ? "reading the page" : "reading files"
@@ -6204,7 +6205,8 @@ final class AgentPaneChat {
                 guard self.phase == .starting else { return }
                 self.agentInfo = info
                 self.noteWhatItStartedFrom(before)
-                let server = try launcher.mcpServer(for: sessionID, of: client)
+                var server = try launcher.mcpServer(for: sessionID, of: client)
+                server.name = AgentPaneLauncher.mcpServerName(for: self.choice.kind)
                 var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
                 options.additionalDirectories = self.workplace.foldersToTell
                 options.addedFolders = self.foldersThere
