@@ -704,6 +704,9 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     /// (2026-12-17, queueing) The agent took a message that was steered into the running turn into its conversation
     /// (codex: the steer's `userMessage` item). Agents that don't say so are judged by their next step.
     case steerRead
+    /// (Codex) The agent shortened the chat: of what Aere told it (`tell`) only its instructions are left. Not even those when it
+    /// couldn't be given them, which it says while the chat opens.
+    case forgotWhatItWasTold(hasInstructions: Bool)
     /// The current prompt's turn ended.
     case turnEnded(AgentChatStopReason)
     /// What the agent still does on its own outside a prompt: how many commands it left running in the background (the
@@ -774,6 +777,9 @@ public protocol AgentChatClient: AnyObject, Sendable {
     /// The person allows what the agent's reviewer refused (`AgentChatHeld.approval`): it may try that once more, in the turn that runs or
     /// the next one.
     func allowHeld(_ approval: Data) async throws
+    /// Puts Aere's own words into the conversation, as part of what the agent was told before the next message: no turn starts, and the
+    /// person's message stays theirs. Codex only (`thread/inject_items`).
+    func tell(_ words: String) async throws
     /// ACP `session/cancel` / codex `turn/interrupt`; pending permission requests are answered `.cancelled`.
     func cancel() async
     /// Ends the process (see the file header). Idempotent.
@@ -820,6 +826,8 @@ extension AgentChatClient {
     public func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome { .refused(nil) }
 
     public func allowHeld(_ approval: Data) async throws { throw AgentChatError.protocolError("This agent has no reviewer.") }
+
+    public func tell(_ words: String) async throws { throw AgentChatError.protocolError("This agent can't be told anything beside a message.") }
 
     public func startForSessions() async throws -> AgentChatAgentInfo { try await start() }
 
