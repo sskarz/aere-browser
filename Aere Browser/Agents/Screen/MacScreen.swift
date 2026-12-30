@@ -80,7 +80,7 @@ final class MacScreen {
 
     /// Something changed: who looks, which displays there are, whether it is locked.
     private func follow() {
-        let away: RemoteScreenAway? = isLocked ? .locked : !CGPreflightScreenCaptureAccess() ? .notAllowedThere : NSScreen.screens.isEmpty ? .noDisplay : nil
+        let away: RemoteScreenAway? = isLocked ? .locked : !ScreenCamera.isAllowed ? .notAllowedThere : NSScreen.screens.isEmpty ? .noDisplay : nil
         ScreenShareMarks.shared.show(away == nil ? shares : []) { [weak self] in self?.stop($0) }
         shares.forEach { $0.follow(away) }
         ScreenHands.watchPerson(isUsed)

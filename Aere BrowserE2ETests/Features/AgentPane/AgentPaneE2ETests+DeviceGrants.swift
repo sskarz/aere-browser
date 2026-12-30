@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AereAgentKit
 import AppKit
+import CoreVideo
 import XCTest
 
 /// (Screen and terminal) What a device may on this Mac besides its projects, from the question on this Mac's screen to the shell. Bug class: a
@@ -203,6 +204,81 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(try panel().source.obstacle, .asks(name: "Mac mini", isAsked: false, saidNo: false))
         _ = await waitUntil(timeout: 1) { RemoteHostGrants.shared.asking != nil }
         XCTAssertNil(RemoteHostGrants.shared.asking, "only the person asks again")
+    }
+
+    /// Another Mac's screen, from this one's side: nothing is seen before the yes there, the line and pill are there while it is, using it is a yes of
+    /// its own, and Stop there ends it. (The picture is a drawn one, and what a device would press is only listened to.)
+    func testAnotherMacsScreenIsSeenThenUsedThenStopped() async throws {
+        let (_, controller, window, _, _, _) = try await machinesRig()
+        let delay = RemoteGrantCardView.answerGuardDelay
+        RemoteGrantCardView.answerGuardDelay = 0
+        RemoteUnlock.resetForTests()
+        RemoteUnlock.fake.nextResult = .success
+        ScreenCamera.drawn = { size in
+            var made: CVPixelBuffer?
+            CVPixelBufferCreate(nil, size.width, size.height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &made)
+            guard let made else { return nil }
+            CVPixelBufferLockBaseAddress(made, [])
+            for (plane, value) in [(0, Int32(180)), (1, Int32(128))] { memset(CVPixelBufferGetBaseAddressOfPlane(made, plane), value, CVPixelBufferGetBytesPerRowOfPlane(made, plane) * CVPixelBufferGetHeightOfPlane(made, plane)) }
+            CVPixelBufferUnlockBaseAddress(made, [])
+            return made
+        }
+        var acts: [RemoteHandAct] = []
+        ScreenHands.onAct = { acts.append($0) }
+        addTeardownBlock { MainActor.assumeIsolated {
+            RemoteGrantCardView.answerGuardDelay = delay
+            RemoteUnlock.resetForTests()
+            ScreenCamera.drawn = nil
+            ScreenHands.onAct = nil
+            MacScreen.shared.shares.forEach { $0.leave() }
+        } }
+        let (machine, link) = try await addMachine()
+        _ = await waitUntil(timeout: 5) { link.grants?.offers(.screen) == true }
+        let device = try XCTUnwrap(RemoteHost.shared.devices.first?.id), there = MacScreen.shared
+
+        // Asked for, and not seen before the yes.
+        controller.openMachineScreen(machine.id)
+        window.layoutIfNeeded()
+        _ = await waitUntil(timeout: 5) { RemoteHostGrants.shared.shownCard != nil }
+        XCTAssertTrue(there.shares.isEmpty)
+        try press("aere.remoteGrantCard.allow", window)
+        let panel = try XCTUnwrap(controller.remotePage.screenPanel), sight = panel.sight
+        _ = await waitUntil(timeout: 15) { sight.state == .live }
+        XCTAssertEqual(sight.state, .live)
+        XCTAssertEqual(RemoteHostGrants.shared.grants(of: device).screen, .look, "Allow is for looking")
+        XCTAssertFalse(RemoteHostGrants.shared.grants(of: device).terminal, "and for nothing else")
+        let share = try XCTUnwrap(there.shares.first)
+        XCTAssertTrue(ScreenShareMarks.shared.shows(share), "nobody is watched without seeing it")
+
+        // It may only look: what it does all the same comes to nothing.
+        sight.does(.key(0, isDown: true))
+        _ = await waitUntil(timeout: 1) { !acts.isEmpty }
+        XCTAssertTrue(acts.isEmpty)
+        XCTAssertFalse(there.isUsed)
+
+        // Using it is another question.
+        panel.toggleControl()
+        _ = await waitUntil(timeout: 5) { RemoteHostGrants.shared.shownCard != nil }
+        try press("aere.remoteGrantCard.allow", window)
+        _ = await waitUntil(timeout: 5) { sight.control == .on && panel.isInUse }
+        XCTAssertTrue(panel.isInUse)
+        // (Whoever moves this Mac's own mouse goes first, for a second.)
+        for _ in 0..<5 where !acts.contains(.key(0, isDown: true)) {
+            sight.does(.key(0, isDown: true))
+            _ = await waitUntil(timeout: 1.2) { acts.contains(.key(0, isDown: true)) }
+        }
+        XCTAssertTrue(acts.contains(.key(0, isDown: true)))
+        XCTAssertFalse(ScreenHands.isPersonHere, "nor can it answer a question about devices now")
+
+        // Stop there: over at once, what was down is up, and it can't come back by itself.
+        there.stop(device)
+        _ = await waitUntil(timeout: 5) { sight.state == .stopped }
+        XCTAssertEqual(sight.state, .stopped)
+        XCTAssertEqual(acts.last, .key(0, isDown: false))
+        XCTAssertTrue(there.shares.isEmpty)
+        sight.tryAgain()
+        _ = await waitUntil(timeout: 1) { !there.shares.isEmpty }
+        XCTAssertTrue(there.shares.isEmpty)
     }
 
     /// The card is answered with Allow, and the phone's next try gets in.

@@ -52,10 +52,16 @@ nonisolated final class ScreenCamera: NSObject, SCStreamOutput, SCStreamDelegate
         self.onEnd = onEnd
     }
 
+    /// (Tests) What there is to see instead of this Mac's screen, which nobody's test run may look at.
+    @MainActor static var drawn: (@Sendable (RemoteScreenSize) -> CVPixelBuffer?)?
+    /// macOS lets Aere see the screen.
+    @MainActor static var isAllowed: Bool { drawn != nil || CGPreflightScreenCaptureAccess() }
+
     // MARK: On and off
 
     /// `leavingOut`: windows of Aere's own that only the person at this Mac is to see. False: it didn't start.
     func start(_ display: CGDirectDisplayID, size: RemoteScreenSize, leavingOut windows: Set<CGWindowID>) async -> Bool {
+        if let drawn = await Self.drawn { return show(drawn(size)) }
         do {
             guard let (filter, found) = try await Self.filter(display, windows) else { return false }
             let stream = SCStream(filter: filter, configuration: Self.configuration(size), delegate: self)
@@ -76,6 +82,15 @@ nonisolated final class ScreenCamera: NSObject, SCStreamOutput, SCStreamDelegate
             }
             return true
         } catch { return false }
+    }
+
+    private func show(_ picture: CVPixelBuffer?) -> Bool {
+        queue.sync {
+            guard !isOver, let picture else { return false }
+            (newest, isNew) = (picture, true)
+            if isAsked { make() }
+            return true
+        }
     }
 
     /// Another size, or other windows: a second device came, with a pill of its own. Also while it starts.
