@@ -7268,3 +7268,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The check reads the plain characters of the whole file, a summary can't end the head, and marks that come together only once arguments are put in count as well (Claude Code 2.1.358 takes care of those itself).
 - **Verification:** `ProjectChangesUnitTests.testToolsAlwaysAsk`.
 - **Lesson:** Check what is written to disk, not what it is made of, and try the other program with it.
+
+### 2499. Find on Page stayed on in the menu bar over a Sketchbook (2026-12-29)
+- **Area:** The menu bar; Sketchbooks, notes, agent chats
+- **Symptom:** Found by the full suite before beta 57. With a Sketchbook selected, Find on Page… was still on until the Edit menu was opened, so VoiceOver and scripts were told it can be used. Find Next, Find Previous and Reload Ignoring Cache too.
+- **Root Cause:** #487 gave the four new items `.disabled(…)`, which SwiftUI only looks at when a menu opens. `PageMenuModel` switches the live items off at once, by a written list of titles, and the four weren't in it.
+- **Files / Symbols:** `PageMenuModel.pageItemTitles`.
+- **Fix / Mitigation:** The four titles are in the list.
+- **Verification:** `EaselCanvasE2ETests/testAnEaselCannotJoinASplitAndPageOnlyActionsAndCommandWDoTheRightThing`.
+- **Lesson:** A menu item that needs a page goes into `pageItemTitles` as well as getting `.disabled(!PageMenuModel.shared.pageActionsEnabled)`.

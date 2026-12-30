@@ -25,6 +25,7 @@ final class PageMenuModel {
         "Reload Page", "Stop Loading", "Back", "Forward", "Save Page As…", "Export as PDF…", "Print…", "Copy URL",
         TranslationMenuModel.translateTitle, TranslationMenuModel.showOriginalTitle, "Back to Pinned URL",
         "Mute or Unmute Tab", "Split Side by Side", "Split Stacked", "Split Grid",
+        "Find on Page…", "Find Next", "Find Previous", "Reload Ignoring Cache",
     ] + AppCommand.selectedPageCommands.map(\.menuTitle))
 
     func apply(pageActionsEnabled enabled: Bool) {
