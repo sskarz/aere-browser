@@ -63,7 +63,7 @@ nonisolated enum AgentSkillVersions {
         ],
         "aere-artifacts/designs.md": [
             "367ed9dd0365515467dca2a64f1766b689eee74f200f1df3f7cfc416ddd7b5cf",
-            "529d177abe5e2fa95b1144ad495013f6750bae5d27a39586e92b01e92df3288e",  // Slides
+            "a8af1558c892b6cbd2eb798db4d5b7e39a5cdd0962e13feb33ad1e2e367ce663",  // Slides
         ],
         "aere-memory": [
             "643323f1c21ea60876d7209e5c2e1481c0491e4577eabc44a024fc61b14f176b",
