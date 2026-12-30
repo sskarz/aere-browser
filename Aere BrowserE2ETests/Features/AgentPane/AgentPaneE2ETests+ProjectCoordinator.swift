@@ -56,6 +56,7 @@ extension AgentPaneE2ETests {
         let result = answer?["result"] as? [String: Any] ?? [:]
         let text = ((result["content"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
         if let error = answer?["error"] as? [String: Any] { return (error["message"] as? String ?? "", true) }
+        XCTAssertNil(result["structuredContent"], "\(name): with one, Claude Code leaves out the words")
         return (text, result["isError"] as? Bool ?? false)
     }
 
