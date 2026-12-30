@@ -1382,7 +1382,25 @@ public actor CodexAppServerClient: AgentChatClient {
         continuation.finish()
     }
 
+    /// (2026-12-29) Codex tells what the agent's helpers do too, each in a thread of its own. What they write and think is for the
+    /// agent that sent them, not part of the answer. Only their steps are shown.
+    private func isHelpersWords(_ method: String, _ params: [String: Any]) -> Bool {
+        guard !isThisThread(params) else { return false }
+        switch method {
+        case "item/agentMessage/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta", "turn/plan/updated", "error": return true
+        case "item/completed":
+            guard let item = params["item"] as? [String: Any] else { return false }
+            return ["agentMessage", "plan"].contains(item["type"] as? String) && AgentChatAsked(codexItem: item) == nil
+        default: return false
+        }
+    }
+
     private func notification(_ method: String, _ params: [String: Any]) {
+        if isHelpersWords(method, params) {
+            // (It still works, when only a helper's turn is left.)
+            if ownTurnID != nil { continuation.yield(.background(tasks: 0, inTurn: true)) }
+            return
+        }
         switch method {
         case "item/agentMessage/delta":
             if let delta = params["delta"] as? String, !delta.isEmpty {
@@ -1421,7 +1439,7 @@ public actor CodexAppServerClient: AgentChatClient {
         case "item/reasoning/textDelta", "item/reasoning/summaryTextDelta":
             if let delta = params["delta"] as? String, !delta.isEmpty { continuation.yield(.thoughtChunk(delta)) }
         case "item/started":
-            if let item = params["item"] as? [String: Any], let call = tool(from: item, finished: false) {
+            if let item = params["item"] as? [String: Any], let call = tool(from: item, finished: false, isByHelper: !isThisThread(params)) {
                 commandStarted(item, thread: params["threadId"] as? String)
                 continuation.yield(.toolCall(call))
             } else if let item = params["item"] as? [String: Any], item["type"] as? String == "userMessage", !steersWaiting.isEmpty,
@@ -1433,9 +1451,9 @@ public actor CodexAppServerClient: AgentChatClient {
         case "item/completed":
             guard let item = params["item"] as? [String: Any] else { return }
             if let id = item["id"] as? String, openCommands.removeValue(forKey: id) != nil, openCommands.isEmpty { forgetCommands() }
-            if let call = tool(from: item, finished: true) {
+            if let call = tool(from: item, finished: true, isByHelper: !isThisThread(params)) {
                 continuation.yield(.toolCallUpdate(call))
-                if item["type"] as? String == "imageGeneration", let media = AgentChatMedia.codexItem(item) { continuation.yield(.media(media)) }
+                if !call.isByHelper, item["type"] as? String == "imageGeneration", let media = AgentChatMedia.codexItem(item) { continuation.yield(.media(media)) }
             } else if let asked = AgentChatAsked(codexItem: item) {
                 // Questions for the person that this turn doesn't wait for.
                 streamedMessages.remove(asked.id)
@@ -1496,7 +1514,7 @@ public actor CodexAppServerClient: AgentChatClient {
             let done = (status: status, message: message)
             let completed = turn["id"] as? String
             if isThisThread(params), ((turn["rootTurnId"] as? String) ?? completed) == completed { countReply() }
-            if let completed, let active = activeTurn, active.startsTurn, active.id == nil, active.finished == nil {
+            if isThisThread(params), let completed, let active = activeTurn, active.startsTurn, active.id == nil, active.finished == nil {
                 if earlyCompletions.count >= 16 { earlyCompletions.removeAll() }
                 earlyCompletions[completed] = done
             }
@@ -1507,7 +1525,8 @@ public actor CodexAppServerClient: AgentChatClient {
                 // (Review) Our prompt joined that turn (its answer named the same id): it ends with it.
                 guard let active = activeTurn, active.startsTurn, active.id == own else { return }
             }
-            guard let active = activeTurn, active.startsTurn else { return }
+            // (2026-12-29) A helper's turn names ours as its root, too. Ours goes on when it ends. (A review's inner turn is in our thread.)
+            guard isThisThread(params), let active = activeTurn, active.startsTurn else { return }
             if let id = active.id, let completed, id != completed, (turn["rootTurnId"] as? String) != id { return }
             forgetCommands()  // (the pane ends the turn's steps itself)
             active.finished = done
@@ -1563,9 +1582,10 @@ public actor CodexAppServerClient: AgentChatClient {
 
     // MARK: Items → tool calls
 
-    private func tool(from item: [String: Any], finished: Bool) -> AgentChatToolCall? {
+    private func tool(from item: [String: Any], finished: Bool, isByHelper: Bool) -> AgentChatToolCall? {
         guard let type = item["type"] as? String, let id = item["id"] as? String else { return nil }
         var call = tools[id] ?? AgentChatToolCall(id: id, title: "", kind: type, status: .inProgress)
+        if isByHelper { call.isByHelper = true }
         switch type {
         case "commandExecution":
             call.title = AgentChatText.line((item["command"] as? String) ?? "Run a command")

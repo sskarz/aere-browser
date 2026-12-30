@@ -9,6 +9,9 @@ What it does depends on the last line of the message:
   tools <json>         calls several in one turn ([[name, arguments], ...]), and says the last answer
   mode <id>            goes into that mode by itself; without an id: says which one it is in
   run <command>        runs it in its folder, and says what it printed
+  helper <words>       answers with them, while a helper of its own writes, thinks and takes a step (as OpenCode 2.6.7 sends it)
+  helped <words>       the same after a step of its own; the helper's step fails
+  later <words>        says "sent", ends its turn, and then says the words in pieces, and "And more." in a message of its own
   wait                 works until it is stopped
   die                  ends in the middle of its turn
 Anything else: says the whole message back.
@@ -60,6 +63,25 @@ def prompt(id, params):
     reason = "end_turn"
     if word == "say":
         say(session, rest)
+    elif word == "later":
+        say(session, "sent")
+        def later():
+            time.sleep(0.5)
+            for piece in rest.split(" ") + ["And", "more."]:
+                update(session, {"sessionUpdate": "agent_message_chunk", "messageId": "m2" if piece in ("And", "more.") else "m1", "content": {"type": "text", "text": piece + " "}})
+        threading.Thread(target=later, daemon=True).start()
+    elif word in ("helper", "helped"):
+        if word == "helped":
+            update(session, {"sessionUpdate": "tool_call", "toolCallId": f"own-{id}", "title": "Look", "kind": "read", "status": "completed"})
+        mark = {"_meta": {"opencode/child-session": {"id": "child", "parentID": session, "depth": 1, "title": "Prices"}}}
+        half = len(rest) // 2
+        update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": rest[:half]}})
+        for kind in ("agent_message_chunk", "agent_thought_chunk"):
+            update(session, {"sessionUpdate": kind, "content": {"type": "text", "text": "A helper's words."}, **mark})
+        for status in ("in_progress", "completed" if word == "helper" else "failed"):
+            update(session, {"sessionUpdate": "tool_call" if status == "in_progress" else "tool_call_update", "toolCallId": f"child-{id}",
+                             "title": "Prices: Search", "kind": "search", "status": status, **mark})
+        update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": rest[half:]}})
     elif word == "mode":
         if rest:
             mode["now"] = rest

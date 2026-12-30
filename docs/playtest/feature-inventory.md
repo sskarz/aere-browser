@@ -137,7 +137,7 @@ Rules for every tester
 | H4 | ⇧⌘A Agent pane: pick each installed agent (Claude Code, Codex, Antigravity, Copilot) | Starts; models/modes read live; chat works; permission card appears and answers |
 | H5 | Several chats at once; switch in the sidebar's Chats or Recent; header names the chat, folder line under it opens Finder; end a chat; 8-chat cap | Recent states right (Working, Needs you, Resting…) |
 | H6 | Work in: own copy (git worktree) vs In this folder vs No folder | Correct folder line; worktree created/kept per doc |
-| H7 | Agent monitor while agent drives a tab: Take over, Pause, Stop, Expand | Each works; red dot until you look |
+| H7 | Agent monitor while agent drives a tab: Stop in the header; point at the page: Pause, Take over; press the page: its tab opens; Resume, Give back, Open | Each works; red dot until you look |
 | H8 | Session history: reopen an old chat | Reopens without "Resource not found" |
 | H9 | Project Spaces: Make This a Project…, threads, Needs you, @claude, Add a Lead, Hand to | As project-spaces.md / project-lead.md; the Needs you pill shows only while something waits (none on a new project), Mute in the Space menu |
 | H10 | Settings ▸ AI Agents: detect agents, set up a missing one (auto-install, no sudo), permission mode default | Plain language; auto-install works |

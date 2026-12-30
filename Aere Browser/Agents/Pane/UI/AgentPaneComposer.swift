@@ -340,17 +340,7 @@ final class AgentPaneRoundButton: ScribbleDrawnButton {
                 ctx.strokePath()
             }
         case .stop:
-            ctx.addEllipse(in: circle)
-            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
-            ctx.fillPath()
-            ctx.addPath(ScribblePen.loop(in: circle, seed: seed, extraTurn: 0.08, tilt: 0, drift: 0.03).cgPath)
-            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-            ctx.setLineWidth(2)
-            ctx.strokePath()
-            let square = CGRect(x: circle.midX - 4.5, y: circle.midY - 4.5, width: 9, height: 9)
-            ctx.addPath(CGPath(roundedRect: square, cornerWidth: 2, cornerHeight: 2, transform: nil))
-            ctx.setFillColor(ink)
-            ctx.fillPath()
+            ScribbleStop.draw(ctx, circle: circle, seed: seed, dark: dark, hovering: isHovering && isEnabled)
         }
         ctx.restoreGState()
     }

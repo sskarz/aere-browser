@@ -14,8 +14,8 @@
 //  (2026-12-12) "<Agent> wants to search your history" (`.history`, the `history` tool) has the same three answers:
 //  Allow = this session, Always allow = remembered under the reserved key `AgentOrigin.historyKey(profileID:)`.
 //
-//  (Simpler card, Sanskar 2026-12-12) Three answers only: Deny · Always allow · Allow (`aere.agentGrant.deny`,
-//  `…always`, `…allow`). Allow lets the agent read and act on the site until its chat (session) ends (a checkout: this
+//  (Simpler card, Sanskar 2026-12-12) Three answers only: Always allow · Deny · Allow (`aere.agentGrant.always`,
+//  `…deny`, `…allow`). Allow lets the agent read and act on the site until its chat (session) ends (a checkout: this
 //  order); Always allow keeps that for the site. An upload has neither: this file, this once. The old Once / This task /
 //  This session picker and the Read vs Read-and-act split are gone; the hard blocks (password, card and code fields)
 //  still apply whatever the answer. `answer(_:)` gives any answer directly (tests of the gate's finer levels).
@@ -120,6 +120,14 @@ class AgentAskingCardView: ScribbleDrawnView {
         addSubview(button)
     }
 
+    /// The answers in one row at the card's bottom (docs/design/cards-and-buttons.md): `extras` at the left without a face, then
+    /// the "no" and the main answer at the right.
+    func layoutAnswers(extras: [ScribbleNSButton] = [], _ answers: [ScribbleNSButton], y: CGFloat) {
+        for button in extras where button.look != .bare { button.look = .bare }
+        ScribbleButtonRow.layout(leading: extras.filter { $0.superview != nil }, trailing: answers,
+                                 in: NSRect(x: cardRect.minX + 24, y: y, width: cardRect.width - 48, height: ScribbleNSButton.solidHeight))
+    }
+
     /// The card moved under the pointer (another window): its buttons wait again, as on a new card.
     func restartGuard() { shownAt = ProcessInfo.processInfo.systemUptime }
 
@@ -185,7 +193,12 @@ final class AgentGrantCardView: AgentAskingCardView {
     /// (2026-12-23) A checkout asked about in another window than its page has "Show page": the person can look at the order
     /// before they answer (its tab comes in front, and the card with it).
     var onShowPage: (() -> Void)?
-    var offersShowPage = false { didSet { showButton.isHidden = !offersShowPage } }
+    var offersShowPage = false {
+        didSet {
+            showButton.isHidden = !offersShowPage
+            needsLayout = true
+        }
+    }
 
     static let cardWidth: CGFloat = 400
     static let alwaysNote = "Always allow is for every agent on this Mac."
@@ -316,22 +329,7 @@ final class AgentGrantCardView: AgentAskingCardView {
         cursor += messageHeight + 6
         detailLabel.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: 18)
         cursor += 18 + 18
-        // Deny on the left; Always allow and Allow (the primary) on the right.
-        var right = cardRect.maxX - 24
-        let allowSize = allowButton.intrinsicContentSize
-        allowButton.frame = NSRect(x: right - max(allowSize.width, 84), y: cursor, width: max(allowSize.width, 84),
-                                   height: allowSize.height)
-        right = allowButton.frame.minX - 8
-        if alwaysButton.superview != nil {
-            let size = alwaysButton.intrinsicContentSize
-            alwaysButton.frame = NSRect(x: right - size.width, y: cursor, width: size.width, height: size.height)
-        }
-        if showButton.superview != nil {
-            let size = showButton.intrinsicContentSize
-            showButton.frame = NSRect(x: right - size.width, y: cursor, width: size.width, height: size.height)
-        }
-        let denySize = denyButton.intrinsicContentSize
-        denyButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: max(denySize.width, 72), height: denySize.height)
+        layoutAnswers(extras: [alwaysButton, showButton], [denyButton, allowButton], y: cursor)
         needsDisplay = true
     }
 }

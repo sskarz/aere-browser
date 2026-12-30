@@ -208,6 +208,7 @@ extension RealAgentsE2ETests {
                let takeOver = driver.findView(identifier: "aere.agentMonitor.takeOver", in: panel) {
                 let before = AgentMonitorController.shared.expandRequestLog.count
                 panel.layoutIfNeeded()
+                panel.card.setPointing(true)
                 driver.clickInWindow(at: takeOver.convert(NSPoint(x: takeOver.bounds.midX, y: takeOver.bounds.midY), to: nil), in: panel)
                 watch.takeOverClicked = true
                 let requested = AgentMonitorController.shared.expandRequestLog.dropFirst(before).contains { $0.fromTakeOver }

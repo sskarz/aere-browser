@@ -263,6 +263,7 @@ final class TabNoticeView: ScribbleDrawnView {
         }
         if let disclosure = content.disclosure, let disclosureButton {
             configure(disclosureButton, spec: disclosure.show, style: .secondary)
+            disclosureButton.look = .bare
             disclosureButton.action = #selector(disclosureClicked)
             disclosureLabel.stringValue = disclosure.text
             disclosureLabel.font = AereTheme.nsBodyFont(size: 12.5)
@@ -300,6 +301,7 @@ final class TabNoticeView: ScribbleDrawnView {
         }
         if let tertiaryButton, let spec = content.tertiary {
             configure(tertiaryButton, spec: spec, style: .secondary)
+            tertiaryButton.look = .bare
             tertiaryButton.action = #selector(tertiaryClicked)
         }
         if let usernameBox, let passwordBox {
@@ -421,7 +423,6 @@ final class TabNoticeView: ScribbleDrawnView {
         }
         height += 20 + buttonSize.height + 22
 
-        let off = AereTheme.shadowOffset
         let y = content.isBanner ? 14 : content.coversPage ? max(24, (bounds.height - height) * 0.38)
             : max(24, (bounds.height - height) * 0.3)
         cardRect = NSRect(x: (bounds.width - width) / 2, y: y, width: width, height: height)
@@ -472,21 +473,9 @@ final class TabNoticeView: ScribbleDrawnView {
             }
         }
         cursor += 20
-        var right = cardRect.maxX - 24 + off
-        primaryButton.frame = NSRect(x: right - buttonSize.width, y: cursor, width: buttonSize.width, height: buttonSize.height)
-        right = primaryButton.frame.minX - 10
-        if let secondaryButton {
-            let size = secondaryButton.intrinsicContentSize
-            secondaryButton.frame = NSRect(x: right - size.width, y: cursor, width: size.width, height: size.height)
-        }
-        if let tertiaryButton {
-            let size = tertiaryButton.intrinsicContentSize
-            tertiaryButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: size.width, height: size.height)
-        }
-        if let disclosureButton {
-            let size = disclosureButton.intrinsicContentSize
-            disclosureButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: size.width, height: size.height)
-        }
+        ScribbleButtonRow.layout(leading: [disclosureButton ?? tertiaryButton].compactMap { $0 },
+                                 trailing: [secondaryButton, primaryButton].compactMap { $0 },
+                                 in: NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: buttonSize.height))
         needsDisplay = true
         if content.isBanner {
             layoutGlyph()

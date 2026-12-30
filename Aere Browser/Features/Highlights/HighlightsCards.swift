@@ -144,10 +144,11 @@ final class HighlightEditCard: OverlayCardView {
         }
         noteBox.field.stringValue = record.note
         noteBox.field.delegate = self
-        removeButton = .make("Remove", identifier: "aere.highlight.remove", target: self, action: #selector(removePressed))
+        removeButton = .icon(.trash, label: "Remove Highlight", identifier: "aere.highlight.remove", target: self, action: #selector(removePressed))
         removeButton.removesAtOnce = true
         doneButton = .make("Done", identifier: "aere.highlight.done", style: .primary, target: self, action: #selector(donePressed))
         ([quoteLabel, sourceLabel, noteBox, removeButton, doneButton] + swatches).forEach(addSubview)
+        showsTitle = false
         onSubmit = { [weak self] in self?.donePressed() }
         onCancel = { [weak self] in self?.donePressed() }
         focus(noteBox.field)
@@ -177,7 +178,7 @@ final class HighlightEditCard: OverlayCardView {
         let inner = cardWidth - 2 * Self.padding - AereTheme.shadowOffset - 2
         quoteLabel.preferredMaxLayoutWidth = inner
         let quote = min(quoteLabel.fittingSize.height, 60)
-        let h = 16 + titleLabel.fittingSize.height + 14 + quote + 4 + 16 + 12 + 34 + 12 + 36 + 16
+        let h = headHeight + quote + 4 + 16 + 12 + 34 + 12 + 36 + 16
             + doneButton.intrinsicContentSize.height + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: cardWidth, height: h)
     }
@@ -200,10 +201,8 @@ final class HighlightEditCard: OverlayCardView {
         y += 34 + 12
         noteBox.frame = NSRect(x: r.minX, y: y, width: r.width, height: 36)
         y += 36 + 16
-        let done = doneButton.intrinsicContentSize
-        doneButton.frame = NSRect(x: r.maxX - done.width, y: y, width: done.width, height: done.height)
-        let remove = removeButton.intrinsicContentSize
-        removeButton.frame = NSRect(x: r.minX, y: y, width: remove.width, height: remove.height)
+        ScribbleButtonRow.layout(leading: [removeButton], trailing: [doneButton],
+                                 in: NSRect(x: r.minX, y: y, width: r.width, height: ScribbleNSButton.solidHeight))
     }
 }
 
