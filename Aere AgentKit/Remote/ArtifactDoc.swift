@@ -155,7 +155,7 @@ nonisolated public enum ArtifactDoc {
             if here.mark == mark || (here.kind == kind && there.kind != kind) { out.mark = there.mark }
             if here.isTicked == isTicked { out.box = there.box }
             if here.before == before { out.before = there.before }
-            if here.key == key { if there.key != key || here.body == body { out.body = there.body } } else if there.key != key, here.key != there.key, let both = inside(here, there) { out.body = both }
+            if here.key == key { if there.key != key || here.body == body { out.body = there.body } } else if there.key != key, here.key != there.key, let both = inside(here, there), !both.isEmpty { out.body = both }
             return out
         }
 
