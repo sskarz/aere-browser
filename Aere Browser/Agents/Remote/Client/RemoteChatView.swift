@@ -115,6 +115,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         cue.onBump = { [weak self] in (self?.card ?? self?.composerCard)?.bump(by: $0) }
         [transcript, cue, emptyLabel, waitingLabel, composerCard].forEach(addSubview)
         let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(zoomChanged), name: AgentChatZoom.didChange, object: nil)
         observers.append(center.addObserver(forName: RemoteMachineLink.chatDidChange, object: nil, queue: .main) { [weak self] note in
             let key = note.userInfo?["chat"] as? UUID, change = note.userInfo?["change"] as? RemoteChatChange
             let sender = note.object.map { ObjectIdentifier($0 as AnyObject) }
@@ -148,9 +149,17 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
 
     /// Drawn as a chat on a project's page here.
     private func refreshStyle() {
-        let style = AgentPaneStyle(kind: isThread ? .panel : .page, tint: tint)
+        let style = AgentPaneStyle(kind: isThread ? .panel : .page, tint: tint, scale: AgentChatZoom.value)
         transcript.style = style
         composerCard.style = style
+        card?.style = style
+        waitingLabel.font = AereTheme.nsBodyFont(size: style.sized(11.5))
+        emptyLabel.font = AereTheme.nsBodyFont(size: style.sized(13))
+    }
+
+    @objc private func zoomChanged() {
+        refreshStyle()
+        needsLayout = true
     }
 
     // MARK: What it shows
@@ -462,6 +471,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         let isTypingKey = (card as? AgentProjectChangeCard)?.isSettled == false
         card?.removeFromSuperview()
         card = new
+        new?.style = transcript.style
         questionTakesBox = (new as? AgentPaneQuestionCard)?.holdsTurn == true && !composerCard.hasContent
         if let new { addSubview(new) }
         needsLayout = true
@@ -615,7 +625,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     override func layout() {
         super.layout()
         let margin: CGFloat = !isThread && bounds.width > 560 ? 48 : 20
-        let width = max(60, min(bounds.width - 2 * margin, Self.maxColumn)), x = floor((bounds.width - width) / 2)
+        let width = max(60, min(bounds.width - 2 * margin, transcript.style.room(Self.maxColumn))), x = floor((bounds.width - width) / 2)
         var bottom = bounds.height - (isThread ? 20 : 22)
         let question = card as? AgentPaneQuestionCard
         let boxIsTaken = questionTakesBox && question != nil

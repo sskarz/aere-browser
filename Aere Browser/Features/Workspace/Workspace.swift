@@ -18,6 +18,7 @@
 import AppKit
 import Foundation
 import os
+import WebKit
 
 @MainActor
 final class Profile {
@@ -502,6 +503,9 @@ final class Workspace {
         var profileID: UUID
         var origin: String
     }
+
+    /// Zooms of pages without a website, for as long as Aere runs.
+    private var placeZooms: [ZoomedPlace: Double] = [:]
 
     private struct WeakObserver {
         weak var value: WorkspaceObserver?
@@ -1033,20 +1037,74 @@ final class Workspace {
         store?.saveSiteSettings(record)
     }
 
+    /// The step after `current`: bigger (1), smaller (−1), or 100 % (0).
+    nonisolated static func zoomStep(_ direction: Int, from current: Double, in steps: [Double] = zoomSteps) -> Double {
+        switch direction {
+        case 0: 1
+        case 1...: steps.first { $0 > current + 0.001 } ?? steps.last!
+        default: steps.last { $0 < current - 0.001 } ?? steps.first!
+        }
+    }
+
+    /// A page that is no website (a file on this Mac, an artifact): its zoom goes by its address, until Aere quits.
+    private struct ZoomedPlace: Hashable {
+        let profileID: UUID
+        let address: String
+
+        /// Nil: no address, or one that is the page itself (`data:`).
+        init?(_ url: URL?, profileID: UUID) {
+            guard let url, url.scheme?.lowercased() != "data" else { return nil }
+            self.profileID = profileID
+            var parts = URLComponents(url: url, resolvingAgainstBaseURL: true)
+            parts?.fragment = nil
+            address = parts?.string ?? url.absoluteString
+        }
+    }
+
     func pageZoom(for url: URL?, profileID: UUID) -> Double {
-        guard let origin = Self.origin(of: url) else { return 1 }
+        guard let origin = Self.origin(of: url) else { return ZoomedPlace(url, profileID: profileID).flatMap { placeZooms[$0] } ?? 1 }
         return siteSettings[SiteKey(profileID: profileID, origin: origin)]?.zoom ?? 1
     }
 
     /// Remembers `zoom` for the page's origin and applies it to every open tab of that origin and profile.
     func setPageZoom(_ zoom: Double, for url: URL, profileID: UUID) {
-        guard let origin = Self.origin(of: url) else { return }
-        let clamped = min(max(zoom, Self.zoomSteps.first!), Self.zoomSteps.last!)
-        updateSiteSettings(profileID: profileID, origin: origin) { $0.zoom = abs(clamped - 1) < 0.001 ? nil : clamped }
-        for item in items.values where item.profileID == profileID {
-            guard let tab = item.tab, Self.origin(of: tab.state.url) == origin else { continue }
-            tab.pageZoom = clamped
+        let clamped = min(max(zoom, Self.zoomSteps.first!), Self.zoomSteps.last!), isUsual = abs(clamped - 1) < 0.001
+        guard let origin = Self.origin(of: url) else {
+            guard let place = ZoomedPlace(url, profileID: profileID) else { return }
+            placeZooms[place] = isUsual ? nil : clamped
+            applyZoom(clamped, profileID: profileID) { ZoomedPlace($0, profileID: profileID) == place }
+            return
         }
+        updateSiteSettings(profileID: profileID, origin: origin) { $0.zoom = isUsual ? nil : clamped }
+        applyZoom(clamped, profileID: profileID) { Self.origin(of: $0) == origin }
+    }
+
+    private func applyZoom(_ zoom: Double, profileID: UUID, where isPage: (URL?) -> Bool) {
+        // (`webDataProfileID`, as when a page comes in: an agent's tab in a Space of the person's has their websites' zoom.)
+        for item in items.values where item.webDataProfileID == profileID {
+            guard let tab = item.tab, isPage(tab.state.url) else { continue }
+            tab.pageZoom = zoom
+        }
+    }
+
+    /// The profile whose zoom `tab` has. (A Fold's, a Paper Plane's or a web app's tab is no item here.)
+    private func zoomProfileID(of tab: BrowserTabHandle) -> UUID { items[tab.id]?.webDataProfileID ?? tab.profile.id }
+
+    /// A page came in: its website's zoom, or the usual size.
+    func applyPageZoom(to tab: BrowserTabHandle) {
+        let zoom = pageZoom(for: tab.state.url, profileID: zoomProfileID(of: tab))
+        if tab.pageZoom != zoom { tab.pageZoom = zoom }
+    }
+
+    /// ⌘+ (1), ⌘− (−1) and ⌘0 (0) on the page in `tab`, wherever it shows. Returns its zoom now (nil: there is no page).
+    func stepPageZoom(_ direction: Int, of tab: BrowserTabHandle) -> Double? {
+        guard let url = tab.state.url else { return nil }
+        let zoom = Self.zoomStep(direction, from: tab.pageZoom)
+        setPageZoom(zoom, for: url, profileID: zoomProfileID(of: tab))
+        if tab.pageZoom != zoom { tab.pageZoom = zoom }
+        // Its usual size also after a pinch.
+        if direction == 0, let page = tab.contentView as? WKWebView, page.magnification != 1 { page.magnification = 1 }
+        return zoom
     }
 
     func permissionDecision(_ permission: SitePermission, origin: String, profileID: UUID) -> Bool? {
@@ -3797,8 +3855,7 @@ extension Workspace: TabHost {
 
     func tabDidCommitNavigation(_ tab: BrowserTabHandle) {
         guard let item = items[tab.id], item.tab === tab else { return }
-        let zoom = pageZoom(for: tab.state.url, profileID: item.webDataProfileID)
-        if tab.pageZoom != zoom { tab.pageZoom = zoom }
+        applyPageZoom(to: tab)
         windowShowing(tab)?.workspace(self, pageCameIn: tab.id)
     }
 

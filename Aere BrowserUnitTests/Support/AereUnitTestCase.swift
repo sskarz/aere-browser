@@ -1,3 +1,4 @@
+@testable import Aere_Browser
 import Foundation
 import XCTest
 
@@ -13,6 +14,8 @@ class AereUnitTestCase: XCTestCase {
         continueAfterFailure = false
         // tools/unit.sh cleans up after this host's session folder and defaults suite (UnitHostLedger).
         UnitHostLedger.recordOnce()
+        // Chats don't take turns because this Mac is short of memory; a test of that says so itself (`setPressure`).
+        AgentRunSlots.shared.kernelLevelOverride = { .normal }
     }
 
     /// Polls `condition` on the main actor until it holds or `timeout` passes (the E2E harness's `waitUntil`, without

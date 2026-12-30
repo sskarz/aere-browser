@@ -95,13 +95,15 @@ final class AgentPaneLinkButton: ScribbleDrawnButton {
     /// The icon before the text (nil: text only).
     var glyph: ScribbleGlyph? { didSet { if glyph != oldValue { needsDisplay = true } } }
     static let glyphSide: CGFloat = 15
-    private var textX: CGFloat { glyph == nil ? 0 : Self.glyphSide + 5 }
+    private var textX: CGFloat { glyph == nil ? 0 : (Self.glyphSide + 5) * scale }
     private var trackingArea: NSTrackingArea?
     var textSize: CGFloat = 11.5 { didSet { if textSize != oldValue { needsDisplay = true } } }
-    private var textFont: NSFont { AereTheme.nsBodyFont(size: textSize) }
+    /// How big the chat round it is drawn: words, icon and chevron.
+    var scale: CGFloat = 1 { didSet { if scale != oldValue { needsDisplay = true } } }
+    private var textFont: NSFont { AereTheme.nsBodyFont(size: textSize * scale) }
     /// A small chevron after the words: a press opens a menu. Under the pointer the words turn to ink (a link's are underlined).
     var opensMenu = false { didSet { if opensMenu != oldValue { needsDisplay = true } } }
-    private static let chevronRoom: CGFloat = 15
+    private var chevronRoom: CGFloat { 15 * scale }
     /// In ink, not grey: something was chosen.
     var isInked = false { didSet { if isInked != oldValue { needsDisplay = true } } }
     var isDimmed = false { didSet { if isDimmed != oldValue { needsDisplay = true } } }
@@ -122,7 +124,7 @@ final class AgentPaneLinkButton: ScribbleDrawnButton {
     override var isFlipped: Bool { true }
 
     /// The width it wants: the icon (if any) and the text.
-    var textWidth: CGFloat { textX + ceil((title as NSString).size(withAttributes: [.font: textFont]).width) + (opensMenu ? Self.chevronRoom : 0) }
+    var textWidth: CGFloat { textX + ceil((title as NSString).size(withAttributes: [.font: textFont]).width) + (opensMenu ? chevronRoom : 0) }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -143,7 +145,7 @@ final class AgentPaneLinkButton: ScribbleDrawnButton {
         var attributes: [NSAttributedString.Key: Any] = [.font: textFont, .foregroundColor: swatch.resolved(dark: dark)]
         if hovering, !opensMenu { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         if let glyph, let ctx = NSGraphicsContext.current?.cgContext {
-            let side = Self.glyphSide
+            let side = Self.glyphSide * scale
             let box = CGRect(x: 0, y: (bounds.height - side) / 2, width: side, height: side)
             ctx.addPath(glyph.path(in: box, seed: AereTheme.seed(for: "aere.agentPane.linkGlyph")))
             ctx.setStrokeColor(swatch.cgColor(dark: dark))
@@ -152,13 +154,13 @@ final class AgentPaneLinkButton: ScribbleDrawnButton {
             ctx.setLineJoin(.round)
             ctx.strokePath()
         }
-        let room = bounds.width - (opensMenu ? Self.chevronRoom : 0)
+        let room = bounds.width - (opensMenu ? chevronRoom : 0)
         if opensMenu, let ctx = NSGraphicsContext.current?.cgContext {
-            let words = min(room, textWidth - Self.chevronRoom)
-            let x = words + 5, y = bounds.midY - 1.5
+            let words = min(room, textWidth - chevronRoom)
+            let x = words + 5 * scale, y = bounds.midY - 1.5 * scale, reach = 3.5 * scale
             ctx.move(to: CGPoint(x: x, y: y))
-            ctx.addLine(to: CGPoint(x: x + 3.5, y: y + 3.5))
-            ctx.addLine(to: CGPoint(x: x + 7, y: y))
+            ctx.addLine(to: CGPoint(x: x + reach, y: y + reach))
+            ctx.addLine(to: CGPoint(x: x + 2 * reach, y: y))
             ctx.setStrokeColor((isLit ? AereTheme.Swatch.ink : .inkSecondary).cgColor(dark: dark))
             ctx.setLineWidth(1.3)
             ctx.setLineCap(.round)

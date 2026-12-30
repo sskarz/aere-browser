@@ -69,7 +69,7 @@ public nonisolated enum PhoneKey: Hashable, Sendable {
         case .findNext: [Stroke("g")]
         case .findPrevious: [Stroke("g", shift: true)]
         case .larger: [Stroke("="), Stroke("=", shift: true)]
-        case .smaller: [Stroke("-")]
+        case .smaller: [Stroke("-"), Stroke("-", shift: true)]
         case .usualSize: [Stroke("0")]
         case .history: [Stroke("y")]
         case .library: [Stroke("l", shift: true)]

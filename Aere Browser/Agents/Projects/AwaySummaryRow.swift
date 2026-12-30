@@ -22,7 +22,7 @@ final class AwaySummaryRow: AgentPaneRowView {
     var onAction: ((AgentPaneCard, String) -> Void)?
     private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13.5, weight: .semibold), swatch: .accent, selectable: false)
     let line = AwaySummaryLineView()
-    private static let headingHeight: CGFloat = 20
+    private var headingHeight: CGFloat { style.room(20) }
     /// From the heading to the line under it, and to the waves beside it.
     private static let gap: CGFloat = 10
     private static let waveGap: CGFloat = 14
@@ -49,6 +49,12 @@ final class AwaySummaryRow: AgentPaneRowView {
         if old != entry { apply() }
     }
 
+    override func restyle() {
+        super.restyle()
+        heading.font = AereTheme.nsBodyFont(size: style.sized(13.5), weight: .semibold)
+        line.scale = style.scale
+    }
+
     private func apply() {
         guard case .card(let card) = entry.kind, case .away(let summary) = card.kind else { return }
         heading.stringValue = "New · you were away \(summary.away)"
@@ -64,15 +70,15 @@ final class AwaySummaryRow: AgentPaneRowView {
 
     override func height(forWidth width: CGFloat) -> CGFloat {
         let words = line.fit(width: max(60, width))
-        return Self.headingHeight + (words > 0 ? Self.gap + words : 0)
+        return headingHeight + (words > 0 ? Self.gap + words : 0)
     }
 
     override func layout() {
         super.layout()
         let width = max(60, bounds.width)
         let headingWidth = min(width, ceil(heading.attributedStringValue.size().width) + 6)
-        heading.frame = NSRect(x: floor((width - headingWidth) / 2), y: 1, width: headingWidth, height: Self.headingHeight - 1)
-        line.frame = NSRect(x: 0, y: Self.headingHeight + Self.gap, width: width, height: line.fit(width: width))
+        heading.frame = NSRect(x: floor((width - headingWidth) / 2), y: 1, width: headingWidth, height: headingHeight - 1)
+        line.frame = NSRect(x: 0, y: headingHeight + Self.gap, width: width, height: line.fit(width: width))
         needsDisplay = true
     }
 
@@ -82,7 +88,7 @@ final class AwaySummaryRow: AgentPaneRowView {
         ctx.setStrokeColor(AereTheme.Swatch.accent.resolved(dark: dark).withAlphaComponent(0.7).cgColor)
         ctx.setLineWidth(1.6)
         ctx.setLineCap(.round)
-        let y = Self.headingHeight / 2
+        let y = headingHeight / 2
         drawWave(ctx, from: 1, to: heading.frame.minX - Self.waveGap, y: y)
         drawWave(ctx, from: heading.frame.maxX + Self.waveGap, to: bounds.width - 1, y: y)
         ctx.strokePath()
@@ -103,8 +109,16 @@ final class AwaySummaryRow: AgentPaneRowView {
 
 /// The line itself: text that knows where each thread's words are.
 final class AwaySummaryLineView: FlippedView {
-    static let font = AereTheme.nsBodyFont(size: 13.5)
-    static let boldFont = AereTheme.nsBodyFont(size: 13.5, weight: .semibold)
+    /// How big the chat is drawn.
+    var scale: CGFloat = 1 {
+        didSet {
+            guard scale != oldValue else { return }
+            fitted = nil
+            needsDisplay = true
+        }
+    }
+    private var font: NSFont { AereTheme.nsBodyFont(size: 13.5 * scale) }
+    private var boldFont: NSFont { AereTheme.nsBodyFont(size: 13.5 * scale, weight: .semibold) }
     private static let centred: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.alignment = .center
@@ -149,12 +163,12 @@ final class AwaySummaryLineView: FlippedView {
         // Each part adds words, so the first count that fits, from the most down, is the most that fits.
         for count in stride(from: min(summary.parts.count, 8), to: 1, by: -1) {
             let candidate = summary.pieces(showing: count)
-            if ceil(Self.string(candidate).size().width) <= width {
+            if ceil(string(candidate).size().width) <= width {
                 pieces = candidate
                 break
             }
         }
-        storage.setAttributedString(Self.string(pieces))
+        storage.setAttributedString(string(pieces))
         container.size = NSSize(width: width, height: .greatestFiniteMagnitude)
         manager.ensureLayout(for: container)
         let height = ceil(manager.usedRect(for: container).height)
@@ -164,13 +178,14 @@ final class AwaySummaryLineView: FlippedView {
         return height
     }
 
-    private static func string(_ pieces: [AwaySummary.Piece]) -> NSAttributedString {
+    private func string(_ pieces: [AwaySummary.Piece]) -> NSAttributedString {
+        let font = font, boldFont = boldFont
         let whole = NSMutableAttributedString()
         for piece in pieces {
             let isBold = if case .bold = piece { true } else { false }
             whole.append(NSAttributedString(string: piece.string, attributes: [.font: isBold ? boldFont : font,
                                                                               .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
-                                                                              .paragraphStyle: centred]))
+                                                                              .paragraphStyle: Self.centred]))
         }
         return whole
     }

@@ -584,7 +584,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
     /// How the chat it belongs to is drawn. The box has the one hand-drawn outline there is; its choices have none.
     var style = AgentPaneStyle.side {
         didSet {
-            guard style.kind != oldValue.kind else { return }
+            guard !style.isSameSize(as: oldValue) else { return }
             textView.font = style.composerFont
             for pill in [agentButton, modelButton, permissionButton, optionsButton] { pill.style = style }
             needsLayout = true
@@ -717,12 +717,12 @@ final class AgentPaneComposerView: FlippedDrawnView {
         let needed = lm.usedRect(for: container).height + 8
         // (2026-12-16) The scroll bar only when the message is taller than the box: with `autohidesScrollers` alone it
         // flashed over the empty box after a relaunch (laid out once before the field had its width).
-        let scrolls = needed > Self.maxTextHeight + 0.5
+        let scrolls = needed > maxTextHeight + 0.5
         if scroll.hasVerticalScroller != scrolls { scroll.hasVerticalScroller = scrolls }
-        return min(Self.maxTextHeight, max(22, needed))
+        return min(maxTextHeight, max(style.room(22), needed))
     }
 
-    private static let maxTextHeight: CGFloat = 160
+    private var maxTextHeight: CGFloat { style.room(160) }
 
     private func attachmentsHeight(_ width: CGFloat, apply: Bool) -> CGFloat {
         var y: CGFloat = 0
