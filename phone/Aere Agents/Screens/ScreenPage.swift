@@ -76,11 +76,12 @@ struct ScreenPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .lyingBend { place, _ in bend = place }
         .animation(isCalm ? .fade : Feel.quiet.animation, value: isLive)
         .animation(.fade, value: obstacle)
         .animation(.fade, value: screen.state)
         .safeAreaInset(edge: .bottom, spacing: 0) { below(isLive).animation(isCalm ? .fade : Feel.quiet.animation, value: screen.isInUse) }
+        // (After the row of keys: over the phone's keyboard that would hide the bend.)
+        .lyingBend { place, _ in bend = place }
         .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: name, mark: .pen(.screen), menu: hasMenu ? AnyView(menu) : nil) }
         .onPaper()
         .behind(door, paper: .paper) { screen.lock() }
@@ -109,7 +110,8 @@ struct ScreenPage: View {
     private func padHeight(in room: CGSize) -> CGFloat? {
         guard screen.isInUse, !isClose else { return nil }
         let display = screen.display, picture = (room.width - 24) * CGFloat(display.height) / CGFloat(max(display.width, 1)) + 24, left = room.height - picture - 16
-        return left >= 110 ? left.rounded(.down) : nil
+        // (iOS' suggestions come and go over the keyboard: it only gets lower for them.)
+        return left >= (screen.fingers.isWriting ? 66 : 110) ? left.rounded(.down) : nil
     }
 
     // MARK: Using it
