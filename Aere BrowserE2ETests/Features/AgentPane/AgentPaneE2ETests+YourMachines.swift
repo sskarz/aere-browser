@@ -99,7 +99,7 @@ extension AgentPaneE2ETests {
     }
 
     /// Adds "the other Mac" and lets it in.
-    private func addMachine() async throws -> (RemoteMachine, RemoteMachineLink) {
+    func addMachine() async throws -> (RemoteMachine, RemoteMachineLink) {
         let machine = RemoteMachine(name: "mini", address: "mini")
         RemoteMachines.shared.add(machine, link: nil)
         let link = try XCTUnwrap(RemoteMachines.shared.link(machine.id))

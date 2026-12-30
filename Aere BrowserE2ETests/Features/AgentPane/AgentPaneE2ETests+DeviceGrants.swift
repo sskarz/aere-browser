@@ -104,6 +104,103 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(reach.problem, .notAllowed)
     }
 
+    /// Another Mac's terminal, from this one's side: whoever sits here shows who they are, then the person there says yes, and what is typed here
+    /// runs there. (Only the password is a stand-in: `RemoteUnlock.fake`.)
+    func testAnotherMacsTerminalNeedsThePasswordHereAndAYesThere() async throws {
+        let (_, controller, window, _, _, pipes) = try await machinesRig()
+        let delay = RemoteGrantCardView.answerGuardDelay
+        RemoteGrantCardView.answerGuardDelay = 0
+        RemoteUnlock.resetForTests()
+        addTeardownBlock { MainActor.assumeIsolated {
+            RemoteGrantCardView.answerGuardDelay = delay
+            RemoteUnlock.resetForTests()
+            MacTerminals.shared.closeAll()
+        } }
+        let (machine, link) = try await addMachine()
+        _ = await waitUntil(timeout: 5) { link.grants?.offers(.terminal) == true }
+        let there = MacTerminals.shared, password = RemoteUnlock.fake
+        func panel() throws -> TerminalPanel { try XCTUnwrap(controller.remotePage.machinePanel) }
+        func open() {
+            controller.openMachineTerminal(machine.id)
+            window.layoutIfNeeded()
+        }
+        /// What that Mac wrote, over every line there was.
+        func wrote(_ text: String) -> Bool {
+            let bytes = pipes.all.flatMap(\.heard).reduce(into: Data()) { if case .stream(_, .bytes(let some)) = $1 { $0 += some } }
+            return String(decoding: bytes, as: UTF8.self).contains(text)
+        }
+        func isOpen() -> Bool {
+            window.layoutIfNeeded()
+            return controller.remotePage.machinePanel.flatMap { panel in panel.selected.flatMap { panel.screens[$0] } }?.reader.isOn == true
+        }
+
+        // Without the password nothing opens, and nobody there is asked.
+        password.nextResult = .cancelled
+        open()
+        _ = await waitUntil(timeout: 5) { password.reasons.count == 1 && !controller.isShowingRemoteProject }
+        XCTAssertEqual(password.reasons, ["open Mac mini here"])
+        XCTAssertFalse(controller.isShowingRemoteProject, "the page goes again")
+        XCTAssertNil(RemoteHostGrants.shared.asking)
+        XCTAssertTrue(there.list.isEmpty)
+
+        // With it the person there is asked, and nothing runs before their yes.
+        password.nextResult = .success
+        open()
+        _ = await waitUntil(timeout: 5) { RemoteHostGrants.shared.shownCard != nil }
+        XCTAssertEqual(password.reasons.count, 2)
+        XCTAssertTrue(there.list.isEmpty)
+        try press("aere.remoteGrantCard.allow", window)
+        _ = await waitUntil(timeout: 10) { there.list.count == 1 && isOpen() }
+        XCTAssertEqual(there.list.count, 1)
+        try panel().focus()
+        XCTAssertTrue(controller.isTypingInTerminal)
+        driver.typeKeys("expr 6000 + 214", in: window)
+        driver.pressReturn(in: window)
+        _ = await waitUntil(timeout: 15) { wrote("6214") }
+        XCTAssertTrue(wrote("6214"), "typed here, run there")
+
+        // The line breaks and comes back: the same one goes on.
+        let first = try XCTUnwrap(there.list.first?.id)
+        pipes.all.last?.end(255, "")
+        _ = await waitUntil(timeout: 15) { pipes.all.count > 1 && link.isOn && isOpen() }
+        XCTAssertEqual(there.list.map(\.id), [first])
+        try panel().focus()
+        driver.typeKeys("expr 7000 + 325", in: window)
+        driver.pressReturn(in: window)
+        _ = await waitUntil(timeout: 15) { wrote("7325") }
+        XCTAssertTrue(wrote("7325"))
+
+        // This Mac is locked: the page closes up and asks again, and the shell there goes on.
+        controller.remotePage.closeUp()
+        XCTAssertEqual(try panel().source.obstacle, .locked(name: "Mac mini"))
+        XCTAssertTrue(try panel().screens.isEmpty)
+        try press("aere.terminal.button", window)
+        _ = await waitUntil(timeout: 10) { password.reasons.count == 3 && isOpen() }
+        XCTAssertEqual(password.reasons.count, 3)
+        XCTAssertEqual(there.list.map(\.id), [first])
+
+        // ⌘W on one where something runs asks first, then ends it there.
+        try panel().focus()
+        driver.typeKeys("sleep 500", in: window)
+        driver.pressReturn(in: window)
+        _ = await waitUntil(timeout: 10) { link.terminals.first?.isBusy == true }
+        XCTAssertTrue(controller.perform(.closeTab))
+        XCTAssertEqual(there.list.count, 1, "not without an answer")
+        try XCTUnwrap(ItemDeleteConfirm.last).confirm()
+        _ = await waitUntil(timeout: 5) { there.list.isEmpty }
+        XCTAssertTrue(there.list.isEmpty)
+
+        // Switched off there while one is open here: it is over at once, and the page says what it needs.
+        try panel().openNew()
+        _ = await waitUntil(timeout: 10) { there.list.count == 1 && isOpen() }
+        let device = try XCTUnwrap(RemoteHost.shared.devices.first?.id)
+        RemoteHostGrants.shared.set(.none, for: device)
+        XCTAssertTrue(there.list.isEmpty)
+        _ = await waitUntil(timeout: 5) { if case .asks? = try? panel().source.obstacle { true } else { false } }
+        XCTAssertEqual(try panel().source.obstacle, .asks(name: "Mac mini", isAsked: false, saidNo: false))
+        XCTAssertNil(RemoteHostGrants.shared.asking, "only the person asks again")
+    }
+
     /// The card is answered with Allow, and the phone's next try gets in.
     func testAllowOnTheCardLetsItIn() async throws {
         let (window, reach) = try await grantsRig()
