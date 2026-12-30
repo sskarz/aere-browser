@@ -43,6 +43,12 @@ nonisolated struct ProjectPlugin: Codable, Equatable, Identifiable, Sendable {
         !contents.skills.isEmpty || !contents.commands.isEmpty || !contents.agents.isEmpty || !contents.hooks.isEmpty || contents.hasLanguageServers
     }
 
+    /// Whether card `listing` of the marketplace is about it: its files are from the same place, and it has the same name there.
+    /// (A marketplace may keep several plugins in one folder; two cards of one name have where they're from after an "@".)
+    func isOne(of listing: ProjectPluginListing) -> Bool { isCalled(listing.id) && listing.offers.contains { $0.source.isSamePlace(as: source) } }
+
+    func isCalled(_ other: String) -> Bool { listing.prefix { $0 != "@" } == other.prefix { $0 != "@" } }
+
     /// Whether `offer` is another version of it than this one: never what a marketplace has under its name from somewhere
     /// else. One that says neither which commit nor which version can't be told: then no.
     func isOlder(than offer: ProjectPluginListing.Offer) -> Bool {
@@ -87,9 +93,9 @@ enum ProjectPlugins {
 
     static func plugin(_ id: String, in project: UUID) -> ProjectPlugin? { plugins(in: project).first { $0.id == id } }
 
-    /// The one the project has of card `listing` of the marketplace: by where its files are from, not by what it's called.
+    /// The one the project has of card `listing` of the marketplace: by where its files are from, not only by what it's called.
     static func plugin(of listing: ProjectPluginListing, in project: UUID) -> ProjectPlugin? {
-        plugins(in: project).first { plugin in listing.offers.contains { $0.source.isSamePlace(as: plugin.source) } }
+        plugins(in: project).first { $0.isOne(of: listing) }
     }
 
     static func tools(of id: String, in project: UUID) -> [ProjectTool] { ProjectKit.tools(in: project).filter { $0.plugin?.id == id } }
@@ -278,7 +284,7 @@ enum ProjectPlugins {
     static func putBack(_ removed: Removed, in project: UUID) -> Bool {
         var plugins = plugins(in: project)
         let place = folder(for: project).appendingPathComponent(removed.plugin.id, isDirectory: true)
-        guard AereProjects.project(project) != nil, !plugins.contains(where: { $0.id == removed.plugin.id || $0.source.isSamePlace(as: removed.plugin.source) }),
+        guard AereProjects.project(project) != nil, !plugins.contains(where: { $0.id == removed.plugin.id || $0.isCalled(removed.plugin.listing) && $0.source.isSamePlace(as: removed.plugin.source) }),
               (try? FileManager.default.moveItem(at: removed.aside, to: place)) != nil else { return false }
         plugins.insert(removed.plugin, at: min(removed.index, plugins.count))
         guard write(plugins, in: project), ProjectKit.setTools(removed.tools, ofPlugin: removed.plugin.id, in: project) else {

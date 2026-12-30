@@ -36,13 +36,17 @@ nonisolated struct ClaudePluginsHarness: AgentPluginsHarness {
         }
     }
 
+    func allPlugins() async throws -> [AgentPlugin] {
+        try Self.plugins(try await run(["list", "--json"], "list its plugins", timeout: AgentToolsCLI.listTimeout), withProjects: true)
+    }
+
     /// The person's own, for every folder: a project's are the project's, and "…@builtin" are parts of Claude Code itself.
-    static func plugins(_ text: String) throws -> [AgentPlugin] {
+    static func plugins(_ text: String, withProjects: Bool = false) throws -> [AgentPlugin] {
         guard let start = text.firstIndex(of: "["), let list = try? JSONSerialization.jsonObject(with: Data(text[start...].utf8)) as? [[String: Any]] else {
             throw AgentToolsFailure("Aere can’t read Claude Code’s list of plugins.")
         }
         return list.compactMap { item in
-            guard item["scope"] as? String == "user", let id = item["id"] as? String else { return nil }
+            guard withProjects || item["scope"] as? String == "user", let id = item["id"] as? String else { return nil }
             let folder = (item["installPath"] as? String).map { URL(fileURLWithPath: $0, isDirectory: true) }
             var plugin = AgentPlugin(id: id, version: item["version"] as? String, isOn: item["enabled"] as? Bool ?? true, folder: folder)
             guard plugin.marketplace != "builtin" else { return nil }
@@ -55,6 +59,11 @@ nonisolated struct ClaudePluginsHarness: AgentPluginsHarness {
         let answer = await tools.run(tools.program, ["plugin"] + words, tools.program.workFolder, timeout)
         guard answer.succeeded else { throw AgentToolsFailure("Claude Code couldn’t \(what): \(answer.reason).") }
         return answer.output
+    }
+
+    func offer(of id: String) async -> ProjectPluginListing.Offer? {
+        guard let known = try? await run(["marketplace", "list", "--json"], "list its marketplaces", timeout: AgentToolsCLI.listTimeout) else { return nil }
+        return await AgentToolsFiles.offMain { ProjectPluginCatalog.claudeEntries(Data(known.utf8))[id] }
     }
 
     func install(_ pick: AgentPluginPick) async throws {
