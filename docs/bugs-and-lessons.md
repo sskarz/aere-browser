@@ -7296,3 +7296,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Without the copy it is `git branch -d`: git itself refuses when something would be lost. Git's entry of the missing copy is found too when a link leads to the copies (`forgetEntry` resolved the whole path, which Foundation doesn't do for a folder that is gone).
 - **Verification:** `AgentCopyEndUnitTests.testABranchWithCommitsOutlivesItsCopy`.
 - **Lesson:** An answer nobody could look up isn't "no". Where deleting depends on it, take the command that checks for itself.
+
+### 2502. The last pages in the History menu had no icons on macOS 27 (2026-12-30)
+- **Area:** The menu bar
+- **Symptom:** Found by hand before the merge. History ▸ Recently Visited had the pages' names and no pictures, not even the globe. The app test read the menu's items and passed.
+- **Root Cause:** macOS 27 hides a menu item's picture unless the item asks for it (`NSMenuItem.preferredImageVisibility`).
+- **Files / Symbols:** `BrowserCommands`, `RecentPagesMenu`.
+- **Fix / Mitigation:** `.labelStyle(.titleAndIcon)` on the item's label.
+- **Verification:** `BrowserShellE2ETests.testTheHistoryMenuHasTheLastPages` looks at `preferredImageVisibility`; seen in the real menu.
+- **Lesson:** An `image` on a menu item says nothing about whether a person sees it. Open the menu.

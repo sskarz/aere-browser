@@ -179,6 +179,11 @@ extension BrowserShellE2ETests {
         }
         let built = await waitUntil { items().map { String($0.title.dropLast()) } == ["Basics 3", "Basics 2", "Basics 1"] }
         XCTAssertTrue(built, "\(history.items.map(\.title))")
+        // macOS 27 hides the pictures of a menu whose items don't ask for them.
+        for item in items() {
+            XCTAssertNotNil(item.image, item.title)
+            if #available(macOS 27, *) { XCTAssertEqual(item.preferredImageVisibility, .visible, item.title) }
+        }
         let count = workspace.todayItems(in: browser.currentSpace).count
         menu.open(2)
         XCTAssertEqual(workspace.todayItems(in: browser.currentSpace).count, count + 1, "In a tab of its own")

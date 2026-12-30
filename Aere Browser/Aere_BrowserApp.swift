@@ -2081,6 +2081,8 @@ struct BrowserCommands: Commands {
                             } icon: {
                                 if let icon = recent.icon(of: page) { Image(nsImage: icon) } else { Image(systemName: "globe") }
                             }
+                            // (macOS 27 hides a menu's pictures otherwise.)
+                            .labelStyle(.titleAndIcon)
                         }
                     }
                 }
