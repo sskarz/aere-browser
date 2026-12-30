@@ -351,7 +351,7 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         OtherMacsSkill.install(for: .claude, home: home)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path), [])
         for (kind, folder) in [(AgentPaneAgentKind.antigravity, ".gemini"), (.codex, ".agents")] {
-            let file = home.appendingPathComponent("\(folder)/skills/aere-ssh-to-other-computers/SKILL.md")
+            let file = home.appendingPathComponent("\(folder)/skills/ssh-to-the-persons-other-computers-macbook-mac-mini-imac/SKILL.md")
             OtherMacsSkill.install(for: kind, home: home)
             XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), OtherMacsSkill.text)
         }

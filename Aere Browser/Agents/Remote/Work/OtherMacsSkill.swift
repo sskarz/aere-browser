@@ -5,7 +5,8 @@
 //  (Agents on other machines, 2026-12-30) What `AgentMachineWork.line` says, for the agents that don't show their model a server's
 //  instructions by themselves. Antigravity shows it only what skills there are: without this one it looked for the other Mac on the network
 //  and in the person's own `ssh` files. Codex shows Aere's words only once its model has looked for tools, and of a skill often no more than
-//  its name: so the name says what it is for. Without it Codex answered about the wrong Mac. It is there while a Mac lets agents in, as
+//  its name: so the name says what it is for, and names
+//  the Macs people have: with "other computers" alone Codex still took this Mac for the "MacBook Air" in 2 of 5 chats. It is there while a Mac lets agents in, as
 //  `~/.aere/ssh` is, and gone with the last one. The Macs' names aren't in it: they change, and `~/.aere/ssh` says them.
 //
 
@@ -13,13 +14,13 @@ import AereAgentKit
 import Foundation
 
 nonisolated enum OtherMacsSkill {
-    static let folderName = "aere-ssh-to-other-computers"
+    static let folderName = "ssh-to-the-persons-other-computers-macbook-mac-mini-imac"
     static let file = AereSkillFile(name: folderName, text: text)
     static let agents: [AgentPaneAgentKind] = [.antigravity, .codex]
 
     static let text = """
     ---
-    name: aere-ssh-to-other-computers
+    name: ssh-to-the-persons-other-computers-macbook-mac-mini-imac
     description: The person has other computers, and commands in this chat run on this one only. For a request that names another one ("on the Mac mini", "on my MacBook Air") or means one. From a chat in Aere, `~/.aere/ssh <name> "command"` runs a command on it.
     ---
 

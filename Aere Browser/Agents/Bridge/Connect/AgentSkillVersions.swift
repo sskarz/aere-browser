@@ -66,8 +66,8 @@ nonisolated enum AgentSkillVersions {
         "aere-memory": [
             "643323f1c21ea60876d7209e5c2e1481c0491e4577eabc44a024fc61b14f176b",
         ],
-        "aere-ssh-to-other-computers": [
-            "cc9d7aaf039e16a62576c22c8deb89b7f51a11499b469c3fc7f7f0c563e174a3",
+        "ssh-to-the-persons-other-computers-macbook-mac-mini-imac": [
+            "5f06415aa0e0df54a0a279a14f696b877ed6e5f315437217db5386101b297783",
         ],
     ]
 
