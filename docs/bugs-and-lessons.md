@@ -7332,3 +7332,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The cache is written also when only the time changed. A job gives its place back however it ends.
 - **Verification:** `testEngineAuditAListFetchedAgainWithTheSameRulesKeepsTheCache`, `testTidyDownloadsBurstKeepsModelJobsBoundedAndDoesNotRetroTidyOlderDownloads`.
 - **Lesson:** What takes a place in a queue gives it back in a `defer`, not at the end of each good path.
+
+### 2510. The last pages in the History menu had no icons on macOS 27 (2026-12-30)
+- **Area:** The menu bar
+- **Symptom:** Found by hand before the merge. History ▸ Recently Visited had the pages' names and no pictures, not even the globe. The app test read the menu's items and passed.
+- **Root Cause:** macOS 27 hides a menu item's picture unless the item asks for it (`NSMenuItem.preferredImageVisibility`).
+- **Files / Symbols:** `BrowserCommands`, `RecentPagesMenu`.
+- **Fix / Mitigation:** `.labelStyle(.titleAndIcon)` on the item's label.
+- **Verification:** `BrowserShellE2ETests.testTheHistoryMenuHasTheLastPages` looks at `preferredImageVisibility`; seen in the real menu.
+- **Lesson:** An `image` on a menu item says nothing about whether a person sees it. Open the menu.

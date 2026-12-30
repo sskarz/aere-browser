@@ -73,6 +73,8 @@ final class DownloadItem: Identifiable {
     var askedWhereToSave = false
     /// (Basics) Save Page As… on a PDF: the save panel comes whatever the setting says, and an error page isn't the file.
     @ObservationIgnored var isSavedPage = false
+    /// (Basics 2) What asked for it, while that is there (`isPlacing`).
+    @ObservationIgnored weak var page: WKWebView?
     /// (Tidy Downloads) The user pressed Open or Show in Finder: the file may be in use elsewhere, so it isn't renamed.
     var wasOpenedOrRevealed = false
     /// (Tidy Downloads) What the file on disk looked like when the download finished.
@@ -193,6 +195,7 @@ final class DownloadCenter: NSObject {
         let item = DownloadItem(sourceURL: sourceURL ?? download.originalRequest?.url, profile: profile,
                                 pageTitle: download.webView?.title)
         item.pageURL = pageURL
+        item.page = download.webView
         item.restartURL = Self.restartURL(of: download.originalRequest)
         list(item)
         attach(download, to: item)
@@ -211,6 +214,11 @@ final class DownloadCenter: NSObject {
 
     /// (Tests list one that no page started.)
     func list(_ item: DownloadItem) { items.append(item) }
+
+    /// (Basics 2) A download of `page` has no place yet: the save panel may be up, over its window.
+    func isPlacing(from page: WKWebView?) -> Bool {
+        items.contains { $0.status == .inProgress && $0.destination == nil && $0.page != nil && $0.page === page }
+    }
 
     /// (Decisions 2026-12-13) The address a download can be asked for again: a plain GET over http(s) only (a form's POST
     /// would be sent twice; `blob:` / `data:` files live only in their page).

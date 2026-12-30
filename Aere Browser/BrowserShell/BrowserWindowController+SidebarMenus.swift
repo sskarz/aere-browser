@@ -77,7 +77,7 @@ extension BrowserWindowController {
         return menu
     }
 
-    private func pinFromMenu(_ id: UUID) {
+    func pinFromMenu(_ id: UUID) {
         noteMove(.pin)
         workspace.pin(id)
     }

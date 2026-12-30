@@ -27,7 +27,7 @@ extension BrowserShortcut {
     /// Every shortcut, in the editor's order (sections in `section`).
     static let all: [BrowserShortcut] = [
         .newTab, .newNote, .tidyTabs, .newWindow, .newIncognitoWindow, .newLittleArc, .openLocation, .openFile, .closeTab, .closeWindow,
-        .reopenClosedTab, .nextTab, .previousTab, .recentTabs, .recentTabsBackward, .duplicateTab, .showLibrary,
+        .reopenClosedTab, .nextTab, .previousTab, .recentTabs, .recentTabsBackward, .duplicateTab, .pinTab, .showLibrary,
         .selectTab(1), .selectTab(2), .selectTab(3), .selectTab(4), .selectTab(5), .selectTab(6), .selectTab(7),
         .selectTab(8), .selectTab(9),
         .selectSpace(1), .selectSpace(2), .selectSpace(3), .selectSpace(4), .selectSpace(5), .selectSpace(6),
@@ -50,7 +50,7 @@ extension BrowserShortcut {
     var section: Section {
         switch self {
         case .newTab, .newNote, .tidyTabs, .newWindow, .newIncognitoWindow, .newLittleArc, .openLocation, .openFile, .closeTab, .closeWindow,
-             .reopenClosedTab, .nextTab, .previousTab, .recentTabs, .recentTabsBackward, .duplicateTab, .showLibrary: .tabsAndWindows
+             .reopenClosedTab, .nextTab, .previousTab, .recentTabs, .recentTabsBackward, .duplicateTab, .pinTab, .showLibrary: .tabsAndWindows
         case .selectTab: .selectTab
         case .selectSpace: .selectSpace
         case .back, .forward, .reload, .hardReload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector: .page
@@ -104,6 +104,7 @@ extension BrowserShortcut {
         case .recentTabs: "recentTabs"
         case .recentTabsBackward: "recentTabsBackward"
         case .duplicateTab: "duplicateTab"
+        case .pinTab: "pinTab"
         case .toggleAgentPane: "toggleAgentPane"
         case .flipProjectSide: "flipProjectSide"
         case .toggleProjectPanel: "toggleProjectPanel"
@@ -156,6 +157,7 @@ extension BrowserShortcut {
         case .recentTabs: "Recent Tabs"
         case .recentTabsBackward: "Recent Tabs (Backward)"
         case .duplicateTab: "Duplicate Tab"
+        case .pinTab: "Pin or Unpin Tab"
         case .toggleAgentPane: "Agent Pane"
         case .flipProjectSide: "Show Tabs or Agents"
         case .toggleProjectPanel: "Project Panel"
@@ -200,6 +202,7 @@ extension BrowserShortcut {
         case .showLibrary: "Library"
         case .summarisePage: "Summarise Page"
         case .duplicateTab: "Duplicate Tab"
+        case .pinTab: "Pin or Unpin Tab"
         case .toggleAgentPane: "Agent Pane"
         case .flipProjectSide: "Show Tabs or Agents"
         case .toggleProjectPanel: "Project Panel"
@@ -254,6 +257,7 @@ extension BrowserShortcut {
         case .recentTabs: return [KeyCombo("tab", .control)]
         case .recentTabsBackward: return [KeyCombo("tab", [.control, .shift])]
         case .duplicateTab: return []
+        case .pinTab: return [KeyCombo("d", cmd)]
         case .toggleAgentPane: return [KeyCombo("a", shiftCmd)]
         case .flipProjectSide: return [KeyCombo("j", cmd)]
         case .toggleProjectPanel: return [KeyCombo("p", optCmd)]
