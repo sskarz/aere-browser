@@ -210,7 +210,8 @@ final class AgentRunSlots {
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
         source.setEventHandler { [weak self, weak source] in
             guard let event = source?.data else { return }
-            MainActor.assumeIsolated { self?.kernelReported(event) }
+            // (A test that says what the level is hears nothing of this Mac's.)
+            MainActor.assumeIsolated { if self?.kernelLevelOverride == nil { self?.kernelReported(event) } }
         }
         source.resume()
         pressureSource = source
