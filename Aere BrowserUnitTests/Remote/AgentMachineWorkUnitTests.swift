@@ -220,13 +220,23 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         XCTAssertNotNil(no.pendingPermission, "its no counts more than an Always")
     }
 
+    /// "Always" is there only once the Keychain has it.
+    func testWhatWasPickedLastCounts() async throws {
+        work.set(.always, for: mac.id)
+        work.set(.never, for: mac.id)
+        let chat = makeChat()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(RemoteMachines.shared.machine(mac.id).map(work.rule), .never)
+        ssh(chat)
+        XCTAssertEqual(heard, ["The person doesn\u{2019}t let agents work on Mac mini."])
+    }
+
     /// Taken out and connected again, it is a Mac like any new one.
     func testAMacThatWasTakenOutStartsAtAsking() async throws {
         work.set(.always, for: mac.id)
         let isAlways = await waitUntil { RemoteMachines.shared.machine(self.mac.id).map(self.work.rule) == .always }
         XCTAssertTrue(isAlways)
         RemoteMachines.shared.remove(mac.id)
-        work.follow()
         RemoteMachines.shared.add(RemoteMachine(id: mac.id, name: "Mac mini", host: "host-of-the-mini"), link: nil)
         RemoteMachines.shared.update(mac.id) { $0.agentWork = "always" }
         XCTAssertEqual(RemoteMachines.shared.machine(mac.id).map(work.rule), .ask, "the word for it went with it")

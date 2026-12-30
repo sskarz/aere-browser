@@ -103,6 +103,7 @@ final class AgentMachineWork {
 
     func set(_ rule: RemoteWorkRule, for machine: UUID) {
         let host = RemoteMachines.shared.machine(machine)?.host
+        wanted[machine] = rule
         guard rule == .always else {
             host.map(RemoteWorkWord.takeBack)
             RemoteMachines.shared.update(machine) { $0.agentWork = rule == .ask ? nil : rule.rawValue }
@@ -110,10 +111,15 @@ final class AgentMachineWork {
         }
         guard let host else { return }
         RemoteWorkWord.give(host) {
+            // (Something else may have been picked while the Keychain was at it.)
+            guard AgentMachineWork.shared.wanted[machine] == rule else { return }
             RemoteMachines.shared.update(machine) { $0.agentWork = rule.rawValue }
             AgentMachineWork.shared.follow()
         }
     }
+
+    /// What the person picked last.
+    private var wanted: [UUID: RemoteWorkRule] = [:]
 
     /// Those agents can work on now.
     var places: [Place] {
@@ -198,10 +204,6 @@ final class AgentMachineWork {
         // (One whose key isn't known yet had no yes, and has another owner once it is.)
         for machine in machines { if let host = machine.host, let alias = aliases[machine.id] { given[alias] = host } }
         for machine in machines where machine.agentAlias != aliases[machine.id] { RemoteMachines.shared.update(machine.id) { $0.agentAlias = aliases[machine.id] } }
-        // (A Mac that was taken out starts at asking when it is connected again.)
-        let now = Set(machines.compactMap(\.host))
-        for gone in hosts.subtracting(now) { RemoteWorkWord.takeBack(gone) }
-        hosts = now
         let places = places
         takeBack(places)
         settle(places)
@@ -212,7 +214,6 @@ final class AgentMachineWork {
         }
     }
     private var said: [Place] = []
-    private var hosts: Set<String> = []
 
     /// "Always", said in another chat or in Settings, answers what other chats ask about that Mac.
     private func settle(_ places: [Place]) {
@@ -525,7 +526,7 @@ final class AgentMachineWork {
     func resetForTests() {
         endAll()
         asked = []
-        (given, hosts) = ([:], [])
+        (given, wanted) = ([:], [:])
         wayForTests = nil
         RemoteWorkWord.resetForTests()
         Self.patience = 90

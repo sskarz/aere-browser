@@ -206,7 +206,7 @@ public final class RemoteWorkSession {
 
 /// A process of this machine, told from a later one with the same number.
 nonisolated struct WorkProcess: Hashable {
-    var pid: pid_t, parent: pid_t
+    var pid: pid_t, parent: pid_t, group: pid_t
     var began: UInt64
     var isSSHD: Bool
 
@@ -228,13 +228,14 @@ nonisolated struct WorkProcess: Hashable {
         return found
     }
 
-    /// Adds what those of `left` started since. Whether any is still there.
+    /// Adds what those of `left` started since, also by one that was gone before anybody looked: that is still of its group. Whether any is
+    /// still there.
     static func lookAgain(_ left: inout [Self]) -> Bool {
         guard !left.isEmpty else { return false }
-        let list = list(), there = Set(list)
+        let list = list(), there = Set(list), groups = Set(left.filter { $0.group == $0.pid && !$0.isSSHD }.map(\.pid))
         while true {
             let ours = Set(left), parents = Set(left.filter(there.contains).map(\.pid))
-            let new = list.filter { !ours.contains($0) && parents.contains($0.parent) }
+            let new = list.filter { !ours.contains($0) && (parents.contains($0.parent) || groups.contains($0.group)) }
             guard !new.isEmpty else { return !there.isDisjoint(with: ours) }
             left += new
         }
@@ -247,8 +248,8 @@ nonisolated struct WorkProcess: Hashable {
                   let open = text.firstIndex(of: "("), let shut = text.lastIndex(of: ")") else { return nil }
             let rest = text[text.index(after: shut)...].split(separator: " ")
             // One that ended and waits to be heard of runs no more.
-            guard rest.count > 19, rest[0] != "Z", let parent = pid_t(rest[1]), let began = UInt64(rest[19]) else { return nil }
-            return Self(pid: pid, parent: parent, began: began, isSSHD: text[text.index(after: open)...].hasPrefix("sshd"))
+            guard rest.count > 19, rest[0] != "Z", let parent = pid_t(rest[1]), let group = pid_t(rest[2]), let began = UInt64(rest[19]) else { return nil }
+            return Self(pid: pid, parent: parent, group: group, began: began, isSSHD: text[text.index(after: open)...].hasPrefix("sshd"))
         }
     }
 #else
@@ -262,7 +263,7 @@ nonisolated struct WorkProcess: Hashable {
         return list.prefix(size / MemoryLayout<kinfo_proc>.stride).filter { Int32($0.kp_proc.p_stat) != SZOMB }.map { one in
             let start = one.kp_proc.p_un.__p_starttime
             let isSSHD = withUnsafeBytes(of: one.kp_proc.p_comm) { $0.starts(with: Data("sshd".utf8)) }
-            return Self(pid: one.kp_proc.p_pid, parent: one.kp_eproc.e_ppid, began: UInt64(start.tv_sec) * 1_000_000 + UInt64(start.tv_usec), isSSHD: isSSHD)
+            return Self(pid: one.kp_proc.p_pid, parent: one.kp_eproc.e_ppid, group: one.kp_eproc.e_pgid, began: UInt64(start.tv_sec) * 1_000_000 + UInt64(start.tv_usec), isSSHD: isSSHD)
         }
     }
 #endif

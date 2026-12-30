@@ -176,7 +176,7 @@ final class RemoteWorkTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: copied.output)), bytes)
         // Nothing stays: no stream, no `sshd`, no key of it.
         await until { self.way.streams == 0 && self.way.ended == 2 }
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: way.folder.path).filter { $0.hasPrefix("aere-ssh") }, [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: way.folder.path + "/with a space"), [])
     }
 
     @MainActor func testFilesAndRepositoriesGoThroughIt() async throws {
@@ -245,7 +245,7 @@ final class RemoteWorkTests: XCTestCase {
         let mark = way.folder.path + "/late"
         // (It says nothing: a shell tells of what was ended under it, and to a closed line that ends the shell.)
         let running = try way.start(["mac-mini", "exec > /dev/null 2>&1; trap '' HUP; trap 'trap \"\" TERM; sleep 600 & echo $! > \(mark).new; "
-            + "mv \(mark).new \(mark); sleep 0.3; exit' TERM; echo > \(mark).began; while :; do sleep 0.05; done"])
+            + "mv \(mark).new \(mark); exit' TERM; echo > \(mark).began; while :; do sleep 0.05; done"])
         await until { FileManager.default.fileExists(atPath: mark + ".began") }
         way.takeBack()
         await until(10, "it started one more") { FileManager.default.fileExists(atPath: mark) }

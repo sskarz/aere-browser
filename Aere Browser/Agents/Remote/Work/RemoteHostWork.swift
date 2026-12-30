@@ -19,7 +19,6 @@ final class RemoteHostWork {
 
     private var sessions: [ObjectIdentifier: (device: String, session: RemoteWorkSession)] = [:]
     var count: Int { sessions.count }
-    private var hasTidied = false
 
     private init() {}
 
@@ -34,8 +33,12 @@ final class RemoteHostWork {
         return RemoteMac.loadedIdentity.map { RemoteWorkWord.isAlways($0.id) } == true ? .always : .ask
     }
 
-    /// At launch: whether an "Always" is the person's.
+    /// Each session's keys. Not in the temporary folder (`RemoteWorkSession.init`).
+    private static var folder: URL { AereAppController.shared.launchOptions.isolatedStorageRoot.appendingPathComponent("Agents/ssh-sessions", isDirectory: true) }
+
+    /// At launch: whether an "Always" is the person's. And what the last sessions left, if Aere was gone before their `sshd` was.
     func follow() {
+        if sessions.isEmpty { try? FileManager.default.removeItem(at: Self.folder) }
         guard AereSettings.shared.agentsEnabled, AereSettings.shared.defaults.string(forKey: Self.ruleKey) == RemoteWorkRule.always.rawValue else { return }
         Task { @MainActor in
             guard let identity = await RemoteMac.identity() else { return }
@@ -79,11 +82,7 @@ final class RemoteHostWork {
     // MARK: The commands
 
     func open(_ opening: RemoteWorkOpening, on end: RemoteBytesEnd, for device: String) -> RemoteBytesProblem? {
-        let folder = AereAppController.shared.launchOptions.isolatedStorageRoot.appendingPathComponent("Agents/ssh-sessions", isDirectory: true)
-        // (Keys an Aere that was killed left there. Each session removes its own.)
-        if !hasTidied { try? FileManager.default.removeItem(at: folder) }
-        hasTidied = true
-        guard sessions.values.count(where: { $0.device == device }) < Self.maxSessions, let session = RemoteWorkSession(opening, on: end, folder: folder) else { return .refused }
+        guard sessions.values.count(where: { $0.device == device }) < Self.maxSessions, let session = RemoteWorkSession(opening, on: end, folder: Self.folder) else { return .refused }
         let id = ObjectIdentifier(session)
         sessions[id] = (device, session)
         session.onEnd = { [weak self] in self?.sessions[id] = nil }
