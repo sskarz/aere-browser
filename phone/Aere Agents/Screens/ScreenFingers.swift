@@ -261,6 +261,11 @@ final class ScreenKeyboard: UIView, UITextInput {
         self.fingers = fingers
         super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
         isAccessibilityElement = false
+        // (Not while iOS is in the middle of changing it.)
+        fingers.onForget = { [weak self] in
+            self?.chosen = nil
+            Task { self?.tellNew() }
+        }
         inputAssistantItem.leadingBarButtonGroups = []
         inputAssistantItem.trailingBarButtonGroups = []
         // A real keyboard came or went.
@@ -333,18 +338,32 @@ final class ScreenKeyboard: UIView, UITextInput {
         fingers.write(text, in: range)
     }
 
-    /// Places in it are numbers, in UTF-16.
+    /// What iOS remembers of the text is gone.
+    private func tellNew() {
+        // (A draft goes on.)
+        guard isFirstResponder, draft.isEmpty else { return }
+        inputDelegate?.textWillChange(self)
+        inputDelegate?.selectionWillChange(self)
+        inputDelegate?.selectionDidChange(self)
+        inputDelegate?.textDidChange(self)
+    }
+
+    /// Places in it are numbers, in UTF-16. `text`: in which one (`PhoneTyping.number`).
     private final class Place: UITextPosition {
-        let at: Int
-        init(_ at: Int) { self.at = at }
+        let at: Int, text: Int
+        init(_ at: Int, _ text: Int) { (self.at, self.text) = (at, text) }
     }
     private final class Stretch: UITextRange {
-        let range: Range<Int>
-        init(_ range: Range<Int>) { self.range = range }
-        override var start: UITextPosition { Place(range.lowerBound) }
-        override var end: UITextPosition { Place(range.upperBound) }
+        let range: Range<Int>, text: Int
+        init(_ range: Range<Int>, _ text: Int) { (self.range, self.text) = (range, text) }
+        override var start: UITextPosition { Place(range.lowerBound, text) }
+        override var end: UITextPosition { Place(range.upperBound, text) }
         override var isEmpty: Bool { range.isEmpty }
     }
+    private func place(_ at: Int) -> Place { Place(at, fingers.typing.number) }
+    private func stretch(_ range: Range<Int>) -> Stretch { Stretch(range, fingers.typing.number) }
+    private func isOld(_ stretch: UITextRange) -> Bool { (stretch.start as? Place)?.text != fingers.typing.number }
+    private func number(_ place: UITextPosition) -> Int { (place as? Place)?.text ?? -1 }
     private func at(_ place: UITextPosition) -> Int { min((place as? Place)?.at ?? end, end) }
     private func range(_ stretch: UITextRange) -> Range<Int> {
         let start = at(stretch.start)
@@ -357,14 +376,16 @@ final class ScreenKeyboard: UIView, UITextInput {
     }
     func replace(_ range: UITextRange, withText text: String) {
         draft = ""
+        // What it was meant for is somewhere else by now.
+        guard !isOld(range) else { return }
         write(text, in: self.range(range))
     }
     /// The cursor can't be elsewhere: where that Mac's is, is that Mac's.
     var selectedTextRange: UITextRange? {
-        get { Stretch(chosen ?? end..<end) }
-        set { chosen = newValue.map(range).flatMap { $0.isEmpty ? nil : $0 } }
+        get { stretch(chosen ?? end..<end) }
+        set { chosen = newValue.flatMap { isOld($0) || $0.isEmpty ? nil : range($0) } }
     }
-    var markedTextRange: UITextRange? { draft.isEmpty ? nil : Stretch(fingers.typing.length..<end) }
+    var markedTextRange: UITextRange? { draft.isEmpty ? nil : stretch(fingers.typing.length..<end) }
     var markedTextStyle: [NSAttributedString.Key: Any]?
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
         // (Over words that were chosen for it.)
@@ -373,12 +394,12 @@ final class ScreenKeyboard: UIView, UITextInput {
     }
     func unmarkText() { if !draft.isEmpty { insertText(draft) } }
 
-    var beginningOfDocument: UITextPosition { Place(0) }
-    var endOfDocument: UITextPosition { Place(end) }
-    func textRange(from: UITextPosition, to: UITextPosition) -> UITextRange? { Stretch(min(at(from), at(to))..<max(at(from), at(to))) }
+    var beginningOfDocument: UITextPosition { place(0) }
+    var endOfDocument: UITextPosition { place(end) }
+    func textRange(from: UITextPosition, to: UITextPosition) -> UITextRange? { Stretch(min(at(from), at(to))..<max(at(from), at(to)), number(from)) }
     func position(from: UITextPosition, offset: Int) -> UITextPosition? {
         let place = at(from) + offset
-        return (0...end).contains(place) ? Place(place) : nil
+        return (0...end).contains(place) ? Place(place, number(from)) : nil
     }
     func position(from: UITextPosition, in direction: UITextLayoutDirection, offset: Int) -> UITextPosition? {
         switch direction {
@@ -412,6 +433,7 @@ final class ScreenKeyboard: UIView, UITextInput {
     var smartDashesType = UITextSmartDashesType.no
     var smartInsertDeleteType = UITextSmartInsertDeleteType.no
     var inlinePredictionType = UITextInlinePredictionType.no
+    var writingToolsBehavior = UIWritingToolsBehavior.none
 
     // MARK: Pressed
 

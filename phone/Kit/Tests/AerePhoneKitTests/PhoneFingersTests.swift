@@ -164,23 +164,58 @@ final class PhoneFingersTests: XCTestCase {
         _ = heard()
         fingers.write("", in: fingers.typing.last)
         XCTAssertEqual(heard(), delete, "one letter is one, however long")
-        XCTAssertTrue(fingers.typing.text.hasSuffix("xhi. wrecked"))
+        XCTAssertTrue(fingers.typing.text.hasSuffix("\nhi. wrecked"))
 
         // Somewhere else, and nothing of it is there to be taken back.
         fingers.press(.left)
-        XCTAssertEqual(fingers.typing, PhoneTyping())
+        XCTAssertTrue(fingers.typing.isEmpty)
         fingers.write("a", in: end())
         fingers.tap(.init(0.2, 0.2), finger: .zero)
-        XCTAssertEqual(fingers.typing, PhoneTyping())
+        XCTAssertTrue(fingers.typing.isEmpty)
         fingers.write("ls", in: end())
         fingers.write("\n", in: end())
-        XCTAssertEqual(fingers.typing, PhoneTyping())
+        XCTAssertTrue(fingers.typing.isEmpty)
+        _ = heard()
+
+        // Only the word itself, though iOS reaches into what is made up.
+        fingers.write("hello", in: end())
+        _ = heard()
+        fingers.write("hallo", in: back(7))
+        XCTAssertEqual(heard(), Array(repeating: delete, count: 4).flatMap { $0 } + [.text("allo")])
+
+        // Too far back, or over a return: what is there stays, what is new comes.
+        fingers.press(.left)
+        let long = Array(repeating: "seeds", count: 80).joined(separator: " ")
+        fingers.write("tree" + long, in: end())
+        _ = heard()
+        fingers.write("three" + long, in: back(4 + long.count))
+        XCTAssertEqual(heard(), [])
+        fingers.write("three" + long + " and rain", in: back(4 + long.count))
+        XCTAssertEqual(heard(), [.text(" and rain")])
+        fingers.write("ls\nwor", in: end())
+        _ = heard()
+        fingers.write("l s\nword", in: back(6))
+        XCTAssertEqual(heard(), [.text("d")])
+
+        // It is another text once somebody was elsewhere, and after a while.
+        var told = 0
+        fingers.onForget = { told += 1 }
+        let number = fingers.typing.number
+        fingers.press(.left)
+        fingers.press(.left)
+        XCTAssertEqual(told, 1)
+        XCTAssertNotEqual(fingers.typing.number, number)
+        fingers.rests = .milliseconds(20)
+        fingers.write("secret", in: end())
+        for _ in 0..<200 where !fingers.typing.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(fingers.typing.isEmpty)
+        XCTAssertEqual(told, 2)
         _ = heard()
 
         fingers.hold(.command)
         fingers.write("z", in: end())
         XCTAssertEqual(heard(), [.modifiers(.command), .letter("z"), .modifiers([])])
-        XCTAssertEqual(fingers.typing, PhoneTyping())
+        XCTAssertTrue(fingers.typing.isEmpty)
     }
 
     @MainActor func testARealKeyboard() async throws {

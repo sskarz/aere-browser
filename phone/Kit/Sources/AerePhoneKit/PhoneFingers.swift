@@ -39,6 +39,11 @@ public final class PhoneFingers {
     /// What the phone's keyboard writes in.
     @ObservationIgnored public private(set) var typing = PhoneTyping()
     @ObservationIgnored private var isTyping = false
+    /// It is another text now.
+    @ObservationIgnored public var onForget: (() -> Void)?
+    @ObservationIgnored private var idle: Task<Void, Never>?
+    /// So long after the last letter it is forgotten: it may have been a password.
+    @ObservationIgnored var rests = Duration.seconds(30)
     /// Down on a real keyboard, by its own numbers.
     @ObservationIgnored private var keys: Set<Int> = []
     @ObservationIgnored private var modifierKeys: Set<Int> = []
@@ -60,8 +65,15 @@ public final class PhoneFingers {
 
     /// Whatever isn't more of the same writing may have put that Mac's cursor somewhere else.
     private func say(_ hand: RemoteHand) {
-        if !isTyping { typing.forget() }
+        if !isTyping { forget() }
         send(hand)
+    }
+
+    private func forget() {
+        idle?.cancel()
+        guard !typing.isEmpty else { return }
+        typing.forget()
+        onForget?()
     }
 
     private func move(_ place: RemotePoint) {
@@ -196,12 +208,18 @@ public final class PhoneFingers {
     /// The phone's keyboard puts this in the place of that much of what it wrote (`PhoneTyping`).
     public func write(_ text: String, in range: Range<Int>) {
         // (With ⌘ it is no writing.)
-        guard held.isEmpty else { return text.isEmpty ? press(.delete) : type(text) }
-        let (deletes, letters) = typing.change(range, to: text)
+        guard held.isEmpty, text != "\n", text != "\t" else { return text.isEmpty ? press(.delete) : type(text) }
+        let number = typing.number, (deletes, letters) = typing.change(range, to: text)
         isTyping = true
         defer { isTyping = false }
         for _ in 0..<deletes { press(.delete) }
         type(letters)
+        if typing.number != number { onForget?() }
+        idle?.cancel()
+        idle = Task { [weak self, rests] in
+            try? await Task.sleep(for: rests)
+            if !Task.isCancelled { self?.forget() }
+        }
     }
 
     /// A key of a real keyboard, by the number that every keyboard has for it (USB HID). False: that Mac has none like it.
@@ -248,7 +266,7 @@ public final class PhoneFingers {
     /// The keyboard is somebody else's now, or nobody looks any more.
     public func letGoOfAll() {
         repeating?.cancel()
-        typing.forget()
+        forget()
         drop()
         for usage in keys.sorted() { if let key = Self.macKeys[usage] { say(.key(key, isDown: false)) } }
         (keys, modifierKeys, hasCaps, lastTap) = ([], [], false, nil)
@@ -260,7 +278,7 @@ public final class PhoneFingers {
     func startOver() {
         repeating?.cancel()
         (keys, modifierKeys, told, hasCaps, lastTap, dragged) = ([], [], [], false, nil, nil)
-        typing.forget()
+        forget()
         modifiers.reset()
     }
 
