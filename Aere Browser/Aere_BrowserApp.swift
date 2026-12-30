@@ -1287,14 +1287,18 @@ final class AereAppController {
         perform(.closeTab)
     }
 
-    /// View ▸ Zoom In, Zoom Out and Actual Size. A Paper Plane and a web app's window answer their keys themselves; chosen with
-    /// the mouse, the page in them is zoomed here. In Settings, or the welcome tour, there is nothing to zoom.
+    /// View ▸ Zoom In, Zoom Out and Actual Size: what is in the window in front, never a page in one behind it. Browser windows,
+    /// Paper Planes and web apps answer their keys themselves; chosen with the mouse, they are zoomed here. Settings, sheets
+    /// and the welcome tour have nothing to zoom.
     func zoomFrontWindow(_ shortcut: BrowserShortcut, keyWindow: NSWindow? = NSApp.keyWindow) {
-        let direction = shortcut == .zoomIn ? 1 : shortcut == .zoomOut ? -1 : 0
-        if let plane = keyWindow?.windowController as? LittleArcWindowController { return plane.zoom(direction) }
-        if let webApp = keyWindow?.windowController as? WebAppWindowController { return webApp.zoom(direction) }
-        if let keyWindow, keyWindow === settingsController?.window || keyWindow === onboarding?.window { return }
-        perform(shortcut)
+        guard let direction = shortcut.zoomDirection else { return }
+        switch keyWindow {
+        case let plane as LittleArcPanel: (plane.windowController as? LittleArcWindowController)?.zoom(direction)
+        case let webApp as WebAppWindow: (webApp.windowController as? WebAppWindowController)?.zoom(direction)
+        case let signIn as AppSignInPanel: _ = signIn.zoomOwnPage(direction)
+        case nil, is BrowserWindow, is CommandBarPanel: perform(shortcut)
+        case let other?: if other.identifier?.rawValue == "aere.extensionSidePanel" { _ = other.zoomOwnPage(direction) }
+        }
     }
 
     /// Menu-bar entry point for browser shortcuts (the window handles them first when it is key).

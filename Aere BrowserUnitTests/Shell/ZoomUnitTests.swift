@@ -140,6 +140,20 @@ final class ZoomUnitTests: AereUnitTestCase {
         }
     }
 
+    /// What plays or was loaded in an answer isn't made again for another size.
+    func testPicturesInAnAnswerStayTheSameViews() throws {
+        let markdown = AgentPaneMarkdownView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
+        markdown.show("Here it is:\n\n![A sound](https://sounds.example/one.mp3)\n\nAnd that was it.")
+        func media() -> AgentPaneMediaView? { markdown.subviews.compactMap { $0 as? AgentPaneMediaView }.first }
+        let before = try XCTUnwrap(media()), usual = markdown.height(forWidth: 500)
+        markdown.style.scale = 1.5
+        XCTAssertTrue(media() === before)
+        XCTAssertEqual(before.scale, 1.5)
+        XCTAssertGreaterThan(markdown.height(forWidth: 500), usual * 1.2)
+        markdown.style.scale = 1
+        XCTAssertEqual(markdown.height(forWidth: 500), usual, accuracy: 0.5)
+    }
+
     /// At 100 % every measure is the one there was before chats had a size.
     func testAtItsUsualSizeNothingIsRounded() {
         let style = AgentPaneStyle(kind: .page)

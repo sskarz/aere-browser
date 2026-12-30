@@ -102,6 +102,7 @@ final class ArtifactTab: NSObject, BrowserTabHandle {
         // The row's address and title are saved once the tab has its host.
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.isClosed, self.viewer != nil else { return }
+            self.host?.tabDidCommitNavigation(self)
             self.host?.tabDidFinishNavigation(self)
         }
     }
@@ -119,6 +120,7 @@ final class ArtifactTab: NSObject, BrowserTabHandle {
         artifactID = nil
         wake()
         refresh()
+        host?.tabDidCommitNavigation(self)
     }
 
     func goBack() {}

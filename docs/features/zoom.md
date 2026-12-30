@@ -5,9 +5,12 @@ things couldn't, and agent chats never could.
 
 ## What the keys act on
 
-What the person looks at (`BrowserWindowController+Zoom.swift`, `zoomTarget`), the first of these that is there:
+What the person looks at (`BrowserWindowController+Zoom.swift`, `zoomTarget`), the first of these that is there. **Never something hidden
+behind it:** where there is nothing to zoom, the keys do nothing.
 
-1. The page in an open Fold ("Peek" in code). Before, the page behind it was zoomed.
+1. A card over the page: the page in an open Fold ("Peek" in code), an article in Reader (one size for all articles, kept) or a saved
+   copy (`ZoomingCard`). Any other card in the middle, and the Library, keep the keys from what is behind. A small card beside the
+   page (Share, Downloads) leaves the page in view, so the page is zoomed.
 2. A project of another Mac: its chat.
 3. An artifact beside a chat, if the keyboard is in it (until it is closed).
 4. An agent chat in front, wherever the keyboard is.
@@ -15,8 +18,9 @@ What the person looks at (`BrowserWindowController+Zoom.swift`, `zoomTarget`), t
 6. A Sketchbook's canvas. A note and Learn have nothing to zoom, and stay quiet.
 7. The page in front (the focused pane of a split).
 
-With the address bar open the keys go to the page under it (`CommandBarPanel`). A Paper Plane ("Little Arc") and a web app's window answer the keys themselves (`zoom(_:)` in their controllers). View ▸ Actual Size,
-Zoom In and Zoom Out do the same in whatever window is in front (`AereAppController.zoomFrontWindow`). The zoom card ("110 %") stands
+With the address bar open the keys go to the page under it (`CommandBarPanel`). A Paper Plane ("Little Arc") and a web app's window answer the keys themselves (`zoom(_:)` in their controllers), and so does the page of a sign-in window (`zoomOwnPage`; not kept). View ▸ Actual Size,
+Zoom In and Zoom Out do the same in whatever window is in front (`AereAppController.zoomFrontWindow`), and nothing in a window that has
+no page or chat: Settings, sheets, the welcome tour, a private window that is locked. The zoom card ("110 %") stands
 over what was zoomed.
 
 ## The keys
@@ -48,10 +52,11 @@ American key at that place, ⌘], which is Forward, and a Swedish or Danish one 
 - **New rows and cards must do the same**, in `restyle()` or `resize()`, or their text is cut at 150 %. `ZoomUnitTests` measures the
   common ones.
 - The column grows with the text, so a line keeps its number of words until the window is full.
-- **Not scaled:** buttons, the message box's choices and the header. They are the window's.
+- **Not scaled:** buttons, the message box's choices, the header and the lines of other agents at work. They are the window's.
 - Chats on another Mac (`RemoteChatView`) are drawn the same way.
 
 ## iPhone
 
 Aere Browser had it: ⌘+, ⌘− and ⌘0 on a keyboard change the page's text size, and so does the page's menu. ⇧⌘− and the "+" of other
-keyboards are new. Aere Agents follows the text size of iOS.
+keyboards are new. Aere Agents follows the text size of iOS, and the same keys now make all its words larger or smaller than that
+(`TextSteps`).

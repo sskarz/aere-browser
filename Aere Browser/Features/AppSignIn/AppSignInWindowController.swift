@@ -62,6 +62,7 @@ final class AppSignInPanel: NSPanel {
             onCancel?()
             return true
         }
+        if let direction = BrowserShortcut.match(event)?.zoomDirection { return zoomOwnPage(direction) }
         return super.performKeyEquivalent(with: event)
     }
 }

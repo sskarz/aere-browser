@@ -285,7 +285,7 @@ final class AgentPaneWorkingView: FlippedView {
             elapsed.frame = .zero
         }
         chevron.frame = NSRect(x: x + 4, y: style.room(6), width: style.room(14), height: style.room(20))
-        button.frame = NSRect(x: left, y: 0, width: chevron.frame.maxX - left, height: height)
+        button.frame = NSRect(x: left, y: 0, width: chevron.frame.maxX - left, height: self.height)
         updateAnimations()
     }
 

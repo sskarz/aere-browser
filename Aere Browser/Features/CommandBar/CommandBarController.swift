@@ -844,7 +844,7 @@ final class CommandBarPanel: NSPanel {
     /// The zoom keys act on the page under the card, as with the caret in any browser's address bar. (The menu has only one of
     /// each: not ⇧⌘+, nor the number pad's.)
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if let shortcut = BrowserShortcut.match(event), [.zoomIn, .zoomOut, .zoomReset].contains(shortcut),
+        if let shortcut = BrowserShortcut.match(event), shortcut.zoomDirection != nil,
            let browser = parent?.windowController as? BrowserWindowController {
             return browser.perform(shortcut)
         }

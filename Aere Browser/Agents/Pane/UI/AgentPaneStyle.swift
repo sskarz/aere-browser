@@ -30,15 +30,7 @@ struct AgentPaneStyle: Equatable {
     /// The same for a place or a height: on a whole point.
     nonisolated func room(_ points: CGFloat) -> CGFloat { scale == 1 ? points : (points * scale).rounded() }
     /// `words` with each of its fonts at the chat's size.
-    func sized(_ words: NSAttributedString) -> NSAttributedString {
-        guard scale != 1 else { return words }
-        let copy = NSMutableAttributedString(attributedString: words)
-        words.enumerateAttribute(.font, in: NSRange(location: 0, length: words.length)) { value, range, _ in
-            guard let font = value as? NSFont else { return }
-            copy.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor, size: sized(font.pointSize)) ?? font, range: range)
-        }
-        return copy
-    }
+    func sized(_ words: NSAttributedString) -> NSAttributedString { words.sized(by: scale) }
     /// Whether text and rows are measured the same as in `other` (the tint only colours the person's bubbles).
     func isSameSize(as other: AgentPaneStyle) -> Bool { kind == other.kind && scale == other.scale }
 

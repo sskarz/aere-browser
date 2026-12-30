@@ -927,6 +927,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
             addSubview(view)
         }
         view.isHidden = !isExpanded
+        view.scale = style.scale
         view.show(items)
     }
 

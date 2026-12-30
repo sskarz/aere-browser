@@ -1189,15 +1189,23 @@ final class AgentPaneMarkdownView: FlippedView {
         didSet {
             // (Only the person's bubbles wear the project's colour.)
             guard !style.isSameSize(as: oldValue), !views.isEmpty else { return }
-            let shown = segments
-            views.forEach { $0.removeFromSuperview() }
-            views = []
-            heights = []
-            segments = []
             let fades = fadesNewText
             fadesNewText = false
-            apply(shown)
+            for (index, segment) in segments.enumerated() {
+                heights[index] = -1
+                switch segment {
+                case .rule: break
+                // (What plays in it goes on.)
+                case .media: (views[index] as? AgentPaneMediaView)?.scale = style.scale
+                default:
+                    let view = make(segment, index: index)
+                    replaceSubview(views[index], with: view)
+                    views[index] = view
+                    update(view, with: segment)
+                }
+            }
             fadesNewText = fades
+            needsLayout = true
         }
     }
     /// What is drawn was read as an answer with more to come.
@@ -1299,6 +1307,7 @@ final class AgentPaneMarkdownView: FlippedView {
         case .media:
             let view = AgentPaneMediaView(frame: .zero)
             view.givenDesk = mediaDesk
+            view.scale = style.scale
             view.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
             view.onHeightChange = { [weak self, weak view] in
                 guard let self, let index = self.views.firstIndex(where: { $0 === view }) else { return }

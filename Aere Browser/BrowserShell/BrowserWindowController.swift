@@ -3527,8 +3527,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
                 showFind()
             }
         case .toggleInspector: toggleInspector()
-        case .zoomIn, .zoomOut, .zoomReset:
-            zoom(shortcut == .zoomIn ? 1 : (shortcut == .zoomOut ? -1 : 0))
+        case .zoomIn, .zoomOut, .zoomReset: zoom(shortcut.zoomDirection ?? 0)
         case .reader: showReader()
         case .showHistory: showHistory()
         case .showLibrary: showLibrary()

@@ -111,6 +111,52 @@ final class ZoomE2ETests: AereE2ETestCase {
         XCTAssertEqual(tab.pageZoom, 1.1, accuracy: 0.001)
     }
 
+    /// A card over the page keeps the keys from what is behind it. Reader's own words grow.
+    func testNothingHiddenBehindACardIsZoomed() async throws {
+        defer { AereSettings.shared.defaults.removeObject(forKey: ReaderCard.zoomKey) }
+        let browser = try browser, window = try XCTUnwrap(browser.window)
+        let tab = try await openTabAndWait(fixtureURL("/article"))
+        browser.showHistory()
+        XCTAssertNotNil(browser.rootView.overlay)
+        XCTAssertFalse(browser.canZoom)
+        press("=", in: window)
+        XCTAssertEqual(tab.pageZoom, 1, accuracy: 0.001)
+        XCTAssertTrue(browser.rootView.zoomIndicator.isHidden, "and nothing says that something was")
+        browser.dismissOverlay()
+
+        let isArticle = await waitUntil { tab.state.isReaderAvailable }
+        XCTAssertTrue(isArticle)
+        browser.showReader()
+        let isOpen = await waitUntil { browser.rootView.overlay?.card is ReaderCard }
+        XCTAssertTrue(isOpen)
+        let reader = try XCTUnwrap(browser.rootView.overlay?.card as? ReaderCard)
+        func size() -> CGFloat { (reader.textView.textStorage?.attribute(.font, at: reader.textView.string.count / 2, effectiveRange: nil) as? NSFont)?.pointSize ?? 0 }
+        let usual = size()
+        press("=", in: window)
+        press("=", in: window)
+        XCTAssertEqual(size(), usual * 1.25, accuracy: 0.01)
+        XCTAssertEqual(shownZoom(in: reader), "125 %")
+        press("0", in: window)
+        XCTAssertEqual(size(), usual, accuracy: 0.01)
+        XCTAssertEqual(tab.pageZoom, 1, accuracy: 0.001)
+    }
+
+    /// The menu in front of a window without a page never zooms the browser window behind it; a sign-in window zooms its own page.
+    func testOtherWindowsKeepTheMenuToThemselves() async throws {
+        let tab = try await openTabAndWait(fixtureURL("/zoom/measure"))
+        let sheet = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
+        sheet.isReleasedWhenClosed = false
+        app.zoomFrontWindow(.zoomIn, keyWindow: sheet)
+        XCTAssertEqual(tab.pageZoom, 1, accuracy: 0.001)
+        let page = WKWebView(frame: NSRect(x: 0, y: 0, width: 300, height: 200)), content = NSView(frame: page.frame)
+        content.addSubview(page)
+        let signIn = AppSignInPanel(size: NSSize(width: 300, height: 200), minSize: .zero, identifier: "aere.zoomTest", isTesting: true, contentView: content)
+        app.zoomFrontWindow(.zoomIn, keyWindow: signIn)
+        press("=", in: signIn)
+        XCTAssertEqual(page.pageZoom, 1.25, accuracy: 0.001)
+        XCTAssertEqual(tab.pageZoom, 1, accuracy: 0.001)
+    }
+
     /// With the address bar open the keys zoom the page under it, and what was typed stays.
     func testTheKeysZoomThePageUnderTheOpenAddressBar() async throws {
         let browser = try browser

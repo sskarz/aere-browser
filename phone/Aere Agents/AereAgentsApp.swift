@@ -28,6 +28,7 @@ struct AereAgentsApp: App {
                 .onChange(of: app.macs.links.map { $0.isFresh ? $0.needs.map(\.thread.question) : nil }) { Task { await Alerts.shared.tidy() } }
                 .fontDesign(.rounded)
                 .tint(.signal)
+                .hasTextSteps()
         }
         .commands { SettingsKey() }
         .onChange(of: phase, initial: true) { _, phase in

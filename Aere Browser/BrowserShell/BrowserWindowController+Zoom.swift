@@ -8,6 +8,57 @@
 //
 
 import AppKit
+import WebKit
+
+/// A card over the page that has a size of its own (an article in Reader, a saved copy).
+@MainActor
+protocol ZoomingCard: OverlayCardView {
+    /// ⌘+ (1), ⌘− (−1), ⌘0 (0). Returns its zoom now.
+    func stepZoom(_ direction: Int) -> Double
+}
+
+extension BrowserShortcut {
+    /// ⌘+ (1), ⌘− (−1), ⌘0 (0); nil: another shortcut.
+    var zoomDirection: Int? {
+        switch self {
+        case .zoomIn: 1
+        case .zoomOut: -1
+        case .zoomReset: 0
+        default: nil
+        }
+    }
+}
+
+extension NSAttributedString {
+    /// With each of its fonts `scale` times as large.
+    func sized(by scale: CGFloat) -> NSAttributedString {
+        guard scale != 1 else { return self }
+        let copy = NSMutableAttributedString(attributedString: self)
+        enumerateAttribute(.font, in: NSRange(location: 0, length: length)) { value, range, _ in
+            guard let font = value as? NSFont else { return }
+            copy.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor, size: font.pointSize * scale) ?? font, range: range)
+        }
+        return copy
+    }
+}
+
+extension NSWindow {
+    /// Zooms the page in a small window that is no browser window: a sign-in, an extension's side panel. False: it has none.
+    func zoomOwnPage(_ direction: Int) -> Bool {
+        func webView(in view: NSView) -> WKWebView? {
+            if let found = view as? WKWebView { return found }
+            for inner in view.subviews.reversed() where !inner.isHidden {
+                if let found = webView(in: inner) { return found }
+            }
+            return nil
+        }
+        guard let content = contentView, let page = webView(in: content) else { return false }
+        let zoom = Workspace.zoomStep(direction, from: page.pageZoom)
+        page.pageZoom = zoom
+        if page !== content { ZoomIndicatorView.show(zoom: zoom, in: content, over: content.convert(page.bounds, from: page)) }
+        return true
+    }
+}
 
 extension BrowserWindowController {
     private enum ZoomTarget {
@@ -15,11 +66,21 @@ extension BrowserWindowController {
         case artifact(ArtifactSurfaceView)
         case canvas(UUID)
         case page(any BrowserTabHandle)
+        case card(any ZoomingCard)
     }
 
-    /// Nil: nothing here has a size to change (a note, Learn, no tab).
+    /// Nil: nothing here has a size to change (a note, Learn, no tab, a card over it all). Never what is hidden behind.
     private var zoomTarget: ZoomTarget? {
-        if let peek { return .page(peek.tab) }
+        if privateLock.isLocked { return nil }
+        if let overlay = rootView.overlay {
+            if let card = overlay.card as? any ZoomingCard { return .card(card) }
+            if let peek, overlay.card === peek.card { return .page(peek.tab) }
+            switch overlay.placement {
+            // (A small card beside the page leaves it in view.)
+            case .anchored, .placed: break
+            case .centered, .drawer: return nil
+            }
+        }
         if isShowingRemoteProject { return .chat(beside: false) }
         if let viewer = artifactViewer, hasKeyboard(viewer) { return .artifact(viewer.surface) }
         if isShowingAgentChat { return .chat(beside: false) }
@@ -39,7 +100,7 @@ extension BrowserWindowController {
         switch zoomTarget {
         case nil: false
         case .page(let tab): tab.state.url != nil
-        case .chat, .artifact, .canvas: true
+        case .chat, .artifact, .canvas, .card: true
         }
     }
 
@@ -50,6 +111,8 @@ extension BrowserWindowController {
             rootView.showZoom(AgentChatZoom.step(direction), overAgentPane: isBeside)
         case .artifact(let surface):
             rootView.showZoom(surface.stepZoom(direction))
+        case .card(let card):
+            ZoomIndicatorView.show(zoom: card.stepZoom(direction), in: card, over: card.faceRect)
         case .canvas(let easelID):
             easelCanvas(for: easelID).zoomStep(direction)
         case .page(let tab):
@@ -61,8 +124,7 @@ extension BrowserWindowController {
                 tipZoomed(direction)
             }
         case nil:
-            // (A note or Learn has nothing to zoom, quietly; a window without a tab says so.)
-            if selectedNoteID == nil, !isShowingLearn { AereSound.beep() }
+            break
         }
     }
 }
