@@ -35,6 +35,8 @@ final class RemoteMachineLink {
             RemoteMachines.shared.changed()
         }
     }
+    /// What is said now is heard there. (The line goes a moment before `state` says so.)
+    var hasLine: Bool { state == .on && pipe != nil }
     /// How far the connection is, for the guide's checklist: SSH let it in, and Aere there answered.
     private(set) var hasAnswered = false
     /// The projects as that Mac last said. Nil: not since Aere started here.
@@ -49,6 +51,12 @@ final class RemoteMachineLink {
     private(set) var chatList: [RemoteThread]?
     /// The version of Aere's program there. Nil: a Mac.
     private(set) var linuxProgram: String?
+    /// What that Mac's person allowed this one besides its projects. Nil: an Aere from before that, or not connected since Aere started here.
+    private(set) var grants: RemoteGrantState?
+    /// Its terminals, the oldest first.
+    private(set) var terminals: [RemoteTerminal] = []
+    /// Those that are open here, and its screen.
+    private(set) lazy var bytes = RemoteBytesDesk { [weak self] stream, message in self?.ask(.stream(stream, message)) }
     /// When what is on screen was last true. Nil while it is connected.
     private(set) var staleSince: Date?
     private(set) var chats: [UUID: RemoteChat] = [:]
@@ -366,8 +374,10 @@ final class RemoteMachineLink {
 
     private func settle(_ why: RemoteTrouble) {
         if projects != nil, staleSince == nil { staleSince = Date() }
-        if isOn { RemoteMachines.shared.update(id) { $0.lastSeen = lastHeard } }
+        // (The state first: whoever hears of the other change must not take the line for one that is there.)
+        let wasOn = isOn
         state = .trouble(why)
+        if wasOn { RemoteMachines.shared.update(id) { $0.lastSeen = lastHeard } }
         guard triesAgain(why) else { return finishPresses(Self.unsureProblem) }
         guard setupKey == nil, RemoteMachines.shared.machine(id) != nil else { return }
         // 2, 4, 8 … seconds, then every five minutes.
@@ -410,6 +420,7 @@ final class RemoteMachineLink {
         old?.close()
         RemoteOwnKeyFiles.remove(id)
         keyFiles = nil
+        bytes.lineEnded()
         RemotePages.shared.lineEnded(id)
         RemoteGuests.shared.lineEnded(id)
     }
@@ -551,6 +562,16 @@ final class RemoteMachineLink {
             noteChat(key, change: nil)
         case .done(let id, let problem): finish(id, problem)
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?(.success(folders))
+        case .stream(let stream, let message): bytes.hear(message, on: stream)
+        case .grants(let state):
+            // One that asked and got its yes goes on by itself.
+            grants = state
+            if !state.grants.terminal { terminals = [] }
+            onChange?()
+            RemoteMachines.shared.changed()
+        case .terminals(let list):
+            terminals = RemoteTerminal.list(list)
+            RemoteMachines.shared.changed()
         case .port(let stream, let message): RemotePages.shared.hear(message, on: stream, of: id)
         case .browse(let step, let chat, let agent, let text): RemoteGuests.shared.browse(step, chat: chat, agent: agent, step: text, from: id)
         case .stopBrowsing(let step): RemoteGuests.shared.stop(step, from: id)

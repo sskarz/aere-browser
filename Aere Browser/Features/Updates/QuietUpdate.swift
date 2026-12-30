@@ -192,7 +192,7 @@ final class QuietUpdate {
                     listening: ListenToPage.shared.speakingTabID != nil && ListenToPage.shared.status != .paused,
                     // (An agent that is being updated would be left half there, and the code of a sign-in no longer be good for anything.)
                     downloads: app.engine.downloads.items.contains { $0.status == .inProgress } || !AgentUpdates.running.isEmpty
-                        || RemoteHostSignIns.shared.isBusy,
+                        || RemoteHostSignIns.shared.isBusy || MacTerminals.shared.isBusy,
                     drafts: AgentPaneDrafts.somethingIsUnsent(controllers: panes, remote: remote),
                     working: work.working + panes.count(where: \.isStartPending), questions: work.needsYou,
                     guestsWork: sessions.sessions.values.contains { !ours.contains($0.id) && sessions.clock().timeIntervalSince($0.lastCallAt) < AgentBridgeCLI.idleTimeout },

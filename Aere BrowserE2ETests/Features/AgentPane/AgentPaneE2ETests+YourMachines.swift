@@ -99,7 +99,7 @@ extension AgentPaneE2ETests {
     }
 
     /// Adds "the other Mac" and lets it in.
-    private func addMachine() async throws -> (RemoteMachine, RemoteMachineLink) {
+    func addMachine() async throws -> (RemoteMachine, RemoteMachineLink) {
         let machine = RemoteMachine(name: "mini", address: "mini")
         RemoteMachines.shared.add(machine, link: nil)
         let link = try XCTUnwrap(RemoteMachines.shared.link(machine.id))
@@ -1377,12 +1377,13 @@ extension AgentPaneE2ETests {
     }
 
     /// (iPhone) What the app on a phone says and hears, without the app.
-    private final class Phone {
+    final class Phone {
         let identity: RemoteIdentity
         private(set) var events: [RemoteEvent] = []
         private(set) var code: String?
         private(set) var isIn = false
         private(set) var refusal: RemoteRefusal?
+        var onEvent: ((RemoteEvent) -> Void)?
         /// It goes away before it proves its key.
         var leavesAtTheNumber = false
         private(set) var numbersSeen = 0
@@ -1404,7 +1405,7 @@ extension AgentPaneE2ETests {
             handshake.map { connection?.receive(RemoteWire.line($0.hello)) }
         }
         private func hear(_ line: Data) {
-            if isIn { return RemoteWire.read(RemoteNumbered.self, from: line)?.event.map { events.append($0) } ?? () }
+            if isIn { return RemoteWire.read(RemoteNumbered.self, from: line)?.event.map { events.append($0); onEvent?($0) } ?? () }
             switch RemoteWire.read(RemoteGreeting.self, from: line).flatMap({ handshake?.receive($0) }) {
             case .send(let greeting):
                 numbersSeen += 1
@@ -1648,7 +1649,7 @@ extension AgentPaneE2ETests {
     }
 
     /// A phone that was let in.
-    private func allowedPhone() async throws -> Phone {
+    func allowedPhone() async throws -> Phone {
         let phone = Phone()
         phone.connect()
         _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil && phone.code != nil }

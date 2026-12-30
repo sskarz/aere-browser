@@ -74,6 +74,12 @@ public final class PhoneDemo: @unchecked Sendable {
     private var signedOut: [RemoteSignInOffer] = []
     private var signIn: RemoteSignIn?
 
+    /// This phone was allowed its terminal.
+    private var hasTerminal = false
+    @MainActor private lazy var terminals = PhoneDemoTerminals(folder: { [weak self] in self?.folder(of: $0) }, say: { [weak self] in
+        self?.send(.stream($0, $1))
+    }, saysList: { [weak self] in self?.send(.terminals($0)) })
+
     /// `everyKind`: with the chat that has every picture, video and sound there can be (`PhoneDemoKinds`, only in Debug builds).
     /// `hasUpdate`: with a newer Aere, and a newer Codex (the same). `signedOut`: with agents whose sign-in ended (the same). `talksLong`: an answer
     /// in a chat takes half a minute to come, with steps between its words (the same).
@@ -767,7 +773,40 @@ public final class PhoneDemo: @unchecked Sendable {
             done(press)
             update(ask)
         #endif
+        case .stream(let stream, let message): DispatchQueue.main.async { [self] in MainActor.assumeIsolated { terminals.hear(message, on: stream) } }
+        case .askGrant(let press, let ask):
+            done(press)
+            // Somebody at the pretend Mac says yes.
+            sayGrants(asking: ask)
+            queue.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+                self?.hasTerminal = true
+                self?.sayGrants()
+            }
         default: if let press = request.pressID { done(press) }
+        }
+    }
+
+    /// Its terminals first, as a real one does.
+    private func sayGrants(asking: RemoteGrantAsk? = nil) {
+        let state = RemoteGrantState(RemoteGrants(terminal: hasTerminal), offers: [.terminal], asking: asking), may = hasTerminal
+        DispatchQueue.main.async { [self] in
+            MainActor.assumeIsolated {
+                terminals.mayUse = may
+                let list = terminals.list
+                queue.async { [self] in
+                    if may { line?.send(.terminals(list)) }
+                    line?.send(.grants(state))
+                }
+            }
+        }
+    }
+
+    private func send(_ event: RemoteEvent) { queue.async { [self] in line?.send(event) } }
+
+    /// Where a chat works. (Asked from the main queue, which nothing here waits for.)
+    private func folder(of chat: UUID) -> String? {
+        queue.sync {
+            streams[chat]?.chat.state.folder ?? projects().projects.first { $0.chats.contains { $0.id == chat } }?.folderLine.split(separator: ",").first.map { "~/code/" + $0 }
         }
     }
 
@@ -1043,6 +1082,8 @@ public final class PhoneDemo: @unchecked Sendable {
                     demo.sayUsual()
                     send(.usage(PhoneDemo.limits(of: "claude")))
                     demo.sayUpdate()
+                    DispatchQueue.main.async { [demo] in MainActor.assumeIsolated { demo.terminals.lineEnded() } }
+                    demo.sayGrants()
                 }
             }
         }

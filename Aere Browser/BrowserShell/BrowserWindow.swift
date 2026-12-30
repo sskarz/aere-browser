@@ -329,8 +329,9 @@ final class BrowserWindow: NSWindow {
         }
         if event.type == .keyDown, keyDownInterceptor?(event) == true { return }
         // ⌃⇥ (and, M13b, any ⌃ shortcut without ⌘) is not a key equivalent; catch it before the web view turns it
-        // into focus navigation or text editing.
+        // into focus navigation or text editing. In a terminal only ⌃⇥ is Aere's: the others are the shell's.
         if event.type == .keyDown, event.modifierFlags.contains(.control), !event.modifierFlags.contains(.command),
+           event.keyCode == 48 || !(firstResponder is InkTerminalView),
            let shortcut = BrowserShortcut.match(event) {
             if shortcut.isOfferedToPage, event.isARepeat { return }
             if shortcutHandler?.perform(shortcut) == true {

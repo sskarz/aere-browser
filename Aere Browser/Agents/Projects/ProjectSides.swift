@@ -328,6 +328,8 @@ final class ProjectDeskView: FlippedDrawnView {
     /// Context) whose tab row shares the header's band (design.md "The project page").
     let header = ProjectPageHeaderView(frame: .zero)
     let threadsPanel = ProjectThreadsPanel(frame: .zero)
+    /// (Screen and terminal) The chat's or project's terminals, under the chat.
+    let terminal = TerminalDrawer(frame: .zero)
     /// "Archived · Unarchive" under the header of an archived project.
     let archivedStrip = ProjectArchivedStrip(frame: .zero)
     /// The page is a project's (header and panel); false: a plain chat filling the window.
@@ -400,7 +402,8 @@ final class ProjectDeskView: FlippedDrawnView {
         ScribbleLabels.identify(column, "aere.project.deskTabs", label: "Pages it opened")
         column.addSubview(heading)
         addSubview(column)
-        [header, archivedStrip, threadsPanel].forEach(addSubview)
+        [header, archivedStrip, terminal, threadsPanel].forEach(addSubview)
+        terminal.onHeight = { [weak self] in self?.needsLayout = true }
         refreshVisibility()
     }
 
@@ -536,14 +539,16 @@ final class ProjectDeskView: FlippedDrawnView {
             }
         }
         // (PR C) The viewer takes the room of the pages column.
+        let below = showsOnlyPanel ? 0 : terminal.height(in: max(0, bounds.height - top)), bottom = bounds.height - below
+        terminal.frame = NSRect(x: 0, y: bottom, width: room, height: below)
         let columnWidth = showsColumn && viewer == nil ? min(Self.columnWidth, room * 0.35) : 0
         column.isHidden = columnWidth == 0 || showsOnlyPanel
         if let chatView, chatView.superview === self {
-            chatView.frame = NSRect(x: 0, y: top, width: room - columnWidth, height: max(0, bounds.height - top))
+            chatView.frame = NSRect(x: 0, y: top, width: room - columnWidth, height: max(0, bottom - top))
             (chatView as? AgentPaneView)?.coveredTrailing = threadsPanel.isOverlay ? max(0, chatView.frame.maxX - threadsPanel.frame.minX) : 0
         }
         guard columnWidth > 0 else { return }
-        column.frame = NSRect(x: room - columnWidth, y: top, width: columnWidth, height: max(0, bounds.height - top))
+        column.frame = NSRect(x: room - columnWidth, y: top, width: columnWidth, height: max(0, bottom - top))
         var y: CGFloat = 16
         heading.frame = NSRect(x: 12, y: y, width: columnWidth - 24, height: 14)
         y += 20

@@ -56,6 +56,7 @@ extension BrowserWindowController {
         section.onMachinePlus = { [weak self] machine, button in
             self?.machinePlusMenu(machine).popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
         }
+        section.onMachineTerminal = { [weak self] machine in self?.openMachineTerminal(machine) }
         remote.observer = NotificationCenter.default.addObserver(forName: RemoteMachines.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isClosingWindow else { return }
@@ -137,6 +138,7 @@ extension BrowserWindowController {
         }
         view.onNotice = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .problem) }
         view.onCopied = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .saved) }
+        view.onLeave = { [weak self] in self?.leaveRemoteProject() }
         view.onHelp = { [weak self] help, machine in self?.helpMachine(machine, help) }
         view.onThread = { [weak self] in
             guard let self, let shown = self.remote.view?.shown else { return }
@@ -147,6 +149,9 @@ extension BrowserWindowController {
         remote.view = view
         return view
     }
+
+    /// (Without making the page.)
+    var remoteTerminalPanels: (drawer: TerminalPanel?, page: TerminalPanel?) { (remote.view?.terminal.panel, remote.view?.machinePanel) }
 
     /// A link in a chat of another Mac. "localhost:3000" there is a site of that Mac's.
     private func openRemoteLink(_ url: URL) {
@@ -211,7 +216,8 @@ extension BrowserWindowController {
         }
         return ItemMenu(
             open: open,
-            own: (machine.isLinux == true ? [] : [
+            own: (MachineTerminals.isOffered(by: id) ? [.action(.init("Terminal", "aere.menu.machine.terminal", isEnabled: isOn) { [weak self] in self?.openMachineTerminal(id) })] : [])
+                + (machine.isLinux == true ? [] : [
                 .action(.init("New Chat", "aere.menu.machine.newChat", isEnabled: isOn) { [weak self] in self?.newRemoteChat(on: id) }),
             ]) + [
                 .action(.init("New Project\u{2026}", "aere.menu.machine.newProject", isEnabled: isOn) { [weak self] in self?.newProject(on: id) }),
@@ -248,7 +254,8 @@ extension BrowserWindowController {
                                                 isOpen: open?.machine == machine.id && open?.isPlain == true && open?.thread == chat.id)
             }
             return .init(id: machine.id, name: machine.name, isOn: link?.isOn ?? false, status: status, kind: machine.shownKind, projects: projects, chats: chats,
-                         hasPlus: link?.isOn == true, isFolded: MachineFolds.contains(machine.id), showsAll: remote.showsAllChats.contains(machine.id))
+                         hasPlus: link?.isOn == true, hasTerminal: link?.isOn == true && MachineTerminals.isOffered(by: machine.id),
+                         isOpen: open?.machine == machine.id && open?.isMachine == true, isFolded: MachineFolds.contains(machine.id), showsAll: remote.showsAllChats.contains(machine.id))
         }
     }
 

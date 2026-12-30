@@ -42,6 +42,7 @@ struct SettingsScreen: View {
             SettingsPaper(title: "Settings") {
                 SettingsGroup(title: "This iPhone") {
                     OwnerSwitch().padding(.vertical, 10)
+                    if links.contains(where: \.hasTerminal) { OwnerSwitch(isForTerminals: true).padding(.vertical, 10) }
                     if links.count == 1 { ForEach(alerting) { AlertSwitch(link: $0).padding(.vertical, 10) } }
                 }
                 if links.count > 1, !alerting.isEmpty {
@@ -64,6 +65,7 @@ struct SettingsScreen: View {
             }
             .motion(value: links.map(\.id))
             .motion(value: alerting.map(\.id))
+            .motion(value: links.contains(where: \.hasTerminal))
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(for: SettingsPage.self) { page in
                 // (Taken off, on this page or by that Mac: there is nothing more to show of it.)
