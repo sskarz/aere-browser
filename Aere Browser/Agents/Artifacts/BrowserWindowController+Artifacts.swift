@@ -109,9 +109,15 @@ extension BrowserWindowController {
             return true
         }
         // A design's canvas ends what it is in the middle of first (typing, a tool, what is picked), and says when nothing is left.
-        if let web = viewer.surface.canvas?.view, (window?.firstResponder as? NSView)?.isDescendant(of: web) == true { return false }
+        if designTakesEscape { return false }
         if viewer.isRenaming { viewer.endRename(commit: false) } else { closeArtifactViewer() }
         return true
+    }
+
+    /// The keyboard is in a design's canvas: Esc is for it, not for what lies around it.
+    var designTakesEscape: Bool {
+        guard let web = artifactViewer?.surface.canvas?.view else { return false }
+        return (window?.firstResponder as? NSView)?.isDescendant(of: web) == true
     }
 
     // MARK: Renaming and deleting

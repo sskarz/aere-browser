@@ -68,7 +68,7 @@ enum ArtifactDesignComments {
     private static var waiting: [UUID: [UUID: (artifact: UUID, text: String, before: Int)]] = [:]
     static let answerCharacters = 600
 
-    /// The highest number given on an artifact, also to comments that are resolved: the chat still has those.
+    /// The highest number given on an artifact while Aere runs, also to comments that are resolved: the chat still has those.
     private static var highest: [UUID: Int] = [:]
 
     static func resetForTests() { (waiting, highest) = ([:], [:]) }

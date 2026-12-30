@@ -329,7 +329,7 @@
   let version = 0, seen = null;
   /// The app takes what there is while the person writes in a field: it counts so far, and the field stays under their hands.
   let held = null;
-  const flush = () => { const el = it.field && document.activeElement; it.finish(); it.flush(); held = el && root.contains(el) ? { el, undone: it.next.length } : null; };
+  const flush = () => { const el = it.field && document.activeElement; it.finish(); it.flush(); if (el && root.contains(el)) held = { el, undone: it.next.length }; else if (held?.el !== document.activeElement) held = null; };
   root.addEventListener('focusout', (event) => { if (held?.el === event.target) { held = null; it.draw(); } });
   const versionOf = () => {
     const isUsed = panel.contains(document.activeElement) && ['TEXTAREA', 'INPUT'].includes(document.activeElement.tagName) && it.step;
@@ -357,10 +357,6 @@
     comment.answer ? said(comment.by || 'Agent', comment.answer) : comment.state === 'sent' ? Object.assign(make('p', 'wv', { 'aria-label': 'Working' }), { innerHTML: it.wave }) : comment.problem ? make('p', 'pr', {}, comment.problem) : null,
     make('div', 'ta', {}, comment.state === 'open' ? button('comment.send', 'Send', 'Send', () => send({ comment: { send: comment.id } }), 'press') : null,
       button('comment.resolve', 'Resolve', [icon('check', 15, 1.9), 'Resolve'], () => { it.openComment = null; send({ comment: { resolve: comment.id } }); it.draw(); }, 'press soft'))];
-  /// (A number isn't given again when its comment is resolved: the chat still has it.)
-  let highest = 0;
-  const nextNumber = () => highest + 1;
-  it.changed(() => { highest = Math.max(highest, ...it.comments.map((comment) => comment.number)); });
   /// What is written in a new comment: the words, and the two buttons. On a phone Return begins a line.
   const writing = () => {
     const field = make('textarea', it.isPhone ? 'wt' : '', { rows: '2', 'aria-label': 'Comment', 'data-id': 'comment.words', placeholder: 'What should change?', maxlength: '2000' });
@@ -385,7 +381,7 @@
     if (!draftEl || draftEl.draft !== it.draft) {
       draftEl?.remove();
       const draft = it.draft, { field, parts } = it.isPhone ? {} : writing();
-      draftEl = make('div', 'pin ui top', {}, make('span', 'pn', {}, String(nextNumber())), parts && make('div', 'th', {}, ...parts));
+      draftEl = make('div', 'pin ui top', {}, make('span', 'pn'), parts && make('div', 'th', {}, ...parts));
       draftEl.draft = draft;
       over.append(draftEl);
       put(draftEl, placeOf(draft));
@@ -466,6 +462,13 @@
   // MARK: Drawing it all
 
   let inSight = null, aside = null, tall = {};
+  /// A phone's keyboard is up for a field here: the app makes this page shorter for it; where it doesn't, the browser says how much is left.
+  const isCramped = () => {
+    const field = document.activeElement;
+    tall = { width: innerWidth, height: tall.width === innerWidth ? Math.max(tall.height, innerHeight) : innerHeight };
+    it.isCramped = it.isPhone && !!field?.matches('textarea') && root.contains(field) && tall.height - Math.min(innerHeight, window.visualViewport?.height ?? innerHeight) > 150;
+    return it.isCramped;
+  };
   window.visualViewport?.addEventListener('resize', () => { if (it.isPhone) it.draw(); });
   const mark = make('div', 'mark'), hover = make('div', 'mark hov'), words = make('div', 'words'), guides = make('div', 'guides'), rubber = make('div', 'rubber');
   for (const corner of ['tl', 'tr', 'bl', 'br']) mark.append(make('i', corner, { 'data-handle': corner }));
@@ -518,12 +521,9 @@
     const holds = it.isPhone && it.draft ? 'draft' : open ? 'thread' : isPicked ? 'pick' : null;
     if (holds !== sheet.holds) { sheet.holds = holds; for (const draw of [drawDraft, drawThread, drawSheet]) draw.forget(); }
     const isSheet = !!holds;
-    // The keyboard: the app makes this page shorter for it; where it doesn't, the browser says how much is left.
-    const seen = window.visualViewport, field = document.activeElement;
-    tall = { width: innerWidth, height: tall.width === innerWidth ? Math.max(tall.height, innerHeight) : innerHeight };
-    const isTyping = it.isPhone && !!field?.matches('textarea') && root.contains(field) && tall.height - Math.min(innerHeight, seen?.height ?? innerHeight) > 150, isUp = isTyping && sheet.contains(field);
+    const seen = window.visualViewport, isTyping = isCramped(), isUp = isTyping && sheet.contains(document.activeElement);
     // It stands over the app's own bars and leaves little room: only what is typed into stays on the sheet.
-    root.classList.toggle('typing', isTyping);
+    root.classList.toggle('cramped', isTyping);
     if (isSheet && !sheet.parentElement) root.append(sheet.classList.contains('ink') ? sheet : ink(sheet, { radius: 22, seed: 52 }));
     if (holds === 'draft') drawDraft();
     else if (holds === 'thread') drawThread(open);
@@ -535,8 +535,8 @@
       if (isUp && !aside) {
         const top = (seen?.offsetTop ?? 0) + 12, end = sheet.getBoundingClientRect().top - 12, at = it.y;
         const y = r.top < top || r.top + Math.min(r.height, end - top) > end ? at + Math.max(top, (top + end - r.height) / 2) - r.top : at;
-        if (end - top > 40) { if (y !== at) it.setView(it.x, y, it.zoom); aside = { at, y }; }
-      } else if (!isUp && aside) { if (aside.y !== aside.at && it.y === aside.y) it.setView(it.x, aside.at, it.zoom); aside = null; }
+        if (end - top > 40) { if (y !== at) it.setView(it.x, y, it.zoom, false); aside = { at, y }; }
+      } else if (!isUp && aside) { if (aside.y !== aside.at && it.y === aside.y) it.setView(it.x, aside.at, it.zoom, false); aside = null; }
     } else sheet.remove();
     if (holds !== 'pick') inSight = aside = null;
 
@@ -557,7 +557,8 @@
   let last = [0, 0];
   new ResizeObserver(() => {
     const now = [root.clientWidth, root.clientHeight];
-    if (it.isLoaded && it.isFitted) it.fit(); else if (last[0]) it.setView(it.x + (now[0] - last[0]) / 2, it.y, it.zoom, false);
+    isCramped();
+    if (it.isLoaded && it.isFitted) it.refit(); else if (last[0]) it.setView(it.x + (now[0] - last[0]) / 2, it.y, it.zoom, false);
     last = now;
   }).observe(root);
   const first = document.getElementById('aere-state');

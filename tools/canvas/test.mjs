@@ -168,6 +168,7 @@ test('types over words, and bold stays bold', async (lab) => {
 test('Enter types over everything, with several lines', async (lab) => {
   await lab.click('page', 'h1');
   await lab.key('Enter');
+  assert.equal(await lab.js(() => getComputedStyle(document.querySelector('.cv')).cursor), 'text');
   await lab.page.keyboard.type('Slow');
   await lab.key('Enter');
   await lab.page.keyboard.type('mornings');
@@ -357,12 +358,12 @@ test('comments: written, sent, answered, resolved', async (lab) => {
   near((await lab.page.locator('[data-id="pin.1"]').boundingBox()).x, at[0], 3);
   await lab.press('comment.resolve');
   assert.deepEqual((await lab.told('comment')).at(-1), { resolve: 'c1' });
-  // Its number isn't given again.
+  // The next one has no number before the app gives it one.
   await lab.js(() => { aereCanvas.comments([]); aereCanvas.tool('comment'); });
   await lab.settle();
   await lab.page.mouse.click(...at);
   await lab.settle();
-  assert.equal(await lab.page.locator('.pin.top .pn').innerText(), '2');
+  assert.equal(await lab.page.locator('.pin.top .pn').innerText(), '');
 });
 
 test('a new state from the agent keeps the view and what is picked', async (lab) => {
@@ -530,6 +531,24 @@ test('on a phone: the bars stand above the app\'s own, and what is changed stays
   await lab.settle(); await lab.settle();
   near(await lab.js(() => canvas.y), was);
   assert.equal(await parts(), all);
+  // A design seen as a whole keeps its size meanwhile, and is seen as a whole after.
+  await lab.js(() => canvas.fit());
+  await lab.settle();
+  const whole = await lab.js(() => aereCanvas.view());
+  assert.ok(whole.isFitted);
+  await lab.page.locator('.sheet textarea').first().focus();
+  await lab.page.setViewportSize({ width: size.width, height: size.height - 330 });
+  await lab.settle(); await lab.settle();
+  near(await lab.js(() => canvas.zoom), whole.zoom, 0.001);
+  const [here, over] = await lab.js(() => [canvas.rectOfPick().top, document.querySelector('.sheet').getBoundingClientRect().top]);
+  assert.ok(here >= 0 && here < over, `${here} between 0 and ${over}`);
+  await lab.page.locator('.sheet textarea').first().blur();
+  await lab.page.setViewportSize(size);
+  await lab.settle(); await lab.settle();
+  const after = await lab.js(() => aereCanvas.view());
+  assert.ok(after.isFitted);
+  near(after.zoom, whole.zoom, 0.001);
+  near(after.y, whole.y);
 }, { phone: true });
 
 test('typing goes on while the app says something, and a new state waits for its end', async (lab) => {
@@ -576,7 +595,7 @@ test('a note, a name and the panel keep what is typed when the app says somethin
   await words.click();
   await lab.key('Control+a');
   await lab.page.keyboard.type('Take ');
-  await lab.js(() => aereCanvas.flush());
+  await lab.js(() => { aereCanvas.flush(); aereCanvas.flush(); });
   await lab.settle();
   await lab.page.keyboard.type('this one');
   await words.blur();
@@ -610,6 +629,12 @@ test('a colour keeps its place when it is picked, a frame just drawn is only emp
   await lab.settle();
   const [r, wide] = await lab.js(() => [canvas.rectOfPick(), document.querySelector('.cv').clientWidth - canvas.inset]);
   assert.ok(r.left >= 23 && r.left < wide, `${r.left} of ${wide}`);
+  // An agent's page without anything in it says so.
+  for (const page of ['', '<!doctype html><head><style>p { color: red', '<!doctype html><head><script defer src="app.js"></script></head><body></body>']) {
+    await lab.js(([files, design]) => aereCanvas.load({ files, design }), [{ ...files, 'page.html': page }, design]);
+    await lab.settle(); await lab.settle();
+    assert.equal(await lab.js(() => canvas.pages.get('page').state), 'broken', page);
+  }
 });
 
 test('in a narrow window the panel leaves the tools their room', async (lab) => {

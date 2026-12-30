@@ -94,6 +94,8 @@ const canvas = (() => {
     it.setView((width - wide) / 2 - l * zoom, (it.isPhone ? top : top + Math.max(0, (b.height - top - bottom - tall) / 2)) - t * zoom, zoom, false);
     it.isFitted = !only;
   };
+  /// What was in view as a whole stays so. (Not while a phone's keyboard takes half of the screen: what is typed for would shrink.)
+  it.refit = () => { if (it.isFitted && !it.isCramped) it.fit(); };
 
   /// Where an element of a frame is on the screen (within the canvas).
   it.rectOf = (frame, el) => {
@@ -113,9 +115,11 @@ const canvas = (() => {
   const wave = '<svg viewBox="0 0 20 10" aria-hidden="true"><path d="M1 6.5C3 1.500 5 1.500 7 5s4 3.500 6 0 2.500-3 3.500-1.500" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="17.5" cy="4.5" r="1.9" fill="currentColor"/></svg>';
   it.wave = wave;
 
+  /// In every frame a person draws, which is empty until they put something into it.
+  const drawn = '<style>body { margin: 0; min-height: 100vh; background: #fff; color: #161512; font: 16px/1.5 system-ui, sans-serif; }</style>';
   const over1 = (part, frame) => {
     const isMissing = typeof it.files[frame.file] !== 'string', problem = it.problems[frame.file];
-    const state = isMissing ? (it.isWorking ? 'wet' : 'broken') : problem || part.isBlank ? (it.isWorking && !problem ? 'wet' : !problem && part.page.isEmpty ? '' : 'broken') : '';
+    const state = isMissing ? (it.isWorking ? 'wet' : 'broken') : problem || part.isBlank ? (it.isWorking && !problem ? 'wet' : !problem && part.page.isEmpty && it.files[frame.file].includes(drawn) ? '' : 'broken') : '';
     if (part.state === state) return;
     part.state = state;
     part.cover?.remove();
@@ -157,7 +161,7 @@ const canvas = (() => {
         part.isReady = true;
         if (at.height === null) {
           const tall = part.isBlank ? 800 : Math.min(Design.most.side, Math.max(40, page.tall || 800));
-          if (tall !== part.measured) { part.measured = tall; drawFrame(at, true); if (it.isFitted) it.fit(); }
+          if (tall !== part.measured) { part.measured = tall; drawFrame(at, true); it.refit(); }
         }
         over1(part, at);
         it.draw();
@@ -409,7 +413,7 @@ const canvas = (() => {
     const frame = { id: it.freeID('frame'), name: freeName(name), file, x: Math.round(x), y: Math.round(y), width: Math.round(width), height: height === null ? null : Math.round(height) };
     it.change([], () => {
       it.step.added = [file];
-      it.files[file] = text ?? '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<style>body { margin: 0; min-height: 100vh; background: #fff; color: #161512; font: 16px/1.5 system-ui, sans-serif; }</style>\n</head>\n<body></body>\n</html>\n';
+      it.files[file] = text ?? '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' + drawn + '\n</head>\n<body></body>\n</html>\n';
       it.design.frames.push(frame);
       it.show();
     });
@@ -536,7 +540,7 @@ const canvas = (() => {
     it.show();
     if (isNew) for (const { page } of it.pages.values()) page.dial(it.design.dials);
     if (state.view) it.setView(state.view.x, state.view.y, state.view.zoom, !state.view.isFitted);
-    if (isFirst || it.isFitted) { if (!state.view || state.view.isFitted) it.fit(); }
+    if (!state.view || state.view.isFitted) { if (isFirst) it.fit(); else it.refit(); }
     if (isNew) it.setPick(it.canEdit ? pickAt(state.pick ?? way) : null);
     if (state.comments) it.comments = state.comments;
     it.draw();

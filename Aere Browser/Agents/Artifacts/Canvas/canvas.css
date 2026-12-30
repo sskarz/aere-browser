@@ -194,8 +194,8 @@ button { cursor: default; -webkit-tap-highlight-color: transparent; }
 .go { width: 39px; height: 39px; border-radius: 11px; background: var(--ink); color: var(--card); font-size: 20px; font-weight: 600; text-align: center; flex: none; }
 .sheet .th { position: static; width: auto; padding: 0; box-shadow: none; animation: none; background: none; }
 .sheet .th p { font-size: 16px; line-height: 23px; }
-.typing .sheet, .typing .dock { bottom: 14px; }
-.typing .sheet:focus-within :is(.sl, .lb, .sws, .two, .chips, .wt:not(:focus), .askr:not(:focus-within)) { display: none; }
+.cramped .sheet, .cramped .dock { bottom: 14px; }
+.cramped .sheet:focus-within :is(.sl, .lb, .sws, .two, .chips, .wt:not(:focus), .askr:not(:focus-within)) { display: none; }
 .sheet .press { height: 40px; font-size: 16px; padding: 0 16px; }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

@@ -275,6 +275,7 @@ extension AgentPaneE2ETests {
         let hangPid = try XCTUnwrap(try webView(of: hang).value(forKey: "_webProcessIdentifier") as? Int32)
         try await Task.sleep(for: .milliseconds(600))
         let client = try await paneOpenChat(rig, in: controller, window: window)
+        XCTAssertTrue(controller.agentPaneController.chipsOn.isSubset(of: [.part]), "what is picked in a design would, and nothing is")
         XCTAssertTrue(controller.agentPaneController.chipsOn.intersection(controller.agentPaneController.visibleChips).isEmpty, "nothing rides along by default")
         let started = Date()
         try await paneSend("while it hangs", controller: controller, window: window)
