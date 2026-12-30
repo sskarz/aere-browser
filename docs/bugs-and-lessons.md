@@ -7296,3 +7296,30 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Without the copy it is `git branch -d`: git itself refuses when something would be lost. Git's entry of the missing copy is found too when a link leads to the copies (`forgetEntry` resolved the whole path, which Foundation doesn't do for a folder that is gone).
 - **Verification:** `AgentCopyEndUnitTests.testABranchWithCommitsOutlivesItsCopy`.
 - **Lesson:** An answer nobody could look up isn't "no". Where deleting depends on it, take the command that checks for itself.
+
+### 2502. A message that waited on the iPhone answered a later question (2026-12-30)
+- **Area:** Aere Agents on the iPhone; questions in chats
+- **Symptom:** Found in a review. A message written without a line, or with pictures that took a while, reached the Mac after its agent had asked something, and was taken as the answer.
+- **Root Cause:** The Mac went by how long its question had been up (two seconds), not by what the person had seen.
+- **Files / Symbols:** `RemoteRequest.send(asked:)`, `PhoneLink.asked(in:of:)`, `AgentPaneChat.question(forMessageFromAfar:asked:)`.
+- **Fix / Mitigation:** The message says which question was on that screen, "" for none. Older apps say nothing: the two seconds hold for them.
+- **Verification:** `PhoneLinkTests.testAMessageSaysWhatWasAsked`, `AgentPaneQueueUnitTests.testWhatAMessageDoesNotAnswer`.
+- **Lesson:** What a person answers is known only where they wrote it. Send it along instead of guessing it from the time.
+
+### 2503. A coordinator waited for news that never came (2026-12-30)
+- **Area:** Projects, notes to the coordinator
+- **Symptom:** Found in a review. (1) A thread whose agent couldn't start lost the coordinator's message, and the coordinator, told that it was on its way, heard nothing. (2) Notes that came while a coordinator's own questions were open stayed when the person skipped them all.
+- **Root Cause:** Notes are sent when a turn ends. In both cases no turn follows.
+- **Files / Symbols:** `AgentPaneChat.fail`, `AgentPaneChat.sendOpenAnswers`, `ProjectInbox.coordinatorIsBack`.
+- **Fix / Mitigation:** A start that fails tells the coordinator if one of its messages went with it. Skipped questions send what waited.
+- **Verification:** `testTheCoordinatorHearsOfAThreadThatCouldNotStart`, `testNotesReachACoordinatorWhoseQuestionsWereSkipped`.
+- **Lesson:** For everything that is sent "when the turn ends", ask what happens where there is no turn.
+
+### 2504. ⌘Q took the last change of a design with it (2026-12-30)
+- **Area:** Designs; quitting
+- **Symptom:** Found in a review. Words typed in a design less than half a second before ⌘Q were gone.
+- **Root Cause:** The canvas tells the app of changes 450 ms after the last one, and quitting waited only for downloads.
+- **Files / Symbols:** `ArtifactCanvas.saveAllForQuit`, `AereAppDelegate.putWorkAway`.
+- **Fix / Mitigation:** Quitting asks each open design for its last change and waits until it is stored, about four seconds at most.
+- **Verification:** `ArtifactViewerE2ETests.testQuittingWaitsForTheLastChangeOfADesign`.
+- **Lesson:** Whatever saves a moment later needs a place in `putWorkAway`.
