@@ -93,10 +93,8 @@ nonisolated public enum SlidesFile {
         for (k, slide) in slides.enumerated() {
             let number = k + 1
             zip.add("ppt/media/image\(number).png", slide.picture)
-            // (Quick Look keeps pictures by this name alone: under one name, every slide would have the first one's.)
-            let picture = "rId\(number + 1)"
-            add("ppt/slides/_rels/slide\(number).xml.rels", relations([("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"), (picture, "image", "../media/image\(number).png")]))
-            add("ppt/slides/slide\(number).xml", #"<p:sld \#(spaces)><p:cSld name="\#(escape(slide.name))"><p:bg><p:bgPr><a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="\#(picture)"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg><p:spTree>\#(group)"#
+            add("ppt/slides/_rels/slide\(number).xml.rels", relations([("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"), ("rId2", "image", "../media/image\(number).png")]))
+            add("ppt/slides/slide\(number).xml", #"<p:sld \#(spaces)><p:cSld name="\#(escape(slide.name))"><p:bg><p:bgPr><a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="rId2"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg><p:spTree>\#(group)"#
                 + slide.words.enumerated().map { box($0.element, id: $0.offset + 2) }.joined() + "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>")
         }
         return zip.end()
@@ -190,7 +188,7 @@ nonisolated public enum SlidesFile {
     }()
 }
 
-/// A ZIP whose files aren't pressed together (its pictures are already).
+/// A ZIP. Its XML is pressed together: where it isn't, Quick Look gives every slide the first one's picture. (Its pictures are already.)
 nonisolated struct Zip {
     private var data = Data(), list = Data(), count = 0
     private let time: UInt16, day: UInt16
@@ -207,15 +205,15 @@ nonisolated struct Zip {
     }
 
     mutating func add(_ name: String, _ body: Data) {
-        let start = UInt32(data.count), bytes = Data(name.utf8)
+        let start = UInt32(data.count), bytes = Data(name.utf8), pressed = name.hasSuffix(".png") ? nil : Self.pressed(body), stored = pressed ?? body
         var facts = Data()
         // (0x0800: names are UTF-8.)
-        for value in [20, 0x0800, 0, time, day] as [UInt16] { facts.put(value) }
-        for value in [Self.sum(body), UInt32(body.count), UInt32(body.count)] { facts.put(value) }
+        for value in [20, 0x0800, pressed == nil ? 0 : 8, time, day] as [UInt16] { facts.put(value) }
+        for value in [Self.sum(body), UInt32(stored.count), UInt32(body.count)] { facts.put(value) }
         facts.put(UInt16(bytes.count))
         facts.put(0 as UInt16)
         data.put(0x0403_4B50 as UInt32)
-        data += facts + bytes + body
+        data += facts + bytes + stored
         list.put(0x0201_4B50 as UInt32)
         list.put(20 as UInt16)
         list += facts
@@ -224,6 +222,16 @@ nonisolated struct Zip {
         list.put(start)
         list += bytes
         count += 1
+    }
+
+    /// As a ZIP presses it ("deflate"), where this computer can and it gets smaller.
+    private static func pressed(_ body: Data) -> Data? {
+        #if canImport(Darwin)
+        guard let small = try? (body as NSData).compressed(using: .zlib) as Data, small.count < body.count else { return nil }
+        return small
+        #else
+        return nil
+        #endif
     }
 
     func end() -> Data {

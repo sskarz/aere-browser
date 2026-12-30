@@ -59,6 +59,26 @@ test('Nothing changed is nothing written, and one word changes one line', async 
   assert.deepEqual((await lab.told('changed')).map((item) => item.steps > 0), [true, true]);
 });
 
+test('Two changes in one paragraph, and its lines still end where they did', async (lab) => {
+  await lab.mark('The sale runs', 'before');
+  await lab.type('Note: ');
+  await lab.mark('Every kettle', 'after');
+  await lab.type('s');
+  await lab.mark('by a fifth.', 'after');
+  await lab.type(' Tell Ana.');
+  assert.equal(await lab.text(), doc.replace('The sale runs', 'Note: The sale runs').replace('Every kettle', 'Every kettles').replace('by a fifth.', 'by a fifth. Tell Ana.'));
+});
+
+test('Bold is one change, and code is typed as it is', async (lab) => {
+  await lab.mark('by a fifth');
+  await lab.key("ControlOrMeta+b");
+  await lab.text();
+  assert.equal((await lab.told('changed')).at(-1).steps, 1);
+  assert.equal(await lab.js(() => document.querySelector('main').spellcheck), true);
+  await lab.mark('const off', 'after');
+  assert.equal(await lab.js(() => document.querySelector('main').spellcheck), false);
+});
+
 test('Every block is written as it can be read', async (lab) => {
   for (const [words, typed, from, to] of [
     ['Winter sale', '*s', '# Winter sale plan', '# Winter sale\\*s plan'],

@@ -200,16 +200,15 @@ const DocText = (() => {
     const read = (lines) => lines.map((text) => text.slice(isQuote ? text.match(/^> ?/)?.[0].length ?? 0 : 0)).join('\n');
     const old = parts.flatMap(([, , body]) => split(body)), said = split(read(first)), text = read(now), words = [...text.matchAll(/\S+/g)];
     if (old.length !== said.length || !words.length) return now;
-    let same = 0, rest = 0;
-    while (same < said.length && same < words.length && said[same] === words[same][0]) same++;
-    while (rest < said.length && rest < words.length && said.at(-1 - rest) === words.at(-1 - rest)[0]) rest++;
+    const places = said.map(() => -1);
+    paired(words.map(([key]) => ({ key })), said.map((key) => ({ key }))).forEach((was, i) => { if (was !== null) places[was] = i; });
     // Before which word of now a line begins, and what stands before each of them (more than one: empty ones).
-    const begins = new Map(), signs = new Map(), to = (i) => i < same ? i : i >= said.length - rest ? i + words.length - said.length : -1;
+    const begins = new Map(), signs = new Map(), to = (i) => places[i];
     let count = 0, leads = [];
     parts.forEach(([, lead, body], i) => {
       leads.push(lead);
       if (!body) return;
-      const next = to(count), after = count ? to(count - 1) + 1 : 0, at = next >= 0 ? next : words[after] && !/^([-+*]$|[#>|`~]|\p{N}+[.)]$)/u.test(words[after][0]) ? after : 0, isSpaced = i > 0 && parts[i - 1][3].length > 1;
+      const next = count ? to(count) : 0, after = count ? to(count - 1) + 1 : 0, at = next >= 0 ? next : words[after] && !/^([-+*]$|[#>|`~]|\p{N}+[.)]$)/u.test(words[after][0]) ? after : 0, isSpaced = i > 0 && parts[i - 1][3].length > 1;
       if (at > 0 || !count) begins.set(at, { leads, isSpaced });
       count += split(body).length;
       leads = [];
@@ -785,10 +784,13 @@ const DocText = (() => {
     caret(node, at);
   };
 
-  const mark = (name) => { const leaf = leafOf(range()?.startContainer); if (!leaf || leaf.localName === 'pre' || (name === 'bold' && /^(h\d|th)$/.test(leaf.localName))) return; step(); document.execCommand('styleWithCSS', false, false); document.execCommand(name); touched(); };
+  /// WebKit's own way to change what is marked. (It asks `beforeinput` for that, too: not a second time.)
+  let isOurs = false;
+  const command = (name, value) => { isOurs = true; try { document.execCommand(name, false, value); } finally { isOurs = false; } };
+  const mark = (name) => { const leaf = leafOf(range()?.startContainer); if (!leaf || leaf.localName === 'pre' || (name === 'bold' && /^(h\d|th)$/.test(leaf.localName))) return; step(); document.execCommand('styleWithCSS', false, false); command(name); touched(); };
 
   main.addEventListener('beforeinput', (event) => {
-    if (!canEdit) return;
+    if (!canEdit || isOurs) return;
     const kind = event.inputType, found = range();
     const mine = (body, name = null) => { event.preventDefault(); if (body) { step(name); body(); touched(); } };
     if (kind === 'historyUndo') return mine() ?? undo();
@@ -887,7 +889,7 @@ const DocText = (() => {
     closeLink();
     main.focus();
     step();
-    if (el) { el.setAttribute('href', to); delete el.dataset.md; } else document.execCommand('createLink', false, to);
+    if (el) { el.setAttribute('href', to); delete el.dataset.md; } else command('createLink', to);
     touched();
   };
   const unlink = () => { const el = linkNow(); if (!el) return; step(); keepingPlace(() => el.replaceWith(...el.childNodes)); touched(); };
@@ -945,6 +947,9 @@ const DocText = (() => {
     cancelAnimationFrame(waiting);
     waiting = requestAnimationFrame(() => {
       draw();
+      // (Code is typed as it is: no capitals, no corrections.)
+      const at = range()?.startContainer, isCode = !!(at?.nodeType === 3 ? at.parentElement : at)?.closest('pre, code');
+      if (main.spellcheck === isCode) { main.spellcheck = !isCode; main.setAttribute('autocapitalize', isCode ? 'off' : 'sentences'); }
       if (isHeld || link.isOpen) return;
       const part = canEdit && range() && !selection.isCollapsed && selection.toString().trim() ? partNow() : null, now = JSON.stringify(part);
       if (now === picked) return;

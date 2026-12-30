@@ -22,12 +22,22 @@ final class SlidesFileUnitTests: XCTestCase {
         var at = number(end + 16, 4), found: [String: Data] = [:]
         for _ in 0..<number(end + 10, 2) {
             XCTAssertEqual(number(at, 4), 0x0201_4B50)
-            let (sum, size, name, start) = (number(at + 16, 4), number(at + 24, 4), number(at + 28, 2), number(at + 42, 4))
+            let (way, sum, small, size) = (number(at + 10, 2), number(at + 16, 4), number(at + 20, 4), number(at + 24, 4))
+            let (name, start) = (number(at + 28, 2), number(at + 42, 4))
             let body = start + 30 + number(start + 26, 2)
             XCTAssertEqual(number(start, 4), 0x0403_4B50)
-            let data = Data(zip[body..<body + size])
+            var data = Data(zip[body..<body + small])
+            let title = String(decoding: zip[at + 46..<at + 46 + name], as: UTF8.self)
+            #if canImport(Darwin)
+            // (Quick Look shows the first slide's picture on every slide where the XML isn't pressed together.)
+            XCTAssertEqual(way, title.hasSuffix(".png") ? 0 : 8, title)
+            if way == 8 { data = try (data as NSData).decompressed(using: .zlib) as Data }
+            #else
+            XCTAssertEqual(way, 0, title)
+            #endif
+            XCTAssertEqual(data.count, size)
             XCTAssertEqual(Int(Zip.sum(data)), sum)
-            found[String(decoding: zip[at + 46..<at + 46 + name], as: UTF8.self)] = data
+            found[title] = data
             at += 46 + name
         }
         return found
@@ -58,8 +68,6 @@ final class SlidesFileUnitTests: XCTestCase {
             }
         }
         let slide = String(decoding: try XCTUnwrap(all["ppt/slides/slide1.xml"]), as: UTF8.self)
-        XCTAssertTrue(slide.contains(#"r:embed="rId2""#))
-        XCTAssertTrue(String(decoding: try XCTUnwrap(all["ppt/slides/slide2.xml"]), as: UTF8.self).contains(#"r:embed="rId3""#), "a name of its own, for Quick Look")
         XCTAssertTrue(slide.contains("<a:t>Tea &amp; &lt;kettles&gt;</a:t>"))
         XCTAssertTrue(slide.contains(#"sz="5100" b="1""#) && slide.contains(#"spc="-102""#) && slide.contains(#"<a:srgbClr val="12443F"><a:alpha val="50000"/>"#))
         XCTAssertTrue(slide.contains(#"<a:off x="762000" y="685800"/>"#) && slide.contains(#"algn="ctr""#) && slide.contains(#"wrap="none""#))
