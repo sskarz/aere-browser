@@ -27,7 +27,7 @@ extension BrowserWindowController {
     /// a sheet on this window.
     func printPage() {
         commandBar.dismiss()
-        guard let tab = tabForPageOutput(.print), let window, let engine = engine as? WebKitTabEngine else { return }
+        guard let tab = tabForPageOutput(.print), let engine = engine as? WebKitTabEngine else { return }
         let operation: NSPrintOperation
         do {
             operation = try tab.makePrintOperation()
@@ -35,11 +35,19 @@ extension BrowserWindowController {
             finishPageOutput(.print, .refused(Self.pageOutputError(error)))
             return
         }
-        isSavingPage = true
         let request = PrintJobRequest(tabID: tab.id, title: tab.state.displayTitle, url: tab.state.url)
+        runPrint(operation, request: request, engine: engine)
+    }
+
+    /// ⌘P, and a page's own Print button (`PagePrint.swift`).
+    func runPrint(_ operation: NSPrintOperation, request: PrintJobRequest, engine: WebKitTabEngine,
+                  completion: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        guard let window else { return completion(false) }
+        isSavingPage = true
         engine.runPrint(operation, request: request, on: window) { [weak self] ran in
             self?.isSavingPage = false
             self?.finishPageOutput(.print, ran ? .printed : .cancelled)
+            completion(ran)
         }
     }
 

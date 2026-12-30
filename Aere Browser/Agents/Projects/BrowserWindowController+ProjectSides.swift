@@ -113,8 +113,10 @@ extension BrowserWindowController {
     }
 
     /// The window an agent works in behind the person's shows its tabs, and never starts a chat of its own.
-    private var opensOnAgentsPage: Bool {
-        showsAgentsPage(currentSpace) && !AgentSessionManager.shared.windows.isAgentWindow(self)
+    var opensOnAgentsPage: Bool { opensOnAgentsPage(currentSpace) }
+
+    func opensOnAgentsPage(_ space: Space) -> Bool {
+        showsAgentsPage(space) && !AgentSessionManager.shared.windows.isAgentWindow(self)
     }
 
     /// (2026-12-16) Aere opened, a new window, or another Space: on the Agents side the open project's page comes up, or

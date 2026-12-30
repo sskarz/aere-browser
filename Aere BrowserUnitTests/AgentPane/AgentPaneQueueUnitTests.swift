@@ -8,6 +8,13 @@ import XCTest
 /// failure or an ended chat does with what was queued. The rules per harness are in `AgentPaneQueue.swift`.
 @MainActor
 final class AgentPaneQueueUnitTests: AereUnitTestCase {
+    override func setUp() async throws {
+        try await super.setUp()
+        AgentRunSlots.shared.resetForTests()
+        AgentRunSlots.shared.kernelLevelOverride = { .normal }  // (whatever this Mac's memory is like)
+        addTeardownBlock { MainActor.assumeIsolated { AgentRunSlots.shared.resetForTests() } }
+    }
+
     /// An agent whose turns the test ends, that remembers its prompts and steers, and answers steers as told.
     private final class FakeAgent: AgentChatClient, @unchecked Sendable {
         let events: AsyncStream<AgentChatEvent>
@@ -143,6 +150,25 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(chat.entries.last?.kind, .agent(text: "Meanwhile I check the links. All of them work."))
         XCTAssertEqual(chat.entries.filter { if case .agent = $0.kind { true } else { false } }.count, 3)
         XCTAssertEqual(agent.prompts, ["First"], "nothing more to send")
+    }
+
+    /// (Play-test, 2026-12-29: "Appro", "demo added to Play", "ve the card") The person says yes while the agent still writes.
+    func testTheLineOfAnAllowedChangeDoesntCutASentenceInTwo() async throws {
+        let settles = AgentPaneChat.settlesStreamingText
+        AgentPaneChat.settlesStreamingText = true
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneChat.settlesStreamingText = settles } }
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .steeringRequest, agent: agent)
+        // (No such project: the change fails, and its line stands there all the same.)
+        chat.projectSpaceID = UUID()
+        agent.say(.messageChunk("Appro"))
+        let shown = await until { chat.entries.last?.kind == .agent(text: "Appro") }
+        XCTAssertTrue(shown, "\(chat.entries)")
+        chat.makeProjectChange(AgentProjectChange(project: "Shop", instructions: .init(old: "", new: "Use pnpm.")), isAllowed: true)
+        agent.say(.messageChunk("ve the card."))
+        let whole = await until { chat.entries.last?.kind == .agent(text: "Approve the card.") }
+        XCTAssertTrue(whole, "\(chat.entries)")
+        XCTAssertEqual(chat.entries.filter { if case .card = $0.kind { true } else { false } }.count, 1)
     }
 
     /// Cue and the phone's lists tell a turn that went well from one that ended.

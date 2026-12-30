@@ -268,12 +268,14 @@ struct SidebarTests {
 }
 
 struct PageRulesTests {
-    @Test func otherAppsOnlyAfterAPress() {
+    @Test func otherAppsOnlyAfterAPress() throws {
         #expect(PhonePageRules.answer(for: url("https://a.example/"), isTouched: false) == .load)
         #expect(PhonePageRules.answer(for: url("mailto:a@b.example"), isTouched: true) == .ask(url("mailto:a@b.example")))
         #expect(PhonePageRules.answer(for: url("someapp://x"), isTouched: false) == .refuse)
         #expect(PhonePageRules.answer(for: url("FILE:///etc/passwd"), isTouched: true) == .refuse)
         #expect(PhonePageRules.answer(for: nil, isTouched: true) == .refuse)
+        let empty = try #require(URLComponents().url)
+        #expect(PhonePageRules.answer(for: empty, isTouched: false) == .load, "window.open('')")
     }
 
     @Test func otherAppsHandOverWebPagesOnly() {
