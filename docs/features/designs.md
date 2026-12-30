@@ -31,7 +31,6 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 | `../Remote/Host/RemoteHostArtifacts.swift` | What a phone gets of a design, and does to it |
 | `ArtifactPresenter.swift` | Slides on the whole screen |
 | `SlidesFile.swift` (AereAgentKit), `Canvas/slide-words.js` | The PowerPoint file, and the words of a slide for it |
-| `HouseStyle.swift` | The project's house style |
 
 ## The canvas
 
@@ -78,7 +77,7 @@ The person types in a doc right where it is shown. The file stays plain Markdown
 - `create_artifact` with `kind: "design"` or `"slides"`; `update_artifact` with `file` replaces or adds one frame; `edit_artifact` with `file` changes a part, `design.json` included.
 - `read_artifact` with `picture` answers with the frame drawn (or the whole canvas) and what is wrong with it: files that don't load, links that go nowhere, words that are cut off or hard to read.
 - A design opens by itself beside the chat that makes it, only while that chat is on screen and nothing else is open there.
-- **House style:** the ··· menu's "Use as House Style" makes a design the one a project's others follow. `list_artifacts` says which it is, and its colours stand on the canvas.
+- A new design can follow an earlier one: agents read its files (`read_artifact`). There is no button for it (Sanskar, 2026-12-30: what the models can do, they do).
 
 ## The person's words
 

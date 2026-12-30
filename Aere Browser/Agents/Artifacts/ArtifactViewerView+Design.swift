@@ -82,12 +82,6 @@ extension ArtifactViewerView {
             if let view = surface.carried as? [String: Any] { state.merge(["view": view, "pick": view["pick"] ?? NSNull(), "isTheirs": true]) { $1 } }
         }
         canvas.call("aereCanvas.load(state)", ["state": state])
-        if isNew, let project = artifact?.projectID {
-            Task { @MainActor [weak canvas] in
-                let colours = await HouseStyle.colours(of: project)
-                if !colours.isEmpty { canvas?.call("aereCanvas.load({ colours })", ["colours": colours]) }
-            }
-        }
     }
 
     /// Its agent is at it in this very turn: a frame without its page is being drawn, not broken.

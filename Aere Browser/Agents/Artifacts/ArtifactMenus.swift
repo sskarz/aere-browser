@@ -132,12 +132,6 @@ extension ArtifactViewerView {
                             delete: [.init("Delete Artifact", "aere.menu.artifact.delete") { [weak self] in
                                 self?.browser?.deleteArtifact(artifact.id)
                             }])
-        if artifact.kind == .design, let project = artifact.projectID {
-            let isStyle = HouseStyle.isStyle(artifact)
-            menu.own.append(.action(.init(isStyle ? "Stop Using as House Style" : "Use as House Style", "aere.menu.artifact.houseStyle") {
-                HouseStyle.set(isStyle ? nil : artifact.id, of: project)
-            }))
-        }
         let errors = shownErrors
         if !errors.isEmpty {
             let list = newMenu()

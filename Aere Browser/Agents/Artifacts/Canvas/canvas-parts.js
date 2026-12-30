@@ -171,12 +171,12 @@
   // MARK: At what is picked
 
   const ask = () => { send({ ask: it.described() }); };
-  /// The project's colours and the page's. While one thing stays picked they keep their places, whatever it is coloured.
+  /// The page's colours. While one thing stays picked they keep their places, whatever it is coloured.
   let offered = { of: null, all: [] };
   const palette = (frame) => {
-    const of = it.pick?.el ?? it.pick?.frame ?? frame, all = offered.of === of && offered.its === it.colours ? offered.all.slice() : [];
-    for (const colour of [...it.colours, ...(it.pageOf(frame)?.colours() ?? [])]) if (!all.some((item) => isNear(item, colour))) all.push(colour);
-    offered = { of, its: it.colours, all };
+    const of = it.pick?.el ?? it.pick?.frame ?? frame, all = offered.of === of ? offered.all.slice() : [];
+    for (const colour of it.pageOf(frame)?.colours() ?? []) if (!all.some((item) => isNear(item, colour))) all.push(colour);
+    offered = { of, all };
     return all;
   };
   /// Which colour of it a person means: a button's and a box's face, anything else's words.

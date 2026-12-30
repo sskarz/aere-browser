@@ -27,7 +27,7 @@ final class PhoneDesignTests: XCTestCase {
     private func stored(_ version: Int, _ stamp: String, change: UUID? = nil, design: String = "{}", comments: [RemoteDesignComment] = [], isWorking: Bool = false, kind: String = "design") {
         var one = RemoteArtifact(.here)
         (one.title, one.kind, one.version, one.view, one.file) = ("Shop", kind, version, ArtifactRules.canvasFile, "design.json")
-        (one.stamp, one.change, one.comments, one.isWorking, one.colours) = (stamp, change, comments, isWorking, ["#ff0000"])
+        (one.stamp, one.change, one.comments, one.isWorking) = (stamp, change, comments, isWorking)
         mac[\.artifacts] = [sketch: one]
         let state = try! JSONEncoder().encode(RemoteDesignState(["design.json": Data(design.utf8), "home.html": Data("<h1>\(stamp)</h1>".utf8)]))
         mac[\.artifactFiles] = ["\(version)/\(ArtifactRules.designFile)": ("application/json", state)]
@@ -72,7 +72,6 @@ final class PhoneDesignTests: XCTestCase {
         XCTAssertEqual(all["isPhone"] as? Bool, true)
         XCTAssertEqual(all["isStill"] as? Bool, false)
         XCTAssertEqual(all["canEdit"] as? Bool, true)
-        XCTAssertEqual(all["colours"] as? [String], ["#ff0000"])
         XCTAssertEqual((all["comments"] as? [[String: Any]])?.first?["text"] as? String, "Bigger")
         XCTAssertEqual(loaded, [], "its page has it")
         // Nothing new: nothing is said.

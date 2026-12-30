@@ -330,13 +330,15 @@ enum ArtifactMCPTools {
         return "\(artifact.handle) has \(frames.count) \(artifact.kind == .slides ? "slides" : "frames"). Say with file which one content is for: \(frames.prefix(12).map(\.file).joined(separator: ", "))."
     }
 
-    /// The frame that a page goes into (`file`, or nil: the first), if it stands in design.json without a width.
+    /// The frame that a page goes into (`file`, or nil: the first), if nobody gave it a width: only the page can say it.
     private static func awaited(_ artifact: AereArtifact, _ file: String?) async -> [String] {
         let (id, version, storage) = (artifact.id, artifact.latestVersion, AereArtifacts.storage)
         return await Task.detached {
             let data = ArtifactFiles.data(id, version: version, file: ArtifactDesign.file, storage: storage)
             let frames = ArtifactDesign(handedOver: data.map { [ArtifactDesign.file: $0] } ?? [:]).frames
-            return (file.map { file in frames.first { $0.file == file } } ?? frames.first).flatMap { $0.awaitsWidth ? [$0.file] : nil } ?? []
+            guard let file = file ?? frames.first?.file else { return [] }
+            // (A new one is as wide as the last that has a width: without any it is 1280 too.)
+            return frames.first { $0.file == file }?.awaitsWidth ?? frames.allSatisfy(\.awaitsWidth) ? [file] : []
         }.value
     }
 
@@ -452,18 +454,16 @@ enum ArtifactMCPTools {
             }
         }
         let last = min(50, max(1, (arguments["last"] as? NSNumber)?.intValue ?? 20))
-        if let style = items.firstIndex(where: HouseStyle.isStyle) { items.insert(items.remove(at: style), at: 0) }
         items = Array(items.prefix(last))
         guard !items.isEmpty else { return text("No artifacts yet. Make one with create_artifact.") }
         let lines = items.map { artifact -> String in
             let agent = AgentPaneAgentKind(rawValue: artifact.madeByAgent).map { AereAgent(kind: $0).displayName } ?? artifact.madeByAgent
             var line = "\(artifact.handle) · \(artifact.title) · \(artifact.kind.rawValue) · v\(artifact.latestVersion) · by \(artifact.madeBy) (\(agent))"
                 + " · updated \(AgentsSideRowView.ago(artifact.updatedAt)) ago"
-            if HouseStyle.isStyle(artifact) { line += " · this project's house style" }
             if !artifact.summary.isEmpty { line += " · \"\(artifact.summary)\"" }
             return line
         }
-        return text("\(items.count) artifact\(items.count == 1 ? "" : "s"), newest first\(items.first.map(HouseStyle.isStyle) == true ? " after the house style" : ""):\n" + AgentBridgeFormat.untrusted(lines.joined(separator: "\n")))
+        return text("\(items.count) artifact\(items.count == 1 ? "" : "s"), newest first:\n" + AgentBridgeFormat.untrusted(lines.joined(separator: "\n")))
     }
 
     private static func read(_ maker: ArtifactMaker, _ arguments: [String: Any]) async -> [String: Any] {

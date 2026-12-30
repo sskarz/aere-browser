@@ -246,6 +246,14 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
         artifact = try XCTUnwrap(AereArtifacts.list(profileID: profileID).first)
         let design = ArtifactDesign(reading: Data(file(artifact, ArtifactDesign.file, version: artifact.latestVersion).utf8))
         XCTAssertEqual(design.frames.prefix(3).map(\.width), [390, 1_280, 1_280])
+        // A page that isn't listed, beside frames that all wait: nobody gave that one a width either.
+        _ = await run("create_artifact", chat, ["title": "Two", "kind": "design", "content": Self.page])
+        let two = try XCTUnwrap(AereArtifacts.list(profileID: profileID).first { $0.title == "Two" })
+        let old = try XCTUnwrap(self.file(two, ArtifactDesign.file, version: 1).split(separator: "\n").first { $0.contains("page.html") }).description
+        let waits = await run("edit_artifact", chat, ["artifact": "a2", "note": "n", "file": ArtifactDesign.file, "edits": [["old_text": old, "new_text": #"{"file":"pay.html"}"#]]])
+        XCTAssertFalse(waits.isError, waits.text)
+        let new = await run("update_artifact", chat, ["artifact": "a2", "note": "n", "file": "new.html", "content": "<p>New</p>"])
+        XCTAssertTrue(new.text.contains("gives a width: new.html."), new.text)
     }
 
     func testThePictureOfAFrameSaysWhatIsWrong() async throws {
@@ -482,6 +490,5 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.appendingPathComponent("frames").path).sorted(), ["Cart.png", "Pay.png"])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.appendingPathComponent("pages").path).sorted(), ["cart.html", "pay.html"])
         XCTAssertTrue(try Data(contentsOf: scratch.appendingPathComponent("a.zip")).starts(with: [0x50, 0x4B]))
-        XCTAssertEqual(HouseStyle.colours(in: ArtifactFiles.design(of: artifact.id, version: 1, storage: AereArtifacts.storage)), ["#1f1b16"])
     }
 }

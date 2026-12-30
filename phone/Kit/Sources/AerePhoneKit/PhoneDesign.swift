@@ -197,7 +197,6 @@ public final class PhoneDesign {
     private struct Around: Encodable, Equatable {
         var canEdit: Bool
         var isWorking: Bool
-        var colours: [String]
         var comments: [RemoteDesignComment]
     }
     private struct First: Encodable {
@@ -218,7 +217,7 @@ public final class PhoneDesign {
             load(First(below: below))
         }
         let canEdit = isLatest && link?.changesDesigns == true && link?.mayEditArtifacts(of: project) == true
-        let now = Around(canEdit: canEdit, isWorking: isLatest && about.isWorking == true, colours: about.colours ?? [], comments: isLatest ? about.comments ?? [] : [])
+        let now = Around(canEdit: canEdit, isWorking: isLatest && about.isWorking == true, comments: isLatest ? about.comments ?? [] : [])
         guard now != told else { return }
         let had = Set(told?.comments.map(\.id) ?? [])
         told = now

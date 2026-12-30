@@ -38,7 +38,7 @@ const canvas = (() => {
   const it = {
     root, world, over,
     design: Design.read({}), files: {}, pages: new Map(), notes: new Map(),
-    canEdit: true, isWorking: false, isPhone: false, colours: [], problems: {},
+    canEdit: true, isWorking: false, isPhone: false, problems: {},
     x: 0, y: 0, zoom: 1, loads: 0, tool: 'select', pick: null, hover: null, typing: null, comments: [], draft: null, openComment: null,
     past: [], next: [], step: null, inset: 0, below: 0, isFitted: true,
   };
@@ -551,7 +551,6 @@ const canvas = (() => {
     if (state.isStill !== undefined) { it.isStill = !!state.isStill; document.documentElement.classList.toggle('still', it.isStill); }
     // What the app has over the bottom of it.
     if (state.below !== undefined) { it.below = Number(state.below) || 0; root.style.setProperty('--below', `${it.below}px`); }
-    if (state.colours) it.colours = state.colours.filter(Design.isColour).slice(0, 8);
     if (state.canEdit !== undefined) it.canEdit = !!state.canEdit;
     if (state.isWorking !== undefined) it.isWorking = !!state.isWorking;
     if (state.problems) it.problems = state.problems;
