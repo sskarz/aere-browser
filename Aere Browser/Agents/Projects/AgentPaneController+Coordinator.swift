@@ -110,6 +110,14 @@ extension AgentPaneController {
     /// Whether a saved chat of this agent could be opened here now.
     func canOpen(_ kind: AgentPaneAgentKind) -> Bool { choiceToReopen(kind) != nil }
 
+    /// Where a saved thread goes on. Of one with several folders its agent is told the same ones again. (From what Aere saved, never from
+    /// what is in the workbench now: an agent can put links there.)
+    static func workplace(ofThread record: ProjectChatRecord) -> AgentChatWorkplace {
+        var place = workplace(forResumedFolder: record.cwd)
+        if place.mode == .sameFolder { place.foldersBehind = record.realFolders }
+        return place
+    }
+
     /// Reopens a saved project chat (the coordinator, or a thread asleep since Aere restarted). Nil: its agent isn't set
     /// up here (any more). (2026-12-16) `shows`: the person opened it to read: it rests (no agent
     /// program) until a message goes to it. Out of sight (a message or comment on its way to it) it starts at once.
@@ -128,7 +136,7 @@ extension AgentPaneController {
             guard let found = ProjectCoordinator.workplace(for: project) else { return nil }
             place = found
         } else {
-            place = Self.workplace(forResumedFolder: record.cwd)
+            place = Self.workplace(ofThread: record)
         }
         let resume = record.sessionID.map { AgentPaneResume(id: $0, cwd: record.cwd, title: record.title) }
         let start = AgentProjectStart(spaceID: record.projectID, isCoordinator: record.role == .coordinator,

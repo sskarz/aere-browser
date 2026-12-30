@@ -474,7 +474,8 @@ nonisolated enum AgentWorktrees {
         }
         if prune { await forgetEntry(of: copy, in: project) }
         if let branch = workplace.branch, branch.hasPrefix("aere/"), !state.hasCommits {
-            _ = try? await git(["branch", "-D", branch], in: project, timeout: 10)
+            // (Of a copy that is gone nobody could count the commits: git takes that branch only when nothing is lost with it.)
+            _ = try? await git(["branch", state.exists ? "-D" : "-d", branch], in: project, timeout: 10)
         }
         // The project's holder folder (a workbench, for a workbench's part) goes once it is empty. (Nightly review B9)
         // `rmdir` only: it removes an empty folder and nothing else, so nothing put there meanwhile can go with it.
@@ -490,13 +491,17 @@ nonisolated enum AgentWorktrees {
               !common.isEmpty else { return }
         let entries = URL(fileURLWithPath: common, isDirectory: true).appendingPathComponent("worktrees", isDirectory: true)
         let fm = FileManager.default
-        let target = copy.standardizedFileURL.resolvingSymlinksInPath().path
+        // (The folder is gone, and Foundation resolves no links in the path of one: the folder it was in is still there.)
+        func real(_ folder: URL) -> String {
+            let folder = folder.standardizedFileURL
+            return folder.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(folder.lastPathComponent).path
+        }
+        let target = real(copy)
         guard let ids = try? fm.contentsOfDirectory(at: entries, includingPropertiesForKeys: nil) else { return }
         for entry in ids {
             guard let pointer = try? String(contentsOf: entry.appendingPathComponent("gitdir"), encoding: .utf8) else { continue }
             let gitFile = URL(fileURLWithPath: pointer.trimmingCharacters(in: .whitespacesAndNewlines))
-            let folder = gitFile.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
-            if folder == target, !fm.fileExists(atPath: gitFile.path) {
+            if real(gitFile.deletingLastPathComponent()) == target, !fm.fileExists(atPath: gitFile.path) {
                 try? fm.removeItem(at: entry)
             }
         }
@@ -515,6 +520,13 @@ nonisolated enum AgentWorktrees {
         guard isAereCopy(url) else { return false }
         let base = root.standardizedFileURL.resolvingSymlinksInPath().path + "/"
         return url.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(base)
+    }
+
+    /// Whether a folder among the copies is where Aere made it, with no link in its place or on the way to it. (Of a folder elsewhere: yes.)
+    static func isInItsPlace(_ url: URL) -> Bool {
+        guard isAereCopy(url) else { return true }
+        let below = url.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count)
+        return url.standardizedFileURL.resolvingSymlinksInPath().path == root.standardizedFileURL.resolvingSymlinksInPath().path + below
     }
 
     /// The `.git` folder shared by the worktrees of the project that holds `folder` (it or a folder above it), read from
