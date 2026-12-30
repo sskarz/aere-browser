@@ -796,7 +796,9 @@ final class DownloadCenter: NSObject {
         for taken in ids.compactMap({ takenOff[$0] }) {
             let item = taken.item
             if taken.isTrashing, let file = item.destination {
-                guard fileIsUnchanged(item), (try? moveToTrash(file)) != nil else {
+                // (The person was quicker. With its folder gone too, its disk may only be away.)
+                let isTakenAway = Self.file(of: item) == .gone && FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path)
+                guard isTakenAway || fileIsUnchanged(item) && (try? moveToTrash(file)) != nil else {
                     kept.append(item)
                     continue
                 }
@@ -1119,11 +1121,27 @@ final class DownloadCenter: NSObject {
     /// (Tidy Downloads) Renames finished downloads when the user switched that on (a no-op otherwise).
     @ObservationIgnored private(set) lazy var tidier = DownloadTidier(center: self)
 
-    /// (Tidy Downloads) Whether `item`'s file is still the one that finished: there, regular, same size, date and inode.
-    func fileIsUnchanged(_ item: DownloadItem) -> Bool {
-        guard item.status == .finished, let destination = item.destination, let signature = item.finishedSignature else { return false }
-        return FileSignature(of: destination) == signature
+    /// What is where a download was saved.
+    enum FileNow {
+        /// It never finished, so there is no file.
+        case never
+        /// The file as it was saved.
+        case same
+        /// The person changed it, or another file has its name now. Removing the download leaves it alone.
+        case other
+        /// It was moved, renamed or deleted, or its disk is away.
+        case gone
     }
+
+    static func file(of item: DownloadItem) -> FileNow {
+        guard item.status == .finished, let destination = item.destination else { return .never }
+        if let signature = item.finishedSignature, FileSignature(of: destination) == signature { return .same }
+        var info = stat()
+        return lstat(destination.path, &info) != 0 && [ENOENT, ENOTDIR].contains(errno) ? .gone : .other
+    }
+
+    /// (Tidy Downloads) Whether `item`'s file is still the one that finished: there, regular, same size, date and inode.
+    func fileIsUnchanged(_ item: DownloadItem) -> Bool { Self.file(of: item) == .same }
 
     /// (Tidy Downloads) Renames the finished file of `item` to `name` (a file name, made safe and unique here) in the same
     /// folder. Atomic and never replaces anything (`RENAME_EXCL`). False, with nothing changed, when the file was

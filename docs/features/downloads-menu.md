@@ -10,7 +10,7 @@ picked "One button": the sidebar's shelf button opens this menu, and the Library
   Library, and + ▸ Downloads to its Downloads.
 - **Five downloads**, the newest first. Those still on their way are always among them, however many came after
   (`RecentDownloadsCard.recent`). The rows are the Library's (`Features/Library/DownloadRows.swift`): open, Show in Finder, pause, go on,
-  try again, take off with Undo, the same right-click menu, dragging the file out.
+  try again, take off (its file goes to the Trash) with Undo, the same right-click menu, dragging the file out.
 - **Below them** "Library" (`aere.downloadsMenu.library`) and the downloads folder (`aere.downloadsMenu.openFolder`).
 - Opening a file, Finder or the Library closes it. So do Esc, a click beside it, taking off its last row and folding the sidebar away.
   ↓ goes into the rows.

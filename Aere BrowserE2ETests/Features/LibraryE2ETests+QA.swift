@@ -731,6 +731,7 @@ extension LibraryE2ETests {
         XCTAssertEqual(engine.downloads.openedURLs.count, opened)
         XCTAssertTrue(driver.pressElement(identifier: "aere.libraryRemoveButton.downloads.\(item.id.uuidString)", in: window))
         XCTAssertTrue(engine.downloads.items.isEmpty)
+        XCTAssertEqual(browser.undoToasts.last?.message, "Removed “\(item.displayName)” from the list", "There is no file to speak of")
         browser.dismissOverlay()
     }
 
