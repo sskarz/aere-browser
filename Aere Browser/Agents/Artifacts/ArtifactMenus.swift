@@ -97,11 +97,6 @@ extension ArtifactViewerView {
             item.isEnabled = !(format.needsView && artifact.kind != .image && !artifact.kind.isDesign) || surface.webView != nil
         }
         menu.addItem(.separator())
-        if artifact.kind == .design, let browser, !browser.isIncognito {
-            menu.addAction("Build This…", "aere.menu.artifact.build") { [weak self, weak browser] in
-                browser?.buildDesign(artifact, version: self?.followsLatest == false ? shown : nil, picked: self?.pickedFrame?.file)
-            }
-        }
         menu.addAction("Show in Finder", "aere.menu.artifact.reveal") { ArtifactExport.reveal(artifact, version: shown) }
         return menu
     }

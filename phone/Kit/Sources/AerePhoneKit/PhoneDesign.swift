@@ -45,7 +45,6 @@ public final class PhoneDesign {
     @ObservationIgnored private var told: Around?
     /// The comment just written: it opens once that Mac has it.
     @ObservationIgnored private var written: String?
-    /// "a4": what agents call it.
 
     public init(_ link: PhoneLink, _ artifact: PhoneArtifact, of project: UUID, version: Int, isLatest: Bool = true) {
         (self.link, self.artifact, self.project, self.version, self.isLatest, known) = (link, artifact, project, version, isLatest, "")

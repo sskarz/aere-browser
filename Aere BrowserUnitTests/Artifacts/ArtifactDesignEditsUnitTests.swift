@@ -327,12 +327,6 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
     func testWhatAThreadThatBuildsADesignIsTold() async throws {
         let artifact = try await make()
         let frames = ArtifactDesign(reading: Data(file(artifact, ArtifactDesign.file, version: 1).utf8)).frames
-        let sheet = ArtifactBuildSheetView(frames: frames, picked: "pay.html", projects: [], project: nil, hasChat: true, agents: [.codex])
-        XCTAssertEqual(sheet.picked.map(\.file), ["pay.html"])
-        XCTAssertTrue(sheet.startButton.isEnabled, "in its own chat")
-        sheet.boxes[1].state = .off
-        sheet.boxes[1].sendAction(sheet.boxes[1].action, to: sheet.boxes[1].target)
-        XCTAssertFalse(sheet.startButton.isEnabled)
         XCTAssertEqual(ArtifactBuildChoice.task(artifact, version: 1, frames: [frames[1]], isAll: false),
                        "Build the design a1 · “Shop” (v1) for real in this project: the frame “Pay” (“pay.html”). Read each with read_artifact, and look at it with picture. "
                            + "Follow it closely, with what the project already uses.")

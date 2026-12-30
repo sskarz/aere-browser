@@ -25,7 +25,7 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 | `ArtifactViewerView+Design.swift` | What the canvas and the viewer tell each other; Play |
 | `ArtifactDesignEdits.swift` | Versions: sittings, turns, joining |
 | `ArtifactDesignComments.swift` | Comments and their answers |
-| `ArtifactBuildSheet.swift` | Build This… |
+| `ArtifactBuild.swift` | A thread that builds a design, asked for by an older phone |
 | `ArtifactDrawing.swift` | A design drawn out of sight: pictures for agents and files, and what is wrong with a frame |
 | `ArtifactDesignExport.swift` | PNG, a folder of PNGs, PDF (a page for each frame), HTML, ZIP |
 | `../Remote/Host/RemoteHostArtifacts.swift` | What a phone gets of a design, and does to it |
@@ -89,9 +89,9 @@ The person types in a doc right where it is shown. The file stays plain Markdown
 
 One frame as the real page, in the artifacts' own strict view, with its scripts. Links to other frames go there; every other link asks as in any artifact. Esc or the button ends it.
 
-## Build This…
+## Building a design
 
-Share ▾ › Build This… starts a thread with the frames that are picked, in a project and with an agent the person chooses. The thread's first message names the design and its frames. A project's agents read only that project's artifacts, so a design goes into another project as a copy. Outside projects the design's own chat can build it.
+The person says it in the chat ("build this", with frames picked or not): what is picked goes along with the message, and the agent reads the design's files. There is no button for it (Sanskar, 2026-12-30: what the models can do, they do). A phone from before that still asks for it by its own request (`RemoteDesignEdit.build`), and the Mac starts the thread (`ArtifactBuildChoice`). An agent reads the designs of its own project or chat only: for another project the person exports it (Share) and hands it over.
 
 ## On the iPhone
 
@@ -100,7 +100,7 @@ The canvas (or a doc's page, `RemoteArtifact.isTypedIn`) is the Mac's own page, 
 - **`PhoneDesign`** (AerePhoneKit) hears the canvas and sends one change after the other (`RemoteDesignEdit`), each with the design it was made on, so that the Mac can join it with what an agent changed meanwhile. `RemoteArtifact.stamp` names what a version holds by now, `change` whose change made it: its own is on the canvas already, anything else is loaded into it in place. A change that couldn't be saved goes with the next one, or when the Mac is back, also when the screen has gone by then.
 - **On screen:** a message field, Play and Comment stand at the bottom; what is picked, its look and a comment open in a sheet there. While the Mac is away the design is only looked at.
 - **Play** (`PlayScreen`) is one frame as the real page, under an artifact page's rules, on the whole screen. Its links lead to the design's other frames and nowhere else. A frame drawn wider than the screen is fitted to it.
-- **Share** gives PNG (slides: PowerPoint), PDF and ZIP, made by the Mac (`ArtifactRules.exportFile`). **Build This…** is in the menu that holding the title or its card opens.
+- **Share** gives PNG (slides: PowerPoint), PDF and ZIP, made by the Mac (`ArtifactRules.exportFile`).
 - A Mac says that it takes changes (`RemoteProjects.changesDesigns`). With an older one a design can't be changed from the phone.
 
 ## Tests
