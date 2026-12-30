@@ -27,14 +27,18 @@ final class ScreenHands {
         if let known, now - known.at < 1 { return known.isAllowed }
         // (Not `CGPreflightPostEventAccess`: it keeps the answer Aere started with, whatever the person changes in System Settings meanwhile.)
         let isAllowed = AXIsProcessTrusted()
+        let isNew = isAllowed && known?.isAllowed == false
         known = (now, isAllowed)
+        if isNew { letGoOfLeftovers() }
         return isAllowed
     }
     private static var known: (at: TimeInterval, isAllowed: Bool)?
-    /// macOS asks the person at this Mac, once: right after they allowed it, not when the device comes.
+    /// macOS asks the person at this Mac, once while Aere runs: right after they allowed it, not when the device comes.
     /// (`CGRequestPostEventAccess` asks too, but leaves Aere out of what System Settings offers. After this it stands there, on macOS 27.3 behind the +.)
+    private static var hasAsked = false
     static func askSystem() {
-        guard !AereLaunchOptions.current.isXCTestHost, !isAllowed else { return }
+        guard !AereLaunchOptions.current.isXCTestHost, !isAllowed, !hasAsked else { return }
+        hasAsked = true
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
 
@@ -50,6 +54,7 @@ final class ScreenHands {
     }
     private static var lastAct: TimeInterval = -10
     static func forgetForTests() { lastAct = -10 }
+    static func crashForTests() { down = [:] }
     static func isFromAfar(_ event: NSEvent?) -> Bool { event?.cgEvent?.getIntegerValueField(.eventSourceUserData) == mark }
 
     /// (Tests) What would be done, instead of doing it.
@@ -126,27 +131,31 @@ final class ScreenHands {
 
     // MARK: After a crash
 
-    /// Which buttons are down for a device, and the four keys that go with others: an Aere that crashes can't let go of them, and macOS doesn't.
+    /// Which buttons are down for the devices, and the four keys that go with others: an Aere that crashes can't let go of them, and macOS doesn't.
     private static let heldKey = "aere.screen.held"
-    private var noted = RemoteHandsHeld()
+    private static var down: [ObjectIdentifier: RemoteHandsHeld] = [:]
     private func note() {
-        let now = rule.held
-        guard now != noted, Self.onAct == nil else { return }
-        noted = now
-        let defaults = AereSettings.shared.defaults
-        if now.isEmpty { defaults.removeObject(forKey: Self.heldKey) } else { defaults.set(try? JSONEncoder().encode(now), forKey: Self.heldKey) }
+        let id = ObjectIdentifier(self), now = rule.held
+        guard now != Self.down[id] ?? RemoteHandsHeld() else { return }
+        Self.down[id] = now.isEmpty ? nil : now
+        // (Without macOS' yes nothing was let go: it stays noted until there is one.)
+        guard Self.isAllowed else { return }
+        let defaults = AereSettings.shared.defaults, all = Self.down.values
+        guard !all.isEmpty else { return defaults.removeObject(forKey: Self.heldKey) }
+        let held = RemoteHandsHeld(buttons: RemoteButton.allCases.filter { button in all.contains { $0.buttons.contains(button) } }, modifiers: all.reduce(into: []) { $0.formUnion($1.modifiers) })
+        defaults.set(try? JSONEncoder().encode(held), forKey: Self.heldKey)
     }
 
-    /// When Aere starts: what the last one still held down is let go.
+    /// When Aere starts, or macOS allows it again: what was still held down is let go.
     static func letGoOfLeftovers() {
         let defaults = AereSettings.shared.defaults
-        guard let data = defaults.data(forKey: heldKey) else { return }
+        guard let data = defaults.data(forKey: heldKey), isAllowed, down.isEmpty else { return }
         defaults.removeObject(forKey: heldKey)
         guard let held = try? JSONDecoder().decode(RemoteHandsHeld.self, from: data) else { return }
         let hands = ScreenHands(), at = CGEvent(source: nil)?.location ?? .zero
         for button in held.buttons { hands.act(.button(button, isDown: false, count: 1, at: RemotePoint(at.x, at.y))) }
         hands.held = held.modifiers
-        hands.act(.modifiers([]))
+        if !held.modifiers.isEmpty { hands.act(.modifiers([])) }
     }
 
     // MARK: As macOS has them

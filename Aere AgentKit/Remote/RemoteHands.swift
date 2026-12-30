@@ -203,13 +203,14 @@ nonisolated public enum RemoteHandAct: Equatable, Sendable {
     case paste(String, yields: Bool)
 }
 
-/// (On that Mac) The other side may say anything: numbers that are none, a button that is let go twice, a key that stays down for ever.
+/// (On that Mac) What a device holds down there now.
 nonisolated public struct RemoteHandsHeld: Codable, Equatable, Sendable {
     public var buttons: [RemoteButton] = [], modifiers: RemoteModifiers = []
     public var isEmpty: Bool { buttons.isEmpty && modifiers.isEmpty }
     public init(buttons: [RemoteButton] = [], modifiers: RemoteModifiers = []) { (self.buttons, self.modifiers) = (buttons, modifiers) }
 }
 
+/// (On that Mac) The other side may say anything: numbers that are none, a button that is let go twice, a key that stays down for ever.
 nonisolated public struct RemoteHandsRule: Sendable {
     public private(set) var modifiers: RemoteModifiers = []
     private var buttons: [RemoteButton] = [], keys: [Int] = []

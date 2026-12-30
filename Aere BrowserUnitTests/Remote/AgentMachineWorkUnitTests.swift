@@ -475,6 +475,38 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         XCTAssertEqual(answers, [always.option.id, "chat"])
     }
 
+    /// Two devices hold something down when Aere crashes: the next one lets go of both, once macOS lets it.
+    func testWhatWasDownInACrashIsLetGo() {
+        let one = ScreenHands(), other = ScreenHands(), point = RemotePoint(0.5, 0.5)
+        var acts: [RemoteHandAct] = []
+        ScreenHands.onAct = { acts.append($0) }
+        MacScreen.systemForTests = (true, true)
+        addTeardownBlock { MainActor.assumeIsolated {
+            one.letGo()
+            other.letGo()
+            ScreenHands.onAct = nil
+            MacScreen.systemForTests = nil
+            ScreenHands.forgetForTests()
+        } }
+        ScreenHands.letGoOfLeftovers()
+        XCTAssertEqual(acts, [], "nothing was down")
+        one.heed([.modifiers(.command), .key(8, isDown: true)], on: CGMainDisplayID())
+        other.heed([.button(.right, isDown: true, count: 1, at: point), .button(.right, isDown: false, count: 1, at: point), .button(.left, isDown: true, count: 1, at: point)], on: CGMainDisplayID())
+        acts = []
+        ScreenHands.crashForTests()
+        MacScreen.systemForTests = (true, false)
+        ScreenHands.letGoOfLeftovers()
+        XCTAssertEqual(acts, [], "macOS would ignore it")
+        MacScreen.systemForTests = (true, true)
+        ScreenHands.letGoOfLeftovers()
+        XCTAssertEqual(acts.count, 2, "\(acts)")
+        guard case .button(.left, isDown: false, count: 1, at: _)? = acts.first else { return XCTFail("\(acts)") }
+        XCTAssertEqual(acts.last, .modifiers([]))
+        acts = []
+        ScreenHands.letGoOfLeftovers()
+        XCTAssertEqual(acts, [], "once")
+    }
+
     /// What a device may is made more only by the person here, and less by whoever presses: VoiceOver presses as a program does.
     func testLessIsAlwaysAllowedAndMoreIsnt() {
         let hands = ScreenHands(), picker = RemoteGrantPicker(.screen, id: "test")

@@ -33,7 +33,7 @@ at every message, Touch ID or Face ID on the device that looks. And:
 5. **Neither side can wear the other out**: a device's wishes are heeded a few times in a second, and it opens the screen five times in ten seconds at most; a page
    that can't draw as fast as pictures come throws them away and asks for a whole one.
 6. **Control is a yes of its own** (`RemoteScreenGrant.control`), looked up at every word of the pointer and keys, and never part of a yes to look. macOS has
-   to allow both, seeing and pressing; it asks at that Mac, right after the person said yes there. It asks once, so what is still missing stands in Settings ▸
+   to allow both, seeing and pressing; it asks at that Mac, right after the person said yes there. It asks once while Aere runs, so what is still missing stands in Settings ▸
    Your Machines, with the way to System Settings. A yes to pressing counts at once (`AXIsProcessTrusted`), one to seeing once Aere is reopened, which macOS
    offers. At the first look macOS also asks at that Mac whether Aere may go past its window picker; the picture runs meanwhile.
 7. **Only on what is seen**: a press counts while pictures of that display come and the line and pill are there, on that display only (`MacScreen.use`).

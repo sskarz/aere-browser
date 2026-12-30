@@ -138,9 +138,10 @@ struct ScreenPage: View {
     /// that, so the clock comes first, and then the picture glides back below it.
     private func turn(to bend: CGRect?) {
         turning?.cancel()
+        // (Also when it is folded again before the glide began.)
+        if screen.hasHalf != (bend != nil) { withAnimation(.easeInOut(duration: bend == nil ? 0.2 : 0.1)) { screen.hasHalf = bend != nil } }
         guard bend != half else { return }
         let glide = isCalm ? Animation.fade : Feel.quiet.animation
-        withAnimation(.easeInOut(duration: bend == nil ? 0.2 : 0.1)) { screen.hasHalf = bend != nil }
         if bend != nil { return withAnimation(glide) { half = bend } }
         turning = Task {
             try? await Task.sleep(for: .milliseconds(70))

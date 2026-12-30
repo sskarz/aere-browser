@@ -80,10 +80,11 @@ final class RemoteHostGrants {
         refusals[device] = nil
         // They answered it that way.
         if asking?.device == device { settle() }
+        let had = self.grants(of: device).screen
         sign(device, grants)
         if !grants.terminal { MacTerminals.shared.closeAll(of: device) }
         if grants.screen != .off { MacScreen.askSystem() }
-        if grants.screen == .control { ScreenHands.askSystem() }
+        if grants.screen == .control, had != .control { ScreenHands.askSystem() }
         MacScreen.shared.grantsChanged()
     }
 
