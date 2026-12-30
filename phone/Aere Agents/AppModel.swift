@@ -1079,6 +1079,9 @@ final class AppModel {
     /// And is dark in both looks.
     var isDarkPage: Bool { if case .terminal? = path.last { fillsPage } else { false } }
 
+    /// And has its own way back, and no clock over it.
+    var hasOwnMarks: Bool { fillsPage && path.last.flatMap { screens[$0] }?.hasHalf == true }
+
     /// The terminals of what is on screen come, or go.
     func toggleTerminal() {
         switch path.last {

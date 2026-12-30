@@ -24,6 +24,8 @@ public final class PhoneScreen {
     public private(set) var control = RemoteControlState.off
     /// The person wants to use it, where they may, and not only to see it.
     public private(set) var wantsControl = true
+    /// The picture has the whole upper half of an iPhone Duo that stands half open: no clock and no row of buttons over it.
+    public var hasHalf = false
     /// What fingers and keys do there.
     @ObservationIgnored public private(set) lazy var fingers = PhoneFingers { [weak self] in if let self, wantsControl { sight.does($0) } }
     /// Something was copied there (nil: nothing was selected).

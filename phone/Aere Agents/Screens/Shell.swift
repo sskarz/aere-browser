@@ -94,7 +94,7 @@ struct Shell: View {
             }
             // All of it: beside each other none of them is as wide, and the buttons would be measured from the page's edge.
             .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
-            .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs, hasNames: hasNames, lead: lead, acts: acts).zIndex(4) }
+            .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs, hasNames: hasNames, lead: lead, acts: acts).opacity(app.hasOwnMarks ? 0 : 1).allowsHitTesting(!app.hasOwnMarks).accessibilityHidden(app.hasOwnMarks).zIndex(4) }
             // Until a bar on it is as low as it is without: a finger may pull it down slowly. With a real keyboard only iOS's small bar is there,
             // which stays. (Never at rest: some iPhones keep more room at the bottom than that.)
             .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })
@@ -134,6 +134,7 @@ struct Shell: View {
                 if moves, width == .regular { turning = Task { if !Task.isCancelled { change() } } } else { change() }
             }
         }
+        .statusBarHidden(app.hasOwnMarks)
         // Seen in the bend of a half open phone.
         .background(Color.paper.ignoresSafeArea())
         .onChange(of: app.shown.needs, initial: true) { app.deck.look(at: app.shown.needs) }
@@ -229,7 +230,8 @@ extension Page {
         let canGoBack: Bool
         func body(content: Content) -> some View {
             // On every page: opened from an alert, the first one is never on screen.
-            let swipe = SwipeBack(isOn: canGoBack).accessibilityHidden(true)
+            // (Where a Mac's picture goes to the edge, a finger from there is that Mac's.)
+            let swipe = SwipeBack(isOn: canGoBack && !AppModel.shared.hasOwnMarks).accessibilityHidden(true)
             // What was written for one project never ends up in another.
             content.modifier(KeepsStripFree()).background { swipe }.navigationDestination(for: Page.self) { page in PageView(page: page).id(page).modifier(KeepsStripFree()).background { swipe } }
         }

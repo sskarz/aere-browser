@@ -57,8 +57,12 @@ at every message, Touch ID or Face ID on the device that looks. And:
 | Hold, or tap with two | The other button | The other button |
 | Two fingers | Closer | Scrolls |
 
-⌃, ⌥, ⌘ and ⇧ in the row are held for the next key or tap, and only for that. Half open like a laptop an iPhone Duo has the picture above the bend, and a Mac's
-whole keyboard (`MacKeyboard`, the terminal's too) and the pad below it. The pad is there where the picture leaves room for it (`ScreenPage.padHeight`).
+⌃, ⌥, ⌘ and ⇧ in the row are held for the next key or tap, and only for that. The pad is there where the picture leaves room for it (`ScreenPage.padHeight`).
+
+**Half open like a laptop** an iPhone Duo is one. The picture has the whole upper half (`PhoneScreen.hasHalf`): from edge to edge, without a line, the clock or a row
+of buttons, on black. It stands on the bend and goes into it only where its shape needs the height, so what it leaves free is a strip at the top; close up it fills that
+too. The camera there is under the display, nothing is cut out. Below the bend are a Mac's whole keyboard (`MacKeyboard`, the terminal's too), the pad, and beside the pad the
+way back and the menu, in the same place while the Mac is only seen.
 
 ## How it works
 

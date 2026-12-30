@@ -6,7 +6,8 @@
 //  other displays and its terminals. What is in the way shows in its place (Door.swift), and so does why that Mac has nothing to show.
 //
 //  Where that Mac allows it, it is used too: fingers on the picture, a trackpad under it where there is room, and a row of a Mac's keys. The
-//  button at the top brings the phone's keyboard. Half open like a laptop an iPhone Duo has a Mac's own keyboard and trackpad on its lower half.
+//  button at the top brings the phone's keyboard. Half open like a laptop an iPhone Duo is one: the picture has the whole upper half, from edge to
+//  edge and without the clock, and a Mac's own keyboard, its trackpad and the page's buttons are on the lower one.
 //
 
 import AereAgentKit
@@ -25,6 +26,7 @@ struct ScreenPage: View {
     @State private var stage = ScreenStage()
     private let page: Page
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.colorScheme) private var scheme
 
     init(link: PhoneLink) {
         let screen = PhoneScreen(link)
@@ -38,21 +40,24 @@ struct ScreenPage: View {
 
     var body: some View {
         let obstacle = screen.gate.obstacle, isLive = obstacle == nil && screen.state == .live, shows = isLive || (hasPicture && screen.comesBack)
+        // The bend, once there is a picture for the half above it.
+        let half = shows ? bend : nil
         GeometryReader { space in
-            let pad = bend == nil ? padHeight(in: space.size) : nil, hasMacKeys = bend != nil && screen.isInUse
+            let pad = bend == nil ? padHeight(in: space.size) : nil, hasMacKeys = half != nil && screen.isInUse
             VStack(spacing: 0) {
                 ZStack {
                     // (There from the start: it says how much room there is.)
-                    ScreenBox(screen: screen, stage: stage, isShown: shows, isInUse: screen.isInUse, isWriting: screen.fingers.isWriting, takesKeys: app.fillsPage, hasPicture: $hasPicture, isClose: $isClose)
+                    ScreenBox(screen: screen, stage: stage, isShown: shows, isInUse: screen.isInUse, isWriting: screen.fingers.isWriting, takesKeys: app.fillsPage, bend: half.map { $0.height / 2 }, hasPicture: $hasPicture, isClose: $isClose)
                         .opacity(isLive ? 1 : shows ? 0.45 : 0)
                         .scaleEffect(shows || isCalm ? 1 : 1.04)
                         .allowsHitTesting(isLive)
                         .accessibilityHidden(!isLive)
                         .accessibilityLabel("Screen of \(screen.link.name)")
-                    if shows { if !isLive { LoopMark(side: 24).transition(.opacity) } } else if let obstacle { InTheWay(door: door, obstacle: obstacle, needs: "Its screen needs").transition(.opacity) } else { says.transition(.opacity) }
+                    if shows { if !isLive { LoopMark(side: 24).environment(\.colorScheme, half == nil ? scheme : .dark).transition(.opacity) } } else if let obstacle { InTheWay(door: door, obstacle: obstacle, needs: "Its screen needs").transition(.opacity) } else { says.transition(.opacity) }
                 }
-                .frame(maxWidth: .infinity, minHeight: bend?.minY, maxHeight: bend?.minY ?? .infinity)
-                if let bend, hasMacKeys { lower(half: space.size.height - bend.maxY).padding(.top, bend.height + 12).transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 30))) }
+                .frame(maxWidth: .infinity, minHeight: half?.midY ?? bend?.minY, maxHeight: half?.midY ?? bend?.minY ?? .infinity)
+                .background { Color.black.opacity(half == nil ? 0 : 1) }
+                if let half { lower(isLive, height: space.size.height - half.maxY).padding(.top, half.height / 2 + 12).transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 30))) }
                 if let pad {
                     ScreenPad(screen: screen, stage: stage)
                         .onInk(corner: 22, shadow: 4)
@@ -66,7 +71,7 @@ struct ScreenPage: View {
             }
             .animation(isCalm ? .fade : Feel.quiet.animation, value: pad == nil)
             .frame(maxHeight: .infinity, alignment: .top)
-            .animation(isCalm ? .fade : Feel.quiet.animation, value: bend)
+            .animation(isCalm ? .fade : Feel.quiet.animation, value: half ?? bend)
             .animation(isCalm ? .fade : Feel.quiet.animation, value: hasMacKeys)
             .onChange(of: hasMacKeys, initial: true) { _, hasMacKeys in
                 screen.fingers.hasMacKeys = hasMacKeys
@@ -79,10 +84,12 @@ struct ScreenPage: View {
         .animation(isCalm ? .fade : Feel.quiet.animation, value: isLive)
         .animation(.fade, value: obstacle)
         .animation(.fade, value: screen.state)
-        .safeAreaInset(edge: .bottom, spacing: 0) { below(isLive).animation(isCalm ? .fade : Feel.quiet.animation, value: screen.isInUse) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { below(isLive, isHalf: half != nil).animation(isCalm ? .fade : Feel.quiet.animation, value: screen.isInUse) }
         // (After the row of keys: over the phone's keyboard that would hide the bend.)
         .lyingBend { place, _ in bend = place }
-        .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: name, mark: .pen(.screen), menu: hasMenu ? AnyView(menu) : nil) }
+        .ignoresSafeArea(.container, edges: half == nil ? [] : .top)
+        .safeAreaInset(edge: .top, spacing: 0) { if half == nil { TopLine(title: name, mark: .pen(.screen), menu: hasMenu ? AnyView(menu) : nil).transition(.opacity) } }
+        .onChange(of: half != nil, initial: true) { _, isHalf in withAnimation(.easeInOut(duration: 0.2)) { screen.hasHalf = isHalf } }
         .onPaper()
         .behind(door, paper: .paper) { screen.lock() }
         .onAppear {
@@ -116,46 +123,67 @@ struct ScreenPage: View {
 
     // MARK: Using it
 
-    /// Half open like a laptop: a Mac's keyboard, and its trackpad in the middle under it.
-    private func lower(half: CGFloat) -> some View {
-        let fingers = screen.fingers, keys = min(250, (half - 40) * 0.6)
+    /// Half open like a laptop: a Mac's keyboard, and its trackpad in the middle under it. The page's buttons stand beside that, in the same place
+    /// whether the Mac is used or only seen.
+    private func lower(_ isLive: Bool, height: CGFloat) -> some View {
+        let keys = max(0, min(250, (height - 40) * 0.6))
         return VStack(spacing: 14) {
-            MacKeyboard(held: fingers.held, holder: .init(held: { fingers.held }, tap: { fingers.hold($0) }, down: { fingers.down($0, by: $1) }, up: { fingers.up($0, isCancelled: $1) })) { press, held in
-                switch press {
-                // (⌘⇧Z is Z with both held.)
-                case .letter(let plain, let shown): fingers.type(held.subtracting(.shift).isEmpty ? shown : plain, with: held)
-                case .key(let key): fingers.press(key, with: held)
+            ZStack { if screen.isInUse { keyboard.transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 30))) } }.frame(maxWidth: .infinity).frame(height: keys)
+            HStack(alignment: .top, spacing: 22) {
+                Button { app.goBack() } label: { ownMark(.back) }.buttonStyle(.press).accessibilityLabel("Back")
+                ZStack {
+                    if screen.isInUse {
+                        ScreenPad(screen: screen, stage: stage).onInk(corner: 22, shadow: 4).transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 30)))
+                    } else if isLive { wayToUse.transition(.opacity) }
                 }
+                .frame(maxWidth: 344, maxHeight: .infinity)
+                Menu { menu } label: { ownMark(.more) }.buttonStyle(.press).accessibilityLabel(name).opacity(hasMenu ? 1 : 0).disabled(!hasMenu).accessibilityHidden(!hasMenu)
             }
-            .frame(height: max(0, keys))
-            .padding(.horizontal, 16)
-            ScreenPad(screen: screen, stage: stage).onInk(corner: 22, shadow: 4).frame(maxWidth: 344, maxHeight: .infinity).padding(.bottom, 14)
+            .padding(.bottom, 14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// As those over any other page.
+    private func ownMark(_ icon: PenIcon) -> some View {
+        PenMark(icon, side: 22).foregroundStyle(Color.ink).frame(width: 46, height: 46).onInk(corner: 23, shadow: 3).contentShape(.circle)
+    }
+
+    private var keyboard: some View {
+        let fingers = screen.fingers
+        return MacKeyboard(held: fingers.held, holder: .init(held: { fingers.held }, tap: { fingers.hold($0) }, down: { fingers.down($0, by: $1) }, up: { fingers.up($0, isCancelled: $1) })) { press, held in
+            switch press {
+            // (⌘⇧Z is Z with both held.)
+            case .letter(let plain, let shown): fingers.type(held.subtracting(.shift).isEmpty ? shown : plain, with: held)
+            case .key(let key): fingers.press(key, with: held)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
     /// A Mac's keys; where it is only seen, the way to them.
-    @ViewBuilder private func below(_ isLive: Bool) -> some View {
-        if screen.isInUse, screen.fingers.hasMacKeys {
+    @ViewBuilder private func below(_ isLive: Bool, isHalf: Bool) -> some View {
+        if isHalf {
+            // On the lower half.
         } else if screen.isInUse {
             ScreenKeys(fingers: screen.fingers).transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 30)))
         } else if isLive {
-            VStack(spacing: 10) {
-                if screen.isAsked {
-                    LoopMark(side: 22)
-                    Text("Allow it on \(screen.link.name)").font(.headline2).multilineTextAlignment(.center)
-                } else {
-                    if screen.saidNo { Text("\(screen.link.name) said no.").soft() }
-                    Button { screen.toggleControl() } label: { HStack(spacing: 8) { PenMark(.hand, side: 20); Text(screen.saidNo ? "Ask Again" : "Control") } }.buttonStyle(.inkSmall)
-                }
-            }
-            .foregroundStyle(Color.ink)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 14)
-            .frame(maxWidth: .infinity)
-            .animation(.fade, value: screen.isAsked)
-            .transition(.opacity)
+            wayToUse.padding(.horizontal, 24).padding(.bottom, 14).frame(maxWidth: .infinity).transition(.opacity)
         }
+    }
+
+    private var wayToUse: some View {
+        VStack(spacing: 10) {
+            if screen.isAsked {
+                LoopMark(side: 22)
+                Text("Allow it on \(screen.link.name)").font(.headline2).multilineTextAlignment(.center)
+            } else {
+                if screen.saidNo { Text("\(screen.link.name) said no.").soft() }
+                Button { screen.toggleControl() } label: { HStack(spacing: 8) { PenMark(.hand, side: 20); Text(screen.saidNo ? "Ask Again" : "Control") } }.buttonStyle(.inkSmall)
+            }
+        }
+        .foregroundStyle(Color.ink)
+        .animation(.fade, value: screen.isAsked)
     }
 
     private func paste() {
