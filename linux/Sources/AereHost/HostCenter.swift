@@ -492,6 +492,7 @@ enum HostOut {
         let call = request.toolCall
         ask.tool.detail = call.detail
         ask.tool.input = call.input
+        if RemoteAskText.isHere(call.input ?? call.detail, folder: chat.projectFolder) { ask.isHere = true }
         if call.isInputCut || call.areChangesCut { ask.tool.isCut = true }
         ask.tool.putPlanInDetail()
         return ask

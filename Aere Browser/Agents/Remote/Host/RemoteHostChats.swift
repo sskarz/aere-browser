@@ -140,6 +140,15 @@ enum RemoteHostChats {
 
     static func isOpen(_ project: UUID) -> Bool { AereProjects.project(project).map { !$0.isArchived } ?? false }
 
+    /// The folder that another device names as the chat's place: of a thread with its own copy the project's, and that it has a copy.
+    static func shownFolder(of workplace: AgentChatWorkplace) -> URL? {
+        workplace.folder.flatMap { AereProjects.isScratchFolder($0) || AereProjects.isThreadScratch($0) ? nil : $0 }
+    }
+    /// The folder which that place stands for, where the agent's commands run: in a thread with its own copy never the project's own.
+    static func workingFolder(of workplace: AgentChatWorkplace) -> String? {
+        shownFolder(of: workplace) == nil ? nil : workplace.workingFolder?.path
+    }
+
     /// All of a chat, fitted for the wire.
     static func chat(_ key: UUID) -> RemoteChat? {
         switch find(key) {
@@ -206,12 +215,13 @@ enum RemoteHostChats {
         var closed: String?
         // A message starts it again (`RemoteHostActions.write`), as long as its agent is there.
         if case .failed(let why) = chat.phase, ProjectSpaces.controller(of: chat)?.canOpen(chat.choice.kind) != true { closed = why }
+        let shown = shownFolder(of: chat.workplace)
         var state = RemoteChatState(title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue, agentName: chat.choice.displayName,
                                     isCoordinator: chat.isCoordinator, status: RemoteOut.status(status.kind), line: status.line,
                                     turnSeconds: started.map { max(0, Date().timeIntervalSince($0)) },
                                     turn: started.map { Int($0.timeIntervalSinceReferenceDate * 1000) },
                                     waiting: waiting,
-                                    ask: chat.pendingPermission.map { RemoteOut.ask($0, holdsTurn: !chat.localQuestions.contains($0.id)) },
+                                    ask: chat.pendingPermission.map { RemoteOut.ask($0, holdsTurn: !chat.localQuestions.contains($0.id), folder: workingFolder(of: chat.workplace)) },
                                     asksMore: max(0, chat.permissionQueue.count - 1), closed: closed)
         let held = chat.personQueue.items.map { item in
             item.state == .held && RemoteHostEdits.changesQueue(of: chat)
@@ -221,8 +231,8 @@ enum RemoteHostChats {
         if chat.hasUnseenFinish || chat.turnProblem != nil { state.isUnseen = true }
         if chat.lastTurnWentWell { state.wentWell = true }
         state.steps = RemoteStep.all(chat.plan)
-        if let folder = chat.workplace.folder, !AereProjects.isScratchFolder(folder), !AereProjects.isThreadScratch(folder) {
-            state.folder = RemoteFolderLook.short(folder.path, home: RemoteHostProjects.home)
+        if let shown {
+            state.folder = RemoteFolderLook.short(shown.path, home: RemoteHostProjects.home)
             if chat.workplace.mode == .ownCopy { state.isOwnCopy = true }
         }
         if chat.phase != .closed { state.folders = folders(of: chat) }
