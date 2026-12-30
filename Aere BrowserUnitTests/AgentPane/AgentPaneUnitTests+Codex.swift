@@ -305,6 +305,30 @@ extension AgentPaneUnitTests {
         XCTAssertNil(none, "outside a project Aere leaves Codex's instructions alone")
     }
 
+    /// (Agents on other machines, 2026-12-30) Codex keeps the instructions a chat began with, so what is new goes into the chat itself: as a
+    /// developer's words, without a turn, and not as the person's.
+    func testCodexIsToldSomethingBesideAMessage() async throws {
+        let scratch = try makeScratch()
+        let client = CodexAppServerClient(launch: try fakeLaunch(codex: true, [], scratch: scratch))
+        let log = AgentChatLog(client)
+        _ = try await client.start()
+        do {
+            try await client.tell("Too early.")
+            XCTFail("there is no chat yet")
+        } catch {}
+        _ = try await client.newSession(AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/x/aere", environment: [:])))
+        try await client.tell("There is another Mac.")
+        XCTAssertEqual(log.text, "", "no turn")
+        try await ask(client, "told")
+        let seen = await waitUntil { log.text.contains("told: ") }
+        XCTAssertTrue(seen)
+        let json = try XCTUnwrap(log.text.components(separatedBy: "told: ").last)
+        await client.close()
+        let items = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
+        XCTAssertEqual(items.map { $0["role"] as? String }, ["developer"])
+        XCTAssertEqual((items.first?["content"] as? [[String: String]])?.first, ["type": "input_text", "text": "There is another Mac."])
+    }
+
     /// (Project instructions, 2026-12-22) What the person wrote for the project is sent word for word, between Aere's note and
     /// their own from config.toml; a server that is off in the project is turned off for the thread only when their
     /// settings name it (Codex refuses the thread otherwise).

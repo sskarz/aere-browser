@@ -2858,6 +2858,7 @@ final class AgentPaneChat {
             options.additionalDirectories = workplace.foldersToTell
             options.addedFolders = foldersThere
             options.roleNote = ProjectMCPTools.roleNote(for: handle.id, kind: choice.kind)
+            let macs = ProjectMCPTools.macsLine(for: handle.id, kind: choice.kind)
             // (Project tools, 2026-12-22) The project's own tools; a chat outside a project gets none.
             options.projectServers = ProjectToolStarter.servers(for: projectSpaceID, beside: server)
             give(kit, to: &options, agent: info)
@@ -2971,6 +2972,7 @@ final class AgentPaneChat {
             guard phase == .starting else { return }
             agentSessionID = id
             foldersWereGiven(options.addedFolders, isReopened: reopened)
+            if !reopened, let macs { AgentChatMacs.set(macs, of: id) }
             keepKey(of: id)
             if standsInFor == nil { keepName() }  // (Else with its first message: `remember`.)
             sessionOnDisk = reopened
@@ -3427,6 +3429,15 @@ final class AgentPaneChat {
         }
     }
 
+    /// (Agents on other machines) A Codex chat that goes on hears once of the Macs it doesn't know yet, or that are others now
+    /// (`ProjectMCPTools.macsLine`). A command goes alone, and a Codex that can't be told so goes on without.
+    private func tellOfMacs(_ client: any AgentChatClient, before content: [AgentChatContent]) async {
+        if case .text(let text)? = content.first, text.hasPrefix("/") { return }
+        guard let session = agentSessionID, let line = ProjectMCPTools.macsLine(for: openSessionID, kind: choice.kind), !AgentChatMacs.knows(line, session),
+              (try? await client.tell(line)) != nil else { return }
+        AgentChatMacs.set(line, of: session)
+    }
+
     /// The slot is ours: the turn runs.
     private func runTurn(_ content: [AgentChatContent]) {
         guard phase == .waiting, let client else {
@@ -3479,6 +3490,7 @@ final class AgentPaneChat {
                 await self?.waitForPicks()
                 // (Folders picked since the last message: its agent takes them only between two turns.)
                 let newFolders = await self?.joinFolders(client) ?? []
+                await self?.tellOfMacs(client, before: content)
                 let isInItsMode = await self?.goBackToMode(client) ?? true
                 // (Review) Closed or failed meanwhile: nothing goes (the slot went back with it).
                 guard let chat = self, chat.phase == .running else { return }
@@ -5870,8 +5882,9 @@ final class AgentPaneChat {
 
     /// (Agent experience PR D) A chat ready with `client`, without starting an agent (the unit tests have no workspace).
     /// `info` stands in for what the agent's start would say (how it steers, for the queue tests).
-    func becomeReadyForTests(_ client: any AgentChatClient, info: AgentChatAgentInfo? = nil) {
+    func becomeReadyForTests(_ client: any AgentChatClient, info: AgentChatAgentInfo? = nil, session: String? = nil) {
         attach(client)
+        if let session { agentSessionID = session }
         if let info { agentInfo = info }
         setPhase(.ready)
     }
@@ -6446,6 +6459,7 @@ final class AgentPaneChat {
         guard let earlier = agentSessionID, earlier != id else { return }
         agentSessionID = id
         if unsavedLastChat?.sessionID == earlier { unsavedLastChat?.sessionID = id }
+        if choice.kind == .codex { AgentChatMacs.move(earlier, to: id) }
         AgentPaneRecentChats.move(earlier, to: id, kind: choice.kind)
         if standsInFor == nil { keepName() }
     }

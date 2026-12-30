@@ -16,6 +16,7 @@
 //  - `AgentChatProfiles`: whose logins each chat browses with (#2415). The agent's own list of its chats doesn't know.
 //
 
+import CryptoKit
 import Foundation
 
 /// One id list or map per agent in Aere's defaults.
@@ -129,6 +130,24 @@ enum AgentChatModes {
     /// The agent's own value for the mode.
     static func mode(of sessionID: String, kind: AgentPaneAgentKind) -> String? { facts.value(of: sessionID, kind: kind) }
     static func set(_ mode: String?, of sessionID: String, kind: AgentPaneAgentKind) { facts.set(mode, of: sessionID, kind: kind) }
+    static func clear() { facts.clear() }
+}
+
+/// What a Codex chat was told last of the person's other Macs (`AgentMachineWork.codexLine`): a hash.
+@MainActor
+enum AgentChatMacs {
+    static let defaultsKey = "aere.agentPane.chatMacs"
+    private static let facts = AgentChatFacts(defaultsKey: defaultsKey, maxKept: AgentPaneRecentChats.maxKept * 2)
+
+    private static func print(_ line: String) -> String { SHA256.hash(data: Data(line.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() }
+
+    static func knows(_ line: String, _ sessionID: String) -> Bool { facts.value(of: sessionID, kind: .codex) == print(line) }
+    static func set(_ line: String?, of sessionID: String) { facts.set(line.map(print), of: sessionID, kind: .codex) }
+    /// A session that takes the place of another before anything was said in it.
+    static func move(_ sessionID: String, to other: String) {
+        facts.set(facts.value(of: sessionID, kind: .codex), of: other, kind: .codex)
+        facts.set(nil, of: sessionID, kind: .codex)
+    }
     static func clear() { facts.clear() }
 }
 

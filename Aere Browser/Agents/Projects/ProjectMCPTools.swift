@@ -156,8 +156,14 @@ enum ProjectMCPTools {
     static func roleNote(for id: AgentSessionID?, kind: AgentPaneAgentKind) -> String? {
         guard kind == .codex, !ProjectMemoryTidy.isTidy(id), let id, let chat = ProjectSpaces.chat(withSession: id) else { return nil }
         let role = chat.projectSpaceID == nil ? nil : chat.isCoordinator ? coordinatorNote(answers: ProjectAnswers.isAllowed) : threadNote
-        let parts = [role, AgentMachineWork.shared.codexLine].compactMap { $0 }
+        let parts = [role, macsLine(for: id, kind: kind)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
+
+    /// The end of `roleNote`. Codex (0.180) heeds other instructions in a chat that goes on only once it shortens that, so a chat that
+    /// began before a Mac was connected is told of it by itself, once (`AgentPaneChat.tellOfMacs`).
+    static func macsLine(for id: AgentSessionID?, kind: AgentPaneAgentKind) -> String? {
+        kind == .codex && !ProjectMemoryTidy.isTidy(id) ? AgentMachineWork.shared.codexLine : nil
     }
 
     /// (2026-12-24) With one more sentence while the person lets their projects answer each other (`ProjectAnswers.roleNote`).

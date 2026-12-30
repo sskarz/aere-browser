@@ -1320,6 +1320,12 @@ public actor CodexAppServerClient: AgentChatClient {
         _ = try await request("thread/approveGuardianDeniedAction", params)
     }
 
+    public func tell(_ words: String) async throws {
+        guard let threadID else { throw AgentChatError.notReady("Codex has no chat open yet.") }
+        let item: [String: Any] = ["type": "message", "role": "developer", "content": [["type": "input_text", "text": words]]]
+        _ = try await request("thread/inject_items", ["threadId": threadID, "items": [item]])
+    }
+
     /// (Decision cards) The run's question as a card.
     private func askNext(_ asked: (id: AgentJSON, source: QuestionSource, form: String, run: AgentChatQuestionRun)) {
         let key = "q-\(askRun)-\(nextPermission)"
