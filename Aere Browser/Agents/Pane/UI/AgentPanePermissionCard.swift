@@ -92,7 +92,10 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             showHeld(agentName: agentName, cwd: cwd)
             return
         }
-        if let machine = request.machine { return showMachine(machine) }
+        if let machine = request.machine {
+            showMachine(machine)
+            return
+        }
         // (2026-12-14) Aere's own tools (ask_person, start_thread…) and JSON arguments read as words, not raw JSON.
         let shown = AgentPanePermissionText.present(request.toolCall, agentName: agentName, cwd: cwd)
         let title = shown.title
