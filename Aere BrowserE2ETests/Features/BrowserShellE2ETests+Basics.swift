@@ -309,7 +309,7 @@ extension BrowserShellE2ETests {
         defer { board.releaseGlobally() }
         board.writeObjects([page as NSURL, zip as NSURL])
         let words = try await visibleCenter(of: "#words", in: web), upload = try await visibleCenter(of: "#upload", in: web)
-        let drag = HeldFiles(board: board, window: window, at: try XCTUnwrap(words))
+        let drag = HeldFiles(board: board, window: window, at: web.convert(try XCTUnwrap(words), to: nil))
         XCTAssertEqual(web.draggingEntered(drag), .copy)
         // (WebKit asks the page in between, and then says "not here".)
         try await hold(drag, over: "words", in: web)
@@ -321,7 +321,7 @@ extension BrowserShellE2ETests {
 
         // On an upload box they are the page's.
         browser.selectTab(id: tab.id)
-        drag.draggingLocation = try XCTUnwrap(upload)
+        drag.draggingLocation = web.convert(try XCTUnwrap(upload), to: nil)
         _ = web.draggingEntered(drag)
         try await hold(drag, over: "upload", in: web)
         XCTAssertEqual(web.draggingUpdated(drag), .copy)
