@@ -7374,6 +7374,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** Once in the full suite for beta 58, `testPrefillAndAddressThatSendsNeverDoubleSend` counted two sends for a page that sends its address' question by itself, in prefill mode. By the code Claude and Mistral, the two providers with that mode, would have to start sending by themselves for a person to meet it.
 - **Root Cause:** Aere took a page's own send as one only when it had seen the question in the box before (`sawHolding`). On the busy Mac the page had sent it before Aere's first look, the box was empty, and after `prefillGrace` Aere filled it again and sent it.
 - **Files / Symbols:** `AskAutoSubmitter.run` (`mayHaveGone`), `stepScript`.
-- **Fix / Mitigation:** Before Aere fills an empty box: the question shows on the page, and the page moved on from the opened address or is answering, so it went. An older identical question in a sidebar moves nothing, and Aere still sends.
-- **Verification:** The same test, with a page that sends at once (`quickautosend`) and one with the older question in its sidebar (`sidebar`).
+- **Fix / Mitigation:** Before Aere fills an empty box: where the question stands in the conversation, and the page moved on from the opened address or is answering, it went. An older identical question in a sidebar doesn't count, and Aere still sends.
+- **Verification:** The same test, with a page that sends at once (`quickautosend`) and two with the older question in the sidebar (`sidebar`, `movedsidebar`).
 - **Lesson:** "I didn't see it happen" isn't "it didn't happen": a check that starts late looks at what is there now.

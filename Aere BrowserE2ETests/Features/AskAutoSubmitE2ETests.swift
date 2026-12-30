@@ -142,7 +142,9 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
           // Sends by itself at once, before Aere's first look.
           if (kind === 'quickautosend' && params.get('q')) { box().value = params.get('q'); send(); }
           // Lists an older question with the same words, and its box stays empty.
-          if (kind === 'sidebar') document.body.insertAdjacentHTML('afterbegin', '<nav><a href="/askfx/c/0">what is a cold frame?</a></nav>');
+          // `movedsidebar`: and the page goes to another address without the question, having sent nothing.
+          if (kind === 'movedsidebar') history.replaceState({}, '', '/askfx/home');
+          if (kind.endsWith('sidebar')) document.body.insertAdjacentHTML('afterbegin', '<nav><a href="/askfx/c/0">what is a cold frame?</a></nav>');
           // Sends by itself, but only after a check longer than the prefill hold (ChatGPT signed out).
           if (kind === 'lateautosend' && params.get('q')) { box().value = params.get('q'); refresh(); setTimeout(send, 1500); }
           if (kind === 'signinmodal') {
@@ -160,7 +162,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
 
     private func registerChatPages() {
         for kind in ["textarea", "pm", "quill", "enteronly", "disabledbutton", "buttononly", "slow", "draft", "prefill",
-                     "autosend", "refuse", "lost", "stays", "modal", "slowsend", "quickautosend", "lateautosend", "smart", "signinmodal", "sidebar"] {
+                     "autosend", "refuse", "lost", "stays", "modal", "slowsend", "quickautosend", "lateautosend", "smart", "signinmodal", "sidebar", "movedsidebar"] {
             fixtureServer.registerRoute("/askfx/\(kind)") { _ in .html(Self.chatPage(kind)) }
         }
         fixtureServer.registerRoute("/askfx/sent") { _ in .init(statusCode: 204, statusText: "No Content", body: Data()) }
@@ -295,11 +297,13 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         }
 
         // An older question with the same words in the sidebar isn't this one: Aere still fills it and sends it once.
-        fixtureServer.clearRequests()
-        outcome = try await ask(destination("/askfx/sidebar?q=\(encoded)", mode: .prefill, question: question))
-        XCTAssertEqual(outcome, .sent)
-        await settleSends(expecting: 1)
-        XCTAssertEqual(sentQuestions(), [question])
+        for page in ["sidebar", "movedsidebar"] {
+            fixtureServer.clearRequests()
+            outcome = try await ask(destination("/askfx/\(page)?q=\(encoded)", mode: .prefill, question: question))
+            XCTAssertEqual(outcome, .sent, page)
+            await settleSends(expecting: 1)
+            XCTAssertEqual(sentQuestions(), [question], page)
+        }
 
         // Prefill mode whose address did NOT fill the box: Aere fills it after the grace period and sends it once.
         fixtureServer.clearRequests()

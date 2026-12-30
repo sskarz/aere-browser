@@ -23,7 +23,8 @@
 //      presses Return/send again (at most `maxSendTries` in all) only while the question still sits in the box, waits
 //      `verifyWindow` before deciding a send was dropped, and treats a step that timed out after it may have pressed
 //      send as a send. A page that sent the address' question before Aere's first look (box empty, address moved on, the
-//      question on the page) is done, too: Aere doesn't fill it again. A question the address put in the box sits there first (`holdGrace`, `watchHoldGrace`) in case
+//      question in the conversation) is done, too: Aere doesn't fill it again. A question the address put in the box
+//      sits there first (`holdGrace`, `watchHoldGrace`) in case
 //      the page sends it itself. A box holding OTHER text (a draft the site restored, something the user typed) is
 //      never overwritten: Aere stops and shows the copy card. A sign-in form (password, email, one-time-code field,
 //      or a /login-style path) is never typed into, even when a chat box is on the same page; nor a custom site.
@@ -245,9 +246,8 @@ final class AskAutoSubmitter {
                 // that later lists an older identical question must not read as sent in prefill / fill).
                 "mayBeSent": (plan.mode == .watch || sawHolding) && sendTries == 0 && refills == 0,
                 // (2026-12-30) The same page can send what the address brought before Aere's first look, and Aere never saw it in
-                // the box. Asked before Aere fills an empty box itself; not after a wait for the person (a sign-in moves the
-                // address too).
-                "mayHaveGone": plan.mode == .prefill && !cameBack && waitRounds == 0 && sendTries == 0 && refills == 0,
+                // the box. Asked when Aere would fill an empty box itself; not after a sign-in, which moves the address too.
+                "mayHaveGone": allowFill && plan.mode == .prefill && !cameBack && sendTries == 0 && refills == 0,
                 // An address that sends by itself: the question anywhere on the page means it went.
                 "watch": plan.mode == .watch,
                 "pressAgain": pressAgain,
@@ -458,6 +458,21 @@ final class AskAutoSubmitter {
         // The page is writing an answer (a visible Stop button).
         const answering = () => !!query('button, [role="button"]').find(b => visible(b)
             && /^\\s*stop\\b|stop (generating|response|streaming)/i.test([b.getAttribute("aria-label"), b.getAttribute("data-testid"), b.getAttribute("title"), (b.innerText || "").slice(0, 30)].join(" ")));
+        // The question as a message: a line of its own, or a long one inside a longer text. Not one in a sidebar, a link or a
+        // button (an older question with the same words), nor a word of it somewhere on the page.
+        const inConversation = () => {
+            const line = norm(question.split("\\n").find(l => norm(l))).slice(0, 80);
+            if (!line || !document.body) return false;
+            const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+                const text = norm(node.data);
+                if (text !== line && !(line.length >= 24 && text.includes(line))) continue;
+                const el = node.parentElement;
+                if (el && el.getClientRects().length && !el.isContentEditable
+                    && !el.closest('nav, aside, a, button, textarea, script, style, [role="navigation"], [role="complementary"], [role="button"], [role="link"]')) return true;
+            }
+            return false;
+        };
         // A box on screen but hidden from the user by a dialog over the page (aria-hidden / inert around it).
         const behindDialog = () => query('textarea, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]').some(el => {
             const r = el.getBoundingClientRect();
@@ -488,10 +503,10 @@ final class AskAutoSubmitter {
             // The address sent it (the page shows it more often than when Aere first looked, or is answering).
             if (mayBeSent && (answering() || (shown() > 0 && (watch || shown() > initialCount || movedFrom(openedPath))))) return out("sent");
             if (loginPage()) return out("login");
-            // Sent before Aere's first look: the box is empty, the question shows on the page, and the page moved on from the
-            // address Aere opened (or is answering). An older identical question in a sidebar moves nothing.
+            // Sent before Aere's first look: the box is empty, the question stands in the conversation, and the page moved on
+            // from the address Aere opened (or is answering).
             if (typeof mayHaveGone !== "undefined" && mayHaveGone && composer && inBox.length === 0
-                && (movedFrom(openedPath) || answering()) && shown() > 0) return out("sent");
+                && (movedFrom(openedPath) || answering()) && inConversation()) return out("sent");
             if (!composer) {
                 if (behindDialog()) return out("blocked");
                 const signIn = query('a, button, [role="button"]').find(el => visible(el) && /^\\s*(sign in|log in|sign up|continue with)/i.test(el.innerText || el.getAttribute("aria-label") || ""));
