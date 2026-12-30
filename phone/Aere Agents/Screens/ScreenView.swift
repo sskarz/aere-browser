@@ -266,7 +266,8 @@ final class ScreenView: UIView, UIScrollViewDelegate {
         super.layoutSubviews()
         guard bounds.size != laidOut, bounds.width > 40, bounds.height > 40 else { return }
         laidOut = bounds.size
-        lay()
+        // (The page moves it step by step. UIKit's own animation on top would leave the picture behind its frame.)
+        UIView.performWithoutAnimation { lay() }
         // While the keyboard comes and the pad goes: not at every step.
         guard saying == nil else { return }
         guard screen.state != .off else { return sayRoom() }

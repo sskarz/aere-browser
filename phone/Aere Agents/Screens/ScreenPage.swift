@@ -57,7 +57,8 @@ struct ScreenPage: View {
                         .accessibilityLabel("Screen of \(screen.link.name)")
                     if shows { if !isLive { LoopMark(side: 24).environment(\.colorScheme, half == nil ? scheme : .dark).transition(.opacity) } } else if let obstacle { InTheWay(door: door, obstacle: obstacle, needs: "Its screen needs").transition(.opacity) } else { says.transition(.opacity) }
                 }
-                .frame(maxWidth: .infinity, minHeight: half?.midY ?? above, maxHeight: half?.midY ?? above ?? .infinity)
+                // (`above` only where words stand in the picture's place: the picture goes to its half in one glide.)
+                .frame(maxWidth: .infinity, minHeight: half?.midY ?? (shows ? nil : above), maxHeight: half?.midY ?? (shows ? nil : above) ?? .infinity)
                 .background { Color.black.opacity(half == nil ? 0 : 1) }
                 if let half { lower(isLive, height: space.size.height - half.maxY).padding(.top, half.height / 2 + 12).transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 30))) }
                 if let pad {
@@ -196,7 +197,7 @@ struct ScreenPage: View {
         } else if screen.isInUse {
             ScreenKeys(fingers: screen.fingers).transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 30)))
         } else if isLive {
-            wayToUse.padding(.horizontal, 24).padding(.bottom, 14).frame(maxWidth: .infinity).transition(.opacity)
+            wayToUse.padding(.horizontal, 24).padding(.bottom, 14).frame(maxWidth: .infinity).transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: 0.1))))
         }
     }
 
