@@ -42,6 +42,8 @@ final class RemoteProjectView: FlippedDrawnView {
     private let stamp = ProjectIconView(frame: .zero)
     private let nameLabel = NSTextField(labelWithString: "")
     let machineChip = RemoteMachineChip()
+    /// The Macs the chat's agent works on from there, and the thread's.
+    let worksChip = AgentMachineChip(identifier: "aere.remote.page.works"), threadWorksChip = AgentMachineChip(identifier: "aere.remote.page.threadWorks")
     var machineLabel: NSTextField { machineChip.label }
     private let chatLogo = AgentBrandLogoView(logo: nil, size: 20)
     /// A new chat's folder there.
@@ -100,6 +102,8 @@ final class RemoteProjectView: FlippedDrawnView {
         list.onChip = { [weak self] chip in self?.chipPressed(chip) }
         for chat in [coordinator, thread] {
             chat.onOpenThread = { [weak self] id in self?.openThread(id) }
+            let works = chat === thread ? threadWorksChip : worksChip
+            chat.onMachines = { [weak chat, weak works] machines in works?.show(machines) { chat?.stopWork(on: $0) } }
             chat.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
             chat.onNotice = { [weak self] text in self?.onNotice?(text) }
         }
@@ -115,7 +119,7 @@ final class RemoteProjectView: FlippedDrawnView {
             self.onHelp?(help, machine)
         }
         followThisMac()
-        [coordinator, list, thread, banner, stamp, chatLogo, nameLabel, machineChip, machineIcon, folderButton, threadsButton, terminalButton, backButton, threadLogo, threadLabel, terminal].forEach(addSubview)
+        [coordinator, list, thread, banner, stamp, chatLogo, nameLabel, machineChip, worksChip, threadWorksChip, machineIcon, folderButton, threadsButton, terminalButton, backButton, threadLogo, threadLabel, terminal].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -412,7 +416,12 @@ final class RemoteProjectView: FlippedDrawnView {
         let room = max(40, chatRight - 52 - 20 - buttonWidth)
         let nameWidth = min(ceil(nameLabel.attributedStringValue.size().width) + 6, room * 0.6)
         nameLabel.frame = NSRect(x: 52, y: 16, width: nameWidth, height: 24)
-        machineChip.frame = NSRect(x: 52 + nameWidth + 10, y: 15, width: min(machineChip.intrinsicContentSize.width, max(0, room - nameWidth - 10)), height: RemoteMachineChip.height)
+        machineChip.frame = NSRect(x: 52 + nameWidth + 10, y: 15, width: min(machineChip.intrinsicContentSize.width, max(0, room - nameWidth - 10 - (worksChip.hasMachines ? AgentMachineChip.compactWidth + 6 : 0))), height: RemoteMachineChip.height)
+        // (Its place is known before: the name and the machine's chip keep theirs.)
+        let worksX = machineChip.frame.maxX + 6, worksRoom = chatRight - 20 - buttonWidth - worksX
+        worksChip.isCompact = worksRoom < worksChip.preferredWidth
+        worksChip.isHidden = !worksChip.hasMachines || !showsChat || isMachine || worksRoom < AgentMachineChip.compactWidth
+        worksChip.frame = NSRect(x: worksX, y: 16, width: worksChip.isCompact ? AgentMachineChip.compactWidth : worksChip.preferredWidth, height: AgentMachineChip.height)
         for view in [nameLabel, machineChip] as [NSView] { view.isHidden = !showsChat || (isMachine && view === machineChip) }
         stamp.isHidden = !showsChat || isAlone
         chatLogo.isHidden = !showsChat || !isPlain || chatLogo.logo == nil
@@ -439,7 +448,11 @@ final class RemoteProjectView: FlippedDrawnView {
         var x = panelX + 12
         if !backButton.isHidden { backButton.frame = NSRect(x: x, y: 14, width: 28, height: 28); x += 34 }
         if !threadLogo.isHidden { threadLogo.frame = NSRect(x: x, y: 19, width: 18, height: 18); x += 26 }
-        threadLabel.frame = NSRect(x: x, y: 19, width: max(0, bounds.width - x - 16), height: 18)
+        threadWorksChip.isCompact = true
+        threadWorksChip.isHidden = !threadWorksChip.hasMachines || !showsPanel || !isThreadOpen
+        let chipRoom = threadWorksChip.isHidden ? 0 : AgentMachineChip.compactWidth + 6
+        threadWorksChip.frame = NSRect(x: bounds.width - 16 - AgentMachineChip.compactWidth, y: 16, width: AgentMachineChip.compactWidth, height: AgentMachineChip.height)
+        threadLabel.frame = NSRect(x: x, y: 19, width: max(0, bounds.width - x - 16 - chipRoom), height: 18)
         let panel = NSRect(x: panelX, y: top, width: bounds.width - panelX, height: max(0, bounds.height - top))
         list.frame = panel
         thread.frame = panel

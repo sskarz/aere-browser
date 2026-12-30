@@ -57,6 +57,10 @@ nonisolated final class AgentBridgeConnection: @unchecked Sendable {
     private var inputEnded = false
     /// The read source was cancelled at end of file after end of input: the descriptor stays open until `close`.
     private var readEnded = false
+    /// (`handOver`) What takes the socket once nothing here reads it any more.
+    private var heir: (line: Data, take: @Sendable (Int32) -> Void)?
+    /// Until then it stays, whoever else has let go of it.
+    private var itself: AgentBridgeConnection?
     /// Gets every event on the main actor, in order (set before `start`).
     private let deliver: @Sendable (Event) -> Void
 
@@ -80,7 +84,17 @@ nonisolated final class AgentBridgeConnection: @unchecked Sendable {
                 if self.readEnded, !self.isClosed { self.lock.unlock(); return }
                 let already = self.descriptorClosed
                 self.descriptorClosed = true
+                let heir = self.heir
+                self.heir = nil
+                self.itself = nil
                 self.lock.unlock()
+                if let heir, !already {
+                    // Its own descriptor, so that nothing left here can close it.
+                    let own = fcntl(fd, F_DUPFD_CLOEXEC, 0)
+                    let line = heir.line + Data([0x0A])
+                    if own >= 0 { _ = line.withUnsafeBytes { Darwin.write(own, $0.baseAddress, $0.count) } }
+                    heir.take(own)
+                }
                 if !already { Darwin.close(fd) }
             }
         }
@@ -172,6 +186,20 @@ nonisolated final class AgentBridgeConnection: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// (Agents on other machines, 2026-12-29) `line` goes out as the last one, and the socket itself is `take`'s from then on, which closes
+    /// it. Its other end says nothing before it has read `line`. `take` gets -1 when there is none any more. False: it is closed already.
+    /// No `.closed` comes for it.
+    func handOver(after line: Data, _ take: @escaping @Sendable (Int32) -> Void) -> Bool {
+        lock.lock()
+        guard !isClosed, !readEnded, let source else { lock.unlock(); return false }
+        isClosed = true
+        heir = (line, take)
+        itself = self
+        lock.unlock()
+        source.cancel()
+        return true
     }
 
     /// Ends the connection. `graceful`: queued writes go out first; otherwise both directions are shut at once (a

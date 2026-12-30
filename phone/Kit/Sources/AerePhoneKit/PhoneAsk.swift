@@ -37,6 +37,8 @@ public struct PhoneAsk: Equatable, Sendable {
     public var isHeld = false
     /// This answer allows more than this one time.
     public static func lasts(_ option: RemoteAsk.Option) -> Bool { option.kind != "allow_once" }
+    /// Aere there asks whether the chat may work on this machine.
+    public var machine: String?
     /// Something was left out of `allow`.
     public var hasMoreOnTheMac = false
 
@@ -50,6 +52,14 @@ public struct PhoneAsk: Equatable, Sendable {
         let hasWholePlan = tool.takePlanFromDetail()
         let title = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = (tool.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let machine = ask.machine {
+            // Aere's own question, in Aere's words.
+            (verb, self.machine) = ("work there", PhoneText.visible(machine))
+            parts = [.note("Commands there run as you, without asking.")] + (detail.isEmpty ? [] : [.code(PhoneText.visible(detail))])
+            isCut = tool.isCut == true
+            answers(ask, takesLasting)
+            return
+        }
         // With a reason in `detail` (Codex), the input stands apart.
         let whole = (tool.input ?? tool.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var input = RemoteAskText.object(whole)
@@ -106,9 +116,19 @@ public struct PhoneAsk: Equatable, Sendable {
         }
         if parts.isEmpty || (kind == "edit" && input == nil && tool.changes?.isEmpty != false) { isCut = true }
 
+        answers(ask, takesLasting)
+    }
+
+    /// "Let it run this?". `agent`: its name, where there is room for it.
+    public func heading(_ agent: String = "It") -> String {
+        if let machine { return "Let this chat work on \(machine)?" }
+        return isHeld ? "\(agent) held this back" : "Let it \(verb)?"
+    }
+
+    private mutating func answers(_ ask: RemoteAsk, _ takesLasting: Bool) {
         let usable = ask.options.filter { RemotePhoneLimits.mayAnswer(kind: $0.kind) }
         let once = usable.filter { $0.kind == "allow_once" }, lasting = takesLasting ? usable.filter { $0.kind == "allow_always" } : []
-        allow = isCut ? [] : tool.plan != nil ? usable.filter { once.contains($0) || lasting.contains($0) } : once + lasting
+        allow = isCut ? [] : ask.tool.plan != nil ? usable.filter { once.contains($0) || lasting.contains($0) } : once + lasting
         deny = usable.first { $0.kind == "reject_once" } ?? usable.first { $0.kind == "reject_always" }
         hasMoreOnTheMac = isCut || ask.options.contains { option in option.kind.hasPrefix("allow") && !once.contains(option) && !lasting.contains(option) }
     }

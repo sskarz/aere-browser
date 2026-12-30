@@ -70,7 +70,7 @@ private struct ProjectDeskBefore {
         chatColumn = Self.column(of: chatView)
         chatParts = places(chatView?.subviews ?? [])
         let header = desk.header
-        headerParts = header.isHidden ? [] : places([header.usageButton, header.needsYouPill])
+        headerParts = header.isHidden ? [] : places([header.usageButton, header.machineChip, header.needsYouPill])
         panelButton = header.isHidden || header.panelButton.isHidden ? nil : desk.convert(header.panelButton.bounds, from: header.panelButton)
         column = desk.column.isHidden ? nil : InkSettle.place(of: desk.column)
         panelParts = desk.threadsPanel.isHidden ? [] : places(desk.threadsPanel.subviews)

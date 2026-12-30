@@ -68,6 +68,9 @@ nonisolated enum AgentSkillVersions {
         "aere-memory": [
             "643323f1c21ea60876d7209e5c2e1481c0491e4577eabc44a024fc61b14f176b",
         ],
+        "aere-other-macs": [
+            "decf9ad6ad07e3ae513f7764b59e43a8190f9023502234004c9306f086dae7e3",
+        ],
     ]
 
     static func hash(_ text: String, skill: String) -> String {

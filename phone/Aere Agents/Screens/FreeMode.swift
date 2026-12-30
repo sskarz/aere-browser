@@ -22,10 +22,13 @@ struct FreeMode: Identifiable {
     /// What was pressed: a mode; the answer to a plan, whose words say more than the mode's name; or "Always allow", which is about one thing.
     enum Way { case mode, plan, forGood }
     var way = Way.mode
+    /// Another Mac, where "Always allow" lets the agents of every chat work.
+    var machine: String?
     let act: () -> Void
 
     /// What the agent may do then. One that Aere doesn't know may be anything.
     var words: String {
+        if let machine { return "Agents on \(link.name) won\u{2019}t ask you again before they work on \(machine)." }
         if way == .forGood { return "\(agent) won\u{2019}t ask you about this again, and does it on \(link.name) by itself." }
         return AgentModeLook(value: value, name: name) == .free ? "\(agent) can change and delete anything on \(link.name) without asking." : "\(agent) may do things on \(link.name) without asking."
     }
@@ -94,7 +97,7 @@ private struct FreeModeSheet: View {
         isConfirming = true
         Task {
             defer { isConfirming = false }
-            switch await Owner.confirm("Let \(mode.agent) work on \(mode.link.name) without asking") {
+            switch await Owner.confirm(mode.machine.map { "Let agents on \(mode.link.name) work on \($0) without asking" } ?? "Let \(mode.agent) work on \(mode.link.name) without asking") {
             case .yes: done()
             case .no: break
             // (Nothing real happens on the pretend Mac.)

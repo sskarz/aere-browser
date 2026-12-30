@@ -129,7 +129,7 @@ struct AskScreen: View {
         let isPlan = shown?.tool.plan != nil
         if isPlan ? AgentModeLook(value: option.id, name: option.name) == .free : PhoneAsk.lasts(option) {
             let asked = shown?.id
-            return warning = FreeMode(link: link, agent: agent, value: option.id, name: option.name, way: isPlan ? .plan : .forGood) { if !isOver, shown?.id == asked { answer(option.id, nil, as: option.id) } }
+            return warning = FreeMode(link: link, agent: agent, value: option.id, name: option.name, way: isPlan ? .plan : .forGood, machine: shown?.machine.map(PhoneText.visible)) { if !isOver, shown?.id == asked { answer(option.id, nil, as: option.id) } }
         }
         guard Owner.isAsked else { return answer(option.id, nil, as: option.id) }
         // (A key that is held down comes again and again.)
@@ -266,7 +266,7 @@ private struct PermissionView: View {
     private var scroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 17) {
-                Text(verbatim: ask.isHeld ? "\(agent) held this back" : "Let it \(ask.verb)?").font(.display).fontDesign(.serif).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                Text(verbatim: ask.heading(agent)).font(.display).fontDesign(.serif).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 VStack(alignment: .leading, spacing: 9) {
                     ForEach(Array(ask.parts.enumerated()), id: \.offset) { _, part in
                         switch part {
@@ -305,7 +305,7 @@ private struct PermissionView: View {
         ForEach(ask.allow, id: \.id) { option in
             // For good is the second thing to press, in the agent's own words: they say how far it goes.
             let isLast = PhoneAsk.lasts(option) && !ask.isPlan, isOnly = !isLast && once.count == 1
-            Button { allow(option) } label: { AskButton(key: option.id, words: isOnly && !ask.isPlan ? (ask.isHeld ? option.name.capitalized : "Allow Once") : option.name, icon: asksOwner ? .face : nil, phase: phase, color: isLast ? .ink : .card) }
+            Button { allow(option) } label: { AskButton(key: option.id, words: isOnly && !ask.isPlan && ask.machine == nil ? (ask.isHeld ? option.name.capitalized : "Allow Once") : option.name, icon: asksOwner ? .face : nil, phase: phase, color: isLast ? .ink : .card) }
                 .buttonStyle(InkButton(isPrimary: !isLast)).keyboardShortcut(isOnly && (!ask.isPlan || ask.allow.count == 1) ? KeyboardShortcut(.return, modifiers: .command) : nil).place(isLast ? "allow for good" : "allow")
         }
         if let option = ask.deny { Button { deny(option) } label: { AskButton(key: option.id, words: ask.isPlan ? option.name : "Don\u{2019}t Allow", phase: phase, color: .signal, isNo: true).frame(maxWidth: .infinity) }.buttonStyle(.word) }

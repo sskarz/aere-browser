@@ -70,9 +70,12 @@ enum AgentBridgeFeature {
         // (Your Machines) The other Macs in the list. Needs no socket of this one.
         RemoteDirectCenter.shared.follow()
         RemoteMachines.shared.follow()
+        AgentMachineWork.shared.follow()
+        RemoteHostWork.shared.follow()
     }
 
     static func stop() {
+        AgentMachineWork.shared.endAll()
         RemoteHost.shared.endAll(.agentsOff)
         RemoteMachines.shared.follow()
         RemoteDirectCenter.shared.follow()
@@ -90,6 +93,7 @@ enum AgentBridgeFeature {
 
     /// Tests: socket closed, counters, consent, command-line sessions and their overrides reset (Agents left as they are).
     static func resetForTests() {
+        AgentMachineWork.shared.resetForTests()
         RemoteHost.shared.resetForTests()
         RemoteSetupHost.shared.resetForTests()
         RemoteMachines.shared.resetForTests()

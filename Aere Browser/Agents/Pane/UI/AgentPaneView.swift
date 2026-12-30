@@ -432,6 +432,8 @@ final class AgentPaneView: ScribbleDrawnView {
     let placementButton = ScribbleIconButton(glyph: .expand, identifier: "aere.agentPane.placement", label: "Open as a Tab")
     /// (Inkwell) How full the chat's context is; a press opens its limits and details. Hidden until the agent reports.
     let usageButton = AgentInkwellButton(identifier: "aere.agentPane.usage")
+    /// (Agents on other machines) The Mac its agent works on.
+    let machineChip = AgentMachineChip(identifier: "aere.agentPane.machine")
     // Body
     let unavailableLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
     /// (2026-12-11) Under the off note: switches Agents on right here (the same switch as Settings ▸ Agents).
@@ -566,7 +568,7 @@ final class AgentPaneView: ScribbleDrawnView {
         changeInContextButton.isHidden = true
         ScribbleLabels.identify(changeInContextButton, "aere.project.empty.changeInContext", label: "Change in Context")
 
-        [projectHero, folderLineLabel, changeInContextButton, headerRule, headerLogo, nameView, usageButton, terminalButton, historyButton, placementButton, newChatButton, closeButton,
+        [projectHero, folderLineLabel, changeInContextButton, headerRule, headerLogo, nameView, usageButton, machineChip, terminalButton, historyButton, placementButton, newChatButton, closeButton,
          unavailableLabel, turnOnButton, transcript, cue, empty, recentList, plan, composerCard, queueView].forEach(addSubview)
         queueView.isHidden = true
         NotificationCenter.default.addObserver(self, selector: #selector(zoomChanged), name: AgentChatZoom.didChange, object: nil)
@@ -770,6 +772,14 @@ final class AgentPaneView: ScribbleDrawnView {
         headerLogo.frame = NSRect(x: left, y: middle - logo / 2, width: logo, height: logo)
         let titleX = left + (headerLogo.logo == nil ? 0 : logo + (isInTab ? 10 : 8))
         setTitleSize(isInTab ? 19 : 16.5)
+        if !machineChip.isHidden {
+            // (Always there, since it is the way to take it back: the name and the ring go first.)
+            machineChip.isCompact = end - 10 - machineChip.preferredWidth - 16 - titleX < 170
+            let width = machineChip.isCompact ? AgentMachineChip.compactWidth : machineChip.preferredWidth
+            let x = end - (isInTab ? 10 : 4) - width
+            machineChip.frame = NSRect(x: x, y: middle - AgentMachineChip.height / 2, width: width, height: AgentMachineChip.height)
+            end = x
+        }
         if !usageButton.isHidden {
             // (In a narrow pane the ring goes without its number before the name is cut much.)
             usageButton.isCompact = end - 10 - usageButton.preferredWidth - 16 - titleX < max(20, min(nameView.naturalWidth, 170))
@@ -828,6 +838,7 @@ final class AgentPaneView: ScribbleDrawnView {
         historyButton.isHidden = !offersHistory || onPage
         terminalButton.isHidden = !offersTerminal || onPage || !isInTab
         usageButton.isHidden = !usageButton.hasUsage || onPage || mode != .chat
+        machineChip.isHidden = !machineChip.hasMachines || onPage || mode != .chat
         hasName = !onPage && !(mode == .newChat && opening != .chat) && !(mode == .chat && showsEmpty)
         for view in [headerRule, nameView] as [NSView] { view.isHidden = !hasName }
         headerLogo.isHidden = !hasName || headerLogo.logo == nil

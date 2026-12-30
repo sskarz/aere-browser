@@ -132,8 +132,8 @@ private struct NeedCard: View {
         if let ask, ask.question == nil {
             let asked = PhoneAsk(ask)
             VStack(alignment: .leading, spacing: 9) {
-                Text(verbatim: asked.isHeld ? PhoneText.waiting(ask, agent: need.thread.agentName).title : "Let it \(asked.verb)?").font(.headline)
-                if case .code(let text)? = asked.parts.first {
+                Text(verbatim: asked.isHeld ? PhoneText.waiting(ask, agent: need.thread.agentName).title : asked.heading()).font(.headline)
+                if case .code(let text)? = asked.machine == nil ? asked.parts.first : asked.parts.last {
                     Text(verbatim: text).font(.code).fontDesign(.monospaced).lineLimit(textSize.isAccessibilitySize ? 4 : 2).truncationMode(.tail).padding(.horizontal, 10).padding(.vertical, 7).background(Color.ink.opacity(0.08), in: .rect(cornerRadius: 8, style: .continuous))
                 }
             }

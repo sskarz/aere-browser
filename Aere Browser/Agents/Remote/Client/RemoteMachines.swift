@@ -42,6 +42,12 @@ nonisolated struct RemoteMachine: Codable, Equatable, Identifiable, Sendable {
     var direct: RemoteDirectRoute?
     /// `RemoteMachineKind`, for its icon.
     var kind: String?
+    /// Whether the agents here may work on it (`RemoteWorkRule`; an "always" only with `RemoteWorkWord`). Nil: the person is asked.
+    var agentWork: String?
+    /// The account agents work as there, as that Mac last said. Nil: it lets none in.
+    var agentUser: String?
+    /// What agents call it (`RemoteWork.aliases`).
+    var agentAlias: String?
 
     var shownKind: RemoteMachineKind { isLinux == true ? .linux : kind.map { RemoteMachineKind(said: $0) } ?? RemoteMachineKind(named: name) }
 
@@ -127,6 +133,8 @@ final class RemoteMachines {
             if old.isRenamed == true, machine.isRenamed != true { (machine.name, machine.isRenamed) = (old.name, true) }
             machine.projects = machine.projects ?? old.projects
             if machine.direct != nil, machine.address == nil { (machine.address, machine.helperPath) = (old.address, old.helperPath) }
+            if machine.agentWork == nil { machine.agentWork = old.agentWork }
+            machine.agentAlias = old.agentAlias
         }
         machine.browserUse = machine.browserUse ?? (list.first { $0.id == machine.id } ?? replaced.first)?.browserUse
         let kept = list.filter { old in old.id != machine.id && !replaced.contains { $0.id == old.id } }
@@ -142,6 +150,7 @@ final class RemoteMachines {
     /// One that is connected directly is connected both ways, so it can't open this one any more either; it is told, if it is there.
     func remove(_ id: UUID) {
         guard let machine = machine(id) else { return }
+        machine.host.map(RemoteWorkWord.takeBack)
         if machine.direct != nil, let host = machine.host {
             // Its line stays until that Mac heard it.
             links.removeValue(forKey: id)?.forgetThisMac {}

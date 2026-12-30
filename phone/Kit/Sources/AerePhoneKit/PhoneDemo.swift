@@ -761,6 +761,9 @@ public final class PhoneDemo: @unchecked Sendable {
                 line?.send(.gone(chat: chat))
                 sayProjects()
             }
+        case .stopWork(let press, let chat, let machine):
+            done(press)
+            change(chat) { $0.state.machines?.removeAll { $0.id == machine }; if $0.state.machines?.isEmpty == true { $0.state.machines = nil } }
         case .stop(let press, let chat):
             done(press)
             #if DEBUG

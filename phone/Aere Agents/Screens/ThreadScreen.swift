@@ -25,6 +25,7 @@ struct ThreadScreen: View {
                 TopLine(title: title, mark: mark, rename: app.naming == Naming(chat: chat, place: .top) ? { app.rename(chat, $0, on: link) } : nil) {
                     thread.map { app.acts(for: $0, of: project, on: link, in: .top) } ?? []
                 }
+                .works(link, chat)
             }
             // Gone while its name is typed over.
             .onChange(of: thread == nil) {

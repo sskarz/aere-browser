@@ -107,7 +107,8 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     public var addedFolders: [URL] = []
     /// (2026-12-17, Sanskar's pick) A fixed note about the chat's role in an Aere project, for an agent that reads Aere's
     /// MCP notes but doesn't act on them (Codex): sent as its developer instructions, before the person's own. Nil for
-    /// every other agent and outside a project. Never anything the person or a page wrote.
+    /// every other agent. (2026-12-30) Also which other Macs agents may work on, in any chat while there is one. Never
+    /// anything the person or a page wrote, but for those Macs' names.
     public var roleNote: String?
 
     /// (Project skills, 2026-12-22) The folder that holds the project's own skills (a folder with a SKILL.md each), for an
@@ -620,6 +621,9 @@ nonisolated public struct AgentChatPermissionRequest: Sendable, Equatable {
     public var form: String?
     /// The agent's own reviewer refused this, and the agent went on without it (`AgentChatHeld`).
     public var isHeld = false
+    /// Aere itself asks whether this chat may work on that machine of the person's ("Mac mini"). Only Aere sets it: what an agent sends
+    /// can't look like it.
+    public var machine: String?
 
     public init(id: String, toolCall: AgentChatToolCall, options: [Option], question: AgentChatQuestion? = nil, form: String? = nil) {
         self.id = id
@@ -627,6 +631,18 @@ nonisolated public struct AgentChatPermissionRequest: Sendable, Equatable {
         self.options = options
         self.question = question
         self.form = form
+    }
+
+    /// `command`: what waits for the answer. The title says it all for an Aere that doesn't know `machine`.
+    public static func working(on machine: String, command: String?, id: String) -> AgentChatPermissionRequest {
+        let call = AgentChatToolCall(id: id, title: "Work on \(machine). Commands there run as you, without asking.", kind: "other", status: .pending, detail: command)
+        var request = AgentChatPermissionRequest(id: id, toolCall: call, options: [
+            Option(id: "deny", name: "Deny", kind: "reject_once"),
+            Option(id: "always", name: "Always allow", kind: "allow_always"),
+            Option(id: "chat", name: "Allow in this chat", kind: "allow_once"),
+        ])
+        request.machine = machine
+        return request
     }
 
     /// Whether this answer is a no.

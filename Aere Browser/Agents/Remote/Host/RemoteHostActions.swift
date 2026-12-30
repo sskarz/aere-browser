@@ -30,6 +30,10 @@ enum RemoteHostActions {
             guard case .live(let chat) = RemoteHostChats.find(chat) else { return nil }
             chat.cancel()
             return nil
+        case .stopWork(_, let chat, let machine):
+            // (Taking back is always right, however old the list was that it was pressed in.)
+            AgentMachineWork.shared.stop(chat, on: machine)
+            return nil
         case .answer(_, let key, let request, let option, let words):
             guard case .live(let chat) = RemoteHostChats.find(key) else { return gone }
             guard let waiting = chat.pendingPermission, waiting.id == request else { return notWaiting }
