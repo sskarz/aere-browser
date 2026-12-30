@@ -94,7 +94,7 @@ struct Shell: View {
             }
             // All of it: beside each other none of them is as wide, and the buttons would be measured from the page's edge.
             .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
-            .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs, hasNames: hasNames, lead: lead, acts: acts).opacity(app.hasOwnMarks ? 0 : 1).allowsHitTesting(!app.hasOwnMarks).accessibilityHidden(app.hasOwnMarks).zIndex(4) }
+            .overlay { if !app.hasOwnMarks { ShellMarks(plan: plan, out: out, hasTabs: hasTabs, hasNames: hasNames, lead: lead, acts: acts).transition(.opacity) } }
             // Until a bar on it is as low as it is without: a finger may pull it down slowly. With a real keyboard only iOS's small bar is there,
             // which stays. (Never at rest: some iPhones keep more room at the bottom than that.)
             .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })

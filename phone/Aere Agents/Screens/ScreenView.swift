@@ -23,8 +23,8 @@ struct ScreenBox: UIViewRepresentable {
     let isWriting: Bool
     /// It is on a page of its own: a real keyboard writes there at once.
     let takesKeys: Bool
-    /// It has the whole upper half of an iPhone Duo that stands half open: how much of that is in the bend.
-    let bend: CGFloat?
+    /// 1: it has the whole upper half of an iPhone Duo that stands half open. In between: on the way.
+    let fill: CGFloat
     @Binding var hasPicture: Bool
     @Binding var isClose: Bool
 
@@ -40,7 +40,7 @@ struct ScreenBox: UIViewRepresentable {
     }
 
     func updateUIView(_ view: ScreenView, context: Context) {
-        view.fill(downTo: bend)
+        view.fill(fill)
         view.follow(isInUse: isInUse, isWriting: isWriting, takesKeys: takesKeys)
         guard !isShown, !screen.comesBack, view.canvas.size != nil else { return }
         // What was seen before isn't there any more.
@@ -49,6 +49,17 @@ struct ScreenBox: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: ScreenView, coordinator: ()) { view.clear() }
+}
+
+/// The picture on its way to the edges and back, step by step: UIKit would be there at once, before the page is.
+nonisolated struct ScreenBoxInMotion: View, Animatable {
+    var fill: CGFloat
+    let box: @MainActor (CGFloat) -> ScreenBox
+    var animatableData: CGFloat {
+        get { fill }
+        set { fill = newValue }
+    }
+    @MainActor var body: some View { box(min(max(fill, 0), 1)) }
 }
 
 /// Under a picture that leaves room: a Mac's trackpad.
@@ -107,9 +118,12 @@ final class ScreenView: UIView, UIScrollViewDelegate {
     /// At its smallest: as large as fits.
     private var fitted = CGSize.zero
     private var laidOut = CGSize.zero
-    /// How much of its room is in the bend, where it goes from edge to edge.
-    private var bend: CGFloat?
-    private var edge: CGFloat { bend == nil ? 12 : 0 }
+    /// How far it is on the way from its frame (0) to the edges of the half above a bend (1).
+    private var fill: CGFloat = 0
+    private var laidFill: CGFloat = 0
+    private var edge: CGFloat { 12 * (1 - fill) }
+    /// So much of that half is in the bend itself (iOS: 40 points across, everywhere).
+    private static let bend: CGFloat = 20
 
     init(_ screen: PhoneScreen) {
         self.screen = screen
@@ -149,11 +163,11 @@ final class ScreenView: UIView, UIScrollViewDelegate {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func fill(downTo bend: CGFloat?) {
-        guard bend != self.bend else { return }
-        self.bend = bend
+    func fill(_ fill: CGFloat) {
+        guard fill != self.fill else { return }
+        self.fill = fill
         // (Close up it would show between the keys below.)
-        clipsToBounds = bend != nil
+        clipsToBounds = fill > 0
         // (Not now: SwiftUI is in the middle of its own work.)
         laidOut = .zero
         setNeedsLayout()
@@ -269,9 +283,10 @@ final class ScreenView: UIView, UIScrollViewDelegate {
         let room = bounds.insetBy(dx: edge, dy: edge).size, shape = canvas.size ?? RemoteScreenSize(16, 10)
         let scale = min(room.width / CGFloat(shape.width), room.height / CGFloat(shape.height)), new = CGSize(width: CGFloat(shape.width) * scale, height: CGFloat(shape.height) * scale)
         // The same picture with more pixels moves nothing.
-        if scroll.frame != bounds || abs(new.width - fitted.width) > 1 || abs(new.height - fitted.height) > 1 {
+        if scroll.frame != bounds || laidFill != fill || abs(new.width - fitted.width) > 1 || abs(new.height - fitted.height) > 1 {
             // A finger that holds something is over another place all at once.
             if fitted.width > 0 { touch.leave() }
+            laidFill = fill
             // What the person looks at stays in the middle.
             let zoom = scroll.zoomScale, middle = picture.convert(CGPoint(x: scroll.bounds.midX, y: scroll.bounds.midY), from: scroll), old = fitted
             scroll.zoomScale = 1
@@ -299,17 +314,17 @@ final class ScreenView: UIView, UIScrollViewDelegate {
     /// Smaller than its room: in the middle of it, or on the bend. It goes into the bend only where it needs the height.
     private func center() {
         let size = scroll.contentSize, side = max(edge, (bounds.width - size.width) / 2), left = bounds.height - size.height
-        let top = max(edge, bend.map { left - $0 } ?? left / 2)
+        let top = max(edge, left / 2 + fill * (left / 2 - Self.bend))
         scroll.contentInset = UIEdgeInsets(top: top, left: side, bottom: max(edge, left - top), right: side)
         drawLine()
     }
 
     private func drawLine() {
-        let zoom = scroll.zoomScale, hasLine = bend == nil
+        let zoom = scroll.zoomScale
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        picture.layer.cornerRadius = hasLine ? 12 / zoom : 0
-        picture.layer.borderWidth = hasLine ? 2 / zoom : 0
+        picture.layer.cornerRadius = 12 * (1 - fill) / zoom
+        picture.layer.borderWidth = 2 * (1 - fill) / zoom
         picture.layer.borderColor = UIColor(Color.ink).resolvedColor(with: traitCollection).cgColor
         // (Over the picture.)
         canvas.layer.zPosition = -1

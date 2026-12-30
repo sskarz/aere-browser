@@ -35,19 +35,21 @@ struct ScreenPage: View {
         _door = State(initialValue: Door(screen.gate, reason: "See the screen of \(link.name)") { screen.unlock() })
     }
 
-    /// Where the phone bends, when it stands half open like a laptop.
+    /// Where the phone bends, when it stands half open like a laptop: on the screen, and how much of the page is above it.
     @State private var bend: CGRect?
+    @State private var above: CGFloat?
+    /// The same bend, while the picture has the half above it.
+    @State private var half: CGRect?
+    @State private var turning: Task<Void, Never>?
 
     var body: some View {
         let obstacle = screen.gate.obstacle, isLive = obstacle == nil && screen.state == .live, shows = isLive || (hasPicture && screen.comesBack)
-        // The bend, once there is a picture for the half above it.
-        let half = shows ? bend : nil
         GeometryReader { space in
-            let pad = bend == nil ? padHeight(in: space.size) : nil, hasMacKeys = half != nil && screen.isInUse
+            let pad = bend == nil && half == nil ? padHeight(in: space.size) : nil, hasMacKeys = half != nil && screen.isInUse
             VStack(spacing: 0) {
                 ZStack {
                     // (There from the start: it says how much room there is.)
-                    ScreenBox(screen: screen, stage: stage, isShown: shows, isInUse: screen.isInUse, isWriting: screen.fingers.isWriting, takesKeys: app.fillsPage, bend: half.map { $0.height / 2 }, hasPicture: $hasPicture, isClose: $isClose)
+                    ScreenBoxInMotion(fill: half == nil ? 0 : 1) { fill in ScreenBox(screen: screen, stage: stage, isShown: shows, isInUse: screen.isInUse, isWriting: screen.fingers.isWriting, takesKeys: app.fillsPage, fill: fill, hasPicture: $hasPicture, isClose: $isClose) }
                         .opacity(isLive ? 1 : shows ? 0.45 : 0)
                         .scaleEffect(shows || isCalm ? 1 : 1.04)
                         .allowsHitTesting(isLive)
@@ -55,7 +57,7 @@ struct ScreenPage: View {
                         .accessibilityLabel("Screen of \(screen.link.name)")
                     if shows { if !isLive { LoopMark(side: 24).environment(\.colorScheme, half == nil ? scheme : .dark).transition(.opacity) } } else if let obstacle { InTheWay(door: door, obstacle: obstacle, needs: "Its screen needs").transition(.opacity) } else { says.transition(.opacity) }
                 }
-                .frame(maxWidth: .infinity, minHeight: half?.midY ?? bend?.minY, maxHeight: half?.midY ?? bend?.minY ?? .infinity)
+                .frame(maxWidth: .infinity, minHeight: half?.midY ?? above, maxHeight: half?.midY ?? above ?? .infinity)
                 .background { Color.black.opacity(half == nil ? 0 : 1) }
                 if let half { lower(isLive, height: space.size.height - half.maxY).padding(.top, half.height / 2 + 12).transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 30))) }
                 if let pad {
@@ -71,7 +73,6 @@ struct ScreenPage: View {
             }
             .animation(isCalm ? .fade : Feel.quiet.animation, value: pad == nil)
             .frame(maxHeight: .infinity, alignment: .top)
-            .animation(isCalm ? .fade : Feel.quiet.animation, value: bend)
             .animation(isCalm ? .fade : Feel.quiet.animation, value: hasMacKeys)
             .onChange(of: hasMacKeys, initial: true) { _, hasMacKeys in
                 screen.fingers.hasMacKeys = hasMacKeys
@@ -86,22 +87,29 @@ struct ScreenPage: View {
         .animation(.fade, value: screen.state)
         .safeAreaInset(edge: .bottom, spacing: 0) { below(isLive, isHalf: half != nil).animation(isCalm ? .fade : Feel.quiet.animation, value: screen.isInUse) }
         // (After the row of keys: over the phone's keyboard that would hide the bend.)
-        .lyingBend { place, _ in bend = place }
+        .lyingBend { place, _, top in
+            above = place?.minY
+            // (In whole points: while the page moves the two are a hair apart.)
+            bend = place.map { CGRect(x: 0, y: ($0.minY + top).rounded(), width: $0.width.rounded(), height: $0.height.rounded()) }
+        }
         .ignoresSafeArea(.container, edges: half == nil ? [] : .top)
-        .safeAreaInset(edge: .top, spacing: 0) { if half == nil { TopLine(title: name, mark: .pen(.screen), menu: hasMenu ? AnyView(menu) : nil).transition(.opacity) } }
-        .animation(isCalm ? .fade : Feel.quiet.animation, value: half != nil)
+        .safeAreaInset(edge: .top, spacing: 0) { if half == nil { TopLine(title: name, mark: .pen(.screen), menu: hasMenu ? AnyView(menu) : nil).transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: 0.1)))) } }
         // (A finger from the top edge is that Mac's first.)
         .defersSystemGestures(on: half == nil ? [] : .top)
-        .onChange(of: half != nil, initial: true) { _, isHalf in withAnimation(.easeInOut(duration: 0.2)) { screen.hasHalf = isHalf } }
+        // (Once there is a picture for it.)
+        .onChange(of: shows ? bend : nil, initial: true) { _, bend in turn(to: bend) }
         .onPaper()
         .behind(door, paper: .paper) { screen.lock() }
         .onAppear {
             app.screens[page] = screen
+            screen.hasHalf = half != nil
+            turn(to: shows ? bend : nil)
             screen.onCopied = { copied($0) }
         }
         .onDisappear {
             screen.onCopied = nil
             screen.hasHalf = false
+            turning?.cancel()
             if app.screens[page] === screen { app.screens[page] = nil }
             screen.lock()
             UIApplication.shared.isIdleTimerDisabled = false
@@ -123,6 +131,21 @@ struct ScreenPage: View {
         let display = screen.display, picture = (room.width - 24) * CGFloat(display.height) / CGFloat(max(display.width, 1)) + 24, left = room.height - picture - 16
         // (iOS' suggestions come and go over the keyboard: it only gets lower for them.)
         return left >= (screen.fingers.isWriting ? 66 : 110) ? left.rounded(.down) : nil
+    }
+
+    /// Folded, or opened again. When the clock comes back iOS moves the page down by its row all at once. The picture over the whole half doesn't follow
+    /// that, so the clock comes first, and then the picture glides back below it.
+    private func turn(to bend: CGRect?) {
+        turning?.cancel()
+        guard bend != half else { return }
+        let glide = isCalm ? Animation.fade : Feel.quiet.animation
+        withAnimation(.easeInOut(duration: bend == nil ? 0.2 : 0.1)) { screen.hasHalf = bend != nil }
+        if bend != nil { return withAnimation(glide) { half = bend } }
+        turning = Task {
+            try? await Task.sleep(for: .milliseconds(70))
+            guard !Task.isCancelled else { return }
+            withAnimation(glide) { half = nil }
+        }
     }
 
     // MARK: Using it
@@ -151,7 +174,7 @@ struct ScreenPage: View {
 
     /// As those over any other page.
     private func ownMark(_ icon: PenIcon) -> some View {
-        PenMark(icon, side: 22).foregroundStyle(Color.ink).frame(width: 46, height: 46).onInk(corner: 23, shadow: 3).contentShape(.circle)
+        PenMark(icon, side: 22).foregroundStyle(Color.ink).frame(width: 46, height: 46).onInk(corner: 23, shadow: 3).contentShape(.circle).dynamicTypeSize(.large)
     }
 
     private var keyboard: some View {

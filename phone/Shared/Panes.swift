@@ -20,14 +20,14 @@ extension GeometryProxy {
 
 extension View {
     /// The bend in this page where it runs from side to side (the phone stands half open like a laptop), and the page's size. The phone's keyboard
-    /// doesn't count: it would cover the bend.
-    func lyingBend(_ found: @escaping (CGRect?, CGSize) -> Void) -> some View {
+    /// doesn't count: it would cover the bend. Last: how far below the top of the screen the page starts.
+    func lyingBend(_ found: @escaping (CGRect?, CGSize, CGFloat) -> Void) -> some View {
         background {
             Color.clear
                 .onGeometryChange(for: LyingBend.self) { space in
-                    guard #available(iOS 27.1, *) else { return LyingBend(size: space.size) }
-                    return LyingBend(place: space.reservedRegions(kind: .division).map(\.frame).first { $0.width > $0.height && $0.minY > 0 && $0.maxY < space.size.height - 1 }, size: space.size)
-                } action: { found($0.place, $0.size) }
+                    guard #available(iOS 27.1, *) else { return LyingBend(size: space.size, top: 0) }
+                    return LyingBend(place: space.reservedRegions(kind: .division).map(\.frame).first { $0.width > $0.height && $0.minY > 0 && $0.maxY < space.size.height - 1 }, size: space.size, top: space.frame(in: .global).minY)
+                } action: { found($0.place, $0.size, $0.top) }
                 .ignoresSafeArea(.keyboard)
                 .accessibilityHidden(true)
         }
@@ -37,6 +37,7 @@ extension View {
 private nonisolated struct LyingBend: Equatable, Sendable {
     var place: CGRect?
     var size: CGSize
+    var top: CGFloat
 }
 
 nonisolated enum Panes {

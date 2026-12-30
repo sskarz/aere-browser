@@ -68,7 +68,7 @@ struct TerminalPage: View {
                     .transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 30)))
             }
         }
-        .lyingBend { bend, room in fold = bend.map { CGSize(width: $0.height, height: room.height - $0.minY) } ?? .zero }
+        .lyingBend { bend, room, _ in fold = bend.map { CGSize(width: $0.height, height: room.height - $0.minY) } ?? .zero }
         .onChange(of: fold == .zero) {
             modifiers.reset()
             takeKeyboard()
