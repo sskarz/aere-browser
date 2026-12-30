@@ -2601,13 +2601,17 @@ final class Workspace {
     func deleteHistory(profileID: UUID, urls: [URL]) async -> Int {
         guard !isIncognito, let store else { return 0 }
         forgetTakenPages(of: profileID) { urls.contains($0.hit.url) }
+        defer { RecentPagesMenu.shared.historyChanged(profileID: profileID, in: self) }
         return await store.deleteHistory(profileID: profileID, urls: urls)
     }
 
     /// Deletes pages, with an Undo (`putBack`) for as long as the answer is kept.
     func takeHistory(profileID: UUID, _ pages: AereStore.HistoryPages) -> TakenPages {
         let store = isIncognito ? nil : store
-        let taken = TakenPages(profileID: profileID) { await store?.takeHistory(profileID: profileID, pages) ?? [] }
+        let taken = TakenPages(profileID: profileID) { [weak self] in
+            defer { self.map { RecentPagesMenu.shared.historyChanged(profileID: profileID, in: $0) } }
+            return await store?.takeHistory(profileID: profileID, pages) ?? []
+        }
         takenPages.add(taken)
         return taken
     }
@@ -2619,6 +2623,7 @@ final class Workspace {
         let pages = taken.giveBack()
         guard !pages.isEmpty, profile(taken.profileID) != nil else { return false }
         store?.restoreHistory(profileID: taken.profileID, pages)
+        RecentPagesMenu.shared.historyChanged(profileID: taken.profileID, in: self)
         return true
     }
 
@@ -2634,6 +2639,7 @@ final class Workspace {
         SleepPictures.shared.dropAll()
         guard !isIncognito, let store else { return 0 }
         forgetTakenPages(of: profileID) { AereStore.host(of: $0.hit.url, isWithin: host) }
+        defer { RecentPagesMenu.shared.historyChanged(profileID: profileID, in: self) }
         return await store.deleteHistory(profileID: profileID, host: host)
     }
 
@@ -2641,6 +2647,7 @@ final class Workspace {
     func deleteHistory(profileID: UUID, since: Date?) async -> Int {
         guard !isIncognito, let store else { return 0 }
         forgetTakenPages(of: profileID) { page in since.map { page.hit.lastVisitAt >= $0 } ?? true }
+        defer { RecentPagesMenu.shared.historyChanged(profileID: profileID, in: self) }
         return await store.deleteHistory(profileID: profileID, since: since)
     }
 
@@ -3917,6 +3924,7 @@ extension Workspace: TabHost {
             // person's that keeps the Agent profile's data records in the Agent profile, not in the person's history).
             let historyProfile = tab.profile.id
             store.recordVisit(profileID: historyProfile, url: url, title: state.title)
+            RecentPagesMenu.shared.visited(url, title: state.title, profileID: historyProfile, in: self)
             // (Decisions 2026-12-13) A name searched first (`jira.acme`) that loaded is opened first next time. Not
             // from an agent's tab: only what the person opened.
             if (tab as? WebKitTab)?.isAgentControlled != true {
@@ -3964,6 +3972,7 @@ extension Workspace: TabHost {
         }
         if !isIncognito, let url = state.url {
             store?.updateHistoryTitle(profileID: tab.profile.id, url: url, title: state.title)
+            RecentPagesMenu.shared.named(url, title: state.title, profileID: tab.profile.id, in: self)
             if !state.title.isEmpty, AereSettings.shared.aiFeatureEnabled(.historySearch) { historyIndex?.noteTitle(profileID: tab.profile.id, url: url, title: state.title) }
         }
     }

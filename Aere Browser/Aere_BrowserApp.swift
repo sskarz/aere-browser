@@ -1224,6 +1224,7 @@ final class AereAppController {
             next.updateNotesMenu()
         } else {
             PageMenuModel.shared.apply(pageActionsEnabled: false)
+            RecentPagesMenu.shared.follow(nil)
             if NotesMenuModel.shared.isIncognito { NotesMenuModel.shared.isIncognito = false }
         }
         if activeMainWindow === controller.window {
@@ -1865,6 +1866,8 @@ struct BrowserCommands: Commands {
         // (Basics) A Paper Plane or a web app has a page of its own in front: what it doesn't do itself (Find, Reader) isn't done
         // to a window behind it.
         if shortcut.actsOnSelectedPage, NSApp.keyWindow is LittleArcPanel || NSApp.keyWindow is WebAppWindow { return AereSound.beep() }
+        // (Basics 2) No tab is pinned behind another window.
+        if shortcut == .pinTab, let front = NSApp.keyWindow, !(front is BrowserWindow) { return AereSound.beep() }
         AereAppController.shared.perform(shortcut)
     }
 
@@ -2041,6 +2044,9 @@ struct BrowserCommands: Commands {
                                                          set: { AereSettings.shared.setSidebarOnRight($0) }))
             Button("Reset Sidebar Width") { AereSettings.shared.setSidebarWidth(SidebarWidth.default) }
                 .disabled(LayoutMenuModel.shared.sidebarWidthIsDefault)
+            // (Never disabled for want of a page: a note and a Sketchbook can be pinned too.)
+            Button("Pin or Unpin Tab") { perform(.pinTab) }
+                .keyboardShortcut(key(.pinTab))
             Button("Back to Pinned URL") { AereAppController.shared.currentBrowser?.backToPinnedURL() }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             Button("Mute or Unmute Tab") { AereAppController.shared.currentBrowser?.toggleMute() }
@@ -2066,6 +2072,22 @@ struct BrowserCommands: Commands {
             Button("Forward") { perform(.forward) }
                 .keyboardShortcut(key(.forward))
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            let recent = RecentPagesMenu.shared
+            if !recent.pages.isEmpty {
+                Section("Recently Visited") {
+                    ForEach(Array(recent.pages.enumerated()), id: \.offset) { index, page in
+                        Button { recent.open(index) } label: {
+                            Label {
+                                Text(verbatim: page.menuTitle)
+                            } icon: {
+                                if let icon = recent.icon(of: page) { Image(nsImage: icon) } else { Image(systemName: "globe") }
+                            }
+                            // (macOS 27 hides a menu's pictures otherwise.)
+                            .labelStyle(.titleAndIcon)
+                        }
+                    }
+                }
+            }
             Divider()
             Button("Show All History") { perform(.showHistory) }
                 .keyboardShortcut(key(.showHistory))

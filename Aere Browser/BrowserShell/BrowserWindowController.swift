@@ -888,6 +888,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var ignoredPageRequests = 0
     /// (Separate profiles) New Profile requests an incognito window refused.
     var refusedProfileRequests = 0
+    /// (Basics 2) Where ⌘D took a tab from, for the next ⌘D (`togglePin`).
+    var unpinnedPlace: UnpinnedPlace?
 
     /// An Easel or a note is selected and no Peek is open: there is no page for page commands to act on. The one
     /// rule behind the disabled menu items (`PageMenuModel`), the quiet shortcuts and the commands not offered.
@@ -3612,6 +3614,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .recentTabs: tabSwitcher.begin(step: 1)
         case .recentTabsBackward: tabSwitcher.begin(step: -1)
         case .duplicateTab: duplicateSelectedTab()
+        case .pinTab: togglePin()
         case .toggleAgentPane: _ = toggleAgentPane()
         case .flipProjectSide: flipProjectSide()
         case .toggleProjectPanel: toggleProjectPanel()

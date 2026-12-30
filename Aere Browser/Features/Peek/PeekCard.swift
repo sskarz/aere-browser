@@ -277,6 +277,8 @@ final class PeekSession: TabHost {
     }
 
     func tabDidRequestClose(_ tab: BrowserTabHandle) { onRequestClose?() }
+    /// (Basics 2) The browser window under it shows the file coming.
+    func tabHadOnlyADownload(_ tab: BrowserTabHandle) { onRequestClose?() }
     func tabDidFinishNavigation(_ tab: BrowserTabHandle) {}
     func tabDidChangeTitle(_ tab: BrowserTabHandle) {}
     func tab(_ tab: BrowserTabHandle, didRequestPeek url: URL) { follow(url) }

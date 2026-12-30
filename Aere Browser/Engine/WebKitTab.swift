@@ -64,6 +64,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     func forgetContextTarget() { (contextLinkURL, contextImageURL) = (nil, nil) }
     /// (M16d) The link the pointer is over (from WebKit's native hover callback), for modifier-key changes.
     private(set) var hoveredLinkURL: URL?
+    /// (Basics 2) The pane that shows the page says where the link goes.
+    weak var linkPane: TabPaneView?
+    private func pointer(on link: URL?) {
+        // (A pane it has left shows another tab by now.)
+        if let linkPane, linkPane.hostedTab === self { linkPane.pointer(on: link) }
+    }
     /// (M6) Content blocking can be off per Space; moving the tab re-applies the rule lists.
     var spaceID: UUID? {
         didSet {
@@ -1264,8 +1270,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// view's modifier-key changes report: the link under the pointer (nil: none) and the modifiers. The page can't
     /// cause either: both come from native events.
     func handleLinkHover(url: URL?, flags: NSEvent.ModifierFlags) {
+        guard !isClosed else { return }
+        pointer(on: url)
         // (Your Machines, step 4b) Nothing is fetched for a link of another Mac's agent.
-        guard !isClosed, profile.guest == nil else { return }
+        guard profile.guest == nil else { return }
         hoveredLinkURL = url
         host?.tab(self, didHoverLink: url, modifiers: flags)
     }
@@ -2337,6 +2345,7 @@ extension WebKitTab: WKNavigationDelegate {
         privacyNavigation.didCommit(navigation, tab: self)
         PageLook.didCommit(self)
         // (M16d) The link under the pointer belonged to the old page.
+        pointer(on: nil)
         if hoveredLinkURL != nil { handleLinkHover(url: nil, flags: []) }
         restoreSkipsURLs = []
         // A new page gets its own dialog allowance (and the block, like Safari's, ends with the page).

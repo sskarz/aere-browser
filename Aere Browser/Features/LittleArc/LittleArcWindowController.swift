@@ -107,6 +107,8 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
     private var searchTemplate: String { AereSettings.shared.searchTemplate }
     private let rootView = LittleArcRootView()
     private var binding: ObservationLoop?
+    /// Runs while the window waits to close behind a download.
+    private var leaving: ObservationLoop?
 
     /// Where "Copy URL" writes. Under tests a private named pasteboard, never the user's clipboard.
     let pasteboard: NSPasteboard
@@ -366,6 +368,8 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
     func windowWillClose(_ notification: Notification) {
         binding?.cancel()
         binding = nil
+        leaving?.cancel()
+        leaving = nil
         if !isPromoted {
             rootView.pane.detachAll()
             tab.close()
@@ -389,6 +393,27 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
     }
 
     func tabDidRequestClose(_ tab: BrowserTabHandle) { window?.close() }
+
+    /// (Basics 2) A file's address from another app: nothing is left to see here once the file has its place (until then the save
+    /// panel may hang on this window). The browser window says how far it is.
+    func tabHadOnlyADownload(_ tab: BrowserTabHandle) {
+        leaving?.cancel()
+        leaving = ObservationLoop { [weak self] in
+            guard let self, let page = self.tab as? WebKitTab, !self.workspace.engine.downloads.isPlacing(from: page.webView) else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.leaving != nil, !self.isPromoted else { return }
+                self.leaving?.cancel()
+                self.leaving = nil
+                // (Another address was typed meanwhile.)
+                guard page.hadOnlyADownload, !page.state.isLoading else { return }
+                let app = AereAppController.shared
+                // (One that is put away while agents work comes back.)
+                if !self.isPrivate, !app.openBrowserControllers.contains(where: { $0.workspace === self.workspace }) { app.openBrowserWindow() }
+                self.window?.close()
+            }
+        }
+    }
+
     func tabDidCommitNavigation(_ tab: BrowserTabHandle) { workspace.applyPageZoom(to: tab) }
     func tabDidFinishNavigation(_ tab: BrowserTabHandle) {}
     func tabDidChangeTitle(_ tab: BrowserTabHandle) {}

@@ -9,7 +9,7 @@
 import Foundation
 
 public nonisolated enum PhoneKey: Hashable, Sendable {
-    case newTab, newPrivateTab, closeTab, reopenTab, nextTab, previousTab, lastUsedTab, sortTabs, newNote, address, tabs
+    case newTab, newPrivateTab, closeTab, reopenTab, nextTab, previousTab, lastUsedTab, pin, sortTabs, newNote, address, tabs
     /// From 1. 9 is the last one, however many there are.
     case tab(Int), space(Int)
     case back, forward, reload, stop, copyAddress, reader, ask, print, save
@@ -50,6 +50,7 @@ public nonisolated enum PhoneKey: Hashable, Sendable {
         case .nextTab: [Stroke("down", option: true)]
         case .previousTab: [Stroke("up", option: true)]
         case .lastUsedTab: [Stroke("tab", command: false, control: true)]
+        case .pin: [Stroke("d")]
         case .sortTabs: [Stroke("t", control: true)]
         case .newNote: [Stroke("n", control: true)]
         case .address: [Stroke("l")]
@@ -95,6 +96,7 @@ public nonisolated enum PhoneKey: Hashable, Sendable {
         case .nextTab: "Next Tab"
         case .previousTab: "Previous Tab"
         case .lastUsedTab: "Last Used Tab"
+        case .pin: "Pin or Unpin Tab"
         case .sortTabs: "Sort Tabs"
         case .newNote: "New Note"
         case .address: "Search or Address"
@@ -145,7 +147,7 @@ public nonisolated enum PhoneKey: Hashable, Sendable {
     }
 
     public static let groups: [Group] = [
-        Group(title: "Tabs", keys: [.newTab, .newPrivateTab, .closeTab, .reopenTab, .nextTab, .previousTab, .lastUsedTab] + (1...9).map(PhoneKey.tab) + (1...9).map(PhoneKey.space) + [.tabs, .sortTabs]),
+        Group(title: "Tabs", keys: [.newTab, .newPrivateTab, .closeTab, .reopenTab, .nextTab, .previousTab, .lastUsedTab, .pin] + (1...9).map(PhoneKey.tab) + (1...9).map(PhoneKey.space) + [.tabs, .sortTabs]),
         Group(title: "Page", keys: [.address, .back, .forward, .reload, .stop, .find, .findNext, .findPrevious, .larger, .smaller, .usualSize, .reader, .ask, .copyAddress, .save, .print]),
         Group(title: "More", keys: [.newNote, .library, .history, .settings]),
     ]

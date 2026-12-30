@@ -15,7 +15,7 @@ import XCTest
 
 @MainActor
 extension BrowserShellE2ETests {
-    private func registerBasicsPages() {
+    func registerBasicsPages() {
         registerDownloadTypeRoutes()
         fixtureServer.registerRoute("/basics/page") { request in
             let n = URLComponents(string: "http://x/?\(request.query)")?.queryItems?.first { $0.name == "n" }?.value ?? "1"
@@ -59,7 +59,7 @@ extension BrowserShellE2ETests {
         return data as Data
     }
 
-    private func openBasics(_ n: Int = 1) async throws -> BrowserTabHandle {
+    func openBasics(_ n: Int = 1) async throws -> BrowserTabHandle {
         let tab = try await openTabAndWait(fixtureURL("/basics/page?n=\(n)"))
         let loaded = await waitForLoad(of: tab, title: "Basics \(n)")
         XCTAssertTrue(loaded)
