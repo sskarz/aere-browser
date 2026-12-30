@@ -16,7 +16,7 @@ Printing is in [printing.md](printing.md), downloads in [downloads-menu.md](down
 | ⌘-click, middle click, ⇧-click in a frame | As on the page itself, but only for a press WebKit saw | `WebKitTab.mayLeaveItsFrame` |
 | Right-click ▸ Search with … | The person's search engine, in a new tab. WebKit's own asks macOS, which opens the Mac's default browser | `decorateWebKitItems`, `selectedText` |
 | Right-click ▸ Copy Image Address | For http and https pictures | `contextImageURL` |
-| Right-click ▸ Open … in New Tab | WebKit says "New Window"; it has always been a tab here. WebKit asks for it as if the page had opened a window by itself, so it was held back as a pop-up; now the choice lets that one window through, for two seconds | `decorateWebKitItems`, `WebKitTab.noteOpenedFromMenu` |
+| Right-click ▸ Open … in New Tab | WebKit says "New Window"; it has always been a tab here. WebKit asks for it as if the page had opened a window by itself, so it was held back as a pop-up; now the choice lets that one address through, for two seconds | `decorateWebKitItems`, `WebKitTab.noteOpenedFromMenu` |
 | Esc stops a page that is loading | Only when the page had no use for the key | `BrowserWindow.stopsLoading` |
 | Right-click on Back or Forward | The tab's pages in that direction, the nearest first, 15 at most | `historyMenu(back:)` |
 | ⌘Return and ⌥Return in the address bar | Open in a new tab. ⌥Return on an artifact still opens it beside the chat | `CommandBarController.commitSelection(inNewTab:)` |

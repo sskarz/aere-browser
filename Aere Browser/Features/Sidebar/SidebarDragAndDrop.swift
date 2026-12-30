@@ -479,7 +479,8 @@ extension SidebarView: NSDraggingSource {
         }
         if let link = droppedLink(sender) {
             // (After the drag is over: the page it came from may go out of sight.)
-            Task { @MainActor [weak self] in self?.onDropLink?(link.url) }
+            let page = (sender.draggingSource as? AereWebView)?.url
+            Task { @MainActor [weak self] in self?.onDropLink?(link.url, page) }
             return true
         }
         guard Self.draggedItemID(sender) != nil else { return false }

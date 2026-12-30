@@ -174,8 +174,8 @@ final class DownloadCenter: NSObject {
     @ObservationIgnored var moveToTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     /// Pauses and failures whose bytes are still being put aside, and the Resume / Try Again presses that came meanwhile.
     @ObservationIgnored private var settling: Set<UUID> = [] { didSet { tellIfQuiet() } }
-    /// (Basics) Cancelled downloads whose partial file WebKit still holds.
-    @ObservationIgnored private var cancelling: Set<UUID> = [] { didSet { tellIfQuiet() } }
+    /// (Basics) Cancelled downloads whose partial file WebKit still holds, and files being written here (`write`).
+    @ObservationIgnored private var closing: Set<UUID> = [] { didSet { tellIfQuiet() } }
     /// (Basics) The quit that waits for the running downloads (`stopForQuit`).
     @ObservationIgnored private var whenQuiet: (@MainActor () -> Void)?
     /// (Review 2026-12-13) Carried-on downloads whose rest is being added to the kept bytes: a Pause that lands meanwhile
@@ -265,10 +265,10 @@ final class DownloadCenter: NSObject {
         finish(item)
         let destination = rest == nil ? item.destination : nil
         let replaced = replacedFiles.removeValue(forKey: item.id)
-        cancelling.insert(item.id)
+        closing.insert(item.id)
         download.cancel { [weak self] _ in
             MainActor.assumeIsolated {
-                defer { self?.cancelling.remove(item.id) }
+                defer { self?.closing.remove(item.id) }
                 if let destination { Self.removePartialFile(at: destination) }
                 if let rest { Self.removePartialFile(at: rest) }
                 self?.forgetPausedBytes(item)
@@ -304,12 +304,17 @@ final class DownloadCenter: NSObject {
     /// paused instead and wait in the list for the next launch; one that can't be asked for again, or of a private window, is
     /// cancelled. False with nothing to wait for, else `done` comes once the files are put away, or after `limit`.
     func stopForQuit(within limit: Duration = .seconds(3), done: @escaping @MainActor () -> Void) -> Bool {
-        for item in items where item.status == .inProgress && !assembling.contains(item.id) {
-            if item.canPause, !item.isPrivate { pause(item) }
-            // (`pause` leaves one alone that waits for WebKit's download object.)
-            if item.status == .inProgress { cancel(item) }
+        restartAfterSettling.removeAll()
+        for item in items where item.status == .inProgress && !assembling.contains(item.id) && !closing.contains(item.id) {
+            if downloads[item.id] == nil, item.restartTarget != nil || item.resumedByWebKit {
+                takeBackRestart(item)
+            } else if item.canPause, !item.isPrivate {
+                pause(item)
+            } else {
+                cancel(item)
+            }
         }
-        guard !settling.isEmpty || !cancelling.isEmpty else { return false }
+        guard !settling.isEmpty || !closing.isEmpty else { return false }
         whenQuiet = done
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: limit)
@@ -318,11 +323,29 @@ final class DownloadCenter: NSObject {
         return true
     }
 
+    /// Resume or Try Again was just pressed and WebKit hasn't handed over its download yet: paused again, with the bytes kept
+    /// before. `attachRestarted` stops the download that still comes.
+    private func takeBackRestart(_ item: DownloadItem) {
+        item.status = .paused
+        item.continuesFrom = nil
+        if item.resumedByWebKit {
+            item.resumedByWebKit = false
+            guard let destination = item.destination else { return }
+            // `placeBack` had put them under the real name already.
+            item.partialFile = Self.movePartialAside(destination, id: item.id, createdSince: item.startedAt)
+            if let replaced = replacedFiles.removeValue(forKey: item.id) {
+                Self.restore(replaced, to: destination)
+                item.replacesExisting = true
+            }
+        }
+        savePausedDownloads()
+    }
+
     private func tellIfQuiet() {
-        guard whenQuiet != nil, settling.isEmpty, cancelling.isEmpty else { return }
+        guard whenQuiet != nil, settling.isEmpty, closing.isEmpty else { return }
         // (After the change that emptied them is through: the paused list is saved right after it.)
         Task { @MainActor [weak self] in
-            guard let self, self.settling.isEmpty, self.cancelling.isEmpty else { return }
+            guard let self, self.settling.isEmpty, self.closing.isEmpty else { return }
             self.endQuitWait()
         }
     }
@@ -1425,10 +1448,12 @@ extension DownloadCenter: WKDownloadDelegate {
             return
         }
         let isSavedPage = itemsByDownload[ObjectIdentifier(download)]?.isSavedPage == true
-        if isSavedPage, let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode),
+        // (A PDF a form asked for may be a page now.)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 200
+        if isSavedPage, !(200..<300).contains(code) || response.mimeType?.lowercased() != "application/pdf",
            let item = itemsByDownload.removeValue(forKey: ObjectIdentifier(download)) {
             completionHandler(nil)
-            item.status = .failed("The site didn’t send the file (error \(http.statusCode)).")
+            item.status = .failed("The site didn’t send the file" + ((200..<300).contains(code) ? "." : " (error \(code))."))
             detach(item)
             return
         }
@@ -1569,12 +1594,14 @@ extension DownloadCenter: WKDownloadDelegate {
         list(item)
         // Under a hidden name first: nothing incomplete stands under the real one, and a cancelled one touches no other file.
         let partial = Self.partialURL(for: destination, id: item.id)
+        closing.insert(item.id)
         Task { [weak self] in
             var problem = await Task.detached { () -> String? in
                 do { try data.write(to: partial, options: .withoutOverwriting) } catch { return error.localizedDescription }
                 return nil
             }.value
             guard let self else { return }
+            defer { self.closing.remove(item.id) }
             if problem == nil, item.status == .inProgress {
                 do { try FileManager.default.moveItem(at: partial, to: destination) } catch { problem = error.localizedDescription }
             }

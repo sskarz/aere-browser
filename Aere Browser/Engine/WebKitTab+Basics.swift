@@ -51,8 +51,9 @@ extension WebKitTab {
     enum WebKitMenuItem {
         static let search = "WKMenuItemIdentifierSearchWeb"
         static let copyImage = "WKMenuItemIdentifierCopyImage"
+        static let openImage = "WKMenuItemIdentifierOpenImageInNewWindow"
         /// "… in New Window", which opens a tab here.
-        static let opens: Set<String> = ["WKMenuItemIdentifierOpenLinkInNewWindow", "WKMenuItemIdentifierOpenImageInNewWindow",
+        static let opens: Set<String> = ["WKMenuItemIdentifierOpenLinkInNewWindow", openImage,
                                          "WKMenuItemIdentifierOpenMediaInNewWindow", "WKMenuItemIdentifierOpenFrameInNewWindow"]
     }
 

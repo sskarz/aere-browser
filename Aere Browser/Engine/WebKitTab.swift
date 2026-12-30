@@ -27,6 +27,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     var openerID: UUID?
     /// (Your Machines) The page of another Mac that opened this tab's window, until its first address is decided.
     fileprivate var openedByPage: URL?
+    /// (Basics) A link dragged from `page` to the sidebar opens in this tab.
+    func isOpened(by page: URL?) {
+        if RemotePages.shared.site(of: page) != nil { openedByPage = page }
+    }
     /// The address a page of another Mac leads to is being looked up: its load starts in a moment.
     fileprivate(set) var isFollowingToOtherMac = false {
         didSet { if oldValue, !isFollowingToOtherMac { AgentTabEvents.signal(id) } }
@@ -165,12 +169,15 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private var openOncePopup: (url: URL, until: TimeInterval)?
     /// (Basics) "Open … in New Tab" was just chosen in the right-click menu: WebKit asks for that window as if the page had
     /// opened it by itself.
-    private var menuOpensUntil: TimeInterval?
-    func noteOpenedFromMenu() { menuOpensUntil = ProcessInfo.processInfo.systemUptime + 2 }
+    private var menuOpen: (url: URL?, until: TimeInterval)?
+    /// `url`: what the item opens, where it is known.
+    func noteOpenedFromMenu(_ url: URL?) { menuOpen = (url, ProcessInfo.processInfo.systemUptime + 2) }
 
-    private func consumeMenuOpen() -> Bool {
-        defer { menuOpensUntil = nil }
-        return menuOpensUntil.map { ProcessInfo.processInfo.systemUptime <= $0 } == true
+    private func consumeMenuOpen(_ url: URL?) -> Bool {
+        guard let open = menuOpen else { return false }
+        if ProcessInfo.processInfo.systemUptime <= open.until, let expected = open.url, expected != url { return false }
+        menuOpen = nil
+        return ProcessInfo.processInfo.systemUptime <= open.until
     }
 
     /// (Basics) What the server called the page in front ("application/pdf"); nil for one brought back from memory, which
@@ -2240,6 +2247,7 @@ extension WebKitTab: WKNavigationDelegate {
         // (Sign-in Slip) The headed first page committed without a redirect: nothing left to strip.
         firstLoadHeaderNames = []
         (pageType, arrivingPageType) = (arrivingPageType, nil)
+        menuOpen = nil
         grantedOrigins = [:]
         state.navigationFailure = nil
         if isRestoringSession { restoreDidCommit = true }
@@ -2455,7 +2463,7 @@ extension WebKitTab: WKUIDelegate {
             requestPeek(url)
             return nil
         }
-        let isPersons = consumeMenuOpen() || PopupBlocker.isUserInitiated(navigationAction, in: webView)
+        let isPersons = consumeMenuOpen(navigationAction.request.url) || PopupBlocker.isUserInitiated(navigationAction, in: webView)
         // (2026-12-10 round 2) A window the page opens on its own needs the site's permission (`PopupBlocker`).
         if !consumeOpenOncePopup(navigationAction.request.url) {
             let decision = PopupBlocker.decide(

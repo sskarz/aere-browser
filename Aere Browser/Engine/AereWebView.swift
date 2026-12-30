@@ -169,9 +169,10 @@ final class AereWebView: WKWebView {
     }
 
     @objc private func menuItemChosen(_ note: Notification) {
-        guard let item = note.userInfo?["MenuItem"] as? NSMenuItem,
-              WebKitTab.WebKitMenuItem.opens.contains(item.identifier?.rawValue ?? "") else { return }
-        tab?.noteOpenedFromMenu()
+        guard let tab, let name = (note.userInfo?["MenuItem"] as? NSMenuItem)?.identifier?.rawValue,
+              WebKitTab.WebKitMenuItem.opens.contains(name) else { return }
+        tab.noteOpenedFromMenu(name == Self.openLinkInNewWindowIdentifier ? tab.contextLinkURL
+                               : name == WebKitTab.WebKitMenuItem.openImage ? tab.contextImageURL : nil)
     }
 
     /// Tests only: sees each right-click menu as it opens (WebKit's items plus Aere's), to choose one of WebKit's own

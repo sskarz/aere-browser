@@ -267,8 +267,17 @@ extension BrowserShellE2ETests {
 
         relaunchSession(storageID: storage)
         _ = registerResumableDownloadRoutes()
-        XCTAssertEqual(try browser.engine.downloads.items.map(\.status), [.paused])
-        for item in try browser.engine.downloads.items { try browser.engine.downloads.cancel(item) }
+        let next = try browser.engine.downloads
+        XCTAssertEqual(next.items.map(\.status), [.paused])
+        // Resume and ⌘Q in one breath, before WebKit has begun: the bytes stay.
+        let again = try XCTUnwrap(next.items.first), kept = try XCTUnwrap(DownloadCenter.fileSize(try XCTUnwrap(again.partialFile)))
+        next.resume(again)
+        XCTAssertEqual(again.status, .inProgress)
+        XCTAssertFalse(next.stopForQuit {}, "Nothing to wait for")
+        XCTAssertEqual(again.status, .paused)
+        XCTAssertEqual(DownloadCenter.fileSize(try XCTUnwrap(again.partialFile)), kept)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        next.cancel(again)
     }
 
     /// Try Again on a download the server cut off: from the tag (the failure notice) and from the Library. It carries on

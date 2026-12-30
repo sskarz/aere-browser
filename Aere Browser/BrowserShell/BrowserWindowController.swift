@@ -466,9 +466,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 && self.workspace.canDrop(id, on: target, in: self.currentSpace, foreign: foreign)
         }
         sidebar.onDrop = { [weak self] id, target in self?.handleSidebarDrop(id, on: target) ?? false }
-        sidebar.onDropLink = { [weak self] url in
+        sidebar.onDropLink = { [weak self] url, page in
             guard let self, !self.privateLock.isLocked else { return }
-            self.openTab(url: url)
+            self.leaveLibrary()
+            (self.openTab(url: url) as? WebKitTab)?.isOpened(by: page)
         }
         sidebar.onDropSharedSpaceFile = { [weak self] url in self?.openSharedSpace(file: url) ?? false }
         // (Project Spaces, Front door) A folder dragged in from Finder: a new project, or (on a Space's dot) that Space
