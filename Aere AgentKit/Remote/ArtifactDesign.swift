@@ -69,13 +69,26 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
 
     // MARK: Reading
 
-    public init(reading data: Data?) {
-        var raw: [String: JSON] = [:]
-        if let data, data.count <= Most.bytes, case .object(let found)? = try? JSONDecoder().decode(JSON.self, from: data) { raw = found }
-        self.init(raw)
+    public init(reading data: Data?) { self.init(Self.raw(data)) }
+
+    /// As an agent hands it over: a frame that design.json gives no width is as wide as its page says it is made for.
+    public init(handedOver files: [String: Data]) { self.init(Self.raw(files[Self.file]), pages: files) }
+
+    private static func raw(_ data: Data?) -> [String: JSON] {
+        guard let data, data.count <= Most.bytes, case .object(let found)? = try? JSONDecoder().decode(JSON.self, from: data) else { return [:] }
+        return found
     }
 
-    private init(_ raw: [String: JSON]) {
+    /// The pages of `files`, as an agent hands them over, whose width neither design.json nor the page says: 1280 is Aere's.
+    public static func widthless(_ files: [String: Data]) -> [String] {
+        let frames = items(raw(files[file])["frames"], Most.frames)
+        let given = Set(frames.filter { $0["width"]?.number != nil }.compactMap { $0["file"]?.text })
+        var design = Self(handedOver: files)
+        if files[file] == nil { design.add(pages: files) }
+        return design.frames.map(\.file).filter { !given.contains($0) && files[$0].flatMap(width(of:)) == nil }
+    }
+
+    private init(_ raw: [String: JSON], pages: [String: Data] = [:]) {
         var taken = Set<String>(), files = Set<String>()
         var right = 0.0
         isSlides = raw["slides"] == .bool(true)
@@ -83,7 +96,7 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             guard let file = item["file"]?.text, Self.isFile(file), files.insert(file).inserted else { continue }
             let plain = Self.plainName(file)
             let id = Self.free(item["id"]?.text.flatMap { Self.isID($0) ? $0 : nil } ?? Self.id(from: plain), &taken)
-            let width = Self.whole(Self.number(item["width"], 40, Most.side) ?? 1_280)
+            let width = Self.whole(Self.number(item["width"], 40, Most.side) ?? pages[file].flatMap(Self.width(of:)) ?? 1_280)
             var height: Double?
             if let given = item["height"], given != .null { height = Self.whole(Self.number(given, 40, Most.side) ?? 800) }
             let x = Self.whole(Self.number(item["x"], -Most.place, Most.place) ?? right)

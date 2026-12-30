@@ -211,6 +211,7 @@ enum ArtifactMCPTools {
             let place = maker.projectID != nil ? "in the project's Artifacts" : "in Library › Artifacts"
             var said = "Saved \(artifact.handle) · \"\(artifact.title)\" (\(kind.rawValue), v1, \(size)). The person sees it as a "
                 + "card in your chat and \(place). Refer to it as \(artifact.handle)."
+            said += widths(payload)
             if kind.isDesign, !wantsOpen { _ = ArtifactCards.open(artifact.id, from: chat, byItself: true) }
             if wantsOpen, !ArtifactCards.open(artifact.id, from: chat) {
                 said += " It isn't opened beside the chat, because the person has something else in front; the card has Open."
@@ -219,6 +220,14 @@ enum ArtifactMCPTools {
         } catch {
             return refuse(chat, ticket, "create_artifact", name, error)
         }
+    }
+
+    /// How wide the frames are that nobody gave a width (a page that is narrow only in its CSS stands in the middle of a wide one). A fact: what follows is the agent's.
+    static func widths(_ payload: ArtifactPayload) -> String {
+        let names = payload.widthless
+        guard !names.isEmpty else { return "" }
+        let shown = names.prefix(12).joined(separator: ", ") + (names.count > 12 ? " and \(names.count - 12) more" : "")
+        return " Shown 1280 wide, as neither design.json nor the page's viewport gives a width: \(shown)."
     }
 
     /// What is wrong with how `content` and `path` were given, before anything is read.
@@ -300,7 +309,7 @@ enum ArtifactMCPTools {
             case .saved(let current, let version):
                 ticket.saved(current, version: version, isUpdate: true, note: whole, joins: into == version)
                 announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
-                return result("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now.",
+                return result("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now." + (file == nil && !isPage ? payload.map(widths) ?? "" : ""),
                               structured(current, version: version, bytes: payload?.bytes))
             }
         } catch let slip as EditSlip {
