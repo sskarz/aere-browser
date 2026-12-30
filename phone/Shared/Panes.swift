@@ -45,7 +45,7 @@ nonisolated enum Panes {
     static let leastWidth: CGFloat = 700
 }
 
-/// An open iPhone Duo that stands upright has the clock, the battery and its camera in one corner, not in a row from side to side.
+/// An open iPhone Duo that stands upright has the clock and the battery in one corner, not in a row from side to side. (Its camera is under the display.)
 nonisolated struct ClockCorner: Equatable {
     /// From the corner of the screen.
     let size: CGSize
@@ -194,6 +194,11 @@ extension View {
     /// No strip with the clock at the side of an iPhone Duo, as iOS has it: the width is the app's. The clock lies over the app then, unless it is hidden too.
     @ViewBuilder func withoutStrip() -> some View {
         if #available(iOS 27.1, *) { toolbarVerticalBehavior(.disabled) } else { self }
+    }
+
+    /// The clock goes while `isAway`. Else it is as iOS has it: some phones on their side show none, which `statusBarHidden(false)` would change.
+    @ViewBuilder func withoutClock(_ isAway: Bool) -> some View {
+        if #available(iOS 27.1, *) { toolbarVisibility(isAway ? .hidden : .automatic, for: .statusBar) } else { self }
     }
 
     @ViewBuilder fileprivate func findsClockStrip() -> some View {

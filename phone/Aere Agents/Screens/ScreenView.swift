@@ -123,6 +123,8 @@ final class ScreenView: UIView, UIScrollViewDelegate {
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
         scroll.clipsToBounds = false
+        // (A press on that Mac's menu bar isn't one on the clock.)
+        scroll.scrollsToTop = false
         picture.backgroundColor = .black
         picture.clipsToBounds = true
         picture.layer.cornerCurve = .continuous

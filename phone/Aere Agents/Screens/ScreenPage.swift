@@ -71,7 +71,7 @@ struct ScreenPage: View {
             }
             .animation(isCalm ? .fade : Feel.quiet.animation, value: pad == nil)
             .frame(maxHeight: .infinity, alignment: .top)
-            .animation(isCalm ? .fade : Feel.quiet.animation, value: half ?? bend)
+            .animation(isCalm ? .fade : Feel.quiet.animation, value: bend)
             .animation(isCalm ? .fade : Feel.quiet.animation, value: hasMacKeys)
             .onChange(of: hasMacKeys, initial: true) { _, hasMacKeys in
                 screen.fingers.hasMacKeys = hasMacKeys
@@ -89,6 +89,9 @@ struct ScreenPage: View {
         .lyingBend { place, _ in bend = place }
         .ignoresSafeArea(.container, edges: half == nil ? [] : .top)
         .safeAreaInset(edge: .top, spacing: 0) { if half == nil { TopLine(title: name, mark: .pen(.screen), menu: hasMenu ? AnyView(menu) : nil).transition(.opacity) } }
+        .animation(isCalm ? .fade : Feel.quiet.animation, value: half != nil)
+        // (A finger from the top edge is that Mac's first.)
+        .defersSystemGestures(on: half == nil ? [] : .top)
         .onChange(of: half != nil, initial: true) { _, isHalf in withAnimation(.easeInOut(duration: 0.2)) { screen.hasHalf = isHalf } }
         .onPaper()
         .behind(door, paper: .paper) { screen.lock() }
@@ -98,6 +101,7 @@ struct ScreenPage: View {
         }
         .onDisappear {
             screen.onCopied = nil
+            screen.hasHalf = false
             if app.screens[page] === screen { app.screens[page] = nil }
             screen.lock()
             UIApplication.shared.isIdleTimerDisabled = false
@@ -136,6 +140,7 @@ struct ScreenPage: View {
                         ScreenPad(screen: screen, stage: stage).onInk(corner: 22, shadow: 4).transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 30)))
                     } else if isLive { wayToUse.transition(.opacity) }
                 }
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .frame(maxWidth: 344, maxHeight: .infinity)
                 Menu { menu } label: { ownMark(.more) }.buttonStyle(.press).accessibilityLabel(name).opacity(hasMenu ? 1 : 0).disabled(!hasMenu).accessibilityHidden(!hasMenu)
             }

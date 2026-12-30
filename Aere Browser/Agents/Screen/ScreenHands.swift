@@ -44,6 +44,7 @@ final class ScreenHands {
         return [.leftMouseDown, .leftMouseUp, .keyDown, .keyUp].contains(event.type)
     }
     private static var lastAct: TimeInterval = -10
+    static func forgetForTests() { lastAct = -10 }
     static func isFromAfar(_ event: NSEvent?) -> Bool { event?.cgEvent?.getIntegerValueField(.eventSourceUserData) == mark }
 
     /// (Tests) What would be done, instead of doing it.

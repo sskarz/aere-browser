@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 @testable import AereAgentKit
+import AppKit
 import Foundation
 import XCTest
 
@@ -448,6 +449,30 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         chat.close()
         XCTAssertEqual(heard, ["This chat has ended."])
         XCTAssertTrue(work.shown(for: chat.projectKey).isEmpty)
+    }
+
+    /// (Screen and terminal) What Settings refuses a device that uses this screen, the question in the chat doesn't give it either.
+    func testADeviceThatUsesThisScreenLetsOneChatOnNotAll() throws {
+        let hands = ScreenHands(), delay = AgentPanePermissionCard.answerGuardDelay
+        AgentPanePermissionCard.answerGuardDelay = 0
+        ScreenHands.onAct = { _ in }
+        addTeardownBlock { MainActor.assumeIsolated {
+            AgentPanePermissionCard.answerGuardDelay = delay
+            hands.letGo()
+            ScreenHands.onAct = nil
+            ScreenHands.forgetForTests()
+        } }
+        let chat = makeChat()
+        ssh(chat)
+        let card = AgentPanePermissionCard(request: try XCTUnwrap(chat.pendingPermission), agentName: "Codex"), always = try XCTUnwrap(card.buttons.first { $0.option.kind == "allow_always" })
+        var answers: [String] = []
+        card.onAnswer = { answers.append($0) }
+        always.button.performClick(nil)
+        XCTAssertEqual(answers, [always.option.id], "the person here may")
+        hands.heed([.key(0, isDown: true)], on: CGMainDisplayID())
+        XCTAssertFalse(ScreenHands.isPersonHere)
+        always.button.performClick(nil)
+        XCTAssertEqual(answers, [always.option.id, "chat"])
     }
 
     /// A project's rules and its coordinator's "always" are for an agent's own questions.

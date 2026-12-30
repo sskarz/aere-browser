@@ -134,7 +134,7 @@ struct Shell: View {
                 if moves, width == .regular { turning = Task { if !Task.isCancelled { change() } } } else { change() }
             }
         }
-        .statusBarHidden(app.hasOwnMarks)
+        .withoutClock(app.hasOwnMarks)
         // Seen in the bend of a half open phone.
         .background(Color.paper.ignoresSafeArea())
         .onChange(of: app.shown.needs, initial: true) { app.deck.look(at: app.shown.needs) }
