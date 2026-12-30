@@ -101,6 +101,14 @@ final class AereWebView: WKWebView {
 
     private static let escapeKeyCode: UInt16 = 53
 
+    /// (Basics) WebKit takes every ⌘ key of the view with the focus, asks the page and hands back what it had no use for. With no
+    /// process behind the view (a tab whose address became a download, brought back at the next start; a page that crashed)
+    /// nobody is asked and nothing comes back: ⌘Q, ⌘H and ⌘, did nothing.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if tab?.state.isCrashed == true || (!hasCommittedPage && !isLoading) { return false }
+        return super.performKeyEquivalent(with: event)
+    }
+
     // MARK: First view
 
     /// A document has committed in this web view (never true for the empty one it starts with).

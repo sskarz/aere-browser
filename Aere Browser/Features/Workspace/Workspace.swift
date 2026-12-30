@@ -3826,6 +3826,12 @@ extension Workspace: TabHost {
         for window in windows { window.workspace(self, mediaDidChangeFor: tab.id) }
     }
 
+    /// (Basics) As in Chrome, no empty tab stays behind.
+    func tabHadOnlyADownload(_ tab: BrowserTabHandle) {
+        guard items[tab.id]?.section == .today else { return }
+        tabDidRequestClose(tab)
+    }
+
     func tabDidRequestClose(_ tab: BrowserTabHandle) {
         if let window = windows.first(where: { $0.selectedItemID == tab.id }) {
             window.workspace(self, closeRequestedFor: tab.id)

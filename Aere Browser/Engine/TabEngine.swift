@@ -83,6 +83,8 @@ protocol TabHost: AnyObject {
     func tab(_ tab: BrowserTabHandle, didOpen newTab: BrowserTabHandle, inBackground: Bool)
     /// The page called window.close().
     func tabDidRequestClose(_ tab: BrowserTabHandle)
+    /// (Basics) The address of a tab that never had a page was a file, which is among the downloads now.
+    func tabHadOnlyADownload(_ tab: BrowserTabHandle)
     /// A main-frame navigation finished (history, session saving).
     func tabDidFinishNavigation(_ tab: BrowserTabHandle)
     /// The tab's address changed and it isn't loading. When the page moved within itself (`history.pushState`, a
@@ -119,6 +121,7 @@ protocol TabHost: AnyObject {
 
 extension TabHost {
     func tab(_ tab: BrowserTabHandle, didRequestPeek url: URL) {}
+    func tabHadOnlyADownload(_ tab: BrowserTabHandle) {}
     func tabMediaDidChange(_ tab: BrowserTabHandle) {}
     func tabDidCommitNavigation(_ tab: BrowserTabHandle) {}
     func tabDidMoveWithinPage(_ tab: BrowserTabHandle) {}

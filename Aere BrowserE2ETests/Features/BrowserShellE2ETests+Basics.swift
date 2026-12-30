@@ -381,6 +381,7 @@ extension BrowserShellE2ETests {
         let tab = try XCTUnwrap(browser.openTab(url: fixtureURL("/basics/paper.pdf")) as? WebKitTab)
         let shown = await waitUntil(timeout: 20) { tab.isShowingPDF && !tab.state.isLoading }
         XCTAssertTrue(shown)
+        XCTAssertEqual(tab.state.displayTitle, "paper.pdf", "It has no title of its own")
 
         let bytes = Self.pdf(saying: "red pandas").count, downloads = browser.engine.downloads
         browser.savePageAs()
@@ -405,6 +406,97 @@ extension BrowserShellE2ETests {
         let left = await waitForLoad(of: tab, title: "Basics 6")
         XCTAssertTrue(left)
         XCTAssertFalse(tab.isShowingPDF)
+    }
+
+    func testAnAddressThatDoesNotOpenCanBeCorrected() async throws {
+        relaunchSession(storageID: nil)
+        registerBasicsPages()
+        let browser = try browser
+        let tab = try await openTabAndWait(fixtureURL("/basics/page?n=1"))
+        let page = try XCTUnwrap(tab.state.url)
+        // (.invalid is kept for names that don't exist.)
+        tab.load(try XCTUnwrap(URL(string: "http://exampel.invalid/there")))
+        let failed = await waitUntil(timeout: 20) { tab.state.navigationFailure != nil && !tab.state.isLoading }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(tab.state.shownURL?.host(), "exampel.invalid", "The address bar has the typo, not the page before")
+        XCTAssertEqual(tab.state.displayTitle, "exampel.invalid")
+        XCTAssertEqual(tab.state.security, .none)
+        XCTAssertEqual(browser.urlToCopy?.host(), "exampel.invalid")
+
+        // A dialog of the page before takes the card's place: then that page is on screen, and named.
+        let prompt = TabPrompt(kind: .alert, title: "127.0.0.1 says", message: "Hello") { _, _ in }
+        tab.present(prompt)
+        XCTAssertEqual(tab.state.shownURL, page)
+        tab.cancelPendingPrompt()
+        XCTAssertEqual(tab.state.shownURL?.host(), "exampel.invalid")
+
+        tab.load(page)
+        let back = await waitForLoad(of: tab, title: "Basics 1")
+        XCTAssertTrue(back)
+        XCTAssertEqual(tab.state.shownURL, page)
+        XCTAssertEqual(tab.state.displayTitle, "Basics 1")
+    }
+
+    func testATabWithoutAPageIsTriedAgainOrGoes() async throws {
+        relaunchSession(storageID: nil)
+        registerBasicsPages()
+        let browser = try browser, workspace = try workspace
+        let first = try await openTabAndWait(fixtureURL("/basics/page?n=1"))
+
+        // A tab that was only opened for a file goes when the file is among the downloads, and ⇧⌘T doesn't fetch it again.
+        let file = browser.openTab(url: fixtureURL("/download/sample.txt"))
+        let gone = await waitUntil(timeout: 15) { workspace.items[file.id] == nil }
+        XCTAssertTrue(gone, "No empty tab stays behind")
+        let saved = await waitUntil(timeout: 15) { browser.engine.downloads.items.last?.status == .finished }
+        XCTAssertTrue(saved, "The file still comes")
+        XCTAssertEqual(browser.selectedTabID, first.id)
+        _ = browser.perform(.reopenClosedTab)
+        XCTAssertEqual(browser.selectedTabID, first.id)
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/download/sample.txt"), 1)
+
+        // From a page, the page stays.
+        first.load(fixtureURL("/download/sample.txt"))
+        let second = await waitUntil(timeout: 15) { browser.engine.downloads.items.filter { $0.status == .finished }.count == 2 }
+        XCTAssertTrue(second)
+        XCTAssertNotNil(workspace.items[first.id])
+
+        // An address that didn't open is asked for again when its tab comes back, and doesn't stand there white.
+        let typo = try XCTUnwrap(browser.openTab(url: try XCTUnwrap(URL(string: "http://exampel.invalid/"))) as? WebKitTab)
+        let failed = await waitUntil(timeout: 20) { typo.state.navigationFailure != nil }
+        XCTAssertTrue(failed)
+        typo.hibernate()
+        typo.state.navigationFailure = nil
+        typo.wake()
+        let again = await waitUntil(timeout: 20) { typo.state.navigationFailure != nil && !typo.state.isLoading }
+        XCTAssertTrue(again, "The card is back")
+        XCTAssertEqual(typo.state.shownURL?.host(), "exampel.invalid")
+    }
+
+    func testCommandKeysWorkWithNoPageBehindTheView() async throws {
+        relaunchSession(storageID: nil)
+        registerBasicsPages()
+        let browser = try browser
+        let tab = try await openTabAndWait(fixtureURL("/basics/page?n=1"))
+        let window = try XCTUnwrap(browser.window)
+        func hide() throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                           windowNumber: window.windowNumber, context: nil, characters: "h",
+                                           charactersIgnoringModifiers: "h", isARepeat: false, keyCode: 4))
+        }
+        // (WebKit's answer for a page: taken, and it hands the key back later.)
+        let web = try webView(of: tab)
+        XCTAssertTrue(window.makeFirstResponder(web))
+        tab.state.isCrashed = true
+        XCTAssertFalse(web.performKeyEquivalent(with: try hide()), "A crashed page leaves ⌘H to the menu bar")
+        tab.state.isCrashed = false
+
+        // A view that never got a page, as a tab has whose address became a download, after the next start.
+        let empty = AereWebView(frame: web.frame, configuration: WKWebViewConfiguration())
+        window.contentView?.addSubview(empty)
+        defer { empty.removeFromSuperview() }
+        XCTAssertTrue(window.makeFirstResponder(empty))
+        XCTAssertFalse(empty.performKeyEquivalent(with: try hide()), "WebKit would take it and tell nobody")
+        window.makeFirstResponder(web)
     }
 
     func testASiteMayAskForTheLocation() async throws {

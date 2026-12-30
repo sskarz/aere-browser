@@ -24,6 +24,10 @@ Printing is in [printing.md](printing.md), downloads in [downloads-menu.md](down
 | A link dragged to the sidebar | Opens in a tab. Web addresses only | `SidebarView.droppedLink` |
 | ⇧⌘T with no window open | Opens the window again; its tabs belong to the Space | `AereAppController.perform` |
 | Save Page As… on a PDF | The PDF itself, through Downloads, from the cache where it is still there. It asks where, whatever the setting says. Before, it was a web archive nothing could open | `savePageAs`, `DownloadCenter.savePage` |
+| An address that didn't open | The address bar, the tab and ⌘L name it, so that a typo can be corrected; WebKit is back at the page before by then. When the tab comes back later the address is asked for again. Before, it stood there white | `TabWebState.failedURL`, `WebKitTab.wake` |
+| A tab opened only for a file | Goes once the file is among the downloads, and ⇧⌘T doesn't fetch it again | `WebKitTab.hadOnlyADownload` |
+| ⌘ keys with no page in the view | Go to the menu bar. WebKit took them and asked nobody: ⌘Q did nothing on a crashed page or an empty tab | `AereWebView.performKeyEquivalent` |
+| The name of a PDF's tab | The file's name, unless it has a title | `TabWebState.fileName` |
 | Find in a PDF | "Found" or "No matches": WebKit doesn't say how many. Before, it always said "No matches" | `FindSession.isUncounted` |
 | Quitting while something downloads | It is paused first and waits in the list for the next launch. Before, a cut-off file stayed under its real name, in no list. A download that can't be asked for again, or of a private window, is cancelled and leaves nothing. The quit waits for this, 3 seconds at most | `DownloadCenter.stopForQuit`, `AereAppDelegate.putDownloadsAway` |
 | Misspelled words are underlined while typing | WebKit's own switch, on unless the person turned it off (Edit ▸ Spelling and Grammar) | `WebKitTabEngine.registerPageDefaults` |

@@ -90,6 +90,7 @@ Rules for every tester
 | C24 | An open PDF: ⇧⌘S, its own Save, ⌘F a word that is there and one that isn't | A real PDF each time; "Found", "No matches" |
 | C25 | Right-click a link and a picture ▸ Open … in New Tab, on a site that is Block for pop-ups | A tab, no "Pop-up blocked" |
 | C26 | Esc on a page that loads; right-click Back; ⌘Return and ⌥Return in the address bar; ⇧⌥⌘V in a rich text box; drag a link to the sidebar; close the window, ⇧⌘T | Stops; the list; a new tab; plain text; a tab; the window is back |
+| C27 | A mistyped address over a page, ⌘L; quit with that tab in front and start again; ⌘Q there; open a .zip's address in a new tab | The typo stands in the bar; the card is back; Aere quits; the file comes, no empty tab |
 | Edge | Swipe back on a page with no history; swipe mid-load; swipe in split view | No blank page, no crash |
 
 ## D. Media and miniplayer

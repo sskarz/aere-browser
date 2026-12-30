@@ -187,8 +187,8 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
             let state = self.tab.state
             let field = self.rootView.addressBox.field
             if field.currentEditor() == nil, let url = state.url { field.stringValue = url.absoluteString }
-            if self.rootView.favicon.image !== state.favicon {
-                self.rootView.favicon.image = state.favicon
+            if self.rootView.favicon.image !== state.shownIcon {
+                self.rootView.favicon.image = state.shownIcon
                 self.rootView.needsLayout = true
             }
             self.rootView.backButton.isEnabled = state.canGoBack

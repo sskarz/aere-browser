@@ -373,9 +373,23 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             restoreDidCommit = false
             restoreSerial += 1
             webView?.interactionState = saved
+            // (Basics) A tab whose first address never opened has no page to bring back: it stood there white. It is tried again.
+            if let webView, let url = state.url, webView.backForwardList.currentItem == nil, !webView.isLoading {
+                isRestoringSession = false
+                load(url)
+                triesAgain = true
+            }
         } else if let url = state.url {
             load(url)
         }
+    }
+
+    /// (Basics) The load that `wake` began for a tab without a page: a file then was downloaded before, and isn't again.
+    private var triesAgain = false
+
+    /// (Basics) Nothing but a download came of this tab.
+    var hadOnlyADownload: Bool {
+        !downloadedNavigationURLs.isEmpty && !isAgentControlled && webView?.backForwardList.currentItem == nil && webView != nil
     }
 
     func captureInteractionState() -> Data? {
@@ -716,6 +730,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         userInitiatedURL = url
         downloadStarts.willLoadAddress()
         extensionRequestedURL = fromExtension ? url : nil
+        triesAgain = false
         firstLoadHeaderNames = []
         state.navigationFailure = nil
         if url.isFileURL {
@@ -1535,6 +1550,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         }
         assign(\.url, newURL)
         assign(\.title, title)
+        let file = isTitled ? nil : webView.backForwardList.currentItem?.url
+        let fileName = file.flatMap { isShowingPDF || $0.isFileURL ? PageText.singleLine($0.lastPathComponent) : nil } ?? ""
+        assign(\.fileName, ["", "/"].contains(fileName) ? nil : fileName)
         assign(\.isLoading, webView.isLoading)
         assign(\.estimatedProgress, webView.estimatedProgress)
         assign(\.canGoBack, webView.canGoBack)
@@ -2170,6 +2188,12 @@ extension WebKitTab: WKNavigationDelegate {
             let main = navigationResponse.isForMainFrame
             // (Privacy) An upgraded https load got its answer: no fallback to http while a card waits.
             if main { privacyNavigation.didReceiveFile() }
+            if main, triesAgain, !isAgentControlled {
+                triesAgain = false
+                decisionHandler(.cancel)
+                noteDownloaded(navigationResponse.response.url)
+                return
+            }
             return mayStartDownload(isMainLoad: main, pressed: false, name: navigationResponse.response.suggestedFilename,
                                     from: navigationResponse.response.url?.host()) {
                 decisionHandler($0 ? .download : .cancel)
@@ -2216,13 +2240,27 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     private func navigationDidBecome(_ download: WKDownload, url: URL?) {
+        engine?.downloads.track(download, sourceURL: url, profile: profile, pageURL: state.currentItemURL)
+        trackPageDownload()
+        noteDownloaded(url)
+    }
+
+    private func noteDownloaded(_ url: URL?) {
         if let url {
             downloadedNavigationURLs.removeAll { $0 == url }
             downloadedNavigationURLs.append(url)
             if downloadedNavigationURLs.count > 8 { downloadedNavigationURLs.removeFirst() }
         }
-        engine?.downloads.track(download, sourceURL: url, profile: profile, pageURL: state.currentItemURL)
-        trackPageDownload()
+        leaveIfOnlyADownload()
+    }
+
+    /// (Asked when the download begins and when WebKit ends the load, whichever comes last.)
+    private func leaveIfOnlyADownload() {
+        guard hadOnlyADownload else { return }
+        Task { @MainActor [weak self] in
+            guard let self, !self.isClosed, self.hadOnlyADownload, self.webView?.isLoading == false else { return }
+            self.host?.tabHadOnlyADownload(self)
+        }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -2249,6 +2287,7 @@ extension WebKitTab: WKNavigationDelegate {
         firstLoadHeaderNames = []
         (pageType, arrivingPageType) = (arrivingPageType, nil)
         menuOpen = nil
+        triesAgain = false
         grantedOrigins = [:]
         state.navigationFailure = nil
         if isRestoringSession { restoreDidCommit = true }
@@ -2364,6 +2403,7 @@ extension WebKitTab: WKNavigationDelegate {
     private func handleFailure(_ error: Error) {
         forgetStopIfNothingLoads()
         syncState()
+        leaveIfOnlyADownload()
         if var failure = NavigationFailure.from(error, url: userInitiatedURL ?? webView?.url) {
             if let why = RemotePages.shared.whyOff(failure.failingURL) { (failure.title, failure.message) = why }
             state.navigationFailure = failure

@@ -247,9 +247,9 @@ final class CopiedToastView: TransientCardView {
 extension BrowserWindowController {
     /// The URL Copy URL would copy here: the Peek's page, else the focused tab's (nil for an Easel or no page).
     var urlToCopy: URL? {
-        if let peek { return peek.tab.state.url }
+        if let peek { return peek.tab.state.failedURL ?? peek.tab.state.url }
         guard selectedEaselID == nil else { return nil }
-        return selectedTab?.state.url
+        return selectedTab?.state.failedURL ?? selectedTab?.state.url
     }
 
     /// The profile of the page `urlToCopy` comes from (its link-cleaning switch applies).
@@ -268,7 +268,7 @@ extension BrowserWindowController {
     func copyURL(ofItem id: UUID) {
         guard let item = workspace.items[id], item.kind == .tab else { return }
         let tab = item.tab
-        let url = tab.flatMap(Workspace.pageOnScreenURL(of:)) ?? tab?.state.url ?? item.url
+        let url = tab?.state.failedURL ?? tab.flatMap(Workspace.pageOnScreenURL(of:)) ?? tab?.state.url ?? item.url
         copyURL(url, profile: tab?.profile ?? workspace.profile(item.webDataProfileID)?.tabProfile)
     }
 

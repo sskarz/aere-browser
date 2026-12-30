@@ -27,6 +27,10 @@ nonisolated struct NavigationFailure: Equatable, Sendable {
         domain == NSURLErrorDomain && NavigationFailure.certificateCodes.contains(code)
     }
 
+    /// (Basics) A page was asked for and didn't come. Not a link no app opens: the page stays then.
+    var isOfALoad: Bool { domain != Self.aereDomain }
+    static let aereDomain = "AereNavigation"
+
     static let certificateCodes: Set<Int> = [NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted,
                                              NSURLErrorServerCertificateHasBadDate,
                                              NSURLErrorServerCertificateHasUnknownRoot,
@@ -83,7 +87,7 @@ nonisolated struct NavigationFailure: Equatable, Sendable {
         let scheme = url.scheme ?? url.absoluteString
         return NavigationFailure(title: "Can't open this link",
                                  message: "No app on this Mac opens “\(scheme):” links.",
-                                 failingURL: url, domain: "AereNavigation", code: 1)
+                                 failingURL: url, domain: aereDomain, code: 1)
     }
 }
 
@@ -292,7 +296,17 @@ final class TabWebState {
     var urlIsUncommittedPageNavigation = false
     /// The address the chrome names (pill, title fallback, lock): `url`, or while a page-started navigation is pending,
     /// the page on screen (nil for a new window that has shown nothing yet).
-    var shownURL: URL? { urlIsUncommittedPageNavigation ? currentItemURL : url }
+    var shownURL: URL? { failedURL ?? (urlIsUncommittedPageNavigation ? currentItemURL : url) }
+    /// (Basics) The address that didn't open, while its card stands over the page before: WebKit is back at that page's
+    /// address by then, and a typo couldn't be corrected. Not while a dialog of that page stands there in place of the card.
+    var failedURL: URL? {
+        guard pendingPrompt == nil, let failure = navigationFailure, failure.isOfALoad, let failed = failure.failingURL, failed != url else { return nil }
+        return failed
+    }
+    /// The icon of the site the chrome names.
+    var shownIcon: NSImage? { failedURL == nil ? favicon : nil }
+    /// (Basics) A PDF or a file from this Mac without a title of its own: the file's name.
+    var fileName: String?
     /// The page looks like an article (reader mode button enabled).
     var isReaderAvailable = false
     /// (M14) The page's RSS / Atom feed address (from its `<link rel="alternate">`), if it advertises a valid one.
@@ -339,7 +353,9 @@ final class TabWebState {
 
     var displayTitle: String {
         if let titleOverride, titleOverride.isShown(over: title) { return titleOverride.title }
+        if failedURL != nil { return displayHost.isEmpty ? "New Tab" : displayHost }
         if !title.isEmpty { return title }
+        if let fileName { return fileName }
         return displayHost.isEmpty ? "New Tab" : displayHost
     }
 
@@ -348,6 +364,7 @@ final class TabWebState {
     /// password in the URL are never shown. URLs without a host (data:, blob:, about:) show a short excerpt.
     var displayHost: String { URLDisplay.host(of: shownURL) }
     var security: Security {
+        if failedURL != nil { return navigationFailure?.isCertificateFailure == true ? .notSecure : .none }
         switch shownURL?.scheme?.lowercased() {
         case "https": hasOnlySecureContent && !usesCertificateException ? .secure : .notSecure
         case "http": .notSecure

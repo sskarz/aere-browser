@@ -186,6 +186,8 @@ final class WindowTabs {
     /// restoring the list alone would show the old page under the new address, or a blank page.
     private func closedTabPage(of item: SidebarItem) -> (url: URL, history: Data?)? {
         guard let tab = item.tab else { return item.url.map { ($0, item.interactionState) } }
+        // (Basics) ⇧⌘T would download it again.
+        if (tab as? WebKitTab)?.hadOnlyADownload == true { return nil }
         if !tab.state.isLoading, let shown = Workspace.pageOnScreenURL(of: tab) {
             return (shown, tab.captureInteractionState())
         }

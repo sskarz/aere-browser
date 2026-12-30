@@ -2048,9 +2048,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             CommandBarSuggestion.Entry(id: item.id, kind: kind, title: item.displayTitle,
                                        url: item.tab?.state.url ?? item.url)
         }
-        let current = workspace.todayItems(in: space).filter { $0.kind == .tab }.map { entry($0, .tab) }
+        let all = workspace.todayItems(in: space).filter { $0.kind == .tab }.map { entry($0, .tab) }
             + workspace.pinnedTree(in: space, visibleOnly: false).map(\.item).filter { $0.kind == .tab }.map { entry($0, .pinned) }
             + workspace.favorites(for: space.profileID).map { entry($0, .favorite) }
+        // (Basics) ⌘L is about the tab in front: "Switch to Tab" would lead nowhere.
+        let current = commandBar.mode == .currentTab ? all.filter { $0.id != selectedItemID } : all
         // Tabs of the other Spaces come after this Space's (they switch Space first). Not for a split pane: a
         // split only holds tabs of one Space.
         // Nor what is on the page already: Return on the tab in front would do nothing.
