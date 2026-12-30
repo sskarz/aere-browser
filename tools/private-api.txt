@@ -29,6 +29,8 @@ _setIgnoresNonWheelEvents: | artifacts: no pointer events for the page while the
 _setWindowOcclusionDetectionEnabled: | keep a page drawing when its window is covered (agent tabs, extension pages, test runs), checked
 windowOcclusionDetectionEnabled | keep a page drawing when its window is covered (agent tabs, extension pages, test runs), set
 _webView:contextMenuDidCreateDownload: | downloads started from a page's menu
+_webView:printFrame:pdfFirstPageSize:completionHandler: | a page's own Print button (window.print), without it nothing happens
+_printOperationWithPrintInfo:forFrame: | a page's own Print button: print one frame, without it nothing happens
 _webView:mouseDidMoveOverElement:withFlags:userInfo: | the link under the pointer
 _webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler: | a site asks for the location (macOS 26; public in macOS 27)
 _webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler: | the "leave this page?" question

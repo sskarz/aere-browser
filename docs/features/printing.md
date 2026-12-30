@@ -22,6 +22,14 @@ All three work in private windows and record nothing.
 
 - `WKWebView.printOperation`, run window-modal with `runModal(for:)`. Never `run()`: it blocks the main thread while WebKit renders in its own process, and hangs (#118).
 - Print uses the page's print CSS.
+- A PDF is printed without margins of ours (`pagePrintInfo(margin:)`): WebKit prints it as large as it is and cuts it off at them.
+
+### A site's own Print button (`window.print()`)
+
+- `Features/PageTools/PagePrint.swift`. WebKit hands it only to a private delegate method, and prints one frame only through a private call. A WebKit without them does nothing here; ⌘P works either way.
+- What asked is printed: the page, one frame, or a PDF in a frame. The page's script waits until the print window is gone, as in other browsers. Not when a PDF may be printed as it loads: WebKit reads it only once the page goes on, so the print comes a second later (else the paper is blank). A button pressed beside a PDF that is already there prints the page as usual. Google Docs' File ▸ Print doesn't ask for this: it sends a PDF, which is saved, as in Safari.
+- One window for each press on the page. Prints nobody was seen to press for (a "print view" as it opens, VoiceOver's press) open one too, with waits of 2, 8, 32, then 60 seconds between them, so a page that prints over and over holds nobody (`PagePrints`).
+- Nothing opens for a tab that isn't on screen, an agent's tab, a window that already has a sheet, or a page whose dialogs were blocked.
 
 ### Export as PDF
 

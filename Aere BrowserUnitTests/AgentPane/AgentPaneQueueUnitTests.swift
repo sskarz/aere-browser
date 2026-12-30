@@ -8,6 +8,13 @@ import XCTest
 /// failure or an ended chat does with what was queued. The rules per harness are in `AgentPaneQueue.swift`.
 @MainActor
 final class AgentPaneQueueUnitTests: AereUnitTestCase {
+    override func setUp() async throws {
+        try await super.setUp()
+        AgentRunSlots.shared.resetForTests()
+        AgentRunSlots.shared.kernelLevelOverride = { .normal }  // (whatever this Mac's memory is like)
+        addTeardownBlock { MainActor.assumeIsolated { AgentRunSlots.shared.resetForTests() } }
+    }
+
     /// An agent whose turns the test ends, that remembers its prompts and steers, and answers steers as told.
     private final class FakeAgent: AgentChatClient, @unchecked Sendable {
         let events: AsyncStream<AgentChatEvent>

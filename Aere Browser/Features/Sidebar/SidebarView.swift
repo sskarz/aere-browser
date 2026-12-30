@@ -568,7 +568,11 @@ final class SidebarView: FlippedDrawnView {
 
     // MARK: Content
 
+    /// Tests: everything the sidebar was given to show, also what the next call replaces before it can be seen.
+    var onApply: ((SidebarContent) -> Void)?
+
     func apply(_ content: SidebarContent) {
+        defer { onApply?(content) }
         // (#487) Where every row is now, to slide the survivors from there once the list is laid out again.
         let before = rowPositions()
         let staplesBefore = stapleSnapshots()
@@ -580,11 +584,11 @@ final class SidebarView: FlippedDrawnView {
         let leavesSpace = self.content.currentSpaceID.map { old in
             old != content.currentSpaceID && content.spaces.contains { $0.id == old }
         } ?? false
-        let side = sideLeaving(for: content)
+        let side = sideLeaving(for: content), staysInSpace = self.content.currentSpaceID == content.currentSpaceID
         let place = listPlace(for: content), scrolled = scrollView.contentView.bounds.minY
         self.content = content
         favoritesGrid.setTiles(content.favorites, selectedID: content.selectedID, settles: sameSpace && settlesChanges)
-        projectSection.apply(content.project, settles: keepsChats && settlesChanges)
+        projectSection.apply(content.project, settles: keepsChats && settlesChanges, sameSpace: staysInSpace)
         agentButton.show(content.project?.agents ?? .init())
 
         // Rows are reused by tab identity, so their ObservationLoops survive unrelated changes.

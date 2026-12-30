@@ -383,14 +383,26 @@ extension WebKitTab {
     func makePrintOperation() throws -> NSPrintOperation {
         if let problem = pageOutputProblem { throw problem }
         guard let webView else { throw PageOutputError.noPage }
+        let operation = webView.printOperation(with: Self.pagePrintInfo(margin: showsPDF ? 0 : nil))
+        operation.jobTitle = state.displayTitle
+        return operation
+    }
+
+    /// `margin`: on every side. A PDF gets none: it has its own, and WebKit prints it as large as it is, cut off at the
+    /// margins given here. Nil: the Mac's usual ones.
+    static func pagePrintInfo(margin: CGFloat? = nil) -> NSPrintInfo {
         let info = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo()
         info.horizontalPagination = .fit
         info.verticalPagination = .automatic
         info.isHorizontallyCentered = false
         info.isVerticallyCentered = false
-        let operation = webView.printOperation(with: info)
-        operation.jobTitle = state.displayTitle
-        return operation
+        if let margin {
+            info.leftMargin = margin
+            info.rightMargin = margin
+            info.topMargin = margin
+            info.bottomMargin = margin
+        }
+        return info
     }
 }
 
