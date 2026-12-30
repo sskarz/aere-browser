@@ -328,6 +328,29 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             ctx.restoreGState()
         }
     }
+
+    // MARK: Motion
+
+    /// How much of a sheet behind a question shows.
+    static let peekStep: CGFloat = 7
+
+    /// It rises into place; a form's next question comes forward from the sheets behind. (Reduce Motion: it is just there.)
+    func arrive(fromBehind: Bool) {
+        guard !AereTheme.reduceMotion, window != nil else { return }
+        wantsLayer = true
+        guard let layer else { return }
+        let rise = CABasicAnimation(keyPath: "transform.translation.y")
+        rise.fromValue = fromBehind ? -Self.peekStep : 10
+        rise.toValue = 0
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = fromBehind ? 0.5 : 0
+        fade.toValue = 1
+        let both = CAAnimationGroup()
+        both.animations = [rise, fade]
+        both.duration = AereMotion.Timing.peekIn
+        both.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(both, forKey: "question.arrive")
+    }
 }
 
 /// (2026-12-14, chat UI while agents work) What a permission card says for a tool call. Agents that ask before every
@@ -643,6 +666,7 @@ enum AgentPanePermissionText {
             return ((arguments["reopen"] as? Bool) == true ? "wants to reopen thread" : "wants to resolve thread") + thread
         case "ask_coordinator": return "wants to ask the coordinator something"
         case "report": return "wants to report back to the coordinator" + ((arguments["done"] as? Bool) == true ? " and finish" : "")
+        case ProjectMCPTools.setupTool: return arguments.isEmpty ? "wants to see how the project is set up" : "wants to change how the project is set up"
         case "create_artifact": return "wants to save an artifact for you"
         case "update_artifact", "edit_artifact":
             return "wants to change " + ((arguments["artifact"] as? String).map { AgentAttentionCaption.singleLine($0, limit: 12) } ?? "an artifact")
@@ -701,6 +725,10 @@ enum AgentPanePermissionText {
             return string("text") ?? ""
         case "ask_coordinator":
             return string("question") ?? ""
+        case ProjectMCPTools.setupTool:
+            // (The whole change is on the card Aere shows next.)
+            let name = (arguments["with"] as? [String: Any])?["name"] as? String ?? string("kind")
+            return name.map { AgentAttentionCaption.singleLine($0, limit: 80) } ?? ""
         case EarlierChatTool.name: return string("query") ?? ""
         case ProjectMemoryTool.name:
             // What would be saved, without the note's front matter (the headline names the note).

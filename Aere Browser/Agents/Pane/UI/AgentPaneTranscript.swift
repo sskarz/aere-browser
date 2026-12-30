@@ -1875,7 +1875,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         switch row {
         case let waiting as AgentPaneWaitingRow: waiting.part
         case let user as AgentPaneUserRow: user.isFromAgent ? .card : .person
-        case is ProjectNoteLineRow, is AgentPaneActivityRow, is AgentPickUpRow: .line
+        case is ProjectNoteLineRow, is AgentPaneActivityRow, is AgentPickUpRow, is AgentProjectChangeRow: .line
         case is AgentPaneAgentRow: .answer
         case let notice as AgentPaneNoticeRow: notice.isSavedSteps ? .line : .small
         case is AwaySummaryRow, is AgentPaneRelayRow: .divider
@@ -1911,7 +1911,7 @@ final class AgentPaneTranscriptView: NSScrollView {
     private static func sameKind(_ a: AgentPaneEntry.Kind, _ b: AgentPaneEntry.Kind) -> Bool {
         switch (a, b) {
         case (.user, .user), (.agent, .agent), (.activity, .activity), (.notice, .notice): return true
-        case (.card(let a), .card(let b)): return isArtifact(a) == isArtifact(b) && isAway(a) == isAway(b) && isAnswers(a) == isAnswers(b)
+        case (.card(let a), .card(let b)): return isArtifact(a) == isArtifact(b) && isAway(a) == isAway(b) && isAnswers(a) == isAnswers(b) && isChange(a) == isChange(b)
         default: return false
         }
     }
@@ -1920,6 +1920,8 @@ final class AgentPaneTranscriptView: NSScrollView {
     private static func isAway(_ card: AgentPaneCard) -> Bool { if case .away = card.kind { true } else { false } }
 
     private static func isAnswers(_ card: AgentPaneCard) -> Bool { if case .answered = card.kind { true } else { false } }
+
+    private static func isChange(_ card: AgentPaneCard) -> Bool { if case .projectChange = card.kind { true } else { false } }
 
     /// `index`: its place, when rows under it are there already.
     private func makeRow(_ entry: AgentPaneEntry, before index: Int? = nil) -> AgentPaneRowView {
@@ -1948,6 +1950,10 @@ final class AgentPaneTranscriptView: NSScrollView {
             row = card
         case .card(let shown) where Self.isAnswers(shown):
             row = AgentPaneAnswersRow(entry: entry)
+        case .card(let shown) where Self.isChange(shown):
+            let line = AgentProjectChangeRow(entry: entry)
+            line.onUndo = { [weak self] value in self?.onCardAction?(value, RemoteCard.undo) }
+            row = line
         case .card:
             let card = AgentPaneCardRow(entry: entry)
             card.onAction = { [weak self] value, action in self?.onCardAction?(value, action) }

@@ -2504,7 +2504,19 @@ final class AgentPaneController {
         if isLocal, staysForNextQuestion(pane) { return }
         guard pane.permissionCard?.request.id != request.id else { return }
         let card: AgentPanePermissionCard
-        if let question = request.question {
+        if let change = request.question?.change {
+            let asked = AgentProjectChangeCard(request: request, change: change, agentName: chat.choice.displayName)
+            asked.onYes = { [weak self, weak chat, weak asked] keys in
+                guard let self, let chat, chat === self.chat else { return }
+                if let problem = chat.approveChange(requestID: request.id, keys: keys) {
+                    asked?.say(problem)
+                } else {
+                    self.view?.cue.answered(yes: true)
+                }
+            }
+            asked.onHeightChange = { [weak self] in self?.view?.needsLayout = true }
+            card = asked
+        } else if let question = request.question {
             let asked = AgentPaneQuestionCard(request: request, question: question, agentName: chat.choice.displayName,
                                               logo: AgentBrandLogo.forAgent(chat.choice.kind.rawValue),
                                               draft: chat.questionDraft(for: request))
@@ -2571,9 +2583,17 @@ final class AgentPaneController {
             if wasOnCard || (wasInBox && pane.questionTakesBox) { browserWindowFocus(asked.keyboardTarget) }
             pane.layoutSubtreeIfNeeded()
             asked.arrive(fromBehind: old.map { $0.request.form != nil && $0.request.form == asked.request.form } ?? false)
-        } else if wasOnCard {
-            pane.layoutSubtreeIfNeeded()  // the message box is back first
-            browserWindowFocus(pane.composer)
+        } else {
+            // (A key that is typed when another card takes this one's place must not go on in the message box.)
+            let isTypingKey = old is AgentProjectChangeCard && chat?.permissionQueue.contains { $0.id == old?.request.id } == true
+            if wasOnCard, !isTypingKey {
+                pane.layoutSubtreeIfNeeded()  // the message box is back first
+                browserWindowFocus(pane.composer)
+            }
+            if let asked = card as? AgentProjectChangeCard {
+                pane.layoutSubtreeIfNeeded()
+                asked.arrive(fromBehind: false)
+            }
         }
     }
 

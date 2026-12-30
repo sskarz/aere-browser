@@ -538,7 +538,7 @@ nonisolated public enum AgentStepWords {
 
     // MARK: A turn's steps in one line
 
-    public enum Group: Sendable { case web, page, read, change, command, script, search, tool, think, helper, aere, memory, earlier, ask, threads, artifacts }
+    public enum Group: Sendable { case web, page, read, change, command, script, search, tool, think, helper, aere, memory, earlier, ask, threads, setup, artifacts }
 
     public static func group(of step: some AgentStepSaid) -> Group {
         if step.isHelper { return .helper }
@@ -596,6 +596,7 @@ nonisolated public enum AgentStepWords {
         case .earlier: "looked up the earlier chat" + times
         case .ask: "asked you " + many("a question", "questions")
         case .threads: "worked with the project's threads" + times
+        case .setup: "worked on the project's setup" + times
         case .artifacts: "worked on artifacts" + times
         }
     }
@@ -612,7 +613,7 @@ nonisolated public enum AgentStepWords {
         case .search: ("Searching", "for", "\(n) things")
         case .helper: ("\(n) helpers", "", "at work")
         case .artifacts: ("Working", "on", "\(n) artifacts")
-        case .aere, .tool, .think, .memory, .earlier, .ask, .threads: ("Using", "", "\(n) tools")
+        case .aere, .tool, .think, .memory, .earlier, .ask, .threads, .setup: ("Using", "", "\(n) tools")
         }
     }
 
