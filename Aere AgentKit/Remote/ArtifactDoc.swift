@@ -26,7 +26,7 @@ nonisolated public enum ArtifactDoc {
     }
 
     private static func joined(_ old: Text, _ person: Text, _ agent: Text) -> [String] {
-        let (inPerson, inAgent) = (places(of: old, in: person), places(of: old, in: agent))
+        let ((inPerson, anewByPerson), (inAgent, anewByAgent)) = (places(of: old, in: person), places(of: old, in: agent))
         var out: [Placed] = [], new: (person: [Placed], agent: [Placed]) = ([], [])
         var (p, a) = (0, 0)
         /// The last piece of `old` each of them still has.
@@ -61,7 +61,9 @@ nonisolated public enum ArtifactDoc {
             let (here, there) = (inPerson[index].map { person.pieces[$0] }, inAgent[index].map { agent.pieces[$0] })
             if let here, let there {
                 join()
-                out.append(Placed(piece: piece.with(here, there), old: index, person: inPerson[index], agent: inAgent[index]))
+                // (One written anew only stands where that one did: nothing of the two is mixed.)
+                let isAnew = anewByPerson.contains(index) || anewByAgent.contains(index)
+                out.append(Placed(piece: !isAnew ? piece.with(here, there) : here.saysTheSame(as: piece) ? there : here, old: index, person: inPerson[index], agent: inAgent[index]))
             } else if let here, !here.saysTheSame(as: piece) {
                 join()
                 out.append(Placed(piece: here, old: index, person: inPerson[index]))
@@ -237,8 +239,8 @@ nonisolated public enum ArtifactDoc {
 
     // MARK: What became of each piece
 
-    /// Where each piece of `old` is in `new`, reworded or not; nil: it isn't there any more.
-    private static func places(of old: Text, in new: Text) -> [Int?] {
+    /// Where each piece of `old` is in `new`, reworded or not; nil: it isn't there any more. `anew`: only its place says so, not one word.
+    private static func places(of old: Text, in new: Text) -> (places: [Int?], anew: Set<Int>) {
         var places = [Int?](repeating: nil, count: old.pieces.count)
         var ids: [String: Int] = [:]
         func id(_ word: String) -> Int { ids[word, default: ids.count + 1] }
@@ -299,13 +301,16 @@ nonisolated public enum ArtifactDoc {
         }
         match(old.pieces.indices, new.pieces.indices, isLast: false)
         // As many as before between two that stayed: those were written anew, one for one.
-        var (o, n) = (0, 0)
+        var (o, n) = (0, 0), anew: Set<Int> = []
         for next in Array(places.indices.filter { places[$0] != nil }) + [places.count] {
             let to = next < places.count ? places[next]! : new.pieces.count
-            if next - o == to - n { for step in 0..<(next - o) where old.pieces[o + step].isLike(new.pieces[n + step]) { places[o + step] = n + step } }
+            if next - o == to - n { for step in 0..<(next - o) where old.pieces[o + step].isLike(new.pieces[n + step]) {
+                places[o + step] = n + step
+                anew.insert(o + step)
+            } }
             (o, n) = (next + 1, to + 1)
         }
-        return places
+        return (places, anew)
     }
 
     /// Of pairs in the first one's order, the most whose second ones are in order too.

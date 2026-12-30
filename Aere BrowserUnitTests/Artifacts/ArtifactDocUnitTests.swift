@@ -69,6 +69,12 @@ final class ArtifactDocUnitTests: XCTestCase {
         XCTAssertEqual(two("One.\n\nZwei.", "Eins.\n\nAnders.\n\nTwo."), "Eins.\n\nAnders.\n\nZwei.")
         XCTAssertEqual(two("One.\n\nZwei.", "Eins.\n\nDeux."), "Eins.\n\nZwei.")
         XCTAssertEqual(two("One.\n\n- Zwei", "Eins.\n\nTwo."), "Eins.\n\n- Zwei")
+        XCTAssertEqual(ArtifactDoc.merged(base: "# Plan\n\nOne\n\nTwo\n", mine: "# Plan\n\nOne\n\nTwo?\n", theirs: "# Our plan\n\nOne!\n\nTwo\n"), "# Our plan\n\nOne!\n\nTwo?\n")
+        // Another one in its place takes nothing from it: no tick, no sign.
+        func tasks(_ mine: String, _ theirs: String) -> String { ArtifactDoc.merged(base: "- [ ] Call Ana\n- [ ] Pay rent", mine: mine + "\n- [ ] Pay rent", theirs: theirs + "\n- [ ] Pay rent") }
+        XCTAssertEqual(tasks("- [ ] Buy milk", "- [x] Call Ana"), "- [ ] Buy milk\n- [ ] Pay rent")
+        XCTAssertEqual(tasks("- [x] Call Ana", "- [ ] Write report"), "- [x] Call Ana\n- [ ] Pay rent")
+        XCTAssertEqual(two("My own\nof two lines.\n\nTwo.", "# Prices\n\nTwo."), "My own\nof two lines.\n\nTwo.")
         var seed: UInt64 = 11
         func next(_ most: Int) -> Int { seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return Int((seed >> 33) % UInt64(most)) }
         for round in 0..<2_000 {

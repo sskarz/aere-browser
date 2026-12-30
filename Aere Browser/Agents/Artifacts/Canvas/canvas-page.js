@@ -258,7 +258,8 @@ const Page = (() => {
     rest() {
       const { doc } = this;
       for (const move of doc?.getAnimations?.() ?? []) { try { if (move.effect.getComputedTiming().endTime === Infinity) move.pause(); else move.finish(); } catch { move.cancel(); } }
-      for (const drawing of doc?.querySelectorAll('svg') ?? []) drawing.pauseAnimations?.();
+      // (An SVG's own are at their end after a minute, or go on for ever.)
+      for (const drawing of doc?.querySelectorAll('svg') ?? []) { drawing.setCurrentTime?.(60); drawing.pauseAnimations?.(); }
     }
 
     /// The dials as they stand, in a style and attributes of Aere's own: `html` leaves them out.
