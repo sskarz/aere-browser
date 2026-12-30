@@ -112,7 +112,7 @@ final class ScreenView: UIView, UIScrollViewDelegate {
         super.init(frame: .zero)
         scroll.delegate = self
         scroll.minimumZoomScale = 1
-        scroll.maximumZoomScale = 6
+        scroll.maximumZoomScale = 10
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
