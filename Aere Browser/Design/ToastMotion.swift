@@ -85,7 +85,7 @@ nonisolated enum ToastMotionMath {
         guard measure(message) > width, let quoted = quotedName(in: message) else { return message }
         let name = Array(message[quoted].dropFirst().dropLast())
         func short(_ kept: Int) -> String {
-            let end = kept / 3
+            let end = name.last == "…" ? 0 : kept / 3  // (cut off before already)
             return "\(message[..<quoted.lowerBound])“\(String(name.prefix(kept - end)))…\(String(name.suffix(end)))”\(message[quoted.upperBound...])"
         }
         // The most letters that fit, of at least three.

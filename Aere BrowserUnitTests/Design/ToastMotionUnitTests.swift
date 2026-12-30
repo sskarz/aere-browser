@@ -91,6 +91,7 @@ final class ToastMotionUnitTests: AereUnitTestCase {
         XCTAssertEqual(fitted(changed, 40), "Removed “dat…t”. The changed file stays.")
         XCTAssertEqual(fitted(changed, 30), "The changed file stays.", "no room for any name")
         XCTAssertEqual(fitted(moved, 20), moved, "cut off at its end by the label")
+        XCTAssertEqual(fitted("Deleted “A page with a long…” from History", 33), "Deleted “A page wi…” from History")
         XCTAssertEqual(fitted("Cleared the list. The files stay.", 10), "Cleared the list. The files stay.")
         XCTAssertEqual(fitted("Deleted “unfinished", 5), "Deleted “unfinished")
     }
