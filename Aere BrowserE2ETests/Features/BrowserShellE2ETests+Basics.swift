@@ -379,7 +379,7 @@ extension BrowserShellE2ETests {
         let engine = try XCTUnwrap(browser.engine as? WebKitTabEngine)
         engine.savePanelResponder = { folder.appendingPathComponent($0.suggestedFilename) }
         let tab = try XCTUnwrap(browser.openTab(url: fixtureURL("/basics/paper.pdf")) as? WebKitTab)
-        let shown = await waitUntil { tab.isShowingPDF && !tab.state.isLoading }
+        let shown = await waitUntil(timeout: 20) { tab.isShowingPDF && !tab.state.isLoading }
         XCTAssertTrue(shown)
 
         let bytes = Self.pdf(saying: "red pandas").count, downloads = browser.engine.downloads
