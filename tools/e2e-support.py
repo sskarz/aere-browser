@@ -753,8 +753,8 @@ def main():
     t.add_argument("bundles", nargs="+")
     m = sub.add_parser("premerge")
     m.add_argument("--workers", type=int, required=True)
-    # 180 s less the unit tier (65-69 s on the M5 Pro Mac mini, December 2026), starting and collecting (about 14 s),
-    # and a margin of about 17 s for a busy Mac.
+    # With the unit tier (94 s alone on the M5 Pro Mac mini, 2026-12-29), starting and collecting (about 14 s) about 190 s;
+    # the rest of e2e.sh's `premerge_cap` is for a Mac that is busy.
     m.add_argument("--seconds", type=float, default=80)
     m.add_argument("--base", default="origin/main")
     args = p.parse_args()

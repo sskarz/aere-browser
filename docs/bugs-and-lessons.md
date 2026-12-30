@@ -7214,3 +7214,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Nothing of the Space being left is refreshed on the way out; an Agents side lands on its page at once; a picture of the page as it was left slides in and fades off it once the page is drawn; the switch slides only when it is flipped; the sliding sidebar lights no tab beside an agents' page.
 - **Verification:** `testSlidingAwayAndBackWhileAnAgentWorksShowsNothingInBetween`.
 - **Lesson:** What a change does on its way counts as shown: any step in between can reach the screen. A fade that hides slow drawing must begin after that drawing.
+
+### 2494. App tests of the agent chats failed now and then on a busy Mac (2026-12-29)
+- **Area:** Aere Browser, tests
+- **Symptom:** Another one each time (`testAReportGoesWhenItsThreadIsDone`, `testASecondWindowFollowsTheCoordinator`, `testOneMoreChatJustOpensAndTheOldestIdleOneSleeps`, `testWhatUnfoldsLeavesNothingFoldedAfterIt`), only while other builds ran; alone they passed.
+- **Root Cause:** Not slowness: the pictures of the last two show a chat that says "Waiting for memory to free up". Aere's chats take turns while macOS says memory is short, and the tests read this Mac's real memory.
+- **Files / Symbols:** `AgentPaneE2ETests.paneRig`, `AereUnitTestCase`, `AgentRunSlots.kernelLevelOverride`.
+- **Fix / Mitigation:** `paneRig`, and the base of the unit tests (`testQueuedMessagesGoTogetherOrOnePerTurn` met the same), say memory is fine, and macOS' own word is not heard while a test says so. The tests of the waiting itself use `setPressure` and see it as before. The premerge's limit is 5 minutes in place of 3: the unit tests alone take 94 s by now.
+- **Verification:** The tests named above and those that use `setPressure`, on the Mac mini with other work beside them.
+- **Lesson:** Look at the picture a failed test keeps before you call it slow. What a test doesn't mean to test (memory, power, network) it has to fix.

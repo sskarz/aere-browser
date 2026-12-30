@@ -30,7 +30,7 @@
 #   tools/e2e.sh --changed[=<ref>] ...             only the classes this branch touches against origin/main (or <ref>),
 #                                                  picked by tools/e2e-affected.py; for review runs, never for releases
 #   tools/e2e.sh --timings ...                     also print the slowest classes and tests from the result
-#   tools/e2e.sh --premerge                        before a merge, under 3 minutes after the build: the fixed-sleep check,
+#   tools/e2e.sh --premerge                        before a merge, under 5 minutes after the build: the fixed-sleep check,
 #                                                  tools/unit.sh, the [premerge] tests of tools/e2e-expectations.txt, then
 #                                                  the tests nearest this branch's change that still fit (by the times in
 #                                                  tools/e2e-times.tsv). The full suite runs at night and before a release
@@ -284,7 +284,8 @@ fi
 swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | sed -n 's/.*used = \([0-9.]*\)M.*/\1/p' | cut -d. -f1; }
 
 # --premerge: the cheap checks first, then the tests that fit (picked by tools/e2e-support.py premerge).
-premerge_cap=180
+premerge_cap=300
+unit_cap=200     # of these: 94 s alone on the M5 Pro Mac mini (2026-12-29), more with another run beside it
 premerge_notes=()
 if (( premerge )); then
   # As for every run below, but before the tests are picked: how many fit depends on the workers.
@@ -563,7 +564,7 @@ if (( build_only )); then
   exit 0
 fi
 
-# --premerge: the 3 minutes start here, with everything built. A failing unit test stops it before any window opens.
+# --premerge: the 5 minutes start here, with everything built. A failing unit test stops it before any window opens.
 if (( premerge )); then
   # Its own derived data per slot, so two worktrees can do this at once.
   export AERE_UNIT_DD="${AERE_UNIT_DD:-/tmp/aere-dd-unit${slot:+-slot$slot}}"
@@ -572,7 +573,7 @@ if (( premerge )); then
   unit_capped="$dd/Logs/e2e/e2e-$stamp.unit-capped"
   "$ROOT/tools/unit.sh" &
   unit_pid=$!
-  ( sleep $(( premerge_cap - 60 )) || exit; : > "$unit_capped"
+  ( sleep $unit_cap || exit; : > "$unit_capped"
     pkill -INT -P "$unit_pid"; sleep 5; pkill -KILL -P "$unit_pid"; kill "$unit_pid" ) </dev/null >/dev/null 2>&1 &
   unit_cap_pid=$!
   trap 'pkill -INT -P "$unit_pid"; kill "$unit_pid"; pkill -P "$unit_cap_pid"; kill "$unit_cap_pid"; rm -rf "$lock"' EXIT
@@ -580,7 +581,7 @@ if (( premerge )); then
   pkill -P "$unit_cap_pid" 2>/dev/null; kill "$unit_cap_pid" 2>/dev/null
   trap 'rm -rf "$lock"' EXIT
   if [[ -e "$unit_capped" ]]; then
-    echo "==> --premerge FAILED: the unit tests were stopped after $(( premerge_cap - 60 )) s (one hangs, or the Mac is busy)"; exit 124
+    echo "==> --premerge FAILED: the unit tests were stopped after $unit_cap s (one hangs, or the Mac is busy)"; exit 124
   fi
   (( unit_rc == 0 )) || { echo "==> --premerge FAILED: unit tests"; exit 1; }
 fi
@@ -728,7 +729,7 @@ else
   stop_watchdog
   first_rc=$rc
   if [[ -e "$capped_flag" ]]; then
-    echo "==> --premerge FAILED: stopped at its 3-minute limit. A test hangs, the Mac is busy, or tools/e2e-times.tsv is" >&2
+    echo "==> --premerge FAILED: stopped at its $(( premerge_cap / 60 ))-minute limit. A test hangs, the Mac is busy, or tools/e2e-times.tsv is" >&2
     echo "    out of date (after a full run: tools/e2e-support.py times <result bundles>)" >&2
     exit 124
   fi
