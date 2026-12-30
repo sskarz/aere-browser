@@ -5,6 +5,7 @@
 //  What the person changes on a design's canvas (docs/features/designs.md), saved. All of one sitting is one version, "6 changes" by you: it
 //  begins with the first change after somebody else's version, and ends when an agent saves, after ten minutes without a change, or when
 //  the design is closed. An agent that draws a design frame by frame in one turn makes one version too.
+//  What the person types in a doc is saved the same way: its Markdown is the change's `design`.
 //
 
 import AereAgentKit
@@ -47,10 +48,11 @@ enum ArtifactDesignEdits {
             let sitting = sittings[id].flatMap { $0.version == latest.version && now.timeIntervalSince($0.last) < sittingEnds ? $0 : nil }
             let storage = AereArtifacts.storage
             await learn(id)
+            let isDoc = artifact.kind == .doc
             let (payload, changed) = try await Task.detached(priority: .userInitiated) {
                 let old = try ArtifactFiles.payload(of: id, version: latest.version, entry: latest.entry, storage: storage)
-                let files = ArtifactDesign.applying(change, base: base, to: old.files)
-                return (ArtifactPayload(files: files, entry: ArtifactDesign.file), different(old.files, files))
+                let files = isDoc ? typed(change.design, base: base, in: old) : ArtifactDesign.applying(change, base: base, to: old.files)
+                return (ArtifactPayload(files: files, entry: isDoc ? latest.entry : ArtifactDesign.file), different(old.files, files))
             }.value
             let isAlone = latest.sha256 == known
             let count = max(0, sitting?.steps ?? 0) + steps
@@ -69,6 +71,14 @@ enum ArtifactDesignEdits {
         }
     }
 
+    /// A doc's files with what the person typed, and what was saved by somebody else since `base`.
+    private nonisolated static func typed(_ text: Data, base: Data?, in old: ArtifactPayload) -> [String: Data] {
+        var files = old.files
+        func words(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
+        files[old.entry] = if let base, let theirs = files[old.entry], theirs != base { Data(ArtifactDoc.merged(base: words(base), mine: words(text), theirs: words(theirs)).utf8) } else { text }
+        return files
+    }
+
     // MARK: Agents
 
     /// The turn in which a chat last saved a design, and the version that made.
@@ -76,13 +86,13 @@ enum ArtifactDesignEdits {
 
     /// The version this turn of the chat's already made of the design (nil: none yet, or not a design).
     static func version(of artifact: AereArtifact, in chat: UUID, turn began: Date?) -> Int? {
-        guard artifact.kind == .design, let turn = turns[artifact.id], turn.chat == chat, turn.began == began else { return nil }
+        guard artifact.kind.isDesign, let turn = turns[artifact.id], turn.chat == chat, turn.began == began else { return nil }
         return turn.version
     }
 
     /// Its agent is at it in this very turn.
     static func isBeingDrawn(_ artifact: AereArtifact) -> Bool {
-        guard artifact.kind == .design, let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == artifact.chatKey }), chat.isBusy else { return false }
+        guard artifact.kind.isDesign, let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == artifact.chatKey }), chat.isBusy else { return false }
         return version(of: artifact, in: artifact.chatKey, turn: chat.turnStartedAt) == artifact.latestVersion
     }
 
@@ -93,7 +103,7 @@ enum ArtifactDesignEdits {
     }
 
     static func saved(_ artifact: AereArtifact, version: Int, by chat: UUID, turn began: Date?) {
-        guard artifact.kind == .design else { return }
+        guard artifact.kind.isDesign else { return }
         if let began { turns[artifact.id] = (chat, began, version) }
     }
 
@@ -136,7 +146,7 @@ enum ArtifactDesignEdits {
     /// The chat reads `file` of the design. (Before the file itself is: a change that comes in between counts as not seen.) Its design.json also
     /// says which pages are gone.
     static func read(_ artifact: AereArtifact, version: Int, file: String, by chat: UUID) async {
-        guard artifact.kind == .design, version == AereArtifacts.artifact(artifact.id)?.latestVersion else { return }
+        guard artifact.kind.isTypedIn, version == AereArtifacts.artifact(artifact.id)?.latestVersion else { return }
         let (id, storage) = (artifact.id, AereArtifacts.storage)
         await learn(id)
         guard let known = persons[id] else { return }
@@ -151,12 +161,15 @@ enum ArtifactDesignEdits {
     /// Why the chat can't replace `file` of the design now, or all of it (nil; `isPage`: its only page). Nil: it can. The person changed it, and the agent hasn't looked since.
     /// (Within `AereArtifacts.serially`: nothing of the person's lands after it.)
     static func unseen(_ artifact: AereArtifact, file: String? = nil, isPage: Bool = false, by chat: UUID) async -> String? {
-        guard artifact.kind == .design else { return nil }
+        guard artifact.kind.isTypedIn else { return nil }
         await learn(artifact.id)
         guard let known = persons[artifact.id] else { return nil }
         let had = seen["\(artifact.id)|\(chat)"] ?? [:]
+        // (A doc is its text: a picture beside it isn't read.)
+        let file = artifact.kind == .doc ? AereArtifacts.version(artifact.latestVersion, of: artifact.id)?.entry : file
         let new = known.files.filter { (had[$0.key] ?? 0) < $0.value && (file ?? $0.key) == $0.key && !(isPage && file == nil && $0.key == ArtifactDesign.file) }.keys.sorted()
         guard !new.isEmpty else { return nil }
+        if artifact.kind == .doc { return "The person changed \(artifact.handle). Read it again with read_artifact." }
         return "The person changed \(new.prefix(12).joined(separator: ", ")) in \(artifact.handle). Read \(new.count == 1 ? "it" : "each of them") again with "
             + "read_artifact and file (design.json says which pages are gone)."
     }

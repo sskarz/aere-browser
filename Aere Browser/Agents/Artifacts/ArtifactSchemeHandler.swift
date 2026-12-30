@@ -12,11 +12,13 @@
 //    dropped): scripts, styles and fonts only from the page itself and a few CDNs; no fetch/XHR/WebSocket, frames,
 //    form posts or base changes. A page can load common libraries, and its only requests go to
 //    those CDNs (a page could still put text in the address of one; the approved CSP allows that).
-//  - the web view (`ArtifactWebView.configuration`) has a non-persistent data store and no bridge the page can reach,
+//  - the web view (`ArtifactWebView.configuration`) has a non-persistent data store and no bridge an agent's page can reach (Aere's
+//    own pages, a design's canvas and a doc the person types in, tell what they do: `ArtifactCanvas`),
 //    refuses navigation, popups and downloads, and gives no camera, microphone or location. A CSP doesn't cover WebRTC,
 //    preconnect or WebTransport (tried 2026-12-14: both of the first reached a local server), so those WebKit features
 //    are off. Content rules (`siteRules`) keep every site but the CDNs away once more, also where neither has a say.
-//  - docs, diagrams and images are shown by Aere's own HTML (`ArtifactRender`), served here under dot names.
+//  - docs, diagrams and images are shown by Aere's own HTML (`ArtifactRender`), served here under dot names, with stricter rules
+//    (`ArtifactRules.ownCSP`).
 //
 
 import AereAgentKit
@@ -104,21 +106,27 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         case ArtifactRender.mermaidFile: return ArtifactRender.mermaidSource.map { ($0, mime) }
         case ArtifactRender.canvasFile: return ArtifactRender.canvasSource.map { ($0, mime) }
         case ArtifactRender.canvasStyleFile: return ArtifactRender.canvasStyle.map { ($0, mime) }
-        case ArtifactRules.designFile where kind == .design:
+        case ArtifactRender.docFile: return ArtifactRender.docSource.map { ($0, mime) }
+        case ArtifactRules.designFile where kind == .doc:
+            guard let data = ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage) else { return nil }
+            let text = String(decoding: data, as: UTF8.self)
+            return (try? JSONEncoder().encode(RemoteDesignState(doc: text, html: ArtifactRender.docHTML(text)))).map { ($0, "application/json") }
+        case ArtifactRules.designFile where kind.isDesign:
             let files = ArtifactFiles.design(of: artifactID, version: version, storage: storage)
             return files[entry] == nil ? nil : (try? JSONEncoder().encode(RemoteDesignState(files))).map { ($0, "application/json") }
-        case ArtifactRender.viewFile where kind == .design:
+        case ArtifactRender.viewFile where kind.isDesign:
             let files = ArtifactFiles.design(of: artifactID, version: version, storage: storage)
             guard files[entry] != nil else { return nil }
             return (withCSPMeta(Data(ArtifactRender.canvasHTML(files).utf8)), mime)
         case ArtifactRender.viewFile:
             guard kind != .page, let data = ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage) else { return nil }
-            return (withCSPMeta(Data(ArtifactRender.viewHTML(kind: kind, entry: entry, data: data).utf8)), mime)
+            // (The header has the wider rules: where there are two, only what both let through is.)
+            return (withCSPMeta(Data(ArtifactRender.viewHTML(kind: kind, entry: entry, data: data).utf8), ArtifactRules.ownCSP), mime)
         default:
             guard let data = ArtifactFiles.data(artifactID, version: version, file: file, storage: storage) else { return nil }
             if mime == "text/html" {
                 // (A frame of a design, played: as its dials stand.)
-                let dials = kind == .design ? ArtifactDesign(reading: ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage)).dialledHTML : ""
+                let dials = kind.isDesign ? ArtifactDesign(reading: ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage)).dialledHTML : ""
                 return isWideText(data) ? (data, "text/plain") : (withCSPMeta(data, then: dials), mime)
             }
             return (mime == "image/svg+xml" ? strippedSVG(data) : data, mime)
@@ -178,7 +186,7 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     /// Whatever the encoding: the bytes of the <meta> read the same in all that a page can be shown in (the header says
     /// UTF-8, which only a UTF-16 or UTF-32 mark overrules: such a file is served as plain text).
     /// `then`: HTML of Aere's own that goes right after it.
-    nonisolated static func withCSPMeta(_ data: Data, then more: String = "") -> Data {
+    nonisolated static func withCSPMeta(_ data: Data, _ csp: String = csp, then more: String = "") -> Data {
         inserting("<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">" + more, in: data)
     }
 

@@ -140,7 +140,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         let chat = makeChat()
         let slips: [(String, [String: Any], String)] = [
             ("create_artifact", ["kind": "page", "content": "x"], "create_artifact needs a title."),
-            ("create_artifact", ["title": "T", "kind": "zip", "content": "x"], "kind must be page, design, doc, diagram or image."),
+            ("create_artifact", ["title": "T", "kind": "zip", "content": "x"], "kind must be page, design, slides, doc, diagram or image."),
             ("create_artifact", ["title": "T", "kind": "page"], "Give content (the text) or path (a file or folder in your working folder)."),
             ("create_artifact", ["title": "T", "kind": "page", "content": "x", "path": "y"], "Give content or path, not both."),
             ("update_artifact", ["artifact": "a9", "note": "n", "content": "x"], "No artifact a9 here. list_artifacts shows them."),

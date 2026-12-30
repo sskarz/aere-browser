@@ -140,7 +140,10 @@ final class ArtifactCardRow: AgentPaneRowView {
             pictureData = live?.thumbnail
             picture = live.flatMap(ArtifactLook.picture)
         }
-        ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: shown.spoken(isGone: isGone))
+        // (By the name it has now, as it is written.)
+        var named = shown
+        named.title = title
+        ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: named.spoken(isGone: isGone))
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityValue(look)

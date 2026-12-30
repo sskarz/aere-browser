@@ -54,6 +54,8 @@ nonisolated enum ScribbleGlyph: String {
     // (2026-12-14, Library drawer) The footer's Library button (three book spines on a shelf, the third leaning), a
     // Sketchbook (an easel with a squiggle on its board) and Captures (four corner brackets round a circle).
     case library, sketchbook, captures
+    // Slides: one sheet in front of the next.
+    case slides
     // (Managing things) The Library's Reading List (a pair of glasses) and Highlights (a marker over the line it drew).
     case glasses, marker
     // (2026-12-16, project page) Put back beside the chat: two arrows pointing at each other (`expand` points out).
@@ -708,6 +710,15 @@ nonisolated enum ScribbleGlyph: String {
             path.addCurve(to: CGPoint(x: board.maxX - w * 0.16, y: board.midY - h * 0.12),
                           control1: CGPoint(x: board.midX + w * 0.12, y: board.minY + h * 0.1),
                           control2: CGPoint(x: board.maxX - w * 0.26, y: board.maxY - h * 0.15))
+        case .slides:
+            // A wide sheet with a line of words on it, and the edge of the next one behind.
+            let w = r.width * 0.62, h = w * 0.62
+            let sheet = CGRect(x: r.midX - w * 0.6, y: r.midY - h * 0.36, width: w, height: h)
+            path.addPath(ScribblePen.roughRoundedRect(sheet, radius: 1.5, seed: seed, wobble: 0.3, outline: true).cgPath)
+            let corner = CGPoint(x: sheet.maxX + w * 0.2, y: sheet.minY - h * 0.28)
+            ScribblePen.stroke(path, CGPoint(x: sheet.minX + w * 0.2, y: corner.y), corner, seed: seed &+ 1, wobble: 0.3)
+            ScribblePen.stroke(path, corner, CGPoint(x: corner.x, y: sheet.maxY - h * 0.28), seed: seed &+ 2, wobble: 0.3)
+            ScribblePen.stroke(path, CGPoint(x: sheet.minX + w * 0.2, y: sheet.midY), CGPoint(x: sheet.maxX - w * 0.25, y: sheet.midY), seed: seed &+ 3, wobble: 0.3)
         case .captures:
             // Four corner brackets round a small circle (a capture's frame and its subject).
             let s = min(r.width, r.height)

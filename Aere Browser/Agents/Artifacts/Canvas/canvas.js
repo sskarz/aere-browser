@@ -51,7 +51,7 @@ const canvas = (() => {
   /// Says on the page that everything stands (`aereReady`): who takes a picture of it waits for that.
   const stand = () => {
     if (!it.isLoaded || document.documentElement.dataset.aereReady) return;
-    if (it.design.frames.every((frame) => { const part = it.pages.get(frame.id); return part && (part.isReady || typeof it.files[frame.file] !== 'string'); })) document.documentElement.dataset.aereReady = '1';
+    if (it.design.frames.every((frame) => { if (it.design.isSlides && frame.id !== it.slide) return true; const part = it.pages.get(frame.id); return part && (part.isReady || typeof it.files[frame.file] !== 'string'); })) document.documentElement.dataset.aereReady = '1';
   };
 
   // MARK: Places
@@ -77,12 +77,24 @@ const canvas = (() => {
     it.draw();
   };
   it.zoomAt = (factor, x, y) => {
-    const b = box(), px = (x ?? b.left + (b.width - it.inset) / 2) - b.left, py = (y ?? b.top + b.height / 2) - b.top;
+    const b = box(), px = (x ?? b.left + (b.width - it.inset + it.strip()) / 2) - b.left, py = (y ?? b.top + b.height / 2) - b.top;
     const zoom = Math.min(zooms[1], Math.max(zooms[0], it.zoom * factor)), by = zoom / it.zoom;
     it.setView(px - (px - it.x) * by, py - (py - it.y) * by, zoom);
   };
+  /// The slide that is shown, as large as there is room beside the strip.
+  const fitSlide = () => {
+    const frame = it.slideAt() ?? it.design.frames[0], b = box();
+    if (!b.width) return;
+    const left = it.isStill || it.isPhone ? 0 : it.strip(), top = it.isStill ? 0 : it.isPhone ? 92 : 24, bottom = it.isStill ? 0 : it.isPhone ? 92 + it.below : 78, side = it.isStill ? 0 : it.isPhone ? 14 : 28;
+    const width = b.width - it.inset - left, height = b.height - top - bottom, zoom = Math.max(zooms[0], Math.min((width - side * 2) / frame.width, height / frame.height, 2));
+    it.setView(left + (width - frame.width * zoom) / 2 - frame.x * zoom, top + (height - frame.height * zoom) / 2 - frame.y * zoom, zoom, false);
+    it.isFitted = true;
+  };
+  /// How wide the strip of slides is beside them.
+  it.strip = () => !it.design.isSlides || it.isPhone || it.isStill ? 0 : root.clientWidth - it.inset < 700 ? 118 : 172;
   /// All of the frames and notes (or `only` one frame) in view.
   it.fit = (only = null) => {
+    if (it.design.isSlides && it.design.frames.length) return fitSlide();
     const parts = only ? [only] : it.design.frames, b = box();
     const all = parts.map((frame) => [frame.x, frame.y, frame.x + frame.width, frame.y + heightOf(frame)]);
     if (!only) all.push(...it.design.notes.map((note) => [note.x, note.y, note.x + note.width, note.y + note.height]));
@@ -126,7 +138,7 @@ const canvas = (() => {
     part.cover = null;
     if (state === 'wet') { part.cover = make('div', 'cover wet', { 'aria-label': 'Drawing' }); part.cover.innerHTML = wave; }
     if (state === 'broken') {
-      part.cover = make('div', 'cover broken', {}, make('p', '', {}, isMissing || part.isBlank ? 'This frame is empty' : 'This frame has a problem'),
+      part.cover = make('div', 'cover broken', {}, make('p', '', {}, `This ${it.design.isSlides ? 'slide' : 'frame'} ${isMissing || part.isBlank ? 'is empty' : 'has a problem'}`),
         it.canEdit && make('button', 'press', { 'data-id': 'fix', onclick: () => send({ fix: { frame: frame.id, name: it.frame(frame.id)?.name ?? frame.name, file: frame.file, problem: problem ?? (isMissing ? 'its file is missing' : 'nothing in it shows (the canvas runs no scripts)') } }) }, 'Ask to fix'));
     }
     if (part.cover) part.art.append(part.cover);
@@ -134,6 +146,10 @@ const canvas = (() => {
 
   const drawFrame = (frame, keeps) => {
     let part = it.pages.get(frame.id);
+    // (A slide nobody has looked at yet is only drawn in the strip.)
+    const isAway = it.design.isSlides && frame.id !== it.slide;
+    if (part) part.el.classList.toggle('away', isAway);
+    if (isAway && !part) return;
     if (!part) {
       part = { page: new Page(frame.name), measured: null };
       part.name = make('span', 'nm', { 'data-frame': frame.id });
@@ -191,6 +207,7 @@ const canvas = (() => {
   /// The whole design as it stands now. `keeps`: the pages themselves are up to date (they were changed in place).
   it.show = (keeps = false) => {
     const { frames, notes, lines } = it.design;
+    it.keepSlide();
     for (const frame of frames) drawFrame(frame, keeps);
     for (const [id, part] of it.pages) if (!frames.some((frame) => frame.id === id)) { part.el.remove(); it.pages.delete(id); }
     for (const note of notes) drawNote(note);
@@ -209,6 +226,9 @@ const canvas = (() => {
     for (const { page } of it.pages.values()) page.dial(it.design.dials);
     it.draw();
   };
+  /// "Slide 3".
+  const nameOf = (frame) => it.design.isSlides ? `Slide ${it.design.frames.indexOf(frame) + 1}` : frame.name;
+  it.nameOf = nameOf;
 
   // MARK: Picking
 
@@ -219,6 +239,7 @@ const canvas = (() => {
     if (way.kind === 'note' || way.kind === 'line') { const thing = it.design[way.kind + 's'].find((item) => item.id === way.id); return thing ? { kind: way.kind, [way.kind]: thing } : null; }
     const frame = it.frame(way.id);
     if (!frame) return null;
+    it.goTo(frame.id);
     if (way.kind === 'frame') return { kind: 'frame', frame };
     const el = it.pageOf(frame)?.at(way.path);
     return el ? { kind: 'thing', frame, el } : null;
@@ -229,13 +250,14 @@ const canvas = (() => {
     if (!pick || pick.kind === 'line') return null;
     if (pick.kind === 'note') return { name: 'Note', note: pick.note.id, words: Design.line(pick.note.text, 80) };
     const { id, name, file } = pick.frame, frame = { frame: id, frameName: name, file };
-    if (pick.kind === 'frame') return { ...frame, name };
-    return { ...frame, name: `${Page.kind(pick.el)} on ${name}`, kind: Page.kind(pick.el), words: Page.seenWords(pick.el), selector: Page.selector(pick.el) };
+    if (pick.kind === 'frame') return { ...frame, name: nameOf(pick.frame) };
+    return { ...frame, name: `${Page.kind(pick.el)} on ${it.design.isSlides ? nameOf(pick.frame).toLowerCase() : name}`, kind: Page.kind(pick.el), words: Page.seenWords(pick.el), selector: Page.selector(pick.el) };
   };
 
   let told = 'null';
   it.setPick = (pick) => {
     if (it.typing && pick?.el !== it.typing.el) it.typing.end();
+    if (pick?.frame) it.goTo(pick.frame.id);
     it.pick = pick;
     if (it.isPhone) it.openComment = null;
     it.hover = null;
@@ -253,7 +275,7 @@ const canvas = (() => {
     if (note) return { kind: 'note', note: it.design.notes.find((item) => item.id === note.dataset.note) };
     if (target?.localName === 'path' && target.dataset.id) return { kind: 'line', line: it.design.lines.find((item) => item.id === target.dataset.id) };
     const [wx, wy] = it.toWorld(x, y);
-    const frame = it.design.frames.findLast((item) => wx >= item.x && wy >= item.y && wx <= item.x + item.width && wy <= item.y + heightOf(item));
+    const frame = (it.design.isSlides ? [it.slideAt()].filter(Boolean) : it.design.frames).findLast((item) => wx >= item.x && wy >= item.y && wx <= item.x + item.width && wy <= item.y + heightOf(item));
     if (!frame) return null;
     const part = it.pages.get(frame.id), el = part?.state ? null : part?.page.pick(wx - frame.x, wy - frame.y, inside);
     return el ? { kind: 'thing', frame, el } : { kind: 'frame', frame };
@@ -394,6 +416,7 @@ const canvas = (() => {
     if (pick.kind === 'thing') it.change([pick.frame], () => { pick.el.remove(); it.setPick(null); });
     else if (pick.kind === 'frame') it.change([pick.frame], () => {
       it.design.frames = it.design.frames.filter((frame) => frame !== pick.frame);
+      if (it.design.isSlides) Design.lineUp(it.design);
       delete it.files[pick.frame.file];
       it.step.frames = [];
       it.step.gone = pick.frame.file;
@@ -414,8 +437,13 @@ const canvas = (() => {
     it.change([], () => {
       it.step.added = [file];
       it.files[file] = text ?? '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' + drawn + '\n</head>\n<body></body>\n</html>\n';
-      it.design.frames.push(frame);
+      if (it.design.isSlides) {
+        it.design.frames.splice(it.design.frames.indexOf(it.slideAt()) + 1, 0, frame);
+        Design.lineUp(it.design);
+        it.slide = frame.id;
+      } else it.design.frames.push(frame);
       it.show();
+      if (it.design.isSlides) it.fit();
     });
     it.setPick({ kind: 'frame', frame });
     return frame;
@@ -428,7 +456,7 @@ const canvas = (() => {
     const r = it.rectOfPick(), b = box();
     if (!r) return;
     const by = (from, long, low, high) => from < low || long > high - low ? low - from : from + long > high ? high - long - from : 0;
-    const x = by(r.left, r.width, 24, b.width - it.inset - 24), y = by(r.top, r.height, 24, b.height - 88);
+    const x = by(r.left, r.width, 24 + it.strip(), b.width - it.inset - 24), y = by(r.top, r.height, 24, b.height - 88);
     if (x || y) it.setView(it.x + x, it.y + y, it.zoom);
   };
 
@@ -498,7 +526,7 @@ const canvas = (() => {
   it.setTool = (tool) => {
     if (it.typing) it.typing.end();
     it.tool = it.tool === tool ? 'select' : tool;
-    if (!it.canEdit && it.tool !== 'comment') it.tool = 'select';
+    if ((!it.canEdit && it.tool !== 'comment') || (it.design.isSlides && ['frame', 'note', 'pen'].includes(it.tool))) it.tool = 'select';
     root.dataset.tool = it.tool;
     if (it.tool !== 'comment') it.draft = null;
     if (it.tool !== 'select') it.setPick(null);
@@ -539,6 +567,7 @@ const canvas = (() => {
     if (isNew || it.canEdit !== could) for (const part of it.pages.values()) part.label = null;
     it.show();
     if (isNew) for (const { page } of it.pages.values()) page.dial(it.design.dials);
+    if (state.view?.slide) it.goTo(state.view.slide);
     if (state.view) it.setView(state.view.x, state.view.y, state.view.zoom, !state.view.isFitted);
     if (!state.view || state.view.isFitted) { if (isFirst) it.fit(); else it.refit(); }
     if (isNew) it.setPick(it.canEdit ? pickAt(state.pick ?? way) : null);
@@ -546,7 +575,7 @@ const canvas = (() => {
     it.draw();
     return isNew || !state.files;
   };
-  it.view = () => ({ x: it.x, y: it.y, zoom: it.zoom, isFitted: it.isFitted, pick: wayOf(it.pick) });
+  it.view = () => ({ x: it.x, y: it.y, zoom: it.zoom, isFitted: it.isFitted, pick: wayOf(it.pick), ...(it.design.isSlides ? { slide: it.slide } : {}) });
 
   return it;
 })();

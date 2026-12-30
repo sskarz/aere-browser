@@ -24,9 +24,9 @@ final class PhoneDesignTests: XCTestCase {
     }
 
     /// What is stored there now.
-    private func stored(_ version: Int, _ stamp: String, change: UUID? = nil, design: String = "{}", comments: [RemoteDesignComment] = [], isWorking: Bool = false) {
+    private func stored(_ version: Int, _ stamp: String, change: UUID? = nil, design: String = "{}", comments: [RemoteDesignComment] = [], isWorking: Bool = false, kind: String = "design") {
         var one = RemoteArtifact(.here)
-        (one.title, one.kind, one.version, one.view, one.file) = ("Shop", "design", version, ArtifactRules.canvasFile, "design.json")
+        (one.title, one.kind, one.version, one.view, one.file) = ("Shop", kind, version, ArtifactRules.canvasFile, "design.json")
         (one.stamp, one.change, one.comments, one.isWorking, one.colours) = (stamp, change, comments, isWorking, ["#ff0000"])
         mac[\.artifacts] = [sketch: one]
         let state = try! JSONEncoder().encode(RemoteDesignState(["design.json": Data(design.utf8), "home.html": Data("<h1>\(stamp)</h1>".utf8)]))
@@ -105,6 +105,30 @@ final class PhoneDesignTests: XCTestCase {
         XCTAssertEqual(one.about?.stamp, "own 2")
         XCTAssertEqual(design.version, 2)
         XCTAssertEqual(loaded, [])
+    }
+
+    /// A doc's page talks the same way: its Markdown stands where a design has its design.json, and what is stored comes as the page's blocks too.
+    func testADocIsTypedInAndAskedAbout() async throws {
+        stored(1, "a", kind: "doc")
+        let (one, design) = await open()
+        design.hear(Data(##"{"changed":{"design":"# Mine","files":{},"steps":1}}"##.utf8))
+        await design.settled()
+        XCTAssertEqual(changes.map(\.design), ["# Mine"])
+        design.hear(Data(#"{"ask":{"name":"“Mine”","kind":"words","words":"Mine","file":"doc.md","text":"Say it shorter"}}"#.utf8))
+        await wait("asked") { edits.count == 2 }
+        XCTAssertEqual(edits.last, .say("Say it shorter", about: RemoteDesignPart(name: "“Mine”", file: "doc.md", kind: "words", words: "Mine")))
+        stored(3, "c", kind: "doc")
+        // What only a design's canvas says isn't heard from it.
+        let before = edits.count
+        for other in [#"{"askDials":true}"#, #"{"fix":{"problem":"x"}}"#, #"{"comment":{"text":"x","name":"y"}}"#, #"{"play":{"frame":"a"}}"#] { design.hear(Data(other.utf8)) }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(edits.count, before)
+        XCTAssertEqual(Set(RemoteDocMessages.only(["ready": true, "design": "", "askDials": true, "play": 1]).keys), ["ready", "design"])
+        mac[\.artifactFiles] = ["3/\(ArtifactRules.designFile)": ("application/json", try JSONEncoder().encode(RemoteDesignState(doc: "# Both", html: "<h1>Both</h1>")))]
+        await one.look()
+        design.follow()
+        await wait("shown") { design.version == 3 }
+        XCTAssertEqual(said.last { $0.state["html"] != nil }?.state["html"] as? String, "<h1>Both</h1>")
     }
 
     func testWhatAnAgentChangedComesOntoTheCanvas() async {

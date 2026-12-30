@@ -41,6 +41,8 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     private(set) var playing: String?
     /// The canvas on screen; nil where there is none.
     private(set) var canvas: ArtifactCanvas?
+    /// The canvas of a design or slides, which has a zoom of its own (a doc one types in has none).
+    var design: ArtifactCanvas? { handler?.kind.isDesign == true ? canvas : nil }
     /// Where the canvas before was, and what was picked there: the new one begins with it.
     private(set) var carried: Any?
     /// The width the page is laid out at, scaled down to fit (nil: the view's own width).
@@ -52,6 +54,9 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
         zoom = Workspace.zoomStep(direction, from: zoom)
         return zoom
     }
+
+    /// The page is as wide as the view, however wide that is: a slide on a whole screen.
+    var fillsWidth = false
 
     private var handler: ArtifactSchemeHandler?
     private var errors: [String] = []
@@ -125,7 +130,7 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
         artifactID = artifact.id
         shownVersion = row.version
         shownHash = row.sha256
-        playing = artifact.kind == .design ? nextPage : nil
+        playing = artifact.kind.isDesign ? nextPage : nil
         errors = []
         ArtifactPageErrors.begin(artifact.id, version: row.version)
         let handler = ArtifactSchemeHandler(artifactID: artifact.id, version: row.version, kind: artifact.kind, entry: row.entry, page: playing)
@@ -141,8 +146,8 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
             guard let self, let view, view === self.webView, self.handler?.played(url) != nil else { return }
             view.load(URLRequest(url: url))
         })
-        if artifact.kind == .design, playing == nil {
-            // The canvas is Aere's own page, and no script of the design's runs in it: this is no door for what an agent made.
+        if artifact.kind.isTypedIn, playing == nil {
+            // The canvas (and a doc's page) is Aere's own page, and no script of the design's runs in it: this is no door for what an agent made.
             let canvas = ArtifactCanvas(row, view: view)
             canvas.heard = { [weak self, weak canvas] message in
                 guard let self, let canvas, canvas === self.canvas else { return }
@@ -158,7 +163,7 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
         }
         view.navigationDelegate = self
         view.uiDelegate = self
-        view.allowsMagnification = artifact.kind != .page && artifact.kind != .design
+        view.allowsMagnification = artifact.kind != .page && !artifact.kind.isDesign
         view.allowsLinkPreview = false
         ScribbleLabels.identify(view, "aere.artifact.surface", label: artifact.title)
         self.handler = handler
@@ -238,8 +243,7 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     override func layout() {
         super.layout()
         defer { onLayout?() }
-        // (A design's canvas has a zoom of its own.)
-        let own = canvas == nil ? zoom : 1
+        let own = design == nil ? zoom : 1
         for view in [previous, webView].compactMap({ $0 }) {
             guard let wide = layoutWidth, wide > 0, bounds.width > 0 else {
                 view.pageZoom = own
@@ -247,7 +251,7 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
                 continue
             }
             // Zooming out gives the page a `wide` viewport in fewer points.
-            let width = min(bounds.width, wide)
+            let width = fillsWidth ? bounds.width : min(bounds.width, wide)
             view.pageZoom = width / wide * own
             view.frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: 0, width: width, height: bounds.height)
         }

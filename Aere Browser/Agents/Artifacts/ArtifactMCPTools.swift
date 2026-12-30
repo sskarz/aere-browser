@@ -51,7 +51,8 @@ enum ArtifactMCPTools {
         let (description, input, readOnly): (String, [String: Any], Bool) = switch name {
         case "create_artifact":
             ("Save something you made for the person to look at and keep: a design (screens, posters: HTML frames they "
-                + "change by hand), a page (prototype, report, slides), a doc (Markdown), a diagram (Mermaid or SVG) or an image. It shows as a card in your chat. Give `content` (the text) or `path` (a file or folder inside your "
+                + "change by hand), slides (such a frame each), a page (prototype, report), a doc (Markdown), a diagram (Mermaid or "
+                + "SVG) or an image. It shows as a card in your chat. Give `content` (the text) or `path` (a file or folder inside your "
                 + "working folder), not both. Use it for anything visual or longer than a short reply; never for code changes, which "
                 + "belong in the repo. No network except common CDNs. The aere-artifacts skill has the details.",
              ["type": "object",
@@ -59,7 +60,7 @@ enum ArtifactMCPTools {
                 "title": ["type": "string", "maxLength": ArtifactLimits.titleCharacters],
                 "kind": ["type": "string", "enum": ArtifactKind.allCases.map(\.rawValue)],
                 "content": ["type": "string", "description": "Not for images."],
-                "path": ["type": "string", "description": "A folder needs index.html (page), doc.md (doc) or an .html per frame (design)."],
+                "path": ["type": "string", "description": "A folder needs index.html (page), doc.md (doc) or an .html per frame or slide."],
                 "summary": string,
                 "open": ["type": "boolean", "description": "Only when the person asked to see it now."],
               ] as [String: Any],
@@ -68,7 +69,7 @@ enum ArtifactMCPTools {
             ("Replace an artifact's content with a new version. Give `content` or `path`, and a short `note` saying what changed.",
              ["type": "object",
               "properties": ["artifact": artifact, "content": string, "path": string,
-                             "file": ["type": "string", "description": "A design's frame."],
+                             "file": ["type": "string", "description": "A frame or slide."],
                              "title": string, "summary": string,
                              "note": string] as [String: Any],
               "required": ["artifact", "note"]], false)
@@ -189,7 +190,7 @@ enum ArtifactMCPTools {
         let title = (arguments["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return error("create_artifact needs a title.") }
         guard let raw = arguments["kind"] as? String, let kind = ArtifactKind(rawValue: raw.lowercased()) else {
-            return error("kind must be page, design, doc, diagram or image.")
+            return error("kind must be page, design, slides, doc, diagram or image.")
         }
         guard !ProjectMCPTools.hidesText(title) else { return error("The title has characters that don't show. Write it in plain text.") }
         if let slip = contentSlip(arguments, kind: kind, isNew: true) { return error(slip) }
@@ -210,7 +211,7 @@ enum ArtifactMCPTools {
             let place = maker.projectID != nil ? "in the project's Artifacts" : "in Library › Artifacts"
             var said = "Saved \(artifact.handle) · \"\(artifact.title)\" (\(kind.rawValue), v1, \(size)). The person sees it as a "
                 + "card in your chat and \(place). Refer to it as \(artifact.handle)."
-            if kind == .design, !wantsOpen { _ = ArtifactCards.open(artifact.id, from: chat, byItself: true) }
+            if kind.isDesign, !wantsOpen { _ = ArtifactCards.open(artifact.id, from: chat, byItself: true) }
             if wantsOpen, !ArtifactCards.open(artifact.id, from: chat) {
                 said += " It isn't opened beside the chat, because the person has something else in front; the card has Open."
             }
@@ -272,13 +273,13 @@ enum ArtifactMCPTools {
         // (A path to one page is that page, not the whole design.)
         let isPage = arguments["content"] is String || ["html", "htm"].contains(((arguments["path"] as? String ?? "") as NSString).pathExtension.lowercased())
         if hasContent, let slip = await designSlip(artifact, file: file, isWhole: !isPage) { return error(slip) }
-        if file != nil, artifact.kind != .design { return error("file is only for a design's frames. Use edit_artifact, or give the whole folder with path.") }
+        if file != nil, !artifact.kind.isDesign { return error("file is only for a design's frames and for slides. Use edit_artifact, or give the whole folder with path.") }
         let turn = chat.turnStartedAt, into = ArtifactDesignEdits.version(of: artifact, in: maker.chatKey, turn: turn)
         let whole = joined(note, artifact, into)
         let ticket = ticket(chat, maker, "update_artifact", arguments, artifact)
         do {
             let payload = hasContent ? try await self.payload(chat, artifact.kind, arguments) : nil
-            let done = if artifact.kind == .design, let payload, file != nil || isPage {
+            let done = if artifact.kind.isDesign, let payload, file != nil || isPage {
                 try await AereArtifacts.edit(artifact.id, note: whole, title: title, summary: summary, by: maker, into: into, check: {
                     if let why = await ArtifactDesignEdits.unseen(artifact, file: file, isPage: true, by: maker.chatKey) { throw EditSlip(text: why) }
                 }) { old, _ in
@@ -311,13 +312,13 @@ enum ArtifactMCPTools {
 
     /// What is wrong with replacing a design's content like this (nil: nothing). `isWhole`: with a path, which may be all of it.
     private static func designSlip(_ artifact: AereArtifact, file: String?, isWhole: Bool) async -> String? {
-        guard artifact.kind == .design else { return nil }
-        if let file { return ArtifactDesign.isFile(file) ? nil : "file must be a page of the design, like pay.html. Change design.json with edit_artifact." }
+        guard artifact.kind.isDesign else { return nil }
+        if let file { return ArtifactDesign.isFile(file) ? nil : "file must be a page of it, like pay.html. Change design.json with edit_artifact." }
         guard !isWhole else { return nil }
         let (id, version, storage) = (artifact.id, artifact.latestVersion, AereArtifacts.storage)
         let frames = await Task.detached { ArtifactDesign(reading: ArtifactFiles.data(id, version: version, file: ArtifactDesign.file, storage: storage)).frames }.value
         guard frames.count != 1 else { return nil }
-        return "\(artifact.handle) has \(frames.count) frames. Say with file which one content is for: \(frames.prefix(12).map(\.file).joined(separator: ", "))."
+        return "\(artifact.handle) has \(frames.count) \(artifact.kind == .slides ? "slides" : "frames"). Say with file which one content is for: \(frames.prefix(12).map(\.file).joined(separator: ", "))."
     }
 
     /// The design `old` with the one page of `new` as `file` (nil: as its only frame): the other frames, and where all of them stand, stay.
@@ -326,13 +327,13 @@ enum ArtifactMCPTools {
         guard pages.count == 1, let page = pages.first?.value else { throw ArtifactRefusal("file is for one page: give content, or path to one .html file.") }
         var files = old.files
         var design = ArtifactDesign(reading: files[ArtifactDesign.file])
-        guard let file = file ?? design.frames.first?.file else { throw ArtifactRefusal("The design has no frame yet. Say with file what to call it.") }
+        guard let file = file ?? design.frames.first?.file else { throw ArtifactRefusal("There is no \(design.isSlides ? "slide" : "frame") yet. Say with file what to call it.") }
         files[file] = page
         if !design.frames.contains(where: { $0.file == file }) {
-            guard design.add(file, width: ArtifactDesign.width(of: page) ?? design.frames.last?.width ?? 1_280) else { throw ArtifactRefusal("The design has no room for another frame.") }
+            guard design.add(file, width: ArtifactDesign.width(of: page) ?? design.frames.last?.width ?? 1_280) else { throw ArtifactRefusal("There is no room for another \(design.isSlides ? "slide" : "frame").") }
         }
         files[ArtifactDesign.file] = design.data
-        return try ArtifactFiles.settled(design: files, missing: true)
+        return try ArtifactFiles.settled(design: files, isSlides: design.isSlides, missing: true)
     }
 
     /// All an agent does to a design in one turn is one version, whose note says all of it.
@@ -389,7 +390,7 @@ enum ArtifactMCPTools {
         }
         let given = (arguments["file"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let turn = chat.turnStartedAt, into = ArtifactDesignEdits.version(of: artifact, in: maker.chatKey, turn: turn)
-        let isDesign = artifact.kind == .design, whole = joined(note, artifact, into)
+        let isDesign = artifact.kind.isDesign, isSlides = artifact.kind == .slides, whole = joined(note, artifact, into)
         // (The edits fit only what is there now, so nothing of the person's is lost. What they changed stays unread.)
         let ticket = ticket(chat, maker, "edit_artifact", arguments, artifact)
         do {
@@ -402,7 +403,7 @@ enum ArtifactMCPTools {
                 }
                 var payload = payload
                 payload.files[file] = Data(try apply(changes, to: text, name: name).utf8)
-                return isDesign ? try ArtifactFiles.settled(design: payload.files, missing: true) : payload
+                return isDesign ? try ArtifactFiles.settled(design: payload.files, isSlides: isSlides, missing: true) : payload
             }
             switch done {
             case .unchanged(let current):
@@ -503,7 +504,7 @@ enum ArtifactMCPTools {
     /// The artifact as it looks (a design: one frame, or all of it on its canvas), and what is plainly wrong with it.
     private static func look(_ artifact: AereArtifact, _ version: AereArtifactVersion, file: String?) async -> [String: Any] {
         let (id, number, storage) = (artifact.id, version.version, AereArtifacts.storage)
-        let isDesign = artifact.kind == .design
+        let isDesign = artifact.kind.isDesign, thing = artifact.kind == .slides ? "slide" : "frame"
         let files = isDesign ? await Task.detached { ArtifactFiles.design(of: id, version: number, storage: storage) }.value : [:]
         let design = isDesign ? ArtifactDesign(reading: files[ArtifactDesign.file]) : nil
         let file = isDesign && file != ArtifactDesign.file ? file.flatMap { $0.isEmpty ? nil : $0 } : nil
@@ -518,7 +519,7 @@ enum ArtifactMCPTools {
             var head = "\(artifact.handle) v\(number)\(file.map { " · \($0)" } ?? "") as it looks."
             if let design, file == nil {
                 let empty = design.frames.filter { files[$0.file] == nil }.map(\.file)
-                head += " \(design.frames.count) frame\(design.frames.count == 1 ? "" : "s"): \(design.frames.map(\.file).joined(separator: ", ")). Give file for one of them, in full and checked."
+                head += " \(design.frames.count) \(thing)\(design.frames.count == 1 ? "" : "s"): \(design.frames.map(\.file).joined(separator: ", ")). Give file for one of them, in full and checked."
                 if !empty.isEmpty { head += " Without a page yet: \(empty.joined(separator: ", "))." }
             } else {
                 head += problems.isEmpty ? " Nothing is plainly wrong." : " What is wrong:\n" + AgentBridgeFormat.untrusted(problems.joined(separator: "\n"))
