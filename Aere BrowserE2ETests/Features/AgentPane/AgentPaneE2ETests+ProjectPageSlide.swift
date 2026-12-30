@@ -6,7 +6,10 @@ import XCTest
 /// back to it brings in a picture of that page, and the landing frame shows the page itself: never the Space's own
 /// selected web page for a turn first.
 extension AgentPaneE2ETests {
-    func testSlidingBackToAProjectPageShowsItWithNothingPoppingIn() async throws {
+    /// The current Space on its Agents side with a project's page in front (and a web tab of its own behind it), and an empty
+    /// Space beside it.
+    private func projectPageAndPlainSpace() async throws
+        -> (controller: BrowserWindowController, window: NSWindow, space: Space, plain: Space, coordinator: AgentPaneChat) {
         _ = paneRig()
         let (controller, window) = try paneWindow()
         let original = controller.currentSpace.id
@@ -29,11 +32,16 @@ extension AgentPaneE2ETests {
         _ = try await openTabAndWait(fixtureURL("/pane/page"))
         paneMakeProject(controller, space.id, folder: try makePlainFolder("slide-site"))
         controller.setProjectSide(.agents)
-        _ = try await paneCoordinator(controller, space.id)
+        let coordinator = try await paneCoordinator(controller, space.id)
         window.layoutIfNeeded()
         XCTAssertTrue(controller.showsProjectDesk, "the project's page shows")
         let plain = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("Plain slide"), theme: .blue,
                                                          profileID: space.profileID)
+        return (controller, window, space, plain, coordinator)
+    }
+
+    func testSlidingBackToAProjectPageShowsItWithNothingPoppingIn() async throws {
+        let (controller, window, space, plain, _) = try await projectPageAndPlainSpace()
 
         // Leaving keeps a picture of the page.
         controller.switchToSpace(plain.id, animated: true)
@@ -78,5 +86,59 @@ extension AgentPaneE2ETests {
         XCTAssertLessThanOrEqual(cardPixels, 12, "the card doesn't change at landing")
         XCTAssertLessThanOrEqual(settledCardPixels, 12, "nor after")
         XCTAssertLessThanOrEqual(sidebarPixels, 12, "the sidebar doesn't change at landing")
+    }
+
+    /// (#2493) Sanskar's recording: away from a project's page, the Space just left came back for a frame, its web tab lit;
+    /// back to it while its agent works, the slide brought in the bare card and the page popped in.
+    func testSlidingAwayAndBackWhileAnAgentWorksShowsNothingInBetween() async throws {
+        let (controller, window, space, plain, coordinator) = try await projectPageAndPlainSpace()
+        let own = try XCTUnwrap(controller.selectedItemID, "the Space's own web tab, behind the page")
+        XCTAssertTrue(coordinator.send("cancel", context: [], contextNames: nil))  // works until it is stopped
+        let works = await waitUntil(timeout: 8) { coordinator.phase == .running }
+        XCTAssertTrue(works)
+        AereMotion.durationOverride = 0.4
+        let c = controller.rootView.container, sidebar = controller.rootView.sidebar
+        var given: [(space: UUID?, selected: UUID?, showsOwnTab: Bool)] = []
+        sidebar.onApply = { content in
+            given.append((content.currentSpaceID, content.selectedID, c.hostedTab?.id == own))
+        }
+        defer { sidebar.onApply = nil }
+
+        // Away: from the landing on, only the next Space.
+        controller.switchToSpace(plain.id, animated: true)
+        given = []
+        controller.spaceSlide.advance(toFraction: 1)
+        XCTAssertEqual(controller.currentSpaceID, plain.id)
+        XCTAssertFalse(given.isEmpty)
+        XCTAssertTrue(given.allSatisfy { $0.space == plain.id && !$0.showsOwnTab }, "the Space just left isn't shown again: \(given)")
+        XCTAssertFalse(sidebar.projectSection.sideSwitch.subviews.contains { $0 is InkGhostView }, "Tabs | Agents doesn't slide")
+        XCTAssertNil(controller.selectedTab)
+
+        // Back: the page comes in as it was left, the sidebar as it will be.
+        XCTAssertEqual(coordinator.phase, .running)
+        controller.switchToSpace(space.id, animated: true)
+        XCTAssertTrue(c.spacePreviewBorrowed is NSImageView, "a picture of the page comes in, though its agent works")
+        let preview = try XCTUnwrap(controller.spaceSlide.preview)
+        XCTAssertNil(preview.content.selectedID, "no tab is lit beside a project's page")
+        XCTAssertEqual(preview.addressPill.shownText, sidebar.addressPill.shownText, "nor named in the pill")
+        given = []
+        controller.spaceSlide.advance(toFraction: 1)
+        XCTAssertTrue(controller.showsProjectDesk)
+        XCTAssertFalse(given.isEmpty)
+        XCTAssertTrue(given.allSatisfy { $0.space == space.id && $0.selected != own && !$0.showsOwnTab }, "the web tab isn't shown first: \(given)")
+        XCTAssertFalse(sidebar.projectSection.sideSwitch.subviews.contains { $0 is InkGhostView }, "Tabs | Agents doesn't slide")
+
+        // The picture stays on the page until that is drawn, then fades off it.
+        let cover = try XCTUnwrap(c.landingCover, "the picture is still there in the landing frame")
+        XCTAssertTrue(cover.superview?.subviews.last === cover, "over the page")
+        let faded = await waitUntil(timeout: 3) { c.landingCover == nil && cover.superview == nil }
+        XCTAssertTrue(faded, "and nothing of it stays")
+        window.layoutIfNeeded()
+
+        // Flipping the side in the same Space still slides.
+        controller.flipProjectSide()
+        XCTAssertTrue(sidebar.projectSection.sideSwitch.subviews.contains { $0 is InkGhostView })
+        AereMotion.finishAll()
+        coordinator.cancel()
     }
 }

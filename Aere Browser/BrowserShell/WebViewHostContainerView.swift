@@ -141,7 +141,7 @@ final class WebViewHostContainerView: NSView {
     /// What the card shows now, to fade over what comes next. nil: the change is instant (the card or a Space is moving, the
     /// window is out of sight, or the card shows a Split View, whose pages go their own ways).
     private func contentLeaving() -> Leaving? {
-        cardFade?.finish()
+        endCardFade()
         guard !suppressNextTabBlend, !hasSpacePush, !isTransitioning, !isShowingSplit, InkSettle(in: clipView) != nil else { return nil }
         if let page = pageToFade() { return Leaving.page(page, cover: coverLeaving(with: page)) }
         let shown = hostedEasel ?? primaryPane
@@ -187,13 +187,48 @@ final class WebViewHostContainerView: NSView {
         if let leaving { fadeOut(leaving) }
     }
 
-    /// A Space slide brought in the bare card, having no picture of what the Space shows: that fades in rather than pop in.
-    func fadeInContent() {
-        guard let hostedEasel, hostedEasel.superview === clipView, let run = InkSettle(in: clipView) else { return }
+    /// What a Space slide brought in, kept on the page it lands on until it fades off it (`uncover`).
+    private(set) var landingCover: InkGhostView?
+
+    /// (2026-12-29) What the push shows where no live page is: its plain face, with the borrowed picture on it if there is
+    /// one (which leaves the push). nil: there is no push.
+    func takeIncomingFace() -> NSView? {
+        guard hasSpacePush else { return nil }
+        let face = PassthroughView(frame: clipView.bounds)
+        face.wantsLayer = true
+        face.layer?.backgroundColor = previewPane.layer?.backgroundColor
+        if let borrowed = spacePreviewBorrowed, borrowed.superview === previewPane {
+            face.addSubview(borrowed)
+            borrowed.frame = face.bounds
+        }
+        return face
+    }
+
+    /// (2026-12-29) A Space slide brought in the bare card, or a picture of a page that has gone on since: `face` stays over
+    /// the page and fades off it. Not in the landing itself: a long chat takes longer to be drawn than the fade lasts, so a
+    /// fade begun there was over before its first frame, and the page popped in.
+    func uncover(from face: NSView) {
+        guard let hostedEasel, hostedEasel.superview === clipView, InkSettle(in: clipView) != nil else { return }
+        endCardFade()
+        let cover = InkGhostView(keeping: face, frame: clipView.bounds)
+        clipView.addSubview(cover)
+        landingCover = cover
+        DispatchQueue.main.asyncAfter(deadline: .now() + InkSettle.T.landing) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.landingCover === cover else { return }
+                self.landingCover = nil
+                guard let run = InkSettle(in: self.clipView) else { return cover.removeFromSuperview() }
+                run.leave(cover, fade: InkSettle.T.pageFade)
+                self.cardFade = run
+                run.start()
+            }
+        }
+    }
+
+    private func endCardFade() {
+        landingCover?.removeFromSuperview()
+        landingCover = nil
         cardFade?.finish()
-        run.fadeIn(hostedEasel, over: InkSettle.T.pageFade)
-        cardFade = run
-        run.start()
     }
 
     /// (#2343) The card's pane that shows `tab` without its page (another window took it), while no view has the page.
@@ -280,7 +315,7 @@ final class WebViewHostContainerView: NSView {
     /// Shows a Split View: `layout.tabs` side by side, `layout.focusedIndex` marked as the focused pane.
     func showSplit(_ layout: SplitContainerView.Layout) {
         finishTabBlend()
-        cardFade?.finish()
+        endCardFade()
         dropKeptPage()
         // (Ink spring) The page that fills the card is one of the panes: the split opens around it.
         let moves = splitChangesMove
@@ -309,7 +344,7 @@ final class WebViewHostContainerView: NSView {
     /// collapse runs `layoutSubtreeIfNeeded` inside an animation group, and a card that kept its old content size
     /// left the page laid out for the wrong width (lesson #380).
     override func setFrameSize(_ newSize: NSSize) {
-        if newSize != frame.size { cardFade?.finish() }
+        if newSize != frame.size { endCardFade() }
         super.setFrameSize(newSize)
         layoutCard()
     }
@@ -393,7 +428,7 @@ final class WebViewHostContainerView: NSView {
                         borrowing restView: NSView? = nil, split: SplitContainerView.Layout? = nil) -> Bool {
         endSpacePreview()
         finishTabBlend()
-        cardFade?.finish()
+        endCardFade()
         dropKeptPage()
         landSplitMotion()
         hasSpacePush = true
@@ -934,7 +969,7 @@ final class WebViewHostContainerView: NSView {
     /// view.
     func beginTransition() {
         finishTabBlend()
-        cardFade?.finish()
+        endCardFade()
         dropKeptPage()
         landSplitMotion()
         isTransitioning = true

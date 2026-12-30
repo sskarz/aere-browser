@@ -382,20 +382,23 @@ final class SpaceSlideController: NSObject {
             owner.rootView.suppressNextSpaceLookFade = blended
             // (#660) The live page was already blended in: it moves from the preview into the card in this turn.
             owner.rootView.container.suppressNextTabBlend = pageShown
-            let cameBare = owner.rootView.container.spacePreviewBorrowed == nil
+            let container = owner.rootView.container
+            let cameBare = container.spacePreviewBorrowed == nil
+            let cameOlder = !cameBare && owner.projectPagePictureIsOlder
             // The target covers the card and what left is back behind it before the page moves in.
             owner.rootView.container.coverCardForLanding()
             owner.videoPushTarget = []  // the landing's own update decides from here
-            owner.performSwitch(to: id)
             // (2026-12-17) A project's page comes up now, under the picture of it that slid in.
-            owner.showAgentsPageNow()
+            owner.performSwitch(to: id, landing: true)
             if owner.hasAgentPaneController, let pane = owner.agentPaneController.view, pane.window != nil {
                 (pane.superview ?? pane).layoutSubtreeIfNeeded()
                 pane.cue.arrive()
             }
             owner.rootView.container.suppressNextTabBlend = false
-            owner.rootView.container.endSpacePreview()
-            if cameBare, owner.showsProjectDesk { owner.rootView.container.fadeInContent() }
+            // (2026-12-29) The bare card, or a picture of a page that has gone on since, fades off the page.
+            let incoming = owner.showsProjectDesk && (cameBare || cameOlder) ? container.takeIncomingFace() : nil
+            container.endSpacePreview()
+            if let incoming { container.uncover(from: incoming) }
             owner.rootView.suppressNextSpaceLookFade = false
         } else {
             root?.container.endSpacePreview()
@@ -487,12 +490,14 @@ final class SpaceSlideController: NSObject {
             owner.workspace.items[id].flatMap { $0.isSelectable && owner.workspace.isItem($0, visibleIn: space) ? id : nil }
         } ?? owner.workspace.todayTree(in: space).first { $0.item.isSelectable }?.item.id  // as `WindowTabs.firstSelection`
             ?? owner.workspace.todayItems(in: space).first?.id
-        content.selectedID = selected
+        // (2026-12-29) On its Agents side a chat is in front: no tab is lit, and the pill names none.
+        let showsAgents = owner.showsAgentsPage(space)
+        content.selectedID = showsAgents ? nil : selected
         // (2026-12-17, no pop-in) The target's Split View marks its panes' rows (as `reloadSidebar` does).
         content.splitIDs = selected.flatMap { owner.workspace.splitGroup(containing: $0) }
             .flatMap { $0.spaceID == space.id ? Set($0.itemIDs) : nil } ?? []
         content = Self.visiblePart(of: content, height: sidebar.bounds.height)
-        let selectedTab = selected.flatMap { owner.workspace.items[$0] }.flatMap { owner.workspace.tab(for: $0) }
+        let selectedTab = content.selectedID.flatMap { owner.workspace.items[$0] }.flatMap { owner.workspace.tab(for: $0) }
         let key = PreviewKey(
             spaceID: space.id, name: space.name, look: SpaceLook(theme: space.theme, color: space.color),
             appearance: space.color?.appearanceName, content: content.previewSignature,
@@ -526,7 +531,7 @@ final class SpaceSlideController: NSObject {
         // (2026-12-13) Downloads shows in the footer only while active: the preview's footer matches the live one.
         ghost.libraryButton.activity = sidebar.libraryButton.activity
         Self.hideFromAccessibility(ghost)
-        ghost.addressPill.bind(to: inputs.selected.flatMap { owner.workspace.items[$0] }.flatMap { owner.workspace.tab(for: $0) })
+        ghost.addressPill.bind(to: inputs.content.selectedID.flatMap { owner.workspace.items[$0] }.flatMap { owner.workspace.tab(for: $0) })
         ghost.layoutSubtreeIfNeeded()
 
         // The target's look over the sidebar's background and the bezel's ring, drawn once (when first shown).

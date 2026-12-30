@@ -113,7 +113,7 @@ extension BrowserWindowController {
     }
 
     /// The window an agent works in behind the person's shows its tabs, and never starts a chat of its own.
-    private var opensOnAgentsPage: Bool {
+    var opensOnAgentsPage: Bool {
         showsAgentsPage(currentSpace) && !AgentSessionManager.shared.windows.isAgentWindow(self)
     }
 
