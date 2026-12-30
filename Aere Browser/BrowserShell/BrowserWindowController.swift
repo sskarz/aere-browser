@@ -1357,7 +1357,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         } else {
             spaceSlide.abort()
         }
-        performSwitch(to: id)
+        performSwitch(to: id, landing: animated)  // (no slide with Reduce Motion: it lands all the same)
     }
 
     /// The switch itself: the model, the selection, the sidebar and the page card (no animation). `landing`: a slide ends with

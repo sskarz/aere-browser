@@ -217,6 +217,7 @@ final class WebViewHostContainerView: NSView {
             MainActor.assumeIsolated {
                 guard let self, self.landingCover === cover else { return }
                 self.landingCover = nil
+                self.window?.displayIfNeeded()  // drawn before the fade's clock starts, however busy the landing was
                 guard let run = InkSettle(in: self.clipView) else { return cover.removeFromSuperview() }
                 run.leave(cover, fade: InkSettle.T.pageFade)
                 self.cardFade = run

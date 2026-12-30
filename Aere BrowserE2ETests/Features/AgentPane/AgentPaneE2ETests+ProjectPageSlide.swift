@@ -93,7 +93,7 @@ extension AgentPaneE2ETests {
     func testSlidingAwayAndBackWhileAnAgentWorksShowsNothingInBetween() async throws {
         let (controller, window, space, plain, coordinator) = try await projectPageAndPlainSpace()
         let own = try XCTUnwrap(controller.selectedItemID, "the Space's own web tab, behind the page")
-        XCTAssertTrue(coordinator.send("cancel", context: [], contextNames: nil))  // works until it is stopped
+        XCTAssertTrue(coordinator.send("[slow] keep going", context: [], contextNames: nil))  // works until it is stopped
         let works = await waitUntil(timeout: 8) { coordinator.phase == .running }
         XCTAssertTrue(works)
         AereMotion.durationOverride = 0.4

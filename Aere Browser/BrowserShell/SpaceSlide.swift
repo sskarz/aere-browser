@@ -491,7 +491,7 @@ final class SpaceSlideController: NSObject {
         } ?? owner.workspace.todayTree(in: space).first { $0.item.isSelectable }?.item.id  // as `WindowTabs.firstSelection`
             ?? owner.workspace.todayItems(in: space).first?.id
         // (2026-12-29) On its Agents side a chat is in front: no tab is lit, and the pill names none.
-        let showsAgents = owner.showsAgentsPage(space)
+        let showsAgents = owner.opensOnAgentsPage(space)
         content.selectedID = showsAgents ? nil : selected
         // (2026-12-17, no pop-in) The target's Split View marks its panes' rows (as `reloadSidebar` does).
         content.splitIDs = selected.flatMap { owner.workspace.splitGroup(containing: $0) }
