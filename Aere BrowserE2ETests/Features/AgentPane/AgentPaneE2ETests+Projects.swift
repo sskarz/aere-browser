@@ -345,12 +345,31 @@ extension AgentPaneE2ETests {
         await paneSnapshot(window, "agents-redesign-pr3-agents-side-light")
         await paneSnapshot(window, "agents-redesign-pr3-agents-side-dark")
 
+        // After a relaunch it works there as before: the agent is told the same folders again.
+        _ = await waitUntil(timeout: 5) { ProjectChatStore.record(chat.projectKey)?.realFolders != nil }
+        let saved = try XCTUnwrap(ProjectChatStore.record(chat.projectKey))
+        let read = try JSONDecoder().decode(ProjectChatRecord.self, from: JSONEncoder().encode(saved))
+        let again = AgentPaneController.workplace(ofThread: read)
+        XCTAssertEqual(again.workingFolder?.path, bench.path)
+        XCTAssertEqual(again.realFolders.map(\.path), chat.workplace.realFolders.map(\.path))
+        XCTAssertEqual(again.mode, .sameFolder, "closing it takes nothing away")
+
+        // A link in the place of a copy isn't the copy.
+        XCTAssertEqual(again.foldersToTell.map(\.path), again.realFolders.map(\.path))
+        let aside = bench.appendingPathComponent("aside", isDirectory: true)
+        try FileManager.default.moveItem(at: copy, to: aside)
+        try FileManager.default.createSymbolicLink(at: copy, withDestinationURL: plain.deletingLastPathComponent())
+        XCTAssertEqual(again.foldersToTell.map(\.path), [plain.path])
+        try FileManager.default.removeItem(at: copy)
+        try FileManager.default.moveItem(at: aside, to: copy)
+
         // Closing the thread tidies its workbench (the plain folder stays).
         AgentPaneController.testCopyAnswer = true
         controller.agentPaneController.closeChat(chat, ask: true)
         _ = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: bench.path) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: bench.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: plain.path))
+        XCTAssertEqual(AgentPaneController.workplace(ofThread: read).realFolders, [], "it is gone")
     }
 
     func testTheSweepRemovesWorkbenchesLeftBehind() async throws {
