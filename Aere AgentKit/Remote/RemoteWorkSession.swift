@@ -231,7 +231,11 @@ nonisolated struct WorkProcess: Hashable {
     /// Adds what those of `left` started since, also by one that was gone before anybody looked: that is still of its group. Whether any is
     /// still there.
     static func lookAgain(_ left: inout [Self]) -> Bool {
-        guard !left.isEmpty else { return false }
+        // (What starts while the list is made can be missing in it, and whoever started it be gone: "none" counts once it was said twice.)
+        !left.isEmpty && (lookOnce(&left) || lookOnce(&left))
+    }
+
+    private static func lookOnce(_ left: inout [Self]) -> Bool {
         let list = list(), there = Set(list), groups = Set(left.filter { $0.group == $0.pid && !$0.isSSHD }.map(\.pid))
         while true {
             let ours = Set(left), parents = Set(left.filter(there.contains).map(\.pid))
