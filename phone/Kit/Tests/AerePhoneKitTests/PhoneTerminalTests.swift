@@ -119,6 +119,10 @@ final class PhoneTerminalTests: XCTestCase {
         again.turn()
         XCTAssertEqual(again.terminals.selected, page.terminals.selected)
         XCTAssertEqual(link.terminals.count, 1)
+        // It isn't new: one that ends right after it was opened here was ended by somebody, and doesn't stay to be read.
+        await wait("its text") { again.turn(); return again.text.contains("%") }
+        again.terminals.front?.type(Data("exit\r".utf8))
+        await wait("it is over") { again.turn(); return again.terminals.shown.isEmpty && again.isEmpty }
     }
 
     /// Closed in the moment the line broke: said again once it is back.

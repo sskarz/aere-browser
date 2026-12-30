@@ -36,13 +36,15 @@ public final class PhoneTerminal: Identifiable {
     private weak var page: PhoneTerminals?
     private var said: RemoteTerminalSize?
     private var isWaiting = false
-    private let began = Date()
+    /// One that was there already began long ago.
+    private let began: Date
 
     fileprivate init(_ id: UUID, chat: UUID?, project: UUID?, isKnown: Bool, page: PhoneTerminals) {
         self.id = id
         self.chat = chat
         self.project = project
         self.isKnown = isKnown
+        began = isKnown ? .distantPast : Date()
         self.page = page
         reader.onExit = { [weak self] _ in self.map { $0.page?.ended($0.id, atOnce: Date().timeIntervalSince($0.began) < 3) } }
         reader.onLost = { [weak self] in self?.lost($0) }

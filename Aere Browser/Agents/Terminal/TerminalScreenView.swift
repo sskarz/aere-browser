@@ -29,7 +29,8 @@ final class TerminalScreenView: FlippedDrawnView, TerminalViewDelegate {
     private var isFeeding = false, isFollowing = false
     private var said: RemoteTerminalSize?
     private var saysSize = false, looksAgain = false
-    private let began = Date()
+    /// One that was there already began long ago.
+    private let began: Date
 
     /// Its shell ended. `atOnce`: before anybody can have wanted that, so there is something to read.
     var onExit: ((_ atOnce: Bool) -> Void)?
@@ -48,6 +49,7 @@ final class TerminalScreenView: FlippedDrawnView, TerminalViewDelegate {
         self.chat = chat
         self.project = project
         self.isKnown = isKnown
+        began = isKnown ? .distantPast : Date()
         screen = InkTerminalView(frame: Self.inner(NSRect(origin: .zero, size: frame.size)), font: Self.font)
         super.init(frame: frame)
         ScribbleLabels.identify(self, "aere.terminal.screen", label: "Terminal")
