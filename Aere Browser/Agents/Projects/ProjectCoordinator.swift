@@ -485,8 +485,19 @@ enum ProjectCoordinator {
               let data = detail.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               Set(object.keys).isSubset(of: plainCommandFields) else { return nil }
+        func isJSONBool(_ value: Any) -> Bool { CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() }
+        func isJSONNumber(_ value: Any) -> Bool {
+            let id = CFGetTypeID(value as CFTypeRef)
+            return id == CFNumberGetTypeID() && id != CFBooleanGetTypeID()
+        }
         if let bypass = object["BypassSandbox"] {
-            guard let flag = bypass as? Bool, flag == false, CFGetTypeID(bypass as CFTypeRef) == CFBooleanGetTypeID() else { return nil }
+            guard isJSONBool(bypass), (bypass as? Bool) == false else { return nil }
+        }
+        for key in ["cwd", "description", "toolSummary"] {
+            if let value = object[key], !(value is String) { return nil }
+        }
+        for key in ["timeout", "WaitMsBeforeAsync", "NotificationTimeoutSeconds"] {
+            if let value = object[key], !isJSONNumber(value) { return nil }
         }
         var found: [String] = []
         for key in ["command", "cmd", "CommandLine"] {
@@ -508,22 +519,16 @@ enum ProjectCoordinator {
     }
 
     /// True when `call` is one of Aere's own safe project tools (never `project_setup`, never cross-project
-    /// `message_thread(project:)`, never spoofed shell commands or external MCP servers).
+    /// `message_thread(project:)`, never `resolve_thread(stop: true)`, never spoofed shell commands or external MCP servers).
     private static func isSafeProjectTool(_ call: AgentChatToolCall) -> Bool {
-        guard let tool = AgentPanePermissionText.aereTool(call), safeProjectTools.contains(tool) else { return false }
-        let envelope = AgentPanePermissionText.mcpEnvelope(call)
-        if call.kind.lowercased() == "execute", envelope == nil { return false }
-        if tool == "message_thread" {
-            let arguments: [String: Any]?
-            if let envelope {
-                arguments = envelope.arguments
-            } else if let detail = call.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
-                arguments = AgentPanePermissionText.strictJSONObject(detail)
-            } else {
-                arguments = [:]
-            }
-            guard let arguments else { return false }
-            if let target = arguments["project"], !(target is NSNull) { return false }
+        guard let parsed = AgentPanePermissionText.aereToolCall(call), safeProjectTools.contains(parsed.tool) else { return false }
+        if call.kind.lowercased() == "execute", AgentPanePermissionText.mcpEnvelope(call) == nil { return false }
+        if parsed.tool == "message_thread" {
+            // Fail closed on any `project` key (including null/empty) or unparsed arguments in the title.
+            if parsed.arguments.keys.contains("project") { return false }
+        }
+        if parsed.tool == "resolve_thread", let stop = parsed.arguments["stop"] {
+            guard CFGetTypeID(stop as CFTypeRef) == CFBooleanGetTypeID(), (stop as? Bool) == false else { return false }
         }
         return true
     }
@@ -535,10 +540,10 @@ enum ProjectCoordinator {
     /// (2026-12-29) Such a command only while the agent's shell is known to be in that folder (`ProjectShellPlace`), and no
     /// helper's: that one may have a folder of its own.
     static func rule(for request: AgentChatPermissionRequest, in chat: AgentPaneChat? = nil) -> String? {
+        // More than the person would see in the rule — checked first so nothing bypasses it.
+        if request.toolCall.goesFurther { return nil }
         if AgentPanePermissionText.aereTool(request.toolCall) == ProjectMemoryTool.name { return memoryRule }
         if isSafeProjectTool(request.toolCall) { return projectToolsRule }
-        // More than the person would see in the rule.
-        if request.toolCall.goesFurther { return nil }
         let kind = request.toolCall.kind
         if lowRiskKinds.contains(kind) { return kind }
         if kind == "execute", var command = command(of: request.toolCall) {
@@ -612,7 +617,11 @@ enum ProjectCoordinator {
     static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
         guard !request.isHeld, request.machine == nil, let project = chat.projectSpaceID, let rule = rule(for: request, in: chat),
               allowedKinds(in: project).contains(rule), holds(rule, in: chat) else { return nil }
-        // (Project memory & project tools) Only Aere's own project/memory tools: no arbitrary files, shell or cross-project calls.
+        // (Project memory & project tools) These apply in both coordinator and thread turns — even when woken by an
+        // Aere thread-update note or a coordinator-assigned task — once the person explicitly grants them, because
+        // otherwise every Antigravity coordination call asks. Destructive/cross-boundary calls (`project_setup`,
+        // `resolve_thread(stop: true)`, cross-project `message_thread(project:)`, external MCP servers, `goesFurther`)
+        // are excluded in `rule(for:)`; file and command rules stay thread-only and require `latestMessageIsThePersons`.
         if ownToolRules.contains(rule) { return request.options.first { $0.kind == "allow_once" }?.id }
         guard !chat.isCoordinator else { return nil }
         // (PR 97 review) A rule holds only while the thread works on the person's own words (its latest message is

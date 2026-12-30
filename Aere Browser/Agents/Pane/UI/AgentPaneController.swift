@@ -2610,8 +2610,9 @@ final class AgentPaneController {
             card.planView?.markdown.onOpenLink = { [weak self] url in self?.openLink(url) }
             card.onAlwaysInProject = { [weak self, weak chat] in
                 guard let self, let chat, chat === self.chat else { return }
-                self.view?.cue.answered(yes: true)
-                _ = ProjectCoordinator.allowInProject(requestID: request.id, in: chat)
+                if ProjectCoordinator.allowInProject(requestID: request.id, in: chat) {
+                    self.view?.cue.answered(yes: true)
+                }
             }
         }
         // (#1739) The answer names its own question: a card that was replaced never answers the next one.

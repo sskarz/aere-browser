@@ -496,15 +496,24 @@ enum AgentPanePermissionText {
     /// its kind is an MCP call's, and its arguments are only ones that tool takes. Anything else: nil (the card shows
     /// the title and input as they are).
     static func aereTool(_ call: AgentChatToolCall) -> String? {
+        aereToolCall(call)?.tool
+    }
+
+    /// The Aere tool `call` is and its strictly parsed arguments (from Antigravity's envelope, `detail`, or `title`).
+    static func aereToolCall(_ call: AgentChatToolCall) -> (tool: String, arguments: [String: Any])? {
         let kind = call.kind.lowercased()
         // (Play-test) Antigravity marks its MCP calls "execute": then only its exact envelope naming Aere's server, with
         // its own title form ("MCP Tool <name>"), counts.
         if kind == "execute" {
-            guard call.title.lowercased().hasPrefix("mcp tool "), let wrapped = mcpEnvelope(call) else { return nil }
-            return checked(wrapped.tool, wrapped.arguments)
+            guard call.title.lowercased().hasPrefix("mcp tool "), let wrapped = mcpEnvelope(call),
+                  let checked = checked(wrapped.tool, wrapped.arguments) else { return nil }
+            return (checked, wrapped.arguments)
         }
         guard aereKinds.contains(kind) else { return nil }
-        if let wrapped = mcpEnvelope(call) { return checked(wrapped.tool, wrapped.arguments) }
+        if let wrapped = mcpEnvelope(call) {
+            guard let checked = checked(wrapped.tool, wrapped.arguments) else { return nil }
+            return (checked, wrapped.arguments)
+        }
         let title = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let regex = aereTitlePattern,
               let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
@@ -525,7 +534,8 @@ enum AgentPanePermissionText {
         } else {
             arguments = [:]
         }
-        return checked(name, arguments)
+        guard let checked = checked(name, arguments) else { return nil }
+        return (checked, arguments)
     }
 
     /// (Perf) Compiled once: `aereTool` runs on every redraw of the working line and for every tool step shown.

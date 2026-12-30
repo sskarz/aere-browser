@@ -556,11 +556,12 @@ Cards are entries that the person sees; none of them is sent to the agent.
     works at once.
   - Only some questions offer it: reading, searching and editing (a rule per kind), Aere's own project memory (`aere:memory`)
     and safe project coordination tools (`aere:project`, `"Use this project’s Aere tools"` — never `project_setup`, never
-    cross-project `message_thread(project:)`, never browser or external MCP tools), or running one command (the rule
+    cross-project `message_thread(project:)`, never `resolve_thread(stop: true)`, never browser or external MCP tools, and
+    `goesFurther` is always checked first), or running one command (the rule
     is that exact command plus the folder it runs in, e.g. "Run `npm test` in /…"). The command must come from a
     structured field of the tool's input (`command`, `cmd`, or `CommandLine`); a free-text reason (Codex's approval requests) never counts, and an input
-    with anything beyond the command, its folder, a description, a timeout, and Antigravity's benign metadata (`WaitMsBeforeAsync`,
-    `toolSummary`, `NotificationTimeoutSeconds`, or `BypassSandbox: false`) gets no rule (`BypassSandbox: true` and `IsDaemon`
+    with anything beyond the command, its folder (`cwd` string), a description (string), a timeout (number), and Antigravity's benign metadata (`WaitMsBeforeAsync` number,
+    `toolSummary` string, `NotificationTimeoutSeconds` number, or `BypassSandbox: false`) gets no rule (`BypassSandbox: true` and `IsDaemon`
     are always asked). Fetching, deleting, moving, switching modes and anything unclassified are always asked. The card
     offers the button only when the rule would hold for that very question (and on a chat's own `AgentPanePermissionCard`
     when the agent doesn't offer `allow_always`).

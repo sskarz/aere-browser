@@ -358,9 +358,50 @@ extension AgentPaneUnitTests {
             XCTAssertEqual(ProjectCoordinator.rule(for: mcpRequest(tool)), ProjectCoordinator.projectToolsRule, tool)
         }
 
-        // Security refusals: project_setup, cross-project message_thread, browser tools, spoofed servers, shell spoof.
+        // Security refusals: project_setup, cross-project message_thread (in detail OR title), resolve_thread(stop: true),
+        // goesFurther, browser tools, spoofed servers, shell spoof.
         XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("project_setup")))
         XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("message_thread", #"{"project":"Other","text":"hi"}"#)))
+        XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("message_thread", #"{"project":null,"text":"hi"}"#)))
+        XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("message_thread", #"{"project":"","text":"hi"}"#)))
+        let titleCrossProject = AgentChatPermissionRequest(
+            id: "tcp",
+            toolCall: AgentChatToolCall(id: "ctcp", title: #"mcp__aere_chat__message_thread({"project":"Other","text":"hi"})"#,
+                                        kind: "other", status: .pending, detail: nil),
+            options: [.init(id: "allow", name: "Allow", kind: "allow_once")]
+        )
+        XCTAssertNil(ProjectCoordinator.rule(for: titleCrossProject), "title-arg cross-project message_thread must be refused")
+        let titleBadArgs = AgentChatPermissionRequest(
+            id: "tbad",
+            toolCall: AgentChatToolCall(id: "ctbad", title: "mcp__aere_chat__message_thread(not-json)",
+                                        kind: "other", status: .pending, detail: nil),
+            options: [.init(id: "allow", name: "Allow", kind: "allow_once")]
+        )
+        XCTAssertNil(ProjectCoordinator.rule(for: titleBadArgs), "unparsed title args must fail closed")
+
+        XCTAssertEqual(ProjectCoordinator.rule(for: mcpRequest("resolve_thread", #"{"thread":"t1","stop":false}"#)), ProjectCoordinator.projectToolsRule)
+        for badStop in [
+            #"{"thread":"t1","stop":true}"#,
+            #"{"thread":"t1","stop":1}"#,
+            #"{"thread":"t1","stop":"true"}"#,
+            #"{"thread":"t1","stop":"false"}"#,
+        ] {
+            XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("resolve_thread", badStop)), badStop)
+        }
+        let badResolveDetail = AgentChatPermissionRequest(
+            id: "rbad",
+            toolCall: AgentChatToolCall(id: "crbad", title: "mcp__aere_chat__resolve_thread", kind: "other", status: .pending, detail: "{bad"),
+            options: [.init(id: "allow", name: "Allow", kind: "allow_once")]
+        )
+        XCTAssertNil(ProjectCoordinator.rule(for: badResolveDetail), "unparseable resolve_thread detail must fail closed")
+
+        var furtherTool = mcpRequest("list_threads")
+        furtherTool.toolCall.goesFurther = true
+        XCTAssertNil(ProjectCoordinator.rule(for: furtherTool), "goesFurther must be checked before aere:project")
+        var furtherMem = mcpRequest("memory", #"{"command":"view","path":"/memories"}"#)
+        furtherMem.toolCall.goesFurther = true
+        XCTAssertNil(ProjectCoordinator.rule(for: furtherMem), "goesFurther must be checked before aere:memory")
+
         XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("browser_act", #"{"command":"read"}"#)))
         XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("browser_script", #"{"code":"return 1"}"#)))
         XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("list_threads", server: "evil")))
@@ -371,7 +412,7 @@ extension AgentPaneUnitTests {
         )
         XCTAssertNil(ProjectCoordinator.rule(for: shellSpoof))
 
-        // Antigravity safe run_command metadata fields.
+        // Antigravity safe run_command metadata fields + strict type checks.
         let safeCmd = cmdRequest(#"{"CommandLine":"swift test","WaitMsBeforeAsync":5000,"toolSummary":"Run tests","NotificationTimeoutSeconds":60,"BypassSandbox":false}"#)
         XCTAssertEqual(ProjectCoordinator.rule(for: safeCmd), "execute:swift test")
         XCTAssertEqual(ProjectCoordinator.rule(for: cmdRequest(#"{"CommandLine":"echo hi","command":"echo hi"}"#)), "execute:echo hi")
@@ -382,6 +423,15 @@ extension AgentPaneUnitTests {
             #"{"CommandLine":"sleep 10","IsDaemon":true}"#,
             #"{"CommandLine":"sleep 10","IsDaemon":false}"#,
             #"{"CommandLine":"echo hi","command":"rm -rf ~"}"#,
+            #"{"CommandLine":"echo hi","cwd":{"nested":1}}"#,
+            #"{"CommandLine":"echo hi","cwd":["/tmp"]}"#,
+            #"{"CommandLine":"echo hi","WaitMsBeforeAsync":"5000"}"#,
+            #"{"CommandLine":"echo hi","WaitMsBeforeAsync":true}"#,
+            #"{"CommandLine":"echo hi","toolSummary":["Run"]}"#,
+            #"{"CommandLine":"echo hi","NotificationTimeoutSeconds":{"s":60}}"#,
+            #"{"CommandLine":"echo hi","NotificationTimeoutSeconds":false}"#,
+            #"{"CommandLine":"echo hi","timeout":"10"}"#,
+            #"{"CommandLine":"echo hi","description":123}"#,
         ] {
             XCTAssertNil(ProjectCoordinator.rule(for: cmdRequest(bad)), bad)
         }
@@ -418,5 +468,55 @@ extension AgentPaneUnitTests {
         ProjectCoordinator.revoke(ProjectCoordinator.projectToolsRule, in: project)
         XCTAssertNil(ProjectCoordinator.standingAnswer(for: statusReq, in: coordinator), "revoking takes effect immediately")
         XCTAssertNil(ProjectCoordinator.standingAnswer(for: statusReq, in: thread))
+
+        // AgentPaneChat.keepWorkingFolder preserves the current working folder on reopen/wake when saved cwd differs.
+        let oldDir = FileManager.default.temporaryDirectory.appendingPathComponent("kwf-old-\(UUID().uuidString)", isDirectory: true)
+        let newDir = FileManager.default.temporaryDirectory.appendingPathComponent("kwf-new-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: oldDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: newDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: oldDir); try? FileManager.default.removeItem(at: newDir) }
+        var opts = AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/nonexistent/aere", environment: [:]))
+        AgentPaneChat.keepWorkingFolder(for: oldDir.path, workplace: .sameFolder(newDir), in: &opts)
+        XCTAssertEqual(opts.additionalDirectories.map(\.path), [newDir.standardizedFileURL.path])
+        var sameOpts = AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/nonexistent/aere", environment: [:]))
+        AgentPaneChat.keepWorkingFolder(for: newDir.path, workplace: .sameFolder(newDir), in: &sameOpts)
+        XCTAssertEqual(sameOpts.additionalDirectories, [])
+
+        // AgentPanePermissionCard renders and guards the Always allow in this project button.
+        let prevDelay = AgentPanePermissionCard.answerGuardDelay
+        AgentPanePermissionCard.answerGuardDelay = 10
+        defer { AgentPanePermissionCard.answerGuardDelay = prevDelay }
+        let guardedCard = AgentPanePermissionCard(request: statusReq, agentName: "Antigravity", alwaysInProject: "Always allow in this project")
+        var earlyFired = false
+        guardedCard.onAlwaysInProject = { earlyFired = true }
+        let guardedBtn = guardedCard.buttons.first { $0.button.identifier?.rawValue == "aere.agentPane.permission.alwaysInProject" }?.button
+        guardedBtn?.performClick(nil)
+        XCTAssertFalse(earlyFired, "early press during guard delay must be ignored")
+        XCTAssertEqual(guardedCard.ignoredEarlyPresses, 1)
+
+        AgentPanePermissionCard.answerGuardDelay = 0
+        let card = AgentPanePermissionCard(request: statusReq, agentName: "Antigravity", alwaysInProject: "Always allow in this project")
+        var alwaysFired = false
+        card.onAlwaysInProject = { alwaysFired = true }
+        let alwaysBtn = card.buttons.first { $0.button.identifier?.rawValue == "aere.agentPane.permission.alwaysInProject" }?.button
+        XCTAssertNotNil(alwaysBtn)
+        alwaysBtn?.performClick(nil)
+        XCTAssertTrue(alwaysFired)
+
+        // allowInProject refuses non-pending requests.
+        XCTAssertFalse(ProjectCoordinator.allowInProject(requestID: "missing", in: coordinator))
+    }
+
+    /// Verifies both `AgentPaneChat` (start + wake) and `ProjectMemoryTidy` call the 3-arg `mcpServer(for:of:kind:)`
+    /// overload and that `AgentPaneChat.wake()` keeps `workplace.workingFolder` when `sessionCwd` differs.
+    func testCallSitesUseKindNamedMCPServerAndWakePreservesWorkingFolder() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let chatSource = try String(contentsOf: root.appendingPathComponent("Aere Browser/Agents/Pane/UI/AgentPaneChat.swift"), encoding: .utf8)
+        let tidySource = try String(contentsOf: root.appendingPathComponent("Aere Browser/Agents/Projects/Memory/ProjectMemoryTidy.swift"), encoding: .utf8)
+        XCTAssertEqual(chatSource.components(separatedBy: "launcher.mcpServer(for:").count - 1, 2)
+        XCTAssertTrue(chatSource.contains("launcher.mcpServer(for: handle.id, of: client, kind: choice.kind)"))
+        XCTAssertTrue(chatSource.contains("launcher.mcpServer(for: sessionID, of: client, kind: self.choice.kind)"))
+        XCTAssertEqual(chatSource.components(separatedBy: "Self.keepWorkingFolder(for: cwd, workplace:").count - 1, 2)
+        XCTAssertTrue(tidySource.contains("launcher.mcpServer(for: session.id, of: client, kind: run.kind)"))
     }
 }
