@@ -67,6 +67,8 @@ enum Sheet: Identifiable, Hashable {
     case setUp, settings
     /// What a project's chats remember, and a folder more for it.
     case memory(mac: UUID, project: UUID), folder(mac: UUID, project: UUID)
+    /// A design's frames, for a coding thread.
+    case build(mac: UUID, project: UUID, artifact: UUID)
     var id: Self { self }
 }
 

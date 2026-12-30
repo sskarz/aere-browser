@@ -110,10 +110,23 @@ extension BrowserWindowController {
 /// card there would close.
 private final class ItemDeleteConfirmView: FlippedView {
     var onEscape: (() -> Void)?
+    /// What a long question scrolls in.
+    weak var longText: NSScrollView?
 
     override var acceptsFirstResponder: Bool { true }
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onEscape?() } else { super.keyDown(with: event) }
+        switch event.keyCode {
+        case 53: onEscape?()
+        case 125 where longText != nil: moveText(by: 45)
+        case 126 where longText != nil: moveText(by: -45)
+        default: super.keyDown(with: event)
+        }
+    }
+    private func moveText(by distance: CGFloat) {
+        guard let longText else { return }
+        let clip = longText.contentView
+        clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: distance)).origin)
+        longText.reflectScrolledClipView(clip)
     }
     override func cancelOperation(_ sender: Any?) { onEscape?() }
 
@@ -163,6 +176,9 @@ final class ItemDeleteConfirm: NSObject {
     /// When the event came that the popover closed itself on.
     private var closedByEventAt: TimeInterval?
 
+    /// A longer question scrolls: the popover has to fit on a small screen.
+    static let mostTextHeight: CGFloat = 330
+
     /// The last one asked. (Tests) Nothing pops up in a test: press `confirm()` or `cancel()` on it.
     private(set) static var last: ItemDeleteConfirm?
 
@@ -188,10 +204,26 @@ final class ItemDeleteConfirm: NSObject {
         deleteButton.target = self
         deleteButton.action = #selector(deletePressed)
         [questionLabel, cancelButton, deleteButton].forEach(view.addSubview)
-        let textHeight = max(18, ceil(questionLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 272, height: 400)).height ?? 34))
-        questionLabel.frame = NSRect(x: 14, y: 14, width: 272, height: textHeight)
+        func textHeight(_ width: CGFloat) -> CGFloat {
+            max(18, ceil(questionLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 100_000)).height ?? 34))
+        }
+        questionLabel.frame = NSRect(x: 14, y: 14, width: 272, height: textHeight(272))
+        if questionLabel.frame.height > Self.mostTextHeight {
+            // A long one scrolls, with a scroller that always shows: nobody says yes to lines they don't know are there.
+            let scroll = NSScrollView(frame: NSRect(x: 14, y: 14, width: 278, height: Self.mostTextHeight))
+            scroll.drawsBackground = false
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = false
+            scroll.scrollerStyle = .legacy
+            // (`contentSize` still is the one without a scroller here.)
+            let width = scroll.frame.width - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) - 6
+            questionLabel.frame = NSRect(x: 0, y: 0, width: width, height: textHeight(width))
+            scroll.documentView = questionLabel
+            view.addSubview(scroll)
+            view.longText = scroll
+        }
         let h = 28 + AereTheme.compactShadowOffset
-        let y = questionLabel.frame.maxY + 14
+        let y = (view.longText?.frame ?? questionLabel.frame).maxY + 14
         let deleteWidth = max(80, ceil(deleteButton.intrinsicContentSize.width) + 12)
         deleteButton.frame = NSRect(x: 300 - 14 - deleteWidth, y: y, width: deleteWidth, height: h)
         cancelButton.frame = NSRect(x: deleteButton.frame.minX - 8 - 80, y: y, width: 80, height: h)

@@ -454,6 +454,7 @@ extension BrowserWindowController {
         }
         if desk.threadsPanel.tab == .context, desk.threadsPanel.context.escapeInSearch() { return true }
         if artifactViewerEscape() { return true }
+        if designTakesEscape { return false }
         if projectPageBack() { return true }
         guard desk.showsOnlyPanel else { return false }
         setProjectPanelExpanded(false)

@@ -84,7 +84,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
     func testTheSixDefinitionsStaySmallAndKeepTheirRules() throws {
         let names = ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool]
         let data = try JSONSerialization.data(withJSONObject: names.map(ArtifactMCPTools.definition), options: [.sortedKeys, .withoutEscapingSlashes])
-        XCTAssertLessThanOrEqual(data.count, 3_500, "the six definitions are \(data.count) bytes of JSON: longer guidance goes in the aere-artifacts skill")
+        XCTAssertLessThanOrEqual(data.count, 3_850, "the six definitions are \(data.count) bytes of JSON: longer guidance goes in the aere-artifacts skill")
         func description(_ name: String) -> String { ArtifactMCPTools.definition(name)["description"] as? String ?? "" }
         for rule in ["`content`", "`path`", "not both", "inside your working folder", "never for code changes"] {
             XCTAssertTrue(description("create_artifact").contains(rule), rule)
@@ -140,7 +140,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         let chat = makeChat()
         let slips: [(String, [String: Any], String)] = [
             ("create_artifact", ["kind": "page", "content": "x"], "create_artifact needs a title."),
-            ("create_artifact", ["title": "T", "kind": "zip", "content": "x"], "kind must be page, doc, diagram or image."),
+            ("create_artifact", ["title": "T", "kind": "zip", "content": "x"], "kind must be page, design, doc, diagram or image."),
             ("create_artifact", ["title": "T", "kind": "page"], "Give content (the text) or path (a file or folder in your working folder)."),
             ("create_artifact", ["title": "T", "kind": "page", "content": "x", "path": "y"], "Give content or path, not both."),
             ("update_artifact", ["artifact": "a9", "note": "n", "content": "x"], "No artifact a9 here. list_artifacts shows them."),
@@ -669,6 +669,13 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         let file = scratch.appendingPathComponent(".agents/skills/aere-artifacts/SKILL.md")
         XCTAssertNotNil(ArtifactSkill.file.install(for: .codex, home: scratch))
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), ArtifactSkill.text)
+        // What only a design needs stands beside it, and comes back when it is gone or old.
+        let designs = file.deletingLastPathComponent().appendingPathComponent("designs.md")
+        XCTAssertTrue(ArtifactSkill.text.contains("designs.md"))
+        XCTAssertEqual(try String(contentsOf: designs, encoding: .utf8), ArtifactSkill.designs)
+        try Data("# Designs (aere-artifacts)\nold".utf8).write(to: designs)
+        ArtifactSkill.file.migrateInstalled(home: scratch)
+        XCTAssertEqual(try String(contentsOf: designs, encoding: .utf8), ArtifactSkill.designs)
         // An earlier Aere's copy is brought up to date; a file of someone else's is left alone.
         try Data("---\nname: aere-artifacts\nold".utf8).write(to: file)
         ArtifactSkill.file.migrateInstalled(home: scratch)

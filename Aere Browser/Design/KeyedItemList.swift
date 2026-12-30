@@ -211,10 +211,11 @@ extension ItemUndoToast {
         return toast
     }
 
-    /// The same place, with something to know and nothing to undo.
+    /// The same place, with something to know and nothing to undo. It takes the place of the one before it.
     static func say(_ message: String, in window: NSWindow?) {
         if let browser = window?.windowController as? BrowserWindowController { return browser.rootView.pageNotice.show(message, kind: .info) }
         guard let host = window?.contentView else { return }
+        toasts(in: window).filter { $0.undoTitle == "OK" }.forEach { $0.removeFromSuperview() }
         let notice = ItemUndoToast()
         notice.undoTitle = "OK"
         notice.playsUndoFlourish = false

@@ -26,6 +26,8 @@ struct ArtifactScreen: View {
     /// Where a link that was pressed leads.
     @State private var leads: URL?
     @State private var isSharing = false
+    /// A design's frame that is tried.
+    @State private var played: ArtifactPage?
     /// An older version the person looks at. Nil: the newest, also the next one. (`AppModel.pickedVersions` has it for the screen that comes after this one.)
     @State private var picked: Int?
     private let app = AppModel.shared
@@ -63,7 +65,7 @@ struct ArtifactScreen: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text(verbatim: PhoneText.address($0)) }
         .inkQuestion()
-        .coversPages(leads != nil)
+        .coversPages(leads != nil || played != nil)
         .watching(isFromList ? nil : chat, on: link)
         // Again when the chat was left and is looked at anew: what was known of it is gone then.
         .task(id: "\(ObjectIdentifier(one)) \(link.isOn)") {
@@ -72,7 +74,11 @@ struct ArtifactScreen: View {
             // (A new version that broke down behind the one on screen is tried again.)
             if canShare { show(one) }
         }
-        .onChange(of: "\(one.about?.version ?? 0) \(picked ?? 0) \(isGone)", initial: true) { show(one) }
+        .onChange(of: "\(one.about?.version ?? 0) \(one.about?.stamp ?? "") \(picked ?? 0) \(isGone)", initial: true) { show(one) }
+        // What stands on a design, and whether it can be changed from here now.
+        .onChange(of: one.about) { pages.last?.design?.follow() }
+        .onChange(of: link.mayEditArtifacts(of: project)) { pages.last?.design?.follow() }
+        .fullScreenCover(item: $played) { PlayScreen(page: $0) }
         .onChange(of: "\(isSharing) \(title) \(pages.last(where: \.isThere)?.version ?? 0)", initial: true) { app.shares[place] = canShare && !isSharing ? shares(one) : nil }
         .onChange(of: "\(one.about?.versions?.map(\.version) ?? []) \(pages.last?.version ?? 0) \(isGone)", initial: true) { app.versions[place] = isGone ? nil : versions(one) }
         // Nothing is taken back when this goes: an iPhone Duo that is turned or folded makes a new screen for the same page, and iOS may say that one
@@ -87,9 +93,27 @@ struct ArtifactScreen: View {
     private func show(_ one: PhoneArtifact) {
         guard !one.isGone, !isPlaceGone else { return pages = [] }
         // (The chat was left and is looked at anew: what is on screen stays until that Mac has said.)
-        guard let about = about(one), let version = about.version, pages.last?.version != version || (pages.last?.isBroken == true && pages.last?.isThere == false) else { return }
-        guard let new = ArtifactPage(one, about, version) else { return }
+        guard let about = about(one), let version = about.version else { return }
+        let last = pages.last, isLatest = version == one.about?.version, isStuck = last?.isBroken == true && last?.isThere == false
+        // (The canvas of the newest stays, whatever comes: it is told.)
+        guard isStuck || (last?.design.map { $0.isLatest && isLatest } != true && last?.version != version) else { return }
+        guard let new = ArtifactPage(one, about, version, design: about.kind == "design" ? PhoneDesign(link, one, of: project, version: version, isLatest: isLatest) : nil) else { return }
+        new.design?.onProblem = { [app] in app.editProblem = $0 }
+        new.design?.onPlay = { [weak new] frame in if let new { play(frame, of: one, on: new) } }
         pages = pages.filter(\.isThere).suffix(1) + [new]
+    }
+
+    /// The real page. What was changed on it a moment ago is saved first.
+    private func play(_ frame: String, of one: PhoneArtifact, on page: ArtifactPage) {
+        guard played == nil else { return }
+        Task {
+            await page.settled()
+            guard let version = page.design?.version, let about = one.about, let file = await one.file(ArtifactRules.designFile, version: version),
+                  let state = try? JSONDecoder().decode(RemoteDesignState.self, from: file.data) else { return app.editProblem = "It couldn\u{2019}t be opened." }
+            let frames = ArtifactDesign(reading: Data(state.design.utf8)).frames
+            guard played == nil, pages.last === page, let found = frames.first(where: { $0.id == frame }) ?? frames.first else { return }
+            played = ArtifactPage(one, about, version, playing: found, of: frames)
+        }
     }
 
     private func comes(_ new: ArtifactPage) {
@@ -136,6 +160,17 @@ struct ArtifactScreen: View {
 
     private func shares(_ one: PhoneArtifact) -> [HoldAct] {
         guard let about = pages.last(where: \.isThere)?.about, let file = about.file else { return [] }
+        if about.kind == "design" {
+            guard link.changesDesigns else { return [] }
+            return [("PDF", "pdf"), ("PNG", "png"), ("ZIP", "zip")].map { name, ending in
+                HoldAct(name: name, icon: .file) {
+                    share(one, ending) { page in
+                        await page.settled()
+                        return await one.file(ArtifactRules.exportFile(ending), version: page.version)?.data
+                    }
+                }
+            }
+        }
         let ending = (file as NSString).pathExtension.lowercased()
         let own = HoldAct(name: ["html": "HTML", "htm": "HTML", "md": "Markdown", "mmd": "Mermaid", "svg": "SVG"][ending] ?? "Image", icon: .file) {
             share(one, ending) { page in await one.file(file, version: page.version)?.data }
@@ -159,8 +194,15 @@ struct ArtifactScreen: View {
 
 /// One version, and the view that shows it.
 @Observable
-private final class ArtifactPage: NSObject, Identifiable {
-    let version: Int
+final class ArtifactPage: NSObject, Identifiable {
+    /// Of a design's canvas the one it shows by now.
+    var version: Int { design?.version ?? first }
+    private let first: Int
+    /// A design's canvas. Nil: anything else, also a frame of one that is played.
+    let design: PhoneDesign?
+    /// A frame that is played, and what its links may lead to.
+    @ObservationIgnored private let frames: [ArtifactDesign.Frame]
+    var isPlayed: Bool { !frames.isEmpty }
     /// As it was when this version was the newest.
     let about: RemoteArtifact
     /// It is drawn.
@@ -178,9 +220,14 @@ private final class ArtifactPage: NSObject, Identifiable {
     @ObservationIgnored private var restarts = 0
     @ObservationIgnored private var hasEnded = false
 
-    init?(_ artifact: PhoneArtifact, _ about: RemoteArtifact, _ version: Int) {
+    init?(_ artifact: PhoneArtifact, _ about: RemoteArtifact, _ version: Int, design: PhoneDesign? = nil) {
         guard let view = about.view, let url = ArtifactRules.url(artifact.id, version: version, file: view) else { return nil }
-        (self.artifact, self.about, self.version, self.url) = (artifact, about, version, url)
+        (self.artifact, self.about, self.first, self.url, self.design, self.frames) = (artifact, about, version, url, design, [])
+    }
+
+    init?(_ artifact: PhoneArtifact, _ about: RemoteArtifact, _ version: Int, playing frame: ArtifactDesign.Frame, of frames: [ArtifactDesign.Frame]) {
+        guard let url = ArtifactRules.url(artifact.id, version: version, file: frame.file) else { return nil }
+        (self.artifact, self.about, self.first, self.url, self.design, self.frames) = (artifact, about, version, url, nil, frames)
     }
 
     private static var siteRules: WKContentRuleList?
@@ -203,7 +250,25 @@ private final class ArtifactPage: NSObject, Identifiable {
         configuration.allowsInlineMediaPlayback = true
         configuration.allowsAirPlayForMediaPlayback = false
         configuration.allowsPictureInPictureMediaPlayback = false
+        if let design {
+            // The canvas is Aere's own page, and no script of the design's runs in it: this is no door for what an agent made.
+            configuration.userContentController.add(CanvasListener { [weak design] in design?.hear($0) }, name: "aereCanvas")
+        }
         let web = WKWebView(frame: .zero, configuration: configuration)
+        if let design {
+            // (It has the whole view, and moves by itself.)
+            web.scrollView.contentInsetAdjustmentBehavior = .never
+            web.scrollView.isScrollEnabled = false
+            web.isOpaque = false
+            web.backgroundColor = .clear
+            design.call = { [weak web] name, json, then in
+                guard let web else { return then(true) }
+                web.callAsyncJavaScript("return window.aereCanvas?.[name](JSON.parse(value)) !== false", arguments: ["name": name, "value": json], in: nil, in: .page) { found in
+                    then((try? found.get()) as? Bool != false)
+                }
+            }
+            design.onReady = { [weak self, weak design] in design?.call("view", "null") { _ in self?.isDrawn() } }
+        }
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsLinkPreview = false
@@ -225,12 +290,37 @@ private final class ArtifactPage: NSObject, Identifiable {
             guard let rules = Self.siteRules else { return isBroken = true }
             web.configuration.userContentController.removeAllContentRuleLists()
             web.configuration.userContentController.add(rules)
+            // (A frame that is played is fitted to the view.)
+            for _ in 0..<50 where isPlayed && web.bounds.width < 1 { try? await Task.sleep(for: .milliseconds(10)) }
             web.load(URLRequest(url: url))
         }
     }
 
     func ends() {
+        // (What was changed on a canvas last is told first. It and this stay until then.)
+        if let design, isThere, !hasEnded, let web {
+            hasEnded = true
+            (asks, comes, design.onPlay) = ({ _ in }, { _ in }, { _ in })
+            return design.call("flush", "null") { [self] _ in
+                Task {
+                    await design.settled()
+                    design.leaves()
+                    withExtendedLifetime(web) { stop() }
+                }
+            }
+        }
         hasEnded = true
+        stop()
+    }
+
+    /// What was changed on the canvas is stored on that Mac, or can't be.
+    func settled() async {
+        guard let design else { return }
+        await withCheckedContinuation { go in design.call("flush", "null") { _ in go.resume() } }
+        await design.settled()
+    }
+
+    private func stop() {
         // (They know the screen, which has this.)
         (asks, comes) = ({ _ in }, { _ in })
         files.values.forEach { $0.cancel() }
@@ -242,6 +332,26 @@ private final class ArtifactPage: NSObject, Identifiable {
     @objc private func isTouched() { touched = Date() }
 
     private func isDrawn() { if !isThere, !isBroken { comes(self) } }
+
+    /// The frame that is played, from its beginning.
+    func startOver() { web?.load(URLRequest(url: url)) }
+
+    /// One of the design's own frames at that address.
+    private func frame(at to: URL?) -> ArtifactDesign.Frame? {
+        guard isPlayed, let to, to.host?.lowercased() == url.host?.lowercased() else { return nil }
+        let file = String(to.path.drop { $0 == "/" })
+        return frames.first { $0.file == file }
+    }
+
+    /// One drawn for a wider screen is as wide as it was drawn, and all of it fits.
+    private func fit(_ frame: ArtifactDesign.Frame) {
+        guard let web else { return }
+        let all = web.configuration.userContentController, isWide = frame.width > web.bounds.width + 1 && web.bounds.width > 0
+        all.removeAllUserScripts()
+        all.addUserScript(WKUserScript(source: ArtifactRules.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        let width = isWide ? "width=\(Int(frame.width))" : "width=device-width,initial-scale=1"
+        all.addUserScript(WKUserScript(source: "{ const all = document.createElement('meta'); all.name = 'viewport'; all.content = '\(width)'; document.head?.append(all) }", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+    }
 
     /// All of it on one long page. A doc or a drawing in ink on white (`isInLight`), as the Mac makes it.
     func pdf(isInLight: Bool) async -> Data? {
@@ -274,11 +384,12 @@ extension ArtifactPage: WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         let key = ObjectIdentifier(task)
         guard let url = task.request.url else { return task.didFailWithError(URLError(.badURL)) }
-        files[key] = Task { [artifact, version] in
+        files[key] = Task { [artifact] in
             let file = if let name = name(of: url) { await artifact.file(name, version: version) } else { nil as PhoneArtifactFile? }
             // (One that was stopped may not be answered any more.)
             guard !Task.isCancelled else { return }
             files[key] = nil
+            if url == self.url, let file { design?.begins(from: file) }
             let headers = file.map { ArtifactRules.headers(type: $0.type, bytes: $0.data.count) } ?? ["Content-Type": "text/plain", "Content-Security-Policy": ArtifactRules.csp]
             guard let answer = HTTPURLResponse(url: url, statusCode: file == nil ? 404 : 200, httpVersion: "HTTP/1.1", headerFields: headers) else { return task.didFailWithError(URLError(.badServerResponse)) }
             if file == nil, url == self.url { isBroken = true }
@@ -295,7 +406,16 @@ extension ArtifactPage: WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerD
     /// Its own page, and jumps in it. The rest is a link.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let to = action.request.url
-        if action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload, to?.absoluteString.prefix(while: { $0 != "#" }) == url.absoluteString[...] { return decisionHandler(.allow) }
+        if !isPlayed, action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload, to?.absoluteString.prefix(while: { $0 != "#" }) == url.absoluteString[...] { return decisionHandler(.allow) }
+        // From one of a design's frames to the next.
+        if let frame = frame(at: to), action.targetFrame?.isMainFrame != false, !action.shouldPerformDownload {
+            fit(frame)
+            // (A link that wants a window of its own gets this one.)
+            guard action.targetFrame == nil else { return decisionHandler(.allow) }
+            decisionHandler(.cancel)
+            if let to { webView.load(URLRequest(url: to)) }
+            return
+        }
         decisionHandler(.cancel)
         guard action.navigationType == .linkActivated, let to = to.flatMap(PhoneText.withoutName), ArtifactRules.opensOutside(to), Date().timeIntervalSince(touched) < 2 || UIAccessibility.isVoiceOverRunning else { return }
         touched = .distantPast
@@ -303,6 +423,8 @@ extension ArtifactPage: WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerD
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // (A canvas says itself when it is drawn.)
+        guard design == nil else { return }
         // A library that comes slowly doesn't keep the page from being seen.
         Task {
             try? await Task.sleep(for: .seconds(1))
@@ -310,7 +432,13 @@ extension ArtifactPage: WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerD
         }
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { isDrawn() }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard design != nil else { return isDrawn() }
+        Task {
+            try? await Task.sleep(for: .seconds(8))
+            if !isThere { isBroken = true }
+        }
+    }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { if !isThere { isBroken = true } }
 
@@ -333,13 +461,28 @@ extension ArtifactPage: WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerD
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
-private struct ArtifactView: UIViewRepresentable {
+/// What a design's canvas says, as JSON. (The page keeps this, not the other way round.)
+private final class CanvasListener: NSObject, WKScriptMessageHandler {
+    let hear: (Data) -> Void
+    init(_ hear: @escaping (Data) -> Void) { self.hear = hear }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, JSONSerialization.isValidJSONObject(message.body), let data = try? JSONSerialization.data(withJSONObject: message.body) else { return }
+        hear(data)
+    }
+}
+
+struct ArtifactView: UIViewRepresentable {
     let page: ArtifactPage
     let asks: (URL) -> Void
     let comes: (ArtifactPage) -> Void
+    @Environment(\.barLift) private var lift
     func makeCoordinator() -> ArtifactPage { page }
     func makeUIView(context: Context) -> WKWebView { page.makeView() }
-    func updateUIView(_ web: WKWebView, context: Context) { (page.asks, page.comes) = (asks, comes) }
+    func updateUIView(_ web: WKWebView, context: Context) {
+        (page.asks, page.comes) = (asks, comes)
+        page.design?.below = lift
+    }
     static func dismantleUIView(_ web: WKWebView, coordinator: ArtifactPage) { coordinator.ends() }
 }
 
@@ -399,7 +542,7 @@ struct ArtifactRow: View {
         HStack(spacing: 12) {
             ZStack {
                 Color.ink.opacity(0.06)
-                if let picture { Image(uiImage: picture).resizable().scaledToFill().transition(.opacity) } else { PenMark(card.kind == "image" ? .picture : .file, side: 20).opacity(0.55) }
+                if let picture { Image(uiImage: picture).resizable().scaledToFill().transition(.opacity) } else { PenMark(card.kind == "image" ? .picture : card.kind == "design" ? .grid : .file, side: 20).opacity(0.55) }
             }
             .frame(width: width, height: width * 0.625)
             .clipShape(.rect(cornerRadius: 8, style: .continuous))

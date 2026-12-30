@@ -115,7 +115,7 @@ extension BrowserWindowController {
             self?.refreshProjectDesk()
         }
         // (Tests give it their own lists.)
-        if !isTesting || ProjectMarketplace.testLists != nil { market.load() }
+        if !isTesting || ProjectMarketplace.testLists != nil { market.open() }
     }
 
     /// A row's plugin, from the marketplace as it was last read; one that is gone from there still opens, with what it has.

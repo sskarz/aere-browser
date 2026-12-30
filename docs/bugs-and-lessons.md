@@ -7187,6 +7187,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testFinishAPointedCardStaysUntilThePointerLeaves`.
 - **Lesson:** Something that goes by itself must not go while somebody points at it.
 
+### 2489. A PDF from Google Docs was never saved (2026-12-29)
+- **Area:** Aere Browser, downloads
+- **Symptom:** Sanskar: File ▸ Download ▸ PDF in Google Docs does nothing, no file and no word.
+- **Root Cause:** The site sends the file into a hidden frame. Aere took `Content-Disposition: attachment` as a download only for the main frame, so a PDF, which WebKit can show, was shown in that frame, where nobody sees it. A Word file from the same menu was saved: WebKit can't show it. The iPhone app asks every frame's answer and never had this.
+- **Files / Symbols:** `WebKitTab.becomesDownload`.
+- **Fix / Mitigation:** An attachment is a download in any frame. One nobody pressed for is asked about first, as before (`PageDownloadStarts`), and an agent's tab asks its gate.
+- **Verification:** `testAFileSentIntoAHiddenFrameIsSaved`, `testAFileAFrameSendsByItselfAsksFirst`.
+- **Lesson:** Try a download with a type the browser can show itself, and from a frame: a zip hides the fault.
+
 ### 2493. Going from a Space with an agent's page to another one flashed (2026-12-29)
 - **Area:** Spaces, the slide between them; Agents side
 - **Symptom:** Sanskar recorded it. Away from a project's page: after the next Space had slid in, the sidebar of the Space just left showed again for a frame, a web tab lit in it, beside an empty card. Back to it while its agent worked: an empty card slid in, the hidden web tab was lit for about 130 ms, then the page popped in. The Tabs | Agents switch slid each time.
