@@ -26,16 +26,6 @@ final class Alerts: NSObject {
         case problem(String)
     }
 
-    /// A released app talks to iCloud's Production side, which doesn't know alerts yet (docs/features/iphone-app.md, "Alerts",
-    /// "Before a release"). Until it does, only Debug builds offer them: turning them on would fail each time.
-    static let areOut: Bool = {
-        #if DEBUG
-        true
-        #else
-        false
-        #endif
-    }()
-
     private var center: UNUserNotificationCenter { .current() }
     private var database: CKDatabase { CKContainer(identifier: RemoteAlertAccount.container).privateCloudDatabase }
 
@@ -55,7 +45,7 @@ final class Alerts: NSObject {
             return
         }
         UIApplication.shared.registerForRemoteNotifications()
-        Task { if await checkAccount(), Self.areOut { try? await subscribe() } }
+        Task { if await checkAccount() { try? await subscribe() } }
     }
 
     // MARK: On and off
@@ -68,7 +58,7 @@ final class Alerts: NSObject {
             let container = CKContainer(identifier: RemoteAlertAccount.container)
             switch try await container.accountStatus() {
             case .available: return .success(RemoteAlertAccount.word(for: try await container.userRecordID().recordName))
-            case .noAccount: return .failure(Trouble(words: "This iPhone isn\u{2019}t signed in to iCloud. Alerts travel through your own iCloud."))
+            case .noAccount: return .failure(Trouble(words: "This iPhone isn\u{2019}t signed in to iCloud. Notifications travel through your own iCloud."))
             case .restricted: return .failure(Trouble(words: "iCloud isn\u{2019}t allowed on this iPhone."))
             default: return .failure(.notAnswering)
             }
@@ -101,6 +91,14 @@ final class Alerts: NSObject {
         case .success(let word): account = word
         case .failure(let trouble): return .problem(trouble.words)
         }
+        // Until it is through, turning another Mac off leaves the phone registered.
+        turningOn.insert(link.id)
+        defer {
+            turningOn.remove(link.id)
+            restIfUnused()
+        }
+        // First of all: what goes out before Apple knows this phone gets lost (seen on a real one, 2026-12-29: the first "Try It").
+        guard await register() else { return .problem("Apple\u{2019}s notifications aren\u{2019}t answering. Try again in a moment.") }
         if let problem = await link.setAlerts(true, account: account) { return .problem(problem) }
         // The Mac's answer came with the key its alerts open with.
         guard link.mac.alertKey != nil else { return .problem("This iPhone\u{2019}s keychain couldn\u{2019}t be written to. Unlock the phone and try again.") }
@@ -111,8 +109,24 @@ final class Alerts: NSObject {
             _ = await link.setAlerts(false, account: nil)
             return .problem(Trouble.notAnswering.words)
         }
-        UIApplication.shared.registerForRemoteNotifications()
         return .done
+    }
+
+    /// Whether Apple gave this phone its address since the app started. (iCloud finds out by itself.)
+    private var isRegistered: Bool?
+    private var turningOn: Set<UUID> = []
+
+    func registered(_ problem: (any Error)?) {
+        isRegistered = problem == nil
+        if let problem { Self.log.error("not registered: \((problem as NSError).code, privacy: .public)") }
+    }
+
+    private func register() async -> Bool {
+        // Also when it has one: they may have been turned off here since.
+        isRegistered = nil
+        UIApplication.shared.registerForRemoteNotifications()
+        for _ in 0..<100 where isRegistered == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        return isRegistered == true
     }
 
     func turnOff(for link: PhoneLink) async -> Outcome {
@@ -122,8 +136,8 @@ final class Alerts: NSObject {
     }
 
     /// After the last Mac nothing rings here any more. The subscription stays: it is the person's, so another iPhone of theirs may live by it.
-    func restIfUnused(but link: PhoneLink) {
-        if !AppModel.shared.macs.links.contains(where: { $0 !== link && $0.hasAlerts }) { UIApplication.shared.unregisterForRemoteNotifications() }
+    func restIfUnused(but link: PhoneLink? = nil) {
+        if turningOn.isEmpty, !AppModel.shared.macs.links.contains(where: { $0 !== link && $0.hasAlerts }) { UIApplication.shared.unregisterForRemoteNotifications() }
     }
 
     // MARK: iCloud
@@ -266,6 +280,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Alerts.shared.start()
         return true
     }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) { Alerts.shared.registered(nil) }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) { Alerts.shared.registered(error) }
 
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         await Alerts.shared.takenBack(userInfo) ? .newData : .noData
