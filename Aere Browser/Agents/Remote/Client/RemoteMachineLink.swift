@@ -35,6 +35,8 @@ final class RemoteMachineLink {
             RemoteMachines.shared.changed()
         }
     }
+    /// What is said now is heard there. (The line goes a moment before `state` says so.)
+    var hasLine: Bool { state == .on && pipe != nil }
     /// How far the connection is, for the guide's checklist: SSH let it in, and Aere there answered.
     private(set) var hasAnswered = false
     /// The projects as that Mac last said. Nil: not since Aere started here.
@@ -372,8 +374,10 @@ final class RemoteMachineLink {
 
     private func settle(_ why: RemoteTrouble) {
         if projects != nil, staleSince == nil { staleSince = Date() }
-        if isOn { RemoteMachines.shared.update(id) { $0.lastSeen = lastHeard } }
+        // (The state first: whoever hears of the other change must not take the line for one that is there.)
+        let wasOn = isOn
         state = .trouble(why)
+        if wasOn { RemoteMachines.shared.update(id) { $0.lastSeen = lastHeard } }
         guard triesAgain(why) else { return finishPresses(Self.unsureProblem) }
         guard setupKey == nil, RemoteMachines.shared.machine(id) != nil else { return }
         // 2, 4, 8 … seconds, then every five minutes.

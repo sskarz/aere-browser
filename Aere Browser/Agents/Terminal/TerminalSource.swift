@@ -66,7 +66,7 @@ final class MachineTerminals: TerminalSource {
         guard isUnlocked else { return .locked(name: name) }
         guard let link else { return .away("\(name) isn\u{2019}t connected.") }
         switch link.state {
-        case .on: break
+        case .on: if !link.hasLine { return .connecting("Connecting to \(name)\u{2026}") }
         case .connecting: return .connecting("Connecting to \(name)\u{2026}")
         case .waiting, .off: return .away("\(name) isn\u{2019}t connected.")
         case .trouble(let why):
