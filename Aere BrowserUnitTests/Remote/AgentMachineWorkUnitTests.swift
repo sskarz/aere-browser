@@ -55,6 +55,7 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         AgentMachineWork.shared.resetForTests()
+        AereSettings.shared.setAgentsEnabled(true)
         let mac = OtherMac()
         self.mac = mac
         RemoteMachines.shared.add(RemoteMachine(id: mac.id, name: "Mac mini", host: "host-of-the-mini"), link: nil)
@@ -67,6 +68,7 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
             MainActor.assumeIsolated {
                 RemoteMachines.shared.remove(mac.id)
                 AgentMachineWork.shared.resetForTests()
+                AereSettings.shared.setAgentsEnabled(false)
             }
         }
     }
