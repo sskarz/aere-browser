@@ -19,6 +19,14 @@ final class AgentPaneMediaView: FlippedView {
     /// Its height changed by itself (a picture came).
     var onHeightChange: (() -> Void)?
     var onOpenLink: ((URL) -> Void)?
+    /// How big the chat round it is drawn (`AgentPaneStyle.scale`).
+    var scale: CGFloat = 1 {
+        didSet {
+            guard scale != oldValue else { return }
+            tiles.forEach { $0.scale = scale }
+            needsLayout = true
+        }
+    }
 
     func show(_ items: [AgentPaneMediaItem]) {
         guard items != tiles.map(\.item) else { return }
@@ -26,6 +34,7 @@ final class AgentPaneMediaView: FlippedView {
         tiles = items.map { item in
             if let index = spare.firstIndex(where: { $0.item == item }) { return spare.remove(at: index) }
             let tile = AgentPaneMediaTile(item: item, desk: desk)
+            tile.scale = scale
             tile.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
             tile.onShapeChange = { [weak self] in self?.changeHeight() }
             addSubview(tile)
@@ -53,13 +62,20 @@ final class AgentPaneMediaView: FlippedView {
 
     typealias Shape = AgentPaneMediaRows.Shape
     static let lineHeight = AgentPaneMediaRows().lineHeight
-    static func frames(_ shapes: [Shape], width: CGFloat) -> [NSRect] { AgentPaneMediaRows().frames(shapes, width: width) }
+    static func frames(_ shapes: [Shape], width: CGFloat, scale: CGFloat = 1) -> [NSRect] {
+        var rows = AgentPaneMediaRows()
+        if scale != 1 {
+            rows.lineHeight = (rows.lineHeight * scale).rounded()
+            rows.most = CGSize(width: rows.most.width * scale, height: rows.most.height * scale)
+        }
+        return rows.frames(shapes, width: width)
+    }
 
-    func height(forWidth width: CGFloat) -> CGFloat { Self.frames(tiles.map(\.shape), width: width).map(\.maxY).max() ?? 0 }
+    func height(forWidth width: CGFloat) -> CGFloat { Self.frames(tiles.map(\.shape), width: width, scale: scale).map(\.maxY).max() ?? 0 }
 
     override func layout() {
         super.layout()
-        for (tile, frame) in zip(tiles, Self.frames(tiles.map(\.shape), width: bounds.width)) where tile.frame != frame { tile.frame = frame }
+        for (tile, frame) in zip(tiles, Self.frames(tiles.map(\.shape), width: bounds.width, scale: scale)) where tile.frame != frame { tile.frame = frame }
         loadWhatIsNear()
     }
 
@@ -123,6 +139,8 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     var onOpenLink: ((URL) -> Void)?
     /// It has another shape now.
     var onShapeChange: (() -> Void)?
+    /// How big the chat round it is drawn.
+    var scale: CGFloat = 1 { didSet { if scale != oldValue { needsLayout = true; needsDisplay = true } } }
     private(set) var found: AgentPaneMediaFound?
     private(set) var picture: AgentPanePicture?
     private(set) var player: AgentPaneMediaPlayer?
@@ -405,7 +423,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     private var playsSound: Bool { player != nil && kind == .audio }
 
     /// Where a sound's name ends while it plays; the player stands after it.
-    private var soundNameEnd: CGFloat { 42 + min(160, ceil(title.size().width)) }
+    private var soundNameEnd: CGFloat { 42 + min(160 * scale, ceil(title.size().width)) }
 
     /// A sound's player stands beside its name where both have room. (Narrower, WebKit's has only its button.)
     private var playerFrame: NSRect {
@@ -422,7 +440,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
 
     /// The line's words: the agent's name for it, struck out when there is no such file or nothing to see in it.
     private var title: NSAttributedString {
-        let words = Self.text(name.isEmpty ? kindName : AgentAttentionCaption.singleLine(name, limit: 120), .inkSecondary, 13, cut: .byTruncatingTail)
+        let words = Self.text(name.isEmpty ? kindName : AgentAttentionCaption.singleLine(name, limit: 120), .inkSecondary, 13 * scale, cut: .byTruncatingTail)
         // (No desk, another Mac's chat: it is over there.)
         guard found == .missing, desk != nil else { return words }
         let struck = NSMutableAttributedString(attributedString: words)
@@ -433,15 +451,15 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     /// Where it comes from, while nothing of it is here: a press asks there. Its own words in a place of their own, because the
     /// agent's could say any site. (Its end counts most.)
     private var hostName: String? { picture == nil && found != nil ? webAddress?.host() : nil }
-    private var host: NSAttributedString? { hostName.map { Self.text($0, .inkSecondary, 12, cut: .byTruncatingHead) } }
+    private var host: NSAttributedString? { hostName.map { Self.text($0, .inkSecondary, 12 * scale, cut: .byTruncatingHead) } }
 
     private static let hostGap: CGFloat = 14
 
     private var lineWidth: CGFloat {
         let words = ceil(title.size().width) + 58
-        guard let host else { return min(360, words) }
+        guard let host else { return min(360 * scale, words) }
         let own = ceil(host.size().width) + Self.hostGap
-        return max(min(360, words + own), own + 58 + 60)
+        return max(min(360 * scale, words + own), own + 58 + 60)
     }
 
     private var kindName: String {

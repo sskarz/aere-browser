@@ -7206,6 +7206,24 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Found with it, older:** ⌘P on a PDF cut an inch off its edges, because WebKit cuts a PDF off at the margins it is given. A PDF gets none now (`showsPDF`).
 - **Lesson:** What a page asks of the browser and nobody answers fails in silence. Go through WebKit's delegate headers, not only the features we thought of.
 
+### 2491. ⌘+ and ⌘− did nothing in agent chats, in files and in some windows (2026-12-29)
+- **Area:** Zoom
+- **Symptom:** Sanskar: "magnifying the browser or page or agent doesn't work at all". In a chat the keys zoomed the page hidden behind it, or beeped. They beeped on a file from this Mac, did nothing in a Paper Plane, and zoomed the page behind an open Fold. There was no Zoom In in the menus.
+- **Root Cause:** Zoom was written once, for `selectedTab` with an http address, and its tests pressed the keys only there. Whatever came later (chats, Folds, Paper Planes, artifacts) never got it.
+- **Files / Symbols:** `BrowserWindowController+Zoom.swift` (`zoomTarget`), `Workspace.stepPageZoom`, `placeZooms`, `AgentChatZoom`, `AgentPaneStyle.scale`, `AereAppController.zoomFrontWindow`.
+- **Fix / Mitigation:** One place decides what is in front, and everything that can be there has a size (`docs/features/zoom.md`).
+- **Verification:** `ZoomE2ETests`, `testAChatIsZoomedWhereTheKeyboardIsAndInATab`, `ZoomUnitTests`.
+- **Lesson:** A key everybody knows from other apps works on whatever is in front. A new kind of thing in front has to answer the old keys: ⌘+, ⌘F, ⌘P, ⌘R, ⌘W.
+
+### 2492. ⌘+ on a German keyboard went forward, on a Swedish one it zoomed out (2026-12-29)
+- **Area:** Keyboard shortcuts
+- **Symptom:** With a layout that has "+" on a key of its own, ⌘+ did what the American key at that place does: ⌘] or ⌘−.
+- **Root Cause:** The rule of #239: a symbol that takes ⇧ on an American keyboard, typed without ⇧, is named by the key's place. It is right for AZERTY's "&". The number pad's "+" had been left out of it, the other layouts' hadn't.
+- **Files / Symbols:** `KeyCombo.init(keyCode:characters:flags:shiftedCharacters:)`.
+- **Fix / Mitigation:** "+" is always "=".
+- **Verification:** `ZoomUnitTests.testZoomKeysOnEveryKeyboard`, `ZoomE2ETests.testTheKeysOfOtherKeyboardsAndTheNumberPad`.
+- **Lesson:** Try a shortcut with a symbol on the layouts where that symbol has its own key.
+
 ### 2493. Going from a Space with an agent's page to another one flashed (2026-12-29)
 - **Area:** Spaces, the slide between them; Agents side
 - **Symptom:** Sanskar recorded it. Away from a project's page: after the next Space had slid in, the sidebar of the Space just left showed again for a frame, a web tab lit in it, beside an empty card. Back to it while its agent worked: an empty card slid in, the hidden web tab was lit for about 130 ms, then the page popped in. The Tabs | Agents switch slid each time.

@@ -17,33 +17,45 @@ struct AgentPaneStyle: Equatable {
     var kind = Kind.side
     /// The project's stamp colour, behind the person's own messages (nil: a project with a picture, or no project).
     var tint: ProjectStampColor?
+    /// (Zoom, 2026-12-29) How big the chat is drawn (`AgentChatZoom`): every measure here is that much larger, and what
+    /// has a size of its own takes it through `sized`.
+    var scale: CGFloat = 1
 
     nonisolated static let side = AgentPaneStyle()
 
     nonisolated private var isSide: Bool { kind == .side }
+
+    /// `points` at the chat's size.
+    nonisolated func sized(_ points: CGFloat) -> CGFloat { scale == 1 ? points : points * scale }
+    /// The same for a place or a height: on a whole point.
+    nonisolated func room(_ points: CGFloat) -> CGFloat { scale == 1 ? points : (points * scale).rounded() }
+    /// `words` with each of its fonts at the chat's size.
+    func sized(_ words: NSAttributedString) -> NSAttributedString { words.sized(by: scale) }
+    /// Whether text and rows are measured the same as in `other` (the tint only colours the person's bubbles).
+    func isSameSize(as other: AgentPaneStyle) -> Bool { kind == other.kind && scale == other.scale }
 
     /// What the chat lies on.
     var ground: AereTheme.Swatch { kind == .page ? .paper : .card }
 
     // MARK: Text
 
-    var bodySize: CGFloat { isSide ? 14 : 15 }
+    var bodySize: CGFloat { sized(isSide ? 14 : 15) }
     var bodyFont: NSFont { AereTheme.nsBodyFont(size: bodySize) }
-    nonisolated var codeFont: NSFont { .monospacedSystemFont(ofSize: isSide ? 12.5 : 13, weight: .regular) }
+    nonisolated var codeFont: NSFont { .monospacedSystemFont(ofSize: sized(isSide ? 12.5 : 13), weight: .regular) }
     /// Tables, and the words in cards.
-    var tableSize: CGFloat { isSide ? 13 : 14 }
+    var tableSize: CGFloat { sized(isSide ? 13 : 14) }
     /// The agent's steps.
-    var stepSize: CGFloat { isSide ? 13 : 13.5 }
+    var stepSize: CGFloat { sized(isSide ? 13 : 13.5) }
     /// What Aere says around the messages ("Stopped.", who sent it).
-    var noteSize: CGFloat { isSide ? 12.5 : 13 }
+    var noteSize: CGFloat { sized(isSide ? 12.5 : 13) }
     /// Between the lines of one paragraph.
-    var lineSpacing: CGFloat { isSide ? 4 : 5 }
-    var paragraphSpacing: CGFloat { isSide ? 10 : 12 }
-    var listItemSpacing: CGFloat { isSide ? 6 : 8 }
+    var lineSpacing: CGFloat { sized(isSide ? 4 : 5) }
+    var paragraphSpacing: CGFloat { room(isSide ? 10 : 12) }
+    var listItemSpacing: CGFloat { room(isSide ? 6 : 8) }
     /// Between an answer's text and its code, tables and rules.
-    var blockGap: CGFloat { isSide ? 12 : 14 }
+    var blockGap: CGFloat { room(isSide ? 12 : 14) }
     /// Answers are never wider than this: a longer line is hard to follow back.
-    var readingWidth: CGFloat { 760 }
+    var readingWidth: CGFloat { room(760) }
 
     /// `text` as the person's message draws it.
     func plain(_ text: String) -> NSAttributedString {
@@ -58,8 +70,8 @@ struct AgentPaneStyle: Equatable {
 
     /// The most of the column's width a message takes.
     var bubbleFraction: CGFloat { kind == .page ? 0.78 : 0.88 }
-    var bubblePad: NSSize { isSide ? NSSize(width: 14, height: 10) : NSSize(width: 18, height: 12) }
-    var bubbleRadius: CGFloat { isSide ? 16 : 18 }
+    var bubblePad: NSSize { NSSize(width: room(isSide ? 14 : 18), height: room(isSide ? 10 : 12)) }
+    var bubbleRadius: CGFloat { room(isSide ? 16 : 18) }
 
     func bubbleFill(dark: Bool) -> CGColor {
         guard let tint else { return AereTheme.Swatch.ink.resolved(dark: dark).withAlphaComponent(dark ? 0.12 : 0.07).cgColor }
@@ -69,7 +81,7 @@ struct AgentPaneStyle: Equatable {
     // MARK: The message box
 
     var composerFont: NSFont { AereTheme.nsBodyFont(size: bodySize) }
-    /// Its four choices.
+    /// Its four choices. (They and the buttons are the window's, not the chat's: zoom leaves them as they are.)
     var pillFont: NSFont { AereTheme.nsBodyFont(size: kind == .page ? 13.5 : 13, weight: .medium) }
     var pillHeight: CGFloat { isSide ? 30 : 32 }
     /// The most the box of a new chat takes: centred under its heading.

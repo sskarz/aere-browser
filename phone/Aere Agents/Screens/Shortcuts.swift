@@ -38,6 +38,7 @@ struct Shortcuts: View {
             ShortcutKey(name: "Projects", key: "2") { app.pick(.projects) }
             ShortcutKey(name: "Needs You", key: "3") { app.pick(.needs) }
             ShortcutKey(name: "Close", key: .escape, with: [], action: close)
+            TextStepKeys()
         }
     }
 

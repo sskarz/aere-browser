@@ -135,6 +135,11 @@ final class ArtifactCanvas {
         }
     }
 
+    /// ⌘+ (1), ⌘− (−1); ⌘0 (0) shows all of it. The canvas says its percentage itself.
+    func stepZoom(_ direction: Int) {
+        call(direction == 0 ? "aereCanvas.fit()" : direction > 0 ? "aereCanvas.zoom(1.25)" : "aereCanvas.zoom(0.8)")
+    }
+
     /// What was changed here is stored now, as `row`, and nothing else is.
     func adopt(_ row: AereArtifactVersion) { known = row.sha256 }
 

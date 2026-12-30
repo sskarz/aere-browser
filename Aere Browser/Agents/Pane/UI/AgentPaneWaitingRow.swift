@@ -67,16 +67,16 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
         if isNothing || isPartOfNote && !isOpen { return 0 }
         if let known, known.style == style, abs(known.width - width) < 0.5 { return known.height }
         switch entry.kind {
-        case _ where isStart: return AgentPaneRelayRow.lineHeight
-        case _ where isNote: return ProjectNoteLineRow.lineHeight
-        case _ where isPickUp: return AgentPickUpRow.lineHeight
+        case _ where isStart: return style.room(AgentPaneRelayRow.lineHeight)
+        case _ where isNote: return style.room(ProjectNoteLineRow.lineHeight)
+        case _ where isPickUp: return style.room(AgentPickUpRow.lineHeight)
         case .user(let text, let context):
             let words = text.isEmpty ? 0 : lines(text, width: width * style.bubbleFraction - 2 * style.bubblePad.width, most: AgentPastedText.foldedLines + 2)
                 + 2 * style.bubblePad.height
-            return words + (entry.attachments.isEmpty ? 0 : AgentPaneFileChip.height + 6) + (context == nil ? 0 : 23)
+            return words + (entry.attachments.isEmpty ? 0 : style.room(AgentPaneFileChip.height) + 6) + (context == nil ? 0 : style.room(17) + 6)
         case .agent(let text): return lines(text, width: min(width - 4, style.readingWidth)) + 2
         case .activity(let activity):
-            return AgentPaneActivityRow.headerHeight + (isOpen ? CGFloat(min(activity.tools.count, AgentPaneActivityRow.maxSteps)) * 24 : 0)
+            return style.room(AgentPaneActivityRow.headerHeight) + (isOpen ? CGFloat(min(activity.tools.count, AgentPaneActivityRow.maxSteps)) * (style.room(22) + 2) : 0)
         case .notice(let text, _): return lines(text, width: width)
         case .card: return 110
         }

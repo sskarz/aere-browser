@@ -300,6 +300,17 @@ final class WebAppsE2ETests: AereE2ETestCase {
             XCTAssertEqual(browser.workspace.todayItems(in: browser.currentSpace).count, before)
         }
 
+        try await scenario("⌘+ and ⌘0 are the website's zoom, as in the browser, and stay for the next time") {
+            let appWin = try XCTUnwrap(controller.window), profile = browser.currentSpace.profileID
+            for _ in 0..<2 { XCTAssertTrue(driver.sendKeyEquivalent(characters: "=", modifierFlags: .command, in: appWin)) }
+            XCTAssertEqual(appTab.pageZoom, 1.25, accuracy: 0.001)
+            XCTAssertEqual(browser.workspace.pageZoom(for: appTab.state.url, profileID: profile), 1.25, accuracy: 0.001)
+            let said = appWin.contentView?.subviews.compactMap { $0 as? ZoomIndicatorView }.first
+            XCTAssertEqual(said?.accessibilityValue() as? String, "125 %")
+            XCTAssertTrue(driver.sendKeyEquivalent(characters: "0", modifierFlags: .command, in: appWin))
+            XCTAssertEqual(browser.workspace.pageZoom(for: appTab.state.url, profileID: profile), 1, accuracy: 0.001)
+        }
+
         try await scenario("a scripted navigation away stays in the app (sign-in pages) and the strip names the host") {
             _ = try await evaluateJavaScript("location.href = '/wa/other'; 0", in: appWebView)
             let away = await waitForLoad(of: appTab, title: "Other Page")

@@ -22,7 +22,16 @@ final class AgentPaneFolderLine: FlippedView {
         var isChecking = false
     }
 
-    static let height: CGFloat = 22
+    private static let usualHeight: CGFloat = 22
+    /// How big the chat round it is drawn.
+    var scale: CGFloat = 1 {
+        didSet {
+            guard scale != oldValue else { return }
+            [folderButton, modeButton].forEach { $0.scale = scale }
+            needsLayout = true
+        }
+    }
+    var height: CGFloat { (Self.usualHeight * scale).rounded() }
     static let addWords = "Add folder"
     let folderButton = AgentPaneLinkButton(frame: .zero)
     let modeButton = AgentPaneLinkButton(frame: .zero)

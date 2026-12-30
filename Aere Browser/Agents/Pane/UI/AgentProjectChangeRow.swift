@@ -15,7 +15,7 @@ final class AgentProjectChangeRow: AgentPaneRowView {
     var onUndo: ((AgentPaneCard) -> Void)?
     let undoButton = AgentPaneLinkButton(frame: .zero)
     private let words = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13), swatch: .inkSecondary, selectable: false)
-    private static let least: CGFloat = 24, gap: CGFloat = 8, buttonHeight: CGFloat = 18
+    private static let least: CGFloat = 24, gap: CGFloat = 8
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
@@ -68,6 +68,7 @@ final class AgentProjectChangeRow: AgentPaneRowView {
 
     // MARK: Layout
 
+    private var buttonHeight: CGFloat { style.room(18) }
     private var buttonWidth: CGFloat { undoButton.isHidden ? 0 : undoButton.textWidth + 4 }
 
     /// The words' own width, and how much of it they get beside Undo (nil: Undo stands under them).
@@ -80,7 +81,7 @@ final class AgentProjectChangeRow: AgentPaneRowView {
 
     override func height(forWidth width: CGFloat) -> CGFloat {
         let (room, isBeside) = widths(width)
-        return max(Self.least, Self.textHeight(words, width: room) + 6) + (isBeside ? 0 : 20)
+        return max(Self.least, Self.textHeight(words, width: room) + 6) + (isBeside ? 0 : buttonHeight + 2)
     }
 
     override func layout() {
@@ -89,7 +90,7 @@ final class AgentProjectChangeRow: AgentPaneRowView {
         let height = Self.textHeight(words, width: room)
         // (A label draws its words 2 pt in from its sides.)
         words.frame = NSRect(x: -2, y: 3, width: room, height: height)
-        undoButton.frame = isBeside ? NSRect(x: words.frame.maxX + Self.gap - 2, y: 3 + (height - Self.buttonHeight) / 2, width: buttonWidth, height: Self.buttonHeight)
-            : NSRect(x: 0, y: words.frame.maxY + 2, width: buttonWidth, height: Self.buttonHeight)
+        undoButton.frame = isBeside ? NSRect(x: words.frame.maxX + Self.gap - 2, y: 3 + (height - buttonHeight) / 2, width: buttonWidth, height: buttonHeight)
+            : NSRect(x: 0, y: words.frame.maxY + 2, width: buttonWidth, height: buttonHeight)
     }
 }
