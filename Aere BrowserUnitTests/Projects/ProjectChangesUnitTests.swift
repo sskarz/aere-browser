@@ -94,9 +94,13 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
         XCTAssertFalse(ProjectChanges.asks(notes, in: project))
         XCTAssertTrue(ProjectChanges.asks(parcels(), in: project), "Aere itself would talk to that address")
         XCTAssertTrue(ProjectChanges.asks(parcels(run: "npx -y parcels-mcp"), in: project), "it would run outside the agent's own sandbox")
-        for text in ["!`git status`", "```!\ngit status\n```"] {
+        for text in ["!`git status`", "```!\ngit status\n```", "!$9`git status`", "```$9!\ngit status\n```", "!$ARGUMENTS", "!`\u{301};git status`"] {
             let skill = AgentProjectChange(project: "Shop", skill: .init(name: "x", summary: "y", text: text))
             XCTAssertTrue(ProjectChanges.asks(skill, in: project), "Claude Code runs that as it reads the skill")
+        }
+        for text in ["Track them!", "Run `git status` first.", "```sh\necho $HOME\n```"] {
+            let skill = AgentProjectChange(project: "Shop", skill: .init(name: "x", summary: "y", text: text))
+            XCTAssertFalse(ProjectChanges.asks(skill, in: project), text)
         }
         XCTAssertEqual(ProjectChanges.rule(in: makeProject()), .ask, "another project keeps its own")
     }

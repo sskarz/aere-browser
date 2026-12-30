@@ -7250,3 +7250,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Leaving a Space keeps which chat was being typed in; when it is back, that chat's box gets the keyboard, unless something outside the card has it. If that chat isn't on screen any more (a thread that left the panel), nobody has it, so its words never land in the coordinator's box.
 - **Verification:** `testTypingGoesOnInTheChatWhenItsSpaceIsBack`, `testTypingGoesOnInTheThreadNotInTheCoordinator`.
 - **Lesson:** A test that only looks at pictures doesn't notice a lost keyboard: type something after every switch.
+
+### 2498. A skill could keep back that it runs a command (2026-12-30)
+- **Area:** Projects, "Agents may change this project" ▸ By themselves
+- **Symptom:** A skill with commands that Claude Code runs while it reads it always asks the person. One whose marks only come together when its arguments are put in, or stand before an accent, was added without a question. Found in the review of the Rust version; in no beta.
+- **Root Cause:** The check looked for the marks in the text as it was written, and by whole characters.
+- **Files / Symbols:** `ProjectChanges.runsCommands`.
+- **Fix / Mitigation:** It looks at the plain characters alone, and a text with both a `!` and a `$` asks too.
+- **Verification:** `ProjectChangesUnitTests.testToolsAlwaysAsk`.
+- **Lesson:** A check of a text for what another program does with it has to allow for what that program changes in it first. When in doubt, ask the person.

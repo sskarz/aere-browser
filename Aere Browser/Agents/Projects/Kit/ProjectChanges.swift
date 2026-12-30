@@ -110,7 +110,12 @@ enum ProjectChanges {
     }
 
     /// Claude Code runs what stands behind such a mark when it reads the skill, before its model sees it and in whatever mode that chat is.
-    static func runsCommands(_ skill: AgentProjectChange.Skill) -> Bool { skill.text.contains("!`") || skill.text.contains("```!") }
+    /// It puts in what stands for `$1` and the like first, which can make a mark of its own.
+    static func runsCommands(_ skill: AgentProjectChange.Skill) -> Bool {
+        // (Swift takes a letter and the accent on it for one; whoever looks for the marks doesn't.)
+        let text = String(String.UnicodeScalarView(skill.text.unicodeScalars.filter(\.isASCII)))
+        return text.contains("!`") || text.contains("```!") || text.contains("!") && text.contains("$")
+    }
 
     /// Changes nobody was asked about since the person last wrote in the project. Each one gives its agent another turn, so there is an end to it.
     private static var alone: [UUID: Int] = [:]
