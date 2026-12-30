@@ -1228,9 +1228,22 @@ final class TabPaneView: FlippedView {
     /// (only a notice that ends, or a new one, on the tab shown moves).
     private(set) var swapsBannersQuietly = false
 
+    /// (Basics 2) Where the link under the pointer goes; made for the first one.
+    private(set) var linkAddress: LinkAddressLayer?
+
+    func pointer(on link: URL?) {
+        if link != nil, linkAddress == nil {
+            let layer = LinkAddressLayer()
+            addAbovePage(layer)
+            linkAddress = layer
+        }
+        linkAddress?.pointer(on: link)
+    }
+
     private func clearNotices() {
         swapsBannersQuietly = true
         defer { swapsBannersQuietly = false }
+        linkAddress?.pointer(on: nil)
         AgentDecorationSlot.sync(&agentSlot, surface: .card, in: self, tabID: nil, state: nil) { _ in }
         setNotice(nil, key: nil)
         setPasswordOffer(nil)
@@ -1246,6 +1259,9 @@ final class TabPaneView: FlippedView {
         defer { swapsBannersQuietly = false }
         binding?.cancel()
         binding = nil
+        linkAddress?.removeFromSuperview()
+        linkAddress = nil
+        (tab as? WebKitTab)?.linkPane = self
         guard let tab else { return clearNotices() }
         binding = ObservationLoop { [weak self, weak tab] in
             guard let self, let tab else { return }
