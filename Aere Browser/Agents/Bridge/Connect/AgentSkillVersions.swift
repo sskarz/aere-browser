@@ -61,6 +61,7 @@ nonisolated enum AgentSkillVersions {
             "56d0cd3eecfe9a43d7c697e409b591f2c6c8b080ab2298f88a6baf4f576da8c2",  // Designs
             "a8af1558c892b6cbd2eb798db4d5b7e39a5cdd0962e13feb33ad1e2e367ce663",  // Slides
             "39eee49a415a75ec1044171bf48398d754a99d44682a841cf89d1bee71b281f7",  // A new one can be built on an earlier one, no house style
+            "49740c0f1bd8f91b0ebf0018cd1dc5da39ce840692652512e9e625d866b30f52",  // The same, without how much of a file comes at once
         ],
         "aere-artifacts/designs.md": [
             "367ed9dd0365515467dca2a64f1766b689eee74f200f1df3f7cfc416ddd7b5cf",

@@ -160,6 +160,14 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
         why = await ArtifactDesignEdits.unseen(now, by: chatKey)
         XCTAssertEqual(why?.contains("cart.html"), true)
         XCTAssertEqual(why?.contains("pay.html"), false)
+
+        // A page longer than an answer: reading it doesn't show all of it.
+        let long = "<p>" + String(repeating: "word ", count: ArtifactLimits.readCharacters / 5) + "</p>"
+        _ = try await ArtifactDesignEdits.save(artifact.id, change(["cart.html": long], artifact), steps: 1, base: base, known: sha(artifact, 2), from: NSObject())
+        let last = try XCTUnwrap(AereArtifacts.artifact(artifact.id))
+        await ArtifactDesignEdits.read(last, version: last.latestVersion, file: "cart.html", by: chatKey)
+        why = await ArtifactDesignEdits.unseen(last, by: chatKey)
+        XCTAssertEqual(why, "The person changed cart.html in a1. Too long to be read whole, but edit_artifact can change: cart.html.")
     }
 
     /// An edit elsewhere, or a look at another page, doesn't let an agent write over what the person did.
