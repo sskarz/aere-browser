@@ -14,7 +14,7 @@ nonisolated extension ManagedItems {
             opened: "Click its row, Return, or Open on right-click.",
             renamed: nil,
             closed: nil,
-            removed: "Remove from List on its row, on right-click or with ⌫; Clear empties the list. The file stays where it is. Move to Trash on right-click takes the file.",
+            removed: "× on its row, ⌫ or Move to Trash on right-click: the file goes to the Trash too, unless it was changed since. Remove from List Only on right-click and Clear leave the files where they are.",
             removal: .undo,
             sources: [.library("downloads")]
         ),

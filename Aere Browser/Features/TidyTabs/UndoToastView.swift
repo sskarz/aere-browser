@@ -217,12 +217,15 @@ class UndoToastView: NSView {
         let labelHeight = label.fittingSize.height
         label.frame = NSRect(x: 16, y: (bounds.height - off - labelHeight) / 2,
                              width: max(0, labelEnd - 24), height: labelHeight)
+        let shown = label.fitted(message)
+        if label.stringValue != shown { label.stringValue = shown }
         layoutStrike()
         motor.layoutDidFinish()
     }
 
     /// The strike's path: through the quoted name of a deletion, as far as the label shows it.
     private func layoutStrike() {
+        let message = label.stringValue
         guard let range = ToastMotionMath.strikeRange(in: message), let font = label.font else {
             strike.isHidden = true
             return
@@ -254,6 +257,15 @@ class UndoToastView: NSView {
         let face = NSRect(x: 1, y: 1, width: bounds.width - off - 2, height: bounds.height - off - 2)
         ScribbleCardPainter.drawCard(ctx, rect: face, seed: AereTheme.seed(for: seedName), dark: dark,
                                      radius: AereTheme.compactCornerRadius, offset: off)
+    }
+}
+
+extension NSTextField {
+    /// `message` as this line has room for it (`ToastMotionMath.fitted`). The whole of it is for `present`, tests and VoiceOver.
+    func fitted(_ message: String) -> String {
+        guard let font else { return message }
+        // (A label's text stands 2 in from its edges.)
+        return ToastMotionMath.fitted(message, width: frame.width - 5) { ($0 as NSString).size(withAttributes: [.font: font]).width }
     }
 }
 

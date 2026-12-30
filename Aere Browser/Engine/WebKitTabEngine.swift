@@ -86,6 +86,8 @@ final class WebKitTabEngine: TabEngine {
         self.isTesting = isTesting
         favicons = FaviconStore(directory: faviconDirectory)
         downloads.isTesting = isTesting
+        // (× on a download takes its file along: no test fills the real Trash.)
+        if isTesting { downloads.moveToTrash = { try FileManager.default.removeItem(at: $0) } }
         favicons.engine = self
         // (M12b) "Ask where to save each download" uses the same save panel (and test hook) as Export as PDF.
         downloads.savePanelPresenter = { [weak self] request, window, completion in
