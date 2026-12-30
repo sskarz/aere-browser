@@ -155,7 +155,7 @@ nonisolated enum ArtifactDocHTML {
                 }
             case "h", "<":
                 if !isLabel, rest.hasPrefix("http") || rest.hasPrefix("<http"),
-                   let match = rest.prefixMatch(of: /<?(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*_])>?/) {
+                   let match = rest.prefixMatch(of: #/<?(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*_])>?/#) {
                     take(link(String(match.1), escape(String(match.1))), upTo: match.range.upperBound)
                     continue
                 }
