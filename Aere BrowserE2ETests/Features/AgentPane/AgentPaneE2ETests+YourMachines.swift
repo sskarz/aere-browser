@@ -54,9 +54,13 @@ extension AgentPaneE2ETests {
     final class Pipes { var all: [PairedPipe] = [] }
 
     /// A project with its coordinator on "the other Mac", sharing switched on.
-    func machinesRig(hasCodex: Bool = false) async throws -> (PaneRig, BrowserWindowController, NSWindow, UUID, AgentPaneChat, Pipes) {
+    func machinesRig(hasCodex: Bool = false, claudeOptions: [AgentChatConfigOption]? = nil) async throws -> (PaneRig, BrowserWindowController, NSWindow, UUID, AgentPaneChat, Pipes) {
         let rig = paneRig()
         if hasCodex { rig.launcher.choiceList[1] = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: []) }
+        if let claudeOptions {
+            rig.launcher.optionsByKind[.claude] = claudeOptions
+            AgentPaneOptionsMemory.remember(claudeOptions, for: .claude)
+        }
         rig.launcher.claudeKeepsSessions()
         paneUseProjectChatFolder()
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-machines-\(UUID().uuidString)", isDirectory: true)
@@ -4038,5 +4042,73 @@ extension AgentPaneE2ETests {
         let detector = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
         let read = detector.features(in: CIImage(cgImage: try XCTUnwrap(big.makeImage()))).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
         XCTAssertEqual(read, [text])
+    }
+
+    /// (Desktop-to-desktop parity, 2026-12-30) A paired Mac gets live options (model/mode/thinking), commands,
+    /// project settings, memory notes, artifacts, `+` attachments/folders, and thread creation/editing over `RemoteWire`.
+    func testDesktopToDesktopProjectAndChatParity() async throws {
+        var options = FakePaneChatClient.sampleOptions
+        let modeIdx = try XCTUnwrap(options.firstIndex { $0.category == "mode" })
+        if !options[modeIdx].choices.contains(where: { $0.value == "auto" }) {
+            options[modeIdx].choices.insert(.init(value: "auto", name: "Auto"), at: 0)
+        }
+        let (_, controller, window, space, coordinator, _) = try await machinesRig(hasCodex: true, claudeOptions: options)
+        addTeardownBlock { @MainActor in AgentPaneOptionsMemory.clear() }
+
+        let (machine, link) = try await addMachine()
+        XCTAssertTrue(link.capabilities.macSharesAll)
+        controller.openRemoteProject(space, on: machine.id)
+        window.layoutIfNeeded()
+
+        let page = controller.remotePage
+        let key = coordinator.projectKey
+        _ = await waitUntil(timeout: 5) { link.chats[key] != nil && link.options(for: key, agent: "claude") != nil && !(link.agents ?? []).isEmpty }
+
+        // Composer shows agent, model, mode, thinking and + buttons on the paired Mac.
+        let card = page.coordinator.composerCard
+        XCTAssertFalse(card.agentButton.isHidden, "agent picker is visible on paired Mac")
+        XCTAssertTrue(card.agentButton.isEnabled, "agent picker is enabled once host agents are ready")
+        XCTAssertFalse(card.modelButton.isHidden, "model picker is visible on paired Mac")
+        XCTAssertFalse(card.permissionButton.isHidden, "mode picker is visible on paired Mac")
+        XCTAssertFalse(card.addButton.isHidden, "+ add button is visible on paired Mac")
+
+        // Changing the model remotely updates the host coordinator chat.
+        let modelOption = try XCTUnwrap(link.options(for: key, agent: "claude")?.options.first { $0.kind == "model" })
+        let otherModel = try XCTUnwrap(modelOption.choices.first { $0.value != modelOption.value }?.value)
+        var pickProblem: String?
+        var pickDone = false
+        link.press({ .option(id: $0, chat: key, option: modelOption.id, value: otherModel) }) { problem in
+            pickProblem = problem
+            pickDone = true
+        }
+        _ = await waitUntil(timeout: 8) { pickDone && coordinator.configOptions.first(where: \.isModel)?.currentValue == otherModel }
+        XCTAssertNil(pickProblem)
+        XCTAssertEqual(coordinator.configOptions.first(where: \.isModel)?.currentValue, otherModel)
+
+        // Context tab loads live project settings and saves edited instructions.
+        page.contextTab.onPress?()
+        _ = await waitUntil(timeout: 5) { link.projectSettings[space] != nil }
+        let fetched = try XCTUnwrap(link.projectSettings[space])
+        var instructProblem: String?
+        var instructDone = false
+        link.press({ .project(id: $0, .instruct(project: space, "Write concise replies.", before: fetched.instructions)) }) { problem in
+            instructProblem = problem
+            instructDone = true
+        }
+        _ = await waitUntil(timeout: 5) { instructDone }
+        XCTAssertNil(instructProblem)
+        XCTAssertEqual(ProjectInstructions.text(in: space), "Write concise replies.")
+
+        // Starting a new thread remotely creates it on the host and lists it in the remote project.
+        let threadKey = UUID()
+        var threadProblem: String?
+        var threadDone = false
+        link.press({ .newChat(id: $0, chat: threadKey, folder: nil, agent: "claude", text: "Audit the sidebar", project: space) }) { problem in
+            threadProblem = problem
+            threadDone = true
+        }
+        _ = await waitUntil(timeout: 8) { threadDone && link.project(space)?.threads.contains(where: { $0.id == threadKey }) == true }
+        XCTAssertNil(threadProblem)
+        XCTAssertTrue(link.project(space)?.threads.contains(where: { $0.id == threadKey }) == true)
     }
 }

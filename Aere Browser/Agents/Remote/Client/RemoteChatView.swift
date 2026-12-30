@@ -2,9 +2,9 @@
 //  RemoteChatView.swift
 //  Aere Browser
 //
-//  (Your Machines, step 1, 2026-12-22) One chat of another Mac: the same transcript, question cards and message box as a chat
-//  here, filled with what that Mac says. The agent, its files and its permissions are there; this only shows them and sends
-//  back what the person writes and presses.
+//  (Your Machines, step 1, 2026-12-22; desktop parity 2026-12-30) One chat of another Mac: the same transcript,
+//  question cards, message box, agent/model/mode/thinking pickers, `/` commands, `+` files/images/folders,
+//  held-message controls, and usage menu as a local chat, driven by what that Mac reports over `RemoteWire`.
 //
 //    `aere.remote.chat` (a thread's: `aere.remote.thread`), `.composer`, `.send`, `.stop`, `.waiting` (messages that wait),
 //    `.closed` (why nothing can be written)
@@ -13,6 +13,7 @@
 import AereAgentKit
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 
 final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     /// What this shows: a project's coordinator, or a thread. `chat` nil: nobody has written to the coordinator yet.
@@ -23,16 +24,37 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         var isCoordinator: Bool
         /// A chat outside projects that starts with its first message: that machine knows nothing of it yet.
         var isNew = false
+        /// A new plain chat continuing from another chat with another agent.
+        var goesOnFrom: UUID?
+        var isPlain: Bool { project == RemoteWire.noProject }
     }
 
     /// (A new chat) Where it works there, and with which agent; nil: that machine's own choice.
     var folder: RemoteFolders.Folder?
     private(set) var agent: RemoteAgent?
+    /// Another agent staged for the next message (existing coordinator/thread) or unstarted coordinator.
+    private var pendingNextAgent: RemoteAgent?
+    /// Picks chosen before a chat starts (new plain chat, unstarted coordinator, or staged agent switch).
+    private var pendingPicks: [String: String] = [:]
+    private var pendingIsSure = false
+    /// Additional folders picked for a new chat before its first message.
+    private var pendingFolders: [RemoteChatFolder] = []
+    /// Option id currently being updated on the host.
+    private var changingOptionID: String?
+    /// Pending local file attachments waiting to upload on send.
+    private var pendingFiles: [AgentPaneAttachment] = []
     /// It started: that machine knows it now.
     var onStarted: ((UUID) -> Void)?
+    /// Plain chat wants to continue in a new chat with another agent.
+    var onContinue: ((UUID, RemoteAgent) -> Void)?
+    /// Artifact card pressed in the transcript.
+    var onOpenArtifact: ((UUID, String?) -> Void)?
+    /// Context usage or plan limits updated.
+    var onUsageChanged: ((RemoteUsage?, RemoteUsage?) -> Void)?
 
     let transcript = AgentPaneTranscriptView(frame: .zero)
     let composerCard = AgentPaneComposerView(frame: .zero)
+    private let waitingButton = NSButton(frame: .zero)
     private let waitingLabel = ScribbleLabels.body("", size: 11.5)
     /// Cue, over the box, as in a chat of this Mac's (not in a thread).
     let cue = CuePerchView()
@@ -43,6 +65,17 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     private(set) var card: AgentPanePermissionCard?
     /// A question takes the message box's place while the box is empty (`AgentPaneView.questionTakesBox`).
     private var questionTakesBox = false
+
+    // Pop-up menus (`AgentPaneMenuView`) matching local chats
+    private(set) var popUpMenu: AgentPaneMenuView?
+    private var menuShield: AgentPaneMenuShield?
+    private weak var menuAnchor: NSView?
+    private var openMenuName: String?
+    private var menuChoices: [String: (optionID: String, value: String, onlyThere: Bool)] = [:]
+    private var menuCommands: [String: RemoteAgentCommand] = [:]
+    private var usageDetails = false
+    private var usageSpan = RemoteUsage.Span.reply
+    private weak var usageAnchor: NSView?
 
     private(set) var place: Place?
     private weak var link: RemoteMachineLink?
@@ -89,17 +122,32 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         ScribbleLabels.identify(composerCard.stopButton, prefix + ".stop", label: "Stop")
         ScribbleLabels.identify(waitingLabel, prefix + ".waiting", label: "Waiting messages")
         ScribbleLabels.identify(emptyLabel, prefix + ".empty")
-        // Files stay on the Mac they are on, and the agent and model are that chat's own.
-        composerCard.addButton.isHidden = true
+        composerCard.addButton.target = self
+        composerCard.addButton.action = #selector(addPressed)
+        composerCard.onRemoveFile = { [weak self] id in self?.removePendingFile(id) }
         composerCard.textView.delegate = self
         composerCard.textView.onSubmit = { [weak self] in self?.sendPressed() }
+        composerCard.textView.onPasteFiles = { [weak self] board in self?.attachFromPasteboard(board) ?? false }
+        composerCard.textView.onMenuKey = { [weak self] key in self?.handleCommandMenuKey(key) ?? false }
         composerCard.sendButton.target = self
         composerCard.sendButton.action = #selector(sendPressed)
         composerCard.stopButton.target = self
         composerCard.stopButton.action = #selector(stopPressed)
         composerCard.agentButton.target = self
         composerCard.agentButton.action = #selector(agentPressed)
+        composerCard.modelButton.target = self
+        composerCard.modelButton.action = #selector(modelPressed)
+        composerCard.permissionButton.target = self
+        composerCard.permissionButton.action = #selector(permissionsPressed)
+        composerCard.optionsButton.target = self
+        composerCard.optionsButton.action = #selector(optionsPressed)
         waitingLabel.lineBreakMode = .byTruncatingTail
+        waitingButton.isBordered = false
+        waitingButton.isTransparent = true
+        waitingButton.title = ""
+        waitingButton.target = self
+        waitingButton.action = #selector(waitingPressed)
+        waitingButton.setAccessibilityLabel("Manage waiting messages")
         emptyLabel.alignment = .center
         transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
         transcript.onCardAction = { [weak self] card, action in self?.pressed(card, action) }
@@ -113,7 +161,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         cue.standsOver(transcript)
         cue.typedLength = { [weak self] in self?.composerCard.textView.string.count ?? 0 }
         cue.onBump = { [weak self] in (self?.card ?? self?.composerCard)?.bump(by: $0) }
-        [transcript, cue, emptyLabel, waitingLabel, composerCard].forEach(addSubview)
+        [transcript, cue, emptyLabel, waitingLabel, waitingButton, composerCard].forEach(addSubview)
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(zoomChanged), name: AgentChatZoom.didChange, object: nil)
         observers.append(center.addObserver(forName: RemoteMachineLink.chatDidChange, object: nil, queue: .main) { [weak self] note in
@@ -122,6 +170,24 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             MainActor.assumeIsolated {
                 guard let self, let link = self.link, sender == ObjectIdentifier(link), key == self.place?.chat else { return }
                 self.follow(change)
+            }
+        })
+        observers.append(center.addObserver(forName: RemoteMachineLink.optionsDidChange, object: nil, queue: .main) { [weak self] note in
+            let sender = note.object.map { ObjectIdentifier($0 as AnyObject) }
+            MainActor.assumeIsolated {
+                guard let self, let link = self.link, sender == ObjectIdentifier(link) else { return }
+                self.refreshChips()
+                if self.openMenuName == "model" || self.openMenuName == "permissions" || self.openMenuName == "options" || self.openMenuName == "commands" {
+                    self.reopenMenu(self.openMenuName!)
+                }
+            }
+        })
+        observers.append(center.addObserver(forName: RemoteMachineLink.usageDidChange, object: nil, queue: .main) { [weak self] note in
+            let sender = note.object.map { ObjectIdentifier($0 as AnyObject) }
+            MainActor.assumeIsolated {
+                guard let self, let link = self.link, sender == ObjectIdentifier(link) else { return }
+                self.emitUsage()
+                if self.openMenuName == "usage" { self.reopenMenu("usage") }
             }
         })
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
@@ -144,6 +210,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     isolated deinit {
         observers.forEach(NotificationCenter.default.removeObserver)
         ticking?.invalidate()
+        closeMenu()
         if isWatching, let chat = place?.chat { link?.unwatch(chat) }
     }
 
@@ -172,11 +239,17 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         let isSameChat = hasStarted
             || place?.project == self.place?.project && self.place?.chat == nil && place?.isCoordinator == true && self.place?.isCoordinator == true
         if changed {
+            closeMenu()
             if !isSameChat {
                 if let old = self.place { drafts[old.chat ?? old.project] = composerCard.textView.string }
                 composerCard.textView.string = place.map(takeDraft) ?? ""
                 composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
                 sending = []
+                pendingNextAgent = nil
+                pendingPicks = [:]
+                pendingIsSure = false
+                pendingFolders = []
+                clearPendingFiles()
             } else if let place {
                 // Not new, only unknown until that Mac listed its projects again: what was typed in it before comes first.
                 let kept = takeDraft(for: place), typed = composerCard.textView.string
@@ -194,11 +267,13 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             saidSeen = false
             shown = nil
             turn = nil
+            changingOptionID = nil
             setCard(nil)
             startWatching()
             lookedAt()
         }
         if changed { follow(nil) } else { refreshState() }
+        emitUsage()
     }
 
     /// What was typed for `place` before; it is in the box from now on. A coordinator goes by its project until that Mac has said
@@ -212,7 +287,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         // Off screen, that Mac needn't send it.
-        if window == nil { stopWatching() } else { startWatching(); follow(nil) }
+        if window == nil { stopWatching(); closeMenu() } else { startWatching(); follow(nil) }
         lookedAt()
     }
 
@@ -313,6 +388,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     }
 
     private var isOn: Bool { link?.isOn ?? false }
+    private var sharesAll: Bool { link?.capabilities.macSharesAll == true }
 
     /// The box, the card, the working line: what stands around the entries.
     func refreshState() {
@@ -323,24 +399,28 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         let state = shown?.state, name = link?.name ?? "that Mac"
         let isGone = place?.chat.map { link?.gone.contains($0) ?? false } ?? false
         let closed = isGone ? "This chat isn\u{2019}t on \(name) any more." : state?.closed
-        let isPlain = place?.project == RemoteWire.noProject
-        refreshAgent()
-        let agent = state?.agentName ?? (isPlain ? self.agent?.name ?? listed?.agentName ?? "the agent" : "the project\u{2019}s coordinator")
+        let isPlain = place?.isPlain == true
+        refreshChips()
+        let activeAgent = effectiveAgentName ?? (isPlain ? self.agent?.name ?? listed?.agentName ?? "the agent" : "the project\u{2019}s coordinator")
         let away = wordsWhileAway(name)
-        composerCard.textView.placeholder = !isOn ? away.box : closed ?? "Write to \(agent) on \(name)"
+        composerCard.textView.placeholder = !isOn ? away.box : closed ?? "Write to \(activeAgent) on \(name)"
         composerCard.isArchivedOff = closed != nil
         composerCard.sendButton.isEnabled = isOn && closed == nil
         composerCard.stopButton.isEnabled = isOn
+        composerCard.addButton.isHidden = !sharesAll || closed != nil || !(link?.capabilities.takesFiles == true || link?.capabilities.takesFolders == true)
         let isRunning = state?.turnSeconds != nil
         composerCard.isTurnRunning = isRunning
-        composerCard.offersSendWhileRunning = isRunning && !composerCard.textView.string.isEmpty
+        composerCard.offersSendWhileRunning = isRunning && (!composerCard.textView.string.isEmpty || !pendingFiles.isEmpty)
+        composerCard.setFiles(pendingFiles)
         emptyLabel.isHidden = place == nil || shown != nil || !sending.isEmpty
         emptyLabel.stringValue = isGone ? closed ?? "" : place?.isNew == true && isOn ? "Write the first message. The chat starts on \(name) and works there." : place?.chat == nil && isOn ? "Write the first message. This project\u{2019}s coordinator starts on \(name) and works there."
             : isOn ? "Loading\u{2026}" : away.page
         let waiting = (state?.waiting ?? []).map { "Waits: \($0)" } + sending.map { "Sending: \($0.text)" }
+        let hasHeld = (state?.held ?? []).contains { $0 != nil }
         waitingLabel.stringValue = waiting.map { AgentAttentionCaption.singleLine($0, limit: 200) }.joined(separator: "\n")
         waitingLabel.maximumNumberOfLines = max(1, waiting.count)
         waitingLabel.isHidden = waiting.isEmpty
+        waitingButton.isHidden = waiting.isEmpty || !hasHeld
         if isRunning, let state {
             if turn == nil || turn?.number != state.turn { turn = (state.turn, Date().addingTimeInterval(-min(max(0, state.turnSeconds ?? 0), 864_000))) }
         } else {
@@ -350,48 +430,644 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         refreshWorking()
         refreshCard()
         saySeen()
+        emitUsage()
         needsLayout = true
     }
 
     /// What the list of that machine's chats says about this one.
     private var listed: RemoteThread? { place?.chat.flatMap { id in link?.chatList?.first { $0.id == id } } }
 
-    // MARK: A new chat's agent
+    // MARK: Harness, model, mode, thinking chips
 
-    /// Chosen here only while the chat is new; after that it is the chat's own, as everywhere.
-    private func refreshAgent() {
-        let button = composerCard.agentButton, agents = link?.agents ?? []
+    private var effectiveAgentKind: String? {
+        if let staged = pendingNextAgent { return staged.kind }
+        if place?.isNew == true { return agent?.kind }
+        if let live = shown?.state.agent { return live }
+        if let listedAgent = listed?.agent { return listedAgent }
+        if place?.isCoordinator == true, let project = place.flatMap({ link?.project($0.project) }) {
+            return project.coordinator?.agent ?? link?.agents?.first?.kind
+        }
+        return agent?.kind
+    }
+
+    private var effectiveAgentName: String? {
+        if let staged = pendingNextAgent { return staged.name }
+        if place?.isNew == true { return agent?.name }
+        if let live = shown?.state.agentName { return live }
+        if let listedName = listed?.agentName { return listedName }
+        if let kind = effectiveAgentKind, let found = link?.agents?.first(where: { $0.kind == kind }) { return found.name }
+        return agent?.name
+    }
+
+    private var usesPendingPicks: Bool {
+        place?.isNew == true || place?.chat == nil || pendingNextAgent != nil
+    }
+
+    private var currentOptions: [RemoteOption] {
+        guard let link, sharesAll else { return [] }
+        let chatKey = pendingNextAgent == nil ? place?.chat : nil
+        return link.options(for: chatKey, agent: effectiveAgentKind)?.options ?? []
+    }
+
+    private func currentValue(of option: RemoteOption) -> String {
+        if usesPendingPicks, let picked = pendingPicks[option.id], option.takes(picked) { return picked }
+        return option.value
+    }
+
+    private func currentChoice(of option: RemoteOption) -> RemoteOption.Choice? {
+        let value = currentValue(of: option)
+        return option.choices.first { $0.value == value } ?? option.choice
+    }
+
+    private func refreshChips() {
+        let agents = link?.agents ?? []
         let isNew = place?.isNew == true
         if isNew, agent.map({ !agents.contains($0) }) ?? true, !agents.isEmpty {
             let last = AgentPaneLastAgent.load()?.rawValue
             agent = agents.first { $0.kind == last } ?? agents.first
         }
-        guard isNew, let agent else { return button.isHidden = true }
-        button.isHidden = false
-        if button.title != agent.name { button.title = agent.name }
-        button.logo = AgentBrandLogo.forAgent(agent.kind)
-        button.setAccessibilityLabel("Agent: \(agent.name)")
+
+        // Agent chip: always show the chat's current agent (matching local AgentPaneController); enable switching once host agents are ready.
+        let agentBtn = composerCard.agentButton
+        let shownKind = effectiveAgentKind
+        let shownName = effectiveAgentName
+        let canPickAgent: Bool = {
+            guard isOn, !agents.isEmpty else { return false }
+            if isNew || place?.chat == nil { return true }
+            if place?.isPlain == true { return link?.capabilities.switchesAgents == true }
+            return link?.capabilities.switchesProjectAgents == true
+        }()
+        if let shownKind, let shownName, sharesAll || isNew {
+            agentBtn.isHidden = false
+            let title = pendingNextAgent != nil && place?.chat != nil ? "\u{2192} \(shownName)" : shownName
+            if agentBtn.title != title { agentBtn.title = title }
+            agentBtn.logo = AgentBrandLogo.forAgent(shownKind)
+            agentBtn.setAccessibilityValue(shownKind)
+            agentBtn.setAccessibilityLabel("Agent: \(shownName)")
+            agentBtn.toolTip = pendingNextAgent != nil && place?.chat != nil ? "Switches to \(shownName) on your next message" : shownName
+            agentBtn.isEnabled = canPickAgent
+        } else {
+            agentBtn.isHidden = true
+        }
+
+        // Model, mode, and thinking chips (from live host options)
+        let options = currentOptions
+        let modelOpt = options.first { $0.kind == "model" }
+        let modelBtn = composerCard.modelButton
+        if let modelOpt, !modelOpt.choices.isEmpty {
+            let chosen = currentChoice(of: modelOpt)
+            let name = chosen?.name ?? modelOpt.value
+            let pay = chosen?.pay
+            modelBtn.isHidden = false
+            modelBtn.title = pay == nil ? AgentPaneController.shortName(name) : AgentPaneController.shortModel(name)
+            modelBtn.shortTitle = AgentPaneController.shortModel(name)
+            modelBtn.pay = pay
+            modelBtn.setAccessibilityLabel(["Model", pay?.name].compactMap { $0 }.joined(separator: ", "))
+            modelBtn.setAccessibilityValue(currentValue(of: modelOpt))
+            modelBtn.toolTip = [name, pay?.name, pay?.source].compactMap { $0 }.joined(separator: "\n")
+            modelBtn.isBusy = changingOptionID == modelOpt.id
+            modelBtn.isEnabled = isOn
+        } else if sharesAll, isOn, place?.isNew == true || place?.chat == nil {
+            modelBtn.isHidden = false
+            modelBtn.title = "Default model"
+            modelBtn.shortTitle = nil
+            modelBtn.pay = nil
+            modelBtn.setAccessibilityLabel("Model")
+            modelBtn.setAccessibilityValue("default")
+            modelBtn.toolTip = "Default model"
+            modelBtn.isBusy = false
+            modelBtn.isEnabled = true
+        } else {
+            modelBtn.isHidden = true
+        }
+
+        let modeOpt = options.first { $0.kind == "mode" }
+        let permBtn = composerCard.permissionButton
+        if let modeOpt, !modeOpt.choices.isEmpty {
+            let chosen = currentChoice(of: modeOpt)
+            let name = chosen?.name ?? modeOpt.value
+            let value = currentValue(of: modeOpt)
+            let look = AgentModeLook(value: value, name: name)
+            permBtn.isHidden = false
+            permBtn.title = AgentPaneController.shortName(name)
+            permBtn.glyph = ScribbleGlyph(mode: look)
+            permBtn.isRed = look == .free || chosen?.onlyThere == true
+            permBtn.shortTitle = AgentPaneController.shortName(name)
+            permBtn.toolTip = name
+            permBtn.setAccessibilityValue(value)
+            permBtn.isBusy = changingOptionID == modeOpt.id
+            permBtn.isEnabled = isOn
+        } else {
+            permBtn.isHidden = true
+        }
+
+        let others = options.filter { $0.kind != "model" && $0.kind != "mode" && !$0.choices.isEmpty }
+        let optBtn = composerCard.optionsButton
+        if let first = others.first(where: { $0.kind == "thought_level" }) ?? others.first {
+            let chosen = currentChoice(of: first)
+            let name = chosen?.name ?? first.value
+            let short = AgentPaneController.shortName(name)
+            optBtn.isHidden = false
+            optBtn.title = first.kind == "thought_level" ? "Think: \(short.lowercased())" : "\(AgentPaneController.shortName(first.name)): \(short)"
+            optBtn.shortTitle = first.kind == "thought_level" ? AgentPaneController.shortLevel(short) : nil
+            optBtn.toolTip = optBtn.title
+            optBtn.setAccessibilityValue(others.map { "\($0.id)=\(currentValue(of: $0))" }.joined(separator: ","))
+            optBtn.isBusy = others.contains { changingOptionID == $0.id }
+            optBtn.isEnabled = isOn
+        } else {
+            optBtn.isHidden = true
+        }
+
         composerCard.needsLayout = true
     }
 
     func pick(agent new: RemoteAgent) {
-        agent = new
+        if place?.isNew == true {
+            agent = new
+            pendingPicks = [:]
+            pendingIsSure = false
+            refreshState()
+            return
+        }
+        guard let chat = place?.chat else {
+            // Unstarted coordinator: choose agent for first send.
+            pendingNextAgent = new
+            pendingPicks = [:]
+            pendingIsSure = false
+            refreshState()
+            return
+        }
+        if place?.isPlain == true {
+            onContinue?(chat, new)
+            return
+        }
+        if new.kind == shown?.state.agent {
+            pendingNextAgent = nil
+        } else {
+            pendingNextAgent = new
+        }
+        pendingPicks = [:]
+        pendingIsSure = false
         refreshState()
     }
 
-    func agentMenu() -> NSMenu {
-        let menu = NSMenu()
-        for one in link?.agents ?? [] {
-            menu.addAction(one.name, "aere.menu.remote.agent.\(one.kind)") { [weak self] in self?.pick(agent: one) }.state = one == agent ? .on : .off
-        }
-        return menu
+    // MARK: Pop-up menus (`AgentPaneMenuView`)
+
+    private func toggleMenu(_ name: String) {
+        if openMenuName == name { closeMenu(); return }
+        reopenMenu(name)
     }
 
-    @objc private func agentPressed() {
-        let button = composerCard.agentButton
-        button.isOpen = true
-        agentMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
-        button.isOpen = false
+    func toggleUsageMenu(from anchor: NSView) {
+        usageAnchor = anchor
+        toggleMenu("usage")
+    }
+
+    @objc private func agentPressed() { toggleMenu("agent") }
+    @objc private func modelPressed() { toggleMenu("model") }
+    @objc private func permissionsPressed() { toggleMenu("permissions") }
+    @objc private func optionsPressed() { toggleMenu("options") }
+    @objc private func addPressed() { toggleMenu("add") }
+
+    func closeMenu() {
+        popUpMenu?.removeFromSuperview()
+        popUpMenu = nil
+        menuShield?.removeFromSuperview()
+        menuShield = nil
+        (menuAnchor as? AgentPanePillButton)?.isOpen = false
+        menuAnchor = nil
+        openMenuName = nil
+    }
+
+    private func reopenMenu(_ name: String) {
+        let items: [AgentPaneMenuItem]
+        let anchor: NSView
+        switch name {
+        case "agent": items = agentMenuItems(); anchor = composerCard.agentButton
+        case "model": items = modelMenuItems(); anchor = composerCard.modelButton
+        case "permissions": items = permissionMenuItems(); anchor = composerCard.permissionButton
+        case "options": items = optionsMenuItems(); anchor = composerCard.optionsButton
+        case "add": items = addMenuItems(); anchor = composerCard.addButton
+        case "folders": items = folderMenuItems(); anchor = composerCard.addButton
+        case "commands": items = commandMenuItems(); anchor = composerCard
+        case "usage": items = usageMenuItems(); anchor = usageAnchor ?? composerCard
+        default: return
+        }
+        if items.isEmpty && name == "commands" { closeMenu(); return }
+        if openMenuName == name, let menu = popUpMenu {
+            menu.setItems(items)
+            placeMenu()
+            return
+        }
+        closeMenu()
+        let shield = AgentPaneMenuShield(frame: bounds)
+        shield.onClick = { [weak self] in self?.closeMenu() }
+        addSubview(shield)
+        menuShield = shield
+        let menu = AgentPaneMenuView(name: name, items: items)
+        menu.onPick = { [weak self] item in self?.menuPicked(item) }
+        menu.onSpan = { [weak self] span in
+            self?.usageSpan = span
+            self?.reopenMenu("usage")
+        }
+        if name == "folders" {
+            menu.addHead("Folders") { [weak self] in self?.reopenMenu("add") }
+            menu.escapes = { [weak self] in self?.reopenMenu("add") }
+        }
+        addSubview(menu)
+        popUpMenu = menu
+        menuAnchor = anchor
+        openMenuName = name
+        (anchor as? AgentPanePillButton)?.isOpen = true
+        placeMenu()
+    }
+
+    private func placeMenu() {
+        guard let menu = popUpMenu, let anchor = menuAnchor else { return }
+        let width = min(bounds.width - 20, menu.preferredWidth)
+        let height = min(bounds.height - 20, menu.height(forWidth: width))
+        let anchorRect = anchor.convert(anchor.bounds, to: self)
+        let x = max(10, min(bounds.width - width - 10, anchorRect.minX))
+        let y = max(10, anchorRect.minY - height - 6)
+        menu.frame = NSRect(x: x, y: y, width: width, height: height)
+        menuShield?.frame = bounds
+    }
+
+    private func agentMenuItems() -> [AgentPaneMenuItem] {
+        let isNew = place?.isNew == true || place?.chat == nil
+        var items: [AgentPaneMenuItem] = [.heading(isNew ? "Pick an agent" : place?.isPlain == true ? "Continue with" : "Switch agent")]
+        let current = effectiveAgentKind
+        for one in link?.agents ?? [] {
+            var item = AgentPaneMenuItem(kind: .choice, id: "aere.remote.agent.\(one.kind)", title: one.name,
+                                         detail: one.isSignedOut == true ? "May need sign-in on \(link?.name ?? "that Mac")" : nil)
+            item.isOn = one.kind == current
+            item.logo = AgentBrandLogo.forAgent(one.kind)
+            items.append(item)
+        }
+        if !isNew && place?.isPlain != true {
+            items.append(.note("The chosen agent takes over with your next message."))
+        }
+        return items
+    }
+
+    private func modelMenuItems() -> [AgentPaneMenuItem] {
+        menuChoices = [:]
+        guard let option = currentOptions.first(where: { $0.kind == "model" }), !option.choices.isEmpty else {
+            return [.heading("Model"), .note("\(effectiveAgentName ?? "The agent") lists its models once it has started.")]
+        }
+        let selected = currentValue(of: option)
+        var items: [AgentPaneMenuItem] = [.models(of: option.name.isEmpty ? "Model" : option.name, pay: AgentPay.shared(option.choices.map(\.pay)))]
+        var lastGroup: String?
+        for (index, choice) in option.choices.enumerated() {
+            if let group = choice.group, group != lastGroup {
+                if index > 0 { items.append(.separator) }
+                items.append(.models(of: group, pay: AgentPay.shared(option.choices.filter { $0.group == group }.map(\.pay))))
+                lastGroup = group
+            }
+            let id = "aere.remote.option.\(option.id).\(index)"
+            menuChoices[id] = (option.id, choice.value, false)
+            var item = AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.line,
+                                         isOn: choice.value == selected, isEnabled: changingOptionID == nil)
+            item.pay = choice.pay
+            items.append(item)
+        }
+        return items
+    }
+
+    private func permissionMenuItems() -> [AgentPaneMenuItem] {
+        menuChoices = [:]
+        guard let option = currentOptions.first(where: { $0.kind == "mode" }), !option.choices.isEmpty else { return [] }
+        let selected = currentValue(of: option)
+        var items: [AgentPaneMenuItem] = [.heading(option.name.isEmpty ? "Permissions" : option.name)]
+        for (index, choice) in option.choices.enumerated() {
+            let id = "aere.remote.option.\(option.id).\(index)"
+            menuChoices[id] = (option.id, choice.value, choice.onlyThere == true)
+            let look = AgentModeLook(value: choice.value, name: choice.name)
+            var item = AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.line,
+                                         isOn: choice.value == selected, isEnabled: changingOptionID == nil, glyph: ScribbleGlyph(mode: look))
+            item.isRed = look == .free || choice.onlyThere == true
+            items.append(item)
+        }
+        return items
+    }
+
+    private func optionsMenuItems() -> [AgentPaneMenuItem] {
+        menuChoices = [:]
+        let others = currentOptions.filter { $0.kind != "model" && $0.kind != "mode" && !$0.choices.isEmpty }
+        var items: [AgentPaneMenuItem] = []
+        for (oi, option) in others.enumerated() {
+            if oi > 0 { items.append(.separator) }
+            items.append(.heading(option.name))
+            let selected = currentValue(of: option)
+            for (ci, choice) in option.choices.enumerated() {
+                let id = "aere.remote.option.\(option.id).\(ci)"
+                menuChoices[id] = (option.id, choice.value, false)
+                items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.line,
+                                               isOn: choice.value == selected, isEnabled: changingOptionID == nil))
+            }
+        }
+        return items
+    }
+
+    private func addMenuItems() -> [AgentPaneMenuItem] {
+        let canFiles = pendingFiles.count < RemoteWire.maxSentFiles && link?.capabilities.takesFiles == true
+        let folderCount = currentChatFolders.count
+        var folderTile = AgentPaneMenuItem.tile("aere.remote.add.folder", "Folder", glyph: .folder, help: "Folders on \(link?.name ?? "that Mac")")
+        folderTile.badge = folderCount > 0 ? folderCount : nil
+        var tiles: [AgentPaneMenuItem] = []
+        if link?.capabilities.takesFiles == true {
+            tiles.append(.tile("aere.remote.add.files", "Files", glyph: .note, help: "Attach files", isEnabled: canFiles))
+            tiles.append(.tile("aere.remote.add.photos", "Images", glyph: .photo, help: "Attach images", isEnabled: canFiles))
+        }
+        if link?.capabilities.takesFolders == true {
+            tiles.append(folderTile)
+        }
+        return tiles
+    }
+
+    private var currentChatFolders: [RemoteChatFolder] {
+        if place?.isNew == true { return pendingFolders }
+        return shown?.state.folders ?? []
+    }
+
+    private func folderMenuItems() -> [AgentPaneMenuItem] {
+        var items: [AgentPaneMenuItem] = []
+        for (index, folder) in currentChatFolders.enumerated() {
+            let note = [folder.isFirst == true ? "Start folder" : nil, folder.ownCopy == true ? "Own copy" : folder.ownCopy == false ? "In place" : nil]
+                .compactMap { $0 }.joined(separator: " \u{00B7} ")
+            items.append(AgentPaneMenuItem(kind: .action, id: "aere.remote.folder.remove.\(index)", title: folder.name,
+                                           detail: note.isEmpty ? folder.path : note,
+                                           isEnabled: folder.isFirst != true, glyph: .folder))
+        }
+        if !items.isEmpty { items.append(.separator) }
+        items.append(AgentPaneMenuItem(kind: .action, id: "aere.remote.folder.add", title: "Add Folder\u{2026}", glyph: .plus))
+        return items
+    }
+
+    private func matchingCommands() -> [RemoteAgentCommand] {
+        let text = composerCard.textView.string
+        guard text.hasPrefix("/"), !text.contains(" "), !text.contains("\n") else { return [] }
+        let query = String(text.dropFirst()).lowercased()
+        let all = link?.commands(for: pendingNextAgent == nil ? place?.chat : nil, agent: effectiveAgentKind) ?? []
+        if query.isEmpty { return Array(all.prefix(40)) }
+        return Array(all.filter { $0.name.lowercased().contains(query) || $0.line.lowercased().contains(query) }.prefix(40))
+    }
+
+    private func commandMenuItems() -> [AgentPaneMenuItem] {
+        menuCommands = [:]
+        let matches = matchingCommands()
+        guard !matches.isEmpty else { return [] }
+        var items: [AgentPaneMenuItem] = [.heading("Commands")]
+        for (index, command) in matches.enumerated() {
+            let id = "aere.remote.command.\(index)"
+            menuCommands[id] = command
+            items.append(AgentPaneMenuItem(kind: .action, id: id, title: "/\(command.name)", detail: command.line.isEmpty ? nil : command.line))
+        }
+        return items
+    }
+
+    private func handleCommandMenuKey(_ key: AgentPaneComposerTextView.MenuKey) -> Bool {
+        guard openMenuName == "commands", let menu = popUpMenu else { return false }
+        let ids = menu.rows.filter { $0.item.kind == .action }.map(\.item.id)
+        let index = menu.keyedID.flatMap { ids.firstIndex(of: $0) }
+        switch key {
+        case .up:
+            if !ids.isEmpty { menu.setKeyed(ids[index.map { max(0, $0 - 1) } ?? ids.count - 1]) }
+        case .down:
+            if !ids.isEmpty { menu.setKeyed(ids[index.map { min(ids.count - 1, $0 + 1) } ?? 0]) }
+        case .fill, .accept:
+            guard let id = menu.keyedID ?? ids.first, let command = menuCommands[id] else { closeMenu(); return false }
+            applyCommand(command)
+        case .close:
+            closeMenu()
+        }
+        return true
+    }
+
+    private func applyCommand(_ command: RemoteAgentCommand) {
+        closeMenu()
+        if let actRaw = command.act, let act = RemoteAgentCommand.Act(rawValue: actRaw) {
+            composerCard.textView.string = ""
+            composerCard.textView.didChangeText()
+            switch act {
+            case .model: toggleMenu("model")
+            case .permissions: toggleMenu("permissions")
+            case .options: toggleMenu("options")
+            case .usage: toggleUsageMenu(from: usageAnchor ?? composerCard)
+            case .copy:
+                let last = entries.last(where: { if case .agent = $0.kind { true } else { false } })
+                if case .agent(let text)? = last?.kind {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    onNotice?("Copied the last reply.")
+                }
+            default:
+                onNotice?("/\(command.name) isn\u{2019}t available on another Mac yet.")
+            }
+            return
+        }
+        composerCard.textView.string = "/\(command.name)" + (command.hint == nil ? "" : " ")
+        composerCard.textView.didChangeText()
+        composerCard.textView.setSelectedRange(NSRange(location: (composerCard.textView.string as NSString).length, length: 0))
+    }
+
+    private func usageMenuItems() -> [AgentPaneMenuItem] {
+        let chatUsage = place?.chat.flatMap { link?.chatUsage(for: $0) }
+        let limits = effectiveAgentKind.flatMap { link?.limits(for: $0) }
+        return AgentInkwell.items(remote: chatUsage, limits: limits, agent: effectiveAgentName ?? "Agent", details: usageDetails, span: usageSpan)
+    }
+
+    private func emitUsage() {
+        let chatUsage = place?.chat.flatMap { link?.chatUsage(for: $0) }
+        let limits = effectiveAgentKind.flatMap { link?.limits(for: $0) }
+        onUsageChanged?(chatUsage, limits)
+    }
+
+    private func menuPicked(_ item: AgentPaneMenuItem) {
+        if item.id == AgentInkwell.detailsID {
+            usageDetails.toggle()
+            reopenMenu("usage")
+            return
+        }
+        if item.id.hasPrefix("aere.remote.agent.") {
+            let kind = String(item.id.dropFirst("aere.remote.agent.".count))
+            closeMenu()
+            if let found = link?.agents?.first(where: { $0.kind == kind }) { pick(agent: found) }
+            return
+        }
+        if let picked = menuChoices[item.id] {
+            closeMenu()
+            if picked.onlyThere {
+                confirmFreeMode(optionID: picked.optionID, value: picked.value, title: item.title)
+            } else {
+                applyOption(optionID: picked.optionID, value: picked.value, isSure: false)
+            }
+            return
+        }
+        if let command = menuCommands[item.id] {
+            applyCommand(command)
+            return
+        }
+        switch item.id {
+        case "aere.remote.add.files": closeMenu(); pickFiles(imagesOnly: false)
+        case "aere.remote.add.photos": closeMenu(); pickFiles(imagesOnly: true)
+        case "aere.remote.add.folder": reopenMenu("folders")
+        case "aere.remote.folder.add":
+            closeMenu()
+            guard let window, let machine = place?.machine else { return }
+            RemoteFolderSheet.show(for: machine, in: window, at: nil) { [weak self] folder in
+                guard let self else { return }
+                if self.place?.isNew == true {
+                    if !self.pendingFolders.contains(where: { $0.path == folder.path }) {
+                        self.pendingFolders.append(.init(path: folder.path, name: folder.name, ownCopy: folder.isGit == true ? true : nil))
+                    }
+                    self.refreshState()
+                } else {
+                    self.press { id, chat in .chatFolder(id: id, chat: chat, path: folder.path, .add) }
+                }
+            }
+        default:
+            if item.id.hasPrefix("aere.remote.folder.remove."), let index = Int(item.id.dropFirst("aere.remote.folder.remove.".count)),
+               currentChatFolders.indices.contains(index) {
+                let target = currentChatFolders[index]
+                closeMenu()
+                if place?.isNew == true {
+                    pendingFolders.removeAll { $0.path == target.path }
+                    refreshState()
+                } else {
+                    press { id, chat in .chatFolder(id: id, chat: chat, path: target.path, .remove) }
+                }
+            }
+        }
+    }
+
+    private func confirmFreeMode(optionID: String, value: String, title: String) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Switch to \u{201C}\(title)\u{201D}?"
+        alert.informativeText = "In this mode, \(effectiveAgentName ?? "the agent") may run commands and edit files on \(link?.name ?? "that Mac") without asking."
+        alert.addButton(withTitle: "Switch")
+        alert.addButton(withTitle: "Cancel")
+        alert.alertStyle = .warning
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            MainActor.assumeIsolated { self?.applyOption(optionID: optionID, value: value, isSure: true) }
+        }
+    }
+
+    private func applyOption(optionID: String, value: String, isSure: Bool) {
+        if usesPendingPicks {
+            pendingPicks[optionID] = value
+            if isSure { pendingIsSure = true }
+            refreshChips()
+            return
+        }
+        guard let chat = place?.chat, let link else { return }
+        changingOptionID = optionID
+        refreshChips()
+        link.press({ .option(id: $0, chat: chat, option: optionID, value: value, isSure: isSure ? true : nil) }) { [weak self] problem in
+            self?.changingOptionID = nil
+            if let problem { self?.onNotice?(problem) }
+            self?.refreshChips()
+        }
+    }
+
+    // MARK: Attachments
+
+    private func pickFiles(imagesOnly: Bool) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        if imagesOnly { panel.allowedContentTypes = [.image] }
+        let attach: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK else { return }
+            MainActor.assumeIsolated { self?.attachURLs(panel.urls) }
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: attach) } else { attach(panel.runModal()) }
+    }
+
+    private func attachFromPasteboard(_ board: NSPasteboard) -> Bool {
+        guard sharesAll, link?.capabilities.takesFiles == true else { return false }
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            attachURLs(urls)
+            return true
+        }
+        if let data = board.data(forType: .png) {
+            attachData(data, name: "Pasted Image.png", mime: "image/png")
+            return true
+        }
+        if let tiff = board.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
+            attachData(png, name: "Pasted Image.png", mime: "image/png")
+            return true
+        }
+        return false
+    }
+
+    private func attachURLs(_ urls: [URL]) {
+        for url in urls where pendingFiles.count < RemoteWire.maxSentFiles {
+            guard let data = try? Data(contentsOf: url), data.count <= RemoteWire.maxSentFileBytes else {
+                onNotice?("\(url.lastPathComponent) couldn\u{2019}t be attached.")
+                continue
+            }
+            let mime = AgentPaneAttachmentStore.mimeType(forName: url.lastPathComponent)
+            attachData(data, name: url.lastPathComponent, mime: mime)
+        }
+    }
+
+    private func attachData(_ data: Data, name: String, mime: String) {
+        guard pendingFiles.count < RemoteWire.maxSentFiles else { return }
+        let id = UUID()
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("aere-remote-att-\(id.uuidString)-\(name)")
+        guard (try? data.write(to: tempURL)) != nil else { return }
+        var attachment = AgentPaneAttachment(id: id, name: name, mimeType: mime, byteCount: data.count, fileURL: tempURL)
+        if attachment.isImage { attachment.thumbnail = NSImage(data: data) }
+        pendingFiles.append(attachment)
+        refreshState()
+    }
+
+    private func removePendingFile(_ id: UUID) {
+        guard let index = pendingFiles.firstIndex(where: { $0.id == id }) else { return }
+        let removed = pendingFiles.remove(at: index)
+        try? FileManager.default.removeItem(at: removed.fileURL)
+        refreshState()
+    }
+
+    private func clearPendingFiles() {
+        for file in pendingFiles { try? FileManager.default.removeItem(at: file.fileURL) }
+        pendingFiles = []
+    }
+
+    // MARK: Held messages menu
+
+    @objc private func waitingPressed() {
+        guard let state = shown?.state, let held = state.held else { return }
+        let menu = NSMenu()
+        for (index, entry) in zip(state.waiting, held).enumerated() {
+            let (text, item) = entry
+            guard let item else { continue }
+            let preview = AgentAttentionCaption.singleLine(text, limit: 36)
+            let sub = NSMenu()
+            sub.addAction("Send Now", "aere.menu.remote.queue.now.\(index)") { [weak self] in
+                self?.press { id, chat in .queue(id: id, chat: chat, item: item.id, text: text, .sendNow) }
+            }
+            sub.addAction("Take Back", "aere.menu.remote.queue.back.\(index)") { [weak self] in
+                self?.press({ id, chat in .queue(id: id, chat: chat, item: item.id, text: text, .takeBack) }) { [weak self] problem in
+                    guard problem == nil, let self else { return }
+                    let now = self.composerCard.textView.string
+                    self.composerCard.textView.string = now.isEmpty ? text : text + "\n" + now
+                    self.composerCard.textView.didChangeText()
+                }
+            }
+            sub.addAction("Remove", "aere.menu.remote.queue.remove.\(index)") { [weak self] in
+                self?.press { id, chat in .queue(id: id, chat: chat, item: item.id, text: text, .remove) }
+            }
+            let row = NSMenuItem(title: preview, action: nil, keyEquivalent: "")
+            row.submenu = sub
+            menu.addItem(row)
+        }
+        guard !menu.items.isEmpty else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: waitingLabel.bounds.maxY + 4), in: waitingLabel)
     }
 
     /// While that Mac isn't connected: the words in the message box, and in the place of a chat that was never seen. The line
@@ -516,7 +1192,10 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     }
 
     @objc private func sendPressed() {
-        let text = composerCard.textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        closeMenu()
+        let raw = composerCard.textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filesToSend = pendingFiles
+        let text = raw.isEmpty && !filesToSend.isEmpty ? RemoteWire.filesOnly(filesToSend.count) : raw
         guard !text.isEmpty, isOn, composerCard.sendButton.isEnabled, let place, let link else { return }
         // The chat has to be there before its second message.
         guard !place.isNew || sending.isEmpty else {
@@ -532,31 +1211,85 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         composerCard.textView.string = ""
         composerCard.textView.didChangeText()
         cue.sent()
+
         let folder = folder?.path, agent = agent?.kind, asked = shown?.state.ask?.id ?? ""
-        link.press({
-            if place.isNew, let chat = place.chat { return .newChat(id: $0, chat: chat, folder: folder, agent: agent, text: text) }
-            return .send(id: $0, project: place.project, chat: place.chat, text: text, asked: asked)
-        }) { [weak self] problem in
-            guard let self else { return }
-            if problem == nil, place.isNew, let chat = place.chat { self.onStarted?(chat) }
-            self.sending.removeAll { $0.id == mine }
-            if let problem {
-                self.onNotice?(problem)
-                let isHere = self.place?.project == place.project && self.place?.isCoordinator == place.isCoordinator
-                    && (place.chat == nil || self.place?.chat == place.chat)
-                // Nothing typed is ever lost: back in the box it came from, before what was typed since.
-                if isHere {
-                    let now = self.composerCard.textView.string
-                    self.composerCard.textView.string = now.isEmpty ? text : text + "\n" + now
-                } else {
-                    let key = place.chat ?? place.project
-                    self.drafts[key] = [text, self.drafts[key] ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
-                }
-            }
-            self.refreshState()
-        }
+        let stagedAgent = pendingNextAgent
+        let stagedPicks = pendingPicks
+        let stagedIsSure = pendingIsSure
+        let stagedFolders = pendingFolders
+        let setup: RemoteChatSetup? = (!stagedPicks.isEmpty || place.goesOnFrom != nil || !stagedFolders.isEmpty || stagedIsSure)
+            ? RemoteChatSetup(picks: stagedPicks, goesOnFrom: place.goesOnFrom, isSure: stagedIsSure ? true : nil, folders: stagedFolders.isEmpty ? nil : stagedFolders)
+            : nil
+        let next: RemoteNextAgent? = stagedAgent.map { RemoteNextAgent(agent: $0.kind, picks: stagedPicks, isSure: stagedIsSure ? true : nil) }
+        pendingFiles = []
         refreshState()
         transcript.scrollToBottom()
+
+        func finishSend(fileIDs: [UUID]?) {
+            link.press({
+                if place.isNew, let chat = place.chat {
+                    return .newChat(id: $0, chat: chat, folder: folder, agent: agent, text: text, setup: setup, files: fileIDs)
+                }
+                return .send(id: $0, project: place.project, chat: place.chat, text: text, files: fileIDs, next: next, asked: asked)
+            }) { [weak self] problem in
+                for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
+                guard let self else { return }
+                if problem == nil {
+                    if place.isNew, let chat = place.chat { self.onStarted?(chat) }
+                    if self.pendingNextAgent == stagedAgent {
+                        self.pendingNextAgent = nil
+                        self.pendingPicks = [:]
+                        self.pendingIsSure = false
+                    }
+                }
+                self.sending.removeAll { $0.id == mine }
+                if let problem {
+                    self.onNotice?(problem)
+                    let isHere = self.place?.project == place.project && self.place?.isCoordinator == place.isCoordinator
+                        && (place.chat == nil || self.place?.chat == place.chat)
+                    // Nothing typed is ever lost: back in the box it came from, before what was typed since.
+                    if isHere {
+                        let now = self.composerCard.textView.string
+                        self.composerCard.textView.string = now.isEmpty ? raw : raw + "\n" + now
+                    } else {
+                        let key = place.chat ?? place.project
+                        self.drafts[key] = [raw, self.drafts[key] ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+                    }
+                }
+                self.refreshState()
+            }
+        }
+
+        if filesToSend.isEmpty {
+            finishSend(fileIDs: nil)
+        } else {
+            let restoreUnsent: () -> Void = { [weak self] in
+                guard let self else { return }
+                let now = self.composerCard.textView.string
+                self.composerCard.textView.string = now.isEmpty ? raw : raw + "\n" + now
+                self.pendingFiles.insert(contentsOf: filesToSend, at: 0)
+                self.sending.removeAll { $0.id == mine }
+                self.refreshState()
+            }
+            func uploadNext(_ index: Int, uploaded: [UUID]) {
+                guard index < filesToSend.count else { return finishSend(fileIDs: uploaded) }
+                let file = filesToSend[index]
+                guard let data = try? Data(contentsOf: file.fileURL) else {
+                    onNotice?("Couldn\u{2019}t read \(file.name).")
+                    restoreUnsent()
+                    return
+                }
+                link.uploadFile(data, name: file.name, fileID: file.id) { [weak self] problem in
+                    if let problem {
+                        self?.onNotice?(problem)
+                        restoreUnsent()
+                    } else {
+                        uploadNext(index + 1, uploaded: uploaded + [file.id])
+                    }
+                }
+            }
+            uploadNext(0, uploaded: [])
+        }
     }
 
     /// (Agents on other machines) What its agent works on, for the page's header.
@@ -583,7 +1316,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         case .projectChange: if action == RemoteCard.undo { send() }
         case .away:
             if action.hasPrefix(AwaySummaryRow.threadAction) { open(UUID(uuidString: String(action.dropFirst(AwaySummaryRow.threadAction.count)))) }
-        case .artifact: onNotice?("That is on \(link?.name ?? "the other Mac"). Open it there.")
+        case .artifact(let item):
+            if let artifactID = item.artifact, let onOpenArtifact { onOpenArtifact(artifactID, item.title) } else { onNotice?("That is on \(link?.name ?? "the other Mac"). Open it there.") }
         case .catchUp, .reportedBack, .answered: break
         case .threadStarted, .asked, .forwarded, .report, .ended: open(card.thread)
         }
@@ -601,11 +1335,16 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     var hasKeyboard: Bool { (window?.firstResponder as? NSView)?.isDescendant(of: self) ?? false }
 
     func textDidChange(_ notification: Notification) {
-        composerCard.offersSendWhileRunning = composerCard.isTurnRunning && !composerCard.textView.string.isEmpty
+        composerCard.offersSendWhileRunning = composerCard.isTurnRunning && (!composerCard.textView.string.isEmpty || !pendingFiles.isEmpty)
         composerCard.needsLayout = true
         needsLayout = true
         cue.typed()
         lookedAt()
+        if sharesAll, !matchingCommands().isEmpty {
+            reopenMenu("commands")
+        } else if openMenuName == "commands" {
+            closeMenu()
+        }
     }
 
     // MARK: Layout
@@ -651,6 +1390,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             // (Beside Cue.)
             let left: CGFloat = isThread ? 6 : 96
             waitingLabel.frame = NSRect(x: x + left, y: bottom - height, width: width - left - 6, height: height)
+            waitingButton.frame = waitingLabel.frame
             bottom -= height + 6
         }
         if let card {
@@ -668,5 +1408,6 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         transcript.place(NSRect(x: 0, y: 0, width: bounds.width, height: max(0, end)), foot: max(0, end - bottom), behind: behind)
         let lines = AgentPaneRowView.textHeight(emptyLabel, width: min(width, 380))
         emptyLabel.frame = NSRect(x: floor((bounds.width - min(width, 380)) / 2), y: max(12, bottom * 0.4), width: min(width, 380), height: lines)
+        if popUpMenu != nil { placeMenu() }
     }
 }

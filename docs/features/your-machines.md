@@ -16,7 +16,7 @@ an app of its own and less it may do: [iphone-app.md](iphone-app.md). Not there 
 | Settings ▸ Your Machines | This Mac with **Stay reachable**; the machines that are connected; **Your other machines**, which Aere finds by itself, each with Connect |
 | Sidebar, Agents side | Each machine by name, this Mac first, with its projects and then its chats under it, beside an ink line (below). What is wrong with a machine stands beside its name. **+** makes a project or a chat there |
 | New Project | **Where**: a tile for each machine. On another one the person picks one of its folders (below) |
-| A project's page | "On Mac mini", its coordinator chat, its threads beside it (`RemoteProjectView`). ⌘W closes it, Esc and ⌘[ go back from a thread |
+| A project's page | "On Mac mini", its coordinator chat (with full agent/model/mode/thinking pickers, `/` commands, `+` files/images/folders, usage ring, held-message queue controls, and project menu), and its panel beside it with **Threads** (search, `+` New thread card, artifacts list, thread actions menu) and **Context** (instructions, models, folders, plugins/tools/skills, agent items, memory notes, allowed rules, agents-may-change + undo, artifacts, project actions). ⌘W closes it, Esc and ⌘[ go back from a thread |
 | The terminal button beside a machine's name | Its terminals, once the person at that Mac allowed it ([terminal.md](terminal.md)) |
 | **Agents may work on** | Whether agents may use a Mac by `ssh`: this one, and each other ([agents-on-other-machines.md](agents-on-other-machines.md)) |
 | While that Mac can't be reached | Everything stays readable under a line that says how old it is. Nothing can be sent, and what was typed stays |
@@ -289,7 +289,7 @@ made.
   says how far it was and gets only what it missed; after ten minutes, or many changes, it gets the whole chat. A press
   carries an id: sent again after a broken line, it is done once. A phone asks only for a chat's newest entries (`watch(most:)`).
 - **What a device may do** (`RemoteHostActions`): write to a project's chats, stop a turn, answer questions, press Aere's cards, open
-  sites that run there, look through its folders, make, rename and remove projects, and start chats, in projects and outside (above). The same rules as at home apply. It can't change settings, or read files except what a chat shows. A phone may do less (`RemotePhoneLimits`).
+  sites that run there, look through its folders, make, rename, mute, archive and remove projects, start chats and threads, pick models/modes/thinking, attach files/images, edit project settings and memory notes, view/edit artifacts, and manage threads and waiting messages. The same rules as at home apply. Desktop hosts advertise `RemoteProjects.macSharesAll` so newer Macs know options, commands, usage, project settings, notes, artifacts, media and files are answered (older hosts gracefully fall back). Phone-only features (iCloud push alerts, self-update, agent sign-in, API keys, global plugins/settings) stay phone-only. A phone may do less (`RemotePhoneLimits`).
 - **Ids of questions** never come twice (`perm-<run>-<number>`): a late answer from afar can't meet another question.
 - **Questions.** A question that holds up the agent's turn takes the message box's place, as at home. One it doesn't wait for
   (`RemoteAsk.holdsTurn` is false: `ask_person`, Codex outside its Plan mode) leaves the box, and its text shows only on the card. What is written in the box answers it (`coordinator-inbox.md`, Cards).
@@ -307,7 +307,7 @@ made.
   (`RemotePages.hand`) go on with the new one.
 - With an empty list and sharing off, nothing runs.
 
-Limits: one message is at most 100,000 characters; a permission question over 1 MB is answered on its own Mac; pictures and files can't be sent yet; a chat outside
+Limits: one message is at most 100,000 characters; a permission question over 1 MB is answered on its own Mac; sent files are at most 50 MB each (10 per message); a chat outside
 projects can't be renamed or deleted from afar; a project has its folders on one machine; a laptop still sleeps when its lid is closed.
 
 ## Code

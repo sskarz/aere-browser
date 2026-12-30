@@ -162,6 +162,21 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertNil(RemoteOut.tool(start).line, "a question's own words stay")
     }
 
+    /// Phone-only actions stay gated from desktop Macs while notes/artifact edits work for paired Macs.
+    @MainActor
+    func testDesktopMacKeepsPhoneOnlyActionsGated() async {
+        let device = "desktop-mac-key"
+        let alerts = await RemoteHostActions.perform(.alerts(id: "1", on: true, account: nil), device: device, isPhone: false)
+        XCTAssertEqual(alerts, RemoteHostAlerts.notPossible)
+        let update = await RemoteHostActions.perform(.update(id: "2", .look), device: device, isPhone: false)
+        XCTAssertEqual(update, RemotePhoneLimits.onlyOnTheMac)
+        let setting = await RemoteHostActions.perform(.changeSetting(id: "3", .answersProjects(true)), device: device, isPhone: false)
+        XCTAssertEqual(setting, RemotePhoneLimits.onlyOnTheMac)
+        // Notes changes no longer return RemotePhoneLimits.onlyOnTheMac for desktop Macs.
+        let note = await RemoteHostActions.perform(.changeNote(id: "4", .delete(owner: UUID(), file: "missing.md")), device: device, isPhone: false)
+        XCTAssertNotEqual(note, RemotePhoneLimits.onlyOnTheMac)
+    }
+
     /// The ends of a real connection of this process, as the check reads them from `sshd`.
     func testTheEndsOfAConnectionAreRead() throws {
         let server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0)

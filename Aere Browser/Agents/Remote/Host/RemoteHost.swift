@@ -75,8 +75,8 @@ final class RemoteHost {
         /// What an Allow lets it do.
         @MainActor var powers: String {
             isPhone ? "It can then read and start chats, look through its folders, send messages, stop agents, answer their questions, sign agents in, update Aere and its agents, and change or delete projects and what agents made. It can also allow agents things for good, choose how much they ask, and add or remove your API keys."
-                : isDirect ? "Each Mac can then open the other\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run there. Its agents can run commands there after a yes in their chat."
-                : "It can then open this Mac\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run here. Its agents can run commands here after a yes in their chat."
+                : isDirect ? "Each Mac can then open the other\u{2019}s projects and chats, change their settings, notes and artifacts, pick models and modes, look through its folders, start projects, answer agents and open sites that run there. Its agents can run commands there after a yes in their chat."
+                : "It can then open this Mac\u{2019}s projects and chats, change their settings, notes and artifacts, pick models and modes, look through its folders, start projects, answer agents and open sites that run here. Its agents can run commands here after a yes in their chat."
         }
         var itself: String { isPhone ? "iPhone" : "other Mac" }
         @MainActor var isDirect: Bool { connection.isDirect }
@@ -600,9 +600,9 @@ final class RemoteHost {
         watching.forEach { $0.send(.changed(change)) }
     }
 
-    /// A picture of a chat was pressed, or a step made a file: what a phone shows of it as waiting may be there now.
+    /// A picture of a chat was pressed, or a step made a file: what a device shows of it as waiting may be there now.
     private func mediaChanged(on desk: ObjectIdentifier) {
-        for connection in connections where connection.isPhone {
+        for connection in connections {
             for key in connection.watched where RemoteHostMedia.shared.desk(of: key).map(ObjectIdentifier.init) == desk { connection.send(.mediaChanged(chat: key)) }
         }
     }
@@ -612,7 +612,7 @@ final class RemoteHost {
     /// When a device last asked for something to be done here (`ProcessInfo.systemUptime`).
     var lastPressAt: TimeInterval?
 
-    var watchedOnPhones: Set<UUID> { connections.reduce(into: []) { if $1.isPhone { $0.formUnion($1.watched) } } }
+    var watchedChats: Set<UUID> { connections.reduce(into: []) { $0.formUnion($1.watched) } }
 
     private static func wasSaid(_ entry: RemoteEntry) -> Bool { entry.kind != "notice" }
 

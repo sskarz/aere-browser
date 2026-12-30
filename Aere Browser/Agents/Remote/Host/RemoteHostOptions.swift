@@ -64,7 +64,7 @@ enum RemoteHostOptions {
     /// Aere knows what an agent offers from its last chat here. One that never had a chat on this Mac left the phone with nothing to pick, so it
     /// is started once for its list, two at a time, and closed again with nothing said.
     static func askAgents() async {
-        guard asksInTests || !AereBuildIdentity.isTestProcess, let profile = RemoteHostProjects.profile, isAPhoneHere else { return }
+        guard asksInTests || !AereBuildIdentity.isTestProcess, let profile = RemoteHostProjects.profile, isDeviceHere else { return }
         // Reading a saved key puts macOS' Touch ID question on this Mac's screen, where nobody may be. OpenCode's list without it would be
         // another one, so that is left to its first chat.
         let readsKeys = await AgentPaneLauncher.readsSavedKeys(profileID: profile)
@@ -79,7 +79,7 @@ enum RemoteHostOptions {
         await second.value
     }
 
-    private static var isAPhoneHere: Bool { RemoteHost.shared.connections.contains(where: \.isPhone) }
+    private static var isDeviceHere: Bool { !RemoteHost.shared.connections.isEmpty }
 
     /// A list without models is one that came incomplete (Codex' just after the Mac woke). Three tries an hour: some agent may have none
     /// to list, and this Mac may have been without internet.
@@ -92,7 +92,7 @@ enum RemoteHostOptions {
         while !toAsk.isEmpty {
             let choice = toAsk.removeFirst()
             // Nobody waits for it any more, or somebody opened a chat with it meanwhile.
-            if isAPhoneHere, shouldAsk(choice.kind) { await ask(choice, profile: profile) }
+            if isDeviceHere, shouldAsk(choice.kind) { await ask(choice, profile: profile) }
             asking.remove(choice.kind)
             open.remove(choice.kind)
             RemoteHost.shared.projectsChanged()

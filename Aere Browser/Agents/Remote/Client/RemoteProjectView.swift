@@ -33,16 +33,31 @@ final class RemoteProjectView: FlippedDrawnView {
         var showsScreen = false
         /// A chat outside projects: `thread` is all there is.
         var isPlain: Bool { project == RemoteWire.noProject && !isMachine }
+        /// A new plain chat continuing from another chat with another agent.
+        var goesOnFrom: UUID?
+        var initialAgent: RemoteAgent?
     }
 
+    enum PanelTab: Equatable { case threads, context }
+
     private(set) var shown: Shown?
+    private(set) var panelTab: PanelTab = .threads
     let coordinator = RemoteChatView(isThread: false)
     let thread = RemoteChatView(isThread: true)
     let list = RemoteThreadList(frame: .zero)
+    let contextView = RemoteContextView(frame: .zero)
+    let newThreadCard = ProjectNewThreadCard(frame: .zero)
     let banner = RemoteBannerView(frame: .zero)
     private let stamp = ProjectIconView(frame: .zero)
     private let nameLabel = NSTextField(labelWithString: "")
     let machineChip = RemoteMachineChip()
+    let usageButton = AgentInkwellButton(identifier: "aere.remote.page.usage")
+    let threadUsageButton = AgentInkwellButton(identifier: "aere.remote.page.threadUsage")
+    let projectMenuButton = ScribbleIconButton(glyph: .more, identifier: "aere.remote.page.menu", label: "Project menu")
+    let threadsTab = ProjectPanelTabButton(title: "Threads", identifier: "aere.remote.page.tab.threads")
+    let contextTab = ProjectPanelTabButton(title: "Context", identifier: "aere.remote.page.tab.context")
+    let newThreadButton = ScribbleIconButton(glyph: .plus, identifier: "aere.remote.page.newThread", label: "New thread")
+    let threadMenuButton = ScribbleIconButton(glyph: .more, identifier: "aere.remote.page.threadMenu", label: "Thread menu")
     /// The Macs the chat's agent works on from there, and the thread's.
     let worksChip = AgentMachineChip(identifier: "aere.remote.page.works"), threadWorksChip = AgentMachineChip(identifier: "aere.remote.page.threadWorks")
     var machineLabel: NSTextField { machineChip.label }
@@ -69,6 +84,8 @@ final class RemoteProjectView: FlippedDrawnView {
     private let machineIcon = RemoteMachineIconView(.mac, width: 26)
     /// A narrow window shows the chat or the panel, not both.
     private var showsPanelInNarrow = false
+    private var showsNewThread = false
+    private var remoteObservers: [NSObjectProtocol] = []
     var onOpenLink: ((URL) -> Void)?
     var onNotice: ((String) -> Void)?
     /// Something was copied: good news, unlike `onNotice`.
@@ -76,6 +93,8 @@ final class RemoteProjectView: FlippedDrawnView {
     var onHelp: ((RemoteTroubleText.Help, UUID) -> Void)?
     /// Another thread is open, or none.
     var onThread: (() -> Void)?
+    /// Plain chat wants to continue in a new chat with another agent.
+    var onContinue: ((UUID, UUID, RemoteAgent) -> Void)?
     /// The page has nothing to show and goes.
     var onLeave: (() -> Void)?
 
@@ -107,15 +126,53 @@ final class RemoteProjectView: FlippedDrawnView {
         backButton.action = #selector(backPressed)
         backButton.toolTip = "Back to the threads (Esc)"
         threadsButton = ScribbleNSButton.flat("Threads", identifier: "aere.remote.page.threads", target: self, action: #selector(threadsPressed))
+        threadsTab.onPress = { [weak self] in self?.selectPanelTab(.threads) }
+        contextTab.onPress = { [weak self] in self?.selectPanelTab(.context) }
+        newThreadButton.toolTip = "New thread"
+        newThreadButton.target = self
+        newThreadButton.action = #selector(newThreadPressed)
+        projectMenuButton.toolTip = "Project menu"
+        projectMenuButton.target = self
+        projectMenuButton.action = #selector(projectMenuPressed)
+        threadMenuButton.toolTip = "Thread menu"
+        threadMenuButton.target = self
+        threadMenuButton.action = #selector(threadMenuPressed)
+        usageButton.onPress = { [weak self] view in self?.coordinator.toggleUsageMenu(from: view) }
+        threadUsageButton.onPress = { [weak self] view in self?.thread.toggleUsageMenu(from: view) }
+        newThreadCard.isHidden = true
+        newThreadCard.onCancel = { [weak self] in self?.showsNewThread = false; self?.needsLayout = true }
+        newThreadCard.onStart = { [weak self] kind, task in self?.startRemoteThread(kind, task: task) }
+        contextView.onOpenArtifact = { [weak self] item in self?.openArtifact(item.id, title: item.title) }
+        contextView.onNotice = { [weak self] text in self?.onNotice?(text) }
+        contextView.onSaved = { [weak self] text in self?.onCopied?(text) }
         list.onOpen = { [weak self] id in self?.openThread(id) }
         list.onChip = { [weak self] chip in self?.chipPressed(chip) }
+        list.onOpenArtifact = { [weak self] item in self?.openArtifact(item.id, title: item.title) }
+        list.rowMenu = { [weak self] thread in self?.threadMenu(for: thread) }
         for chat in [coordinator, thread] {
             chat.onOpenThread = { [weak self] id in self?.openThread(id) }
             let works = chat === thread ? threadWorksChip : worksChip
             chat.onMachines = { [weak chat, weak works] machines in works?.show(machines) { chat?.stopWork(on: $0) } }
+            let ring = chat === thread ? threadUsageButton : usageButton
+            chat.onUsageChanged = { [weak self, weak ring] usage, limits in
+                ring?.show(remote: usage, limits: limits)
+                self?.needsLayout = true
+            }
+            chat.onOpenArtifact = { [weak self] id, title in self?.openArtifact(id, title: title) }
             chat.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
             chat.onNotice = { [weak self] text in self?.onNotice?(text) }
         }
+        coordinator.onContinue = { [weak self] chat, agent in
+            guard let self, let machine = self.shown?.machine else { return }
+            self.onContinue?(machine, chat, agent)
+        }
+        remoteObservers.append(NotificationCenter.default.addObserver(forName: RemoteMachineLink.artifactsDidChange, object: nil, queue: .main) { [weak self] note in
+            let sender = note.object.map { ObjectIdentifier($0 as AnyObject) }
+            MainActor.assumeIsolated {
+                guard let self, let link = self.link, sender == ObjectIdentifier(link), let project = self.shown?.project else { return }
+                self.list.showArtifacts(link.artifacts[project] ?? [])
+            }
+        })
         terminalButton.toolTip = "Terminal"
         terminalButton.target = self
         terminalButton.action = #selector(terminalPressed)
@@ -135,7 +192,7 @@ final class RemoteProjectView: FlippedDrawnView {
             self.onHelp?(help, machine)
         }
         followThisMac()
-        [coordinator, list, thread, banner, stamp, chatLogo, nameLabel, machineChip, worksChip, threadWorksChip, machineIcon, folderButton, threadsButton, terminalButton, screenTab, terminalTab, zoomButton, displaysButton, controlButton, fullButton, backButton, threadLogo, threadLabel, terminal].forEach(addSubview)
+        [coordinator, list, contextView, newThreadCard, thread, banner, stamp, chatLogo, nameLabel, machineChip, usageButton, worksChip, projectMenuButton, threadWorksChip, threadUsageButton, threadMenuButton, threadsTab, contextTab, newThreadButton, machineIcon, folderButton, threadsButton, terminalButton, screenTab, terminalTab, zoomButton, displaysButton, controlButton, fullButton, backButton, threadLogo, threadLabel, terminal].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -143,7 +200,11 @@ final class RemoteProjectView: FlippedDrawnView {
     // MARK: What it shows
 
     func show(_ new: Shown?) {
-        if new?.project != shown?.project { showsPanelInNarrow = false }
+        if new?.project != shown?.project {
+            showsPanelInNarrow = false
+            panelTab = .threads
+            showsNewThread = false
+        }
         if new?.isNew == true, new?.thread != shown?.thread, let machine = new?.machine {
             coordinator.folder = nil
             let looker = RemoteFolderLooker(machine: machine)
@@ -154,6 +215,7 @@ final class RemoteProjectView: FlippedDrawnView {
         }
         shown = new
         refresh()
+        if new?.isNew == true, let initial = new?.initialAgent { coordinator.pick(agent: initial) }
     }
 
     private var link: RemoteMachineLink? { shown.flatMap { RemoteMachines.shared.link($0.machine) } }
@@ -188,12 +250,178 @@ final class RemoteProjectView: FlippedDrawnView {
         thread.show(shown.thread.map { .init(machine: shown.machine, project: shown.project, chat: $0, isCoordinator: false) }, link: link)
         threadLabel.stringValue = open?.title ?? (shown.thread == nil ? "Threads" : "Thread")
         threadLogo.logo = open.flatMap { AgentBrandLogo.forAgent($0.agent) }
+        threadsTab.isSelected = panelTab == .threads
+        contextTab.isSelected = panelTab == .context
         list.show(project?.threads ?? [])
+        list.showArtifacts(link?.artifacts[shown.project] ?? [])
+        contextView.show(machine: shown.machine, project: shown.project, link: link)
         let waiting = project?.threads.filter { $0.group == "needsYou" }.count ?? 0
         threadsButton.title = waiting > 0 ? "Threads \u{00B7} \(waiting) need you" : "Threads"
         banner.show(link: link, name: name, machine: machine)
         needsLayout = true
         needsDisplay = true
+    }
+
+    // MARK: Panel tabs, new thread, artifacts & menus
+
+    private func selectPanelTab(_ tab: PanelTab) {
+        panelTab = tab
+        if tab == .context {
+            showsNewThread = false
+            contextView.reload()
+        }
+        threadsTab.isSelected = panelTab == .threads
+        contextTab.isSelected = panelTab == .context
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    @objc private func newThreadPressed() {
+        guard let link, link.isOn else { return }
+        if panelTab != .threads { selectPanelTab(.threads) }
+        showsNewThread.toggle()
+        if showsNewThread {
+            let kinds = (link.agents ?? []).compactMap { AgentPaneAgentKind(rawValue: $0.kind) }
+            let preferred = shown.flatMap { link.project($0.project)?.threadAgent }.flatMap(AgentPaneAgentKind.init(rawValue:)) ?? kinds.first
+            newThreadCard.prepare(agents: kinds, chosen: preferred)
+            window?.makeFirstResponder(newThreadCard.taskField)
+        }
+        needsLayout = true
+    }
+
+    private func startRemoteThread(_ kind: AgentPaneAgentKind, task: String) {
+        guard let shown, let link else { return }
+        showsNewThread = false
+        needsLayout = true
+        let key = UUID()
+        link.press({ .newChat(id: $0, chat: key, folder: nil, agent: kind.rawValue, text: task, setup: nil, files: nil, project: shown.project) }) { [weak self] problem in
+            if let problem { self?.onNotice?(problem); return }
+            Task { @MainActor [weak self] in
+                for _ in 0..<50 {
+                    guard let self, self.shown?.project == shown.project else { return }
+                    if link.project(shown.project)?.threads.contains(where: { $0.id == key }) == true {
+                        self.openThread(key)
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
+        }
+    }
+
+    private func openArtifact(_ id: UUID, title: String?) {
+        guard let window, let link, let shown else { return }
+        let place = shown.isPlain ? (shown.thread ?? RemoteWire.noProject) : shown.project
+        RemoteArtifactSheet.show(artifact: id, title: title, in: place, link: link, over: window,
+                                 onOpenLink: { [weak self] url in self?.onOpenLink?(url) },
+                                 onNotice: { [weak self] text in self?.onNotice?(text) })
+    }
+
+    @objc private func projectMenuPressed() {
+        guard let shown, let link, let project = link.project(shown.project) else { return }
+        let menu = NSMenu()
+        menu.addAction("Project Settings", "aere.menu.remote.page.settings") { [weak self] in
+            self?.showsPanelInNarrow = true
+            self?.selectPanelTab(.context)
+        }
+        let muted = project.isMuted == true
+        menu.addAction(muted ? "Unmute Notifications" : "Mute Notifications", "aere.menu.remote.page.mute") { [weak self] in
+            link.press({ .project(id: $0, .mute(project: project.id, !muted)) }) { problem in
+                if let problem { self?.onNotice?(problem) }
+            }
+        }
+        menu.addAction("Rename\u{2026}", "aere.menu.remote.page.rename") { [weak self] in
+            guard let self, let window = self.window else { return }
+            RemoteSettings.askName("Rename \(project.name)", note: "It is called that on \(link.name) and on every device that opens it.", name: project.name, in: window) { newName in
+                link.press({ .project(id: $0, .rename(project: project.id, name: newName)) }) { problem in
+                    if let problem { self.onNotice?(problem) }
+                }
+            }
+        }
+        menu.addItem(.separator())
+        menu.addAction("Archive", "aere.menu.remote.page.archive") { [weak self] in
+            link.press({ .project(id: $0, .archive(project: project.id)) }) { problem in
+                if let problem { self?.onNotice?(problem) } else { self?.onCopied?("Archived on \(link.name)") }
+            }
+        }
+        menu.addAction("Remove Project\u{2026}", "aere.menu.remote.page.remove") { [weak self] in
+            guard let self else { return }
+            ItemDeleteConfirm.ask("Remove \(project.name)? Its chats go from \(link.name).", identifier: "aere.remote.page.removeConfirm", deleteTitle: "Remove", at: self.projectMenuButton) {
+                link.press({ .project(id: $0, .remove(project: project.id)) }) { problem in
+                    if let problem { self.onNotice?(problem) }
+                }
+            }
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: projectMenuButton.bounds.maxY + 4), in: projectMenuButton)
+    }
+
+    @objc private func threadMenuPressed() {
+        guard let shown, let threadID = shown.thread, let item = link?.project(shown.project)?.threads.first(where: { $0.id == threadID }),
+              let menu = threadMenu(for: item) else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: threadMenuButton.bounds.maxY + 4), in: threadMenuButton)
+    }
+
+    private func threadMenu(for item: RemoteThread) -> NSMenu? {
+        guard let link, link.isOn else { return nil }
+        let menu = NSMenu()
+        if shown?.thread != item.id {
+            menu.addAction("Open", "aere.menu.remote.thread.open") { [weak self] in self?.openThread(item.id) }
+        }
+        menu.addAction("Rename\u{2026}", "aere.menu.remote.thread.rename") { [weak self] in
+            guard let self, let window = self.window else { return }
+            RemoteSettings.askName("Rename Thread", note: "It is called that on \(link.name).", name: item.title, in: window) { newName in
+                link.press({ .edit(id: $0, chat: item.id, .rename(newName)) }) { problem in
+                    if let problem { self.onNotice?(problem) }
+                }
+            }
+        }
+        if item.group == "resolved" {
+            menu.addAction("Reopen", "aere.menu.remote.thread.reopen") { [weak self] in
+                link.press({ .edit(id: $0, chat: item.id, .reopen) }) { problem in if let problem { self?.onNotice?(problem) } }
+            }
+        } else {
+            menu.addAction("Resolve", "aere.menu.remote.thread.resolve") { [weak self] in
+                link.press({ .edit(id: $0, chat: item.id, .resolve) }) { problem in if let problem { self?.onNotice?(problem) } }
+            }
+        }
+        if let merge = item.merge {
+            menu.addAction("Bring In to \(merge.into)\u{2026}", "aere.menu.remote.thread.bringIn") { [weak self] in
+                guard let self, let window = self.window else { return }
+                let alert = NSAlert()
+                alert.messageText = "Bring in \u{201C}\(item.title)\u{201D} to \(merge.into)?"
+                alert.informativeText = merge.asks ?? "\(merge.commits) commit\(merge.commits == 1 ? "" : "s") on \(link.name)."
+                alert.addButton(withTitle: "Bring In")
+                alert.addButton(withTitle: "Cancel")
+                alert.beginSheetModal(for: window) { response in
+                    guard response == .alertFirstButtonReturn else { return }
+                    MainActor.assumeIsolated {
+                        link.press({ .edit(id: $0, chat: item.id, .bringIn(into: merge.into, commit: merge.commit)) }) { problem in
+                            if let problem { self.onNotice?(problem) } else { self.onCopied?("Brought in to \(merge.into)") }
+                        }
+                    }
+                }
+            }
+        }
+        menu.addItem(.separator())
+        menu.addAction("Delete Thread\u{2026}", "aere.menu.remote.thread.delete") { [weak self] in
+            guard let self, let window = self.window else { return }
+            let alert = NSAlert()
+            alert.messageText = "Delete \u{201C}\(item.title)\u{201D}?"
+            alert.informativeText = "It is removed from \(link.name). Uncommitted work in its copy stays."
+            alert.addButton(withTitle: "Delete")
+            alert.addButton(withTitle: "Cancel")
+            alert.alertStyle = .warning
+            alert.beginSheetModal(for: window) { response in
+                guard response == .alertFirstButtonReturn else { return }
+                MainActor.assumeIsolated {
+                    link.press({ .edit(id: $0, chat: item.id, .delete) }) { problem in
+                        if let problem { self.onNotice?(problem) }
+                        else if self.shown?.thread == item.id { self.openThread(nil) }
+                    }
+                }
+            }
+        }
+        return menu
     }
 
     // MARK: Terminals
@@ -239,7 +467,10 @@ final class RemoteProjectView: FlippedDrawnView {
         on(DistributedNotificationCenter.default(), [PrivateLockController.screenLockedNotification, PrivateLockController.screensaverStartedNotification])
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification])
     }
-    isolated deinit { sources.forEach { $0.0.removeObserver($0.1) } }
+    isolated deinit {
+        sources.forEach { $0.0.removeObserver($0.1) }
+        remoteObservers.forEach(NotificationCenter.default.removeObserver)
+    }
 
     private func terminalScope(_ shown: Shown) -> TerminalPanel.Scope {
         let page = TerminalPanel.Page(machine: shown.machine, id: shown.isPlain ? shown.thread : shown.project)
@@ -363,9 +594,11 @@ final class RemoteProjectView: FlippedDrawnView {
         machineChip.toolTip = "This chat\u{2019}s agent and files are on \(name)."
         setAccessibilityLabel("\(title), on \(name)")
         coordinator.tint = nil
-        coordinator.show(.init(machine: shown.machine, project: shown.project, chat: shown.thread, isCoordinator: false, isNew: shown.isNew), link: link)
+        coordinator.show(.init(machine: shown.machine, project: shown.project, chat: shown.thread, isCoordinator: false, isNew: shown.isNew, goesOnFrom: shown.goesOnFrom), link: link)
         thread.show(nil, link: nil)
         list.show([])
+        list.showArtifacts([])
+        contextView.show(machine: nil, project: nil, link: nil)
         folderButton.title = coordinator.folder?.name ?? "No Folder"
         banner.show(link: link, name: name, machine: machine)
         needsLayout = true
@@ -514,6 +747,20 @@ final class RemoteProjectView: FlippedDrawnView {
             terminalButton.frame = NSRect(x: x, y: 14, width: 28, height: 28)
             buttonWidth = chatRight - 16 - x
         } else { terminalButton.frame = .zero }
+        projectMenuButton.isHidden = !showsChat || isAlone
+        if !projectMenuButton.isHidden {
+            let x = chatRight - 14 - (buttonWidth == 0 ? 0 : buttonWidth + 6) - 28
+            projectMenuButton.frame = NSRect(x: x, y: 14, width: 28, height: 28)
+            buttonWidth = chatRight - 16 - x
+        }
+        let showUsage = showsChat && !isMachine && usageButton.hasUsage
+        usageButton.isHidden = !showUsage
+        if showUsage {
+            let uw = usageButton.preferredWidth
+            let x = chatRight - 14 - (buttonWidth == 0 ? 0 : buttonWidth + 8) - uw
+            usageButton.frame = NSRect(x: x, y: 16, width: uw, height: 24)
+            buttonWidth = chatRight - 16 - x
+        }
         let room = max(40, chatRight - 52 - 20 - buttonWidth)
         let nameWidth = min(ceil(nameLabel.attributedStringValue.size().width) + 6, room * 0.6)
         nameLabel.frame = NSRect(x: 52, y: 16, width: nameWidth, height: 24)
@@ -540,24 +787,58 @@ final class RemoteProjectView: FlippedDrawnView {
         terminal.frame = NSRect(x: 0, y: bounds.height - below, width: chatRight, height: below)
         coordinator.isHidden = !showsChat || isMachine
         coordinator.frame = NSRect(x: 0, y: top, width: chatRight, height: max(0, bounds.height - top - below))
-        let isThreadOpen = !isAlone && shown?.thread != nil
-        backButton.isHidden = !showsPanel || (!isThreadOpen && !isNarrow)
-        threadLogo.isHidden = !showsPanel || threadLogo.logo == nil
-        threadLabel.isHidden = !showsPanel
-        list.isHidden = !showsPanel || isThreadOpen
+        let isThreadOpen = !isAlone && shown?.thread != nil && panelTab == .threads
+        let showsTabs = showsPanel && !isThreadOpen
+        backButton.isHidden = !showsPanel || (!isThreadOpen && !(isNarrow && panelTab == .threads))
+        threadLogo.isHidden = !isThreadOpen || threadLogo.logo == nil
+        threadLabel.isHidden = !isThreadOpen
+        threadsTab.isHidden = !showsTabs
+        contextTab.isHidden = !showsTabs
+        newThreadButton.isHidden = !showsTabs || link?.isOn != true
+        threadMenuButton.isHidden = !isThreadOpen
+        threadUsageButton.isHidden = !isThreadOpen || !threadUsageButton.hasUsage
+        list.isHidden = !showsPanel || isThreadOpen || panelTab != .threads
+        contextView.isHidden = !showsPanel || isThreadOpen || panelTab != .context
+        newThreadCard.isHidden = !showsPanel || isThreadOpen || panelTab != .threads || !showsNewThread
         thread.isHidden = !showsPanel || !isThreadOpen
         guard showsPanel else { return }
         var x = panelX + 12
         if !backButton.isHidden { backButton.frame = NSRect(x: x, y: 14, width: 28, height: 28); x += 34 }
-        if !threadLogo.isHidden { threadLogo.frame = NSRect(x: x, y: 19, width: 18, height: 18); x += 26 }
-        threadWorksChip.isCompact = true
-        threadWorksChip.isHidden = !threadWorksChip.hasMachines || !showsPanel || !isThreadOpen
-        let chipRoom = threadWorksChip.isHidden ? 0 : AgentMachineChip.compactWidth + 6
-        threadWorksChip.frame = NSRect(x: bounds.width - 16 - AgentMachineChip.compactWidth, y: 16, width: AgentMachineChip.compactWidth, height: AgentMachineChip.height)
-        threadLabel.frame = NSRect(x: x, y: 19, width: max(0, bounds.width - x - 16 - chipRoom), height: 18)
-        let panel = NSRect(x: panelX, y: top, width: bounds.width - panelX, height: max(0, bounds.height - top))
+        if showsTabs {
+            threadsTab.frame = NSRect(x: x, y: 13, width: threadsTab.preferredWidth, height: 30)
+            x += threadsTab.preferredWidth + 16
+            contextTab.frame = NSRect(x: x, y: 13, width: contextTab.preferredWidth, height: 30)
+            newThreadButton.frame = NSRect(x: bounds.width - 14 - 28, y: 14, width: 28, height: 28)
+        } else {
+            if !threadLogo.isHidden { threadLogo.frame = NSRect(x: x, y: 19, width: 18, height: 18); x += 26 }
+            var rightEdge = bounds.width - 14
+            if !threadMenuButton.isHidden {
+                threadMenuButton.frame = NSRect(x: rightEdge - 28, y: 14, width: 28, height: 28)
+                rightEdge -= 32
+            }
+            if !threadUsageButton.isHidden {
+                let uw = threadUsageButton.preferredWidth
+                threadUsageButton.frame = NSRect(x: rightEdge - uw, y: 16, width: uw, height: 24)
+                rightEdge -= uw + 6
+            }
+            threadWorksChip.isCompact = true
+            threadWorksChip.isHidden = !threadWorksChip.hasMachines || !showsPanel || !isThreadOpen
+            if !threadWorksChip.isHidden {
+                threadWorksChip.frame = NSRect(x: rightEdge - AgentMachineChip.compactWidth, y: 16, width: AgentMachineChip.compactWidth, height: AgentMachineChip.height)
+                rightEdge -= AgentMachineChip.compactWidth + 6
+            }
+            threadLabel.frame = NSRect(x: x, y: 19, width: max(0, rightEdge - x - 6), height: 18)
+        }
+        var panelTop = top
+        if !newThreadCard.isHidden {
+            let h = newThreadCard.preferredHeight
+            newThreadCard.frame = NSRect(x: panelX + 12, y: panelTop + 8, width: max(120, bounds.width - panelX - 24), height: h)
+            panelTop += h + 12
+        }
+        let panel = NSRect(x: panelX, y: panelTop, width: bounds.width - panelX, height: max(0, bounds.height - panelTop))
         list.frame = panel
-        thread.frame = panel
+        contextView.frame = NSRect(x: panelX, y: top, width: bounds.width - panelX, height: max(0, bounds.height - top))
+        thread.frame = NSRect(x: panelX, y: top, width: bounds.width - panelX, height: max(0, bounds.height - top))
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -618,14 +899,18 @@ final class RemoteMachineChip: FlippedDrawnView {
     }
 }
 
-/// The threads of a project on another Mac: the threads panel's own headings and rows, to look at and open.
-final class RemoteThreadList: FlippedView {
+/// The threads of a project on another Mac: the threads panel's own headings, search, artifacts and rows, to look at, manage and open.
+final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
+    private let searchBox = ProjectSearchBox(frame: .zero)
     private let scroll = NSScrollView()
     private let document = FlippedView()
     private let empty = SettingsText.wrapping(ScribbleLabels.body("Threads the coordinator starts show up here.", size: 12.5))
     private(set) var rows: [ProjectThreadsRowView] = []
     private var headings: [ProjectThreadsHeadingView] = []
+    private var artifactButtons: [NSButton] = []
     private var threads: [RemoteThread] = []
+    private var artifacts: [RemoteArtifactItem] = []
+    private var query = ""
     private var folded: Set<ProjectThreadsModel.Group> = [.resolved]
     /// The person folded or unfolded Resolved.
     private var choseResolved = false
@@ -635,17 +920,26 @@ final class RemoteThreadList: FlippedView {
     private var ringed: Set<String> = []
     var onOpen: ((UUID) -> Void)?
     var onChip: ((ProjectThreadsRowView.Chip) -> Void)?
+    var onOpenArtifact: ((RemoteArtifactItem) -> Void)?
+    var rowMenu: ((RemoteThread) -> NSMenu?)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.remote.page.threadList", label: "Threads")
+        searchBox.field.delegate = self
+        searchBox.onClear = { [weak self] in
+            guard let self else { return }
+            self.searchBox.field.stringValue = ""
+            self.query = ""
+            self.rebuild()
+        }
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         scroll.documentView = document
         empty.alignment = .center
-        [scroll, empty].forEach(addSubview)
+        [searchBox, scroll, empty].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -656,18 +950,53 @@ final class RemoteThreadList: FlippedView {
         rebuild()
     }
 
+    func showArtifacts(_ items: [RemoteArtifactItem]) {
+        guard items != artifacts else { return }
+        artifacts = items
+        rebuild()
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        query = searchBox.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        rebuild()
+    }
+
     private func rebuild() {
         pieces.forEach { $0.removeFromSuperview() }
         pieces = []
+        artifactButtons.forEach { $0.removeFromSuperview() }
+        artifactButtons = []
         var oldRows = rows
         rows = []
         headings = []
-        let model = ProjectThreadsModel(rows: threads.map { RemoteIn.row($0, isSelected: false) })
+
+        if !artifacts.isEmpty && query.isEmpty {
+            let heading = ScribbleLabels.body("Artifacts", size: 11.5, swatch: .inkSecondary, weight: .semibold)
+            pieces.append(heading)
+            for (index, item) in artifacts.prefix(8).enumerated() {
+                let button = RemoteListArtifactButton(item: item, identifier: "aere.remote.page.artifact.\(index)") { [weak self] in
+                    self?.onOpenArtifact?(item)
+                }
+                artifactButtons.append(button)
+                pieces.append(button)
+            }
+        }
+
+        let needle = query.lowercased()
+        let shown = needle.isEmpty ? threads : threads.filter {
+            $0.title.lowercased().contains(needle)
+                || ($0.label?.lowercased().contains(needle) ?? false)
+                || $0.agentName.lowercased().contains(needle)
+                || $0.line.lowercased().contains(needle)
+                || ($0.branch?.lowercased().contains(needle) ?? false)
+        }
+        let byID = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let model = ProjectThreadsModel(rows: shown.map { RemoteIn.row($0, isSelected: false) })
         for group in ProjectThreadsModel.Group.allCases {
             let inGroup = model.rows(in: group)
             guard !inGroup.isEmpty else { continue }
-            // Resolved opens by itself when it is all there is, as in the panel here.
-            let isFolded = folded.contains(group) && (group != .resolved || choseResolved || model.rows.contains { $0.group != .resolved })
+            // Resolved opens by itself when it is all there is, or while searching.
+            let isFolded = needle.isEmpty && folded.contains(group) && (group != .resolved || choseResolved || model.rows.contains { $0.group != .resolved })
             let heading = ProjectThreadsHeadingView()
             heading.configure(group: group, count: inGroup.count, folded: isFolded)
             heading.onPress = { [weak self] in
@@ -685,31 +1014,65 @@ final class RemoteThreadList: FlippedView {
                 let view = oldRows.popLast() ?? ProjectThreadsRowView()
                 var ring = ProjectThreadsRowView.Ring.none
                 if row.group == .needsYou { ring = ringed.insert(row.question ?? row.id.key.uuidString).inserted ? .play : .still }
-                view.configure(row, identifier: "aere.remote.page.row.\(rows.count)", query: "", ring: ring)
+                view.configure(row, identifier: "aere.remote.page.row.\(rows.count)", query: query, ring: ring)
                 view.onOpen = { [weak self] in self?.onOpen?(row.id.key) }
                 view.onChip = { [weak self] chip in self?.onChip?(chip) }
+                view.menuProvider = byID[row.id.key].map { item in { [weak self] in self?.rowMenu?(item) } }
                 rows.append(view)
                 pieces.append(view)
             }
         }
         pieces.forEach(document.addSubview)
-        empty.isHidden = !threads.isEmpty
+        empty.stringValue = needle.isEmpty ? "Threads the coordinator starts show up here." : "Nothing matches \u{201C}\(query)\u{201D}."
+        empty.isHidden = !shown.isEmpty
+        searchBox.isHidden = threads.isEmpty && query.isEmpty
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        scroll.frame = bounds
+        let searchTop: CGFloat = searchBox.isHidden ? 0 : 42
+        searchBox.frame = NSRect(x: 12, y: 6, width: max(60, bounds.width - 24), height: 30)
+        scroll.frame = NSRect(x: 0, y: searchTop, width: bounds.width, height: max(0, bounds.height - searchTop))
         let width = scroll.contentSize.width
         var y: CGFloat = 6
         for piece in pieces {
-            let height = (piece as? ProjectThreadsRowView).map { ProjectThreadsRowView.height(for: $0.row, width: width) } ?? ProjectThreadsHeadingView.height
-            piece.frame = NSRect(x: 0, y: y, width: width, height: height)
+            let height: CGFloat
+            if let row = piece as? ProjectThreadsRowView {
+                height = ProjectThreadsRowView.height(for: row.row, width: width)
+            } else if piece is RemoteListArtifactButton {
+                height = 28
+            } else if piece is NSTextField {
+                height = 22
+            } else {
+                height = ProjectThreadsHeadingView.height
+            }
+            piece.frame = NSRect(x: piece is NSTextField || piece is RemoteListArtifactButton ? 12 : 0, y: y,
+                                 width: piece is NSTextField || piece is RemoteListArtifactButton ? max(40, width - 24) : width, height: height)
             y += height
         }
         document.frame = NSRect(x: 0, y: 0, width: width, height: max(y + 12, scroll.contentSize.height))
-        empty.frame = NSRect(x: 30, y: 60, width: max(0, bounds.width - 60), height: 40)
+        empty.frame = NSRect(x: 30, y: searchTop + 60, width: max(0, bounds.width - 60), height: 40)
     }
+}
+
+private final class RemoteListArtifactButton: NSButton {
+    private let onPress: () -> Void
+    init(item: RemoteArtifactItem, identifier: String, onPress: @escaping () -> Void) {
+        self.onPress = onPress
+        super.init(frame: .zero)
+        isBordered = false
+        alignment = .left
+        font = AereTheme.nsBodyFont(size: 12.5, weight: .medium)
+        contentTintColor = AereTheme.Swatch.ink.nsColor
+        title = "a\(item.number) \u{00B7} \(item.title)"
+        lineBreakMode = .byTruncatingTail
+        target = self
+        action = #selector(pressed)
+        ScribbleLabels.identify(self, identifier, label: title)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    @objc private func pressed() { onPress() }
 }
 
 /// "Mac mini isn't reachable · This is how it looked at 4:12 PM."

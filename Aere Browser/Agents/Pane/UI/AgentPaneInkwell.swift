@@ -49,6 +49,19 @@ final class AgentInkwellButton: FlippedDrawnView {
         superview?.needsLayout = true
     }
 
+    /// Shows remote usage from another Mac (`RemoteUsage`).
+    func show(remote usage: RemoteUsage?, limits: RemoteUsage?) {
+        let shows = AgentInkwell.hasSomethingToShow(remote: usage, limits: limits)
+        let next = shows ? usage?.full : nil
+        guard shows != hasUsage || next != fraction else { return }
+        hasUsage = shows
+        fraction = next
+        isHidden = !shows
+        setAccessibilityValue(text)
+        needsDisplay = true
+        superview?.needsLayout = true
+    }
+
     var text: String { fraction.map { AgentInkwell.percent($0) } ?? "Usage" }
     private var font: NSFont { AereTheme.nsBodyFont(size: 11.5, weight: .semibold) }
     /// The whole pill: the ring and its words.
@@ -117,6 +130,54 @@ enum AgentInkwell {
     /// The agent reported something the ring and its menu can show.
     static func hasSomethingToShow(_ usage: AgentChatUsage) -> Bool {
         usage.contextFraction != nil || usage.hasLimits || usage.cost != nil || usage.lastTurn != nil || usage.chatTotal != nil
+    }
+
+    /// Remote usage reported something worth showing.
+    static func hasSomethingToShow(remote usage: RemoteUsage?, limits: RemoteUsage?) -> Bool {
+        usage?.full != nil || usage?.reply != nil || usage?.whole != nil || usage?.spent != nil || usage?.atRates != nil
+            || limits?.limits.contains(where: { !$0.meters.isEmpty }) == true || limits?.needsSignIn == true
+    }
+
+    /// Inkwell menu rows for a remote chat on another Mac.
+    static func items(remote usage: RemoteUsage?, limits: RemoteUsage?, agent: String, details: Bool, span: RemoteUsage.Span = .reply, now: Date = Date()) -> [AgentPaneMenuItem] {
+        var items: [AgentPaneMenuItem] = []
+        if let full = usage?.full {
+            items.append(.heading("Context"))
+            items.append(.meter("aere.agentPane.usage.context", "Context window", value: "\(percent(full)) full", fraction: full, tone: tone(full)))
+        }
+        if let limits, !limits.limits.isEmpty {
+            for pool in limits.limits where !pool.meters.isEmpty {
+                items.append(.heading(pool.name ?? limits.plan ?? "Limits"))
+                for meter in pool.meters {
+                    let parts = [meter.line(now), meter.resets(now)].compactMap { $0 }.filter { !$0.isEmpty }
+                    let tone: AereTheme.Swatch = switch meter.tone(now) {
+                    case .out: .accent
+                    case .low: .warningText
+                    case .calm: .ink
+                    }
+                    items.append(.meter("aere.agentPane.usage.\(pool.id).\(meter.id)", meter.name, value: parts.joined(separator: " · "), fraction: meter.used, tone: tone))
+                }
+            }
+        } else if limits?.isComing == true {
+            items.append(.note("Asking \(agent) for limits…"))
+        } else if limits?.needsSignIn == true {
+            items.append(.note("Sign in to \(agent) on that Mac to see limits."))
+        }
+        if let spent = usage?.spent {
+            items.append(.heading("Spent"))
+            items.append(.meter("aere.agentPane.usage.cost", "This chat", value: spent, fraction: nil, tone: .ink))
+        }
+        if let usage {
+            let shown = usage.span(span).flatMap { usage.tokens($0) }
+            if (shown != nil || usage.days != nil) && usage.hasDetails {
+                items += AgentPaneMenuItem.fold(detailsID, "Tokens", value: shown.map { count($0.total) } ?? "", isOpen: details, usage: usage, span: span)
+            } else {
+                if let shown { items.append(.meter("aere.agentPane.usage.total", "Tokens", value: count(shown.total), fraction: nil, tone: .ink)) }
+                if let price = usage.atRates { items.append(.meter("aere.agentPane.usage.atRates", "This chat at API rates", value: price, fraction: nil, tone: .ink)) }
+            }
+        }
+        if items.isEmpty { items.append(.note("No usage reported by \(agent) yet.")) }
+        return items
     }
 
     /// Ink up to 80 %, orange from 80 %, red from 95 % (or a limit reached).

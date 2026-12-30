@@ -186,7 +186,7 @@ final class RemoteHostConnection {
                 self?.send(.folders(id: id, folders))
             }
         case .projectSettings(let id, let project):
-            guard isPhone, id.count <= 100 else { return }
+            guard id.count <= 100 else { return }
             followAgents()
             Task { @MainActor [weak self] in
                 let settings = await RemoteHostProjectSettings.look(at: project)
@@ -195,7 +195,7 @@ final class RemoteHostConnection {
                 if let settings { self?.sayPictures(of: settings) }
             }
         case .media(let id, let key, let ask):
-            guard isPhone, id.count <= 100 else { return }
+            guard id.count <= 100 else { return }
             guard watched.contains(key), lookings < Self.maxLookings else { return send(.media(id: id, RemoteMedia(.offline))) }
             lookings += 1
             Task { @MainActor [weak self] in
@@ -204,7 +204,7 @@ final class RemoteHostConnection {
                 self?.send(.media(id: id, media))
             }
         case .artifact(let id, let key, let ask):
-            guard isPhone, id.count <= 100 else { return }
+            guard id.count <= 100 else { return }
             guard watched.contains(key) || RemoteHostArtifacts.isList(key), lookings < Self.maxLookings else { return send(.artifact(id: id, RemoteArtifact(.later))) }
             lookings += 1
             Task { @MainActor [weak self] in
@@ -217,14 +217,12 @@ final class RemoteHostConnection {
                 send(.artifact(id: id, artifact))
             }
         case .file(let id, let part):
-            guard isPhone, id.count <= 100, let device, host?.isStillAllowed(device) == true else { return }
+            guard id.count <= 100, let device, host?.isStillAllowed(device) == true else { return }
             send(.file(id: id, RemoteHostFiles.shared.take(part, from: device)))
         case .usage:
-            guard isPhone else { return }
             askedForUsage = Date()
             Task { await RemoteHostUsage.askAgents() }
         case .notes(let follows):
-            guard isPhone else { return }
             followsNotes = follows
             saidNotes = nil
             sayNotes()
@@ -244,7 +242,7 @@ final class RemoteHostConnection {
                 self?.send(.keyChanged(id: id, answer))
             }
         case .note(let id, let owner, let file):
-            guard isPhone, id.count <= 100 else { return }
+            guard id.count <= 100 else { return }
             send(.note(id: id, text: RemoteHostNotes.text(of: file, owner: owner)))
         case .plugins(let agent):
             guard isPhone else { return }
@@ -498,7 +496,7 @@ final class RemoteHostConnection {
     }
 
     private func sayArtifacts() {
-        guard isPhone, let now = RemoteHostArtifacts.lists() else { return }
+        guard let now = RemoteHostArtifacts.lists() else { return }
         for (project, items) in now where saidArtifacts[project] != items { send(.artifacts(project: project, items)) }
         saidArtifacts = now
     }
@@ -512,13 +510,12 @@ final class RemoteHostConnection {
     /// All of a chat, or its end where the device asked for that.
     func send(chat: RemoteChat) {
         var chat = ends[chat.id].map { chat.ending($0) } ?? chat
-        if isPhone { chat.sizes = RemoteHostMedia.shared.sizes(in: chat) }
+        chat.sizes = RemoteHostMedia.shared.sizes(in: chat)
         send(.chat(chat))
     }
 
     /// What can be picked for a chat it looks at.
     func sayOptions(of key: UUID) {
-        guard isPhone else { return }
         // Asleep: nothing until it is awake.
         guard case .live(let chat) = RemoteHostChats.find(key) else { return say([], of: "", in: key) }
         say(chat.shownOptions, of: chat.choice.kind.rawValue, in: key)
@@ -527,7 +524,7 @@ final class RemoteHostConnection {
 
     /// And for the next chat with each agent that is ready here.
     func sayOptionsOfNewChats() {
-        guard isPhone, device != nil else { return }
+        guard device != nil else { return }
         for agent in RemoteHostProjects.agents ?? [] {
             guard let kind = AgentPaneAgentKind(rawValue: agent.kind) else { continue }
             say(AgentPaneOptionsMemory.predicted(for: kind, mustAsk: true), of: agent.kind, in: nil, isComing: RemoteHostOptions.asking.contains(kind))
@@ -554,7 +551,7 @@ final class RemoteHostConnection {
 
     /// How full a chat is that it looks at, and its tokens.
     func sayUsage(of key: UUID) {
-        guard isPhone, case .live(let chat) = RemoteHostChats.find(key) else { return }
+        guard case .live(let chat) = RemoteHostChats.find(key) else { return }
         let agent = chat.choice.kind.rawValue
         var usage = AgentInkwell.report(chat.usage, of: agent, chat: key)
         usage.full = chat.usage.contextFraction.map(RemoteUsageText.inSteps)
@@ -563,7 +560,6 @@ final class RemoteHostConnection {
 
     /// The limits of every agent that is ready here, and of those whose chats it looks at: one that was signed out meanwhile isn't ready.
     func sayLimits() {
-        guard isPhone else { return }
         let chats = watched.compactMap { key in if case .live(let chat) = RemoteHostChats.find(key) { chat.choice.kind.rawValue } else { nil } }
         for agent in Set((RemoteHostProjects.agents ?? []).map(\.kind) + chats) {
             if let usage = AgentPaneAgentKind(rawValue: agent).flatMap(RemoteHostUsage.limits) ?? (askedForUsage == nil ? nil : RemoteUsage(agent: agent)) { say(usage) }
@@ -621,7 +617,7 @@ final class RemoteHostConnection {
 
     /// Each once, as soon as it is here.
     func sayKitPictures(_ new: [RemoteKitPicture] = []) {
-        guard isPhone, device != nil else { return }
+        guard device != nil else { return }
         awaitedPictures.formUnion(new.compactMap(\.key))
         awaitedPictures.subtract(saidPictures)
         for key in awaitedPictures.sorted() {

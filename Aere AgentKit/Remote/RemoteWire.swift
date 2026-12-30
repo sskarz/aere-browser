@@ -645,11 +645,15 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var signIns: [RemoteSignInOffer]?
     /// The agents whose plugins and skills a phone can see and change (`RemoteRequest.plugins`), whether they are on that Mac or not.
     public var pluginAgents: [RemoteAgent]?
+    /// This host also answers desktop Macs for options, commands, usage, project settings, notes, artifacts, media and files
+    /// (earlier Mac hosts answered only phones for these).
+    public var macSharesAll: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
                 keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
                 showsArtifacts: Bool? = nil, listsArtifacts: Bool? = nil, setsUpProjects: Bool? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil,
-                switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, takesFolders: Bool? = nil, changesDesigns: Bool? = nil, pluginAgents: [RemoteAgent]? = nil) {
+                switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, takesFolders: Bool? = nil, changesDesigns: Bool? = nil, pluginAgents: [RemoteAgent]? = nil, macSharesAll: Bool? = nil) {
+        self.macSharesAll = macSharesAll
         self.takesFolders = takesFolders
         self.changesDesigns = changesDesigns
         self.takesFreeModes = takesFreeModes
