@@ -140,6 +140,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { password.reasons.count == 1 && !controller.isShowingRemoteProject }
         XCTAssertEqual(password.reasons, ["open Mac mini here"])
         XCTAssertFalse(controller.isShowingRemoteProject, "the page goes again")
+        _ = await waitUntil(timeout: 1) { RemoteHostGrants.shared.asking != nil }
         XCTAssertNil(RemoteHostGrants.shared.asking)
         XCTAssertTrue(there.list.isEmpty)
 
@@ -186,7 +187,9 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 10) { link.terminals.first?.isBusy == true }
         XCTAssertTrue(controller.perform(.closeTab))
         XCTAssertEqual(there.list.count, 1, "not without an answer")
-        try XCTUnwrap(ItemDeleteConfirm.last).confirm()
+        let question = try XCTUnwrap(ItemDeleteConfirm.last)
+        XCTAssertTrue(question.questionLabel.stringValue.hasPrefix("End sleep?"), question.questionLabel.stringValue)
+        question.confirm()
         _ = await waitUntil(timeout: 5) { there.list.isEmpty }
         XCTAssertTrue(there.list.isEmpty)
 
@@ -198,6 +201,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(there.list.isEmpty)
         _ = await waitUntil(timeout: 5) { if case .asks? = try? panel().source.obstacle { true } else { false } }
         XCTAssertEqual(try panel().source.obstacle, .asks(name: "Mac mini", isAsked: false, saidNo: false))
+        _ = await waitUntil(timeout: 1) { RemoteHostGrants.shared.asking != nil }
         XCTAssertNil(RemoteHostGrants.shared.asking, "only the person asks again")
     }
 

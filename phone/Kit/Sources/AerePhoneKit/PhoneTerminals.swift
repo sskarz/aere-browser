@@ -167,6 +167,8 @@ public final class PhoneTerminals {
     @ObservationIgnored private var asksByItself = true
     /// A new one is wanted as soon as nothing is in the way.
     @ObservationIgnored private var wantsNew = true
+    /// The last one is over, and the page hasn't gone yet.
+    @ObservationIgnored private var isOver = false
     @ObservationIgnored private var closers: [(id: UUID, reader: RemoteTerminalReader)] = []
 
     public init(_ link: PhoneLink, _ scope: Scope = Scope()) {
@@ -234,7 +236,7 @@ public final class PhoneTerminals {
         if case .asks(_, true) = obstacle { asksByItself = false }
         // The yes was taken back, and that Mac ended all there were: with the next one it begins anew.
         if case .asks = obstacle, !wantsNew {
-            wantsNew = true
+            (wantsNew, isOver) = (true, false)
             open.keys.forEach(drop)
             (selected, pending, kept, listed) = (nil, [], [], [:])
         }
@@ -255,6 +257,7 @@ public final class PhoneTerminals {
         open.values.forEach { $0.takeUp() }
         // The line was gone before that Mac heard it.
         for id in closing where !closers.contains(where: { $0.id == id && $0.reader.isOn }) { sayClose(id) }
+        goIfOver()
     }
 
     /// What `refresh` looks at.
@@ -307,8 +310,9 @@ public final class PhoneTerminals {
 
     public func select(_ id: UUID) { if shown.contains(where: { $0.id == id }) { selected = id } }
 
-    /// The person closed it: what runs in it ends.
+    /// The person closed it: what runs in it ends. (A question about it may still stand over a page that was locked meanwhile.)
     public func close(_ id: UUID) {
+        guard isUnlocked else { return }
         if let there = open[id], there.reader.isOn {
             there.reader.close()
             holdOn(to: there.reader, of: id)
@@ -361,9 +365,18 @@ public final class PhoneTerminals {
     private func emptied() {
         Task { [weak self, second = link.second] in
             try? await Task.sleep(for: .seconds(0.3 * second))
-            guard let self, selected == nil else { return }
-            if obstacle == nil { onEmpty?() } else { wantsNew = true }
+            // (With a yes taken back it began anew already.)
+            guard let self, !wantsNew else { return }
+            isOver = true
+            goIfOver()
         }
+    }
+
+    /// Locked or without the line it waits: whoever closed the last one didn't ask for another.
+    private func goIfOver() {
+        guard isOver, obstacle == nil else { return }
+        isOver = false
+        if selected == nil { onEmpty?() }
     }
 
     fileprivate func refused(_ id: UUID, _ why: RemoteBytesProblem) {

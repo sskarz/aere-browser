@@ -28,6 +28,8 @@ struct TerminalPage: View {
     @State private var isThere = false
     @State private var hasControl = false
     @State private var ending: RemoteTerminal?
+    /// One came in front while something was in the way.
+    @State private var wantsKeyboard = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var isCalm
@@ -98,7 +100,10 @@ struct TerminalPage: View {
             if app.terminals[page] === terminals { app.terminals[page] = nil }
         }
         .onChange(of: terminals.changes, initial: true) { terminals.refresh() }
+        .onChange(of: obstacle == nil) { if terminals.obstacle != nil { ending = nil } else if wantsKeyboard { takeKeyboard() } }
         .onChange(of: phase) {
+            // (Its question names what runs there.)
+            if phase != .active { ending = nil }
             if phase == .background {
                 wasAway = true
                 Keyboard.putAway()
@@ -122,7 +127,10 @@ struct TerminalPage: View {
     private func takeKeyboard() {
         hasControl = false
         guard app.fillsPage else { return }
-        Task { if isThere, terminals.obstacle == nil { screen?.focus() } }
+        Task {
+            wantsKeyboard = isThere && terminals.obstacle != nil
+            if isThere, !wantsKeyboard { screen?.focus() }
+        }
     }
 
     private func unlock() {

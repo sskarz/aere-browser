@@ -143,6 +143,33 @@ final class PhoneTerminalTests: XCTestCase {
         XCTAssertTrue(terminals.shown.isEmpty)
     }
 
+    /// The last one is closed and the phone locked at once: that isn't a yes taken back, so nothing new starts there.
+    @MainActor func testClosedAndLockedAtOnce() async throws {
+        let macs = PhoneDemo.macs(), link = macs.links[0]
+        macs.wake()
+        await wait("the Mac") { link.hasTerminal && link.isFresh }
+        let page = Page(PhoneTerminals(link)), terminals = page.terminals
+        terminals.unlock()
+        await wait("one there") { page.turn(); return link.terminals.count == 1 && page.text.contains("%") }
+        let first = try XCTUnwrap(terminals.selected)
+        // Nobody closes one on a locked page.
+        terminals.lock()
+        terminals.close(first)
+        XCTAssertEqual(terminals.selected, first)
+        terminals.unlock()
+        terminals.close(first)
+        terminals.lock()
+        macs.sleep()
+        try? await Task.sleep(for: .seconds(0.5 * link.second))
+        XCTAssertFalse(page.isEmpty, "it goes when somebody is there")
+        macs.wake()
+        await wait("the line again") { link.isFresh && link.grants != nil }
+        terminals.unlock()
+        await wait("the page goes") { page.turn(); return page.isEmpty }
+        XCTAssertNil(terminals.selected)
+        await wait("closed there") { page.turn(); return link.terminals.isEmpty }
+    }
+
     /// A Mac that says no, takes its yes back, or doesn't know terminals.
     @MainActor func testWhatStandsInTheWay() async throws {
         let mac = FakeMac(), keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey(), kept = PhoneMac(mac.link)
