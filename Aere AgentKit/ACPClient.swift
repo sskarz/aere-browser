@@ -438,9 +438,10 @@ public actor ACPClient: AgentChatClient {
 
     public func sessionWorkingDirectory() async -> String? { sessionCwd }
 
-    /// `session/resume` of the session that is open: the same program goes on with what was said, and with these folders. (No agent can
-    /// resume one that nothing was said in: that one gives way to a new one.) The agent may start it on its own defaults, so what the
-    /// person picked is set again before anyone hears of it.
+    /// `session/resume` of the session that is open: the same program goes on with what was said, and with these folders. Claude Code can't
+    /// resume one that nothing was said in: that one gives way to a new one. It is asked first all the same, because Antigravity can, and
+    /// never lets go of a folder that a session began with (`session/new`), not even in a new process. The agent may start it on its own
+    /// defaults, so what the person picked is set again before anyone hears of it.
     public func changeFolders(_ folders: [URL]) async throws -> AgentChatFolderChange {
         guard let info, let earlier = sessionID, let sessionCwd, var options = sessionOptions else {
             throw AgentChatError.notReady("The chat hasn't started yet.")
@@ -463,11 +464,17 @@ public actor ACPClient: AgentChatClient {
             if !configOptions.isEmpty { continuation.yield(.configOptions(paidOptions)) }
         }
         var newID: String?
-        let object: [String: Any]
-        if isSessionWritten {
-            params["sessionId"] = earlier
-            object = try await sessionCall("session/resume", params)?.object ?? [:]
-        } else {
+        var object: [String: Any] = [:]
+        var goesOn = info.changesFolders
+        if goesOn {
+            do {
+                object = try await sessionCall("session/resume", params.merging(["sessionId": earlier]) { $1 })?.object ?? [:]
+            } catch {
+                guard !isSessionWritten else { throw error }
+                goesOn = false
+            }
+        }
+        if !goesOn {
             object = try await sessionCall("session/new", params)?.object ?? [:]
             guard let id = object["sessionId"] as? String, !id.isEmpty else {
                 throw AgentChatError.protocolError("The agent didn't return a session id.")

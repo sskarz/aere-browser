@@ -47,6 +47,20 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    /// Antigravity can go on from it all the same, and has to: it never lets go of a folder that a session began with.
+    func testAnAgentThatCanGoesOnBeforeTheFirstMessage() async throws {
+        let scratch = try makeScratch(), one = try folder("one", in: scratch), store = scratch.path("sessions.json")
+        let (client, log, _) = try await startFake(["--changes-folders", "--resumes-at-once", "--config", "--sessions", store], scratch: scratch, folder: scratch.folder)
+        _ = try await client.setConfigOption("mode", value: "plan")
+        let change = try await client.changeFolders([one])
+        XCTAssertNil(change.sessionID, "no session began with the folder")
+        XCTAssertEqual(change.options.first { $0.id == "mode" }?.currentValue, "plan")
+        try await ask(client, "roots")
+        let has = await waitUntil { log.text.contains("\"additional\": [\"\(one.path)\"]") }
+        XCTAssertTrue(has, log.text)
+        await client.close()
+    }
+
     /// (Review) The mode picked while the agent opens its session anew goes before the one it had, whichever comes to it first.
     func testAModePickedMeanwhileStays() async throws {
         let scratch = try makeScratch(), one = try folder("one", in: scratch)

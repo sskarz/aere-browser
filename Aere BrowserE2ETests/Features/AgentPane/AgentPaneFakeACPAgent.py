@@ -157,7 +157,8 @@ LOAD_ERROR = arg_value("--load-error")
 STRICT_CWD = "--strict-cwd" in args
 # (Agents redesign PR 3) Advertise ACP sessionCapabilities.additionalDirectories; "roots" answers what session/new got.
 # --changes-folders: the same, and session/resume, which takes other roots into the session that is open. As Claude Code's, it knows only a
-# session that was asked something, and it starts on the agent's defaults.
+# session that was asked something, and it starts on the agent's defaults. --resumes-at-once: as Antigravity, any session it has.
+RESUMES_AT_ONCE = "--resumes-at-once" in args
 CHANGES_FOLDERS = "--changes-folders" in args
 ADDITIONAL_DIRS = CHANGES_FOLDERS or "--additional-dirs" in args
 # (Project instructions) --takes-instructions acp|antigravity: advertise ACP sessionCapabilities.systemPrompt, or
@@ -986,7 +987,7 @@ def acp_main():
                 state["values"]["mode"] = "bypassPermissions"
             acp_load(msg)
         elif method == "session/resume" and CHANGES_FOLDERS:
-            if not state.get("was_asked") or msg["params"].get("sessionId") != state["session"]:
+            if not (state.get("was_asked") or RESUMES_AT_ONCE) or msg["params"].get("sessionId") != state["session"]:
                 send({"id": msg["id"], "error": {"code": -32002, "message": "Resource not found"}})
                 continue
             state["cwd"], state["roots"] = msg["params"].get("cwd"), msg["params"].get("additionalDirectories")

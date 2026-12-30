@@ -66,8 +66,9 @@ names in code; plain-language settings; anything missing is set up for the perso
   gives the agent the whole list as it is now, `AgentChatClient.changeFolders`, in the agent's own way:
   - ACP agents that say they can: `session/resume` with `additionalDirectories`, in the same process. Tried 2026-12-29: Claude Code
     2.1.352 and Antigravity 1.6.5 keep the conversation and read and write there. The answer has the agent's default settings, so the
-    chat's model and mode are set again before anyone sees them. Before the first message there is nothing to resume:
-    `session/new` once more.
+    chat's model and mode are set again before anyone sees them. Before the first message Claude Code
+    has nothing to resume, so it gets `session/new` once more. It is asked to resume first all the same: Antigravity can, and **a folder in
+    its `session/new` stays open to that session for good**, also in a new process and whatever later lists say (1.6.5, tried 2026-12-29).
   - Codex: `runtimeWorkspaceRoots` with the next `turn/start` (0.179.0). It keeps a folder until a list without it comes; then its
     sandbox stops writes there.
   - **Taking a folder out starts an ACP agent's program again** (`closeTakenOutFolders`: the chat rests as soon as the agent doesn't work, and the next message wakes it). A
