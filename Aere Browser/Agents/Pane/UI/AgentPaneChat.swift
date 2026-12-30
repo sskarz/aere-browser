@@ -2855,7 +2855,7 @@ final class AgentPaneChat {
             AgentChatRemoval.noteAgent(choice.kind, deletesSessions: info.canDeleteSessions)
             let server = try launcher.mcpServer(for: handle.id, of: client)
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
-            options.additionalDirectories = workplace.realFolders
+            options.additionalDirectories = workplace.foldersToTell
             options.addedFolders = foldersThere
             options.roleNote = ProjectMCPTools.roleNote(for: handle.id, kind: choice.kind)
             // (Project tools, 2026-12-22) The project's own tools; a chat outside a project gets none.
@@ -6128,7 +6128,7 @@ final class AgentPaneChat {
                 self.noteWhatItStartedFrom(before)
                 let server = try launcher.mcpServer(for: sessionID, of: client)
                 var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
-                options.additionalDirectories = self.workplace.realFolders
+                options.additionalDirectories = self.workplace.foldersToTell
                 options.addedFolders = self.foldersThere
                 options.roleNote = ProjectMCPTools.roleNote(for: sessionID, kind: self.choice.kind)
                 // (Project tools) As the project has them now: one added, changed or turned off while the chat rested counts.

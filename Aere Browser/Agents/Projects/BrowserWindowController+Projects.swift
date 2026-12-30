@@ -472,6 +472,7 @@ extension BrowserWindowController {
             let sourceIsCopy = source.mode == .ownCopy || source.mode == .workbench
             if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path), sourceLives || !sourceIsCopy {
                 place = .sameFolder(folder)
+                place.foldersBehind = source.foldersBehind
             } else if let project = AereProjects.project(spaceID) {
                 let found = await ProjectSpaces.workplaceSaying(for: project)
                 place = found.place
