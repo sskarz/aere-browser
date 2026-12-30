@@ -597,7 +597,10 @@ final class AgentPaneView: ScribbleDrawnView {
         // (One that opens another in its place: it stands there at once, under the picture of the last one, which fades. The next press
         // may already go to it, and the place is never empty, however long the new one takes to draw.)
         let replaced = menuAnchor === anchor ? popUpMenu : nil
-        if let replaced { addSubview(newMenu, positioned: .below, relativeTo: replaced) }
+        if let replaced {
+            newMenu.tookAPlace = true
+            addSubview(newMenu, positioned: .below, relativeTo: replaced)
+        }
         closeMenu(isReplaced: replaced != nil)
         popUpMenu = newMenu
         menuAnchor = anchor

@@ -784,7 +784,13 @@ final class AgentPaneMenuView: FlippedDrawnView {
         rows.filter { [.action, .choice, .toggle, .folder].contains($0.item.kind) && $0.item.isEnabled }
     }
 
-    @objc private func rowPressed(_ sender: AgentPaneMenuRow) { onPick?(sender.item) }
+    /// It opened where another menu was, under the pointer: the second press of a double click there was meant for that one.
+    var tookAPlace = false
+
+    @objc private func rowPressed(_ sender: AgentPaneMenuRow) {
+        if tookAPlace, let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type), event.clickCount > 1 { return }
+        onPick?(sender.item)
+    }
 
     var preferredWidth: CGFloat {
         let tiles = CGFloat(rows.filter { $0.item.kind == .tile }.count)
