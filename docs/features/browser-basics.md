@@ -46,7 +46,7 @@ Printing is in [printing.md](printing.md), downloads in [downloads-menu.md](down
 - **A PDF that is saved is written beside its place first**, under a hidden name, and moved when it is whole. A file it replaces comes back when writing fails.
 - **A link's address never hides the website**: no name and password before it, punycode as in the address bar, and of a name that is too long the end stays. Scripts and Aere's own addresses aren't shown.
 - **A page's title in the menu bar ends with a mark that can't be seen**: Aere finds its own items by their titles, and a website may be called "Close Tab". What is deleted from History leaves the menu bar at once.
-- **On the iPhone** ⌘D does the same with a keyboard. A link's address and the last pages are in its long press and in Library already.
+- **On the iPhone** ⌘D does the same with a keyboard. A finger points at nothing, and the last pages are in Library there.
 - **The selection is read on a pasteboard of our own**, never the person's clipboard.
 
 ## Tests
