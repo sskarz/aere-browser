@@ -162,7 +162,8 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
                        call(#"mcp__aere__resolve_thread {"thread":"t2"}"#, "other"),
                        call(#"mcp__aere__list_artifacts {}"#, "other")]
         XCTAssertEqual(AgentPaneToolText.summary(of: project, dropped: 0), "Worked with the project's threads 2 times, worked on artifacts")
-        XCTAssertEqual(AgentPaneToolText.summary(of: [call(#"mcp__aere__project_setup {}"#, "other")], dropped: 0), "Worked on the project's setup")
+        XCTAssertEqual(AgentPaneToolText.summary(of: [call(#"mcp__aere__project_setup {}"#, "other"), call(#"mcp__aere__list_artifacts {}"#, "other")], dropped: 0),
+                       "Worked on the project's setup, worked on artifacts")
         var failed = AgentPaneActivity(tools: [call("npm test", "execute", .failed, summary: "Run the tests")])
         failed.isRunning = false
         XCTAssertEqual(failed.summary, "Couldn't run the tests", "one failed step isn't counted twice")
