@@ -2,7 +2,7 @@
 //  RemoteUnlock.swift
 //  Aere Browser
 //
-//  (Screen and terminal, 2026-12-29) Whoever sits at this Mac may be somebody else than its owner, and another Mac's terminal is as good as
+//  (Screen and terminal, 2026-12-29) Whoever sits at this Mac may be somebody else than its owner, and another Mac's screen or terminal is as good as
 //  sitting at that one too. So before one opens here macOS asks for Touch ID or the login password, on unless the person turns it off
 //  (Settings, Your Machines). Once for each Mac, for as long as something of it is open here.
 //
@@ -19,7 +19,7 @@ enum RemoteUnlock {
     static func set(_ on: Bool, done: @escaping @MainActor () -> Void) {
         guard !on, isOn else { return keep(on) }
         Task { @MainActor in
-            if await authenticator.authenticate(reason: "open other Macs\u{2019} terminals without asking") == .success { keep(false) }
+            if await authenticator.authenticate(reason: "open other Macs\u{2019} screens and terminals without asking") == .success { keep(false) }
             done()
         }
     }

@@ -18,6 +18,27 @@ extension GeometryProxy {
     }
 }
 
+extension View {
+    /// The bend in this page where it runs from side to side (the phone stands half open like a laptop), and the page's size. The phone's keyboard
+    /// doesn't count: it would cover the bend.
+    func lyingBend(_ found: @escaping (CGRect?, CGSize) -> Void) -> some View {
+        background {
+            Color.clear
+                .onGeometryChange(for: LyingBend.self) { space in
+                    guard #available(iOS 27.1, *) else { return LyingBend(size: space.size) }
+                    return LyingBend(place: space.reservedRegions(kind: .division).map(\.frame).first { $0.width > $0.height && $0.minY > 0 && $0.maxY < space.size.height - 1 }, size: space.size)
+                } action: { found($0.place, $0.size) }
+                .ignoresSafeArea(.keyboard)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private nonisolated struct LyingBend: Equatable, Sendable {
+    var place: CGRect?
+    var size: CGSize
+}
+
 nonisolated enum Panes {
     /// Two stand beside each other from this width on. An open iPhone Duo that is upright has 669, and iOS calls that wide too: a page beside a sidebar was
     /// cramped there. On its side it has 867 beside the strip with the clock, and a large iPhone more than 800.

@@ -263,6 +263,7 @@ private struct PageView: View {
             case .newProject: NewProjectScreen()
             case .projectSettings(_, let project): ProjectSettingsScreen(link: link, project: project)
             case .terminal: TerminalPage(link: link, page: page)
+            case .screen: ScreenPage(link: link)
             case .projectKit(_, let project): ProjectKitScreen(link: link, project: project)
             case .artifact(_, let project, let chat, let artifact): ArtifactScreen(link: link, project: project, chat: chat, artifact: artifact, picked: app.pickedVersions[page])
             }
@@ -273,7 +274,7 @@ private struct PageView: View {
 // MARK: - The buttons over them
 
 struct ShellAct: Identifiable, Equatable {
-    enum Kind { case side, back, settings, search, new, threads, newThread, newProject, find, pulls, share, versions, terminal, newTerminal }
+    enum Kind { case side, back, settings, search, new, threads, newThread, newProject, find, pulls, share, versions, terminal, newTerminal, keyboard }
     let id: Kind
     let icon: PenIcon
     let name: String
@@ -309,6 +310,7 @@ extension AppModel {
             if threads.isEmpty, shown[mac]?.artifacts(of: id).isEmpty != false { return terminal(on: mac) + thread(on: mac) }
             return terminal(on: mac) + [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
         case .usage, .newThread, .newProject, .projectSettings, .projectKit: return beside
+        case .screen: return screens[page].map { $0.isInUse && !$0.fingers.hasMacKeys } == true ? [ShellAct(id: .keyboard, icon: .keyboard, name: "Keyboard")] : []
         case .artifacts: return [ShellAct(id: .find, icon: .search, name: "Search")]
         case .artifact: return beside + (versions[page] == nil ? [] : [ShellAct(id: .versions, icon: .clock, name: "Versions")]) + (shares[page]?.isEmpty == false ? [ShellAct(id: .share, icon: .share, name: "Share")] : [])
         case .threads(let mac, _): return beside + [ShellAct(id: .find, icon: .search, name: "Search")] + thread(on: mac)
@@ -339,6 +341,7 @@ extension AppModel {
         case .pulls, .versions: break
         case .terminal: toggleTerminal()
         case .newTerminal: path.last.flatMap { terminals[$0] }?.openNew()
+        case .keyboard: path.last.flatMap { screens[$0] }?.fingers.isWriting.toggle()
         case .share: path.last.flatMap { shares[$0]?.first }?.run()
         }
     }
@@ -401,7 +404,7 @@ private struct ShellMarks: View {
         // What is written is above them.
         .ignoresSafeArea(.keyboard)
         // On a page that is dark in both looks.
-        .environment(\.colorScheme, app.fillsPage ? .dark : scheme)
+        .environment(\.colorScheme, app.isDarkPage ? .dark : scheme)
     }
 
     /// The buttons at the end lie over a terminal beside its chat.

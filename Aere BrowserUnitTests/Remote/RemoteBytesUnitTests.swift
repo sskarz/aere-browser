@@ -50,6 +50,22 @@ final class RemoteBytesUnitTests: XCTestCase {
         static func there<T: Codable>(_ value: T) -> T { RemoteWire.read([T].self, from: RemoteWire.line([value]))![0] }
     }
 
+    /// Stop: what waits for room isn't sent any more, only the word.
+    @MainActor func testWhatWaitsCanBeDropped() throws {
+        let pair = Pair(), (here, there) = try pair.open()
+        var got = 0, words: [String] = []
+        here.onBytes = { data, _ in got += data.count }
+        here.onWord = { words.append($0) }
+        there.send(Data(count: 3 * RemoteBytesKind.terminal.window))
+        XCTAssertGreaterThan(there.waiting, 0)
+        there.dropWaiting()
+        there.say("over")
+        pair.run()
+        XCTAssertEqual(got, RemoteBytesKind.terminal.window)
+        XCTAssertEqual(there.waiting, 6, "the word waits for room, and nothing before it")
+        XCTAssertEqual(words, [])
+    }
+
     /// Whatever was put off until now is done.
     @MainActor private func turn() async { await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } } }
 

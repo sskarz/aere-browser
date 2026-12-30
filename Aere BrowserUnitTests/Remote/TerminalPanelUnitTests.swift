@@ -14,7 +14,7 @@ import XCTest
 final class TerminalPanelUnitTests: XCTestCase {
     /// A machine that says yes or no.
     private final class FakeTerminals: TerminalSource {
-        var obstacle: TerminalObstacle?
+        var obstacle: MachineObstacle?
         var terminals: [RemoteTerminal] = []
         var opened: [RemoteTerminalOpening] = []
         /// What the machine was told, in order.

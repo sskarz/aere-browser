@@ -19,7 +19,9 @@ final class RemoteHostGrants {
     static let shared = RemoteHostGrants()
 
     /// What this Mac has to offer at all.
-    static let offers: [RemoteBytesKind] = [.terminal]
+    static let offers: [RemoteBytesKind] = [.screen, .terminal]
+    /// The screen can be used too, not only looked at (`ScreenHands`).
+    static let hasControl = true
 
     struct Asking: Equatable {
         var device: String, name: String
@@ -79,6 +81,9 @@ final class RemoteHostGrants {
         if asking?.device == device { settle() }
         sign(device, grants)
         if !grants.terminal { MacTerminals.shared.closeAll(of: device) }
+        if grants.screen != .off { MacScreen.askSystem() }
+        if grants.screen == .control { ScreenHands.askSystem() }
+        MacScreen.shared.grantsChanged()
     }
 
     /// Every yes there is anew, and this one. Nothing signed before counts from here on.
@@ -104,7 +109,7 @@ final class RemoteHostGrants {
     func ask(_ ask: RemoteGrantAsk, from device: String) -> String? {
         let kind: RemoteBytesKind = ask == .terminal ? .terminal : .screen
         guard host.isStillAllowed(device), let known = host.devices.first(where: { $0.id == device }) else { return RemoteHost.isNotLetIn }
-        guard Self.offers.contains(kind) else { return "That Mac can\u{2019}t do that." }
+        guard Self.offers.contains(kind), ask != .control || Self.hasControl else { return "That Mac can\u{2019}t do that." }
         let has = grants(of: device)
         guard !has.has(ask) else { return nil }
         if let asking { return asking.device == device && asking.ask == ask ? nil : "That Mac is asking about something else. Answer that first." }

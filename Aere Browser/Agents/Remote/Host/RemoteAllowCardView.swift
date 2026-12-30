@@ -14,6 +14,7 @@ final class RemoteAllowCardView: AgentAskingCardView {
     static let cardWidth: CGFloat = 420
     nonisolated(unsafe) static var answerGuardDelay: TimeInterval = 0.5
     override class var guardDelay: TimeInterval { answerGuardDelay }
+    override var isAnsweredFromAfar: Bool { false }
     override var underlinesTitle: Bool { false }
 
     let code: String

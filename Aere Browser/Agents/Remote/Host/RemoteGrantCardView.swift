@@ -17,6 +17,7 @@ final class RemoteGrantCardView: AgentAskingCardView {
     static let cardWidth: CGFloat = 372
     nonisolated(unsafe) static var answerGuardDelay: TimeInterval = 0.5
     override class var guardDelay: TimeInterval { answerGuardDelay }
+    override var isAnsweredFromAfar: Bool { false }
 
     var onAnswer: ((RemoteGrants?) -> Void)?
     private let icon: RemoteMachineIconView
@@ -134,7 +135,8 @@ final class RemoteGrantPicker: FlippedDrawnView {
         self.kind = kind
         func screen(_ title: String, _ grant: RemoteScreenGrant) -> Choice { Choice(title: title, isOn: { $0.screen == grant }, pick: { RemoteGrants(screen: grant, terminal: $0.terminal) }) }
         func terminal(_ title: String, _ on: Bool) -> Choice { Choice(title: title, isOn: { $0.terminal == on }, pick: { RemoteGrants(screen: $0.screen, terminal: on) }) }
-        choices = kind == .screen ? [screen("Off", .off), screen("Look", .look), screen("Control", .control)] : [terminal("Off", false), terminal("On", true)]
+        let screens = [screen("Off", .off), screen("Look", .look)] + (RemoteHostGrants.hasControl ? [screen("Control", .control)] : [])
+        choices = kind == .screen ? screens : [terminal("Off", false), terminal("On", true)]
         buttons = choices.map { LibrarySegmentButton(title: $0.title, identifier: "\(id).\(kind.rawValue).\($0.title)") }
         super.init(frame: .zero)
         ScribbleLabels.identify(self, "\(id).\(kind.rawValue)", label: Self.title(kind))
@@ -157,7 +159,8 @@ final class RemoteGrantPicker: FlippedDrawnView {
     }
 
     @objc private func pressed(_ sender: LibrarySegmentButton) {
-        guard let index = buttons.firstIndex(where: { $0 === sender }), !sender.isChosen else { return }
+        // A device that uses this screen can't allow itself, or another one, more.
+        guard ScreenHands.isPersonHere, let index = buttons.firstIndex(where: { $0 === sender }), !sender.isChosen else { return }
         onPick?(choices[index].pick)
     }
 

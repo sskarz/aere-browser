@@ -57,6 +57,7 @@ extension BrowserWindowController {
             self?.machinePlusMenu(machine).popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
         }
         section.onMachineTerminal = { [weak self] machine in self?.openMachineTerminal(machine) }
+        section.onMachineScreen = { [weak self] machine in self?.openMachineScreen(machine) }
         remote.observer = NotificationCenter.default.addObserver(forName: RemoteMachines.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isClosingWindow else { return }
@@ -214,14 +215,16 @@ extension BrowserWindowController {
         if case .trouble(let trouble)? = RemoteMachines.shared.link(id)?.state, let help = RemoteTroubleText(trouble, machine: machine).help, help != .tryAgain {
             open.insert(.init(help.title, "aere.menu.machine.help") { [weak self] in self?.helpMachine(id, help) }, at: 0)
         }
+        func action(_ title: String, _ name: String, _ press: @escaping () -> Void) -> ItemMenu.Entry { .action(.init(title, "aere.menu.machine.\(name)", isEnabled: isOn, press)) }
+        var own: [ItemMenu.Entry] = []
+        if MachineAccess.isOffered(.screen, by: id) { own.append(action("Screen", "screen") { [weak self] in self?.openMachineScreen(id) }) }
+        if MachineAccess.isOffered(.terminal, by: id) { own.append(action("Terminal", "terminal") { [weak self] in self?.openMachineTerminal(id) }) }
+        if machine.isLinux != true { own.append(action("New Chat", "newChat") { [weak self] in self?.newRemoteChat(on: id) }) }
+        own.append(action("New Project\u{2026}", "newProject") { [weak self] in self?.newProject(on: id) })
+        own.append(.action(.init("Your Machines Settings\u{2026}", "aere.menu.machine.settings") { RemoteSettings.open() }))
         return ItemMenu(
             open: open,
-            own: (MachineTerminals.isOffered(by: id) ? [.action(.init("Terminal", "aere.menu.machine.terminal", isEnabled: isOn) { [weak self] in self?.openMachineTerminal(id) })] : [])
-                + (machine.isLinux == true ? [] : [
-                .action(.init("New Chat", "aere.menu.machine.newChat", isEnabled: isOn) { [weak self] in self?.newRemoteChat(on: id) }),
-            ]) + [
-                .action(.init("New Project\u{2026}", "aere.menu.machine.newProject", isEnabled: isOn) { [weak self] in self?.newProject(on: id) }),
-            ] + [.action(.init("Your Machines Settings\u{2026}", "aere.menu.machine.settings") { RemoteSettings.open() })],
+            own: own,
             rename: .init("Rename\u{2026}", "aere.menu.machine.rename") { [weak self] in RemoteSettings.rename(machine, in: self?.window) },
             delete: [.init("Remove \(machine.name)\u{2026}", "aere.menu.machine.remove") { [weak self] in
                 guard let self else { return }
@@ -254,7 +257,8 @@ extension BrowserWindowController {
                                                 isOpen: open?.machine == machine.id && open?.isPlain == true && open?.thread == chat.id)
             }
             return .init(id: machine.id, name: machine.name, isOn: link?.isOn ?? false, status: status, kind: machine.shownKind, projects: projects, chats: chats,
-                         hasPlus: link?.isOn == true, hasTerminal: link?.isOn == true && MachineTerminals.isOffered(by: machine.id),
+                         hasPlus: link?.isOn == true, hasTerminal: link?.isOn == true && MachineAccess.isOffered(.terminal, by: machine.id),
+                         hasScreen: link?.isOn == true && MachineAccess.isOffered(.screen, by: machine.id),
                          isOpen: open?.machine == machine.id && open?.isMachine == true, isFolded: MachineFolds.contains(machine.id), showsAll: remote.showsAllChats.contains(machine.id))
         }
     }

@@ -134,7 +134,8 @@ final class RemotePairingView: FlippedDrawnView, SettingsMeasured {
     }
 
     private var code: String? {
-        guard case .asks(_, let code, _) = shown, ProcessInfo.processInfo.systemUptime - askedAt >= RemoteAllowCardView.answerGuardDelay else { return nil }
+        // (A device that uses this screen lets nobody in.)
+        guard ScreenHands.isPersonHere, case .asks(_, let code, _) = shown, ProcessInfo.processInfo.systemUptime - askedAt >= RemoteAllowCardView.answerGuardDelay else { return nil }
         return code
     }
 

@@ -70,7 +70,7 @@ final class RemoteSettingsView: SettingsFormView {
         helpGroup = SettingsGroupView("If another device doesn\u{2019}t show up", helpRows())
         helpGroup.isHidden = true
         problemGroup.isHidden = true
-        asksRow = rowSet.row(SettingsRowSpec(label: "Touch ID to open another Mac\u{2019}s terminal", control: .toggle(identifier: "aere.settings.machines.asks", isOn: { RemoteUnlock.isOn }, set: { [weak self] in RemoteUnlock.set($0) { self?.refresh() } })))
+        asksRow = rowSet.row(SettingsRowSpec(label: "Touch ID to open another Mac\u{2019}s screen or terminal", control: .toggle(identifier: "aere.settings.machines.asks", isOn: { RemoteUnlock.isOn }, set: { [weak self] in RemoteUnlock.set($0) { self?.refresh() } })))
         setGroups([thisMacGroup, pairingGroup, problemGroup, machinesGroup, foundGroup, helpGroup, devicesGroup, grantsGroup])
         let center = NotificationCenter.default
         for name in [RemoteMachines.didChange, RemoteHost.didChange, RemotePairing.didChange, RemoteNearbyFinder.didChange, AereSettings.agentsEnabledDidChange] {
@@ -439,7 +439,7 @@ final class RemoteSettingsView: SettingsFormView {
     }
 
     @objc private func connectPressed(_ sender: NSButton) {
-        guard let index = foundRows.firstIndex(where: { $0.controls.contains { $0 === sender } }), found.indices.contains(index) else { return }
+        guard ScreenHands.isPersonHere, let index = foundRows.firstIndex(where: { $0.controls.contains { $0 === sender } }), found.indices.contains(index) else { return }
         RemotePairing.shared.connect(found[index])
     }
 
@@ -567,11 +567,11 @@ final class RemoteSettingsView: SettingsFormView {
     }
 
     @objc private func removePressed(_ sender: NSButton) {
-        guard let index = deviceRows.firstIndex(where: { $0.controls.contains { $0 === sender } }), devices.indices.contains(index) else { return }
+        guard ScreenHands.isPersonHere, let index = deviceRows.firstIndex(where: { $0.controls.contains { $0 === sender } }), devices.indices.contains(index) else { return }
         let device = devices[index], name = deviceRows[index].name
         ItemDeleteConfirm.ask("Remove \(name)? It can\u{2019}t open this Mac\u{2019}s projects any more, until you allow it again.",
                               identifier: "aere.settings.machines.removeConfirm", deleteTitle: "Remove", at: sender) {
-            RemoteHost.shared.remove(device)
+            if ScreenHands.isPersonHere { RemoteHost.shared.remove(device) }
         }
     }
 }

@@ -736,6 +736,8 @@ struct ProjectSectionModel: Equatable {
         var hasPlus = false
         /// (Screen and terminal) It has terminals to offer.
         var hasTerminal = false
+        /// Its screen can be shown.
+        var hasScreen = false
         /// The page of the machine itself is open.
         var isOpen = false
         /// Only its name shows.

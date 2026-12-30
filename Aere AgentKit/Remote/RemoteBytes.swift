@@ -48,6 +48,8 @@ nonisolated public enum RemoteBytesProblem: String, Codable, Equatable, Sendable
     case refused
     /// As many as there may be are open there.
     case tooMany
+    /// Somebody at that Mac pressed Stop, a moment ago.
+    case stopped
     /// What it was opened for isn't there (any more).
     case nothingThere
     case lost
@@ -82,6 +84,8 @@ public final class RemoteBytesEnd {
     public var onWord: ((String) -> Void)?
     /// There is room again after there was none.
     public var onRoom: (() -> Void)?
+    /// Some of what was sent is through there (`underWay`).
+    public var onTook: (() -> Void)?
     /// The other side has said all it had to say. This one may go on.
     public var onFinish: (() -> Void)?
     /// Once, when both sides are done or it broke; not after `end()`.
@@ -93,6 +97,8 @@ public final class RemoteBytesEnd {
     fileprivate var lineHasRoom: () -> Bool = { true }
     /// Sent, and not through there.
     public private(set) var underWay = 0
+    /// To be sent, once there is room.
+    public var waiting: Int { queue.reduce(0) { $0 + $1.size } }
     /// Came in, and not through here.
     private var untaken = 0
     private var queue: [RemoteBytesMessage] = []
@@ -134,6 +140,9 @@ public final class RemoteBytesEnd {
         flow()
     }
 
+    /// What wasn't sent yet isn't any more. The other side has a part of something then: only right before the end.
+    public func dropWaiting() { queue.removeAll { if case .bytes = $0 { true } else { false } } }
+
     /// Nothing more comes from here. After what was sent before.
     public func finish() {
         guard !saidShut, !isOver else { return }
@@ -171,6 +180,7 @@ public final class RemoteBytesEnd {
         case .took(let count):
             // A count it can't have taken changes nothing for the worse.
             underWay = max(0, underWay - max(0, count))
+            onTook?()
         case .shut(let problem?): over(problem)
         case .shut(nil):
             guard !heardShut else { return }
@@ -221,6 +231,7 @@ public final class RemoteBytesEnd {
         onBytes = nil
         onWord = nil
         onRoom = nil
+        onTook = nil
         onFinish = nil
         onEnd = nil
         gone?()

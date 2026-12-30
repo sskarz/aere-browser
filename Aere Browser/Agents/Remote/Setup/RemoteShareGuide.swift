@@ -250,7 +250,7 @@ final class RemoteShareGuide: NSObject {
     @objc private func allowPressed() { answer(true) }
     private func answer(_ allow: Bool) {
         // The page came up by itself: a press meant for the one before it doesn't count.
-        guard case .allow(let code) = page, ProcessInfo.processInfo.systemUptime - allowShownAt >= RemoteAllowCardView.answerGuardDelay else { return }
+        guard ScreenHands.isPersonHere, case .allow(let code) = page, ProcessInfo.processInfo.systemUptime - allowShownAt >= RemoteAllowCardView.answerGuardDelay else { return }
         RemoteHost.shared.answer(allow: allow, code: code)
     }
 }

@@ -40,6 +40,8 @@ nonisolated enum ScribbleGlyph: String {
     case minimize
     // (M18) The Agents settings tab (a terminal window with a ">_" prompt).
     case terminal
+    // (2026-12-29) Another Mac's screen, and its displays (one behind the other).
+    case screen, displays
     // (2026-12-24) Aere's agent mark in one color: Cue looking over an edge (`CuePeek`). His card's rule can be inked red
     // (`agentTip(in:)`).
     case agent
@@ -611,6 +613,17 @@ nonisolated enum ScribbleGlyph: String {
             }
             ScribblePen.stroke(path, CGPoint(x: box.minX + box.width * 0.28, y: box.maxY - box.height * 0.2),
                                CGPoint(x: box.maxX - box.width * 0.28, y: box.maxY - box.height * 0.2), seed: seed &+ 3)
+        case .screen:
+            let box = NSRect(x: r.minX + r.width * 0.12, y: r.minY + r.height * 0.18, width: r.width * 0.76, height: r.height * 0.48)
+            path.addPath(ScribblePen.roughRoundedRect(box, radius: 2, seed: seed, wobble: 0.3, outline: true).cgPath)
+            ScribblePen.stroke(path, CGPoint(x: r.midX, y: box.maxY), CGPoint(x: r.midX, y: r.minY + r.height * 0.83), seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: r.midX - r.width * 0.14, y: r.minY + r.height * 0.83), CGPoint(x: r.midX + r.width * 0.14, y: r.minY + r.height * 0.83), seed: seed &+ 2)
+        case .displays:
+            let box = NSRect(x: r.minX + r.width * 0.12, y: r.minY + r.height * 0.36, width: r.width * 0.56, height: r.height * 0.4)
+            path.addPath(ScribblePen.roughRoundedRect(box, radius: 2, seed: seed, wobble: 0.3, outline: true).cgPath)
+            let back = CGPoint(x: r.minX + r.width * 0.88, y: r.minY + r.height * 0.2)
+            ScribblePen.stroke(path, CGPoint(x: r.minX + r.width * 0.32, y: back.y), back, seed: seed &+ 1)
+            ScribblePen.stroke(path, back, CGPoint(x: back.x, y: r.minY + r.height * 0.6), seed: seed &+ 2)
         case .terminal:
             let box = r.insetBy(dx: r.width * 0.16, dy: r.height * 0.22)
             path.addPath(ScribblePen.roughRoundedRect(box, radius: 2.5, seed: seed, wobble: 0.3, outline: true).cgPath)

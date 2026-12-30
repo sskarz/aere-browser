@@ -65,10 +65,9 @@ final class TerminalPanel: FlippedDrawnView {
     private var fronts: [Page: UUID] = [:]
 
     // What shows instead of a terminal.
-    private let words = SettingsText.wrapping(ScribbleLabels.body("", size: 13.5, swatch: .inkSecondary))
-    private let trail = ArtifactTrailView(showsPen: false)
-    let button = ScribbleNSButton(frame: .zero)
-    private var obstacle: TerminalObstacle?
+    private let middle = MachineObstacleView(id: "aere.terminal")
+    var button: ScribbleNSButton { middle.button }
+    private var obstacle: MachineObstacle?
     private var isAsking = false, isUnlocking = false
     /// It asks for a yes there by itself once, when the person opened it.
     private var asksByItself = false
@@ -90,19 +89,14 @@ final class TerminalPanel: FlippedDrawnView {
         ScribbleLabels.identify(self, "aere.terminal.panel", label: "Terminal")
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        ScribbleLabels.identify(words, "aere.terminal.words")
-        words.alignment = .center
         newButton.toolTip = "New terminal"
         newButton.target = self
         newButton.action = #selector(newPressed)
         closeButton.isHidden = true
         closeButton.target = self
         closeButton.action = #selector(closePressed)
-        button.style = .primary
-        button.target = self
-        button.action = #selector(buttonPressed)
-        ScribbleLabels.identify(button, "aere.terminal.button")
-        [newButton, closeButton, words, trail, button].forEach(addSubview)
+        middle.onPress = { [weak self] in self?.middlePressed() }
+        [newButton, closeButton, middle].forEach(addSubview)
         observers = [MacTerminals.didChange, RemoteMachines.didChange].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { if self?.isActive == true { self?.refresh() } }
@@ -241,7 +235,7 @@ final class TerminalPanel: FlippedDrawnView {
             self?.onNotice?(problem.text)
             self?.gone(id)
         }
-        addSubview(screen, positioned: .below, relativeTo: words)
+        addSubview(screen, positioned: .below, relativeTo: middle)
         return screen
     }
 
@@ -395,7 +389,7 @@ final class TerminalPanel: FlippedDrawnView {
         }
     }
 
-    @objc private func buttonPressed() {
+    private func middlePressed() {
         switch obstacle {
         case .locked: unlock()
         case .asks: ask()
@@ -405,26 +399,7 @@ final class TerminalPanel: FlippedDrawnView {
     }
 
     private func refreshWords() {
-        var text = "", title: String?, isWorking = false
-        switch obstacle {
-        case .connecting(let words): (text, isWorking) = (words, true)
-        case .away(let words), .cannot(let words): text = words
-        case .locked: title = isUnlocking ? nil : "Unlock"
-        case .asks(let name, let isAsked, let saidNo):
-            if isAsked || isAsking { (text, isWorking) = ("Allow it on \(name).", true) } else {
-                text = saidNo ? "It wasn\u{2019}t allowed on \(name)." : ""
-                title = saidNo ? "Ask Again" : "Ask \(name)"
-            }
-        case nil: if tabs.isEmpty { title = "New Terminal" }
-        }
-        words.stringValue = text
-        words.isHidden = text.isEmpty
-        trail.isHidden = !isWorking
-        button.isHidden = title == nil
-        if let title {
-            button.title = title
-            button.setAccessibilityLabel(title)
-        }
+        middle.show(obstacle?.says(isUnlocking: isUnlocking, isAsking: isAsking) ?? ("", tabs.isEmpty ? "New Terminal" : nil, false))
         newButton.isHidden = obstacle != nil
         tabs.forEach { $0.isHidden = obstacle != nil }
         needsLayout = true
@@ -458,19 +433,7 @@ final class TerminalPanel: FlippedDrawnView {
             wantsKeyboard = false
             select(selected, takesKeyboard: takesKeyboard)
         }
-        let width = min(420, max(80, bounds.width - 48)), height = words.isHidden ? 0 : SettingsText.height(words, width)
-        let size = button.isHidden ? .zero : button.intrinsicContentSize, loop: CGFloat = trail.isHidden ? 0 : 26
-        let gaps: CGFloat = (height > 0 && size.height > 0 ? 14 : 0) + (loop > 0 && height > 0 ? 12 : 0)
-        var y = content.minY + max(0, (content.height - height - size.height - loop - gaps) / 2 - 10)
-        if loop > 0 {
-            trail.frame = NSRect(x: (bounds.width - 92) / 2, y: y, width: 92, height: loop)
-            y += loop + 12
-        }
-        if height > 0 {
-            words.frame = NSRect(x: (bounds.width - width) / 2, y: y, width: width, height: height)
-            y += height + 14
-        }
-        if !button.isHidden { button.frame = NSRect(x: ((bounds.width - size.width) / 2).rounded(), y: y, width: size.width, height: size.height) }
+        self.middle.frame = content
     }
 
     override func draw(_ dirtyRect: NSRect) {

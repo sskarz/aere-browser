@@ -75,7 +75,12 @@ public final class PhoneDemo: @unchecked Sendable {
     private var signIn: RemoteSignIn?
 
     /// This phone was allowed its terminal.
-    private var hasTerminal = false
+    /// What the somebody at the pretend Mac allowed so far.
+    private var given = RemoteGrants.none
+    /// (Screen and terminal) Its screen, which the app draws: the picture is made with Apple's own encoder. Nil: it has none to offer.
+    @MainActor public static var openScreen: ((RemoteBytesEnd, RemoteScreenOpening) -> Void)?
+    /// Somebody there said yes to that.
+    @MainActor public internal(set) static var mayControl = false
     @MainActor private lazy var terminals = PhoneDemoTerminals(folder: { [weak self] in self?.folder(of: $0) }, say: { [weak self] in
         self?.send(.stream($0, $1))
     }, saysList: { [weak self] in self?.send(.terminals($0)) })
@@ -779,8 +784,9 @@ public final class PhoneDemo: @unchecked Sendable {
             // Somebody at the pretend Mac says yes.
             sayGrants(asking: ask)
             queue.asyncAfter(deadline: .now() + 1.8) { [weak self] in
-                self?.hasTerminal = true
-                self?.sayGrants()
+                guard let self else { return }
+                given = given.adding(ask)
+                sayGrants()
             }
         default: if let press = request.pressID { done(press) }
         }
@@ -788,11 +794,13 @@ public final class PhoneDemo: @unchecked Sendable {
 
     /// Its terminals first, as a real one does.
     private func sayGrants(asking: RemoteGrantAsk? = nil) {
-        let state = RemoteGrantState(RemoteGrants(terminal: hasTerminal), offers: [.terminal], asking: asking), may = hasTerminal
+        let given = given
         DispatchQueue.main.async { [self] in
             MainActor.assumeIsolated {
-                terminals.mayUse = may
-                let list = terminals.list
+                terminals.given = given
+                Self.mayControl = given.screen == .control
+                let list = terminals.list, may = given.terminal
+                let state = RemoteGrantState(given, offers: Self.openScreen == nil ? [.terminal] : [.screen, .terminal], asking: asking)
                 queue.async { [self] in
                     if may { line?.send(.terminals(list)) }
                     line?.send(.grants(state))
