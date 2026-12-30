@@ -50,6 +50,8 @@ final class TerminalScreen: UIView, @preconcurrency TerminalViewDelegate {
         view.inputAccessoryView = nil
         view.keyboardAppearance = .dark
         view.keyboardDismissMode = .interactive
+        // (Also with less than a screen of text: else there is nothing to pull the keyboard down with.)
+        view.alwaysBounceVertical = true
         view.contentInsetAdjustmentBehavior = .never
         view.accessibilityIdentifier = "terminal.screen"
         view.accessibilityLabel = "Terminal"

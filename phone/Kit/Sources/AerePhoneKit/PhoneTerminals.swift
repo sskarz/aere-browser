@@ -232,6 +232,12 @@ public final class PhoneTerminals {
         if case .asks(false, false) = obstacle, asksByItself { ask() }
         // From now on only the person asks again.
         if case .asks(_, true) = obstacle { asksByItself = false }
+        // The yes was taken back, and that Mac ended all there were: with the next one it begins anew.
+        if case .asks = obstacle, !wantsNew {
+            wantsNew = true
+            open.keys.forEach(drop)
+            (selected, pending, kept, listed) = (nil, [], [], [:])
+        }
         guard obstacle == nil else { return }
         asksByItself = false
         let shown = shown
@@ -244,7 +250,7 @@ public final class PhoneTerminals {
         if selected == nil || !shown.contains(where: { $0.id == selected }) {
             let hadOne = selected != nil
             selected = shown.last?.id
-            if hadOne, selected == nil { onEmpty?() }
+            if hadOne, selected == nil { emptied() }
         }
         open.values.forEach { $0.takeUp() }
         // The line was gone before that Mac heard it.
@@ -348,7 +354,16 @@ public final class PhoneTerminals {
         guard selected == id else { return }
         let rest = shown
         selected = rest.isEmpty ? nil : rest[min(place ?? 0, rest.count - 1)].id
-        if rest.isEmpty { onEmpty?() }
+        if rest.isEmpty { emptied() }
+    }
+
+    /// The last one is over. Was it because the yes was taken back? That word comes right after, and then the page says so.
+    private func emptied() {
+        Task { [weak self, second = link.second] in
+            try? await Task.sleep(for: .seconds(0.3 * second))
+            guard let self, selected == nil else { return }
+            if obstacle == nil { onEmpty?() } else { wantsNew = true }
+        }
     }
 
     fileprivate func refused(_ id: UUID, _ why: RemoteBytesProblem) {

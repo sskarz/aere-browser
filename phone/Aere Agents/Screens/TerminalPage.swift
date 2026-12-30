@@ -46,11 +46,12 @@ struct TerminalPage: View {
         ZStack {
             if let front {
                 TerminalBox(terminal: front, onLink: { openURL($0) }, onControl: { hasControl = $0 })
-                    .id(front.id)
                     .opacity(obstacle == nil ? 1 : 0.45)
                     .allowsHitTesting(obstacle == nil)
                     .transition(isCalm ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(x: 26)), removal: .opacity))
-                    .onAppear { takeKeyboard(front.id) }
+                    .onAppear { takeKeyboard() }
+                    // (Last: what stands after it is told of the first terminal alone.)
+                    .id(front.id)
             }
             if let obstacle {
                 if front == nil { InTheWay(terminals: terminals, obstacle: obstacle, isUnlocking: isUnlocking, isOpenToAll: isOpenToAll, unlock: unlock).transition(.opacity) } else { LoopMark(side: 24).transition(.opacity) }
@@ -69,7 +70,8 @@ struct TerminalPage: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            TopLine(title: terminals.selected.flatMap { titles[$0] } ?? "Terminal", mark: .pen(.terminal), menu: obstacle == nil ? AnyView(menu(shown, titles)) : nil)
+            // (What runs there isn't for the app switcher's picture either, nor for whoever holds a locked phone.)
+            TopLine(title: front == nil || phase != .active ? "Terminal" : terminals.selected.flatMap { titles[$0] } ?? "Terminal", mark: .pen(.terminal), menu: obstacle == nil ? AnyView(menu(shown, titles)) : nil)
         }
         .background { Self.paper.ignoresSafeArea(edges: app.fillsPage ? .all : .vertical) }
         .environment(\.colorScheme, .dark)
@@ -117,17 +119,10 @@ struct TerminalPage: View {
     private var screen: TerminalScreen? { terminals.front?.screen as? TerminalScreen }
 
     /// Once it is on the page. Beside its chat the person may want to read both.
-    private func takeKeyboard(_ id: UUID) {
+    private func takeKeyboard() {
         hasControl = false
         guard app.fillsPage else { return }
-        Task {
-            // (The menu it was picked in closes a moment later, and iOS gives the keyboard back to the terminal that had it.)
-            for wait in [0, 350, 400] {
-                try? await Task.sleep(for: .milliseconds(wait))
-                guard isThere, terminals.obstacle == nil, terminals.front?.id == id else { return }
-                screen?.focus()
-            }
-        }
+        Task { if isThere, terminals.obstacle == nil { screen?.focus() } }
     }
 
     private func unlock() {

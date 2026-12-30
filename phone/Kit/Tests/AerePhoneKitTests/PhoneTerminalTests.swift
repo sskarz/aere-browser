@@ -174,9 +174,24 @@ final class PhoneTerminalTests: XCTestCase {
         mac.send(.grants(RemoteGrantState(RemoteGrants(terminal: true), offers: [.terminal])))
         await wait("opened") { page.turn(); return mac.requests.contains { if case .stream(_, .open("terminal", _)) = $0 { true } else { false } } }
         XCTAssertEqual(terminals.selected, there.id)
+        // Taken back: its terminals are over a moment before the word that says why. The page stays, and says so.
+        let stream = try XCTUnwrap(mac.requests.lazy.compactMap { if case .stream(let id, .open) = $0 { id } else { nil } }.last)
+        mac.send(.stream(stream, .shut(problem: .notAllowed)))
+        mac.send(.terminals([]))
+        await wait("over") { page.turn(); return terminals.selected == nil }
         mac.send(.grants(RemoteGrantState(.none, offers: [.terminal])))
-        await wait("taken back") { page.turn(); return link.terminals.isEmpty }
-        XCTAssertEqual(terminals.obstacle, .asks(isAsked: false, saidNo: false))
+        await wait("taken back") { page.turn(); return terminals.obstacle != nil }
+        XCTAssertEqual(terminals.obstacle, .asks(isAsked: false, saidNo: false), "only the person asks again")
         XCTAssertTrue(terminals.shown.isEmpty)
+        try? await Task.sleep(for: .seconds(link.second))
+        page.turn()
+        XCTAssertFalse(page.isEmpty)
+        // With the next yes there is one again.
+        mac.send(.grants(RemoteGrantState(RemoteGrants(terminal: true), offers: [.terminal])))
+        await wait("a new one") { page.turn(); return terminals.selected != nil }
+        XCTAssertFalse(page.isEmpty)
+        // The last one is closed, and nothing was taken back: the page goes.
+        terminals.close(try XCTUnwrap(terminals.selected))
+        await wait("nothing left") { page.turn(); return page.isEmpty }
     }
 }
