@@ -192,6 +192,18 @@ final class AgentCopyEndUnitTests: AereUnitTestCase {
         XCTAssertTrue(state.isOffBranch)
     }
 
+    /// Somebody took the copy's folder away: the commits made in it are only on its branch.
+    func testABranchWithCommitsOutlivesItsCopy() async throws {
+        for hasCommit in [true, false] {
+            let (place, copy) = try await makeCopy()
+            if hasCommit { try git("commit", "-q", "--allow-empty", "-m", "only here", in: copy) }
+            try FileManager.default.removeItem(at: copy)
+            _ = try await AgentWorktrees.removeCopy(place, discardChanges: false)
+            let left = try git("branch", "--list", try XCTUnwrap(place.branch), in: try XCTUnwrap(place.folder))
+            XCTAssertEqual(left.isEmpty, !hasCommit, left)
+        }
+    }
+
     /// The branch that is named is the one that has the commits.
     func testTheBranchWithTheCommitsIsNamed() async throws {
         let (place, copy) = try await makeCopy()

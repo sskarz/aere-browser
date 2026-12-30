@@ -46,7 +46,9 @@ nonisolated struct AgentChatFolder: Codable, Equatable, Sendable {
     var ownCopy: Bool { part.ownCopy }
 
     /// Where its agent works, when that is there.
-    var place: URL? { part.realFolder.flatMap { AgentWorkplaceMemory.isFolder($0.path) ? $0.standardizedFileURL : nil } }
+    var place: URL? {
+        part.realFolder.flatMap { AgentWorkplaceMemory.isFolder($0.path) && AgentWorktrees.isInItsPlace($0) ? $0.standardizedFileURL : nil }
+    }
 
     /// Its copy has to be made, or made again.
     var needsCopy: Bool { part.ownCopy && !(part.entry.map { AgentWorkplaceMemory.isFolder($0.path) } ?? false) }
