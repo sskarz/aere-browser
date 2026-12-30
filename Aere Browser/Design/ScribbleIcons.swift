@@ -64,6 +64,10 @@ nonisolated enum ScribbleGlyph: String {
     case plug, store
     // (2026-12-27) What an agent may do by itself (`AgentModeLook`): it only reads, it asks, its own reviewer checks.
     case eye, hand, shield
+    // (2026-12-29, cards and buttons) Remove for good (a bin with its lid), and what just went well (a tick: "Copied").
+    case trash, check
+    // A person (a profile), a link (two links of a chain) and a web page (a globe).
+    case person, link, globe
 
     /// The symbol of a permission mode.
     init?(mode look: AgentModeLook?) {
@@ -186,6 +190,47 @@ nonisolated enum ScribbleGlyph: String {
             path.addPath(ScribblePen.roughRoundedRect(box, radius: 2.5, seed: seed, wobble: 0.35, outline: true).cgPath)
             let x = box.minX + box.width * 0.36
             ScribblePen.stroke(path, CGPoint(x: x, y: box.minY + 0.5), CGPoint(x: x, y: box.maxY - 0.5), seed: seed &+ 3)
+        case .trash:
+            // A lid with its handle over a bin that narrows downwards, with two lines on it.
+            let s = min(r.width, r.height), lid = r.midY - s * 0.2, foot = r.midY + s * 0.3
+            ScribblePen.stroke(path, CGPoint(x: r.midX - s * 0.29, y: lid), CGPoint(x: r.midX + s * 0.29, y: lid), seed: seed, wobble: 0.3)
+            path.move(to: CGPoint(x: r.midX - s * 0.1, y: lid))
+            path.addLine(to: CGPoint(x: r.midX - s * 0.08, y: lid - s * 0.1))
+            path.addLine(to: CGPoint(x: r.midX + s * 0.08, y: lid - s * 0.1))
+            path.addLine(to: CGPoint(x: r.midX + s * 0.1, y: lid))
+            path.move(to: CGPoint(x: r.midX - s * 0.22, y: lid))
+            path.addLine(to: CGPoint(x: r.midX - s * 0.18, y: foot))
+            path.addLine(to: CGPoint(x: r.midX + s * 0.18, y: foot))
+            path.addLine(to: CGPoint(x: r.midX + s * 0.22, y: lid))
+            for x in [-0.065, 0.065] as [CGFloat] {
+                path.move(to: CGPoint(x: r.midX + s * x, y: lid + s * 0.12))
+                path.addLine(to: CGPoint(x: r.midX + s * x, y: foot - s * 0.1))
+            }
+        case .check:
+            let s = min(r.width, r.height)
+            path.move(to: CGPoint(x: r.midX - s * 0.24, y: r.midY + s * 0.02))
+            path.addLine(to: CGPoint(x: r.midX - s * 0.07, y: r.midY + s * 0.19))
+            path.addQuadCurve(to: CGPoint(x: r.midX + s * 0.26, y: r.midY - s * 0.2), control: CGPoint(x: r.midX + s * 0.06, y: r.midY - s * 0.02))
+        case .person:
+            let s = min(r.width, r.height)
+            path.addPath(ScribblePen.loop(in: CGRect(x: r.midX - s * 0.13, y: r.midY - s * 0.3, width: s * 0.26, height: s * 0.26), seed: seed,
+                                          extraTurn: 0.06, tilt: 0, drift: 0.02).cgPath)
+            path.move(to: CGPoint(x: r.midX - s * 0.27, y: r.midY + s * 0.28))
+            path.addCurve(to: CGPoint(x: r.midX + s * 0.27, y: r.midY + s * 0.28), control1: CGPoint(x: r.midX - s * 0.24, y: r.midY - s * 0.05),
+                          control2: CGPoint(x: r.midX + s * 0.24, y: r.midY - s * 0.05))
+        case .link:
+            let s = min(r.width, r.height)
+            var turn = CGAffineTransform(translationX: r.midX, y: r.midY).rotated(by: -.pi / 4)
+            for x in [-0.36, -0.04] as [CGFloat] {
+                let ring = CGRect(x: s * x, y: -s * 0.11, width: s * 0.4, height: s * 0.22)
+                path.addPath(CGPath(roundedRect: ring, cornerWidth: s * 0.11, cornerHeight: s * 0.11, transform: &turn))
+            }
+        case .globe:
+            let s = min(r.width, r.height), ball = CGRect(x: r.midX - s * 0.29, y: r.midY - s * 0.29, width: s * 0.58, height: s * 0.58)
+            path.addPath(ScribblePen.loop(in: ball, seed: seed, extraTurn: 0.05, tilt: 0, drift: 0.02).cgPath)
+            path.addEllipse(in: ball.insetBy(dx: s * 0.17, dy: 0))
+            path.move(to: CGPoint(x: ball.minX, y: r.midY))
+            path.addLine(to: CGPoint(x: ball.maxX, y: r.midY))
         case .minimize:
             let s = min(r.width, r.height) * 0.42
             let y = r.midY + s * 0.32

@@ -243,7 +243,9 @@ enum ProjectChatStore {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return files.filter { $0.pathExtension == "json" }.compactMap { file in
-            (try? Data(contentsOf: file)).flatMap { try? decoder.decode(ProjectChatRecord.self, from: $0) }
+            guard var record = (try? Data(contentsOf: file)).flatMap({ try? decoder.decode(ProjectChatRecord.self, from: $0) }) else { return nil }
+            record.entries = mended(record.entries)
+            return record
         }
     }
 
@@ -368,6 +370,30 @@ enum ProjectChatStore {
 
     /// What the line of a saved tool trail starts with.
     nonisolated static let savedStepsPrefix = "Earlier: "
+
+    /// An answer that was saved in pieces is one again (`AgentChatPieces`).
+    nonisolated static func mended(_ stored: [ProjectChatRecord.Entry]) -> [ProjectChatRecord.Entry] {
+        let rows = stored.map { entry -> AgentChatPieces.Row in
+            switch entry.type {
+            case "agent": .answer(entry.text)
+            case "user": .message
+            default: isOnlyAThought(entry) ? .thought : .other
+            }
+        }
+        return AgentChatPieces.joined(rows, most: ProjectChatRecord.maxEntryCharacters).map { pieces in
+            var entry = stored[pieces[0]]
+            if pieces.count > 1 { entry.text = pieces.map { stored[$0].text }.joined() }
+            return entry
+        }
+    }
+
+    /// "Thought 1 s", as it was saved, or saved again since.
+    private nonisolated static func isOnlyAThought(_ entry: ProjectChatRecord.Entry) -> Bool {
+        guard entry.type == "activity" || entry.type == "notice" else { return false }
+        let line = entry.text.hasPrefix(savedStepsPrefix) ? entry.text.dropFirst(savedStepsPrefix.count) : entry.text[...]
+        guard line.hasPrefix("Thought "), line.hasSuffix(" s") else { return false }
+        return Int(line.dropFirst(8).dropLast(2)) != nil
+    }
 
     /// Saved entries as transcript rows (a tool trail comes back as its one-line summary).
     static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool)] {

@@ -16,6 +16,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 
 **Shell and design**
 [logo and design system](features/logo-and-design-system.md) ·
+[cards and their buttons](design/cards-and-buttons.md) ·
 [browser shell](features/browser-shell.md) ·
 [sidebar: collapse, floating, width, side](features/ui-fixes-sidebar-layout.md) ·
 [page fit](features/ui-fixes-page-fit.md) ·

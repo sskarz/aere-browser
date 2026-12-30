@@ -77,6 +77,11 @@ nonisolated enum AereTheme {
         static let field = Swatch(light: 0xF1EEE5, dark: 0x282825)
         static let hover = Swatch(light: 0xF4F1E8, dark: 0x272724)
         static let rule = Swatch(light: 0xE4E0D5, dark: 0x31302C)
+        /// A button's face, and under the pointer.
+        static let button = Swatch(light: 0xECE8DC, dark: 0x2F2F2B)
+        static let buttonHover = Swatch(light: 0xE3DED0, dark: 0x3A3A35)
+        /// The main button's ink face under the pointer.
+        static let inkHover = Swatch(light: 0x3A3936, dark: 0xD0CEC6)
         /// A thread's work waits to be looked at (green), and hasn't been yet (blue).
         static let review = Swatch(light: 0x2C7A45, dark: 0x6CC488)
         static let unread = Swatch(light: 0x23439B, dark: 0x9DB5FF)

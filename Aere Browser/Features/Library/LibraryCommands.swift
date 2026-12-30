@@ -172,7 +172,9 @@ extension BrowserWindowController {
         capture.libraryNoticeOwner = ObjectIdentifier(card)
         capture.libraryNotice = { [weak self, weak card] text, _, outcome in
             guard let self, let card else { return }
-            card.setNotice(text)
+            // (The button that copied says so.)
+            if outcome == .copied { card.copyButton.flashDone() }
+            card.setNotice(outcome == .copied ? "" : text)
             if case .addedToEasel? = outcome { self.reloadLibrary(card, profileID: profileID) }
         }
         card.isTrailing = rootView.isSidebarOnRight

@@ -4328,6 +4328,7 @@ final class AgentPaneChat {
         if inTurn, !agentInTurn, phase != .running || turnEndedEarly { startsNewReply = true }
         if backgroundTasks > 0, tasks == 0 { backgroundEndedAt = .now }
         backgroundTasks = tasks
+        if agentInTurn, !inTurn { lastWordsAt = nil }
         agentInTurn = inTurn
         if phase == .ready { scheduleRest() }
         guard backgroundHold != .none, phase == .ready || phase == .resting else { return }
@@ -4864,6 +4865,7 @@ final class AgentPaneChat {
             show(made)
         case .messageEnded:
             (replyIsWhole, askedIsWhole) = (true, true)
+            lastWordsAt = nil
             guard answeredWhileWriting else { break }
             answeredWhileWriting = false
             revealAll()
@@ -4913,6 +4915,7 @@ final class AgentPaneChat {
             defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call); media.stepEnded(raw) }
             // (2026-12-14) The same step sent again after the agent wrote more: updated where it is, not copied.
             if updateEarlierTool(call) { return }
+            if addAboveAnswer(call) { return }
             // (What a reopened session says again has no times.)
             let replaying = isReplayingHistory
             updateActivity { activity in
@@ -4923,6 +4926,7 @@ final class AgentPaneChat {
                     if call.permission == nil { activity.tools[index].permission = before.permission }
                     if call.helper == nil { activity.tools[index].helper = before.helper }
                     activity.tools[index].isHelper = call.isHelper || before.isHelper
+                    activity.tools[index].isByHelper = call.isByHelper || before.isByHelper
                     activity.tools[index].keepTime(of: before)
                 } else {
                     Self.appendTool(call, to: &activity, began: replaying ? nil : Date())
@@ -4938,6 +4942,7 @@ final class AgentPaneChat {
             // is, in its own row: it used to start a new row with a copy of the step, and its first copy spun forever.
             // A command left running ends in a later turn.
             if updateEarlierTool(call, inThisTurn: false) { return }
+            if addAboveAnswer(call, isUpdate: true) { return }
             let replaying = isReplayingHistory
             updateActivity { activity in
                 if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {
@@ -5018,6 +5023,7 @@ final class AgentPaneChat {
             // `prompt`'s answer ends the turn; this marks where its events end in the stream (#1747).
             clientSendsTurnEnded = true
             turnEndsSeen += 1
+            lastWordsAt = nil
             if phase == .running { turnEndedEarly = true }
             let kept = usageBeforeWake.afterTurn(total: usage.chatTotal, was: totalBeforeWake)
             if kept != usageBeforeWake {
@@ -5134,7 +5140,8 @@ final class AgentPaneChat {
 
     /// What a step that makes pictures made stands in the answer too, not only in the step.
     private func showWhatItMade(_ update: AgentChatToolCall) {
-        guard !update.media.isEmpty, update.status == .completed else { return }
+        // (A helper's is in its step: the agent says itself what comes of it.)
+        guard !update.media.isEmpty, update.status == .completed, !update.isByHelper else { return }
         let title = update.title.isEmpty ? media.title(ofStep: update.id) : update.title
         guard AgentPaneMediaDesk.makesMedia(title), media.showsOnce(update.id) else { return }
         update.media.forEach(show)
@@ -5146,6 +5153,7 @@ final class AgentPaneChat {
         defer { merged.keepTime(of: before) }
         merged.status = call.status
         if call.isHelper { merged.isHelper = true }
+        if call.isByHelper { merged.isByHelper = true }
         if call.helper != nil { merged.helper = call.helper }
         if call.permission != nil { merged.permission = call.permission }
         if !call.title.isEmpty { merged.title = call.title }
@@ -5190,6 +5198,37 @@ final class AgentPaneChat {
             }
         }
         return false
+    }
+
+    /// The agent still writes its answer when its last words came so lately (nothing says that a message ended, with most agents).
+    static var answerPause: TimeInterval = 5
+    /// When they came; nil once that message or its turn is over.
+    private var lastWordsAt: Date?
+
+    /// (2026-12-29) A helper works on while the agent writes. A new step of it goes with the steps above the answer: a row of its own
+    /// would cut the answer in two there. False: nothing is being written, or the step isn't a helper's.
+    /// `isUpdate`: the agent told of the step before, so it may be one that the row above keeps no longer.
+    private func addAboveAnswer(_ call: AgentChatToolCall, isUpdate: Bool = false) -> Bool {
+        guard call.isByHelper, !isReplayingHistory, let lastWordsAt, Date().timeIntervalSince(lastWordsAt) < Self.answerPause else { return false }
+        // (The answer's first words may still wait to be shown.)
+        revealAll()
+        guard let answer = entries.indices.last, case .agent(let text) = entries[answer].kind, !entries[answer].isOnCard else { return false }
+        if answer > 0, case .activity(var activity) = entries[answer - 1].kind {
+            if isUpdate, activity.droppedTools > 0 { return true }
+            Self.appendTool(call, to: &activity, began: Date())
+            entries[answer - 1].kind = .activity(activity)
+            markDirty(answer - 1)
+            return true
+        }
+        // No steps there yet: they take the answer's row, and the answer the next one.
+        var activity = AgentPaneActivity()
+        Self.appendTool(call, to: &activity, began: Date())
+        let isCapped = cappedReplies.remove(entries[answer].id) != nil
+        entries[answer] = AgentPaneEntry(id: entries[answer].id, kind: .activity(activity))
+        appendEntry(.agent(text: text))
+        if isCapped, let id = entries.last?.id { cappedReplies.insert(id) }
+        needsReload = true
+        return true
     }
 
     /// The step that `request` asks about says how its permission stands. (Another request for the same step may still wait.)
@@ -5452,6 +5491,7 @@ final class AgentPaneChat {
             revealGap = revealGap * 0.7 + gap * 0.3
         }
         lastChunkAt = now
+        lastWordsAt = now
         guard Self.smoothReveal, !isReplayingHistory, phase == .running else {
             revealAll()
             appendReply(text)

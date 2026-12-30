@@ -31,10 +31,10 @@ Sparkle's standard windows are gone. `AereUpdater` now creates `SPUUpdater(hostB
 
 | Phase | Card | Buttons | Sparkle answer |
 |---|---|---|---|
-| `available` (update found, not downloaded) | "A fresh Aere is here", "Beta N · first line of the notes" | Update / Later | Update → `.install` (download starts), Later → `.dismiss` |
+| `available` (update found, not downloaded) | "A fresh Aere is here", "Beta N · first line of the notes" | Later / Update | Update → `.install` (download starts), Later → `.dismiss` |
 | `downloading(fraction)` | "Fetching fresh ink…", inked progress line + "N %" | × | × → the download cancellation |
 | `preparing(fraction)` | "Almost there…" (line keeps filling) | — | — |
-| `ready` | "Ready when you are", "Restart to finish Beta N. Your tabs come back." | Restart / Later | see below |
+| `ready` | "Ready when you are", "Restart to finish Beta N. Your tabs come back." | Later / Restart | see below |
 | `installing` | "Updating Aere…" with the working mark | — | — |
 | `checking` (Check for Updates…) | "Looking for updates…" with the working mark | × | × → cancellation |
 | `upToDate` | "You're up to date" + this version, a tick; hides after 4 s | × | acknowledgement |

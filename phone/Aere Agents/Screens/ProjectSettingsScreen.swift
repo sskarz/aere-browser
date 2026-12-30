@@ -258,7 +258,7 @@ struct ProjectSettingsScreen: View {
                 }
                 .buttonStyle(.word)
                 ZStack {
-                    Button("Save") { app.saveInstructions(mine, of: project, on: link) }.buttonStyle(.inkSmall).disabled(over > 0).opacity(isSaving ? 0 : 1)
+                    Button("Save") { app.saveInstructions(mine, of: project, on: link) }.buttonStyle(.inkSmallPrimary).disabled(over > 0).opacity(isSaving ? 0 : 1)
                     if isSaving { LoopMark(side: 21).accessibilityLabel("Saving").transition(.opacity) }
                 }
             }

@@ -401,6 +401,7 @@ extension AgentMonitorE2ETests {
 
         // A drag that starts on a button and ends over the lens presses nothing and reaches no page.
         await monitorViewWaitForPresses(panel)
+        panel.card.setPointing(true)
         let viewport = try monitorViewButton("aere.agentMonitor.viewport", in: panel)
         monitorQAMouse(.leftMouseDown, at: monitorQACenter(pause), in: panel)
         monitorQAMouse(.leftMouseDragged, at: monitorQACenter(viewport), in: panel)
@@ -410,6 +411,7 @@ extension AgentMonitorE2ETests {
         monitorQAMouse(.leftMouseDown, at: monitorQACenter(viewport), in: panel)
         monitorQAMouse(.leftMouseUp, at: monitorQACenter(pause), in: panel)
         XCTAssertEqual(tab.state.agentControl?.isPaused, false)
+        XCTAssertTrue(monitor.expandRequests.isEmpty, "a press that ends on the dock opens nothing")
         let counters = try await monitorViewCounters(tab)
         XCTAssertEqual(counters["down"], 0)
         XCTAssertEqual(counters["up"], 0)
@@ -501,7 +503,7 @@ extension AgentMonitorE2ETests {
         }
         for id in ["takeOver", "pause", "stop", "expand"] {
             let button = try monitorViewButton("aere.agentMonitor.\(id)", in: panel)
-            XCTAssertTrue(face.insetBy(dx: -1, dy: -1).contains(button.frame), "\(id) inside the card")
+            XCTAssertTrue(face.insetBy(dx: -1, dy: -1).contains(card.convert(button.bounds, from: button)), "\(id) inside the card")
         }
         XCTAssertLessThanOrEqual(name.frame.maxX, card.foldButton.frame.minX + 1, "the name never runs under the fold button")
         let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first).visibleFrame

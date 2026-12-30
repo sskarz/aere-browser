@@ -109,6 +109,8 @@ extension AgentMonitorE2ETests {
     /// A real click (mouse down / up through `window.sendEvent`) at the centre of `view` in the monitor panel.
     func monitorViewClick(_ view: NSView, in panel: AgentMonitorPanel) {
         panel.layoutIfNeeded()
+        // The buttons on the page come when the pointer is over it.
+        if view.isDescendant(of: panel.card.dock) { panel.card.setPointing(true) }
         driver.clickInWindow(at: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil), in: panel)
     }
 
