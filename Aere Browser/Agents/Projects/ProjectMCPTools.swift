@@ -148,8 +148,8 @@ enum ProjectMCPTools {
     /// (2026-12-17, Sanskar's pick on the card "Let Aere give Codex its coordinator role as a short instruction?":
     /// "Yes, Codex project chats only") The one exception to "no injected prompts": Codex reads Aere's MCP notes but
     /// never acted on them (0 of 21 probe runs; see `AgentChatSessionOptions.roleNote`), so a Codex project chat also gets
-    /// this fixed two-sentence note as its developer instructions. Nil for every other agent, outside a project and for the
-    /// background tidy. Fixed text, nothing the person or a page wrote.
+    /// this fixed two-sentence note as its developer instructions. Nil for every other agent and for the background tidy.
+    /// Nothing the person or a page wrote, but for the Macs' names below.
     ///
     /// (2026-12-30, agents on other machines) While another Mac lets agents in, every Codex chat is also told which there are and where its
     /// own commands run (`AgentMachineWork.codexLine`): without that its small model took this Mac for the other one.

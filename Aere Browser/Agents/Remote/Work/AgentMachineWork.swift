@@ -161,7 +161,7 @@ final class AgentMachineWork {
     /// instead its small model answered with this Mac's numbers in 3 of 8, with this both models went to the right Mac (8 of 8). Should Codex
     /// call the two parameters something else, the last sentence does nothing.
     var codexLine: String? {
-        line.map { "This chat's commands run on \(Host.current().localizedName ?? "this Mac"). \($0) \(Self.codexSandbox)" }
+        line.map { "This chat's commands run on \(RemoteMac.name). \($0) \(Self.codexSandbox)" }
     }
     static let codexSandbox = "In Codex that takes sandbox_permissions require_escalated and a justification."
 
