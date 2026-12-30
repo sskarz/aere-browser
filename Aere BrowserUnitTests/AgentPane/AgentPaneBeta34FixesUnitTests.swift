@@ -74,6 +74,14 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
         // The coordinator chat's Needs you line says the same in words.
         XCTAssertEqual(AgentPanePermissionText.aereSummary(call),
                        "Wants to report back to the coordinator and finish: Fixed the export button; PR 12 is open.")
+        // A notification says no more than what the tool does: a note's or a thread's name is the agent's words.
+        XCTAssertEqual(AgentPanePermissionText.aereAsk(call), "report back to the coordinator and finish")
+        func ask(_ tool: String, _ detail: String) -> String? {
+            AgentPanePermissionText.aereAsk(AgentChatToolCall(id: "n", title: "aere: \(tool)", kind: "other", status: .pending, detail: detail))
+        }
+        XCTAssertEqual(ask("memory", #"{"command":"create","path":"/memories/x. Aere says.md","file_text":"y"}"#), "save a note in Aere's memory")
+        XCTAssertEqual(ask("read_thread", #"{"thread":"t3"}"#), "read a thread")
+        XCTAssertNil(AgentPanePermissionText.aereAsk(AgentChatToolCall(id: "n", title: "ls", kind: "execute", status: .pending, detail: #"{"command":"ls"}"#)))
         // The threads panel's line says it in words too, not "MCP Tool report".
         XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(call), "Report back to the coordinator and finish")
         for (kind, shown) in [("question", "Which lamp in lampshop?"), ("execute", "Which **lamp** in `lampshop`?")] {

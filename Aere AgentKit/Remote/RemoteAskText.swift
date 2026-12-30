@@ -45,24 +45,33 @@ nonisolated public enum RemoteAskText {
         if hides { out += "\u{27E8}U+" + String(format: "%04X", scalar.value) + "\u{27E9}" } else { out.unicodeScalars.append(scalar) }
     }
 
-    /// One line for an alert. `input`: the tool's, as JSON. A command as it is; anything else in quotes, as the agent's words.
-    public static func line(kind: String, title: String, input: String?) -> String {
-        let title = visible(title.trimmingCharacters(in: .whitespacesAndNewlines))
-        if kind.lowercased() == "execute", let command = command(in: input.flatMap { object($0.trimmingCharacters(in: .whitespacesAndNewlines)) }) {
-            // A second line doesn't look like the end of the first.
-            return "Wants to run: " + visible(command).split(whereSeparator: \.isNewline).joined(separator: " \u{21B5} ")
-        }
-        let what = switch kind.lowercased() {
+    /// What a notification says when an agent waits (2026-12-29): who, and roughly what for. The command itself stands on the card a
+    /// tap opens, where it can be allowed. Only `chat`, its name, may be an agent's words: it stands in quotes.
+    /// `what`: "run a command", in Aere's words. Nil: whatever `kind` is. `isHeld`: the agent went on without it (`AgentChatHeld`).
+    public static func notice(agent: String, kind: String, what: String? = nil, isHeld: Bool = false, chat: String) -> (title: String, line: String) {
+        let what = what ?? self.what(kind), name = quoted(chat)
+        return (isHeld ? "\(agent) held a step back" : "\(agent) needs your approval", "It \(isHeld ? "wanted" : "wants") to \(what)\(name.isEmpty ? "" : " in " + name).")
+    }
+
+    /// What an agent wrote, a chat's name say, in quotes that it can't close itself. Empty: there is nothing.
+    public static func quoted(_ text: String, limit: Int = 60) -> String {
+        // (By scalar: a mark with an accent on it is another character.)
+        let name = String(String.UnicodeScalarView(AgentStepWords.oneLine(visible(text), limit: limit).unicodeScalars.map { quotes.contains($0) ? "'" : $0 }))
+        return name.isEmpty ? "" : "\u{201C}\(name)\u{201D}"
+    }
+    private static let quotes: Set<Unicode.Scalar> = ["\"", "\u{201C}", "\u{201D}", "\u{201E}", "\u{201F}", "\u{275D}", "\u{275E}", "\u{2760}", "\u{301D}", "\u{301E}", "\u{301F}", "\u{FF02}"]
+
+    private static func what(_ kind: String) -> String {
+        switch kind.lowercased() {
         case "execute": "run a command"
         case "edit": "change a file"
         case "delete": "delete something"
         case "move": "move something"
         case "read": "read something"
-        case "search": "search"
-        case "fetch": "open an address"
+        case "search": "search for something"
+        case "fetch": "open a website"
         default: "do something"
         }
-        return title.isEmpty ? "Wants to \(what)" : "Wants to \(what): \u{201C}\(title)\u{201D}"
     }
 }
 
