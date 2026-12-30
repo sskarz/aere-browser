@@ -43,6 +43,29 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    /// Bug class (2026-12-29): what a helper wrote and thought stood in the chat as the agent's answer, and the turn ended when the
+    /// first helper was done.
+    func testOnlyTheStepsOfCodexsHelpersAreTold() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        let reason = try await ask(client, "byhelper")
+        XCTAssertEqual(reason, .endTurn, "not the helper's end")
+        let ended = await waitUntil { log.turnEnds == [.endTurn] }
+        XCTAssertTrue(ended, "\(log.events)")
+        XCTAssertEqual(log.text, "No valid coupon code.")
+        XCTAssertEqual(log.thoughts, "")
+        XCTAssertEqual(log.plans.count, 0)
+        XCTAssertEqual(log.failures, [])
+        if case .turnEnded = log.events.last(where: { if case .usage = $0 { false } else { true } }) {} else { XCTFail("the end comes last: \(log.events)") }
+        XCTAssertEqual((log.toolCalls + log.toolUpdates).map(\.id), ["h1", "h1"])
+        XCTAssertTrue((log.toolCalls + log.toolUpdates).allSatisfy(\.isByHelper))
+        XCTAssertEqual(log.toolUpdates.last?.status, .completed)
+        try await ask(client, "tool")
+        _ = await waitUntil { log.turnEnds.count == 2 }
+        XCTAssertEqual(log.toolUpdates.last?.isByHelper, false, "its own step")
+        await client.close()
+    }
+
     /// Bug class (2026-12-27): Codex went on, but never said that a command ended: its step spun until the turn's end.
     func testACommandThatNeverSaysItEndedIsEndedWhenCodexNoLongerRunsIt() async throws {
         let scratch = try makeScratch()
