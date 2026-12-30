@@ -59,7 +59,7 @@ final class FakeToolsHarness: AgentToolsHarness, @unchecked Sendable {
     func signInHelp(_ server: AgentToolsServer) -> String { "Sign in from the fake's own terminal." }
 }
 
-/// (PR MCP servers & skills, 2026-12-17) Settings ▸ AI Agents ▸ Your agents ▸ "Tools & skills": the agent's MCP servers
+/// (PR MCP servers & skills, 2026-12-17) The sheet that /mcp opens, "Tools & skills": the agent's MCP servers
 /// (each with its scope and status in plain words, "Sign in" when it needs it, nothing to remove for one managed
 /// elsewhere), adding one shows exactly what it runs and the agent's own command first, removing asks; its skills (Add a
 /// skill… copies a folder with SKILL.md in, Move to Trash has Undo, Aere's own skill stays).
@@ -127,7 +127,7 @@ extension AgentSettingsE2ETests {
         let connected = await waitUntil(timeout: 5) { self.agentValue("aere.settings.agents.connectStatus.claudeCode", in: window) == "connected" }
         XCTAssertTrue(connected)
         window.layoutIfNeeded()
-        XCTAssertTrue(isShown("aere.settings.agents.tools.claudeCode", in: window), "a ready agent's row offers Tools & skills")
+        XCTAssertTrue(isShown("aere.settings.agents.tools.claudeCode", in: window), "a ready agent's row offers Plugins & skills")
         XCTAssertFalse(isShown("aere.settings.agents.tools.copilot", in: window), "only the four agents")
         let row = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.agentRow.claudeCode", in: window) as? KeyedItemView)
         let menu = try XCTUnwrap(row.itemMenu?().build())
@@ -135,7 +135,8 @@ extension AgentSettingsE2ETests {
         saveSnapshot(window: window, "agent-tools-settings-row")
 
         try await scenario("The servers, as the agent has them") {
-            press("aere.settings.agents.tools.claudeCode", in: window)
+            // (The row's button opens Settings ▸ Plugins & Skills now; the sheet is /mcp's in a chat.)
+            AgentToolsSheetController.present(.claude, in: window)
             let (controller, panel) = try await toolsSheet()
             XCTAssertTrue(window.attachedSheet === panel, "a sheet on Settings")
             XCTAssertEqual(controller.view.titleLabel.stringValue, "Claude Code · Tools & skills")

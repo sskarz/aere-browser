@@ -63,6 +63,8 @@ final class ConnectingMac {
     enum Answer { case knows, asks, refuses(RemoteRefusal) }
     let identity: RemoteIdentity
     var name = "Studio"
+    /// What it says it is when it comes.
+    var kind = RemoteDeviceKind.mac
     var answer = Answer.asks
     /// Every way to it ends like this. Nil: it is there.
     var trouble: RemoteTrouble?
@@ -214,7 +216,7 @@ final class ConnectingMac {
                 let parent = (path as NSString).deletingLastPathComponent
                 tree[parent, default: []].append((path as NSString).lastPathComponent)
                 tree[path] = []
-            case .lookForAgents, .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .disallow, .instruct, .model: break
+            case .lookForAgents, .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .disallow, .instruct, .model, .agentItem: break
             }
             finish(id)
         case .newChat(let id, let chat, _, _, let text, _, _, _):
@@ -278,7 +280,7 @@ final class ConnectingMac {
     private func use(_ line: RemoteDirectLine) {
         (code, refusal, isWelcome, events) = (nil, nil, false, [])
         deviceLine = line
-        let handshake = RemoteDeviceHandshake(identity: identity, name: name, knownHost: nil, binding: line.binding)
+        let handshake = RemoteDeviceHandshake(identity: identity, name: name, kind: kind, knownHost: nil, binding: line.binding)
         device = handshake
         _ = line.use { [weak self] said in
             guard let self, case .line(let data) = said else { return }
@@ -610,6 +612,25 @@ extension AgentPaneE2ETests {
         await other.come()
         _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
         XCTAssertEqual(RemoteHost.shared.asking?.isPhone, true)
+    }
+
+    /// The other way round it is told to connect again, and asked about once its person does.
+    func testAnotherKindOfDeviceHasToConnectAgain() async throws {
+        let (_, _, _, other) = try await connectRig()
+        let mine = await RemoteMac.identity()
+        RemoteHost.shared.allow(other.identity.id, name: "Studio", by: try XCTUnwrap(mine))
+        other.kind = .phone
+        await other.come(isPressed: false)
+        _ = await waitUntil(timeout: 5) { other.refusal != nil }
+        XCTAssertEqual(other.refusal, .notLooking)
+        XCTAssertNil(RemoteHost.shared.asking)
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.isPhone), [false])
+        await other.come()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        XCTAssertEqual(RemoteHost.shared.asking?.isPhone, true)
+        XCTAssertFalse(other.isWelcome)
+        RemoteHost.shared.answer(allow: false, code: try XCTUnwrap(RemoteHost.shared.asking?.code))
+        XCTAssertEqual(RemoteHost.shared.devices, [])
     }
 
     /// It lets this Mac in at once, but this one has never seen it: that could be anyone under a known name. Both are asked.

@@ -78,7 +78,7 @@ struct ArtifactCard: View {
         return VStack(alignment: .leading, spacing: 0) {
             Color.ink.opacity(0.06).aspectRatio(1.6, contentMode: .fit)
                 .overlay(alignment: .top) { if let picture { Image(uiImage: picture).resizable().scaledToFill().transition(.opacity) } }
-                .overlay { if picture == nil { PenMark(item.kind == "image" ? .picture : .file, side: 26).opacity(0.5).transition(.opacity) } }
+                .overlay { if picture == nil { PenMark(item.kind == "image" ? .picture : item.kind == "design" ? .grid : .file, side: 26).opacity(0.5).transition(.opacity) } }
                 .clipped()
                 .overlay(alignment: .bottom) { Color.line.frame(height: 1.5) }
             VStack(alignment: .leading, spacing: 1) {
@@ -171,6 +171,7 @@ extension AppModel {
         return (isChatThere ? [HoldAct(name: "Open Its Chat", icon: .chats) {
             if isCoordinators { self.show([.project(mac: link.id, project)]) } else if project == RemoteWire.noProject { self.show([.chat(mac: link.id, project: project, now.chat)]) } else { self.openThread(now.chat, of: project, on: link.id) }
         }] : []) + [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: item.id, place: place), now.title) }]
+            + (now.kind == "design" && link.changesDesigns ? [HoldAct(name: "Build This\u{2026}", icon: .threads) { self.sheet = .build(mac: link.id, project: project, artifact: item.id) }] : [])
             + (link.setsUpProjects ? [HoldAct(name: "Duplicate", icon: .copy, ticks: true) { self.edit(artifact: item.id, of: project, .duplicate(as: UUID()), on: link) }] : []) + [
                 HoldAct(name: "Delete", icon: .bin, question: "Delete \u{201C}\(short(now.title))\u{201D} for good?") {
                     self.leave(artifact: item.id)

@@ -1,0 +1,163 @@
+//
+//  ArtifactDesignEdits.swift
+//  Aere Browser
+//
+//  What the person changes on a design's canvas (docs/features/designs.md), saved. All of one sitting is one version, "6 changes" by you: it
+//  begins with the first change after somebody else's version, and ends when an agent saves, after ten minutes without a change, or when
+//  the design is closed. An agent that draws a design frame by frame in one turn makes one version too.
+//
+
+import AereAgentKit
+import Foundation
+
+@MainActor
+enum ArtifactDesignEdits {
+    /// Without a change for this long, the next one begins a new version.
+    static var sittingEnds: TimeInterval = 10 * 60
+
+    private struct Sitting {
+        var version: Int
+        var steps: Int
+        var last: Date
+    }
+
+    private static var sittings: [UUID: Sitting] = [:]
+
+    static func resetForTests() {
+        sittings = [:]
+        turns = [:]
+        persons = [:]
+        seen = [:]
+        sittingEnds = 10 * 60
+    }
+
+    /// The person closed the design: what they change next is a new version.
+    static func endSitting(_ id: UUID) { sittings[id] = nil }
+
+    static func note(_ steps: Int) -> String { steps <= 1 ? "1 change" : "\(steps) changes" }
+
+    /// Saves what changed on a canvas. `base` is the design.json it was showing, `known` the sha of the version it was showing, `steps` how many
+    /// changes it is (an undo takes one off). `isAlone`: nobody else saved since, so that canvas shows what is stored now.
+    static func save(_ id: UUID, _ change: ArtifactDesign.Change, steps: Int, base: Data?, known: String,
+                     from view: AnyObject) async throws -> (version: AereArtifactVersion, isAlone: Bool) {
+        try await AereArtifacts.serially(id) {
+            guard let artifact = AereArtifacts.artifact(id) else { throw ArtifactRefusal(AereArtifacts.goneText(id)) }
+            guard let latest = AereArtifacts.version(artifact.latestVersion, of: id) else { throw ArtifactRefusal("\(artifact.handle)'s files are missing.") }
+            let now = Date()
+            let sitting = sittings[id].flatMap { $0.version == latest.version && now.timeIntervalSince($0.last) < sittingEnds ? $0 : nil }
+            let storage = AereArtifacts.storage
+            await learn(id)
+            let (payload, changed) = try await Task.detached(priority: .userInitiated) {
+                let old = try ArtifactFiles.payload(of: id, version: latest.version, entry: latest.entry, storage: storage)
+                let files = ArtifactDesign.applying(change, base: base, to: old.files)
+                return (ArtifactPayload(files: files, entry: ArtifactDesign.file), different(old.files, files))
+            }.value
+            let isAlone = latest.sha256 == known
+            let count = max(0, sitting?.steps ?? 0) + steps
+            let done = try await AereArtifacts.updateNow(id, payload: payload, note: note(count), title: nil, summary: nil, by: .person(for: artifact),
+                                                         into: sitting?.version, origin: isAlone ? view : nil)
+            switch done {
+            case .saved(_, let number):
+                sittings[id] = Sitting(version: number, steps: count, last: now)
+                changedByPerson(changed, of: id, version: number)
+                guard let row = AereArtifacts.version(number, of: id) else { throw ArtifactRefusal(AereArtifacts.goneText(id)) }
+                return (row, isAlone)
+            case .unchanged:
+                if sitting != nil { sittings[id]?.last = now }
+                return (latest, isAlone)
+            }
+        }
+    }
+
+    // MARK: Agents
+
+    /// The turn in which a chat last saved a design, and the version that made.
+    private static var turns: [UUID: (chat: UUID, began: Date, version: Int)] = [:]
+
+    /// The version this turn of the chat's already made of the design (nil: none yet, or not a design).
+    static func version(of artifact: AereArtifact, in chat: UUID, turn began: Date?) -> Int? {
+        guard artifact.kind == .design, let turn = turns[artifact.id], turn.chat == chat, turn.began == began else { return nil }
+        return turn.version
+    }
+
+    /// Its agent is at it in this very turn.
+    static func isBeingDrawn(_ artifact: AereArtifact) -> Bool {
+        guard artifact.kind == .design, let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == artifact.chatKey }), chat.isBusy else { return false }
+        return version(of: artifact, in: artifact.chatKey, turn: chat.turnStartedAt) == artifact.latestVersion
+    }
+
+    /// A turn of `chat` ended: a design it drew in it is done, which a phone that shows it is told.
+    static func turnEnded(_ chat: AgentPaneChat) {
+        guard let began = chat.turnStartedAt else { return }
+        for (id, turn) in turns where turn.chat == chat.projectKey && turn.began == began { RemoteHost.shared.artifactChanged(id) }
+    }
+
+    static func saved(_ artifact: AereArtifact, version: Int, by chat: UUID, turn began: Date?) {
+        guard artifact.kind == .design else { return }
+        if let began { turns[artifact.id] = (chat, began, version) }
+    }
+
+    // MARK: The person's changes an agent hasn't seen
+
+    /// The files the person changed last, each with a count that goes up, and the newest version of theirs that is in it.
+    private static var persons: [UUID: (version: Int, files: [String: Int], count: Int)] = [:]
+    /// What each chat has read of those: the count of a file it has seen.
+    private static var seen: [String: [String: Int]] = [:]
+
+    private static func changedByPerson(_ files: [String], of id: UUID, version: Int) {
+        var known = persons[id] ?? (version: 0, files: [:], count: 0)
+        known.count += 1
+        for file in files { known.files[file] = known.count }
+        known.version = max(known.version, version)
+        persons[id] = known
+    }
+
+    private nonisolated static func different(_ old: [String: Data], _ new: [String: Data]) -> [String] {
+        Set(old.keys).union(new.keys).filter { old[$0] != new[$0] }
+    }
+
+    /// Versions of the person's that weren't saved here: from before Aere started, or an older one made the newest.
+    private static func learn(_ id: UUID) async {
+        let rows = AereArtifacts.versions(of: id).sorted { $0.version < $1.version }, known = persons[id]?.version ?? 0
+        guard let newest = rows.lastIndex(where: { $0.madeByAgent.isEmpty }), rows[newest].version > known else { return }
+        var first = newest
+        while first > 0, rows[first - 1].madeByAgent.isEmpty, rows[first - 1].version > known { first -= 1 }
+        let (last, before, storage) = (rows[newest], first > 0 ? rows[first - 1] : nil, AereArtifacts.storage)
+        let changed = await Task.detached(priority: .userInitiated) {
+            func files(_ row: AereArtifactVersion?) -> [String: Data] {
+                row.flatMap { try? ArtifactFiles.payload(of: id, version: $0.version, entry: $0.entry, storage: storage).files } ?? [:]
+            }
+            return different(files(before), files(last))
+        }.value
+        guard (persons[id]?.version ?? 0) < last.version else { return }
+        changedByPerson(changed, of: id, version: last.version)
+    }
+
+    /// The chat reads `file` of the design. (Before the file itself is: a change that comes in between counts as not seen.) Its design.json also
+    /// says which pages are gone.
+    static func read(_ artifact: AereArtifact, version: Int, file: String, by chat: UUID) async {
+        guard artifact.kind == .design, version == AereArtifacts.artifact(artifact.id)?.latestVersion else { return }
+        let (id, storage) = (artifact.id, AereArtifacts.storage)
+        await learn(id)
+        guard let known = persons[id] else { return }
+        var files = [file]
+        if file == ArtifactDesign.file {
+            let there = Set(await Task.detached { ArtifactFiles.list(id, version: version, storage: storage).map(\.path) }.value)
+            files += known.files.keys.filter { !there.contains($0) }
+        }
+        for file in files { seen["\(id)|\(chat)", default: [:]][file] = known.files[file] }
+    }
+
+    /// Why the chat can't replace `file` of the design now, or all of it (nil; `isPage`: its only page). Nil: it can. The person changed it, and the agent hasn't looked since.
+    /// (Within `AereArtifacts.serially`: nothing of the person's lands after it.)
+    static func unseen(_ artifact: AereArtifact, file: String? = nil, isPage: Bool = false, by chat: UUID) async -> String? {
+        guard artifact.kind == .design else { return nil }
+        await learn(artifact.id)
+        guard let known = persons[artifact.id] else { return nil }
+        let had = seen["\(artifact.id)|\(chat)"] ?? [:]
+        let new = known.files.filter { (had[$0.key] ?? 0) < $0.value && (file ?? $0.key) == $0.key && !(isPage && file == nil && $0.key == ArtifactDesign.file) }.keys.sorted()
+        guard !new.isEmpty else { return nil }
+        return "The person changed \(new.prefix(12).joined(separator: ", ")) in \(artifact.handle). Read \(new.count == 1 ? "it" : "each of them") again with "
+            + "read_artifact and file (design.json says which pages are gone)."
+    }
+}

@@ -194,7 +194,9 @@ One task per agent, later presses join it.
 - First in, first out, one at a time; an answer is tied to its request's id (#1739). End of turn and cancel answer all that wait.
 - **Press guard** (`answerGuardDelay`, 0.5 s after it appears or moves), never first responder, no Return or Esc default. The guard counts from
   when the card stands still, also when the pane around it moved (2330).
-- Empty arguments show nothing; a file's path that climbs is written out (`readablePaths`, never for a command); long buttons wrap (2321).
+- Empty arguments show nothing; a file's path that climbs is written out (`readablePaths`, never for a command); long answers wrap (2321).
+- **A numbered row per answer,** the agent's own words, as on a question's card. In a chat too low for them the answers stand beside each
+  other (`isLow`), and only then are the command's lines cut further.
 
 ### A plan to approve
 
@@ -273,7 +275,7 @@ Copilot has clear, status, copy, help and exit. Codex's native calls: compact, r
 
 ## Tools & skills
 
-A sheet (`AgentToolsSheetController`, `aere.agentTools`) from an agent's row in Settings, or `/mcp` in a chat whose agent lists none. It
+(In Settings an agent's row opens [Plugins & Skills](agent-plugins.md) since 2026-12-29.) A sheet (`AgentToolsSheetController`, `aere.agentTools`) from `/mcp` in a chat whose agent lists none. It
 shows what the agent really has, read and changed through **the agent's own command line**, never a list of Aere's. The commands and skill
 folders per agent are in the headers of `AgentToolsHarnesses.swift` and `AgentToolsSkills.swift`. Copilot has none.
 

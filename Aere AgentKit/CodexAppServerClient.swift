@@ -352,7 +352,7 @@ public actor CodexAppServerClient: AgentChatClient {
         "This version of Codex can't load the project's skills. Update Codex to use them here.",
         "Codex didn't take the project's skills this time. This chat goes on without them.",
         "Aere couldn't read Codex's settings this time, so this chat goes on without the project's instructions.",
-        "Aere couldn't read Codex's settings this time, so the tools you turned off in this project are on in this chat.",
+        "Aere couldn't read Codex's settings this time, so what you turned off in this project is on in this chat.",
     ]
 
     /// (Project skills, 2026-12-22) The project's own skills, beside the ones Codex finds by itself. It holds for this
@@ -391,17 +391,18 @@ public actor CodexAppServerClient: AgentChatClient {
     ///   Codex 0.178 delegated 0/21 with the role in Aere's MCP notes only (it shows them cut off inside a tool namespace and
     ///   doesn't act on them), 3/3 with this note.
     /// - (2026-12-22, Sanskar's pick "Build all three") Between them, word for word, what the person wrote for the project.
-    /// - Only a server the settings name can be turned off for the thread: Codex refuses the whole thread for any other.
+    /// - Only a server the settings name can be turned off for the thread: Codex refuses the whole thread for any other. A plugin,
+    ///   too, only when it is there (2026-12-29); a skill goes by its file, an app by its ID.
     ///
     /// When the settings can't be read nothing is sent: the person's own instructions are never dropped for it.
     private func addKit(_ options: AgentChatSessionOptions, to params: inout [String: Any]) async {
         let project = options.projectInstructions.flatMap { $0.isEmpty ? nil : $0 }
-        guard options.roleNote != nil || project != nil || !options.hiddenServers.isEmpty else { return }
+        guard options.roleNote != nil || project != nil || !options.leftOut.isEmpty else { return }
         guard let answer = try? await call("config/read", params["cwd"].map { ["cwd": $0] } ?? [:], timeout: Self.requestTimeout),
               let config = answer.object?["config"] as? [String: Any] else {
             guard !closed else { return }
             if project != nil { continuation.yield(.notice(Self.kitNotices[2])) }
-            if !options.hiddenServers.isEmpty { continuation.yield(.notice(Self.kitNotices[3])) }
+            if !options.leftOut.isEmpty { continuation.yield(.notice(Self.kitNotices[3])) }
             return
         }
         let own = ((config["developer_instructions"] ?? config["developerInstructions"]) as? String)
@@ -409,10 +410,20 @@ public actor CodexAppServerClient: AgentChatClient {
         let words = [options.roleNote, project].compactMap { $0 }
         if !words.isEmpty { params["developerInstructions"] = (words + [own].compactMap { $0 }).joined(separator: "\n\n") }
         let known = (config["mcp_servers"] ?? config["mcpServers"]) as? [String: Any] ?? [:]
-        let hidden = options.hiddenServers.filter { known[$0] != nil }
-        guard !hidden.isEmpty, var settings = params["config"] as? [String: Any], var servers = settings["mcp_servers"] as? [String: Any] else { return }
-        for name in hidden where servers[name] == nil { servers[name] = ["enabled": false] }
+        let leftOut = options.leftOut, plugins = config["plugins"] as? [String: Any] ?? [:]
+        guard !leftOut.isEmpty, var settings = params["config"] as? [String: Any], var servers = settings["mcp_servers"] as? [String: Any] else { return }
+        for name in leftOut.servers where known[name] != nil && servers[name] == nil { servers[name] = ["enabled": false] }
         settings["mcp_servers"] = servers
+        func off(_ names: [String]) -> [String: Any] { Dictionary(names.map { ($0, ["enabled": false]) }, uniquingKeysWith: { first, _ in first }) }
+        let hidden = leftOut.plugins.filter { plugins[$0] != nil }
+        if !hidden.isEmpty { settings["plugins"] = off(hidden) }
+        if !leftOut.apps.isEmpty { settings["apps"] = off(leftOut.apps) }
+        if !leftOut.skills.isEmpty {
+            // (A list in the thread's config takes the place of the person's own, so theirs goes along: what is off stays off.)
+            let own = (config["skills"] as? [String: Any])?["config"] as? [[String: Any]] ?? []
+            settings["skills"] = ["config": own.filter { !leftOut.skills.contains($0["path"] as? String ?? "") }
+                + leftOut.skills.map { ["path": $0, "enabled": false] }]
+        }
         params["config"] = settings
     }
 
@@ -1414,7 +1425,25 @@ public actor CodexAppServerClient: AgentChatClient {
         continuation.finish()
     }
 
+    /// (2026-12-29) Codex tells what the agent's helpers do too, each in a thread of its own. What they write and think is for the
+    /// agent that sent them, not part of the answer. Only their steps are shown.
+    private func isHelpersWords(_ method: String, _ params: [String: Any]) -> Bool {
+        guard !isThisThread(params) else { return false }
+        switch method {
+        case "item/agentMessage/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta", "turn/plan/updated", "error": return true
+        case "item/completed":
+            guard let item = params["item"] as? [String: Any] else { return false }
+            return ["agentMessage", "plan"].contains(item["type"] as? String) && AgentChatAsked(codexItem: item) == nil
+        default: return false
+        }
+    }
+
     private func notification(_ method: String, _ params: [String: Any]) {
+        if isHelpersWords(method, params) {
+            // (It still works, when only a helper's turn is left.)
+            if ownTurnID != nil { continuation.yield(.background(tasks: 0, inTurn: true)) }
+            return
+        }
         switch method {
         case "item/agentMessage/delta":
             if let delta = params["delta"] as? String, !delta.isEmpty {
@@ -1453,7 +1482,7 @@ public actor CodexAppServerClient: AgentChatClient {
         case "item/reasoning/textDelta", "item/reasoning/summaryTextDelta":
             if let delta = params["delta"] as? String, !delta.isEmpty { continuation.yield(.thoughtChunk(delta)) }
         case "item/started":
-            if let item = params["item"] as? [String: Any], let call = tool(from: item, finished: false) {
+            if let item = params["item"] as? [String: Any], let call = tool(from: item, finished: false, isByHelper: !isThisThread(params)) {
                 commandStarted(item, thread: params["threadId"] as? String)
                 continuation.yield(.toolCall(call))
             } else if let item = params["item"] as? [String: Any], item["type"] as? String == "userMessage", !steersWaiting.isEmpty,
@@ -1465,9 +1494,9 @@ public actor CodexAppServerClient: AgentChatClient {
         case "item/completed":
             guard let item = params["item"] as? [String: Any] else { return }
             if let id = item["id"] as? String, openCommands.removeValue(forKey: id) != nil, openCommands.isEmpty { forgetCommands() }
-            if let call = tool(from: item, finished: true) {
+            if let call = tool(from: item, finished: true, isByHelper: !isThisThread(params)) {
                 continuation.yield(.toolCallUpdate(call))
-                if item["type"] as? String == "imageGeneration", let media = AgentChatMedia.codexItem(item) { continuation.yield(.media(media)) }
+                if !call.isByHelper, item["type"] as? String == "imageGeneration", let media = AgentChatMedia.codexItem(item) { continuation.yield(.media(media)) }
             } else if let asked = AgentChatAsked(codexItem: item) {
                 // Questions for the person that this turn doesn't wait for.
                 streamedMessages.remove(asked.id)
@@ -1528,7 +1557,7 @@ public actor CodexAppServerClient: AgentChatClient {
             let done = (status: status, message: message)
             let completed = turn["id"] as? String
             if isThisThread(params), ((turn["rootTurnId"] as? String) ?? completed) == completed { countReply() }
-            if let completed, let active = activeTurn, active.startsTurn, active.id == nil, active.finished == nil {
+            if isThisThread(params), let completed, let active = activeTurn, active.startsTurn, active.id == nil, active.finished == nil {
                 if earlyCompletions.count >= 16 { earlyCompletions.removeAll() }
                 earlyCompletions[completed] = done
             }
@@ -1539,7 +1568,8 @@ public actor CodexAppServerClient: AgentChatClient {
                 // (Review) Our prompt joined that turn (its answer named the same id): it ends with it.
                 guard let active = activeTurn, active.startsTurn, active.id == own else { return }
             }
-            guard let active = activeTurn, active.startsTurn else { return }
+            // (2026-12-29) A helper's turn names ours as its root, too. Ours goes on when it ends. (A review's inner turn is in our thread.)
+            guard isThisThread(params), let active = activeTurn, active.startsTurn else { return }
             if let id = active.id, let completed, id != completed, (turn["rootTurnId"] as? String) != id { return }
             forgetCommands()  // (the pane ends the turn's steps itself)
             active.finished = done
@@ -1595,9 +1625,10 @@ public actor CodexAppServerClient: AgentChatClient {
 
     // MARK: Items → tool calls
 
-    private func tool(from item: [String: Any], finished: Bool) -> AgentChatToolCall? {
+    private func tool(from item: [String: Any], finished: Bool, isByHelper: Bool) -> AgentChatToolCall? {
         guard let type = item["type"] as? String, let id = item["id"] as? String else { return nil }
         var call = tools[id] ?? AgentChatToolCall(id: id, title: "", kind: type, status: .inProgress)
+        if isByHelper { call.isByHelper = true }
         switch type {
         case "commandExecution":
             call.title = AgentChatText.line((item["command"] as? String) ?? "Run a command")

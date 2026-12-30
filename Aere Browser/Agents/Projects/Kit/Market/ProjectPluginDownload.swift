@@ -20,6 +20,8 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
     /// What it came from; the commit it really was, when that is known.
     var source: ProjectPluginSource
     var contents: ProjectPluginContents
+    /// What its marketplace says it is, for one that doesn't say so itself.
+    var manifest: String?
 
     static let maxArchive = 80 * 1_048_576
 
@@ -34,8 +36,8 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
         return URLSession(configuration: configuration)
     }()
 
-    /// Throws, in a sentence.
-    static func fetch(_ offer: ProjectPluginListing.Offer) async throws -> ProjectPluginDownload {
+    /// Throws, in a sentence. `isWhole`: for the agent itself (`ProjectPluginContents.read`).
+    static func fetch(_ offer: ProjectPluginListing.Offer, isWhole: Bool = false) async throws -> ProjectPluginDownload {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-plugin-\(UUID().uuidString)", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -66,10 +68,10 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
                 // (Throws for a link that leads out of it.)
                 _ = try ProjectSkillCopies.entries(of: folder, limits: .plugin)
                 if let manifest { try complete(folder, with: manifest) }
-                return try ProjectPluginContents.read(folder, isAntigravity: isAntigravity)
+                return try ProjectPluginContents.read(folder, isAntigravity: isAntigravity, isWhole: isWhole)
             }
-            guard !contents.isEmpty else { throw AgentToolsFailure("There is nothing in it that agents can use.") }
-            return ProjectPluginDownload(folder: folder, source: source, contents: contents)
+            guard !contents.isEmpty || isWhole && !(contents.unusable.isEmpty && contents.apps == nil) else { throw AgentToolsFailure("There is nothing in it that agents can use.") }
+            return ProjectPluginDownload(folder: folder, source: source, contents: contents, manifest: manifest)
         } catch {
             try? FileManager.default.removeItem(at: home)
             throw error

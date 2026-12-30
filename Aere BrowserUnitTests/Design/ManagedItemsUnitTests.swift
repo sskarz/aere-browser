@@ -163,7 +163,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     /// the reason is in its entry.
     private let nothingLost: Set<String> = [
         "Today tab", "Split View", "Paper Plane", "Fold", "Agent chat shown as a tab", "Agent at work", "Learn Aere",
-        "Sign-in to a tool of a project",
+        "Sign-in to a tool of a project", "House style of a project",
     ]
 
     func testEveryEntrySaysHowItIsManaged() {
@@ -203,7 +203,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         "Project", "Thread", "Agent chat", "Artifact", "Comment on an artifact", "Folder of a project", "What a project’s agents may do without asking",
         "Instructions of a project", "Plugin of a project (tools and skills from a marketplace)", "Tool of a project (an MCP server only its chats use)", "Skill of a project (one only its chats use)",
         "Note in a project’s memory", "Note agents remember across chats", "Copy of a folder an agent worked in", "Connection to an agent", "OpenCode account", "API key", "Site an agent may use",
-        "Agent that connects without asking", "Agent at work", "Agent's MCP server", "Agent's skill",
+        "Agent that connects without asking", "Agent at work", "Agent's MCP server", "Agent's plugin", "Agent's skill, command or helper agent",
     ]
 
     /// The items with a right-click menu on every row that shows them.
@@ -217,7 +217,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         "Thread", "Agent chat", "Artifact", "Comment on an artifact", "What a project’s agents may do without asking",
         "Instructions of a project", "Plugin of a project (tools and skills from a marketplace)", "Tool of a project (an MCP server only its chats use)", "Skill of a project (one only its chats use)",
         "Note in a project’s memory", "Note agents remember across chats", "Copy of a folder an agent worked in", "Connection to an agent", "OpenCode account", "API key", "Site an agent may use",
-        "Agent that connects without asking", "Agent at work", "Agent's MCP server", "Agent's skill",
+        "Agent that connects without asking", "Agent at work", "Agent's MCP server", "Agent's plugin", "Agent's skill, command or helper agent",
     ]
 
     /// Each item has the menu and the keys, has a gap that says they are missing, or says why they make no sense for it

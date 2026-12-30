@@ -53,10 +53,15 @@ nonisolated enum AgentSkillVersions {
             "68b111ba7c1686ca12c7b52384380a44a652206558efd93658644b5b15ac3773",  // Half as long; a few lookups are the coordinator's own
             "bb5bab1eacb1f0e44eca4f04da3ae2e26d8a07e5cb3a9f87f536312cbf62fb6b",  // Threads and other chats write to projects too
             "73b2ce36c6f30a1ff780017512f40412bcc7e30cafada73e0a8728c6c61f7a2c",  // No limit on how many threads
+            "85bc3e98fb043b55b9997650b8fc6ca5e96b54a4daf2abb10c57cd8de49e6ae1",  // Says nothing of a limit, there is none
         ],
         "aere-artifacts": [
             "2019799b6f84f69cdc51ccd4f207dcf46ad62050b971b97dbf12bf44bdb8146e",
             "e09c28c088ff28320a11bee573698214dcfa1fc6b2094d57175309acf609962c",
+            "56d0cd3eecfe9a43d7c697e409b591f2c6c8b080ab2298f88a6baf4f576da8c2",  // Designs
+        ],
+        "aere-artifacts/designs.md": [
+            "367ed9dd0365515467dca2a64f1766b689eee74f200f1df3f7cfc416ddd7b5cf",
         ],
         "aere-memory": [
             "643323f1c21ea60876d7209e5c2e1481c0491e4577eabc44a024fc61b14f176b",

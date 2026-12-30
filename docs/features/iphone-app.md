@@ -4,7 +4,7 @@ The person reads, writes to and answers the agents that work in Aere on their Ma
 line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home
 and on a Wi-Fi that keeps devices apart.
 
-**State:** on TestFlight for Sanskar, and sent to Apple's beta review for a public link (2026-12-26). Alerts are written, but have never reached a real phone. Not there yet: an iPad layout.
+**State:** on TestFlight for Sanskar, and sent to Apple's beta review for a public link (2026-12-26). Alerts reached a real iPhone from a Dev Mac (2026-12-29), not yet from a released Aere. Not there yet: an iPad layout.
 
 ## Two apps
 
@@ -32,8 +32,8 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 | A project (`ProjectScreen`, `ThreadsScreen`) | Its coordinator's chat, and its threads in the Mac's groups. + starts a new one (`NewThreadScreen`), beside the project's chat where there is room |
 | A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box that takes photos and files. Stop asks first |
 | A question (`AskStage`, `AskScreen`) | Over the page it was opened from: the exact command or change, where and why. Allow Once needs Face ID or the passcode, unless that is turned off in Settings. "Always allow" comes with a warning (`FreeMode`) |
-| Settings (`SettingsScreen`, `MacScreen`, `AgentSettingsScreen`) | Face ID and alerts on this iPhone, and each Mac: projects that answer each other, and for each agent what its new chats begin with, its account and the person's keys |
-| An alert (`Alerts`, `AlertService`) | On the locked phone: which thread, and what it wants or asks. Don't Allow is there too; a tap opens the question |
+| Settings (`SettingsScreen`, `MacScreen`, `AgentSettingsScreen`) | Face ID and notifications on this iPhone, and each Mac: projects that answer each other, and for each agent what its new chats begin with, its account and the person's keys |
+| An alert (`Alerts`, `AlertService`) | On the locked phone: which agent, and roughly what it wants, or its question. Don't Allow is there too; a tap opens the question |
 | The first run, and another Mac (`AgentsFirstRunView`, `SetUpScreen`) | The Mac shows up by itself; the same six digits on both; Allow on the Mac. Or its code ([more](iphone-first-run.md)) |
 
 "Look Around First" shows a pretend Mac (`PhoneDemo`), for people without one at hand and for Apple's review.
@@ -104,6 +104,7 @@ The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHo
 - It sends files with a message, which only that message's chat gets ([limits](chat-media.md#from-the-iphone)). It can't say where on the Mac they go.
 - It renames, resolves, reopens and deletes a project's threads, and renames, closes and deletes chats outside projects (`RemoteHostEdits`). A project's own chat goes with its project, or starts over.
 - It renames, mutes, archives, brings back and deletes projects, and sets them up (`RemoteHostProjectSettings`): icon, instructions, models, folders, which of its tools, skills and plugins are on or gone, and it takes back what its threads may do without asking. It can add only a folder that the Mac's own list shows it, and make a new one only beside those (`RemoteFolderLook.mayMake`).
+- It switches, updates and removes what each agent has for all of its chats, and leaves one out of a project (`RemoteHostPlugins`). It adds nothing. An update that would run something new is done only once the person was told what ([more](agent-plugins.md#on-the-iphone)).
 - It reads, writes, deletes and puts back the notes chats outside projects share, and turns them on and off ([more](earlier-chat-and-memory.md#aere-agents-on-iphone)), and those of each open project.
 - It says when a newer Aere that the Mac found itself goes in, and updates that Mac's Codex and OpenCode with their own updaters. It may start an update, not choose one ([more](update-from-iphone.md)).
 - It allows something for good ("Always allow"), and picks a mode in which an agent doesn't ask (`RemoteOption.Choice.onlyThere`); such a mode only when it says that the person was warned (`isSure`). Sanskar's choice, 2026-12-29: "with a warning and Face ID".
@@ -192,7 +193,7 @@ And in the app:
 - **A project's menu** (press and hold it, or its name over its chat): Rename, Mute, Settings, Archive, Delete (`RemoteProjectChange`, `RemoteHostProjectSettings`). Deleting is
   asked on the phone, never touches the project's folders, and always keeps copies with work nobody committed. Archived projects stand folded below the others (`RemoteProjects.archived`), with
   Bring Back.
-- **A project's Settings** have what a project's settings have on the Mac (`RemoteProjectSettings`): icon, instructions, models, folders, plugins, tools, skills, memory (`MemorySheet`), what is
+- **A project's Settings** have what a project's settings have on the Mac (`RemoteProjectSettings`): icon, instructions, models, folders, plugins and skills with what the agents bring (`ProjectKitScreen`), memory (`MemorySheet`), what is
   allowed without asking, and a new coordinator chat. A change shows at once and goes back if the Mac refuses. The Mac says each change to the project a phone looked at last, whoever made it
   (`RemoteEvent.projectSetup`). Instructions that were changed on the Mac meanwhile aren't written over: the phone says so, and a second Save does it. An Aere without
   `RemoteProjects.setsUpProjects` is offered instructions and models only.
@@ -232,7 +233,7 @@ And in the app:
 
 Compared feature by feature on 2026-12-26.
 
-- **New tools, skills and plugins**, with the marketplace, those tools' keys and sign-ins: they put programs and secrets on the Mac. Switching and removing a project's works from the phone. Servers from an agent's own settings aren't listed there.
+- **New tools, skills and plugins**, with the marketplace, those tools' keys and sign-ins: they put programs and secrets on the Mac. Switching and removing works from the phone, a project's and an agent's own.
 - **Tabs**: lending one to an agent, watching one work in the browser and taking over. The phone app shows no pages of the Mac.
 - **Comments pinned to an artifact**: they need the page's own elements under a pointer. On the phone the chat that made it takes the words ("Open Its Chat").
 - **Folders**: one outside the home folder or in a hidden one, "Locate…" for one that moved, Show in Finder.
@@ -249,7 +250,8 @@ Compared feature by feature on 2026-12-26.
 - **What travels** (`RemoteAlert`): the thread, what it wants, the ids to answer it with. It is sealed for each phone with a key that phone got
   over its own line (`RemoteAlertKey`). iCloud holds sealed bytes, and sees from their labels which
   alerts come from the same Mac and how many phones each is for. The push itself only says "An agent needs you"; the
-  extension puts the words in, and without them those stay. A command is shown itself; a title is in quotes, since an agent writes it.
+  extension puts the words in, and without them those stay. They say who and roughly what for ("Codex needs your approval", "It wants to run a
+  command in “New grid”."), the Mac's own notifications too; the command itself stands on the card a tap opens. Only a question is shown itself.
 - **Several iPhones**: iCloud's subscriptions belong to the person, and it pushes to all their devices. So a question is one record for all phones
   that want alerts (`RemoteAlertPost`), and there is one pair of subscriptions for all of them. A record per phone would ring every phone once for each.
   A phone that a record isn't for (alerts on for another Mac only) puts it into the list without a sound.
@@ -261,7 +263,9 @@ Compared feature by feature on 2026-12-26.
   couldn't. Allow never does: it opens the app, which shows all of it and asks for Face ID, unless that is turned off.
 - **Both must use the same Apple Account.** They compare a word made from it before alerts are turned on, since otherwise none would
   ever arrive.
-- **On**: per Mac in Settings on the phone, with "Try It". The Mac lists it under Settings, Your Machines.
+- **On**: "Notifications" in Settings on the phone, for each Mac, with "Try It"; the Mac says so under Settings, Your Machines. The phone gets its address from Apple first, and the first try goes out 45 seconds
+  after they were turned on: on a real iPhone (2026-12-29) one sent after 24 got lost.
+  A question that waits in that first minute may get lost the same way.
 - The keys for alerts are in a keychain group of their own. The extension can read those, not the keys to the Macs.
 
 It uses Sync's iCloud container (`iCloud.com.sanskarthapa.Aere-Browser`, a zone `Alerts`), because that one is set up and its entitlement is
@@ -279,9 +283,10 @@ Before a release:
    also if the console lists no changes: the [subscriptions](https://developer.apple.com/forums/thread/853177) go with it. It can't be taken back. This is a deploy of its own after Sync's
    first one: each deploy adds what is new in Development.
 
-Until step 4 is done a released app doesn't offer alerts (`Alerts.areOut`): turning them on would fail each time. Debug builds do. A phone that already had them from a Debug build can still turn them off. `areOut` goes with step 4.
+All four are done (2026-12-29: `AereAlert` with `sealed` is in Production). A new field or record type needs another deploy, and the owner's yes.
 
 Development and Production share nothing: from step 4 on, a TestFlight phone gets alerts only from a released Aere, one built from Xcode only from a Dev one.
+The app doesn't say so: with the wrong pair the switch turns on and nothing comes. That can only happen to who builds Aere.
 Apple promises neither that a push arrives nor when, and iOS 26.4.0 is reported to lose this kind. If that is too poor in use, a small
 relay can carry the same sealed bytes: only `RemoteAlertCarrier` and the way in on the phone change.
 

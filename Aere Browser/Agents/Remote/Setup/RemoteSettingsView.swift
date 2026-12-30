@@ -418,8 +418,8 @@ final class RemoteSettingsView: SettingsFormView {
         help?.isHidden = words.2 == nil
         if let title = words.2, let help, help.title != title { help.title = title }
         lookingSpinner.isSpinning = words.2 == nil && !finder.isOffline
-        // Then there is one thing to do first.
-        notThereButton.isHidden = !lookingSpinner.isSpinning && helpGroup.isHidden
+        // Then there is one thing to do first. (Not where macOS keeps Aere from looking: an address or a phone's code still works.)
+        notThereButton.isHidden = (!isOn || finder.isOffline) && helpGroup.isHidden
         // With one to connect in sight there is no need to say that Aere goes on looking.
         lookingRow.isHidden = isOn && !finder.isDenied && !finder.isOffline && all.contains(where: \.isReady)
         lookingRow.needsLayout = true
@@ -482,7 +482,7 @@ final class RemoteSettingsView: SettingsFormView {
     // MARK: Devices that only open this Mac
 
     private static func text(_ device: RemoteAllowedDevice) -> String {
-        let kind = device.isPhone ? "iPhone. " + (device.alerts == true ? "Gets alerts. " : "") : ""
+        let kind = device.isPhone ? "iPhone. " + (device.alerts == true ? "Gets notifications. " : "") : ""
         if RemoteHost.shared.isConnected(device.id) { return kind + "Connected now." }
         let date = (device.lastSeen ?? device.allowedAt).formatted(date: .abbreviated, time: .shortened)
         return kind + "Last here \(date)."
@@ -491,7 +491,7 @@ final class RemoteSettingsView: SettingsFormView {
     private func refreshDevices() {
         // One that is connected both ways is in the list above.
         let both = Set(RemoteMachines.shared.list.compactMap(\.host)), waiting = RemoteHost.shared.unconfirmed?.device
-        let list = RemoteHost.shared.devices.filter { !both.contains($0.id) && $0.id != waiting }
+        let list = RemoteHost.shared.devices.filter { ($0.isPhone || !both.contains($0.id)) && $0.id != waiting }
         devicesGroup.isHidden = list.isEmpty
         if list.map(\.id) != devices {
             devices = list.map(\.id)

@@ -218,6 +218,8 @@ public final class PhoneLink: Identifiable {
     private var changesProjects = false
     /// That Mac lets a phone do the rest of what is done with a project there: its folders, tools, icon and memory, and delete it.
     public private(set) var setsUpProjects = false
+    /// That Mac lets designs be changed and commented on from here.
+    public private(set) var changesDesigns = false
     /// How those whose settings were asked for are set up, as that Mac said last.
     public private(set) var setups: [UUID: RemoteProjectSettings] = [:]
     /// Done here to a project, and not in that Mac's list yet, by project.
@@ -249,6 +251,8 @@ public final class PhoneLink: Identifiable {
         var isName: Bool { if case .rename = what { true } else { false } }
     }
     @ObservationIgnored private var editCount = 0
+    /// Changes of designs that wait for this Mac, by the artifact.
+    @ObservationIgnored private var keptChanges: [UUID: (project: UUID, change: RemoteDesignEdit.Change)] = [:]
     /// Of artifacts, on their way.
     private var artifactEdits: [(artifact: UUID, what: RemoteArtifactEdit, number: Int)] = []
     /// That Mac lets a phone open what its agents made.
@@ -265,6 +269,16 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored var sentNotes: [UUID: String] = [:]
     /// Being deleted.
     var goingNotes: Set<PhoneNotePlace> = []
+    /// (PhonePlugins.swift) The agents whose plugins and skills can be seen and changed from here. Nil: an Aere that doesn't let a phone.
+    public private(set) var pluginAgents: [RemoteAgent]?
+    /// As that Mac said last, by agent.
+    var plugins: [String: RemotePlugins] = [:]
+    var pluginEdits: [PhonePluginEdit] = []
+    @ObservationIgnored var pluginEditCount = 0
+    /// Those on screen, the one that came last at the end.
+    @ObservationIgnored var followedPlugins: [String] = []
+    /// By `RemoteKitPicture.key`, as long as the app runs.
+    public private(set) var kitPictures: [String: PhoneKitPicture] = [:]
     private var leavingArchive: Set<UUID> = []
     /// Pages on screen that show them.
     @ObservationIgnored var notePages = 0
@@ -667,6 +681,7 @@ public final class PhoneLink: Identifiable {
                 artifacts.lookAgain(key)
             }
             sendWaitingPresses()
+            sendKept()
             if digits == nil || isAdded { beat() }
         }
     }
@@ -885,6 +900,7 @@ public final class PhoneLink: Identifiable {
             forgetEditsThatAreThere()
             changesProjects = new.changesProjects ?? false
             setsUpProjects = new.setsUpProjects ?? false
+            if changesDesigns != (new.changesDesigns == true) { changesDesigns = new.changesDesigns == true }
             // (Said when it changed.)
             mac.archived = setsUpProjects ? new.archived ?? mac.archived : nil
             if setups.keys.contains(where: { id in !mac.projects.contains { $0.id == id } }) { setups = setups.filter { id, _ in mac.projects.contains { $0.id == id } } }
@@ -911,10 +927,13 @@ public final class PhoneLink: Identifiable {
             takesFreeModes = new.takesFreeModes == true
             takesSettings = new.takesSettings == true
             if !keepsNotes { notes = nil }
+            pluginAgents = new.pluginAgents
+            if pluginAgents == nil { plugins = [:] }
             if !takesSettings { settings = nil }
             if !isFresh {
                 askForNotes()
                 askForSettings()
+                askForPlugins()
             }
             offers = new.signIns
             if let addresses = new.addresses { mac.take(addresses: addresses) }
@@ -978,13 +997,19 @@ public final class PhoneLink: Identifiable {
                 onKeep?()
             }
         case .notes(let new): notes = new
+        case .plugins(let new): plugins[new.agent] = new
+        case .kitPicture(let key, let data, let isWhole): kitPictures[key] = PhoneKitPicture(data: data, isWhole: isWhole)
         case .settings(let new): settings = new
         case .keyChanged(let id, let answer): keyAsks.removeValue(forKey: id)?.resume(returning: answer)
         case .note(let id, let text): readings.removeValue(forKey: id)?.resume(returning: text.map(PhoneNoteText.text) ?? .gone)
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
         case .projectSetup(let project, let settings): setups[project] = settings
         case .projectSettings(let id, let settings):
-            guard let ask = settingsAsks.removeValue(forKey: id) else { return }
+            guard let ask = settingsAsks.removeValue(forKey: id) else {
+                // (It was only pointed back at the open one, which may have changed meanwhile.)
+                if let settings, let project = followedSetup, id == Self.follow(project) { setups[project] = settings }
+                return
+            }
             // It says only what is another than this.
             if let settings, followedSetup == ask.project, setsUpProjects { setups[ask.project] = settings }
             ask.answer.resume(returning: settings)
@@ -1168,7 +1193,7 @@ public final class PhoneLink: Identifiable {
                 switch edit.what {
                 case .rename(let title): item.title = title
                 case .delete: return nil
-                case .makeLatest, .duplicate: break
+                case .makeLatest, .duplicate, .design: break
                 }
             }
             return item
@@ -1190,6 +1215,23 @@ public final class PhoneLink: Identifiable {
         artifactEdits.removeAll { $0.number == mine }
         return problem
     }
+
+    /// What was changed on a design whose screen went before this Mac had it.
+    func keep(_ change: RemoteDesignEdit.Change, of artifact: UUID, in project: UUID) {
+        keptChanges[artifact] = (project, keptChanges[artifact]?.change.then(change) ?? change.again)
+        if isOn { sendKept() }
+    }
+    private func sendKept() {
+        for (artifact, (project, change)) in keptChanges {
+            keptChanges[artifact] = nil
+            Task {
+                guard await edit(artifact: artifact, of: project, .design(.change(change))) != nil else { return }
+                // (The next time it can be reached.)
+                keptChanges[artifact] = (project, keptChanges[artifact].map { change.then($0.change) } ?? change.again)
+            }
+        }
+    }
+
     public func mayEditArtifacts(of project: UUID) -> Bool { isFresh && listsArtifacts && isList(project) }
     /// It is a project here, and no chat.
     private func isList(_ place: UUID) -> Bool { place == RemoteWire.noProject || project(place) != nil }
@@ -1388,8 +1430,7 @@ public final class PhoneLink: Identifiable {
     public func settings(of project: UUID) async -> RemoteProjectSettings? {
         guard isOn, mayChange(project: project) else { return nil }
         let id = UUID().uuidString, seconds = 10 * world.second
-        followedSetup = project
-        return await withCheckedContinuation { continuation in
+        let answer = await withCheckedContinuation { continuation in
             settingsAsks[id] = (project, continuation)
             ask(.projectSettings(id: id, project: project))
             Task { [weak self] in
@@ -1397,15 +1438,26 @@ public final class PhoneLink: Identifiable {
                 self?.settingsAsks.removeValue(forKey: id)?.answer.resume(returning: nil)
             }
         }
+        // (Whoever is asked goes on saying what changes: only the project whose page is open is to be heard of.)
+        if setupPages[project] == nil, isOn, setsUpProjects { ask(.projectSettings(id: followedSetup.map(Self.follow) ?? "", project: followedSetup ?? RemoteWire.noProject)) }
+        return answer
     }
+    private static func follow(_ project: UUID) -> String { "follow/" + project.uuidString }
     /// Its page is gone: that Mac needn't say its changes any more.
     public func endSettings(of project: UUID) {
-        guard followedSetup == project else { return }
+        setupPages[project] = setupPages[project].flatMap { $0 > 1 ? $0 - 1 : nil }
+        guard followedSetup == project, setupPages[project] == nil else { return }
         followedSetup = nil
         setups[project] = nil
         if isOn, setsUpProjects { ask(.projectSettings(id: "", project: RemoteWire.noProject)) }
     }
     private var followedSetup: UUID?
+    /// One of the pages about it comes on screen, and `endSettings` when it goes: one opens over another.
+    public func beginSettings(of project: UUID) {
+        setupPages[project, default: 0] += 1
+        followedSetup = project
+    }
+    @ObservationIgnored private var setupPages: [UUID: Int] = [:]
 
     /// `before`: what was there when it was opened here.
     public func instruct(_ project: UUID, _ text: String, before: String) async -> String? {

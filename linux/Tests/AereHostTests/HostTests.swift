@@ -151,6 +151,36 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(mac.texts(chat, "user").last, "say back")
     }
 
+    /// Bug class (2026-12-29): what a helper wrote and did cut the agent's answer into pieces.
+    func testAnAgentsHelpersDontCutItsAnswer() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, "helper No valid coupon code.")
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat) == ["No valid coupon code."] }, "\(mac.texts(chat))")
+        let rows = mac.chats[chat]?.entries ?? []
+        XCTAssertEqual(rows.map(\.kind), ["user", "activity", "agent"])
+        XCTAssertEqual(rows.dropFirst().first?.activity?.tools.map(\.status), ["completed"])
+        XCTAssertEqual(rows.dropFirst().first?.activity?.isRunning, false)
+        XCTAssertEqual(rows.dropFirst().first?.activity?.thought, "")
+        // Into the steps there are, which then say what came of it.
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "helped None at all.") })
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).last == "None at all." }, "\(mac.texts(chat))")
+        let later = (mac.chats[chat]?.entries ?? []).suffix(3)
+        XCTAssertEqual(later.map(\.kind), ["user", "activity", "agent"])
+        let steps = later.dropFirst().first
+        XCTAssertEqual(steps?.activity?.tools.map(\.status), ["completed", "failed"])
+        XCTAssertEqual(steps?.text.contains("1 failed"), true, steps?.text ?? "")
+    }
+
+    /// Bug class (2026-12-29): what an agent said outside a turn of the person's stood there in a row for each chunk.
+    func testWhatAnAgentSaysAfterItsTurnIsOneAnswer() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, "later The helpers are done.")
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "And more. " }, "\(mac.texts(chat))")
+        XCTAssertEqual(mac.texts(chat), ["sent", "The helpers are done. ", "And more. "])
+    }
+
     func testAnAgentWithoutItsOldSessionIsToldWhatWasSaid() throws {
         machine = try Machine()
         let identity = RemoteIdentity()
@@ -522,6 +552,27 @@ final class HostTests: XCTestCase {
         let ask = try XCTUnwrap(mac.chats[thread]?.state.ask)
         XCTAssertNil(mac.press { .answer(id: $0, chat: thread, request: ask.id, option: "choice.0", words: nil) })
         XCTAssertTrue(mac.until { cards("ended") == 1 })
+    }
+
+    /// One that asks and says in the same turn that it is done stays open until the person has answered: resolving it would take the
+    /// question away.
+    func testAThreadThatAsksAndSaysItIsDoneKeepsItsQuestion() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, #"tool start_thread {"agent":"opencode","title":"Paint","pass_on":"none","task":"say ready"}"#)
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.first?.threads.first != nil })
+        let thread = try XCTUnwrap(mac.first?.threads.first).id
+        _ = mac.watch(thread)
+        XCTAssertTrue(mac.until { mac.isIdle(thread) && mac.texts(thread).last == "ready" })
+        let both = #"tools [["ask_person",{"question":"Which colour?","options":["Red","Blue"]}],["report",{"text":"All done","done":true}]]"#
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: thread, text: both) })
+        XCTAssertTrue(mac.until { mac.texts(thread).last?.hasPrefix("Reported.") == true && mac.chats[thread]?.state.turn == nil },
+                      "\(String(describing: mac.chats[thread]))")
+        sleep(1)
+        XCTAssertNotEqual(mac.first?.threads.first?.group, "resolved")
+        let ask = try XCTUnwrap(mac.chats[thread]?.state.ask, "its question is still there")
+        XCTAssertNil(mac.press { .answer(id: $0, chat: thread, request: ask.id, option: "choice.0", words: nil) })
+        XCTAssertTrue(mac.until { mac.texts(thread).last == "The person's answer to your question \"Which colour?\": Red" })
     }
 
     func testAsksThePersonAndGetsTheAnswerAsAMessage() throws {

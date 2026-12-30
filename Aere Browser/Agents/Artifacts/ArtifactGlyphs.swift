@@ -13,6 +13,7 @@ enum ArtifactLook {
     static func glyph(_ kind: ArtifactKind) -> ScribbleGlyph {
         switch kind {
         case .page, .doc: .note
+        case .design: .easel
         case .diagram: .sketchbook
         case .image: .captures
         }

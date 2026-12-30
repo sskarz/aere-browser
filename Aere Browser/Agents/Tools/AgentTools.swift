@@ -13,12 +13,15 @@
 //                 `opencode mcp add [--global]`; no remove command, so Aere removes the entry from its config file,
 //                 editing only that entry's bytes (`AgentToolsConfigEdit`)
 //
+//  Plugins, and what is on or off for every chat: `Agents/Plugins` (`AgentPluginsHarness`).
+//
 //  Skills are folders with a SKILL.md in each agent's skills folders (`AgentToolsSkills`).
 //
 //  This file: the model (`AgentToolsServer`, `AgentToolsDraft`), the harness protocol, where each agent's program is
 //  (`AgentToolsServices`), and the small process runner (`AgentToolsCLI`) every harness uses.
 //
 
+import AppKit
 import Darwin
 import Foundation
 
@@ -342,6 +345,8 @@ typealias AgentToolsRunner = @Sendable (_ program: AgentToolsProgram, _ argument
 nonisolated enum AgentToolsCLI {
     static let listTimeout: TimeInterval = 60
     static let changeTimeout: TimeInterval = 60
+    /// A plugin is fetched from the web first.
+    static let installTimeout: TimeInterval = 180
     /// A sign-in waits for the person to finish in their browser.
     static let signInTimeout: TimeInterval = 600
 
@@ -362,27 +367,34 @@ nonisolated enum AgentToolsCLI {
     /// The kind of `arguments` (the words after the program's own): a sign-in has its long timeout, a list says "list".
     static func kind(of arguments: [String], timeout: TimeInterval) -> Kind {
         if timeout >= signInTimeout { return .signIn }
-        if arguments.count >= 2, arguments[0] == "mcp", arguments[1] == "list" { return .list }
+        if arguments.count >= 2, ["mcp", "plugin"].contains(arguments[0]), arguments[1] == "list" { return .list }
         return .change
     }
 
+    /// Who runs what is run in this task: a sheet, which stops its own when it closes and nobody else's.
+    @TaskLocal static var owner: UUID?
+
     /// The programs still running, by kind.
-    nonisolated(unsafe) private static var running: [(process: Process, kind: Kind)] = []
+    nonisolated(unsafe) private static var running: [(process: Process, kind: Kind, owner: UUID?)] = []
+
+    /// A sign-in still waiting for the browser (or any other of the agents' commands) ends when Aere quits, whoever started it.
+    nonisolated(unsafe) private static let quitObserver: any NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in stopAll() }
 
     /// (Tests) The kinds of the programs running now.
     static var runningKinds: [Kind] { lock.withLock { running.map(\.kind) } }
 
-    /// The sheet closed: lists and sign-ins stop (nobody is waiting for them any more). An add or remove runs to its
+    /// The sheet of `owner` closed: its lists and sign-ins stop (nobody is waiting for them any more). An add or remove runs to its
     /// end, so a config is never left half written; its result is kept for the sheet (`AgentToolsSheetController`).
-    static func stopOnClose() { stop(where: { $0 != .change }) }
+    static func stopOnClose(of owner: UUID) { stop(where: { $0 != .change && $1 == owner }) }
 
     /// Aere quits: everything stops, with whatever it started.
-    static func stopAll() { stop(where: { _ in true }) }
+    static func stopAll() { stop(where: { _, _ in true }) }
 
-    private static func stop(where matches: (Kind) -> Bool) {
+    private static func stop(where matches: (Kind, UUID?) -> Bool) {
         let processes = lock.withLock { () -> [Process] in
-            let stopping = running.filter { matches($0.kind) }.map(\.process)
-            running.removeAll { matches($0.kind) }
+            let stopping = running.filter { matches($0.kind, $0.owner) }.map(\.process)
+            running.removeAll { matches($0.kind, $0.owner) }
             return stopping
         }
         for process in processes where process.isRunning { stop(process) }
@@ -403,15 +415,17 @@ nonisolated enum AgentToolsCLI {
     }
 
     static let run: AgentToolsRunner = { program, arguments, folder, timeout in
-        await withCheckedContinuation { continuation in
+        let owner = AgentToolsCLI.owner
+        _ = quitObserver
+        return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: runBlocking(program, arguments, folder: folder, timeout: timeout))
+                continuation.resume(returning: runBlocking(program, arguments, folder: folder, timeout: timeout, owner: owner))
             }
         }
     }
 
     private static func runBlocking(_ program: AgentToolsProgram, _ arguments: [String], folder: URL?,
-                                    timeout: TimeInterval) -> AgentToolsRunResult {
+                                    timeout: TimeInterval, owner: UUID?) -> AgentToolsRunResult {
         lock.withLock { _launches += 1 }
         let temp = FileManager.default.temporaryDirectory
         let outURL = temp.appendingPathComponent("aere-agent-tools-\(UUID().uuidString).out")
@@ -445,7 +459,7 @@ nonisolated enum AgentToolsCLI {
             return AgentToolsRunResult(status: nil, output: "", errors: (error as NSError).localizedDescription)
         }
         let kind = Self.kind(of: arguments, timeout: timeout)
-        lock.withLock { running.append((process, kind)) }
+        lock.withLock { running.append((process, kind, owner)) }
         defer { lock.withLock { running.removeAll { $0.process === process } } }
         var timedOut = false
         if finished.wait(timeout: .now() + timeout) == .timedOut {

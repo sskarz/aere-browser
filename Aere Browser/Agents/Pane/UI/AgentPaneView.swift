@@ -20,11 +20,10 @@
 import AppKit
 import Foundation
 
-/// One other agent's session (MCP / command line): what it does now, Watch / Take over / Stop; a click on the line
-/// shows its last steps.
-/// (2026-12-14, chat UI while agents work) The line is a plain left-aligned link (it was a full-width pill with its
-/// text centred), and the buttons are laid out again whenever one shows or hides: a row first shown before its agent
-/// had a tab kept Watch / Take over at a zero frame, drawn on top of each other above the row.
+/// One other agent's session (MCP / command line), in one line: what it does now, then Watch (an eye), Stop (its ring) and
+/// Take over; a click on the words shows its last steps.
+/// (2026-12-14, chat UI while agents work) The words are a plain left-aligned link, and the buttons are laid out again
+/// whenever one shows or hides: a row is first shown before its agent has a tab.
 /// (Managing things) A right-click has the same, Return watches, ⌫ stops it.
 final class AgentPaneExternalRow: KeyedItemView {
     let sessionID: AgentSessionID
@@ -36,8 +35,7 @@ final class AgentPaneExternalRow: KeyedItemView {
                                                swatch: .inkSecondary, selectable: false)
     private(set) var isExpanded = false
     var onToggle: (() -> Void)?
-    static let lineHeight: CGFloat = 20
-    static let buttonHeight: CGFloat = 26
+    static let lineHeight: CGFloat = 30
     /// The room for the focus line; what is in the row starts at 0, 0 inside it.
     private static let outset = NSSize(width: 6, height: 3)
 
@@ -59,14 +57,17 @@ final class AgentPaneExternalRow: KeyedItemView {
         for (button, id, title) in [(watchButton, "aere.agentPane.external.watch.\(index)", "Watch"),
                                     (takeOverButton, "aere.agentPane.external.takeOver.\(index)", "Take over"),
                                     (stopButton, "aere.agentPane.external.stop.\(index)", "Stop")] {
-            button.title = title
-            button.style = .secondary
             button.titleSize = 12
             button.seed = AereTheme.seed(for: id)
             button.refusesFirstResponder = true
             ScribbleLabels.identify(button, id, label: title)
+            button.toolTip = title
             addSubview(button)
         }
+        watchButton.look = .bare
+        watchButton.icon = .eye
+        stopButton.look = .stop
+        takeOverButton.title = "Take over"
         steps.isHidden = true
         addSubview(steps)
     }
@@ -109,7 +110,7 @@ final class AgentPaneExternalRow: KeyedItemView {
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
-        var h: CGFloat = Self.lineHeight + 4 + Self.buttonHeight
+        var h: CGFloat = Self.lineHeight
         if !steps.isHidden { h += AgentPaneRowView.textHeight(steps, width: width - 16) + 4 }
         return h
     }
@@ -117,20 +118,17 @@ final class AgentPaneExternalRow: KeyedItemView {
     override func layout() {
         super.layout()
         let width = bounds.width - 2 * Self.outset.width
-        line.frame = NSRect(x: 0, y: 0, width: width, height: Self.lineHeight)
-        var y: CGFloat = Self.lineHeight + 4
-        if !steps.isHidden {
-            let h = AgentPaneRowView.textHeight(steps, width: width - 16)
-            steps.frame = NSRect(x: 12, y: y, width: width - 16, height: h)
-            y += h + 4
-        }
-        var x: CGFloat = 12
-        for button in [watchButton, takeOverButton, stopButton] {
+        var x = width + 2
+        for button in [takeOverButton, stopButton, watchButton] {
             guard !button.isHidden else { button.frame = .zero; continue }
-            let size = button.intrinsicContentSize
-            let buttonWidth = min(size.width, max(0, width - x))
-            button.frame = NSRect(x: x, y: y, width: buttonWidth, height: Self.buttonHeight)
-            x += buttonWidth + 6
+            let buttonWidth = button === takeOverButton ? button.intrinsicContentSize.width : Self.lineHeight
+            x -= buttonWidth
+            button.frame = NSRect(x: x, y: 0, width: buttonWidth, height: Self.lineHeight)
+            x -= 4
+        }
+        line.frame = NSRect(x: 0, y: 5, width: max(0, x - 4), height: 20)
+        if !steps.isHidden {
+            steps.frame = NSRect(x: 12, y: Self.lineHeight + 2, width: width - 16, height: AgentPaneRowView.textHeight(steps, width: width - 16))
         }
     }
 }

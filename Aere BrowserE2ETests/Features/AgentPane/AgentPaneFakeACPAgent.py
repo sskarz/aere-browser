@@ -38,6 +38,8 @@
 #   writeplan    (ACP) a plan as agy 1.6.1 writes it: a file of its own, which the answer links to
 #   finalplan    (codex) the plan item of Codex's Plan mode
 #   nametitle    (ACP) names the session as claude-agent-acp does
+#   byhelper  helpers work while it writes: what they say, think and do comes in between, as OpenCode 2.6.7 and Claude's adapter
+#           0.120.1 mark it ("byhelper opencode" | "byhelper claude"), or as codex-cli 0.180 sends it (a thread of their own)
 #   plan    a plan                        permission  request_permission, reports the outcome in a message
 #   cancel  waits for cancel, then ends   fsread:<path> / fswrite:<path>  ask the client for a file, report the answer
 #   mcp:<tool> {json}              the same with arguments, told as a tool call first and after (like Claude Code)
@@ -186,6 +188,9 @@ NO_CONFIG_READ = "--no-config-read" in args
 # codex: the names of the servers in the person's own config, comma separated. A thread that names another without saying
 # how to reach it is refused, as the real one does.
 OWN_SERVERS = [n for n in (arg_value("--own-servers") or "").split(",") if n]
+# codex: the plugins in the person's own config, comma separated, and the SKILL.md of a skill that is off there.
+OWN_PLUGINS = [n for n in (arg_value("--own-plugins") or "").split(",") if n]
+OWN_SKILL_OFF = arg_value("--own-skill-off")
 NO_EXTRA_ROOTS = "--no-extra-roots" in args
 FAKE_AUTH_QUERY = ("response_type=code&client_id=app_fakeCodexClient&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
                    "&scope=openid+profile+email+offline_access&code_challenge=fakeChallenge-123_abc&code_challenge_method=S256"
@@ -681,6 +686,21 @@ def acp_answer(msg, text, blocks):
         if USAGE:
             send({"jsonrpc": "2.0", "method": "quota/status_update", "params": fake_quota(40)})
         acp_message("counted")
+    elif "byhelper" in text:
+        if "opencode" in text:
+            meta = {"opencode/child-session": {"id": "ses_child", "parentID": state["session"], "depth": 1, "title": "Prices"}}
+        else:
+            meta = {"claudeCode": {"parentToolUseId": "toolu_helper"}}
+        acp_message("No valid ")
+        for kind, words in (("agent_message_chunk", "A helper's report."), ("agent_thought_chunk", "A helper's thought.")):
+            acp_update({"sessionUpdate": kind, "content": {"type": "text", "text": words}, "_meta": meta})
+        acp_update({"sessionUpdate": "plan", "entries": [{"content": "A helper's plan", "priority": "high", "status": "pending"}], "_meta": meta})
+        acp_update({"sessionUpdate": "tool_call", "toolCallId": "h1", "title": "Prices: Search", "kind": "search", "status": "in_progress", "_meta": meta})
+        acp_update({"sessionUpdate": "tool_call_update", "toolCallId": "h1", "status": "completed", "_meta": meta})
+        acp_message("coupon code.")
+        # A second message of the agent's own.
+        for number, words in (("m1", " Found "), ("m1", "none."), ("m2", "All "), ("m2", "done.")):
+            acp_update({"sessionUpdate": "agent_message_chunk", "messageId": number, "content": {"type": "text", "text": words}})
     elif "stream" in text:
         for chunk in ["Hello", ", ", "world"]:
             acp_message(chunk)
@@ -1119,6 +1139,27 @@ def cx_prompt(msg):
         delta("edited")
     elif "markdown" in text:
         delta(MARKDOWN)
+    elif "byhelper" in text:
+        def helper(method, **fields):
+            cx_notify(method, dict({"threadId": "helper", "turnId": "h1", "rootTurnId": turn_id}, **fields))
+        delta("No valid ")
+        inner = {"id": "h1", "rootTurnId": turn_id, "status": "inProgress", "items": []}
+        cx_notify("turn/started", {"threadId": "helper", "turn": inner})
+        helper("turn/plan/updated", plan=[{"step": "A helper's plan", "status": "pending"}])
+        helper("error", error={"message": "A helper's trouble"}, willRetry=False)
+        helper("item/started", item={"type": "agentMessage", "id": "hm", "text": ""}, startedAtMs=1)
+        helper("item/agentMessage/delta", itemId="hm", delta="A helper's ")
+        helper("item/reasoning/summaryTextDelta", itemId="hr", summaryIndex=0, delta="A helper's thought.")
+        helper("item/completed", item={"type": "agentMessage", "id": "hm", "text": "A helper's report."}, completedAtMs=2)
+        # (One that sent no deltas.)
+        helper("item/completed", item={"type": "agentMessage", "id": "hn", "text": "Another report."}, completedAtMs=2)
+        command = {"type": "commandExecution", "id": "h1", "command": "ls", "cwd": "/tmp", "status": "inProgress", "aggregatedOutput": None}
+        helper("item/started", item=command, startedAtMs=1)
+        helper("item/completed", item=dict(command, status="completed", aggregatedOutput="total 0", exitCode=0), completedAtMs=2)
+        # Its turn ends, and names ours as its root (codex-cli 0.167 and later).
+        cx_notify("turn/completed", {"threadId": "helper", "turn": dict(inner, status="failed", error={"message": "A helper's trouble"})})
+        time.sleep(0.2)
+        delta("coupon code.")
     elif "stream" in text:
         for chunk in ["Hello", ", ", "world"]:
             delta(chunk)
@@ -1347,7 +1388,9 @@ def codex_main():
             state["config_read"] = msg.get("params") or {}
             send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "sandbox_workspace_write": {"network_access": True} if "--network" in args else None, "developer_instructions": DEV_INSTRUCTIONS,
                                                          **({"default_permissions": "mine" if "--renames-only" in args else state.get("renamed", "mine"), "approval_policy": "untrusted"} if PROFILES else {}),
-                                                         "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS}},
+                                                         "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS},
+                                                         "plugins": {n: {"enabled": True} for n in OWN_PLUGINS},
+                                                         "skills": {"config": [{"path": OWN_SKILL_OFF, "enabled": False}] if OWN_SKILL_OFF else []}},
                                               "origins": {}}})
         elif method == "thread/start":
             params = msg["params"]

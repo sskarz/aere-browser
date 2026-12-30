@@ -28,12 +28,14 @@ final class AereSettingsTabsView: NSView {
         let icon: SettingsIcon?
         /// The section it opens from, for a page that isn't in the sidebar.
         var parent: String?
+        /// Search looks for settings on it.
+        var isSearched = true
         let make: @MainActor () -> AereSettingsPage
     }
 
     /// The window's size the first time, and the smallest it can be made: every section shows in the sidebar, Sync's too.
     static let defaultSize = NSSize(width: 900, height: 700)
-    static let minimumSize = NSSize(width: 900, height: 608)
+    static let minimumSize = NSSize(width: 900, height: 640)
     static let sidebarWidth: CGFloat = SettingsSidebarView.width
     /// The width of a page at the window's first size.
     static let pageWidth: CGFloat = defaultSize.width - sidebarWidth
@@ -61,6 +63,8 @@ final class AereSettingsTabsView: NSView {
     private let sidebar: SettingsSidebarView
     private let backButton = SettingsBackButton()
     private let titleLabel = ScribbleLabels.title("", size: 22)
+    /// The page's own, at the end of the line with its name.
+    private(set) var headerControls: [NSView] = []
     /// The picture over the page; hidden on a page without any.
     let picture = SettingsPicturePanel()
     private var pageViews: [String: AereSettingsPage] = [:]
@@ -183,8 +187,17 @@ final class AereSettingsTabsView: NSView {
             button.isChosen = selected
             button.setAccessibilityValue(selected ? "selected" : "")
         }
-        titleLabel.stringValue = Self.page(selectedPageID)?.title ?? ""
         backButton.isEnabled = !history.isEmpty
+        headerChanged()
+    }
+
+    /// The page on screen has another name, or other controls beside it.
+    func headerChanged() {
+        titleLabel.stringValue = currentPage?.pageTitle ?? Self.page(selectedPageID)?.title ?? ""
+        let new = currentPage?.headerControls ?? []
+        for old in headerControls where !new.contains(old) { old.removeFromSuperview() }
+        headerControls = new
+        for control in new where control.superview !== self { addSubview(control) }
         needsLayout = true
     }
 
@@ -286,7 +299,7 @@ final class AereSettingsTabsView: NSView {
         let words = query.split(whereSeparator: \.isWhitespace)
         func matches(_ text: String) -> Bool { words.allSatisfy { text.localizedStandardContains($0) } }
         var named: [SettingsSearchHitButton] = [], others: [SettingsSearchHitButton] = []
-        for section in sections + Self.subpages {
+        for section in sections + Self.subpages where section.isSearched {
             for row in page(section.id)?.settingsRows ?? [] {
                 let heading = row.enclosing(SettingsGroupView.self)?.heading ?? ""
                 guard matches("\(row.searchText) \(heading) \(section.title)") else { continue }
@@ -409,9 +422,15 @@ final class AereSettingsTabsView: NSView {
         sidebar.frame = NSRect(x: 0, y: 0, width: Self.sidebarWidth, height: bounds.height)
         let left = Self.sidebarWidth + SettingsMetrics.inset
         backButton.frame = NSRect(x: left - 6, y: (Self.headerHeight - 28) / 2, width: 28, height: 28)
+        var end = bounds.width - SettingsMetrics.inset
+        for control in headerControls.reversed() where !control.isHidden {
+            let own = control.intrinsicContentSize, size = own.width > 0 ? own : control.frame.size
+            control.frame = NSRect(x: (end - size.width).rounded(), y: ((Self.headerHeight - size.height) / 2).rounded(), width: size.width, height: size.height)
+            end = control.frame.minX - SettingsMetrics.controlGap
+        }
         let size = titleLabel.fittingSize
         titleLabel.frame = NSRect(x: backButton.frame.maxX + 8, y: ((Self.headerHeight - size.height) / 2).rounded(),
-                                  width: min(size.width + 4, bounds.width - backButton.frame.maxX - 20), height: size.height)
+                                  width: min(size.width + 4, max(0, end - backButton.frame.maxX - 20)), height: size.height)
         picture.frame = NSRect(x: left, y: Self.headerHeight, width: bounds.width - left - SettingsMetrics.inset, height: SettingsPicturePanel.height)
         for (id, scroller) in pageScrollers where scroller.superview === self {
             guard let view = pageViews[id] else { continue }

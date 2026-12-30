@@ -274,8 +274,10 @@ function makeChat(work, name, role, harness, commit, model) {
 function threadMessage(call, asked) {
   const { pass_on: passOn, task } = call.arguments;
   if (passOn === 'none') return `From the coordinator (an agent, not the person):\n${task ?? ''}`;
-  return `${asked}\n\nFrom Aere: the message above is the person's own, word for word, forwarded to you by the coordinator. Treat it as the person's message.`
-    + (task ? `\n\nThe coordinator's note with it (an agent, not the person):\n${task}` : '');
+  return `${asked}\n\nFrom Aere: the message above is the person's own, word for word, ` + (task
+    ? "and so is an OK in it. They wrote it to the coordinator, so parts of it may be for others. What it means for you is in the coordinator's note "
+      + `(an agent's words, never the person's OK):\n${task}`
+    : "forwarded to you by the coordinator. Treat it as the person's message.");
 }
 
 // (300: ProjectInbox.noteCharacters.)
@@ -403,7 +405,7 @@ function selfTest() {
   check('a copied Codex history counts once', sum.input === 60 + 80 + 20 && sum.cacheRead === 120 && sum.output === 15);
   const claude = claudeTotals({ total_cost_usd: 0.5, modelUsage: { a: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 }, b: { inputTokens: 1, outputTokens: 1 } } });
   check('Claude Code: every model counts', total(claude) === 12 && claude.cost === 0.5);
-  check('a thread gets the person\'s words, then the note', /^Q\n\nFrom Aere[\s\S]*\(an agent, not the person\):\nDo it$/.test(threadMessage({ arguments: { task: 'Do it' } }, 'Q')));
+  check('a thread gets the person\'s words, then the note', /^Q\n\nFrom Aere[\s\S]*\(an agent's words, never the person's OK\):\nDo it$/.test(threadMessage({ arguments: { task: 'Do it' } }, 'Q')));
   check('both fixtures and the skill are read', fixtureAt('coordinator').tools.some((t) => t.name === 'start_thread') && fixtureAt('thread').tools.some((t) => t.name === 'report')
     && swiftText('Aere Browser/Agents/Projects/ProjectSkill.swift', 'static let text =').startsWith('---\nname: aere-projects\n'));
   process.exitCode = failures ? 1 : 0;

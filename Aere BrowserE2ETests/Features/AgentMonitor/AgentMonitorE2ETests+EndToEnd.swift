@@ -359,8 +359,13 @@ extension AgentMonitorE2ETests {
         let viewport = try monitorViewButton("aere.agentMonitor.viewport", in: panel)
         let before = try await monitorViewCounters(tab)
         let swallowed = panel.swallowedPageEvents
-        monitorViewClick(viewport, in: panel)
         let center2 = viewport.convert(NSPoint(x: viewport.bounds.midX, y: viewport.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+            if let press = NSEvent.mouseEvent(with: type, location: center2, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: panel.windowNumber, context: nil, eventNumber: 3, clickCount: 1, pressure: 1) {
+                panel.sendEvent(press)
+            }
+        }
         if let keyEvent = NSEvent.keyEvent(with: .keyDown, location: center2, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: panel.windowNumber, context: nil, characters: "x",
                                            charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7) {
@@ -817,10 +822,10 @@ extension AgentMonitorE2ETests {
             await saveComposedSnapshot(window: window, "agent-monitor-finish-row-dot-ended")
         }
 
-        // The person looks: a real click on Take over.
+        // The person looks: a real click on Open (the session is gone: nothing to take over).
         await monitorViewWaitForPresses(panel)
-        monitorViewClick(try monitorViewButton("aere.agentMonitor.takeOver", in: panel), in: panel)
-        XCTAssertEqual(expanded.last, AgentMonitorExpandRequest(sessionID: session.id, tabID: tab.id, fromTakeOver: true))
+        monitorViewClick(try monitorViewButton("aere.agentMonitor.open", in: panel), in: panel)
+        XCTAssertEqual(expanded.last, AgentMonitorExpandRequest(sessionID: session.id, tabID: tab.id, fromTakeOver: false))
         XCTAssertEqual(AgentMonitorCenter.shared.entry(for: session.id)?.state, .done, "looking makes it done")
         XCTAssertFalse(AgentAttentionModel.shared.isWaitingForLook(session.id))
         XCTAssertFalse(AgentAttentionModel.shared.isWaitingForLook(tab: tab.id))

@@ -115,7 +115,6 @@ final class AgentPanePlanCardUnitTests: XCTestCase {
         XCTAssertNil(AgentPanePlanText.title(""))
         XCTAssertEqual(AgentPaneToolText.line(for: call("# Plan: Add hello.txt")), "Plan: Add hello.txt")
         XCTAssertEqual(AgentPaneToolText.line(for: call("# Plan")), "Plan")
-        XCTAssertEqual(AgentPanePlanText.asked(call("# Plan: Add hello.txt")), "Approve its plan: Add hello.txt")
         XCTAssertEqual(ProjectCoordinator.needsYouTool(call("# Plan")), "Wants to show you its plan")
     }
 

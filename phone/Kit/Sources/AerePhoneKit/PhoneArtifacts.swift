@@ -15,6 +15,8 @@ public struct PhoneArtifactFile: Sendable {
     public let data: Data
     /// "text/html"
     public let type: String
+    /// `RemoteArtifact.stamp` of the version it is from.
+    public let stamp: String?
 }
 
 @MainActor @Observable
@@ -51,10 +53,11 @@ public final class PhoneArtifact: Identifiable {
                 looksAgain = false
                 await ask()
             } while looksAgain && !Task.isCancelled
+            // (Here, not after the wait for it: who asks in between would wait for a look that is over.)
+            looking = nil
         }
         looking = task
         await task.value
-        looking = nil
     }
 
     private func ask() async {
@@ -72,17 +75,24 @@ public final class PhoneArtifact: Identifiable {
     /// Nil: there is no such file, or the caller was cancelled. While that Mac can't be reached it waits, and goes on where it was.
     public func file(_ name: String, version: Int) async -> PhoneArtifactFile? {
         guard let artifacts else { return nil }
-        if let kept = artifacts.kept(name, of: id, version) { return kept }
-        var data = Data()
+        let known = about?.version == version ? about?.stamp : about?.versions?.first { $0.version == version }?.stamp
+        if let kept = artifacts.kept(name, of: id, version, known) { return kept }
+        var data = Data(), stamp: String?
         while !Task.isCancelled {
             guard let answer = await artifacts.ask(RemoteArtifactAsk(id, part: .init(version: version, file: name, from: data.count)), in: chat), answer.state != .later else {
                 try? await Task.sleep(for: .seconds(0.5 * artifacts.second))
                 continue
             }
+            // The version was written again meanwhile (a design's).
+            if !data.isEmpty, answer.stamp != stamp {
+                data = Data()
+                continue
+            }
+            stamp = answer.stamp
             guard let part = answer.part, part.from == data.count, part.total <= PhoneArtifacts.maxFileBytes, !part.data.isEmpty || part.total == data.count else { return nil }
             data.append(part.data)
             guard data.count >= part.total else { continue }
-            let file = PhoneArtifactFile(data: data, type: part.type)
+            let file = PhoneArtifactFile(data: data, type: part.type, stamp: stamp)
             artifacts.keep(file, name, of: id, version)
             return file
         }
@@ -98,9 +108,11 @@ public final class PhoneArtifacts {
         var artifact: UUID?
         var version: Int
         var name: String
-        init(_ name: String, of artifact: UUID, _ version: Int) {
+        /// Nil: an Aere there from before stamps, where a version never changes.
+        var stamp: String?
+        init(_ name: String, of artifact: UUID, _ version: Int, _ stamp: String?) {
             let isOwn = name == ArtifactRules.mermaidFile
-            (self.artifact, self.version, self.name) = (isOwn ? nil : artifact, isOwn ? 0 : version, name)
+            (self.artifact, self.version, self.name, self.stamp) = (isOwn ? nil : artifact, isOwn ? 0 : version, name, isOwn ? nil : stamp)
         }
     }
 
@@ -175,14 +187,15 @@ public final class PhoneArtifacts {
 
     // MARK: What is here
 
-    fileprivate func kept(_ name: String, of artifact: UUID, _ version: Int) -> PhoneArtifactFile? {
-        let key = Key(name, of: artifact, version)
+    fileprivate func kept(_ name: String, of artifact: UUID, _ version: Int, _ stamp: String?) -> PhoneArtifactFile? {
+        let key = Key(name, of: artifact, version, stamp)
         return files.first { $0.key == key }?.file
     }
 
     fileprivate func keep(_ file: PhoneArtifactFile, _ name: String, of artifact: UUID, _ version: Int) {
-        let key = Key(name, of: artifact, version)
-        files.removeAll { $0.key == key }
+        let key = Key(name, of: artifact, version, file.stamp)
+        // (What the version was before is of no use.)
+        files.removeAll { $0.key == key || ($0.key.artifact == key.artifact && $0.key.version == key.version && $0.key.stamp != key.stamp) }
         files.append((key, file))
         var bytes = files.reduce(0) { $0 + $1.file.data.count }
         while bytes > Self.maxBytes, files.count > 1 { bytes -= files.removeFirst().file.data.count }

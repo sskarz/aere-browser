@@ -181,6 +181,18 @@ extension AgentPaneUnitTests {
         carry = carry.dropping(whatIsIn: later)
         XCTAssertNil(later.filled(from: carry).cost, "a part the new agent reported isn't brought back")
         XCTAssertEqual(later.filled(from: carry).lastTurn?.total, 900, "a part it hasn't reported yet still shows")
+        // The plan's limits stay until the new one says some, or that none count for this chat (OpenCode, now on a model that isn't Go's).
+        before.pools = [.init(id: "opencode-go", label: "Go plan", meters: [.init(id: "monthly", label: "Monthly limit", usedPercent: 100, status: "exceeded")])]
+        XCTAssertEqual(first.filled(from: before).pools, before.pools)
+        XCTAssertEqual(before.dropping(whatIsIn: first).pools, before.pools)
+        first.isSubscription = nil
+        before.isSubscription = true
+        first.hasNoPools = true
+        XCTAssertNil(first.filled(from: before).isSubscription, "a plan doesn't pay for this one")
+        XCTAssertNil(before.dropping(whatIsIn: first).isSubscription)
+        XCTAssertEqual(first.filled(from: before).pools, [])
+        XCTAssertEqual(before.dropping(whatIsIn: first).pools, [])
+        XCTAssertFalse(AgentInkwell.items(first, agent: "OpenCode", details: false, offersContextCommand: false, notesMissingLimits: false).contains { $0.title.contains("doesn't report plan limits") })
         // A turn of the new one: the reply from before is the last one only while the chat's total stands.
         let was = AgentChatUsage.Tokens(total: 5_000)
         XCTAssertEqual(carry.afterTurn(total: was, was: was).lastTurn?.total, 900)
@@ -703,6 +715,7 @@ extension AgentPaneUnitTests {
         XCTAssertNil(AgentInkwell.resets(now.addingTimeInterval(-1), now: now, calendar: calendar), "a past reset says nothing")
         XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(4 * 3600 + 600), now: now, calendar: calendar), "resets 4:10 AM")
         XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(3 * 86400 + 9 * 3600), now: now, calendar: calendar), "resets Mon 9 AM")
+        XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(7 * 86400 + 9 * 3600), now: now, calendar: calendar), "resets Jan 22", "not the coming Friday")
         XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(4 * 3600 - 1), now: now, calendar: calendar), "resets 4 AM", "a second early is the hour")
         XCTAssertEqual(AgentInkwell.tone(0.5), .ink)
         XCTAssertEqual(AgentInkwell.tone(0.85), .warningText)

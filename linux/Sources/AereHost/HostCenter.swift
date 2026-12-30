@@ -48,7 +48,8 @@ public final class HostCenter {
     public func load() {
         projects = HostFiles.readList(HostProject.self, HostFiles.projects)
         for file in (try? FileManager.default.contentsOfDirectory(at: HostFiles.chats, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "json" {
-            guard let record = HostFiles.read(HostRecord.self, file) else { continue }
+            guard var record = HostFiles.read(HostRecord.self, file) else { continue }
+            record.entries = HostChat.mended(record.entries)
             chats[record.key] = HostChat(record, center: self)
         }
         // Once all are there: a thread whose work was cut off tells its coordinator.

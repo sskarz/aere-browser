@@ -73,6 +73,21 @@ final class AgentPaneAgentCommandsUnitTests: AereUnitTestCase {
         XCTAssertEqual(card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 215)), low)
     }
 
+    /// (docs/design/cards-and-buttons.md) One numbered row per answer, all as wide as the card, whatever the agent calls them.
+    func testAPermissionsAnswersAreRowsUnderEachOther() {
+        let names = ["Yes", "Yes, and don't ask again for commands that start with npm run", "No, and tell the agent what to do differently"]
+        let options = names.enumerated().map { AgentChatPermissionRequest.Option(id: "\($0.offset)", name: $0.element, kind: $0.offset == 2 ? "reject_once" : "allow_once") }
+        let call = AgentChatToolCall(id: "c", title: "npm run build", kind: "execute", status: .pending, detail: #"{"command":"npm run build"}"#)
+        let card = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "p", toolCall: call, options: options), agentName: "Codex")
+        card.frame = card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 700))
+        card.layoutSubtreeIfNeeded()
+        let rows = card.buttons.map(\.button)
+        XCTAssertEqual(rows.map(\.title), names)
+        XCTAssertEqual(Set(rows.map(\.frame.width)).count, 1)
+        for (above, below) in zip(rows, rows.dropFirst()) { XCTAssertGreaterThanOrEqual(below.frame.minY, above.frame.maxY) }
+        for row in rows { XCTAssertTrue(card.bounds.contains(row.frame), row.title) }
+    }
+
     func testAManualCardWithNoArgumentsShowsNoCode() {
         for empty in ["{}", "{ }", "[]", "null", "  {}\n"] {
             let call = AgentChatToolCall(id: "c", title: "ExitPlanMode", kind: "other", status: .pending, detail: empty)

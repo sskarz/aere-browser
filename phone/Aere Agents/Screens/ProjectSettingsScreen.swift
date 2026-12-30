@@ -3,7 +3,7 @@
 //  Aere Agents
 //
 //  How a project is set up, as its Context tab has it on the Mac: its icon, the words its new chats start with, the models it uses, its folders,
-//  tools and skills, its memory, and what its threads do without asking. A new tool or skill, and signing in to one, is the Mac's to do.
+//  its plugins and skills (`ProjectKitScreen`), its memory, and what its threads do without asking.
 //
 
 import AereAgentKit
@@ -59,6 +59,7 @@ struct ProjectSettingsScreen: View {
             .task(id: "\(isThere) \(isSaving) \(link.agents?.count { link.options(for: $0.kind) != nil } ?? 0) \(found.threadModels?.sorted { $0.key < $1.key }.description ?? "") \(found.threadAgent ?? "")") { if isThere { await look() } }
             // Changed on that Mac, or from another phone, while this is open.
             .onChange(of: link.setups[project]) { if going == 0, let new = link.setups[project] { take(new) } }
+            .onAppear { link.beginSettings(of: project) }
             .onDisappear { link.endSettings(of: project) }
             .coversPages(removes != nil || asksForNewChat)
             .background {
@@ -87,13 +88,11 @@ struct ProjectSettingsScreen: View {
             ForEach(settings.models) { model($0) }.disabled(!isThere).transition(.opacity)
         }
         if let all = settings.folders { folders(all).disabled(!isThere).transition(.opacity) }
-        ForEach([("Plugins", "plugin"), ("Tools", "tool"), ("Skills", "skill")], id: \.1) { title, kind in
-            if let parts = settings.parts?.filter({ $0.kind == kind }), !parts.isEmpty {
-                heading(title).padding(.top, 26)
-                ForEach(parts) { part($0) }.disabled(!isThere).transition(.opacity)
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            ProjectKitRow(link: link, project: project, settings: settings).transition(.opacity)
+            if link.setsUpProjects, link.keepsNotes { MemoryRow(link: link, project: project) }
         }
-        if link.setsUpProjects, link.keepsNotes { MemoryRow(link: link, project: project).padding(.top, 20) }
+        .padding(.top, 20)
         if let allowed = settings.allowed, !allowed.isEmpty {
             heading("Allowed without asking").padding(.top, 26)
             ForEach(allowed) { allow($0) }.disabled(!isThere).transition(.opacity)
@@ -216,21 +215,7 @@ struct ProjectSettingsScreen: View {
         if link.takesPicks { Button("Add Folder") { app.sheet = .folder(mac: link.id, project: project) }.buttonStyle(.inkSmall).padding(.top, all.isEmpty ? 0 : 8) }
     }
 
-    // MARK: Its tools and skills
-
-    private func part(_ part: RemoteProjectSettings.Part) -> some View {
-        Toggle(isOn: Binding { part.isOn } set: { on in
-            change { settings in if let index = settings.parts?.firstIndex(where: { $0.id == part.id }) { settings.parts?[index].isOn = on } } _: { await link.change(part: part.id, of: project, .turn(on: on)) }
-        }) { words(part.name, part.line, isProblem: part.isProblem == true) }
-            .contentShape(.rect)
-            .holds {
-                guard isThere else { return [] }
-                return [HoldAct(name: "Remove", icon: .bin, question: "Remove \u{201C}\(app.short(part.name))\u{201D} from this project?" + (part.kind == "skill" ? "" : " Its keys and sign-in go too.")) {
-                    change { $0.parts?.removeAll { $0.id == part.id } } _: { await link.change(part: part.id, of: project, .remove) }
-                }]
-            }
-            .transition(.opacity)
-    }
+    // MARK: What is allowed
 
     private func allow(_ rule: RemoteProjectSettings.Allowed) -> some View {
         HStack(spacing: 12) {
@@ -272,7 +257,7 @@ struct ProjectSettingsScreen: View {
                 }
                 .buttonStyle(.word)
                 ZStack {
-                    Button("Save") { app.saveInstructions(mine, of: project, on: link) }.buttonStyle(.inkSmall).disabled(over > 0).opacity(isSaving ? 0 : 1)
+                    Button("Save") { app.saveInstructions(mine, of: project, on: link) }.buttonStyle(.inkSmallPrimary).disabled(over > 0).opacity(isSaving ? 0 : 1)
                     if isSaving { LoopMark(side: 21).accessibilityLabel("Saving").transition(.opacity) }
                 }
             }

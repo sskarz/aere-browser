@@ -340,17 +340,7 @@ final class AgentPaneRoundButton: ScribbleDrawnButton {
                 ctx.strokePath()
             }
         case .stop:
-            ctx.addEllipse(in: circle)
-            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
-            ctx.fillPath()
-            ctx.addPath(ScribblePen.loop(in: circle, seed: seed, extraTurn: 0.08, tilt: 0, drift: 0.03).cgPath)
-            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-            ctx.setLineWidth(2)
-            ctx.strokePath()
-            let square = CGRect(x: circle.midX - 4.5, y: circle.midY - 4.5, width: 9, height: 9)
-            ctx.addPath(CGPath(roundedRect: square, cornerWidth: 2, cornerHeight: 2, transform: nil))
-            ctx.setFillColor(ink)
-            ctx.fillPath()
+            ScribbleStop.draw(ctx, circle: circle, seed: seed, dark: dark, hovering: isHovering && isEnabled)
         }
         ctx.restoreGState()
     }
@@ -488,13 +478,15 @@ final class AgentPaneTokenView: FlippedDrawnView {
     var onRemove: ((AgentPaneChipKind) -> Void)?
     static let height: CGFloat = 24
 
-    init(kind: AgentPaneChipKind) {
+    init(kind: AgentPaneChipKind, title: String? = nil) {
         self.kind = kind
         super.init(frame: .zero)
-        text.stringValue = kind.title
+        let title = title ?? kind.title
+        text.stringValue = title
+        text.lineBreakMode = .byTruncatingTail
         text.maximumNumberOfLines = 1
         addSubview(text)
-        ScribbleLabels.identify(self, "aere.agentPane.token.\(kind.rawValue)", label: kind.title)
+        ScribbleLabels.identify(self, "aere.agentPane.token.\(kind.rawValue)", label: title)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         removeButton.isBordered = false
@@ -504,7 +496,7 @@ final class AgentPaneTokenView: FlippedDrawnView {
         removeButton.target = self
         removeButton.action = #selector(removePressed)
         removeButton.refusesFirstResponder = true
-        ScribbleLabels.identify(removeButton, "aere.agentPane.token.\(kind.rawValue).remove", label: "Don't send \(kind.title)")
+        ScribbleLabels.identify(removeButton, "aere.agentPane.token.\(kind.rawValue).remove", label: "Don't send \(title)")
         addSubview(removeButton)
         toolTip = Self.help(kind)
     }
@@ -512,10 +504,10 @@ final class AgentPaneTokenView: FlippedDrawnView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     static func help(_ kind: AgentPaneChipKind) -> String {
-        "Sends the text you picked on the page with the next message"
+        kind == .part ? "What you picked goes with the next message" : "Sends the text you picked on the page with the next message"
     }
 
-    var preferredWidth: CGFloat { ceil(text.attributedStringValue.size().width) + 44 }
+    var preferredWidth: CGFloat { ceil(text.attributedStringValue.size().width) + 47 }
 
     @objc private func removePressed() { onRemove?(kind) }
 
@@ -529,6 +521,14 @@ final class AgentPaneTokenView: FlippedDrawnView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         AgentPaneStyle.drawField(ctx, bounds, radius: 7, dark: dark)
+        if kind == .part {
+            // A corner of a frame, picked.
+            let g = CGRect(x: 8, y: 7, width: 10, height: 10)
+            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.setLineWidth(1.3)
+            ctx.stroke(g.insetBy(dx: 1, dy: 1))
+            return
+        }
         // A tiny glyph: three lines of text for the picked selection.
         let g = CGRect(x: 8, y: 7, width: 10, height: 10)
         ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
@@ -558,6 +558,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
     let hint = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10), swatch: .inkFaint, selectable: false)
     private(set) var fileChips: [AgentPaneFileChip] = []
     private(set) var tokens: [AgentPaneTokenView] = []
+    private var tokenPart: String?
     /// Something waits in the box: words, files, or a picked selection.
     var hasContent: Bool { !textView.string.isEmpty || !fileChips.isEmpty || !tokens.isEmpty }
     var onRemoveFile: ((UUID) -> Void)? { didSet { fileChips.forEach { $0.onRemove = onRemoveFile } } }
@@ -692,11 +693,14 @@ final class AgentPaneComposerView: FlippedDrawnView {
         needsLayout = true
     }
 
-    func setTokens(_ kinds: [AgentPaneChipKind]) {
-        guard kinds != tokens.map(\.kind) else { return }
+    /// `part`: what is picked on a design, by its name.
+    func setTokens(_ kinds: [AgentPaneChipKind], part: String? = nil) {
+        let part = kinds.contains(.part) ? part : nil
+        guard kinds != tokens.map(\.kind) || part != tokenPart else { return }
+        tokenPart = part
         tokens.forEach { $0.removeFromSuperview() }
         tokens = kinds.map { kind in
-            let token = AgentPaneTokenView(kind: kind)
+            let token = AgentPaneTokenView(kind: kind, title: kind == .part ? part : nil)
             token.onRemove = { [weak self] kind in self?.onRemoveToken?(kind) }
             addSubview(token)
             return token

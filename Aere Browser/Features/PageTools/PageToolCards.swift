@@ -99,6 +99,8 @@ final class SitePermissionsCard: OverlayCardView {
     private let autoplayLabel = ScribbleLabels.body("Auto-Play", size: 13, swatch: .ink, weight: .medium)
     private var privacyProfile: TabProfile?
     private var privacyURL: URL?
+    /// The page may insist on a look, which only its tab knows (`PageLook`).
+    private weak var privacyTab: WebKitTab?
     /// Called after the user changes one of the answers (the shell may reload or re-apply).
     var onPrivacyChange: ((PrivacySiteColumn) -> Void)?
 
@@ -149,7 +151,7 @@ final class SitePermissionsCard: OverlayCardView {
     func refreshPrivacyControls() {
         guard let settings = PrivacySiteSettings.current, let profile = privacyProfile else { return }
         for entry in privacyToggles {
-            entry.toggle.isOn = settings.effectiveFlag(entry.column, profile: profile, url: privacyURL)
+            entry.toggle.isOn = if entry.column == .forceDark, let privacyTab { PageLook.isDark(privacyTab, url: privacyURL) } else { settings.effectiveFlag(entry.column, profile: profile, url: privacyURL) }
         }
         let policy = settings.effectiveAutoplay(profile: profile, url: privacyURL)
         autoplayPicker?.title = policy.label
@@ -161,7 +163,11 @@ final class SitePermissionsCard: OverlayCardView {
     @objc private func privacyToggled(_ sender: ScribbleToggle) {
         guard let entry = privacyToggles.first(where: { $0.toggle === sender }), let profile = privacyProfile,
               let settings = PrivacySiteSettings.current else { return }
-        settings.setFlag(sender.isOn, entry.column, profile: profile, url: privacyURL)
+        if entry.column == .forceDark, let privacyTab {
+            PageLook.choose(dark: sender.isOn, for: privacyTab, url: privacyURL)
+        } else {
+            settings.setFlag(sender.isOn, entry.column, profile: profile, url: privacyURL)
+        }
         refreshPrivacyControls()
         onPrivacyChange?(entry.column)
     }
@@ -194,6 +200,7 @@ final class SitePermissionsCard: OverlayCardView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard privacyProfile == nil, let tab = (window?.windowController as? BrowserWindowController)?.selectedTab else { return }
+        privacyTab = tab as? WebKitTab
         attachPrivacyControls(profile: tab.profile, url: tab.state.url)
     }
 

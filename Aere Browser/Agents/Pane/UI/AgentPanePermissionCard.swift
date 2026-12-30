@@ -5,7 +5,7 @@
 //  (M18 Phase 5, pane-ui) The agent's own permission question (ACP `session/request_permission`, e.g. "run this
 //  command?") as a card in the Agent pane (`aere.agentPane.permissionCard`), above the composer. Guarded like
 //  `AgentGrantCardView`: no button answers Return or Esc, presses are ignored for `answerGuardDelay` after the card
-//  appears or moves, and the card is never first responder. Buttons are the agent's options,
+//  appears or moves, and the card is never first responder. A numbered row per option of the agent's,
 //  `aere.agentPane.permission.<kind>` (kind = the option's kind, e.g. allow_once, reject_once; a repeated kind gets
 //  `.2`). Esc while it is up cancels the turn (the question is answered `.cancelled`), in the pane controller.
 //
@@ -134,17 +134,17 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             let base = Self.slug(option.kind.isEmpty ? option.id : option.kind)
             used[base, default: 0] += 1
             let id = "aere.agentPane.permission.\(base)\(used[base]! > 1 ? ".\(used[base]!)" : "")"
-            let button = ScribbleNSButton(frame: .zero)
+            // (docs/design/cards-and-buttons.md) A row per answer, as on a question's card. The words are the agent's own, marks and
+            // all: what is allowed is never shown shortened by one.
+            let button = AgentQuestionChoiceButton(.init(label: ""), key: .number(buttons.count + 1), identifier: id)
+            button.minHeight = Self.rowHeight
             button.title = AgentAttentionCaption.singleLine(option.name, limit: 90)
             // (Play-test) All of a longer one ("Yes, allow all edits in kettle-notes").
             let fullName = AgentAttentionCaption.singleLine(option.name, limit: 4000)
             if fullName != button.title { button.toolTip = fullName }
-            button.style = option.kind.hasPrefix("allow") ? .primary : .secondary
-            button.seed = AereTheme.seed(for: id)
             ScribbleLabels.identify(button, id, label: button.title)
             button.target = self
             button.action = #selector(pressed(_:))
-            button.refusesFirstResponder = true
             addSubview(button)
             buttons.append((option, button))
         }
@@ -220,6 +220,10 @@ class AgentPanePermissionCard: ScribbleDrawnView {
 
     /// The most lines of a command, and the fewest in a chat too low for them.
     private static let mostLines = 8, leastLines = 3
+    /// The least height of an answer's face.
+    private static let rowHeight: CGFloat = 36
+    /// The chat is too low for a row per answer: they stand beside each other.
+    private var isLow = false
 
     /// Its frame at the bottom of `room`: the sheet as wide as `room`, the margins outside it.
     func frame(over room: NSRect) -> NSRect {
@@ -229,32 +233,45 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         // Never past the top of the chat: a question's rows, or a plan, scroll then.
         if request.question != nil { tall = min(tall, max(120, room.height) + margins.bottom) }
         if planView != nil {
+            // A plan gets more of a low chat when its answers stand beside each other.
+            isLow = false
+            if heightWithoutPlan(forWidth: width) + Self.planGap + 2 * Self.leastPlan > room.height + margins.bottom { isLow = true }
             tall = min(tall, max(heightWithoutPlan(forWidth: width) + Self.planGap + Self.leastPlan, room.height + margins.bottom))
         }
         return NSRect(x: room.minX - margins.left, y: room.maxY + margins.bottom - tall, width: width, height: tall)
     }
 
-    /// (PR agent commands) Where the buttons go, rows from the left, from (0, 0): a button wider than the card wraps its
-    /// words onto more lines (`fittingSize`) rather than being cut off.
+    /// (PR agent commands) Where the answers go, from (0, 0): one under the other, as wide as the card, or beside each other in
+    /// a low chat. One wider than the card wraps its words onto more lines (`fittingSize`) rather than being cut off.
     private func placedButtons(inner: CGFloat) -> (frames: [NSRect], height: CGFloat) {
         var frames: [NSRect] = []
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
         for button in buttons.map(\.button) {
+            if !isLow, let row = button as? AgentQuestionChoiceButton {
+                let height = row.height(forWidth: inner)
+                frames.append(NSRect(x: 0, y: y, width: inner, height: height))
+                y += height
+                continue
+            }
             let size = button.fittingSize(maxWidth: inner)
-            if x > 0, x + size.width > inner { x = 0; y += rowHeight + 6; rowHeight = 0 }
+            if x > 0, x + size.width > inner { x = 0; y += rowHeight; rowHeight = 0 }
             frames.append(NSRect(x: x, y: y, width: size.width, height: size.height))
             x += size.width + 6
             rowHeight = max(rowHeight, size.height)
         }
-        return (frames, frames.isEmpty ? 28 : y + rowHeight)
+        // (Above and below its face a row has room: the gap between two, and more than the card's bottom needs.)
+        return (frames, frames.isEmpty ? 28 : y + rowHeight - AgentQuestionFace.below + 2)
     }
 
     /// As many lines as the chat has room for: the beginning of a command never goes past its top. The tooltips have the rest.
     private func fitLines(width: CGFloat, height: CGFloat) {
         let labels = [(titleLabel, Self.mostLines), (detailLabel, detailIsProse ? 5 : Self.mostLines)]
-        for lines in stride(from: Self.mostLines, through: Self.leastLines, by: -1) {
-            for (label, most) in labels where label.maximumNumberOfLines != min(lines, most) { label.maximumNumberOfLines = min(lines, most) }
-            if self.height(forWidth: width) <= height { return }
+        for low in [false, true] {
+            isLow = low
+            for lines in stride(from: Self.mostLines, through: Self.leastLines, by: -1) {
+                for (label, most) in labels where label.maximumNumberOfLines != min(lines, most) { label.maximumNumberOfLines = min(lines, most) }
+                if self.height(forWidth: width) <= height { return }
+            }
         }
     }
 
@@ -563,6 +580,18 @@ enum AgentPanePermissionText {
         if what.hasPrefix("wants to ") { what.removeFirst("wants to ".count) }
         if what.hasSuffix(" in Aere") { what.removeLast(" in Aere".count) }
         return (what, shown.detail.components(separatedBy: "\n").first ?? "")
+    }
+
+    /// What a call of Aere's tools, or of one of the project's, wants, for a notification: "open a page", "use Discord: send message".
+    /// Nothing in it is the agent's words: no name of a note, a thread or another Mac. Nil for anything else.
+    static func aereAsk(_ call: AgentChatToolCall) -> String? {
+        guard let tool = aereTool(call) else { return ProjectToolNames.words(for: call).map { "use " + AgentAttentionCaption.singleLine(RemoteAskText.visible($0), limit: 60) } }
+        var arguments = mcpEnvelope(call)?.arguments ?? jsonObject(in: call.detail ?? "") ?? jsonObject(in: call.title) ?? [:]
+        for key in [AgentMCPTools.onKey, "thread", "project", "artifact", "path"] { arguments[key] = nil }
+        var what = phrase(tool, arguments)
+        if what.hasPrefix("wants to ") { what.removeFirst("wants to ".count) }
+        if what.hasSuffix(" in Aere") { what.removeLast(" in Aere".count) }
+        return ["message thread", "read thread", "resolve thread", "reopen thread"].contains(what) ? what.replacingOccurrences(of: " thread", with: " a thread") : what
     }
 
     /// (Coordinator chat's Needs you card) An Aere tool call in words ("Wants to ask you something: “Ship it?”"), nil

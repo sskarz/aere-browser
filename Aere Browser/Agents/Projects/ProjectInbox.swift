@@ -646,6 +646,8 @@ enum ProjectInbox {
     private static func unfoldNewest(_ coordinator: AgentPaneChat) -> String? {
         let folded = ProjectNoteLine.foldedAnswers(coordinator.entries)
         var words: String?
+        // (Marked notes after it, which it wrote nothing about: what it writes next would be folded under those.)
+        var unanswered: [Int] = []
         for entry in coordinator.entries.reversed() {
             switch entry.kind {
             case .agent(let text) where !text.isEmpty:
@@ -654,8 +656,9 @@ enum ProjectInbox {
             case .user:
                 if entry.joinedTurn { continue }
                 if entry.from == nil { return nil }
-                guard entry.foldsAnswer, let words else { continue }
-                coordinator.setFoldsAnswer(false, to: entry.id)
+                guard entry.foldsAnswer else { continue }
+                guard let words else { unanswered.append(entry.id); continue }
+                for note in unanswered + [entry.id] { coordinator.setFoldsAnswer(false, to: note) }
                 return words
             default: continue
             }
@@ -788,7 +791,8 @@ enum ProjectInbox {
     private static func problemAway(_ thread: AgentPaneChat, what: String, text: String) {
         guard let project = thread.projectSpaceID, awaySince != nil || !isAppActive(), !ProjectSpaces.isMuted(project) else { return }
         let id = "aere.project.stuck.\(thread.projectKey.uuidString)"
-        problemNotes.insert(id)
+        // (However often it says so until they are back.)
+        guard problemNotes.insert(id).inserted else { return }
         AgentAttentionSignals.system.postNote(identifier: id, title: AgentAttentionCaption.singleLine("\(ProjectCoordinator.threadLabel(thread)) \(what)", limit: 60),
                                               body: AgentAttentionCaption.singleLine(text, limit: 100))
     }
@@ -810,8 +814,8 @@ enum ProjectInbox {
     }
 
     /// A thread's question waits for the person: while Aere is in the background, a notification right away.
-    static func questionWaiting(_ thread: AgentPaneChat, requestID: String, what: String) {
-        let key = "\(thread.projectKey.uuidString)|\(requestID)"
+    static func questionWaiting(_ thread: AgentPaneChat, _ request: AgentChatPermissionRequest) {
+        let key = "\(thread.projectKey.uuidString)|\(request.id)", words = RemoteHostAlerts.words(request, in: thread)
         guard !notified.contains(key), let project = thread.projectSpaceID else { return }
         notified.insert(key)
         guard !isAppActive() || KeepWorking.shared.hides(thread) else { return }
@@ -819,8 +823,8 @@ enum ProjectInbox {
         if awaySince != nil { AwaySummaries.prepare(thread) }
         guard !ProjectSpaces.isMuted(project) else { return }
         AgentAttentionSignals.system.postNote(identifier: "aere.project.question.\(key)",
-                                              title: AgentAttentionCaption.singleLine("\(ProjectCoordinator.threadLabel(thread)) needs you", limit: 60),
-                                              body: AgentAttentionCaption.singleLine(what, limit: 100))
+                                              title: AgentAttentionCaption.singleLine(words.title, limit: 60),
+                                              body: AgentAttentionCaption.singleLine(words.line, limit: 160))
     }
 
     /// "<thread key>|<request id>" of the thread's questions that notified.

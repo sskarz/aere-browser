@@ -43,6 +43,29 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    /// Bug class (2026-12-29): what a helper wrote and thought stood in the chat as the agent's answer, and the turn ended when the
+    /// first helper was done.
+    func testOnlyTheStepsOfCodexsHelpersAreTold() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        let reason = try await ask(client, "byhelper")
+        XCTAssertEqual(reason, .endTurn, "not the helper's end")
+        let ended = await waitUntil { log.turnEnds == [.endTurn] }
+        XCTAssertTrue(ended, "\(log.events)")
+        XCTAssertEqual(log.text, "No valid coupon code.")
+        XCTAssertEqual(log.thoughts, "")
+        XCTAssertEqual(log.plans.count, 0)
+        XCTAssertEqual(log.failures, [])
+        if case .turnEnded = log.events.last(where: { if case .usage = $0 { false } else { true } }) {} else { XCTFail("the end comes last: \(log.events)") }
+        XCTAssertEqual((log.toolCalls + log.toolUpdates).map(\.id), ["h1", "h1"])
+        XCTAssertTrue((log.toolCalls + log.toolUpdates).allSatisfy(\.isByHelper))
+        XCTAssertEqual(log.toolUpdates.last?.status, .completed)
+        try await ask(client, "tool")
+        _ = await waitUntil { log.turnEnds.count == 2 }
+        XCTAssertEqual(log.toolUpdates.last?.isByHelper, false, "its own step")
+        await client.close()
+    }
+
     /// Bug class (2026-12-27): Codex went on, but never said that a command ended: its step spun until the turn's end.
     func testACommandThatNeverSaysItEndedIsEndedWhenCodexNoLongerRunsIt() async throws {
         let scratch = try makeScratch()
@@ -286,7 +309,7 @@ extension AgentPaneUnitTests {
         let store = scratch.path("threads.json"), words = "Answer in  English.\n\nNo emoji.\n"
         var thread = ""
 
-        func params(_ extra: [String], note: String? = nil, instructions: String? = nil, hidden: [String] = [],
+        func params(_ extra: [String], note: String? = nil, instructions: String? = nil, hidden: AgentChatLeftOut = .init(),
                     resume: Bool = false) async throws -> ([String: Any], [String]) {
             let client = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--sessions", store] + extra, scratch: scratch))
             let log = AgentChatLog(client)
@@ -295,7 +318,7 @@ extension AgentPaneUnitTests {
             var options = AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/x/aere", environment: [:]))
             options.roleNote = note
             options.projectInstructions = instructions
-            options.hiddenServers = hidden
+            options.leftOut = hidden
             if resume { _ = try await client.loadSession(thread, cwd: nil, options: options) } else { thread = try await client.newSession(options) }
             try await ask(client, "caps")
             let seen = await waitUntil { log.text.contains("config: ") }
@@ -313,14 +336,21 @@ extension AgentPaneUnitTests {
         (sent, _) = try await params(["--no-turns"], instructions: words, resume: true)
         XCTAssertEqual(sent["developerInstructions"] as? String, words, "a chat that wakes has them too, unchanged")
 
-        (sent, notices) = try await params(["--own-servers", "github,notes"], hidden: ["github", "gone"])
+        (sent, notices) = try await params(["--own-servers", "github,notes", "--own-plugins", "docs@market", "--own-skill-off", "/s/old/SKILL.md"],
+                                             hidden: .init(servers: ["github", "gone"], plugins: ["docs@market", "gone@market"], skills: ["/s/tidy/SKILL.md"], apps: ["drive"]))
         XCTAssertNil(sent["developerInstructions"])
         XCTAssertEqual(servers(sent)?.keys.sorted(), ["aere", "github"])
         XCTAssertEqual((servers(sent)?["github"] as? [String: Any])?["enabled"] as? Bool, false)
         XCTAssertNotNil((servers(sent)?["aere"] as? [String: Any])?["command"])
+        let config = sent["config"] as? [String: Any], off = ["enabled": false]
+        XCTAssertEqual(config?["plugins"] as? [String: [String: Bool]], ["docs@market": off], "only what is there")
+        XCTAssertEqual(config?["apps"] as? [String: [String: Bool]], ["drive": off])
+        let skills = (config?["skills"] as? [String: Any])?["config"] as? [[String: Any]]
+        XCTAssertEqual(skills?.map { $0["path"] as? String }, ["/s/old/SKILL.md", "/s/tidy/SKILL.md"], "what is off everywhere stays off")
+        XCTAssertEqual(skills?.map { $0["enabled"] as? Bool }, [false, false])
         XCTAssertEqual(notices, [])
 
-        (sent, notices) = try await params(["--no-config-read"], instructions: words, hidden: ["github"])
+        (sent, notices) = try await params(["--no-config-read"], instructions: words, hidden: .init(servers: ["github"]))
         XCTAssertNil(sent["developerInstructions"], "never in place of the person's own")
         XCTAssertEqual(servers(sent)?.keys.sorted(), ["aere"])
         XCTAssertEqual(notices, Array(CodexAppServerClient.kitNotices.suffix(2)))

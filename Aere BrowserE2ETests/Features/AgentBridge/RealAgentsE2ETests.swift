@@ -246,15 +246,16 @@ final class RealAgentsE2ETests: AereE2ETestCase {
         }
         await snapshotMonitor(agent)
         // (#1640) A task that ended while it needed the person stays "needs you" until they look: the test looks, by a
-        // real click on the monitor's Take over, and the entry is then done.
+        // real click on the monitor's Open, and the entry is then done.
         for _ in 0..<3 {
             guard let shown = AgentMonitorController.shared.shownSessionID, AgentAttentionModel.shared.isWaitingForLook(shown),
                   let panel = AgentMonitorController.shared.panel else { break }
             run.lookedAfterExit += 1
             _ = await waitUntil(timeout: 3) { panel.acceptsPresses }
-            if let takeOver = driver.findView(identifier: "aere.agentMonitor.takeOver", in: panel) {
+            if let open = driver.findView(identifier: "aere.agentMonitor.open", in: panel) {
                 panel.layoutIfNeeded()
-                driver.clickInWindow(at: takeOver.convert(NSPoint(x: takeOver.bounds.midX, y: takeOver.bounds.midY), to: nil), in: panel)
+                panel.card.setPointing(true)
+                driver.clickInWindow(at: open.convert(NSPoint(x: open.bounds.midX, y: open.bounds.midY), to: nil), in: panel)
             }
             _ = await waitUntil(timeout: 3) { AgentMonitorCenter.shared.entry(for: shown)?.state == .done }
             await snapshotMonitor(agent)
