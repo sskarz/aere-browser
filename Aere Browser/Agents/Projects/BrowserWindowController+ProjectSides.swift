@@ -91,6 +91,25 @@ extension BrowserWindowController {
         }
         reloadSidebar()
         refreshSelection()
+        if arriving, remoteOpen == nil { typeOnInChat() }
+    }
+
+    /// The current Space is being left: whether one of its chats has the keyboard.
+    func noteChatTypedIn() {
+        chatsTypedIn[currentSpaceID] = hasAgentPaneController && showsProjectDesk ? agentPaneController.typedIn : nil
+    }
+
+    /// (2026-12-29) The Space is back on screen with its chat: typing goes on in the message box it was in. (The pane made for
+    /// it shows its chat only after it took the card's place, too late for the keyboard it was given there.) Never from
+    /// something else that has the keyboard, nor into another chat than before.
+    private func typeOnInChat() {
+        guard let typedIn = chatsTypedIn.removeValue(forKey: currentSpaceID), let window, rootView.overlay == nil,
+              !privateLock.isLocked, isShowingAgentChat else { return }
+        // (A page of the Space just left may still have it, behind the chat.)
+        let holder = window.firstResponder as? NSView
+        let isFree = window.firstResponder === window
+            || holder.map { $0.isDescendant(of: rootView.container) && !$0.isDescendant(of: projectDesk) } ?? true
+        if isFree { agentPaneController.typeOn(in: typedIn) }
     }
 
     /// (2026-12-16, "coordinator like Claude Projects") The Agents side shows what its sidebar has selected: with a project

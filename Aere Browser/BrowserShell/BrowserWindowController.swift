@@ -73,6 +73,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private var isLeavingSpace = false
     /// The Space whose project page a slide's claim already pictured (`performSwitch` then takes none at landing).
     var projectPageCapturedAtClaim: UUID?
+    /// (2026-12-29) The chat that was being typed in when its Space was left: typing goes on there when the Space is back.
+    var chatsTypedIn: [UUID: AgentPaneController.TypedIn] = [:]
     /// (2026-12-16) Chats outside projects this window closed (⌘W, the strip's ×), newest last: ⇧⌘T on the Agents side
     /// reopens them (AgentChatRemoval).
     var closedAgentChats: [AgentPaneLastChat] = []
@@ -1367,7 +1369,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (2026-12-17) A project page being left is kept as a picture: the slide back brings it in (no pop-in). A slide
         // took it at its claim, not in its landing frame; the target's own picture is done with.
         if id != currentSpaceID {
-            if projectPageCapturedAtClaim != currentSpaceID { captureProjectPageForPush() }
+            if projectPageCapturedAtClaim != currentSpaceID {
+                captureProjectPageForPush()
+                noteChatTypedIn()
+            }
             projectPageCapturedAtClaim = nil
             projectPageSnapshots[id] = nil
         }

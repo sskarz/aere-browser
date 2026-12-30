@@ -444,6 +444,36 @@ final class AgentPaneController {
         focusComposer()
     }
 
+    /// A chat whose message box (or the question in its place) had the keyboard.
+    struct TypedIn {
+        weak var chat: AgentPaneChat?
+        /// The new chat box: another one stands there when its Space is back, with the same words.
+        var isNewChat: Bool
+    }
+
+    /// The one that has it now, here or in the panel.
+    var typedIn: TypedIn? {
+        for pane in [threadPane, self] {
+            guard let pane, let view = pane.view, let responder = browser?.window?.firstResponder as? NSView else { continue }
+            let question = view.questionTakesBox ? view.questionCard : nil
+            if responder.isDescendant(of: view.composer) || question.map({ responder.isDescendant(of: $0) }) ?? false {
+                return TypedIn(chat: pane.chat, isNewChat: pane.chat?.isNewChat ?? true)
+            }
+        }
+        return nil
+    }
+
+    /// The keyboard goes back there, if that chat is on screen.
+    func typeOn(in last: TypedIn) {
+        for pane in [threadPane, self] {
+            guard let pane, pane.isChatInView,
+                  last.isNewChat ? !pane.isThreadPane && pane.chat?.isNewChat ?? true : pane.chat != nil && pane.chat === last.chat
+            else { continue }
+            pane.view?.layoutSubtreeIfNeeded()
+            return pane.focusComposer()
+        }
+    }
+
     /// The coordinator's chat is back on screen (the panel filled the page): what came meanwhile is seen now.
     func chatCameIntoView() {
         guard let chat, chat.isOnScreen() else { return }

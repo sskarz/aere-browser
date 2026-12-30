@@ -141,4 +141,35 @@ extension AgentPaneE2ETests {
         AereMotion.finishAll()
         coordinator.cancel()
     }
+
+    /// (#2494) Back in a Space whose chat was being typed in, the words went nowhere until its message box was clicked.
+    func testTypingGoesOnInTheChatWhenItsSpaceIsBack() async throws {
+        let (controller, window, space, plain, _) = try await projectPageAndPlainSpace()
+        AereMotion.durationOverride = 0.4
+        func go(to id: UUID) {
+            controller.switchToSpace(id, animated: true)
+            controller.spaceSlide.advance(toFraction: 1)
+        }
+        let box = try XCTUnwrap(controller.agentPaneController.view?.composer)
+        XCTAssertTrue(window.makeFirstResponder(box))
+        box.insertText("Half a ", replacementRange: NSRange(location: NSNotFound, length: 0))
+
+        for isAnimated in [true, false] {
+            go(to: plain.id)
+            XCTAssertFalse((window.firstResponder as? NSTextView) is AgentPaneComposerTextView, "nothing of the chat has it elsewhere")
+            if isAnimated { go(to: space.id) } else { controller.switchToSpace(space.id) }
+            let composer = await waitUntil(timeout: 3) { window.firstResponder === controller.agentPaneController.view?.composer }
+            XCTAssertTrue(composer, "typing goes on in the chat, animated: \(isAnimated), not in \(String(describing: window.firstResponder))")
+        }
+        let back = try XCTUnwrap(controller.agentPaneController.view?.composer)
+        back.insertText("sentence", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(back.string, "Half a sentence")
+
+        // Not in the box when it was left: the Space comes back without taking the keyboard.
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        go(to: plain.id)
+        go(to: space.id)
+        XCTAssertTrue(window.firstResponder === window, "it isn't taken: \(String(describing: window.firstResponder))")
+        controller.agentPaneController.view?.composer.string = ""
+    }
 }

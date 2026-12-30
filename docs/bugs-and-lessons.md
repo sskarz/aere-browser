@@ -7214,3 +7214,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Nothing of the Space being left is refreshed on the way out; an Agents side lands on its page at once; a picture of the page as it was left slides in and fades off it once the page is drawn; the switch slides only when it is flipped; the sliding sidebar lights no tab beside an agents' page.
 - **Verification:** `testSlidingAwayAndBackWhileAnAgentWorksShowsNothingInBetween`.
 - **Lesson:** What a change does on its way counts as shown: any step in between can reach the screen. A fade that hides slow drawing must begin after that drawing.
+
+### 2494. Back in a Space, words typed for its chat went nowhere (2026-12-29)
+- **Area:** Spaces, the Agents side; the keyboard
+- **Symptom:** Writing to an agent, over to another Space and back: the chat was there with its words, but typing did nothing until its message box was clicked.
+- **Root Cause:** Another Space takes the chat's view away. Back again, a new one takes the card's place and is given the keyboard at once, but it shows its chat, and so has a message box, only a few lines later. `focusComposer` did nothing, in silence.
+- **Files / Symbols:** `BrowserWindowController.noteChatTypedIn` and `typeOnInChat`, `AgentPaneController.TypedIn`.
+- **Fix / Mitigation:** Leaving a Space keeps which chat was being typed in; when it is back, that chat's box gets the keyboard, unless something else has it or another chat stands there.
+- **Verification:** `testTypingGoesOnInTheChatWhenItsSpaceIsBack`.
+- **Lesson:** A test that only looks at pictures doesn't notice a lost keyboard: type something after every switch.
