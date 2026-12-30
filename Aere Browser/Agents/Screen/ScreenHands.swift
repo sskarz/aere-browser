@@ -25,13 +25,14 @@ final class ScreenHands {
         // (Looked up at every word: macOS is asked once a second.)
         let now = ProcessInfo.processInfo.systemUptime
         if let known, now - known.at < 1 { return known.isAllowed }
-        let isAllowed = CGPreflightPostEventAccess()
+        // (`CGPreflightPostEventAccess` keeps the answer Aere started with: a yes given while it runs would count only after a restart.)
+        let isAllowed = AXIsProcessTrusted() || CGPreflightPostEventAccess()
         known = (now, isAllowed)
         return isAllowed
     }
     private static var known: (at: TimeInterval, isAllowed: Bool)?
     /// macOS asks the person at this Mac, once: right after they allowed it, not when the device comes.
-    /// (`CGRequestPostEventAccess` asks too, but where it doesn't, Aere isn't in the list of System Settings either. After this it always is.)
+    /// (`CGRequestPostEventAccess` asks too, but leaves Aere out of what System Settings offers. After this it stands there, on macOS 27.3 behind the +.)
     static func askSystem() {
         guard !AereLaunchOptions.current.isXCTestHost, !isAllowed else { return }
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)

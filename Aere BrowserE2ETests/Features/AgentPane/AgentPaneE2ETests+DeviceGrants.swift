@@ -358,6 +358,7 @@ extension AgentPaneE2ETests {
         MacScreen.systemForTests = (true, false)
         page.refresh()
         XCTAssertFalse(page.systemRow.isHidden)
+        XCTAssertTrue(page.systemRow.notes.first?.stringValue.contains("Override System Protections") == true, "macOS' own button for the whole screen")
         try press("aere.settings.machines.system.open", window)
         XCTAssertTrue(opened.last?.hasSuffix("Privacy_Accessibility") == true, "\(opened)")
 
