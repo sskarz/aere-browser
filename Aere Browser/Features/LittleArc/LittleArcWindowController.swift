@@ -74,9 +74,12 @@ final class LittleArcPanel: NSPanel {
 
     /// (Basics) ⌘← and ⌘→ the page had no use for.
     override func keyDown(with event: NSEvent) {
-        if BrowserWindow.stopsLoading(event, in: firstResponder) { return }
         guard firstResponder is AereWebView, let step = BrowserWindow.historyStep(for: event) else { return super.keyDown(with: event) }
         if !event.isARepeat { onPageKey?(step) }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if !BrowserWindow.stopsLoading(in: firstResponder) { super.cancelOperation(sender) }
     }
 
     /// The standard close button is hidden, so the default `performClose` would only beep.

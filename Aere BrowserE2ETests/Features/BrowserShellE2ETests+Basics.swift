@@ -321,6 +321,8 @@ extension BrowserShellE2ETests {
 
         // On an upload box they are the page's.
         browser.selectTab(id: tab.id)
+        board.clearContents()
+        board.writeObjects([page as NSURL])  // (WebKit takes no two files in a box for one.)
         drag.draggingLocation = web.convert(try XCTUnwrap(upload), to: nil)
         _ = web.draggingEntered(drag)
         try await hold(drag, over: "upload", in: web)
