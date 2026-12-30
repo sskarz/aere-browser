@@ -9,7 +9,7 @@ import XCTest
 /// Chats: `AgentPaneE2ETests`.) Bug class: the keys beep, or zoom the page behind.
 @MainActor
 final class ZoomE2ETests: AereE2ETestCase {
-    private func press(_ characters: String, in window: NSWindow) {
+    private func zoomKey(_ characters: String, in window: NSWindow) {
         XCTAssertTrue(driver.sendKeyEquivalent(characters: characters, modifierFlags: .command, in: window), "⌘\(characters) is taken")
     }
 
@@ -34,15 +34,15 @@ final class ZoomE2ETests: AereE2ETestCase {
         let browser = try browser, window = try XCTUnwrap(browser.window)
         let beeps = AereSound.silencedBeeps
         let one = try await openTabAndWait(files[0])
-        press("=", in: window)
-        press("=", in: window)
+        zoomKey("=", in: window)
+        zoomKey("=", in: window)
         XCTAssertEqual(try webView(of: one).pageZoom, 1.25, accuracy: 0.001)
         XCTAssertEqual(browser.rootView.zoomIndicator.accessibilityValue() as? String, "125 %")
         let two = try await openTabAndWait(files[1])
         XCTAssertEqual(try webView(of: two).pageZoom, 1, accuracy: 0.001, "another file has its own size")
         let again = try await openTabAndWait(files[0])
         XCTAssertEqual(try webView(of: again).pageZoom, 1.25, accuracy: 0.001)
-        press("0", in: window)
+        zoomKey("0", in: window)
         XCTAssertEqual(try webView(of: again).pageZoom, 1, accuracy: 0.001)
         XCTAssertEqual(try webView(of: one).pageZoom, 1, accuracy: 0.001)
         XCTAssertEqual(AereSound.silencedBeeps, beeps)
@@ -56,14 +56,14 @@ final class ZoomE2ETests: AereE2ETestCase {
         let peek = try XCTUnwrap(browser.peek)
         let loaded = await waitUntil(timeout: 10) { !peek.tab.state.isLoading && peek.tab.state.url != nil }
         XCTAssertTrue(loaded)
-        press("=", in: window)
+        zoomKey("=", in: window)
         XCTAssertEqual(peek.tab.pageZoom, 1.1, accuracy: 0.001)
         XCTAssertEqual(behind.pageZoom, 1, accuracy: 0.001)
         XCTAssertEqual(shownZoom(in: peek.card), "110 %", "said over the Fold")
-        press("-", in: window)
-        press("-", in: window)
+        zoomKey("-", in: window)
+        zoomKey("-", in: window)
         XCTAssertEqual(peek.tab.pageZoom, 0.9, accuracy: 0.001)
-        press("0", in: window)
+        zoomKey("0", in: window)
         XCTAssertEqual(peek.tab.pageZoom, 1, accuracy: 0.001)
     }
 
@@ -74,14 +74,14 @@ final class ZoomE2ETests: AereE2ETestCase {
         let loaded = await waitUntil(timeout: 10) { !plane.tab.state.isLoading && plane.tab.state.url != nil }
         XCTAssertTrue(loaded)
         let window = try XCTUnwrap(plane.window)
-        press("=", in: window)
+        zoomKey("=", in: window)
         XCTAssertEqual(plane.tab.pageZoom, 1.1, accuracy: 0.001)
         XCTAssertEqual(shownZoom(in: try XCTUnwrap(window.contentView)), "110 %")
         app.zoomFrontWindow(.zoomIn, keyWindow: window)
         XCTAssertEqual(plane.tab.pageZoom, 1.25, accuracy: 0.001)
         app.zoomFrontWindow(.zoomReset, keyWindow: window)
         XCTAssertEqual(plane.tab.pageZoom, 1, accuracy: 0.001)
-        press("-", in: window)
+        zoomKey("-", in: window)
         XCTAssertEqual(plane.tab.pageZoom, 0.9, accuracy: 0.001)
         XCTAssertEqual(behind.pageZoom, 1, accuracy: 0.001)
     }
@@ -95,7 +95,7 @@ final class ZoomE2ETests: AereE2ETestCase {
         ] as [(String, String, UInt16, NSEvent.ModifierFlags)] {
             driver.sendKeyEquivalent(characters: characters, modifierFlags: flags, keyCode: code, in: window)
             XCTAssertEqual(tab.pageZoom, 1.1, accuracy: 0.001, name)
-            press("0", in: window)
+            zoomKey("0", in: window)
             XCTAssertEqual(tab.pageZoom, 1, accuracy: 0.001, name)
         }
         for (name, characters, code, flags) in [
@@ -103,11 +103,11 @@ final class ZoomE2ETests: AereE2ETestCase {
         ] as [(String, String, UInt16, NSEvent.ModifierFlags)] {
             driver.sendKeyEquivalent(characters: characters, modifierFlags: flags, keyCode: code, in: window)
             XCTAssertEqual(tab.pageZoom, 0.9, accuracy: 0.001, name)
-            press("0", in: window)
+            zoomKey("0", in: window)
         }
         // With the caret in a field of the page.
         XCTAssertTrue(window.makeFirstResponder(try webView(of: tab)))
-        press("=", in: window)
+        zoomKey("=", in: window)
         XCTAssertEqual(tab.pageZoom, 1.1, accuracy: 0.001)
     }
 
@@ -119,7 +119,7 @@ final class ZoomE2ETests: AereE2ETestCase {
         browser.showHistory()
         XCTAssertNotNil(browser.rootView.overlay)
         XCTAssertFalse(browser.canZoom)
-        press("=", in: window)
+        zoomKey("=", in: window)
         XCTAssertEqual(tab.pageZoom, 1, accuracy: 0.001)
         XCTAssertTrue(browser.rootView.zoomIndicator.isHidden, "and nothing says that something was")
         browser.dismissOverlay()
@@ -132,11 +132,11 @@ final class ZoomE2ETests: AereE2ETestCase {
         let reader = try XCTUnwrap(browser.rootView.overlay?.card as? ReaderCard)
         func size() -> CGFloat { (reader.textView.textStorage?.attribute(.font, at: reader.textView.string.count / 2, effectiveRange: nil) as? NSFont)?.pointSize ?? 0 }
         let usual = size()
-        press("=", in: window)
-        press("=", in: window)
+        zoomKey("=", in: window)
+        zoomKey("=", in: window)
         XCTAssertEqual(size(), usual * 1.25, accuracy: 0.01)
         XCTAssertEqual(shownZoom(in: reader), "125 %")
-        press("0", in: window)
+        zoomKey("0", in: window)
         XCTAssertEqual(size(), usual, accuracy: 0.01)
         XCTAssertEqual(tab.pageZoom, 1, accuracy: 0.001)
     }
@@ -152,7 +152,7 @@ final class ZoomE2ETests: AereE2ETestCase {
         content.addSubview(page)
         let signIn = AppSignInPanel(size: NSSize(width: 300, height: 200), minSize: .zero, identifier: "aere.zoomTest", isTesting: true, contentView: content)
         app.zoomFrontWindow(.zoomIn, keyWindow: signIn)
-        press("=", in: signIn)
+        zoomKey("=", in: signIn)
         XCTAssertEqual(page.pageZoom, 1.25, accuracy: 0.001)
         XCTAssertEqual(tab.pageZoom, 1, accuracy: 0.001)
     }
@@ -164,12 +164,12 @@ final class ZoomE2ETests: AereE2ETestCase {
         browser.showCommandBar(.currentTab)
         let panel = try XCTUnwrap(commandBarPanel())
         browser.commandBar.input.stringValue = "some words"
-        press("=", in: panel)
+        zoomKey("=", in: panel)
         driver.sendKeyEquivalent(characters: "+", modifierFlags: [.command, .numericPad], keyCode: 69, in: panel)
         XCTAssertEqual(tab.pageZoom, 1.25, accuracy: 0.001)
         XCTAssertNotNil(commandBarPanel(), "it stays open")
         XCTAssertEqual(browser.commandBar.input.stringValue, "some words")
-        press("0", in: panel)
+        zoomKey("0", in: panel)
         XCTAssertEqual(tab.pageZoom, 1, accuracy: 0.001)
         browser.commandBar.dismiss()
     }
