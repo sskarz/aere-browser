@@ -7259,3 +7259,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Leaving a Space keeps which chat was being typed in; when it is back, that chat's box gets the keyboard, unless something outside the card has it. If that chat isn't on screen any more (a thread that left the panel), nobody has it, so its words never land in the coordinator's box.
 - **Verification:** `testTypingGoesOnInTheChatWhenItsSpaceIsBack`, `testTypingGoesOnInTheThreadNotInTheCoordinator`.
 - **Lesson:** A test that only looks at pictures doesn't notice a lost keyboard: type something after every switch.
+
+### 2498. A skill could keep back that it runs a command (2026-12-30)
+- **Area:** Projects, "Agents may change this project" ▸ By themselves
+- **Symptom:** A skill with commands that Claude Code runs while it reads it always asks the person. One that had them in its summary, or before an accent, was added without a question. Found in reviews; in no beta.
+- **Root Cause:** The check read the skill's text, not the file that is made of it, and by whole characters. Claude Code ends a file's head at three dashes in the middle of a line too, so the rest of a summary counted as text.
+- **Files / Symbols:** `ProjectChanges.runsCommands`, `ProjectChanges.file(of:)`.
+- **Fix / Mitigation:** The check reads the plain characters of the whole file, a summary can't end the head, and marks that come together only once arguments are put in count as well (Claude Code 2.1.358 takes care of those itself).
+- **Verification:** `ProjectChangesUnitTests.testToolsAlwaysAsk`.
+- **Lesson:** Check what is written to disk, not what it is made of, and try the other program with it.
