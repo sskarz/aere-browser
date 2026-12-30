@@ -140,6 +140,33 @@ final class AgentPluginsUnitTests: AereUnitTestCase {
         XCTAssertEqual(recorder.calls.count, 5, "a name is never read as an option")
     }
 
+    func testWhatItsMarketplaceSaysOfAPluginIsReadFromClaudeCodesCopy() async throws {
+        let home = try scratch(), recorder = Recorder(), harness = ClaudePluginsHarness(tools: ClaudeToolsHarness(program: program(home), run: recorder.runner))
+        try write(#"{"plugins":[{"name":"docs","source":"./docs","version":"2","hooks":{"Stop":[]}},{"name":"plain","source":"./plain"}]}"#,
+                  home.appendingPathComponent("copy/.claude-plugin/marketplace.json"))
+        recorder.outputs["plugin marketplace"] = .init(status: 0, output: #"[{"name":"claude-plugins-official","source":"github","repo":"a/b","installLocation":"\#(home.path)/copy"}]"#, errors: "")
+        let docs = await harness.offer(of: "docs@claude-plugins-official"), plain = await harness.offer(of: "plain@claude-plugins-official")
+        XCTAssertEqual(docs?.version, "2")
+        XCTAssertEqual(docs?.manifest?.contains("Stop"), true)
+        XCTAssertNotNil(plain)
+        XCTAssertNil(plain?.manifest)
+        let none = await harness.offer(of: "docs@other")
+        XCTAssertNil(none)
+    }
+
+    /// Claude Code adds what the marketplace says to a plugin that has a manifest too.
+    func testWhatAMarketplaceAddsToAPluginIsOnItsPage() async throws {
+        let folder = try scratch(), hook = #"{"hooks":[{"type":"command","command":"node a.js"}]}"#
+        try write(#"{"name":"docs"}"#, folder.appendingPathComponent(".claude-plugin/plugin.json"))
+        try write("---\nname: docs\ndescription: Does it\n---\n", folder.appendingPathComponent("skills/docs/SKILL.md"))
+        let offer = AgentPluginInside.own(folder, of: .claude, manifest: #"{"hooks":{"SessionStart":[\#(hook)]},"mcpServers":{"x":{"command":"npx"}}}"#)
+        let whole = try await ProjectPluginDownload.fetch(offer, isWhole: true), project = try await ProjectPluginDownload.fetch(offer)
+        defer { [whole, project].forEach { $0.erase() } }
+        XCTAssertEqual(whole.contents.hooks.map(\.event), ["SessionStart"])
+        XCTAssertEqual(whole.contents.servers, [], "its servers count only without a manifest")
+        XCTAssertEqual(project.contents.hooks, [], "a project gets the files alone")
+    }
+
     func testClaudeCodesSwitchesAreOneLineInItsSettings() async throws {
         let home = try scratch(), file = home.appendingPathComponent(".claude/settings.json")
         let harness = ClaudePluginsHarness(tools: ClaudeToolsHarness(program: program(home), run: Recorder().runner))
@@ -520,6 +547,9 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         private var list: [AgentToolsServer], own: [String]
         /// Where a plugin that is installed is.
         var place: URL?
+        /// What its marketplace says of every plugin.
+        var entry: ProjectPluginListing.Offer?
+        func offer(of id: String) async -> ProjectPluginListing.Offer? { entry }
         /// A sign-in waits until this is over.
         var waits: Task<Void, Never>?
 
@@ -765,7 +795,7 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         came.hooks = [.init(event: "SessionStart", command: "node a.js")]
         AgentPluginInside.testFetch = { asked in
             var contents = ProjectPluginContents()
-            if asked.source.repo == nil { contents = came }
+            if asked.source.repo == nil { contents = asked.manifest == "nothing" ? .init() : came }
             return ProjectPluginDownload(folder: temp.appendingPathComponent("docs-\(UUID().uuidString)/plugin", isDirectory: true), source: asked.source, contents: contents)
         }
         addTeardownBlock { MainActor.assumeIsolated { AgentPluginInside.testFetch = nil } }
@@ -788,6 +818,15 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         var problems = await add(agent)
         XCTAssertEqual(agent.calls, ["install \(id)", "off \(id)"])
         XCTAssertEqual(problems, ["Docs is off: it does more by itself than its page said. Look at its page before you turn it on."])
+
+        // It is read with what the agent's marketplace says of it now.
+        let another = Agent(.claude, AgentPluginSetup())
+        another.place = place
+        another.entry = offer
+        another.entry?.manifest = "nothing"
+        problems = await add(another)
+        XCTAssertEqual(another.calls, ["install \(id)"])
+        XCTAssertEqual(problems, [])
         let hidden = Agent(.claude, AgentPluginSetup())
         problems = await add(hidden)
         XCTAssertEqual(hidden.calls.last, "off \(id)", "and one that can't be looked at")

@@ -231,11 +231,7 @@ final class ProjectMarketplace {
         guard answer.succeeded else { throw AgentToolsFailure(answer.reason) }
         // (Without the second, only plugins that say their whole address are listed.)
         return await AgentToolsFiles.offMain {
-            let own = ProjectPluginCatalog.claudeOwn(known.succeeded ? Data(known.output.utf8) : Data()) { path in
-                guard let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int, size <= 20 * 1_048_576 else { return nil }
-                return try? Data(contentsOf: URL(fileURLWithPath: path))
-            }
-            return ProjectPluginCatalog.claudeList(Data(answer.output.utf8), own: own)
+            ProjectPluginCatalog.claudeList(Data(answer.output.utf8), own: known.succeeded ? ProjectPluginCatalog.claudeOwn(Data(known.output.utf8)) : [:])
         }
     }
 

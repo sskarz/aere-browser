@@ -111,6 +111,8 @@ nonisolated protocol AgentPluginsHarness: Sendable {
     /// `pick`: what its marketplace has now.
     func update(_ plugin: AgentPlugin, to pick: AgentPluginPick) async throws
     func remove(_ plugin: AgentPlugin) async throws
+    /// What the agent's own copy of the marketplace says of a plugin, for an agent that adds that to the plugin's files; nil: can't tell.
+    func offer(of id: String) async -> ProjectPluginListing.Offer?
 
     func turn(_ isOn: Bool, server: AgentToolsServer) async throws
     func turn(_ isOn: Bool, skill: AgentToolsSkill) async throws
@@ -124,6 +126,7 @@ nonisolated extension AgentPluginsHarness {
     var canSwitchSkills: Bool { true }
     private var name: String { AereAgent(kind: kind).displayName }
     func allPlugins() async throws -> [AgentPlugin] { try await setup(skills: []).plugins }
+    func offer(of id: String) async -> ProjectPluginListing.Offer? { nil }
     func turn(_ isOn: Bool, skill: AgentToolsSkill) async throws { throw AgentToolsFailure("\(name) can’t turn one skill off.") }
     func turn(_ isOn: Bool, extra: AgentExtra) async throws { throw AgentToolsFailure("\(name) can’t turn that off.") }
     func addMarketplace(_ source: String) async throws { throw AgentToolsFailure("\(name) has only its own marketplace.") }

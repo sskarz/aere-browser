@@ -226,17 +226,24 @@ nonisolated enum ProjectPluginCatalog {
 
     /// The marketplaces the person added to Claude Code that are repositories on GitHub, by name. `data`: `claude plugin
     /// marketplace list --json`. `file`: what is at a path; the files are read from the copies Claude Code keeps and installs from.
-    static func claudeOwn(_ data: Data, file read: (String) -> Data?) -> [String: [ProjectPluginListing]] {
+    /// `only`: that one, which may be one of Claude Code's own.
+    static func claudeOwn(_ data: Data, only: String? = nil, file read: (String) -> Data? = { copy($0) }) -> [String: [ProjectPluginListing]] {
         var own: [String: [ProjectPluginListing]] = [:]
         for market in (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? [] {
             guard ["github", "git"].contains(market["source"] as? String ?? ""), let name = words(market["name"]),
-                  !["claude-plugins-official", "anthropic-plugin-directory"].contains(name),
+                  only.map { $0 == name } ?? !["claude-plugins-official", "anthropic-plugin-directory"].contains(name),
                   let repo = (words(market["repo"]) ?? words(market["url"])).flatMap(ProjectPluginSource.repo),
                   let copy = words(market["installLocation"]), let data = read(copy + "/.claude-plugin/marketplace.json") else { continue }
             let list = file(data, market: .own("claude", name), repo: repo, ref: words(market["ref"]))
             if !list.isEmpty { own[name] = list }
         }
         return own
+    }
+
+    /// A marketplace's file on this Mac.
+    static func copy(_ path: String) -> Data? {
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int, size <= 20 * 1_048_576 else { return nil }
+        return try? Data(contentsOf: URL(fileURLWithPath: path))
     }
 
     /// OpenAI's public repository of plugins, and its marketplace file for anyone: the plugins that need no ChatGPT account.

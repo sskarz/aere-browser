@@ -194,8 +194,10 @@ extension AgentPluginsBoard {
         // (Antigravity was given the very files.)
         guard harness.kind != .antigravity else { return }
         let found = try? await harness.setup(skills: []).plugins.first { $0.id == id }, plugin = found ?? AgentPlugin(id: id)
+        // (Its marketplace may say something else of it by now than the page did.)
+        let offer = await harness.offer(of: id), manifest = offer == nil ? shown.manifest : offer?.manifest
         var why = "Aere can’t see what is in it"
-        if let folder = plugin.folder, !plugin.isMarketplaceFolder, let has = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: harness.kind, manifest: shown.manifest)) {
+        if let folder = plugin.folder, !plugin.isMarketplaceFolder, let has = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: harness.kind, manifest: manifest)) {
             defer { has.erase() }
             if has.contents.more(than: shown.contents) == nil { return }
             why = "it does more by itself than its page said"

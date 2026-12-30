@@ -61,6 +61,13 @@ nonisolated struct ClaudePluginsHarness: AgentPluginsHarness {
         return answer.output
     }
 
+    func offer(of id: String) async -> ProjectPluginListing.Offer? {
+        guard let mark = id.lastIndex(of: "@"), let known = try? await run(["marketplace", "list", "--json"], "list its marketplaces", timeout: AgentToolsCLI.listTimeout)
+        else { return nil }
+        let market = String(id[id.index(after: mark)...]), slug = String(id[..<mark])
+        return await AgentToolsFiles.offMain { ProjectPluginCatalog.claudeOwn(Data(known.utf8), only: market)[market]?.map { $0.offers[0] }.first { $0.slug == slug } }
+    }
+
     func install(_ pick: AgentPluginPick) async throws {
         let id = try AgentPluginRules.checked(pick.id)
         // (Its own marketplace is there once someone opened it in Claude Code; here it is added the first time.)
