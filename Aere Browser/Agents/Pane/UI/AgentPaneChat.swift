@@ -4102,7 +4102,7 @@ final class AgentPaneChat {
     /// A row about the person's answer. The agent may be in the middle of a sentence (it waited for nobody): the row then
     /// goes above the text being written, not through it. Returns its id.
     @discardableResult
-    private func placeAnswer(_ kind: AgentPaneEntry.Kind, from: String? = nil, joinsTurn: Bool = false) -> Int {
+    func placeAnswer(_ kind: AgentPaneEntry.Kind, from: String? = nil, joinsTurn: Bool = false) -> Int {
         revealAll()
         finishActivity()
         let isWriting = entries.last?.isStreaming == true && !replyIsWhole

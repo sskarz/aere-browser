@@ -406,7 +406,7 @@ extension AgentPaneChat {
     func makeProjectChange(_ change: AgentProjectChange, keys: [String: String] = [:], isAllowed: Bool) {
         guard let project = projectSpaceID else { return }
         let card = AgentPaneCard(kind: .projectChange(project: project, record: nil, words: change.line(.working), state: .working))
-        appendCard(card)
+        if isAllowed { placeAnswer(.card(card)) } else { appendCard(card) }
         let by = choice.displayName + (ProjectSpaces.threadID(of: self).map { " in \($0)" } ?? "")
         Task { [weak self] in
             let result = await ProjectChanges.make(change, keys: keys, by: by, in: project)
