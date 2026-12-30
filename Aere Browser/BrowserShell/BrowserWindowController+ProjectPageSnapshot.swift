@@ -9,8 +9,10 @@
 //  Now a picture of the project page is taken when its Space is left (at the slide's claim, or in `performSwitch` for a
 //  switch without a slide), and the slide back brings that picture in; the landing shows the real page under it in the
 //  same frame (`showAgentsPageNow`). Kept for the last two project Spaces only, dropped once its Space shows again, and
-//  only used while nothing it shows has changed (the card's size, appearance and scale, the project, its chats' phases
-//  and lengths; no agent working) and it is under half an hour old. None are kept under memory pressure.
+//  only used for the same page (the card's size, appearance and scale, the project or the chat) under half an hour old.
+//  None are kept under memory pressure.
+//  (2026-12-29) A page that went on meanwhile (an agent works, a chat has more in it) comes in as it was left too, and that
+//  picture fades off the page at the landing. It used to bring in the bare card, and the page popped in.
 //
 
 import AppKit
@@ -24,13 +26,24 @@ struct ProjectPageSnapshot {
     var key: Key
     var taken: CFTimeInterval
 
-    /// What the picture shows: a picture whose key differs from the page's now would swap at landing.
-    struct Key: Equatable {
+    /// Which page the picture is of, and how: one of another page is never shown.
+    struct Page: Equatable {
         var size: CGSize
         var scale: CGFloat
         var dark: Bool
+        /// How big chats are drawn (⌘+ in another Space changes this one's too).
+        var chatZoom: CGFloat
         /// Nil: a chat outside projects.
         var projectID: UUID?
+        /// That chat.
+        var plainChat: ObjectIdentifier?
+    }
+
+    /// What the picture shows: a picture whose key differs from the page's now would swap at landing.
+    struct Key: Equatable {
+        var page: Page
+        /// An agent works: the page changes from one moment to the next.
+        var isChanging = false
         /// Each of the project's chats, or the plain one (none: the new chat page): its id, phase, number of entries and name.
         var chats: [String]
     }
@@ -42,24 +55,26 @@ extension BrowserWindowController {
     /// A picture older than this is not used (what it shows may have changed in ways the key doesn't see).
     static let projectPageSnapshotMaxAge: CFTimeInterval = 1800
 
-    /// What `spaceID`'s project page shows now, as far as a picture goes (nil: no picture should stand for it, e.g. an
-    /// agent is working and its page keeps changing).
+    /// What `spaceID`'s project page shows now, as far as a picture goes (nil: no picture should stand for it).
     func projectPageKey(for spaceID: UUID) -> ProjectPageSnapshot.Key? {
         guard hasAgentPaneController, let space = workspace.space(spaceID) else { return nil }
         let project = openProject(in: space)?.id
         let plain = agentPaneController.deskChat(in: space).flatMap { $0.isNewChat ? nil : $0 }
         // (The new chat box: its words and its Recent list change from other Spaces too. The landing fades it in.)
         guard project != nil || plain != nil else { return nil }
-        var chats: [String] = []
+        var chats: [String] = [], isChanging = false
         for chat in ProjectSpaces.allChats where project == nil ? chat === plain : chat.projectSpaceID == project {
             switch chat.phase {
             case .idle, .ready, .resting, .closed, .failed: break
-            default: return nil  // working: its page changes while away
+            default: isChanging = true
             }
             chats.append("\(ObjectIdentifier(chat).hashValue) \(chat.phase) \(chat.entries.count) \(chat.isNaming) \(chat.title ?? "")")
         }
-        return .init(size: rootView.container.spacePushContentSize, scale: window?.backingScaleFactor ?? 1,
-                     dark: AereTheme.Swatch.isDark(rootView.effectiveAppearance), projectID: project, chats: chats.sorted())
+        return .init(page: .init(size: rootView.container.spacePushContentSize, scale: window?.backingScaleFactor ?? 1,
+                                 dark: AereTheme.Swatch.isDark(rootView.effectiveAppearance), chatZoom: AgentChatZoom.value,
+                                 projectID: project,
+                                 plainChat: project == nil ? plain.map(ObjectIdentifier.init) : nil),
+                     isChanging: isChanging, chats: chats.sorted())
     }
 
     /// Keeps a picture of the project page on screen now (nothing when the card doesn't show one).
@@ -85,15 +100,18 @@ extension BrowserWindowController {
         lastProjectPageSnapshotSeconds = CACurrentMediaTime() - start
     }
 
-    /// The picture of `space`'s project page for the push (nil: none, or no longer what the page would look like).
+    /// The picture of `space`'s project page for the push (nil: none, or one of another page or size).
+    /// `projectPagePictureIsOlder`: the page has gone on since, or may have.
     func projectPageSnapshotView(for space: Space) -> NSView? {
+        projectPagePictureIsOlder = false
         guard let snapshot = projectPageSnapshots[space.id] else { return nil }
         guard CACurrentMediaTime() - snapshot.taken < Self.projectPageSnapshotMaxAge,
-              snapshot.key == projectPageKey(for: space.id) else {
+              let now = projectPageKey(for: space.id), snapshot.key.page == now.page else {
             projectPageSnapshots.removeValue(forKey: space.id)
             return nil
         }
-        let view = NSImageView(frame: NSRect(origin: .zero, size: snapshot.key.size))
+        projectPagePictureIsOlder = now.isChanging || snapshot.key != now
+        let view = NSImageView(frame: NSRect(origin: .zero, size: snapshot.key.page.size))
         view.image = snapshot.image
         view.imageScaling = .scaleAxesIndependently
         view.setAccessibilityElement(false)

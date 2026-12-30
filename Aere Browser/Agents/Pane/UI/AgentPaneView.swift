@@ -191,6 +191,9 @@ final class AgentPaneExternalLine: ScribbleDrawnButton {
 final class AgentPaneEmptyView: FlippedDrawnView {
     /// In a tab, where there is room for a large heading.
     var isLarge = false { didSet { if isLarge != oldValue { setFonts() } } }
+    /// How big the chat round it is drawn.
+    var scale: CGFloat = 1 { didSet { if scale != oldValue { setFonts() } } }
+    private var linkHeight: CGFloat { (20 * scale).rounded() }
     let title = AgentPaneRowView.label("What should we work on?", font: AereTheme.nsTitleFont(size: 22, weight: .bold), selectable: false)
     let noAgentLink = AgentPaneLinkButton(frame: .zero)
     var onOpenSettings: (() -> Void)?
@@ -223,7 +226,8 @@ final class AgentPaneEmptyView: FlippedDrawnView {
     }
 
     private func setFonts() {
-        title.font = AereTheme.nsTitleFont(size: isLarge ? 28 : 22, weight: .bold)
+        title.font = AereTheme.nsTitleFont(size: (isLarge ? 28 : 22) * scale, weight: .bold)
+        noAgentLink.scale = scale
         needsLayout = true
         superview?.needsLayout = true
     }
@@ -236,7 +240,7 @@ final class AgentPaneEmptyView: FlippedDrawnView {
     func preferredHeight(width: CGFloat) -> CGFloat {
         let inner = max(40, width - 16)
         // (The last 6: the heading's underline.)
-        return AgentPaneRowView.textHeight(title, width: inner) + (link == nil ? 6 : 14 + 20)
+        return AgentPaneRowView.textHeight(title, width: inner) + (link == nil ? 6 : 14 + linkHeight)
     }
 
     override func layout() {
@@ -247,7 +251,7 @@ final class AgentPaneEmptyView: FlippedDrawnView {
         title.frame = NSRect(x: 8, y: 0, width: inner, height: th)
         if let link {
             let w = min(inner, link.textWidth + 4)
-            link.frame = NSRect(x: (width - w) / 2, y: th + 14, width: w, height: 20)
+            link.frame = NSRect(x: (width - w) / 2, y: th + 14, width: w, height: linkHeight)
         }
         needsDisplay = true
     }
@@ -267,6 +271,16 @@ final class AgentPaneEmptyView: FlippedDrawnView {
 /// Cue stands between it and the composer, and under that is where threads work and "Change in Context".
 final class ProjectEmptyHeroView: FlippedDrawnView {
     let nameLabel = AgentPaneRowView.label("", font: AereTheme.nsTitleFont(size: 28, weight: .bold), selectable: false)
+    /// How big the chat round it is drawn.
+    var scale: CGFloat = 1 {
+        didSet {
+            guard scale != oldValue else { return }
+            nameLabel.font = AereTheme.nsTitleFont(size: 28 * scale, weight: .bold)
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    private var lineHeight: CGFloat { (36 * scale).rounded() }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -285,12 +299,12 @@ final class ProjectEmptyHeroView: FlippedDrawnView {
         needsDisplay = true
     }
 
-    var preferredHeight: CGFloat { 36 + 6 }
+    var preferredHeight: CGFloat { lineHeight + 6 }
 
     override func layout() {
         super.layout()
         let nameWidth = min(bounds.width, ceil(nameLabel.attributedStringValue.size().width) + 8)
-        nameLabel.frame = NSRect(x: (bounds.width - nameWidth) / 2, y: 0, width: nameWidth, height: 36)
+        nameLabel.frame = NSRect(x: (bounds.width - nameWidth) / 2, y: 0, width: nameWidth, height: lineHeight)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -335,10 +349,28 @@ final class AgentPaneView: ScribbleDrawnView {
             style.kind = isThreadPane ? .panel : .page
             if let page = projectPage, case .stamp(_, let color) = page.icon { style.tint = color }
         }
+        style.scale = AgentChatZoom.value
         composerCard.style = style
         transcript.style = style
         plan.style = style
+        queueView.style = style
+        permissionCard?.style = style
+        var column = isThreadPane ? PageColumn.thread : .chat
+        column.maxWidth = style.room(column.maxWidth)
+        pageColumn = column
         empty.isLarge = isInTab
+        // (The new chat's page, and the line under the box.)
+        empty.scale = style.scale
+        projectHero.scale = style.scale
+        recentList.scale = style.scale
+        folderLine.scale = style.scale
+        changeInContextButton.scale = style.scale
+        folderLineLabel.font = AereTheme.nsBodyFont(size: style.sized(11.5))
+    }
+    /// The person made the chats bigger or smaller, here or in another window.
+    @objc private func zoomChanged() {
+        refreshStyle()
+        needsLayout = true
     }
     /// The project's empty state, and the line under its composer.
     let projectHero = ProjectEmptyHeroView(frame: .zero)
@@ -369,7 +401,6 @@ final class AgentPaneView: ScribbleDrawnView {
     var isThreadPane = false {
         didSet {
             guard isThreadPane != oldValue else { return }
-            pageColumn = isThreadPane ? .thread : .chat
             refreshStyle()
             needsDisplay = true
         }
@@ -546,6 +577,7 @@ final class AgentPaneView: ScribbleDrawnView {
         [projectHero, folderLineLabel, changeInContextButton, headerRule, headerLogo, nameView, usageButton, historyButton, placementButton, newChatButton, closeButton,
          unavailableLabel, turnOnButton, transcript, cue, empty, recentList, plan, folderLine, composerCard, queueView].forEach(addSubview)
         queueView.isHidden = true
+        NotificationCenter.default.addObserver(self, selector: #selector(zoomChanged), name: AgentChatZoom.didChange, object: nil)
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
         cue.pen = { [weak self] in
             guard let self, !self.transcript.working.isHidden else { return nil }
@@ -573,6 +605,7 @@ final class AgentPaneView: ScribbleDrawnView {
             old.removeFromSuperview()
         }
         permissionCard = card
+        card?.style = transcript.style
         // (`ask_person` holds no turn up: the person may write on, so the box stays.)
         questionTakesBox = questionCard?.holdsTurn == true && !composerCard.hasContent
         if questionTakesBox { willRemove(composerCard) }
@@ -834,7 +867,7 @@ final class AgentPaneView: ScribbleDrawnView {
             : isHero ? max(cardRect.width, bounds.width - 2 * PageColumn.tightMargin) : cardRect.width
         let shownMidX = isHero && coveredTrailing > 0 && uncovered >= 280 ? uncovered / 2 : cardRect.midX
         // A new chat's box is centred in a tab, no wider than reads as one (a new thread's has its column).
-        let boxWidth = isBox && isInTab && (!onPage || isHero) ? AgentPaneStyle.newChatWidth : .greatestFiniteMagnitude
+        let boxWidth = isBox && isInTab && (!onPage || isHero) ? composerCard.style.room(AgentPaneStyle.newChatWidth) : .greatestFiniteMagnitude
         let composerWidth = min(shownWidth - 2 * side, boxWidth)
         let composerX = isBox ? floor(shownMidX - composerWidth / 2) : left + side
         // Where the chat works, under the box: in a new chat right below it, else in the margin at the bottom.
@@ -843,8 +876,8 @@ final class AgentPaneView: ScribbleDrawnView {
         folderLine.isHidden = !hasFolderLine
         let lineX = composerX + 6, lineWidth = max(0, composerWidth - 12)
         if hasFolderLine, !isBox {
-            let y = cardRect.maxY - (isInTab ? 10 : 6) - AgentPaneFolderLine.height
-            folderLine.frame = NSRect(x: lineX, y: y, width: lineWidth, height: AgentPaneFolderLine.height)
+            let y = cardRect.maxY - (isInTab ? 10 : 6) - folderLine.height
+            folderLine.frame = NSRect(x: lineX, y: y, width: lineWidth, height: folderLine.height)
             bottom = y - 4
         }
         if showsComposer, !isBox, !boxIsTaken {
@@ -918,10 +951,10 @@ final class AgentPaneView: ScribbleDrawnView {
         if isHero {
             // Centred: the heading, Cue on the composer, where threads work.
             let room = max(0, bottom - y)
-            let hh = projectHero.preferredHeight
+            let hh = projectHero.preferredHeight, lines = composerCard.style.room(18)
             let ch = composerCard.height(forWidth: composerWidth)
-            let (gap, standsHere) = hasCue ? CuePerchView.gap(isLarge: true, in: room - hh - ch - 32) : (24, false)
-            let fixed = hh + gap + ch + 14 + 18
+            let (gap, standsHere) = hasCue ? CuePerchView.gap(isLarge: true, in: room - hh - ch - 14 - lines) : (24, false)
+            let fixed = hh + gap + ch + 14 + lines
             var top = y + max(16, (room - fixed) * 0.45)
             projectHero.frame = NSRect(x: floor(shownMidX - shownWidth / 2), y: top, width: max(0, shownWidth), height: hh)
             top += hh + gap
@@ -932,15 +965,15 @@ final class AgentPaneView: ScribbleDrawnView {
             let lineWidth = folderLineLabel.isHidden ? 0 : min(composerWidth - linkWidth - 24, ceil(folderLineLabel.attributedStringValue.size().width) + 4)
             let total = lineWidth + (lineWidth > 0 ? 17 : 0) + linkWidth
             let x0 = floor(shownMidX - total / 2)
-            folderLineLabel.frame = NSRect(x: x0, y: top, width: lineWidth, height: 16)
-            changeInContextButton.frame = NSRect(x: x0 + total - linkWidth, y: top - 1, width: linkWidth, height: 18)
+            folderLineLabel.frame = NSRect(x: x0, y: top, width: lineWidth, height: lines - 2)
+            changeInContextButton.frame = NSRect(x: x0 + total - linkWidth, y: top - 1, width: linkWidth, height: lines)
         } else if isBox {
             let room = max(0, bottom - y)
             let eh = empty.preferredHeight(width: inner)
             let ch = showsComposer ? composerCard.height(forWidth: composerWidth) : 0
             // Cue stands on the box, or whole under the heading while there is no box. Not without room for him.
             let isWhole = ch == 0
-            let line = hasFolderLine ? 6 + AgentPaneFolderLine.height : 0
+            let line = hasFolderLine ? 6 + folderLine.height : 0
             let ledge = CuePerchView.Ledge(point: .zero, isNew: true, isLarge: isInTab, isWhole: isWhole)
             let (gap, standsHere): (CGFloat, Bool) = if isWhole {
                 hasCue && room - eh >= 24 + ledge.up + 16 ? (24 + ledge.up, true) : (0, false)
@@ -961,7 +994,7 @@ final class AgentPaneView: ScribbleDrawnView {
                                                     sides: isWhole ? nil : composerX...composerX + max(0, fieldWidth)) }
             if showsComposer {
                 composerCard.frame = NSRect(x: composerX, y: top, width: composerWidth, height: ch)
-                if hasFolderLine { folderLine.frame = NSRect(x: lineX, y: top + ch + 6, width: lineWidth, height: AgentPaneFolderLine.height) }
+                if hasFolderLine { folderLine.frame = NSRect(x: lineX, y: top + ch + 6, width: lineWidth, height: folderLine.height) }
                 top += ch + line
             }
             if !recentList.isHidden {

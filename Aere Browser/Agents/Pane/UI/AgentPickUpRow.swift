@@ -138,12 +138,14 @@ final class AgentPickUpRow: AgentPaneRowView {
         needsDisplay = true
     }
 
-    private var textX: CGFloat { Self.indent + Self.labelWidth + Self.gap }
+    private var lineRoom: CGFloat { style.room(Self.lineHeight) }
+    private var labelWidth: CGFloat { style.room(Self.labelWidth) }
+    private var textX: CGFloat { Self.indent + labelWidth + Self.gap }
 
     override func height(forWidth width: CGFloat) -> CGFloat {
-        guard isOpen, !rows.isEmpty else { return Self.lineHeight }
+        guard isOpen, !rows.isEmpty else { return lineRoom }
         let heights = rows.reduce(0) { $0 + Self.textHeight($1.text, width: max(60, width - textX)) }
-        return Self.lineHeight + Self.detailsTop + heights + CGFloat(rows.count - 1) * Self.rowGap + 2
+        return lineRoom + Self.detailsTop + heights + CGFloat(rows.count - 1) * Self.rowGap + 2
     }
 
     override func layout() {
@@ -159,14 +161,14 @@ final class AgentPickUpRow: AgentPaneRowView {
         }
         // (A label draws its words 2 pt in from its sides.)
         let natural = ceil(words.attributedStringValue.size().width) + 5
-        words.frame = NSRect(x: x - 2, y: 3, width: min(natural, max(20, bounds.width - x + 2)), height: 18)
-        toggle.frame = NSRect(x: 0, y: 0, width: min(bounds.width, words.frame.maxX + 6), height: Self.lineHeight)
-        details.frame = NSRect(x: 0, y: Self.lineHeight, width: bounds.width, height: max(0, bounds.height - Self.lineHeight))
+        words.frame = NSRect(x: x - 2, y: 3, width: min(natural, max(20, bounds.width - x + 2)), height: style.room(18))
+        toggle.frame = NSRect(x: 0, y: 0, width: min(bounds.width, words.frame.maxX + 6), height: lineRoom)
+        details.frame = NSRect(x: 0, y: lineRoom, width: bounds.width, height: max(0, bounds.height - lineRoom))
         var y = Self.detailsTop
         for (label, text) in rows {
             let width = max(60, bounds.width - textX)
             let height = Self.textHeight(text, width: width)
-            label.frame = NSRect(x: Self.indent, y: y, width: Self.labelWidth, height: Self.textHeight(label, width: Self.labelWidth))
+            label.frame = NSRect(x: Self.indent, y: y, width: labelWidth, height: Self.textHeight(label, width: labelWidth))
             text.frame = NSRect(x: textX, y: y, width: width, height: height)
             y += height + Self.rowGap
         }
@@ -177,7 +179,7 @@ final class AgentPickUpRow: AgentPaneRowView {
     override func draw(_ dirtyRect: NSRect) {
         guard isOpen, !rows.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let x = Self.logoSize / 2
-        let points = ScribblePen.linePoints(from: CGPoint(x: x, y: Self.lineHeight + Self.detailsTop), to: CGPoint(x: x, y: bounds.height - 3),
+        let points = ScribblePen.linePoints(from: CGPoint(x: x, y: lineRoom + Self.detailsTop), to: CGPoint(x: x, y: bounds.height - 3),
                                             seed: AereTheme.seed(for: "aere.pickUp.\(entry.id)"))
         ctx.addPath(ScribblePen.curve(through: points).cgPath)
         ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.resolved(dark: AereTheme.Swatch.isDark(effectiveAppearance)).withAlphaComponent(0.35).cgColor)

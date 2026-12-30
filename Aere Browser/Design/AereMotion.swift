@@ -310,6 +310,8 @@ enum AereMotion {
             static let fadeOut: TimeInterval = 0.12
             /// The page card's whole content changing (a chat, a Sketchbook, a note, a page).
             static let pageFade: TimeInterval = 0.13
+            /// A Space slide has landed on a page: so long until what came in with it fades off (the page is drawn first).
+            static let landing: TimeInterval = 0.02
             /// The red line writing itself under a tab just picked.
             static let underline: TimeInterval = 0.22
             /// A run is over this long after its last frame (ghosts go).
