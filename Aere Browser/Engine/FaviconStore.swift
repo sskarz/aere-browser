@@ -188,6 +188,7 @@ final class FaviconStore {
     /// Hands newly known icons to the open tabs of their profile and origin (one pass over the tabs).
     private func show(_ icons: [Key: NSImage]) {
         guard !icons.isEmpty else { return }
+        defer { RecentPagesMenu.shared.iconsArrived() }
         let profiles = Set(icons.keys.map(\.profileID))
         for tab in engine?.openTabs ?? [] where profiles.contains(tab.profile.id) {
             guard let origin = Workspace.origin(of: tab.state.url),

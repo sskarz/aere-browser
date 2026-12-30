@@ -53,6 +53,8 @@ enum BrowserShortcut: Hashable {
     case toggleProjectPanel, searchThreads
     /// (Managing things) ⌃⌘S: the arrow keys, Return and ⌫ act on the sidebar's rows.
     case goToSidebar
+    /// (Basics 2) ⌘D: pins the tab in front, or lets it go again.
+    case pinTab
     /// (Basics) ⌘O: open files from this Mac in tabs. ⌥⌘R: reload without the cache.
     case openFile, hardReload
     /// (2026-12-13) ⌃1–⌃8 switch this window to Space N, ⌃9 to the last Space (like ⌘1–⌘9 for tabs).
@@ -67,6 +69,9 @@ enum BrowserShortcut: Hashable {
         default: false
         }
     }
+
+    /// (Basics 2) A page with a use for the key keeps it: ⌘D fills down in Google Sheets and duplicates in Figma, in every browser.
+    var isOfferedToPage: Bool { self == .pinTab }
 
     /// The shortcut for a key event, if any: (M13b) the current bindings (`ShortcutBindings`, defaults in
     /// `BrowserShortcut.defaultCombos`, rebound in Settings ▸ Shortcuts).
@@ -241,12 +246,26 @@ final class BrowserWindow: NSWindow {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown { inputObserver?(event) }
-        if let shortcut = BrowserShortcut.match(event), shortcutHandler?.perform(shortcut) == true {
-            keyObserver?(shortcut)
-            return true
+        if let shortcut = BrowserShortcut.match(event) {
+            // WebKit asks the page and sends the same event again when it had no use for it.
+            if shortcut.isOfferedToPage, event !== offeredToPage, firstResponder is AereWebView {
+                offeredToPage = event
+                if super.performKeyEquivalent(with: event) { return true }
+            }
+            if shortcut.isOfferedToPage {
+                offeredToPage = nil
+                if event.isARepeat { return true }  // held down, it would go back and forth
+            }
+            if shortcutHandler?.perform(shortcut) == true {
+                keyObserver?(shortcut)
+                return true
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
+
+    /// The key the page in front was asked about last.
+    private var offeredToPage: NSEvent?
 
     private var isReplayingScroll = false
     /// Count of buffered `.undecided` scroll events replayed through AppKit after vertical rejection (diagnostics/tests).
@@ -312,9 +331,12 @@ final class BrowserWindow: NSWindow {
         // ⌃⇥ (and, M13b, any ⌃ shortcut without ⌘) is not a key equivalent; catch it before the web view turns it
         // into focus navigation or text editing.
         if event.type == .keyDown, event.modifierFlags.contains(.control), !event.modifierFlags.contains(.command),
-           let shortcut = BrowserShortcut.match(event), shortcutHandler?.perform(shortcut) == true {
-            keyObserver?(shortcut)
-            return
+           let shortcut = BrowserShortcut.match(event) {
+            if shortcut.isOfferedToPage, event.isARepeat { return }
+            if shortcutHandler?.perform(shortcut) == true {
+                keyObserver?(shortcut)
+                return
+            }
         }
         super.sendEvent(event)
     }
