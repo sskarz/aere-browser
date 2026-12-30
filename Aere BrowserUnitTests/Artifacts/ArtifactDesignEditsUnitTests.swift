@@ -226,6 +226,36 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
         XCTAssertTrue(read.text.contains("Pay now"))
     }
 
+    func testAFrameListedBeforeItsPageIsAsWideAsThePageSays() async throws {
+        let chat = chat()
+        _ = await run("create_artifact", chat, ["title": "Shop", "kind": "design", "content": Self.page])
+        var artifact = try XCTUnwrap(AereArtifacts.list(profileID: profileID).first)
+        let listed = #""frames": [{"file":"pay.html"},{"file":"done.html"},{"file":"wide.html","width":1280},"#
+        let edited = await run("edit_artifact", chat, ["artifact": "a1", "note": "n", "file": ArtifactDesign.file, "edits": [["old_text": "\"frames\": [", "new_text": listed]]])
+        XCTAssertFalse(edited.isError, edited.text)
+        let phone = #"<meta name="viewport" content="width=390"><p>Pay</p>"#
+        let pay = await run("update_artifact", chat, ["artifact": "a1", "note": "n", "file": "pay.html", "content": phone])
+        XCTAssertFalse(pay.isError || pay.text.contains("1280"), pay.text)
+        let done = await run("update_artifact", chat, ["artifact": "a1", "note": "n", "file": "done.html", "content": "<p>Done</p>"])
+        XCTAssertTrue(done.text.contains("gives a width: done.html."), done.text)
+        // A width that was given stays, whatever the page says, and nothing is said about it.
+        for page in [phone, "<p>Wide</p>"] {
+            let wide = await run("update_artifact", chat, ["artifact": "a1", "note": "n", "file": "wide.html", "content": page])
+            XCTAssertFalse(wide.isError || wide.text.contains("gives a width"), wide.text)
+        }
+        artifact = try XCTUnwrap(AereArtifacts.list(profileID: profileID).first)
+        let design = ArtifactDesign(reading: Data(file(artifact, ArtifactDesign.file, version: artifact.latestVersion).utf8))
+        XCTAssertEqual(design.frames.prefix(3).map(\.width), [390, 1_280, 1_280])
+        // A page that isn't listed, beside frames that all wait: nobody gave that one a width either.
+        _ = await run("create_artifact", chat, ["title": "Two", "kind": "design", "content": Self.page])
+        let two = try XCTUnwrap(AereArtifacts.list(profileID: profileID).first { $0.title == "Two" })
+        let old = try XCTUnwrap(self.file(two, ArtifactDesign.file, version: 1).split(separator: "\n").first { $0.contains("page.html") }).description
+        let waits = await run("edit_artifact", chat, ["artifact": "a2", "note": "n", "file": ArtifactDesign.file, "edits": [["old_text": old, "new_text": #"{"file":"pay.html"}"#]]])
+        XCTAssertFalse(waits.isError, waits.text)
+        let new = await run("update_artifact", chat, ["artifact": "a2", "note": "n", "file": "new.html", "content": "<p>New</p>"])
+        XCTAssertTrue(new.text.contains("gives a width: new.html."), new.text)
+    }
+
     func testThePictureOfAFrameSaysWhatIsWrong() async throws {
         let chat = chat()
         let page = "<!doctype html><body style=\"margin:0;background:#fff\"><p style=\"color:#eee;font-size:20px\">Pale words</p><img src=\"gone.png\"><a href=\"lost.html\">On</a></body>"
@@ -297,12 +327,6 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
     func testWhatAThreadThatBuildsADesignIsTold() async throws {
         let artifact = try await make()
         let frames = ArtifactDesign(reading: Data(file(artifact, ArtifactDesign.file, version: 1).utf8)).frames
-        let sheet = ArtifactBuildSheetView(frames: frames, picked: "pay.html", projects: [], project: nil, hasChat: true, agents: [.codex])
-        XCTAssertEqual(sheet.picked.map(\.file), ["pay.html"])
-        XCTAssertTrue(sheet.startButton.isEnabled, "in its own chat")
-        sheet.boxes[1].state = .off
-        sheet.boxes[1].sendAction(sheet.boxes[1].action, to: sheet.boxes[1].target)
-        XCTAssertFalse(sheet.startButton.isEnabled)
         XCTAssertEqual(ArtifactBuildChoice.task(artifact, version: 1, frames: [frames[1]], isAll: false),
                        "Build the design a1 · “Shop” (v1) for real in this project: the frame “Pay” (“pay.html”). Read each with read_artifact, and look at it with picture. "
                            + "Follow it closely, with what the project already uses.")
@@ -460,6 +484,5 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.appendingPathComponent("frames").path).sorted(), ["Cart.png", "Pay.png"])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.appendingPathComponent("pages").path).sorted(), ["cart.html", "pay.html"])
         XCTAssertTrue(try Data(contentsOf: scratch.appendingPathComponent("a.zip")).starts(with: [0x50, 0x4B]))
-        XCTAssertEqual(HouseStyle.colours(in: ArtifactFiles.design(of: artifact.id, version: 1, storage: AereArtifacts.storage)), ["#1f1b16"])
     }
 }

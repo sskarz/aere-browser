@@ -35,8 +35,14 @@ nonisolated public enum ArtifactDoc {
         var replaced: [Int] = []
         /// What both wrote anew before the piece they still share: the person's first, but not before what the agent wrote further up.
         func join() {
-            var added = new.agent
-            for index in replaced { if let at = added.firstIndex(where: { $0.gap.contains(index) }) { added.remove(at: at) } }
+            // (Both are in the order of `old`: each piece that was replaced takes the first one left that stands for it.)
+            var gone = replaced[...]
+            var added = new.agent.filter { one in
+                while let index = gone.first, index < one.gap.lowerBound { gone.removeFirst() }
+                guard let index = gone.first, one.gap.contains(index) else { return true }
+                gone.removeFirst()
+                return false
+            }[...]
             if added.map(\.piece.text) == new.person.map(\.piece.text) { added = [] }
             for piece in new.person {
                 while let first = added.first, first.gap.lowerBound < piece.gap.lowerBound, first.gap.upperBound <= piece.gap.upperBound { out.append(added.removeFirst()) }

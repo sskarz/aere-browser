@@ -103,7 +103,6 @@ enum RemoteHostArtifacts {
             out.comments = ArtifactDesignComments.shown(artifact.id)
             out.change = changes[artifact.id].flatMap { $0.sha == version.sha256 ? $0.change : nil }
             out.isWorking = ArtifactDesignEdits.isBeingDrawn(artifact)
-            out.colours = await HouseStyle.colours(of: artifact.projectID)
         }
         out.picture = artifact.thumbnail.flatMap(small)
         let (number, storage) = (version.version, AereArtifacts.storage)
