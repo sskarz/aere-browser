@@ -425,10 +425,10 @@ extension BrowserShellE2ETests {
 
         // A dialog of the page before takes the card's place: then that page is on screen, and named.
         let prompt = TabPrompt(kind: .alert, title: "127.0.0.1 says", message: "Hello") { _, _ in }
-        tab.present(prompt)
+        (tab as? WebKitTab)?.present(prompt)
         XCTAssertEqual(tab.state.shownURL, page)
         XCTAssertEqual(tab.state.displayTitle, "Basics 1")
-        tab.cancelPendingPrompt()
+        (tab as? WebKitTab)?.cancelPendingPrompt()
         XCTAssertEqual(tab.state.shownURL?.host(), "exampel.invalid")
         XCTAssertEqual(tab.state.pageHost, URLDisplay.host(of: page), "What the page under the card asks is asked in its own name")
 
