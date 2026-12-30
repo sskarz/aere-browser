@@ -7297,7 +7297,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `AgentCopyEndUnitTests.testABranchWithCommitsOutlivesItsCopy`.
 - **Lesson:** An answer nobody could look up isn't "no". Where deleting depends on it, take the command that checks for itself.
 
-### 2502. The last pages in the History menu had no icons on macOS 27 (2026-12-30)
+### 2510. The last pages in the History menu had no icons on macOS 27 (2026-12-30)
 - **Area:** The menu bar
 - **Symptom:** Found by hand before the merge. History ▸ Recently Visited had the pages' names and no pictures, not even the globe. The app test read the menu's items and passed.
 - **Root Cause:** macOS 27 hides a menu item's picture unless the item asks for it (`NSMenuItem.preferredImageVisibility`).
