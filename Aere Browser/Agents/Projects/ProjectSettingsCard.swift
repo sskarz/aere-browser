@@ -17,6 +17,7 @@
 //  (`BrowserWindowController.projectSettingsReturn`).
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 
@@ -115,7 +116,10 @@ final class ProjectSettingsCard: ProjectPanelCard {
     // Folders, Allowed
     private let foldersGroup = SettingsGroupView([])
     private let noFolders = ProjectEmptyBlock("No folders yet.", identifier: "aere.context.folders.none")
-    private let allowedGroup = SettingsGroupView([])
+    private(set) var agentsMayMenu: ScribbleMenuButton!
+    private let changesGroup = SettingsGroupView("Changed by agents", [])
+    private(set) var changeButtons: [ScribbleNSButton] = []
+    private let allowedGroup = SettingsGroupView("Allowed without asking", [])
     private let noAllowed = ProjectEmptyBlock("Threads ask before they act.", identifier: "aere.context.allowed.none")
 
     init(model: Model, actions: ProjectContextActions, place: Place = Place()) {
@@ -184,6 +188,8 @@ final class ProjectSettingsCard: ProjectPanelCard {
         earlierSetsButton = button("Put Back…", "aere.context.memory.earlierSets", #selector(earlierSetsPressed))
         forgetMemoryButton = button("Forget…", "aere.context.memory.forget", #selector(forgetPressed))
         forgetMemoryButton.labelSwatch = .warningText
+        agentsMayMenu = .popUp(identifier: "aere.context.agentsMay", title: model.agentsMay.name, label: "Agents may change this project")
+        agentsMayMenu.menuProvider = { [weak self] in self?.agentsMayChoices() ?? NSMenu() }
         for toggle in [notificationsSwitch, tidySwitch] {
             toggle.look = .onOff
             toggle.target = self
@@ -209,7 +215,8 @@ final class ProjectSettingsCard: ProjectPanelCard {
             .memory: [tidyGroup, notesGroup, memoryEndGroup],
             .kit: [kitGroup, agentsGroup],
             .folders: [foldersGroup],
-            .allowed: [allowedGroup],
+            .allowed: [SettingsGroupView([SettingsRowView(rowID: "aere.context.agentsMay", label: "Agents may change this project", controls: [agentsMayMenu])]),
+                       changesGroup, allowedGroup],
         ]
         for section in Section.allCases {
             let page = SettingsFormView()
@@ -279,6 +286,9 @@ final class ProjectSettingsCard: ProjectPanelCard {
         agentItems.apply(project: model.project, model.agents, off: model.leftOut, isReadOnly: isArchived)
         foldersGroup.setBlocks(rows.folders.isEmpty ? [noFolders] : rows.folders.map { row in ProjectRowBlock.around(row) { row.preferredHeight } })
         allowedGroup.setBlocks(rows.allowed.isEmpty ? [noAllowed] : rows.allowed.map { ProjectRowBlock.around($0) { ProjectAllowedRowView.preferredHeight } })
+        agentsMayMenu.title = model.agentsMay.name
+        agentsMayMenu.button.isEnabled = !isArchived
+        if isFirst || changes != model.changes || changesAreReadOnly != isArchived { showChanges() }
         showButtons()
         listRows()
         for page in pages.values {
@@ -290,6 +300,41 @@ final class ProjectSettingsCard: ProjectPanelCard {
         }
         needsLayout = true
         settle(from: old)
+    }
+
+    // (Agents set up their project) What agents changed, each with its way back.
+    private var changes: [RemoteProjectSettings.AgentChange] = []
+    private var changesAreReadOnly = false
+
+    private func showChanges() {
+        changes = model.changes
+        changesAreReadOnly = model.isArchived
+        changesGroup.isHidden = changes.isEmpty
+        changeButtons = []
+        changesGroup.setBlocks(changes.enumerated().map { index, change in
+            let button = ScribbleNSButton.flat(change.isUndone ? "Put Back" : "Undo", identifier: "aere.context.changes.\(index).undo", target: self,
+                                               action: #selector(changePressed(_:)))
+            button.tag = index
+            button.isHidden = model.isArchived
+            button.setAccessibilityLabel("\(button.title): \(change.title)")
+            changeButtons.append(button)
+            let note = SettingsText.note("\(change.by) \u{00B7} \(change.date.formatted(date: .abbreviated, time: .shortened))" + (change.isUndone ? " \u{00B7} Undone" : ""))
+            return SettingsRowView(rowID: "aere.context.changes.\(index)", label: change.title, notes: [note], controls: [button])
+        })
+    }
+
+    @objc private func changePressed(_ sender: NSButton) {
+        guard changes.indices.contains(sender.tag) else { return }
+        actions.onUndoChange?(changes[sender.tag].id, !changes[sender.tag].isUndone)
+    }
+
+    func agentsMayChoices() -> NSMenu {
+        let menu = NSMenu()
+        for rule in ProjectChanges.Rule.allCases {
+            menu.addAction(rule.name, "aere.context.agentsMay.\(rule.rawValue)") { [weak self] in self?.actions.onAgentsMay?(rule) }
+                .state = rule == model.agentsMay ? .on : .off
+        }
+        return menu
     }
 
     /// What is on the page now that may move: the boxes, and the rows in them.

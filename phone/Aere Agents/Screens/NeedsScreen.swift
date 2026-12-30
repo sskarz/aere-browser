@@ -71,7 +71,7 @@ private struct NeedCard: View {
 
     /// Few and short, and nothing else to say about them.
     private var choices: [(id: String, choice: AgentChatQuestion.Choice)] {
-        guard let ask, ask.form == nil, let question = ask.question, question.position == nil, !question.multiSelect, question.source == nil, question.text.count < 160, (2...3).contains(question.options.count),
+        guard let ask, ask.form == nil, let question = ask.question, question.change == nil, question.position == nil, !question.multiSelect, question.source == nil, question.text.count < 160, (2...3).contains(question.options.count),
               question.options.allSatisfy({ $0.shownLabel.count <= 34 && ($0.detail ?? "").count <= 60 }) else { return [] }
         let all = question.options.enumerated().map { (id: "choice.\($0.offset)", choice: $0.element) }
         return all.allSatisfy { one in ask.options.contains { $0.id == one.id } } ? all : []

@@ -16,6 +16,9 @@
 //  (2026-12-24) `message_thread` also takes `project` instead of `thread`: another project's coordinator gets the
 //  message (`ProjectMCPTools+OtherProjects.swift`). (2026-12-29) From threads, and from chats outside projects, too.
 //
+//  (2026-12-29) Both also get `project_setup`: a tool, a skill, instructions or models for the project, after the person's yes
+//  (`ProjectMCPTools+Setup.swift`).
+//
 //  Nothing answers a permission question: only the person does (in the thread, its card in the coordinator chat, or
 //  the Tabs side's answer card). A message from an agent is labelled as such and never counts as the person's OK.
 //  Messages between agents are limited (`ProjectMessageGuard`).
@@ -27,8 +30,8 @@ import Foundation
 @MainActor
 enum ProjectMCPTools {
     static let coordinatorTools = ["list_threads", "read_thread", "start_thread", "message_thread", "read_reports", "propose_threads",
-                                   "resolve_thread"]
-    static let threadTools = ["list_threads", "read_thread", "message_thread", "ask_coordinator", "report"]
+                                   "resolve_thread", setupTool]
+    static let threadTools = ["list_threads", "read_thread", "message_thread", "ask_coordinator", "report", setupTool]
     /// What `read_thread` returns at most.
     static let maxReadEntries = 40
     static let maxEntryCharacters = 1_500
@@ -53,7 +56,8 @@ enum ProjectMCPTools {
     }
 
     /// The project tools the chat with session `id` is offered (none outside a project). (Context budget, 2026-12-15)
-    /// They depend only on the chat's role, never on a setting: a list that changes mid-session breaks the harness's
+    /// They depend on the chat's role, and `project_setup` on whether the person lets agents change the project at all. A connection keeps
+    /// the list it began with, whatever is set meanwhile: a list that changes mid-session breaks the harness's
     /// prompt cache, and a harness that listed once never sees a tool added later.
     static func names(for id: AgentSessionID?) -> [String] {
         // (Project memory, part 3) The background tidy's hidden session: its memory and two read-only views of the chats.
@@ -63,8 +67,14 @@ enum ProjectMCPTools {
         guard chat.projectSpaceID != nil else {
             return (ChatMemory.isOffered(to: chat) ? [ProjectMemoryTool.name] : []) + (reachesProjects(chat) ? ["message_thread"] : [])
         }
+        return names(of: chat)
+    }
+
+    /// Those of a project's chat.
+    static func names(of chat: AgentPaneChat) -> [String] {
         // (Project memory, 2026-12-17) Both roles keep the project's memory.
-        let base = (chat.isCoordinator ? coordinatorTools : threadTools) + [ProjectMemoryTool.name]
+        let mayChange = chat.projectSpaceID.map { ProjectChanges.rule(in: $0) != .never } ?? false
+        let base = (chat.isCoordinator ? coordinatorTools : threadTools).filter { $0 != setupTool || mayChange } + [ProjectMemoryTool.name]
         return hasOwnQuestionTool(chat.choice.kind) ? base : base + [askTool]
     }
 
@@ -255,6 +265,7 @@ enum ProjectMCPTools {
                 + "Use it when you're unsure what the project wants; for a decision only the person can make, use report.",
              ["question": ["type": "string", "description": "One clear question."]],
              ["question"], false)
+        case setupTool: setupDefinition
         case askTool:
             ("Ask the person a question with a few choices: Aere shows it as a card in your chat and in the project's "
                 + "Needs you list, and the person picks one (or writes their own answer, or skips). Use it only for a "
@@ -298,9 +309,10 @@ enum ProjectMCPTools {
         guard let chat, let space = chat.projectSpaceID else {
             return error("This chat isn't part of an Aere project, so it has no project tools.")
         }
-        guard names(for: id).contains(name) else {
+        // (A chat that began before the person said never still has it, and hears that.)
+        guard name == setupTool || names(for: id).contains(name) else {
             return error(chat.isCoordinator ? "The coordinator can't use \(name)."
-                         : "Only the project's coordinator can use \(name). A thread can list, read and message threads, ask the coordinator and report.")
+                         : "Only the project's coordinator can use \(name). A thread can list, read and message threads, ask the coordinator, report and use \(setupTool).")
         }
         switch name {
         case "list_threads": return text(listThreads(in: space, forCoordinator: chat.isCoordinator))
@@ -313,6 +325,7 @@ enum ProjectMCPTools {
         case "ask_coordinator": return await askCoordinator(from: chat, in: space, arguments)
         case ProjectMemoryTool.name: return await ProjectMemoryTool.call(arguments, chat: chat, space: space)
         case askTool: return askPerson(from: chat, arguments)
+        case setupTool: return await setup(from: chat, in: space, arguments)
         default:
             let message = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !message.isEmpty else { return error("report needs text.") }

@@ -376,6 +376,7 @@ enum EarlierChats {
         case .artifact(let card):
             card.artifact == nil || card.state == .refused ? nil : "\(card.state == .updated ? "Updated" : "Made") artifact \(card.handle) · \(card.title), v\(card.version)"
         case .answered(_, let answers): "The person answered: " + answers.map { "\($0.topic): \($0.line)" }.joined(separator: "; ")
+        case .projectChange(_, _, let words, let state): state == .working ? nil : words + "."
         case .reportedBack, .permission, .away, .catchUp, .question, .projectServers: nil
         }
     }
