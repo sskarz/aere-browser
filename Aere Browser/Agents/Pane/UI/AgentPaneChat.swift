@@ -2858,6 +2858,7 @@ final class AgentPaneChat {
             options.additionalDirectories = workplace.foldersToTell
             options.addedFolders = foldersThere
             options.roleNote = ProjectMCPTools.roleNote(for: handle.id, kind: choice.kind)
+            macsInstructed = options.roleNote == nil ? nil : ProjectMCPTools.macs(for: handle.id, kind: choice.kind)?.mark
             // (Project tools, 2026-12-22) The project's own tools; a chat outside a project gets none.
             options.projectServers = ProjectToolStarter.servers(for: projectSpaceID, beside: server)
             give(kit, to: &options, agent: info)
@@ -2971,6 +2972,7 @@ final class AgentPaneChat {
             guard phase == .starting else { return }
             agentSessionID = id
             foldersWereGiven(options.addedFolders, isReopened: reopened)
+            macsTold = reopened ? AgentChatMacs.told(id) : macsInstructed
             keepKey(of: id)
             if standsInFor == nil { keepName() }  // (Else with its first message: `remember`.)
             sessionOnDisk = reopened
@@ -3427,6 +3429,24 @@ final class AgentPaneChat {
         }
     }
 
+    /// (Agents on other machines) Which Macs this Codex chat knows of (`AgentChatMacs`), and which are in the instructions it runs with.
+    private var macsTold: String?
+    private var macsInstructed: String?
+
+    /// A Codex chat that goes on hears of the Macs it doesn't know yet, or that are others now (`ProjectMCPTools.macs`), before the
+    /// person's next message. Codex's own commands go alone, and a Codex that can't be told so goes on without.
+    private func tellOfMacs(_ client: any AgentChatClient, before content: [AgentChatContent]) async {
+        guard phase == .running, !stopAskedThisTurn, let macs = ProjectMCPTools.macs(for: openSessionID, kind: choice.kind), macs.mark != macsTold else { return }
+        if case .text(let text)? = content.first, let name = CodexAppServerClient.slash(text)?.name,
+           CodexAppServerClient.builtinCommands.contains(where: { $0.name == name }) { return }
+        do {
+            try await client.tell(macs.line)
+        } catch AgentChatError.timedOut {
+            // (It has the words, or never answers: not a second time, nor another wait.)
+        } catch { return }
+        macsTold = macs.mark
+    }
+
     /// The slot is ours: the turn runs.
     private func runTurn(_ content: [AgentChatContent]) {
         guard phase == .waiting, let client else {
@@ -3479,6 +3499,7 @@ final class AgentPaneChat {
                 await self?.waitForPicks()
                 // (Folders picked since the last message: its agent takes them only between two turns.)
                 let newFolders = await self?.joinFolders(client) ?? []
+                await self?.tellOfMacs(client, before: content)
                 let isInItsMode = await self?.goBackToMode(client) ?? true
                 // (Review) Closed or failed meanwhile: nothing goes (the slot went back with it).
                 guard let chat = self, chat.phase == .running else { return }
@@ -3523,7 +3544,10 @@ final class AgentPaneChat {
                 }
                 tookOver = chat.takesOver()
                 chat.keepMode()
-                if let id = chat.agentSessionID { AgentChatProfiles.set(chat.profileID, of: id, kind: chat.choice.kind) }
+                if let id = chat.agentSessionID {
+                    AgentChatProfiles.set(chat.profileID, of: id, kind: chat.choice.kind)
+                    if chat.choice.kind == .codex { AgentChatMacs.set(chat.macsTold, of: id) }
+                }
                 chat.wereTold(newFolders)
                 toldFolders = newFolders
                 let reason = try await client.prompt(chat.withoutTakenBackAnswer(content) + newFolders.map { .attachment($0) })
@@ -5041,6 +5065,10 @@ final class AgentPaneChat {
             // (Queueing) The agent says it took a steered message in (codex `userMessage`, a merged ACP prompt). It can
             // say so before its answer to the steer arrives: then that answer marks it read.
             if personQueue.handedOver.isEmpty, !personQueue.steering.isEmpty { readsBeforeAnswer += 1 } else { markHandedOverRead(onlyOldest: true) }
+        case .forgotWhatItWasTold(let hasInstructions):
+            if !hasInstructions { macsInstructed = nil }
+            macsTold = macsInstructed
+            if sessionOnDisk, let agentSessionID { AgentChatMacs.set(macsTold, of: agentSessionID) }
         case .thoughtChunk(let text):
             chunkCount += 1
             let replaying = isReplayingHistory
@@ -5191,6 +5219,8 @@ final class AgentPaneChat {
             if CodexAppServerClient.kitNotices.contains(message), hasSaid(message) { break }
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: false))
         case .forkedSession(let id):
+            // (The copy knows what this one does.)
+            AgentChatMacs.set(macsTold, of: id)
             // Opened once this turn ends (`handOverFork`).
             if phase == .running { forkedTo = id } else { handOverFork(id) }
         case .exited(let code):
@@ -5870,8 +5900,12 @@ final class AgentPaneChat {
 
     /// (Agent experience PR D) A chat ready with `client`, without starting an agent (the unit tests have no workspace).
     /// `info` stands in for what the agent's start would say (how it steers, for the queue tests).
-    func becomeReadyForTests(_ client: any AgentChatClient, info: AgentChatAgentInfo? = nil) {
+    func becomeReadyForTests(_ client: any AgentChatClient, info: AgentChatAgentInfo? = nil, session: String? = nil) {
         attach(client)
+        if let session {
+            agentSessionID = session
+            macsTold = AgentChatMacs.told(session)
+        }
         if let info { agentInfo = info }
         setPhase(.ready)
     }
@@ -6175,6 +6209,7 @@ final class AgentPaneChat {
                 options.additionalDirectories = self.workplace.foldersToTell
                 options.addedFolders = self.foldersThere
                 options.roleNote = ProjectMCPTools.roleNote(for: sessionID, kind: self.choice.kind)
+                self.macsInstructed = options.roleNote == nil ? nil : ProjectMCPTools.macs(for: sessionID, kind: self.choice.kind)?.mark
                 // (Project tools) As the project has them now: one added, changed or turned off while the chat rested counts.
                 options.projectServers = ProjectToolStarter.servers(for: self.projectSpaceID, beside: server)
                 self.give(kit, to: &options, agent: info)

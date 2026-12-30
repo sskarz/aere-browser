@@ -38,11 +38,26 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
     }
 
     private final class QuietAgent: AgentChatClient, @unchecked Sendable {
-        let events = AsyncStream<AgentChatEvent> { _ in }
+        let (events, says) = AsyncStream<AgentChatEvent>.makeStream()
         let sendsTurnEnded = false
+        /// All it got, in one line: "told " before what Aere says beside a message.
+        var got: [String] { lock.withLock { all } }
+        private var all: [String] = []
+        private let lock = NSLock()
+        /// What it answers when it is told something, and what happens meanwhile.
+        var refusal: AgentChatError?
+        var onTold: @MainActor () -> Void = {}
+        func tell(_ words: String) async throws {
+            lock.withLock { all.append("told " + words) }
+            await onTold()
+            if let refusal { throw refusal }
+        }
         func start() async throws -> AgentChatAgentInfo { .init(name: "quiet", version: nil, acceptsImages: false, acceptsEmbeddedContext: false) }
         func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
-        func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason { .endTurn }
+        func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
+            if case .text(let text)? = content.first { lock.withLock { all.append(text) } }
+            return .endTurn
+        }
         func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
         func cancel() async {}
         func close() async {}
@@ -73,8 +88,8 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         }
     }
 
-    private func makeChat() -> AgentPaneChat {
-        let chat = AgentPaneChat(choice: AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: []),
+    private func makeChat(_ kind: AgentPaneAgentKind = .claude) -> AgentPaneChat {
+        let chat = AgentPaneChat(choice: AgentPaneAgentChoice(kind: kind, displayName: kind == .claude ? "Claude Code" : "Codex", isAvailable: true, unavailableReason: nil, models: []),
                                  workplace: .sameFolder(FileManager.default.temporaryDirectory))
         addTeardownBlock { MainActor.assumeIsolated { chat.close() } }
         return chat
@@ -287,6 +302,97 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         XCTAssertEqual(work.line, line)
         ssh(makeChat())
         XCTAssertEqual(heard, ["Mac mini isn\u{2019}t connected to this Mac right now."])
+    }
+
+    /// Codex keeps the instructions a chat began with: one that goes on is told once of a Mac that was connected later.
+    /// Sends each of them once the one before it is answered; all the agent got by then.
+    private func says(_ words: [String], in chat: AgentPaneChat, _ agent: QuietAgent) async -> [String] {
+        for text in words {
+            let before = agent.got.filter { !$0.hasPrefix("told ") }.count
+            XCTAssertTrue(chat.send(text, context: [], contextNames: nil))
+            let isOver = await waitUntil { agent.got.filter { !$0.hasPrefix("told ") }.count > before && chat.phase == .ready }
+            XCTAssertTrue(isOver, text)
+        }
+        return agent.got
+    }
+
+    func testACodexChatThatGoesOnHearsOnceOfAnotherMac() async throws {
+        defer { AgentChatMacs.clear() }
+        let line = try XCTUnwrap(work.codexLine)
+        let codex = makeChat(.codex), agent = QuietAgent()
+        codex.becomeReadyForTests(agent, session: "s-1")
+        var got = await says(["/status", "one", "two"], in: codex, agent)
+        XCTAssertEqual(got, ["/status", "told " + line, "one", "two"])
+        // As after a relaunch: the chat is another object, its session the same.
+        let again = QuietAgent(), reopened = makeChat(.codex)
+        reopened.becomeReadyForTests(again, session: "s-1")
+        got = await says(["three"], in: reopened, again)
+        XCTAssertEqual(got, ["three"])
+        // Another Mac came since.
+        AgentChatMacs.set(AgentChatMacs.mark(["studio"]), of: "s-1")
+        let later = QuietAgent(), another = makeChat(.codex)
+        another.becomeReadyForTests(later, session: "s-1")
+        got = await says(["four"], in: another, later)
+        XCTAssertEqual(got, ["told " + line, "four"])
+        // The others read them where they stand.
+        let claude = makeChat(), other = QuietAgent()
+        claude.becomeReadyForTests(other, session: "s-2")
+        got = await says(["one"], in: claude, other)
+        XCTAssertEqual(got, ["one"])
+        // None is left to work on.
+        mac.says(.never)
+        let last = QuietAgent(), alone = makeChat(.codex)
+        alone.becomeReadyForTests(last, session: "s-3")
+        got = await says(["five"], in: alone, last)
+        XCTAssertEqual(got, ["five"])
+    }
+
+    /// Codex drops what it was told beside its instructions when it shortens a chat; a copy of a chat knows what the chat does.
+    func testACodexChatThatWasShortenedHearsAgain() async throws {
+        defer { AgentChatMacs.clear() }
+        let line = "told " + (try XCTUnwrap(work.codexLine))
+        let chat = makeChat(.codex), agent = QuietAgent()
+        chat.becomeReadyForTests(agent, session: "s-1")
+        var got = await says(["/Users/ada/notes.txt says what?", "two"], in: chat, agent)
+        XCTAssertEqual(got, [line, "/Users/ada/notes.txt says what?", "two"], "a path is no command")
+        agent.says.yield(.forkedSession("s-2"))
+        let isCopied = await waitUntil { AgentChatMacs.told("s-2") != nil }
+        XCTAssertTrue(isCopied)
+        XCTAssertEqual(AgentChatMacs.told("s-2"), AgentChatMacs.told("s-1"))
+        agent.says.yield(.forgotWhatItWasTold(hasInstructions: true))
+        let isForgotten = await waitUntil { AgentChatMacs.told("s-1") == nil }
+        XCTAssertTrue(isForgotten)
+        got = await says(["three", "four"], in: chat, agent)
+        XCTAssertEqual(Array(got.suffix(3)), [line, "three", "four"])
+    }
+
+    /// The person's message goes whatever comes of it, and Stop counts meanwhile.
+    func testACodexThatCantBeToldStillGetsTheMessage() async throws {
+        defer { AgentChatMacs.clear() }
+        let line = "told " + (try XCTUnwrap(work.codexLine))
+        let chat = makeChat(.codex), agent = QuietAgent()
+        chat.becomeReadyForTests(agent, session: "s-1")
+        agent.refusal = .agentError("unknown method")
+        var got = await says(["one"], in: chat, agent)
+        XCTAssertEqual(got, [line, "one"])
+        XCTAssertNil(AgentChatMacs.told("s-1"))
+        // No answer in time: it may have the words, so that was the last try.
+        agent.refusal = .timedOut("thread/inject_items")
+        got = await says(["two", "three"], in: chat, agent)
+        XCTAssertEqual(got, [line, "one", line, "two", "three"])
+
+        let stopped = makeChat(.codex), other = QuietAgent()
+        stopped.becomeReadyForTests(other, session: "s-2")
+        other.onTold = { [weak stopped] in stopped?.cancel() }
+        XCTAssertTrue(stopped.send("one", context: [], contextNames: nil))
+        let isOver = await waitUntil { other.got == [line] && stopped.phase == .ready }
+        XCTAssertTrue(isOver, "\(other.got)")
+    }
+
+    /// Neither another order of them nor other words of Aere's are news.
+    func testWhichMacsAChatKnowsGoesByTheirNames() {
+        XCTAssertEqual(AgentChatMacs.mark(["mini", "studio"]), AgentChatMacs.mark(["studio", "mini"]))
+        XCTAssertNotEqual(AgentChatMacs.mark(["mini"]), AgentChatMacs.mark(["mini", "studio"]))
     }
 
     func testAMacThatDoesntAnswer() async throws {

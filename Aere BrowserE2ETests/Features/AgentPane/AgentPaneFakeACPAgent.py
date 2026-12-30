@@ -55,6 +55,7 @@
 #   held    (codex, with --reviews) in Auto the agent's own reviewer refuses `git push`, as codex-cli 0.180 says it, and the turn goes on;
 #           "go ahead" then tells what thread/approveGuardianDeniedAction was given ("held both": two refusals;
 #           "held cancel": the turn then waits for Stop; "slowly": that request is answered late; "refuses": with an error)
+#   told    (codex) reports what thread/inject_items put into the thread
 #   inkwell (Inkwell) usage: ACP usage_update + the answer's usage and _meta.quota (+ quota/status_update with --usage);
 #           codex thread/tokenUsage/updated + account/rateLimits/updated
 #
@@ -1243,6 +1244,8 @@ def cx_prompt(msg):
         status = "interrupted"
     elif "failed" in text:
         status, error = "failed", {"message": "the model said no"}
+    elif text == "told":
+        delta("told: " + json.dumps(state.get("told")))
     elif "caps" in text:
         delta("config: " + json.dumps(state["thread_params"], sort_keys=True))
     else:
@@ -1428,6 +1431,9 @@ def codex_main():
             send({"id": msg["id"], "result": {"data": [{"id": i, "description": d, "allowed": a} for i, d, a in named], "nextCursor": "2" if first else None}})
         elif method == "configRequirements/read" and REVIEWS:
             send({"id": msg["id"], "result": {"requirements": {"allowedApprovalsReviewers": ["user"]} if "--no-own-reviewer" in args else None}})
+        elif method == "thread/inject_items":
+            state.setdefault("told", []).extend(msg["params"]["items"])
+            send({"id": msg["id"], "result": {}})
         elif method == "thread/approveGuardianDeniedAction" and REVIEWS:
             if "slowly" in state.get("approval", []):
                 time.sleep(1.5)

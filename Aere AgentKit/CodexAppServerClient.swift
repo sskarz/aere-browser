@@ -402,6 +402,7 @@ public actor CodexAppServerClient: AgentChatClient {
         guard let answer = try? await call("config/read", params["cwd"].map { ["cwd": $0] } ?? [:], timeout: Self.requestTimeout),
               let config = answer.object?["config"] as? [String: Any] else {
             guard !closed else { return }
+            if options.roleNote != nil { continuation.yield(.forgotWhatItWasTold(hasInstructions: false)) }
             if project != nil { continuation.yield(.notice(Self.kitNotices[2])) }
             if !options.leftOut.isEmpty { continuation.yield(.notice(Self.kitNotices[3])) }
             return
@@ -1320,6 +1321,18 @@ public actor CodexAppServerClient: AgentChatClient {
         _ = try await request("thread/approveGuardianDeniedAction", params)
     }
 
+    static let tellTimeout: TimeInterval = 5
+    public func tell(_ words: String) async throws {
+        guard let threadID else { throw AgentChatError.notReady("Codex has no chat open yet.") }
+        let item: [String: Any] = ["type": "message", "role": "developer", "content": [["type": "input_text", "text": words]]]
+        do {
+            // (The person's message waits for it.)
+            _ = try await call("thread/inject_items", ["threadId": threadID, "items": [item]], timeout: Self.tellTimeout)
+        } catch let error as AgentRPCError {
+            throw error.chatError
+        }
+    }
+
     /// (Decision cards) The run's question as a card.
     private func askNext(_ asked: (id: AgentJSON, source: QuestionSource, form: String, run: AgentChatQuestionRun)) {
         let key = "q-\(askRun)-\(nextPermission)"
@@ -1495,6 +1508,7 @@ public actor CodexAppServerClient: AgentChatClient {
         case "item/completed":
             guard let item = params["item"] as? [String: Any] else { return }
             if let id = item["id"] as? String, openCommands.removeValue(forKey: id) != nil, openCommands.isEmpty { forgetCommands() }
+            if item["type"] as? String == "contextCompaction", isThisThread(params) { continuation.yield(.forgotWhatItWasTold(hasInstructions: true)) }
             if let call = tool(from: item, finished: true, isByHelper: !isThisThread(params)) {
                 continuation.yield(.toolCallUpdate(call))
                 if !call.isByHelper, item["type"] as? String == "imageGeneration", let media = AgentChatMedia.codexItem(item) { continuation.yield(.media(media)) }

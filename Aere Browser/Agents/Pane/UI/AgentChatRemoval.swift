@@ -340,6 +340,7 @@ enum AgentChatRemoval {
             AgentChatNames.set(nil, of: session.id, kind: session.kind)
             AgentChatModes.set(nil, of: session.id, kind: session.kind)
             AgentChatProfiles.set(nil, of: session.id, kind: session.kind)
+            if session.kind == .codex { AgentChatMacs.set(nil, of: session.id) }
             AgentPaneClosedChats.remove(session.id)
             AgentPaneDrafts.forgetClosed(session.id, kind: session.kind)
         }
@@ -577,6 +578,7 @@ enum AgentChatRemoval {
         AgentChatNames.clear()
         AgentChatModes.clear()
         AgentChatProfiles.clear()
+        AgentChatMacs.clear()
         lastOutcome = nil
         agentDeletes = [:]
         resumesAgain = false
