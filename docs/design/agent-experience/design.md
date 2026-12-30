@@ -256,12 +256,12 @@ Six new tools on Aere's existing MCP server (`ProjectMCPTools` gains an `Artifac
  | no
  | false
 In a project, any agent of that project may update any of its artifacts; each version records who made it. No agent can delete an artifact: only the person can. All tools set `destructiveHint: false` and `openWorldHint: false`.
-Each result has a short text block (what the agent reads) and `structuredContent` with the same facts. Errors return `isError: true` with one sentence that says what to do.
+Each result is a short text block, what the agent reads. No `structuredContent`: Claude Code hands its model only that where there is one (2026-12-30). Errors return `isError: true` with one sentence that says what to do.
 ### create_artifact
 Description (exact): "Save something you made for the person to look at and keep: a web page (mockup, prototype, report, slides), a doc (Markdown), a diagram (Mermaid or SVG) or an image. Aere stores it as version 1, shows a card in your chat, and lists it in the project's Artifacts. Give either `content` (the text) or `path` (a file, or a folder with index.html, inside your working folder). Use it for results longer than a short reply or anything visual; never for code changes, which belong in the repo. Pages run with no network except common CDNs for scripts, styles and fonts."
 ```
 ```
-Result text: `Saved a4 · "Pricing page" (page, v1, 38 KB). The person sees it as a card in your chat and in the project's Artifacts. Refer to it as a4.` Structured: `{ "artifact": "a4", "version": 1, "kind": "page", "bytes": 38912, "url": "aere://artifact/<project>/<id>" }`.
+Result text: `Saved a4 · "Pricing page" (page, v1, 38 KB). The person sees it as a card in your chat and in the project's Artifacts. Refer to it as a4.`
 ### update_artifact
 Description: "Replace an artifact's content with a new version (the old one stays in its history). Use after the person asks for changes or sends comments. Give `content` or `path`, and a short `note` saying what changed."
 ```

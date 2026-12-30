@@ -65,6 +65,31 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
         XCTAssertNoThrow(try ArtifactFiles.settled(design: ["design.json": Data(#"{"frames":[{"file":"gone.html"}]}"#.utf8)], missing: true))
     }
 
+    func testTheAgentHearsWhichFramesNobodyGaveAWidth() throws {
+        let plain = Data("<style>body { width: 375px }</style><h1>Pay</h1>".utf8)
+        let narrow = Data(#"<meta name="viewport" content="width=390"><h1>Cart</h1>"#.utf8)
+        func made(_ files: [String: Data], _ frames: String? = nil) throws -> ArtifactPayload {
+            try ArtifactFiles.settled(design: files.merging(frames.map { [ArtifactDesign.file: Data(#"{"frames":[\#($0)]}"#.utf8)] } ?? [:]) { $1 })
+        }
+        func widths(_ payload: ArtifactPayload) -> [Double] { ArtifactDesign(reading: payload.files[ArtifactDesign.file]).frames.map(\.width) }
+        let alone = try made(["cart.html": narrow, "pay.html": plain])
+        XCTAssertEqual(alone.widthless, ["pay.html"])
+        XCTAssertEqual(ArtifactMCPTools.widths(alone), " Shown 1280 wide, as neither design.json nor the page's viewport gives a width: pay.html.")
+        // What design.json leaves out, the page's viewport says, and the next one stands beside it.
+        let listed = try made(["cart.html": narrow, "pay.html": plain], #"{"file":"cart.html"},{"file":"pay.html","width":"375"}"#)
+        XCTAssertEqual(widths(listed), [390, 1_280])
+        XCTAssertEqual(ArtifactDesign(reading: listed.files[ArtifactDesign.file]).frames[1].x, 390 + ArtifactDesign.gap)
+        XCTAssertEqual(listed.widthless, ["pay.html"])
+        let given = try made(["cart.html": narrow, "pay.html": plain], #"{"file":"cart.html","width":800},{"file":"pay.html","width":375}"#)
+        XCTAssertEqual(widths(given), [800, 375])
+        XCTAssertEqual(ArtifactMCPTools.widths(given), "")
+        XCTAssertEqual(try made(["pay.html": plain], #"{"file":"pay.html"},{"file":"pay.html","width":375}"#).widthless, ["pay.html"])
+        let content = "<style>body { width: 375px }</style>"
+        XCTAssertEqual(try ArtifactFiles.payload(content: content, kind: .design).widthless, ["page.html"])
+        XCTAssertEqual(try ArtifactFiles.payload(content: content, kind: .slides).widthless, [])
+        XCTAssertEqual(try ArtifactFiles.payload(content: content, kind: .page).widthless, [])
+    }
+
     // MARK: Versions
 
     func testASittingIsOneVersionAndAnAgentEndsIt() async throws {

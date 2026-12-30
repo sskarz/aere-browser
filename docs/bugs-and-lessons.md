@@ -7377,3 +7377,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Before Aere fills an empty box: where the question stands in the conversation, and the page moved on from the opened address or is answering, it went. An older identical question in a sidebar doesn't count, and Aere still sends.
 - **Verification:** The same test, with a page that sends at once (`quickautosend`) and two with the older question in the sidebar (`sidebar`, `movedsidebar`).
 - **Lesson:** "I didn't see it happen" isn't "it didn't happen": a check that starts late looks at what is there now.
+
+### 2550. Claude Code never read what the artifact tools answered (2026-12-30)
+- **Area:** Aere Agents; artifacts
+- **Symptom:** The answers of `create_artifact`, `update_artifact` and `edit_artifact` ("Refer to it as a1", "It isn't opened beside the chat, because…", "No change…") didn't reach Claude Code's model. Codex got them.
+- **Root Cause:** The answer had the words and a `structuredContent` with a few facts. Claude Code hands on only the structured part when there is one.
+- **Files / Symbols:** `ArtifactMCPTools`.
+- **Fix / Mitigation:** The answers are words only. Nothing read the structured part.
+- **Verification:** Claude Code's own record of a chat: what its model got from the tool. `AgentPaneE2ETests.projectCall` looks at every answer.
+- **Lesson:** What a tool answers is looked up in the agent's own record, once for each agent, not in what Aere sent.
