@@ -73,6 +73,9 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
     var workbench: URL?
     /// `.workbench`: the project's name (the workbench's folder is named after it).
     var projectName: String?
+    /// `.sameFolder` that is the workbench of a thread from before a relaunch: the folders behind it. (Only to tell the agent. What a
+    /// closed chat takes away goes by what Aere knows of a workbench it made, and that is gone.)
+    var foldersBehind: [URL]?
 
     static let none = AgentChatWorkplace(mode: .none)
 
@@ -108,7 +111,7 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
     }
 
     /// (PR 3) The real folders of a workbench (copies and linked folders), for agents that take extra roots.
-    var realFolders: [URL] { mode == .workbench ? (parts ?? []).compactMap(\.realFolder) : [] }
+    var realFolders: [URL] { mode == .workbench ? (parts ?? []).compactMap(\.realFolder) : foldersBehind ?? [] }
 
     /// The folder's name as people see it ("aere-browser"; a workbench: "3 folders").
     var folderName: String? {

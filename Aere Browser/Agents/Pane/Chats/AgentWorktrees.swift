@@ -474,7 +474,8 @@ nonisolated enum AgentWorktrees {
         }
         if prune { await forgetEntry(of: copy, in: project) }
         if let branch = workplace.branch, branch.hasPrefix("aere/"), !state.hasCommits {
-            _ = try? await git(["branch", "-D", branch], in: project, timeout: 10)
+            // (Of a copy that is gone nobody could count the commits: git takes that branch only when nothing is lost with it.)
+            _ = try? await git(["branch", state.exists ? "-D" : "-d", branch], in: project, timeout: 10)
         }
         // The project's holder folder (a workbench, for a workbench's part) goes once it is empty. (Nightly review B9)
         // `rmdir` only: it removes an empty folder and nothing else, so nothing put there meanwhile can go with it.
