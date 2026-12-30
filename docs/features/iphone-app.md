@@ -32,7 +32,8 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 | A project (`ProjectScreen`, `ThreadsScreen`) | Its coordinator's chat, and its threads in the Mac's groups. + starts a new one (`NewThreadScreen`), beside the project's chat where there is room |
 | A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box that takes photos and files. Stop asks first |
 | A question (`AskStage`, `AskScreen`) | Over the page it was opened from: the exact command or change, where and why. Allow Once needs Face ID or the passcode, unless that is turned off in Settings. "Always allow" comes with a warning (`FreeMode`) |
-| Settings (`SettingsScreen`, `MacScreen`, `AgentSettingsScreen`) | Face ID and notifications on this iPhone, and each Mac: projects that answer each other, and for each agent what its new chats begin with, its account and the person's keys |
+| A terminal (`TerminalPage`) | The person's own shell on that Mac, in the folder of a project or chat ([more](terminal.md)). Face ID first |
+| Settings (`SettingsScreen`, `MacScreen`, `AgentSettingsScreen`) | Face ID, for allowing and for terminals, and notifications on this iPhone, and each Mac: its terminal, projects that answer each other, and for each agent what its new chats begin with, its account and the person's keys |
 | An alert (`Alerts`, `AlertService`) | On the locked phone: which agent, and roughly what it wants, or its question. Don't Allow is there too; a tap opens the question |
 | The first run, and another Mac (`AgentsFirstRunView`, `SetUpScreen`) | The Mac shows up by itself; the same six digits on both; Allow on the Mac. Or its code ([more](iphone-first-run.md)) |
 
@@ -114,6 +115,7 @@ The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHo
 - Any other option of an agent's, a new tool, skill or plugin that no agent asked for, a folder anywhere else and letting devices in: only at the Mac.
 - Sign-ins too, with one exception: it may **start, not choose**. An agent that was signed in on that Mac before can be signed in again, on the agent's own page and with the same account ([how, and what holds it to that](agent-sign-in-from-iphone.md)).
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
+- It uses a terminal of that Mac only after somebody at the Mac allowed exactly that for this phone, and until they take it back ([more](terminal.md#who-may)).
 - It gets no sites of the Mac (`RemoteProjects.opensPorts` is nil for it).
 - It is no browser for the Mac's agents (`RemoteHostBrowsers.macs`), also when it offers one.
 

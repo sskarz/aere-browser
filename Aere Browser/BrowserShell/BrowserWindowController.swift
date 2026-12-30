@@ -1082,6 +1082,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if SidebarRowRename.isTyping(in: window) { return false }
         // (2026-12-16) "Delete …?" at an item: Esc is its Cancel, whatever is open under it.
         if ItemDeleteConfirm.escape(in: window) { return true }
+        // (Screen and terminal) A shell and what runs in it have a use for Esc of their own.
+        if isTypingInTerminal, rootView.overlay == nil { return false }
         // (Agent experience PR D) Commenting on an artifact: Esc is the note's or comment mode's, never Stop for the chat beside it.
         if ArtifactCommentsController.takesEscape(in: window) { return false }
         // (Ink Nudge) A back / forward swipe in progress ends without going anywhere.
@@ -1928,6 +1930,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 desk.host(chat)
                 desk.apply(tabs: projectDeskTabs())
                 rootView.container.show(easel: desk)
+                refreshTerminal(desk)
             } else {
                 rootView.container.show(easel: chat)
             }
@@ -3525,6 +3528,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
         // (2026-12-12) ⌘W over the agent chat tab closes the chat, never the page hidden under it. (2026-12-16) On the
         // Agents side a plain chat closes for real (it leaves the sidebar's Chats; nothing is deleted).
         // (Your Machines) ⌘W, ⌘[: the thread closes, then the page.
+        if case .closeTab = shortcut, rootView.overlay == nil, closeTypedTerminal() { return true }
         if isShowingRemoteProject, rootView.overlay == nil {
             if case .closeTab = shortcut {
                 if !remotePage.back() { leaveRemoteProject() }

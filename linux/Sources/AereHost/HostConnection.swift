@@ -81,6 +81,9 @@ final class HostConnection {
             center.followStreams()
         case .seen(let key): if watched.contains(key) { center.chats[key]?.seen() }
         case .port(let stream, let message): ports.hear(message, on: stream)
+        // Not offered (`RemoteEvent.grants`).
+        case .stream(let stream, let message): if case .open = message { send(.stream(stream, .shut(problem: .refused))) }
+        case .askGrant(let id, _): send(.done(id: id, problem: "That machine can't do that."))
         // An agent here can't use the browser there yet.
         case .offersBrowser, .browseWaits, .browsed: break
         // Only on a direct connection, which this machine has none of.
@@ -152,7 +155,7 @@ final class HostConnection {
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")
         case .edit, .queue, .alerts, .tryAlert, .signIn, .approve: return .init("That machine can't do that.")
-        case .watch, .unwatch, .seen, .stop, .folders, .chatFolder, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .changeNote, .plugins, .changePlugin, .settings, .changeSetting, .changeKey, .artifactEdit, .newChat, .option, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping, .update: return nil
+        case .watch, .unwatch, .seen, .stop, .folders, .chatFolder, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .changeNote, .plugins, .changePlugin, .settings, .changeSetting, .changeKey, .artifactEdit, .newChat, .option, .port, .stream, .askGrant, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping, .update: return nil
         }
     }
 

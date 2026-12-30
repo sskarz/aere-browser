@@ -66,6 +66,7 @@ final class ProjectSectionView: FlippedView {
     var onOpenRemoteChat: ((UUID, UUID) -> Void)?
     /// The + of a machine's heading: what can be started there, under the button.
     var onMachinePlus: ((UUID, NSView) -> Void)?
+    var onMachineTerminal: ((UUID) -> Void)?
 
     let sideSwitch = ProjectSideSwitch()
     private let projectsLabel = ProjectSectionView.smallCaps("PROJECTS")
@@ -409,6 +410,7 @@ final class ProjectSectionView: FlippedView {
         for (index, machine) in machines.enumerated() {
             let id = machine.id, heading = MachineHeadingView(machine, identifier: "aere.agents.machine.\(index)", folds: !machine.isEmpty, badge: machine.isFolded ? machine.hiddenNeeds : 0)
             heading.onPlus = { [weak self] button in self?.onMachinePlus?(id, button) }
+            heading.onTerminal = { [weak self] in self?.onMachineTerminal?(id) }
             heading.onPress = { [weak self] in self?.onMachine?(id) }
             heading.onFold = { [weak self] in self?.onFold?(id) }
             heading.menuProvider = { [weak self] in self?.machineMenu?(id) }
@@ -728,11 +730,15 @@ final class MachineHeadingView: FlippedDrawnView {
     var onPress: (() -> Void)?
     var onFold: (() -> Void)?
     var onPlus: ((NSView) -> Void)?
+    var onTerminal: (() -> Void)?
     var menuProvider: (() -> NSMenu?)?
     private let icon: RemoteMachineIconView
     private let label: NSTextField
     private let status: NSTextField
     let plusButton: ScribbleIconButton
+    let terminalButton: ScribbleIconButton
+    /// Its own page is the one that shows.
+    private let isOpen: Bool
     /// While there is something to fold. It shows under the pointer, and always while the machine is folded.
     let chevron: InkChevronView?
     let isFolded: Bool
@@ -762,6 +768,8 @@ final class MachineHeadingView: FlippedDrawnView {
         label = ScribbleLabels.body(group.name, size: 12.5, swatch: .ink, weight: .bold)
         status = ScribbleLabels.body(group.status, size: 11)
         plusButton = ScribbleIconButton(glyph: .plus, identifier: identifier + ".plus", label: "New on \(group.name)")
+        terminalButton = ScribbleIconButton(glyph: .terminal, identifier: identifier + ".terminal", label: "Terminal on \(group.name)")
+        isOpen = group.isOpen
         super.init(frame: NSRect(x: 0, y: 0, width: 200, height: Self.height))
         label.lineBreakMode = .byTruncatingTail
         status.alignment = .right
@@ -770,7 +778,11 @@ final class MachineHeadingView: FlippedDrawnView {
         plusButton.toolTip = "New chat or project on \(group.name)"
         plusButton.target = self
         plusButton.action = #selector(plusPressed)
-        [icon, label, status, plusButton].forEach(addSubview)
+        terminalButton.isHidden = !group.hasTerminal
+        terminalButton.toolTip = "Terminal on \(group.name)"
+        terminalButton.target = self
+        terminalButton.action = #selector(terminalPressed)
+        [icon, label, status, terminalButton, plusButton].forEach(addSubview)
         if let chevron {
             chevron.alphaValue = isFolded ? 1 : 0
             addSubview(chevron)
@@ -787,12 +799,14 @@ final class MachineHeadingView: FlippedDrawnView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     @objc private func plusPressed() { onPlus?(plusButton) }
+    @objc private func terminalPressed() { onTerminal?() }
 
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, frame.contains(point) else { return nil }
-        return !plusButton.isHidden && plusButton.frame.contains(convert(point, from: superview)) ? plusButton : self
+        let inside = convert(point, from: superview)
+        return [plusButton, terminalButton].first { !$0.isHidden && $0.frame.contains(inside) } ?? self
     }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
@@ -822,16 +836,19 @@ final class MachineHeadingView: FlippedDrawnView {
         chevron?.frame = NSRect(x: 36 + name, y: (bounds.height - InkChevronView.side) / 2 + 1, width: InkChevronView.side, height: InkChevronView.side)
         status.frame = NSRect(x: 36 + name + mark + 6, y: (bounds.height - 15) / 2, width: max(0, room - name - 6), height: 15)
         plusButton.frame = NSRect(x: bounds.width - 28, y: (bounds.height - 26) / 2, width: 26, height: 26)
+        terminalButton.frame = plusButton.frame.offsetBy(dx: plusButton.isHidden ? 0 : -26, dy: 0)
     }
 
-    private var badgeRight: CGFloat { bounds.width - (plusButton.isHidden ? 8 : 32) }
+    /// Where its buttons begin.
+    private var buttonsWidth: CGFloat { [plusButton, terminalButton].reduce(0) { $0 + ($1.isHidden ? 0 : 26) } }
+    private var badgeRight: CGFloat { bounds.width - (buttonsWidth == 0 ? 8 : buttonsWidth + 6) }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        if hovering, chevron != nil {
-            let face = NSRect(x: 0, y: 0, width: bounds.width - (plusButton.isHidden ? 0 : 30), height: bounds.height).insetBy(dx: 1, dy: 0.5)
-            AgentsSideRowView.drawFace(face, isSelected: false, seed: seed, in: ctx, dark: dark)
+        if isOpen || (hovering && chevron != nil) {
+            let face = NSRect(x: 0, y: 0, width: bounds.width - (buttonsWidth == 0 ? 0 : buttonsWidth + 4), height: bounds.height).insetBy(dx: 1, dy: 0.5)
+            AgentsSideRowView.drawFace(face, isSelected: isOpen, seed: seed, in: ctx, dark: dark)
         }
         AgentsSideRowView.drawBadge(badge, right: badgeRight, midY: bounds.midY, seed: seed, in: ctx, dark: dark)
     }

@@ -14,6 +14,9 @@
     {
       "kind": "local",
       "path": "Kit",
+    }, {
+      "kind": "local",
+      "path": "../vendor/SwiftTerm",
     },
   ],
   "files": [
@@ -85,6 +88,10 @@
         {
           "package": "Kit",
           "product-name": "AerePhoneKit",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "SwiftTerm",
+          "product-name": "SwiftTerm",
           "build-phase": { "build-phase": "frameworks" },
         },
       ],

@@ -38,6 +38,8 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     var makesProjects: Bool?
     /// Only their names and icons. Nil: its Aere doesn't say them to a phone yet.
     var archived: [RemoteProject]?
+    /// It has terminals to offer, as it last said.
+    var hasTerminal: Bool?
     /// When that was last true.
     public var seen: Date?
     /// The name of the key its alerts open with (`RemoteAlertKey.name`). Nil: it sends this phone none.

@@ -256,9 +256,10 @@ final class AgentPaneMediaDesk {
         }
     }
 
-    /// The chats were deleted for good.
+    /// The chats were deleted for good. Their terminals end too.
     static func forget(_ keys: [UUID]) {
         guard !keys.isEmpty else { return }
+        MacTerminals.shared.closeAll(in: keys)
         let folders = keys.map { folder(of: $0) }, before = writing
         deleted.withLock { $0.formUnion(folders.map(\.path)) }
         writing = Task.detached(priority: .utility) {
@@ -272,9 +273,10 @@ final class AgentPaneMediaDesk {
         for path in deleted.withLock({ $0 }) { try? FileManager.default.removeItem(atPath: path) }
     }
 
-    /// The chat goes on under another key (a project's coordinator got another agent), with its rows and what they show.
+    /// The chat goes on under another key (a project's coordinator got another agent), with its rows, what they show and its terminals.
     static func move(from old: UUID, to new: UUID) {
         guard old != new else { return }
+        MacTerminals.shared.move(from: old, to: new)
         let from = folder(of: old), to = folder(of: new), before = writing
         writing = Task.detached(priority: .userInitiated) {
             await before?.value

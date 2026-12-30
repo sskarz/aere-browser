@@ -9,8 +9,11 @@
 //  (2026-12-23) Also a chat there outside projects, alone on the page (`Shown.isPlain`), and a new one: its folder is picked beside its
 //  name, its agent in its box, and it starts there with the first message.
 //
+//  (Screen and terminal, 2026-12-29) Terminals there under a project's or a chat's page, and that Mac's own page (`Shown.isMachine`) with all
+//  of its terminals.
+//
 //    `aere.remote.page`, `.folder` (a new chat's), `.machine` ("On Mac mini"), `.needsYou`, `.threads` (narrow windows), `.threadList`,
-//    `.row.<n>`, `.back`, `.banner`, `.banner.help`
+//    `.row.<n>`, `.back`, `.banner`, `.banner.help`, `.terminal`
 //
 
 import AereAgentKit
@@ -25,8 +28,10 @@ final class RemoteProjectView: FlippedDrawnView {
         var thread: UUID?
         /// `thread` is a chat that starts with its first message.
         var isNew = false
+        /// That machine itself: its terminals.
+        var isMachine = false
         /// A chat outside projects: `thread` is all there is.
-        var isPlain: Bool { project == RemoteWire.noProject }
+        var isPlain: Bool { project == RemoteWire.noProject && !isMachine }
     }
 
     private(set) var shown: Shown?
@@ -46,6 +51,11 @@ final class RemoteProjectView: FlippedDrawnView {
     private let threadLogo = AgentBrandLogoView(logo: nil, size: 18)
     let backButton = ScribbleIconButton(glyph: .back, identifier: "aere.remote.back", label: "Back to the threads")
     private(set) var threadsButton: ScribbleNSButton!
+    let terminalButton = ScribbleIconButton(glyph: .terminal, identifier: "aere.remote.page.terminal", label: "Terminal")
+    let terminal = TerminalDrawer(frame: .zero)
+    /// All of a machine's terminals, on its own page.
+    private(set) var machinePanel: TerminalPanel?
+    private let machineIcon = RemoteMachineIconView(.mac, width: 26)
     /// A narrow window shows the chat or the panel, not both.
     private var showsPanelInNarrow = false
     var onOpenLink: ((URL) -> Void)?
@@ -55,6 +65,8 @@ final class RemoteProjectView: FlippedDrawnView {
     var onHelp: ((RemoteTroubleText.Help, UUID) -> Void)?
     /// Another thread is open, or none.
     var onThread: (() -> Void)?
+    /// The page has nothing to show and goes.
+    var onLeave: (() -> Void)?
 
     static let headerHeight: CGFloat = ProjectPageHeaderView.height
     static let panelWidth: CGFloat = ProjectThreadsPanel.snugWidth
@@ -91,11 +103,19 @@ final class RemoteProjectView: FlippedDrawnView {
             chat.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
             chat.onNotice = { [weak self] text in self?.onNotice?(text) }
         }
+        terminalButton.toolTip = "Terminal"
+        terminalButton.target = self
+        terminalButton.action = #selector(terminalPressed)
+        terminal.onHeight = { [weak self] in self?.needsLayout = true }
+        terminal.onLeave = { [weak self] in self?.focus() }
+        terminal.onLink = { [weak self] url in self?.onOpenLink?(url) }
+        terminal.onNotice = { [weak self] text in self?.onNotice?(text) }
         banner.onHelp = { [weak self] help in
             guard let self, let machine = self.shown?.machine else { return }
             self.onHelp?(help, machine)
         }
-        [coordinator, list, thread, banner, stamp, chatLogo, nameLabel, machineChip, folderButton, threadsButton, backButton, threadLogo, threadLabel].forEach(addSubview)
+        followThisMac()
+        [coordinator, list, thread, banner, stamp, chatLogo, nameLabel, machineChip, machineIcon, folderButton, threadsButton, terminalButton, backButton, threadLogo, threadLabel, terminal].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -122,11 +142,16 @@ final class RemoteProjectView: FlippedDrawnView {
         guard let shown else {
             coordinator.show(nil, link: nil)
             thread.show(nil, link: nil)
+            terminal.forget()
+            dropMachinePanel()
             return
         }
         let link = link, machine = RemoteMachines.shared.machine(shown.machine)
         let name = machine?.name ?? "that Mac"
         machineChip.show(machine?.shownKind ?? .mac, "On \(name)")
+        refreshTerminal(shown)
+        guard !shown.isMachine else { return refreshMachine(name: name, machine: machine) }
+        dropMachinePanel()
         guard !shown.isPlain else { return refreshPlain(shown, link: link, name: name, machine: machine) }
         chatLogo.logo = nil
         let project = link?.project(shown.project)
@@ -149,6 +174,101 @@ final class RemoteProjectView: FlippedDrawnView {
         banner.show(link: link, name: name, machine: machine)
         needsLayout = true
         needsDisplay = true
+    }
+
+    // MARK: Terminals
+
+    /// Something else is in this page's place: the terminals ask for Touch ID again when it is back.
+    private var isPutAway = false
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window == nil else {
+            if isPutAway { refresh() }
+            return isPutAway = false
+        }
+        // (It may only change its place.)
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.window == nil else { return }
+                self.isPutAway = true
+                self.leaveMachines()
+            }
+        }
+    }
+
+    private func leaveMachines() {
+        terminal.panel?.leave()
+        machinePanel?.leave()
+    }
+
+    /// Nobody sees this page any more, though it keeps its place: this Mac is locked, asleep or another person's, or the window was put away
+    /// while agents work on.
+    func closeUp() {
+        leaveMachines()
+        refresh()
+    }
+
+    private var sources: [(NotificationCenter, NSObjectProtocol)] = []
+    private func followThisMac() {
+        func on(_ center: NotificationCenter, _ names: [Notification.Name]) {
+            for name in names {
+                sources.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.closeUp() } }))
+            }
+        }
+        on(DistributedNotificationCenter.default(), [PrivateLockController.screenLockedNotification, PrivateLockController.screensaverStartedNotification])
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification])
+    }
+    isolated deinit { sources.forEach { $0.0.removeObserver($0.1) } }
+
+    private func terminalScope(_ shown: Shown) -> TerminalPanel.Scope {
+        let page = TerminalPanel.Page(machine: shown.machine, id: shown.isPlain ? shown.thread : shown.project)
+        guard !shown.isPlain else { return .init(page: page, chats: Set([shown.thread].compactMap { $0 }), chat: shown.thread) }
+        let project = link?.project(shown.project), coordinator = project?.coordinator?.id
+        return .init(page: page, chats: Set((project?.threads.map(\.id) ?? []) + [coordinator].compactMap { $0 }), chat: shown.thread ?? coordinator, project: shown.project)
+    }
+
+    private func refreshTerminal(_ shown: Shown) {
+        let has = !shown.isMachine && !shown.isNew
+        let machine = shown.machine
+        terminalButton.isHidden = !has || !MachineTerminals.isOffered(by: machine)
+        terminal.show(has ? terminalScope(shown).page : nil, scope: { terminalScope(shown) }, source: { MachineTerminals(machine) })
+    }
+
+    @objc private func terminalPressed() {
+        guard let shown, !shown.isMachine else { return }
+        terminal.toggle(scope: terminalScope(shown)) { MachineTerminals(shown.machine) }
+    }
+
+    /// That machine's own page.
+    private func refreshMachine(name: String, machine: RemoteMachine?) {
+        guard let shown else { return }
+        nameLabel.stringValue = name
+        machineIcon.kind = machine?.shownKind ?? .mac
+        machineIcon.isOn = link?.isOn == true
+        setAccessibilityLabel(name)
+        coordinator.show(nil, link: nil)
+        thread.show(nil, link: nil)
+        list.show([])
+        let scope = TerminalPanel.Scope(page: .init(machine: shown.machine))
+        if let machinePanel, machinePanel.scope == scope {
+            if !machinePanel.isActive { machinePanel.show(machinePanel.source, scope: scope) }
+        } else {
+            dropMachinePanel()
+            let panel = TerminalPanel(MachineTerminals(shown.machine), scope: scope)
+            panel.onLink = { [weak self] url in self?.onOpenLink?(url) }
+            panel.onNotice = { [weak self] text in self?.onNotice?(text) }
+            panel.onNotUnlocked = { [weak self] in self?.onLeave?() }
+            addSubview(panel)
+            machinePanel = panel
+        }
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    private func dropMachinePanel() {
+        machinePanel?.leave()
+        machinePanel?.removeFromSuperview()
+        machinePanel = nil
     }
 
     /// A chat outside projects.
@@ -195,7 +315,7 @@ final class RemoteProjectView: FlippedDrawnView {
     }
 
     func openThread(_ id: UUID?) {
-        guard shown?.isPlain != true else { return }
+        guard shown?.isPlain != true, shown?.isMachine != true else { return }
         guard var next = shown, next.thread != id else {
             if id != nil { showsPanelInNarrow = true; needsLayout = true }
             return
@@ -238,7 +358,7 @@ final class RemoteProjectView: FlippedDrawnView {
 
     /// Esc, ⌘[: the innermost thing closes. False: nothing was open.
     func back() -> Bool {
-        if shown?.isPlain == true { return false }
+        if isAlone { return false }
         if shown?.thread != nil { openThread(nil); return true }
         if isNarrow, showsPanelInNarrow { threadsPressed(); return true }
         return false
@@ -253,46 +373,63 @@ final class RemoteProjectView: FlippedDrawnView {
     }
 
     /// "Field Notes, on Mac mini", for the window.
-    var title: String { nameLabel.stringValue.isEmpty ? "Aere" : "\(nameLabel.stringValue), \(machineLabel.stringValue.replacingOccurrences(of: "On ", with: "on ", options: .anchored))" }
+    var title: String { isMachine ? nameLabel.stringValue : nameLabel.stringValue.isEmpty ? "Aere" : "\(nameLabel.stringValue), \(machineLabel.stringValue.replacingOccurrences(of: "On ", with: "on ", options: .anchored))" }
 
-    func focus() { shown?.isPlain != true && shown?.thread != nil && !thread.isHidden ? thread.focus() : coordinator.focus() }
+    func focus() {
+        if let machinePanel { return machinePanel.focus() }
+        shown?.isPlain != true && shown?.thread != nil && !thread.isHidden ? thread.focus() : coordinator.focus()
+    }
 
     // MARK: Layout
 
     private var isPlain: Bool { shown?.isPlain == true }
+    private var isMachine: Bool { shown?.isMachine == true }
+    /// Nothing beside it.
+    private var isAlone: Bool { isPlain || isMachine }
     private var isNarrow: Bool { bounds.width < Self.narrow }
-    private var panelX: CGFloat { isPlain ? bounds.width : isNarrow ? 0 : bounds.width - Self.panelWidth }
+    private var panelX: CGFloat { isAlone ? bounds.width : isNarrow ? 0 : bounds.width - Self.panelWidth }
 
     override func layout() {
         super.layout()
         let header = Self.headerHeight
-        let showsPanel = !isPlain && (!isNarrow || showsPanelInNarrow), showsChat = isPlain || !isNarrow || !showsPanelInNarrow
+        let showsPanel = !isAlone && (!isNarrow || showsPanelInNarrow), showsChat = isAlone || !isNarrow || !showsPanelInNarrow
         let chatRight = isNarrow ? bounds.width : panelX
         stamp.frame = NSRect(x: 20, y: 17, width: 22, height: 22)
         chatLogo.frame = NSRect(x: 21, y: 18, width: 20, height: 20)
-        threadsButton.isHidden = isPlain || !isNarrow || showsPanelInNarrow
+        machineIcon.frame = NSRect(x: 18, y: 17, width: 26, height: 23)
+        machineIcon.isHidden = !isMachine
+        threadsButton.isHidden = isAlone || !isNarrow || showsPanelInNarrow
         folderButton.isHidden = shown?.isNew != true
         let folderWidth = folderButton.isHidden ? 0 : min(220, ceil(folderButton.intrinsicContentSize.width))
         if !folderButton.isHidden { folderButton.frame = NSRect(x: chatRight - 16 - folderWidth, y: 14, width: folderWidth, height: 28) }
-        let buttonWidth = threadsButton.isHidden ? folderWidth : ceil(threadsButton.intrinsicContentSize.width)
+        var buttonWidth = threadsButton.isHidden ? folderWidth : ceil(threadsButton.intrinsicContentSize.width)
         if !threadsButton.isHidden { threadsButton.frame = NSRect(x: chatRight - 16 - buttonWidth, y: 15, width: buttonWidth, height: 26) }
+        if showsChat, !terminalButton.isHidden {
+            let x = chatRight - 14 - (buttonWidth == 0 ? 0 : buttonWidth + 8) - 28
+            terminalButton.frame = NSRect(x: x, y: 14, width: 28, height: 28)
+            buttonWidth = chatRight - 16 - x
+        } else { terminalButton.frame = .zero }
         let room = max(40, chatRight - 52 - 20 - buttonWidth)
         let nameWidth = min(ceil(nameLabel.attributedStringValue.size().width) + 6, room * 0.6)
         nameLabel.frame = NSRect(x: 52, y: 16, width: nameWidth, height: 24)
         machineChip.frame = NSRect(x: 52 + nameWidth + 10, y: 15, width: min(machineChip.intrinsicContentSize.width, max(0, room - nameWidth - 10)), height: RemoteMachineChip.height)
-        for view in [nameLabel, machineChip] as [NSView] { view.isHidden = !showsChat }
-        stamp.isHidden = !showsChat || isPlain
+        for view in [nameLabel, machineChip] as [NSView] { view.isHidden = !showsChat || (isMachine && view === machineChip) }
+        stamp.isHidden = !showsChat || isAlone
         chatLogo.isHidden = !showsChat || !isPlain || chatLogo.logo == nil
         var top = header
-        banner.isHidden = !banner.hasText
-        if banner.hasText {
+        // (That machine's own page says it in the terminal's place.)
+        banner.isHidden = !banner.hasText || isMachine
+        if !banner.isHidden {
             let height = banner.height(forWidth: bounds.width)
             banner.frame = NSRect(x: 0, y: top, width: bounds.width, height: height)
             top += height
         }
-        coordinator.isHidden = !showsChat
-        coordinator.frame = NSRect(x: 0, y: top, width: chatRight, height: max(0, bounds.height - top))
-        let isThreadOpen = !isPlain && shown?.thread != nil
+        machinePanel?.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+        let below = showsChat ? terminal.height(in: max(0, bounds.height - top)) : 0
+        terminal.frame = NSRect(x: 0, y: bounds.height - below, width: chatRight, height: below)
+        coordinator.isHidden = !showsChat || isMachine
+        coordinator.frame = NSRect(x: 0, y: top, width: chatRight, height: max(0, bounds.height - top - below))
+        let isThreadOpen = !isAlone && shown?.thread != nil
         backButton.isHidden = !showsPanel || (!isThreadOpen && !isNarrow)
         threadLogo.isHidden = !showsPanel || threadLogo.logo == nil
         threadLabel.isHidden = !showsPanel
@@ -315,7 +452,7 @@ final class RemoteProjectView: FlippedDrawnView {
         ctx.fill(bounds)
         ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
         ctx.setLineWidth(1)
-        if !isNarrow, !isPlain {
+        if !isNarrow, !isAlone {
             ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
             ctx.fill(NSRect(x: panelX, y: 0, width: bounds.width - panelX, height: bounds.height))
             ctx.move(to: CGPoint(x: panelX + 0.5, y: 0))

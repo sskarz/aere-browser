@@ -53,6 +53,8 @@ public nonisolated enum HostCommands {
         signal(SIGPIPE, SIG_IGN)
         switch arguments.first {
         case "attach": attach()
+        // Only this program itself runs that one.
+        case TerminalStart.mode where arguments.count == 2: exit(TerminalStart.run(arguments[1]))
         case "mcp": mcp()
         case "host": host(detaches: arguments.contains("--detach"))
         case "devices" where arguments.count == 2 && arguments[1] == "allow": allow()

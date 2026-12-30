@@ -7,6 +7,7 @@
 @testable import AereAgentKit
 import Darwin
 import Foundation
+import os
 import XCTest
 
 /// Bug class: an agent on the Mac that is shared logs in to it over SSH and lets a device in as if it were the person.
@@ -71,6 +72,30 @@ final class RemoteHostUnitTests: XCTestCase {
         odd.pulls = ["https://github.com/acme/app/pull/42/../../../../evil/repo"]
         XCTAssertEqual(RemoteIn.row(odd, isSelected: false).pullRequests, row.pullRequests, "only the pull request itself opens")
         XCTAssertNil(RemoteIn.row(odd, isSelected: false).branch)
+    }
+
+    /// A keychain that is locked when what a device may changes gets it once it opens, and only the last one.
+    @MainActor
+    func testWhatCountsForTheDevicesIsSavedInTheEnd() async throws {
+        let keys = try XCTUnwrap(RemoteMac.keys as? InMemoryRemoteKeyStore)
+        RemoteMac.resetForTests()
+        RemoteMac.stampRetry = 0.05
+        keys.fails.withLock { $0 = true }
+        addTeardownBlock { @MainActor in
+            keys.fails.withLock { $0 = false }
+            RemoteMac.resetForTests()
+            await keys.remove(RemoteKeyName.grants)
+        }
+        _ = RemoteMac.newGrantStamp()
+        let last = RemoteMac.newGrantStamp()
+        XCTAssertEqual(RemoteMac.loadedGrantStamp, last, "it counts at once")
+        // It was tried, and again.
+        let isRefused = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in keys.refused.withLock { $0.filter { $0 == Data(last.utf8) }.count > 1 } }, object: nil)
+        await fulfillment(of: [isRefused], timeout: 10)
+        keys.fails.withLock { $0 = false }
+        RemoteMac.finishSavingStamp()
+        let kept = await keys.secret(RemoteKeyName.grants)
+        XCTAssertEqual(kept, .success(Data(last.utf8)))
     }
 
     func testAMacSetUpWithALinkIsConnectedAgain() {
