@@ -71,6 +71,8 @@ final class DownloadItem: Identifiable {
     var originalFilename: String?
     /// (Tidy Downloads) The user picked the file in the "ask where to save" panel: they named it, nothing renames it.
     var askedWhereToSave = false
+    /// (Basics) Save Page As… on a PDF: the save panel comes whatever the setting says, and an error page isn't the file.
+    @ObservationIgnored var isSavedPage = false
     /// (Tidy Downloads) The user pressed Open or Show in Finder: the file may be in use elsewhere, so it isn't renamed.
     var wasOpenedOrRevealed = false
     /// (Tidy Downloads) What the file on disk looked like when the download finished.
@@ -171,7 +173,11 @@ final class DownloadCenter: NSObject {
     /// Tests: a file goes to the Trash here instead.
     @ObservationIgnored var moveToTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     /// Pauses and failures whose bytes are still being put aside, and the Resume / Try Again presses that came meanwhile.
-    @ObservationIgnored private var settling: Set<UUID> = []
+    @ObservationIgnored private var settling: Set<UUID> = [] { didSet { tellIfQuiet() } }
+    /// (Basics) Cancelled downloads whose partial file WebKit still holds.
+    @ObservationIgnored private var cancelling: Set<UUID> = [] { didSet { tellIfQuiet() } }
+    /// (Basics) The quit that waits for the running downloads (`stopForQuit`).
+    @ObservationIgnored private var whenQuiet: (@MainActor () -> Void)?
     /// (Review 2026-12-13) Carried-on downloads whose rest is being added to the kept bytes: a Pause that lands meanwhile
     /// leaves them alone (the file is complete).
     @ObservationIgnored private var assembling: Set<UUID> = []
@@ -190,6 +196,17 @@ final class DownloadCenter: NSObject {
         item.restartURL = Self.restartURL(of: download.originalRequest)
         list(item)
         attach(download, to: item)
+    }
+
+    /// (Basics) Saves the file a tab shows (a PDF), from the cache where it is still there.
+    func savePage(_ url: URL, in webView: WKWebView, profile: TabProfile?) {
+        webView.startDownload(using: URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad)) { [weak self] download in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.track(download, sourceURL: url, profile: profile, pageURL: url)
+                self.itemsByDownload[ObjectIdentifier(download)]?.isSavedPage = true
+            }
+        }
     }
 
     /// (Tests list one that no page started.)
@@ -248,8 +265,10 @@ final class DownloadCenter: NSObject {
         finish(item)
         let destination = rest == nil ? item.destination : nil
         let replaced = replacedFiles.removeValue(forKey: item.id)
+        cancelling.insert(item.id)
         download.cancel { [weak self] _ in
             MainActor.assumeIsolated {
+                defer { self?.cancelling.remove(item.id) }
                 if let destination { Self.removePartialFile(at: destination) }
                 if let rest { Self.removePartialFile(at: rest) }
                 self?.forgetPausedBytes(item)
@@ -279,6 +298,39 @@ final class DownloadCenter: NSObject {
                 Task { @MainActor in await self.settle(item, resumeData: data) }
             }
         }
+    }
+
+    /// (Basics) Aere quits: WebKit would leave what the running downloads wrote so far under the files' real names. They are
+    /// paused instead and wait in the list for the next launch; one that can't be asked for again, or of a private window, is
+    /// cancelled. False with nothing to wait for, else `done` comes once the files are put away, or after `limit`.
+    func stopForQuit(within limit: Duration = .seconds(3), done: @escaping @MainActor () -> Void) -> Bool {
+        for item in items where item.status == .inProgress && !assembling.contains(item.id) {
+            if item.canPause, !item.isPrivate { pause(item) }
+            // (`pause` leaves one alone that waits for WebKit's download object.)
+            if item.status == .inProgress { cancel(item) }
+        }
+        guard !settling.isEmpty || !cancelling.isEmpty else { return false }
+        whenQuiet = done
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: limit)
+            self?.endQuitWait()
+        }
+        return true
+    }
+
+    private func tellIfQuiet() {
+        guard whenQuiet != nil, settling.isEmpty, cancelling.isEmpty else { return }
+        // (After the change that emptied them is through: the paused list is saved right after it.)
+        Task { @MainActor [weak self] in
+            guard let self, self.settling.isEmpty, self.cancelling.isEmpty else { return }
+            self.endQuitWait()
+        }
+    }
+
+    private func endQuitWait() {
+        let done = whenQuiet
+        whenQuiet = nil
+        done?()
     }
 
     /// After a download stopped (Pause, or a failure): what it wrote goes where a later Resume / Try Again can use it,
@@ -1372,7 +1424,15 @@ extension DownloadCenter: WKDownloadDelegate {
             completionHandler(destination)
             return
         }
-        if asksWhereToSave(), let savePanelPresenter {
+        let isSavedPage = itemsByDownload[ObjectIdentifier(download)]?.isSavedPage == true
+        if isSavedPage, let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode),
+           let item = itemsByDownload.removeValue(forKey: ObjectIdentifier(download)) {
+            completionHandler(nil)
+            item.status = .failed("The site didn’t send the file (error \(http.statusCode)).")
+            detach(item)
+            return
+        }
+        if asksWhereToSave() || isSavedPage, let savePanelPresenter {
             if let item = itemsByDownload[ObjectIdentifier(download)] { Self.noteValidator(of: response, in: item) }
             askForDestination(download, suggestedFilename: suggestedFilename, presenter: savePanelPresenter,
                               completionHandler: completionHandler)

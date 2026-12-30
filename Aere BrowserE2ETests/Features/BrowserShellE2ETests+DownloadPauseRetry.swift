@@ -237,6 +237,40 @@ extension BrowserShellE2ETests {
         browser.dismissOverlay()
     }
 
+    /// (Basics) ⌘Q in the middle of a download: nothing cut off stays under the file's name, and it waits as paused for the
+    /// next launch. The quit goes on by itself.
+    func testQuittingPausesWhatIsDownloading() async throws {
+        let storage = UUID()
+        _ = relaunchSession(storageID: storage)
+        _ = registerResumableDownloadRoutes()
+        let downloads = try browser.engine.downloads
+        let folder = AereAppController.shared.launchOptions.downloadsDirectory
+        try browser.openTab(url: fixtureURL("/dl/slow.bin?name=quit.bin"))
+        let running = await waitUntil(timeout: 10) { downloads.items.first.map { $0.progress > 0.05 } == true }
+        XCTAssertTrue(running)
+        let item = try XCTUnwrap(downloads.items.first), file = try XCTUnwrap(item.destination)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+
+        var answers: [Bool] = []
+        AereAppDelegate.quitAnswersForTests = { answers.append($0) }
+        defer { AereAppDelegate.quitAnswersForTests = nil }
+        let app = try XCTUnwrap(NSApp.delegate)
+        XCTAssertEqual(app.applicationShouldTerminate?(NSApp), .terminateCancel, "The test host never quits")
+        XCTAssertEqual(answers, [], "The quit waits for the file")
+        _ = app.applicationShouldTerminate?(NSApp)
+        let answered = await waitUntil(timeout: 5) { !answers.isEmpty }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(answers, [true], "Once, whoever asked again meanwhile")
+        XCTAssertEqual(item.status, .paused)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "Nothing cut off under the real name")
+        XCTAssertEqual(hiddenPartials(in: folder).count, 1)
+
+        relaunchSession(storageID: storage)
+        _ = registerResumableDownloadRoutes()
+        XCTAssertEqual(try browser.engine.downloads.items.map(\.status), [.paused])
+        for item in try browser.engine.downloads.items { try browser.engine.downloads.cancel(item) }
+    }
+
     /// Try Again on a download the server cut off: from the tag (the failure notice) and from the Library. It carries on
     /// from the bytes the failure kept (hidden meanwhile, never under the real name) and the file is whole.
     /// (Review 2026-12-13) Try Again on a link that has since expired: the 404 page is not saved as the file, the bytes

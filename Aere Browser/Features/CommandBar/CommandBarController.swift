@@ -985,6 +985,7 @@ final class CommandBarController: NSObject {
         stage.addSubview(card)
         fillPanel()
         card.input.delegate = self
+        card.onCommandReturn = { [weak self] in self?.commitSelection(inNewTab: true) }
         card.onRowClicked = { [weak self] index in
             self?.selectedIndex = index
             self?.commitSelection()
@@ -1304,7 +1305,8 @@ final class CommandBarController: NSObject {
         return true
     }
 
-    func commitSelection() {
+    /// `inNewTab` (Basics): ⌘Return, and ⌥Return as in other browsers, keep the page in front.
+    func commitSelection(inNewTab: Bool = false) {
         guard suggestions.indices.contains(selectedIndex) else { return }
         let suggestion = suggestions[selectedIndex]
         if case .siteSearch(let id) = suggestion.action {
@@ -1317,7 +1319,7 @@ final class CommandBarController: NSObject {
            AddressResolver.searchFirstAddress(from: input.stringValue, remember: false) == url {
             SchemelessAddresses.note(url)
         }
-        let mode = self.mode
+        let mode = inNewTab && self.mode == .currentTab ? .newTab : self.mode
         dismiss()
         onCommit?(suggestion, mode)
     }
@@ -1372,7 +1374,8 @@ extension CommandBarController: NSTextFieldDelegate, NSWindowDelegate {
             commitSelection()
             return true
         case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
-            return commitArtifactBeside()  // ⌥Return
+            if !commitArtifactBeside() { commitSelection(inNewTab: true) }  // ⌥Return
+            return true
         case #selector(NSResponder.cancelOperation(_:)):
             dismiss()
             return true
@@ -1395,6 +1398,14 @@ final class CommandBarCardView: ScribbleDrawnView {
     private let results = FlippedView()
     private var rows: [CommandBarRowView] = []
     var onRowClicked: ((Int) -> Void)?
+    /// (Basics) No text field makes anything of ⌘Return, so it is taken here.
+    var onCommandReturn: (() -> Void)?
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard [36, 76].contains(event.keyCode), event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+              let onCommandReturn else { return super.performKeyEquivalent(with: event) }
+        if !event.isARepeat { onCommandReturn() }
+        return true
+    }
     /// (M9) Site icons for rows that stand for a page.
     var faviconProvider: ((URL) -> NSImage?)?
     var spaceIconProvider: ((UUID) -> String?)?

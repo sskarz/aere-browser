@@ -397,6 +397,15 @@ extension SidebarView: NSDraggingSource {
         return url
     }
 
+    /// (Basics) The web address a drag from outside the sidebar carries, and what the drag allows done with it.
+    func droppedLink(_ sender: NSDraggingInfo) -> (url: URL, operation: NSDragOperation)? {
+        guard onDropLink != nil, !(sender.draggingSource is SidebarView),
+              let url = NSURL(from: sender.draggingPasteboard) as URL?, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              let operation = [NSDragOperation.copy, .link, .generic].first(where: sender.draggingSourceOperationMask.contains)
+        else { return nil }
+        return (url, operation)
+    }
+
     /// The Space dot under `point` (window coordinates), if any.
     func spaceDot(atWindowPoint point: NSPoint) -> SpaceDotButton? {
         let p = convert(point, from: nil)
@@ -442,6 +451,7 @@ extension SidebarView: NSDraggingSource {
             showProjectFolderDrop(folder, at: sender.draggingLocation)
             return .copy
         }
+        if let link = droppedLink(sender) { return link.operation }
         guard let id = Self.draggedItemID(sender) else { return [] }
         // A drag that started in another window's sidebar: track it here while it is over this one. (M15a) As a
         // foreign drag, which may bring a tab of another Space into this window's.
@@ -466,6 +476,11 @@ extension SidebarView: NSDraggingSource {
             dropIndicator.show(nil, target: nil)
             hideProjectFolderDrop()
             return drop(folder, dot?.entry.id)
+        }
+        if let link = droppedLink(sender) {
+            // (After the drag is over: the page it came from may go out of sight.)
+            Task { @MainActor [weak self] in self?.onDropLink?(link.url) }
+            return true
         }
         guard Self.draggedItemID(sender) != nil else { return false }
         return finishDrop(atWindowPoint: sender.draggingLocation)

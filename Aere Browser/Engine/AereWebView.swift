@@ -162,7 +162,16 @@ final class AereWebView: WKWebView {
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         tab?.decorateContextMenu(menu)
+        let center = NotificationCenter.default, chosen = NSMenu.willSendActionNotification
+        center.removeObserver(self, name: chosen, object: nil)
+        center.addObserver(self, selector: #selector(menuItemChosen), name: chosen, object: menu)
         Self.menuOpenedObserver?(menu)
+    }
+
+    @objc private func menuItemChosen(_ note: Notification) {
+        guard let item = note.userInfo?["MenuItem"] as? NSMenuItem,
+              WebKitTab.WebKitMenuItem.opens.contains(item.identifier?.rawValue ?? "") else { return }
+        tab?.noteOpenedFromMenu()
     }
 
     /// Tests only: sees each right-click menu as it opens (WebKit's items plus Aere's), to choose one of WebKit's own

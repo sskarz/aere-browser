@@ -86,6 +86,10 @@ Rules for every tester
 | C20 | ⌘O a page, a PDF and a picture; drop each on a plain page and on an upload box | A tab each, the page stays; the upload box takes it |
 | C21 | A site asks for the location (macOS 26 and 27): Allow, Deny | Aere's card, then macOS's own question once; Deny is told to the site |
 | C22 | A misspelled word in a text box | Underlined; right-click offers the right one |
+| C23 | ⌘Q in the middle of a big download, then open Aere again | It quits by itself; the download waits as paused, no cut-off file in the folder; Resume finishes it |
+| C24 | An open PDF: ⇧⌘S, its own Save, ⌘F a word that is there and one that isn't | A real PDF each time; "Found", "No matches" |
+| C25 | Right-click a link and a picture ▸ Open … in New Tab, on a site that is Block for pop-ups | A tab, no "Pop-up blocked" |
+| C26 | Esc on a page that loads; right-click Back; ⌘Return and ⌥Return in the address bar; ⇧⌥⌘V in a rich text box; drag a link to the sidebar; close the window, ⇧⌘T | Stops; the list; a new tab; plain text; a tab; the window is back |
 | Edge | Swipe back on a page with no history; swipe mid-load; swipe in split view | No blank page, no crash |
 
 ## D. Media and miniplayer

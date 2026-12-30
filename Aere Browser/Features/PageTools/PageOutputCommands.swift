@@ -58,10 +58,22 @@ extension BrowserWindowController {
         }
     }
 
-    /// ⇧⌘S / File ▸ Save Page As… / the Command Bar: asks where, then writes the page as a `.webarchive`.
+    /// ⇧⌘S / File ▸ Save Page As… / the Command Bar: asks where, then writes the page as a `.webarchive`. (Basics) A PDF is
+    /// saved as itself: from the web it goes through Downloads, which has its progress and its notice.
     func savePageAs() {
         commandBar.dismiss()
         guard let tab = tabForPageOutput(.savePageAs) else { return }
+        if tab.isShowingPDF, let url = tab.state.currentItemURL ?? tab.state.url, let webView = tab.webView {
+            guard url.isFileURL else {
+                tab.engine?.downloads.savePage(url, in: webView, profile: tab.profile)
+                return
+            }
+            let request = SavePanelRequest(purpose: .pdf, suggestedFilename: url.lastPathComponent, allowedContentTypes: [.pdf],
+                                           directory: nil, title: "Save Page As")
+            return save(.savePageAs, request: request) {
+                (try await Task.detached(priority: .userInitiated) { try Data(contentsOf: url) }.value, nil)
+            }
+        }
         let request = SavePanelRequest(purpose: .webArchive,
                                        suggestedFilename: PageOutput.suggestedFilename(title: tab.state.title, url: tab.state.url,
                                                                                        pathExtension: "webarchive"),

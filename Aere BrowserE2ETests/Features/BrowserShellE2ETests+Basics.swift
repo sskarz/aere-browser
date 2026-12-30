@@ -23,6 +23,7 @@ extension BrowserShellE2ETests {
             <!doctype html><html><head><meta charset="utf-8"><title>Basics \(n)</title></head>
             <body style="font: 16px sans-serif; margin: 16px">
               <input id="field" type="text" style="font-size: 20px; width: 300px">
+              <a id="link" href="/basics/page?n=7">a link</a>
               <p><span id="words">red
                  pandas</span></p>
               <img id="picture" src="/dl/photo.png" width="80" height="80" alt="">
@@ -31,6 +32,12 @@ extension BrowserShellE2ETests {
             </body></html>
             """)
         }
+        fixtureServer.registerRoute("/basics/slow") { _ in
+            .init(contentType: "text/html", body: Data(("<title>Slow</title>" + String(repeating: "<p>slow</p>", count: 4000)).utf8), trickle: 60, chunks: 60)
+        }
+        fixtureServer.registerRoute("/basics/paper.pdf") { [pdf = Self.pdf(saying: "red pandas")] _ in
+            .init(contentType: "application/pdf", body: pdf)
+        }
         fixtureServer.registerRoute("/basics/frame") { _ in
             .html("""
             <!doctype html><html><head><meta charset="utf-8"><title>Frame</title></head><body style="margin: 0">
@@ -38,6 +45,18 @@ extension BrowserShellE2ETests {
             </body></html>
             """)
         }
+    }
+
+    nonisolated private static func pdf(saying text: String) -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 400, height: 400)
+        guard let consumer = CGDataConsumer(data: data), let page = CGContext(consumer: consumer, mediaBox: &box, nil) else { return Data() }
+        page.beginPDFPage(nil)
+        page.textPosition = CGPoint(x: 40, y: 300)
+        CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 24)])), page)
+        page.endPDFPage()
+        page.closePDF()
+        return data as Data
     }
 
     private func openBasics(_ n: Int = 1) async throws -> BrowserTabHandle {
@@ -97,6 +116,80 @@ extension BrowserShellE2ETests {
         XCTAssertEqual(try browser.devMode.hardReloads, 1)
     }
 
+    func testEscStopsAPageThatIsLoadingAndBackHasItsList() async throws {
+        let window = relaunchSession(storageID: nil)
+        registerBasicsPages()
+        let browser = try browser
+        let tab = try await openBasics(1)
+        for n in [2, 3] {
+            tab.load(fixtureURL("/basics/page?n=\(n)"))
+            let loaded = await waitForLoad(of: tab, title: "Basics \(n)")
+            XCTAssertTrue(loaded)
+        }
+        XCTAssertNil(browser.historyMenu(back: false))
+        let menu = try rightClickMenu(on: browser.rootView.header.backButton)
+        XCTAssertEqual(menu.items.map(\.title), ["Basics 2", "Basics 1"], "The nearest first")
+        menu.performActionForItem(at: 1)
+        let back = await waitForLoad(of: tab, title: "Basics 1")
+        XCTAssertTrue(back)
+        XCTAssertEqual(browser.historyMenu(back: true)?.items.count ?? 0, 0)
+        XCTAssertEqual(browser.historyMenu(back: false)?.items.map(\.title), ["Basics 2", "Basics 3"])
+
+        tab.load(fixtureURL("/basics/slow"))
+        let begun = await waitUntil { tab.state.title == "Slow" && tab.state.isLoading }
+        XCTAssertTrue(begun)
+        window.makeFirstResponder(try webView(of: tab))
+        driver.pressKey("\u{1B}", keyCode: 53, in: window)
+        let stopped = await waitUntil(timeout: 10) { !tab.state.isLoading }
+        XCTAssertTrue(stopped, "Esc stops it, long before its minute is over")
+        XCTAssertEqual(tab.state.title, "Slow", "and what came stays")
+    }
+
+    // MARK: The address bar and the sidebar
+
+    func testCommandReturnKeepsThePageAndALinkDroppedOnTheSidebarOpens() async throws {
+        let window = relaunchSession(storageID: nil)
+        registerBasicsPages()
+        let browser = try browser
+        let tab = try await openBasics(1)
+        for (n, isOption) in [(2, false), (3, true)] {
+            browser.selectTab(id: tab.id)
+            let count = browser.tabs.count
+            browser.showCommandBar(.currentTab)
+            try typeInCommandBar(fixtureURL("/basics/page?n=\(n)").absoluteString)
+            if isOption {
+                try commandBarCommand(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))
+            } else {
+                let panel = try XCTUnwrap(commandBarPanel())
+                XCTAssertTrue(driver.sendKeyEquivalent(characters: "\r", modifierFlags: .command, keyCode: 36, in: panel))
+            }
+            let opened = await waitUntil { browser.tabs.count == count + 1 && browser.selectedTab?.state.title == "Basics \(n)" }
+            XCTAssertTrue(opened, isOption ? "⌥Return" : "⌘Return")
+            XCTAssertEqual(tab.state.title, "Basics 1", "The page stays")
+        }
+
+        // ⌘F with the address bar open looks on the page.
+        browser.showCommandBar(.currentTab)
+        XCTAssertTrue(browser.perform(.find))
+        XCTAssertNil(commandBarPanel())
+        XCTAssertTrue(browser.isFindBarVisible)
+        browser.closeFind()
+
+        let count = browser.tabs.count, sidebar = browser.rootView.sidebar
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.writeObjects([fixtureURL("/basics/page?n=4") as NSURL])
+        let drag = HeldFiles(board: board, window: window, at: sidebar.convert(NSPoint(x: sidebar.bounds.midX, y: sidebar.bounds.midY), to: nil))
+        XCTAssertTrue(sidebar.registeredDraggedTypes.contains(.URL))
+        XCTAssertEqual(sidebar.draggingEntered(drag), .copy)
+        XCTAssertTrue(sidebar.performDragOperation(drag))
+        let dropped = await waitUntil { browser.tabs.count == count + 1 && browser.selectedTab?.state.title == "Basics 4" }
+        XCTAssertTrue(dropped)
+        board.clearContents()
+        board.writeObjects([try XCTUnwrap(URL(string: "mailto:a@example.com")) as NSURL])
+        XCTAssertEqual(sidebar.draggingEntered(drag), [], "Only web pages")
+    }
+
     // MARK: Links in a frame
 
     func testCommandAndShiftClickOpenALinkOfAFrame() async throws {
@@ -154,6 +247,34 @@ extension BrowserShellE2ETests {
         let searched = await waitUntil { browser.tabs.count == count + 1 && browser.selectedTab?.state.title == "Basics red+pandas" }
         XCTAssertTrue(searched, "\(browser.selectedTab?.state.title ?? "no tab")")
         XCTAssertEqual(NSPasteboard.general.changeCount, general, "The person's clipboard isn't used")
+    }
+
+    /// WebKit asks for the window as if the page had opened it, and a page that opens windows by itself is held back.
+    func testOpenInNewTabFromTheRightClickMenuIsNoPopUp() async throws {
+        relaunchSession(storageID: nil)
+        registerBasicsPages()
+        let browser = try browser
+        let tab = try await openBasics()
+        let web = try webView(of: tab)
+        for (item, selector, path) in [("WKMenuItemIdentifierOpenLinkInNewWindow", "#link", "/basics/page"),
+                                       ("WKMenuItemIdentifierOpenImageInNewWindow", "#picture", "/dl/photo.png")] {
+            browser.selectTab(id: tab.id)
+            (web as? AereWebView)?.forgetUserInput()
+            let count = browser.tabs.count
+            let titles = try await chooseWebKitMenuItem(item, on: selector, in: web)
+            let opened = await waitUntil { browser.tabs.count == count + 1 && browser.selectedTab?.state.url?.path() == path }
+            XCTAssertTrue(opened, "\(item): \(titles), \(String(describing: browser.selectedTab?.state.url))")
+        }
+        XCTAssertEqual((tab as? WebKitTab)?.popupsBlockedWithoutGesture, 0)
+        // Once: what the page opens by itself afterwards is a pop-up as before.
+        browser.selectTab(id: tab.id)
+        (web as? AereWebView)?.forgetUserInput()
+        let count = browser.tabs.count
+        // (A script the test runs counts as the person's press for a second.)
+        _ = try await evaluateJavaScript("setTimeout(() => window.open('/basics/page?n=8'), 1500); 0", in: web)
+        let blocked = await waitUntil { (tab as? WebKitTab)?.popupsBlockedWithoutGesture == 1 }
+        XCTAssertTrue(blocked)
+        XCTAssertEqual(browser.tabs.count, count)
     }
 
     // MARK: Files
@@ -244,6 +365,44 @@ extension BrowserShellE2ETests {
         (tab as? WebKitTab)?.aereWebView(web, saveDataToFile: bytes, suggestedFilename: "invoice.pdf", mimeType: "application/pdf",
                                          originatingURL: fixtureURL("/dl/report.pdf"))
         try assertDownloaded(await finishedDownload(after: count, in: downloads, "saved PDF"), named: "invoice.pdf", bytes: bytes, "saved PDF")
+    }
+
+    func testAPDFIsSavedAsItselfAndSearched() async throws {
+        relaunchSession(storageID: nil)
+        registerBasicsPages()
+        let browser = try browser
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-basics-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = try XCTUnwrap(browser.engine as? WebKitTabEngine)
+        engine.savePanelResponder = { folder.appendingPathComponent($0.suggestedFilename) }
+        let tab = try XCTUnwrap(browser.openTab(url: fixtureURL("/basics/paper.pdf")) as? WebKitTab)
+        let shown = await waitUntil { tab.isShowingPDF && !tab.state.isLoading }
+        XCTAssertTrue(shown)
+
+        let bytes = Self.pdf(saying: "red pandas").count, downloads = browser.engine.downloads
+        browser.savePageAs()
+        let saved = await waitUntil(timeout: 15) { downloads.items.last?.status == .finished }
+        XCTAssertTrue(saved, "\(String(describing: downloads.items.last?.status))")
+        XCTAssertEqual(engine.savePanelRequests.map(\.suggestedFilename), ["paper.pdf"], "It asks where, whatever the setting says")
+        let file = try Data(contentsOf: folder.appendingPathComponent("paper.pdf"))
+        XCTAssertEqual(file.prefix(5), Data("%PDF-".utf8))
+        XCTAssertEqual(Double(file.count), Double(bytes), accuracy: 64)
+
+        browser.showFind()
+        for (text, answer) in [("pandas", "Found"), ("zebra", "No matches")] {
+            browser.findSession.setText(text)
+            let said = await waitUntil { browser.findSession.bar.matchLabel.stringValue == answer }
+            XCTAssertTrue(said, "\(text): \(browser.findSession.bar.matchLabel.stringValue)")
+            XCTAssertEqual(browser.findSession.bar.nextButton.isEnabled, answer == "Found")
+        }
+        browser.closeFind()
+
+        // A page that isn't one is a web archive as before.
+        tab.load(fixtureURL("/basics/page?n=6"))
+        let left = await waitForLoad(of: tab, title: "Basics 6")
+        XCTAssertTrue(left)
+        XCTAssertFalse(tab.isShowingPDF)
     }
 
     func testASiteMayAskForTheLocation() async throws {

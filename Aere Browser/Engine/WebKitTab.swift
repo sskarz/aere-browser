@@ -163,6 +163,21 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private(set) var popupNotice: PopupBlockedNotice?
     /// "Open It": the one window the next `createWebViewWith` may open without a gesture (address, until).
     private var openOncePopup: (url: URL, until: TimeInterval)?
+    /// (Basics) "Open … in New Tab" was just chosen in the right-click menu: WebKit asks for that window as if the page had
+    /// opened it by itself.
+    private var menuOpensUntil: TimeInterval?
+    func noteOpenedFromMenu() { menuOpensUntil = ProcessInfo.processInfo.systemUptime + 2 }
+
+    private func consumeMenuOpen() -> Bool {
+        defer { menuOpensUntil = nil }
+        return menuOpensUntil.map { ProcessInfo.processInfo.systemUptime <= $0 } == true
+    }
+
+    /// (Basics) What the server called the page in front ("application/pdf"); nil for one brought back from memory, which
+    /// never is a PDF.
+    private(set) var pageType: String?
+    private var arrivingPageType: String?
+    var isShowingPDF: Bool { pageType?.lowercased() == "application/pdf" }
     /// (M7) JavaScript dialogs shown by the current page, and whether the user blocked the rest.
     private(set) var dialogsShownOnPage = 0
     private(set) var dialogsBlocked = false
@@ -786,6 +801,15 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         if webView?.canGoBack == true { webView?.goBack() }
     }
 
+    /// (Basics) Straight to a page of the list the Back and Forward buttons show.
+    func go(to item: WKBackForwardListItem) {
+        endPendingRestoreForUsersNavigation()
+        stopRequestedAt = nil
+        abandonHTTPAuth()
+        cancelledHTTPAuthSpaces.removeAll()
+        webView?.go(to: item)
+    }
+
     func goForward() {
         endPendingRestoreForUsersNavigation()
         stopRequestedAt = nil
@@ -1320,9 +1344,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     // MARK: Find in page (M5)
 
-    /// Counts matches of `text` in the page's visible text (WKFindResult only says whether there is one).
-    func countMatches(of text: String, caseSensitive: Bool, completion: @escaping @MainActor (Int) -> Void) {
+    /// Counts matches of `text` in the page's visible text (WKFindResult only says whether there is one). Nil for a PDF, whose
+    /// text only WebKit has.
+    func countMatches(of text: String, caseSensitive: Bool, completion: @escaping @MainActor (Int?) -> Void) {
         guard !text.isEmpty else { return completion(0) }
+        guard !isShowingPDF else { return completion(nil) }
         callInAereWorld("""
             const haystack = caseSensitive ? (document.body ? document.body.innerText : '')
                                            : (document.body ? document.body.innerText : '').toLocaleLowerCase();
@@ -2041,7 +2067,10 @@ extension WebKitTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
-        if navigationResponse.isForMainFrame { textFileURL = nil }
+        if navigationResponse.isForMainFrame {
+            textFileURL = nil
+            arrivingPageType = navigationResponse.response.mimeType
+        }
         // (M18) In an agent-controlled tab a response that would become a download asks the gate (downloads ask).
         if AgentNavigationHooks.applies(to: self), Self.becomesDownload(navigationResponse) {
             // (2026-12-22) A text file the agent opened on a site it may read (a CSV export) is shown, not saved.
@@ -2199,6 +2228,7 @@ extension WebKitTab: WKNavigationDelegate {
         }
         state.navigationFailure = nil
         state.isCrashed = false
+        arrivingPageType = nil
         allowedLoadWaitsSince = nil
         privacyNavigation.note("start")
         // Stopped before it could start. What the user asked for since then has forgotten the stop.
@@ -2209,6 +2239,7 @@ extension WebKitTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         // (Sign-in Slip) The headed first page committed without a redirect: nothing left to strip.
         firstLoadHeaderNames = []
+        (pageType, arrivingPageType) = (arrivingPageType, nil)
         grantedOrigins = [:]
         state.navigationFailure = nil
         if isRestoringSession { restoreDidCommit = true }
@@ -2424,10 +2455,11 @@ extension WebKitTab: WKUIDelegate {
             requestPeek(url)
             return nil
         }
+        let isPersons = consumeMenuOpen() || PopupBlocker.isUserInitiated(navigationAction, in: webView)
         // (2026-12-10 round 2) A window the page opens on its own needs the site's permission (`PopupBlocker`).
         if !consumeOpenOncePopup(navigationAction.request.url) {
             let decision = PopupBlocker.decide(
-                userInitiated: PopupBlocker.isUserInitiated(navigationAction, in: webView),
+                userInitiated: isPersons,
                 answer: PopupSiteSettings.current.answer(profile: profile, url: popupPageURL))
             switch decision {
             case .userInitiated: break
@@ -2450,12 +2482,12 @@ extension WebKitTab: WKUIDelegate {
         }
         if opensNewWindowsInPlace {
             // Peek / Little Arc have no tab strip: the new window's page replaces this one.
-            if PopupBlocker.isUserInitiated(navigationAction, in: webView) { downloadStarts.openedByPress() }
+            if isPersons { downloadStarts.openedByPress() }
             webView.load(navigationAction.request)
             return nil
         }
         let child = engine.makeRelatedTab(configuration: configuration, opener: self)
-        if PopupBlocker.isUserInitiated(navigationAction, in: webView) { child.downloadStarts.openedByPress() }
+        if isPersons { child.downloadStarts.openedByPress() }
         inheritAgentControl(to: child)
         // (Your Machines) Its first address may mean the other Mac this page comes from.
         if RemotePages.shared.site(of: webView.url) != nil { child.openedByPage = webView.url }

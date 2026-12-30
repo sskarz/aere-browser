@@ -226,6 +226,8 @@ final class SidebarView: FlippedDrawnView {
     var onDrop: ((UUID, SidebarDropTarget) -> Bool)?
     /// (2026-12-10) A shared-Space file (.html / .htm) dropped on the sidebar: the window reads it and previews it.
     var onDropSharedSpaceFile: ((URL) -> Bool)?
+    /// (Basics) A link dragged from a page or another app: it opens in a tab.
+    var onDropLink: ((URL) -> Void)?
     /// (Project Spaces, Front door) A folder dropped from Finder: on a Space's dot (its id) or anywhere else (nil).
     var onDropProjectFolder: ((URL, UUID?) -> Bool)?
     /// (Review) Whether a dropped folder can become a project here (not in a private window, Agents on).
@@ -357,7 +359,7 @@ final class SidebarView: FlippedDrawnView {
         addSubview(dropIndicator)
         projectDropHint.isHidden = true
         addSubview(projectDropHint)
-        registerForDraggedTypes([.aereSidebarItem, .fileURL])
+        registerForDraggedTypes([.aereSidebarItem, .fileURL, .URL])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

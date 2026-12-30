@@ -466,6 +466,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 && self.workspace.canDrop(id, on: target, in: self.currentSpace, foreign: foreign)
         }
         sidebar.onDrop = { [weak self] id, target in self?.handleSidebarDrop(id, on: target) ?? false }
+        sidebar.onDropLink = { [weak self] url in
+            guard let self, !self.privateLock.isLocked else { return }
+            self.openTab(url: url)
+        }
         sidebar.onDropSharedSpaceFile = { [weak self] url in self?.openSharedSpace(file: url) ?? false }
         // (Project Spaces, Front door) A folder dragged in from Finder: a new project, or (on a Space's dot) that Space
         // becomes one.
@@ -521,6 +525,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         header.backButton.action = #selector(backAction)
         header.forwardButton.target = self
         header.forwardButton.action = #selector(forwardAction)
+        header.backButton.menuProvider = { [weak self] in self?.historyMenu(back: true) }
+        header.forwardButton.menuProvider = { [weak self] in self?.historyMenu(back: false) }
         header.reloadStopButton.target = self
         header.reloadStopButton.action = #selector(reloadStopAction)
 
@@ -1123,6 +1129,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// ⌘F: opens the find bar on the focused tab (or focuses it again, text selected).
     func showFind() {
         guard let tab = selectedTab as? WebKitTab, tab.isLoaded else { return AereSound.beep() }
+        commandBar.dismiss()  // (Basics) ⌘F with the address bar open
         leaveLibrary()
         rootView.showFindBar(findSession.bar)
         findSession.retarget(tab)
@@ -3371,6 +3378,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     @objc private func toggleSidebarAction() { toggleSidebar() }
     @objc private func backAction() { selectedTab?.goBack() }
     @objc private func forwardAction() { selectedTab?.goForward() }
+
+    /// (Basics) A right-click on Back or Forward: the pages of this tab in that direction, the nearest first.
+    func historyMenu(back: Bool) -> NSMenu? {
+        guard let tab = selectedTab as? WebKitTab, let list = tab.webView?.backForwardList else { return nil }
+        let items = (back ? Array(list.backList.reversed()) : list.forwardList).prefix(15)
+        guard !items.isEmpty else { return nil }
+        let menu = NSMenu()
+        for (index, item) in items.enumerated() {
+            let title = item.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            menu.addAction(title.isEmpty ? item.url.absoluteString : String(title.prefix(80)),
+                           "aere.menu.\(back ? "back" : "forward").\(index)") { [weak tab] in tab?.go(to: item) }
+        }
+        return menu
+    }
 
     @objc private func reloadStopAction() {
         guard let tab = selectedTab else { return }

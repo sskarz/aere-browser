@@ -16,7 +16,16 @@ Printing is in [printing.md](printing.md), downloads in [downloads-menu.md](down
 | ⌘-click, middle click, ⇧-click in a frame | As on the page itself, but only for a press WebKit saw | `WebKitTab.mayLeaveItsFrame` |
 | Right-click ▸ Search with … | The person's search engine, in a new tab. WebKit's own asks macOS, which opens the Mac's default browser | `decorateWebKitItems`, `selectedText` |
 | Right-click ▸ Copy Image Address | For http and https pictures | `contextImageURL` |
-| Right-click ▸ Open … in New Tab | WebKit says "New Window"; it has always been a tab here | `decorateWebKitItems` |
+| Right-click ▸ Open … in New Tab | WebKit says "New Window"; it has always been a tab here. WebKit asks for it as if the page had opened a window by itself, so it was held back as a pop-up; now the choice lets that one window through, for two seconds | `decorateWebKitItems`, `WebKitTab.noteOpenedFromMenu` |
+| Esc stops a page that is loading | Only when the page had no use for the key | `BrowserWindow.stopsLoading` |
+| Right-click on Back or Forward | The tab's pages in that direction, the nearest first, 15 at most | `historyMenu(back:)` |
+| ⌘Return and ⌥Return in the address bar | Open in a new tab. ⌥Return on an artifact still opens it beside the chat | `CommandBarController.commitSelection(inNewTab:)` |
+| Paste and Match Style ⇧⌥⌘V | Whatever has the caret pastes without the text's look | `BrowserCommands` |
+| A link dragged to the sidebar | Opens in a tab. Web addresses only | `SidebarView.droppedLink` |
+| ⇧⌘T with no window open | Opens the window again; its tabs belong to the Space | `AereAppController.perform` |
+| Save Page As… on a PDF | The PDF itself, through Downloads, from the cache where it is still there. It asks where, whatever the setting says. Before, it was a web archive nothing could open | `savePageAs`, `DownloadCenter.savePage` |
+| Find in a PDF | "Found" or "No matches": WebKit doesn't say how many. Before, it always said "No matches" | `FindSession.isUncounted` |
+| Quitting while something downloads | It is paused first and waits in the list for the next launch. Before, a cut-off file stayed under its real name, in no list. A download that can't be asked for again, or of a private window, is cancelled and leaves nothing. The quit waits for this, 3 seconds at most | `DownloadCenter.stopForQuit`, `AereAppDelegate.putDownloadsAway` |
 | Misspelled words are underlined while typing | WebKit's own switch, on unless the person turned it off (Edit ▸ Spelling and Grammar) | `WebKitTabEngine.registerPageDefaults` |
 | Save in the bar of an open PDF | A download like any other: list, notice, folder or "Ask where to save" | `_webView:saveDataToFile:…`, `DownloadCenter.save` |
 | A site asks where you are | The same card as for the camera. On macOS 26 every site was refused before | `_webView:requestGeolocationPermissionForOrigin:…` |
@@ -31,4 +40,4 @@ Printing is in [printing.md](printing.md), downloads in [downloads-menu.md](down
 
 ## Tests
 
-`BrowserBasicsUnitTests` (keys, buttons, files, the words that are searched), `DownloadListUnitTests` (a PDF's Save), `BrowserShellE2ETests+Basics` (all of it in a real window), `ShortcutsE2ETests` (the menus).
+`BrowserBasicsUnitTests` (keys, buttons, files, the words that are searched), `DownloadListUnitTests` (a PDF's Save), `BrowserShellE2ETests+Basics` (most of it in a real window), `testQuittingPausesWhatIsDownloading`, `ShortcutsE2ETests` (the menus).

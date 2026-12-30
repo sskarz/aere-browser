@@ -38,11 +38,7 @@ final class ExtensionToolbarButton: ScribbleIconButton {
         }
     }
     var badgeIsUnread = false { didSet { if badgeIsUnread != oldValue { needsDisplay = true } } }
-    /// (2026-12-09) Right click (or control-click): Manage / Disable / Remove, as Zen's toolbar icons.
-    var menuProvider: (() -> NSMenu?)?
-
-    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() ?? super.menu(for: event) }
-
+    /// (2026-12-09) Right click (or control-click): Manage / Disable / Remove, as Zen's toolbar icons (`menuProvider`).
     override func rightMouseDown(with event: NSEvent) {
         guard let menu = menuProvider?() else { return super.rightMouseDown(with: event) }
         NSMenu.popUpContextMenu(menu, with: event, for: self)
