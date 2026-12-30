@@ -226,7 +226,8 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
     func testALostLineChangesNothingAgentsAreTold() throws {
         let line = try XCTUnwrap(work.line)
         XCTAssertTrue(line.hasPrefix("The person's other Macs, by ssh: mac-mini. "), line)
-        XCTAssertLessThan(line.count, 260)
+        // (Without the place of the program, which is long in a test.)
+        XCTAssertLessThan(line.replacingOccurrences(of: AgentMachineWork.program.path, with: "").count, 200)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: AgentMachineWork.program.path)[.posixPermissions] as? Int, 0o700)
         mac.says(isConnected: false)
         XCTAssertEqual(work.line, line)
