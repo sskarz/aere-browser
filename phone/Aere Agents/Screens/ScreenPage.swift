@@ -157,8 +157,10 @@ struct ScreenPage: View {
     }
 
     private func paste() {
-        // (iOS asks the person here, where it does.)
-        guard let text = UIPasteboard.general.string, screen.fingers.paste(text) else { return screen.gate.problem = "There is no text to paste." }
+        guard UIPasteboard.general.hasStrings else { return screen.gate.problem = "There is no text to paste." }
+        // (iOS asks the person here, where it does. After a no there is nothing to say that they don't know.)
+        guard let text = UIPasteboard.general.string else { return }
+        if !screen.fingers.paste(text) { screen.gate.problem = text.isEmpty ? "There is no text to paste." : "That is too much text to paste." }
     }
 
     private func copied(_ text: String?) {

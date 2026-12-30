@@ -96,7 +96,9 @@ final class ScreenView: UIView, UIScrollViewDelegate {
     private let scroll = UIScrollView(), picture = UIView()
     private let touch: ScreenTouch, keyboard: ScreenKeyboard
     private let twice = UITapGestureRecognizer()
-    private var isInUse = false, isClose = false
+    private var isInUse = false, isClose = false, isWriting = false
+    /// It came closer by itself, for the keyboard.
+    private var cameCloser = false
     private var saying: Task<Void, Never>?
     /// At its smallest: as large as fits.
     private var fitted = CGSize.zero
@@ -149,6 +151,7 @@ final class ScreenView: UIView, UIScrollViewDelegate {
             picture.accessibilityTraits = isInUse ? .allowsDirectInteraction : .image
             followFingers()
         }
+        self.isWriting = isWriting
         keyboard.follow(isInUse: isInUse, isWriting: isWriting, takesKeys: takesKeys)
     }
 
@@ -191,7 +194,21 @@ final class ScreenView: UIView, UIScrollViewDelegate {
     func clear() {
         canvas.clear()
         scroll.zoomScale = 1
+        cameCloser = false
         followZoom()
+    }
+
+    /// On a phone that lies on its side the keyboard leaves so little that nothing could be read: closer then, to where the person writes, and back.
+    private func followKeyboard() {
+        let isSmall = isInUse && isWriting && canvas.size != nil && fitted.width < bounds.width * 0.45
+        guard isSmall != cameCloser else { return }
+        let isAll = scroll.zoomScale < 1.05
+        // (Close already, by the person's own fingers.)
+        guard !isSmall || isAll else { return }
+        cameCloser = isSmall
+        guard isSmall == isAll else { return }
+        let pointer = screen.fingers.pointer
+        zoom(at: CGPoint(x: pointer.x * fitted.width, y: pointer.y * fitted.height), times: bounds.width / max(fitted.width, 1))
     }
 
     private func followZoom() {
@@ -220,6 +237,7 @@ final class ScreenView: UIView, UIScrollViewDelegate {
             try? await Task.sleep(for: .milliseconds(300))
             guard let self else { return }
             saying = nil
+            followKeyboard()
             sayRoom()
         }
     }
@@ -289,7 +307,7 @@ final class ScreenView: UIView, UIScrollViewDelegate {
 
     @objc private func tappedTwice(_ tap: UITapGestureRecognizer) { zoom(at: tap.location(in: picture)) }
 
-    private func zoom(at point: CGPoint) {
+    private func zoom(at point: CGPoint, times: CGFloat = 2.5) {
         let isCalm = UIAccessibility.isReduceMotionEnabled
         // (Without a motion iOS doesn't say when it is through.)
         defer {
@@ -299,7 +317,7 @@ final class ScreenView: UIView, UIScrollViewDelegate {
             }
         }
         guard scroll.zoomScale < 1.05 else { return scroll.setZoomScale(1, animated: !isCalm) }
-        let times: CGFloat = 2.5, size = CGSize(width: bounds.width / times, height: bounds.height / times)
+        let times = min(times, scroll.maximumZoomScale), size = CGSize(width: bounds.width / times, height: bounds.height / times)
         scroll.zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: !isCalm)
     }
 }

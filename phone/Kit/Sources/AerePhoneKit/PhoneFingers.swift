@@ -35,7 +35,10 @@ public final class PhoneFingers {
     /// Those drawn on the phone, held for what comes next.
     private let modifiers = PhoneModifiers()
     public var held: RemoteModifiers { modifiers.held }
-    @ObservationIgnored private let say: (RemoteHand) -> Void
+    @ObservationIgnored private let send: (RemoteHand) -> Void
+    /// What the phone's keyboard writes in.
+    @ObservationIgnored public private(set) var typing = PhoneTyping()
+    @ObservationIgnored private var isTyping = false
     /// Down on a real keyboard, by its own numbers.
     @ObservationIgnored private var keys: Set<Int> = []
     @ObservationIgnored private var modifierKeys: Set<Int> = []
@@ -53,7 +56,13 @@ public final class PhoneFingers {
     /// The button is down there.
     @ObservationIgnored private var dragged: RemotePoint?
 
-    init(say: @escaping (RemoteHand) -> Void) { self.say = say }
+    init(say: @escaping (RemoteHand) -> Void) { send = say }
+
+    /// Whatever isn't more of the same writing may have put that Mac's cursor somewhere else.
+    private func say(_ hand: RemoteHand) {
+        if !isTyping { typing.forget() }
+        send(hand)
+    }
 
     private func move(_ place: RemotePoint) {
         pointer = place
@@ -184,6 +193,17 @@ public final class PhoneFingers {
         }
     }
 
+    /// The phone's keyboard puts this in the place of that much of what it wrote (`PhoneTyping`).
+    public func write(_ text: String, in range: Range<Int>) {
+        // (With ⌘ it is no writing.)
+        guard held.isEmpty else { return text.isEmpty ? press(.delete) : type(text) }
+        let (deletes, letters) = typing.change(range, to: text)
+        isTyping = true
+        defer { isTyping = false }
+        for _ in 0..<deletes { press(.delete) }
+        type(letters)
+    }
+
     /// A key of a real keyboard, by the number that every keyboard has for it (USB HID). False: that Mac has none like it.
     @discardableResult
     public func key(_ usage: Int, isDown: Bool, hasCaps: Bool = false) -> Bool {
@@ -228,6 +248,7 @@ public final class PhoneFingers {
     /// The keyboard is somebody else's now, or nobody looks any more.
     public func letGoOfAll() {
         repeating?.cancel()
+        typing.forget()
         drop()
         for usage in keys.sorted() { if let key = Self.macKeys[usage] { say(.key(key, isDown: false)) } }
         (keys, modifierKeys, hasCaps, lastTap) = ([], [], false, nil)
@@ -239,6 +260,7 @@ public final class PhoneFingers {
     func startOver() {
         repeating?.cancel()
         (keys, modifierKeys, told, hasCaps, lastTap, dragged) = ([], [], [], false, nil, nil)
+        typing.forget()
         modifiers.reset()
     }
 

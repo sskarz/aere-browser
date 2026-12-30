@@ -138,6 +138,51 @@ final class PhoneFingersTests: XCTestCase {
         XCTAssertTrue(parts.allSatisfy { $0.count <= RemoteHand.maxText && $0.utf8.count <= 4_000 })
     }
 
+    /// iOS changes a text; that Mac gets keys.
+    @MainActor func testThePhonesKeyboardWritesInAText() async throws {
+        let (fingers, heard) = fingers(), delete: [RemoteHand] = [.key(51, isDown: true), .key(51, isDown: false)]
+        func end() -> Range<Int> { fingers.typing.length..<fingers.typing.length }
+        func back(_ letters: Int) -> Range<Int> { fingers.typing.length - letters..<fingers.typing.length }
+
+        // Held down, ⌫ never comes to an end, one letter at a time.
+        for _ in 0..<60 { fingers.write("", in: fingers.typing.last) }
+        XCTAssertEqual(heard(), Array(repeating: delete, count: 60).flatMap { $0 })
+        fingers.write("", in: back(9))
+        XCTAssertEqual(heard(), delete, "a whole word of what it doesn't know is one too")
+
+        for letter in ["h", "i", " "] { fingers.write(letter, in: end()) }
+        XCTAssertEqual(heard(), [.text("h"), .text("i"), .text(" ")])
+        fingers.write(". ", in: back(1))
+        XCTAssertEqual(heard(), delete + [.text(". ")])
+
+        // Somebody speaks, and it is understood better.
+        fingers.write("wreck a nice", in: end())
+        _ = heard()
+        fingers.write("wrecked", in: back(12))
+        XCTAssertEqual(heard(), Array(repeating: delete, count: 7).flatMap { $0 } + [.text("ed")])
+        fingers.write("👩‍👩‍👧‍👦", in: end())
+        _ = heard()
+        fingers.write("", in: fingers.typing.last)
+        XCTAssertEqual(heard(), delete, "one letter is one, however long")
+        XCTAssertTrue(fingers.typing.text.hasSuffix("xhi. wrecked"))
+
+        // Somewhere else, and nothing of it is there to be taken back.
+        fingers.press(.left)
+        XCTAssertEqual(fingers.typing, PhoneTyping())
+        fingers.write("a", in: end())
+        fingers.tap(.init(0.2, 0.2), finger: .zero)
+        XCTAssertEqual(fingers.typing, PhoneTyping())
+        fingers.write("ls", in: end())
+        fingers.write("\n", in: end())
+        XCTAssertEqual(fingers.typing, PhoneTyping())
+        _ = heard()
+
+        fingers.hold(.command)
+        fingers.write("z", in: end())
+        XCTAssertEqual(heard(), [.modifiers(.command), .letter("z"), .modifiers([])])
+        XCTAssertEqual(fingers.typing, PhoneTyping())
+    }
+
     @MainActor func testARealKeyboard() async throws {
         let (fingers, heard) = fingers()
         XCTAssertTrue(fingers.key(0x04, isDown: true))

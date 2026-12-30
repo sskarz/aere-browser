@@ -251,8 +251,8 @@ private final class ScreenRoll: NSObject {
 
 // MARK: - Keys
 
-/// The phone's own keyboard, or a real one. Nothing of what is written is kept here: there is no text, only that Mac.
-final class ScreenKeyboard: UIView, UIKeyInput {
+/// The phone's own keyboard, or a real one. It writes in the little text of `PhoneTyping`, whose cursor always is at the end.
+final class ScreenKeyboard: UIView, UITextInput {
     private let fingers: PhoneFingers
     private var isInUse = false, isWriting = false
     private var observers: [NSObjectProtocol] = []
@@ -304,6 +304,7 @@ final class ScreenKeyboard: UIView, UIKeyInput {
     @discardableResult override func resignFirstResponder() -> Bool {
         let isOver = super.resignFirstResponder()
         if isOver {
+            (draft, chosen) = ("", nil)
             fingers.letGoOfAll()
             if fingers.isWriting { fingers.isWriting = false }
         }
@@ -313,8 +314,95 @@ final class ScreenKeyboard: UIView, UIKeyInput {
     // MARK: Written
 
     var hasText: Bool { true }
-    func insertText(_ text: String) { fingers.type(text) }
-    func deleteBackward() { fingers.press(.delete) }
+    /// Not a word yet (Pinyin): that Mac gets it when it is one.
+    private var draft = ""
+    /// What iOS is about to put something else in the place of.
+    private var chosen: Range<Int>?
+    private var all: String { fingers.typing.text + draft }
+    private var end: Int { all.utf16.count }
+
+    func insertText(_ text: String) {
+        draft = ""
+        write(text, in: chosen ?? fingers.typing.length..<fingers.typing.length)
+    }
+    func deleteBackward() {
+        if !draft.isEmpty { draft.removeLast() } else { write("", in: chosen ?? fingers.typing.last) }
+    }
+    private func write(_ text: String, in range: Range<Int>) {
+        chosen = nil
+        fingers.write(text, in: range)
+    }
+
+    /// Places in it are numbers, in UTF-16.
+    private final class Place: UITextPosition {
+        let at: Int
+        init(_ at: Int) { self.at = at }
+    }
+    private final class Stretch: UITextRange {
+        let range: Range<Int>
+        init(_ range: Range<Int>) { self.range = range }
+        override var start: UITextPosition { Place(range.lowerBound) }
+        override var end: UITextPosition { Place(range.upperBound) }
+        override var isEmpty: Bool { range.isEmpty }
+    }
+    private func at(_ place: UITextPosition) -> Int { min((place as? Place)?.at ?? end, end) }
+    private func range(_ stretch: UITextRange) -> Range<Int> {
+        let start = at(stretch.start)
+        return start..<max(start, at(stretch.end))
+    }
+
+    func text(in range: UITextRange) -> String? {
+        let range = self.range(range)
+        return (all as NSString).substring(with: NSRange(location: range.lowerBound, length: range.count))
+    }
+    func replace(_ range: UITextRange, withText text: String) {
+        draft = ""
+        write(text, in: self.range(range))
+    }
+    /// The cursor can't be elsewhere: where that Mac's is, is that Mac's.
+    var selectedTextRange: UITextRange? {
+        get { Stretch(chosen ?? end..<end) }
+        set { chosen = newValue.map(range).flatMap { $0.isEmpty ? nil : $0 } }
+    }
+    var markedTextRange: UITextRange? { draft.isEmpty ? nil : Stretch(fingers.typing.length..<end) }
+    var markedTextStyle: [NSAttributedString.Key: Any]?
+    func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        // (Over words that were chosen for it.)
+        if draft.isEmpty, let chosen { write("", in: chosen) }
+        draft = markedText ?? ""
+    }
+    func unmarkText() { if !draft.isEmpty { insertText(draft) } }
+
+    var beginningOfDocument: UITextPosition { Place(0) }
+    var endOfDocument: UITextPosition { Place(end) }
+    func textRange(from: UITextPosition, to: UITextPosition) -> UITextRange? { Stretch(min(at(from), at(to))..<max(at(from), at(to))) }
+    func position(from: UITextPosition, offset: Int) -> UITextPosition? {
+        let place = at(from) + offset
+        return (0...end).contains(place) ? Place(place) : nil
+    }
+    func position(from: UITextPosition, in direction: UITextLayoutDirection, offset: Int) -> UITextPosition? {
+        switch direction {
+        case .left: position(from: from, offset: -offset)
+        case .right: position(from: from, offset: offset)
+        default: nil
+        }
+    }
+    func compare(_ position: UITextPosition, to other: UITextPosition) -> ComparisonResult { at(position) < at(other) ? .orderedAscending : at(position) > at(other) ? .orderedDescending : .orderedSame }
+    func offset(from: UITextPosition, to: UITextPosition) -> Int { at(to) - at(from) }
+    weak var inputDelegate: (any UITextInputDelegate)?
+    private(set) lazy var tokenizer: any UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
+
+    // Nobody sees it: every place is the same.
+    func position(within range: UITextRange, farthestIn direction: UITextLayoutDirection) -> UITextPosition? { direction == .left || direction == .up ? range.start : range.end }
+    func characterRange(byExtending position: UITextPosition, in direction: UITextLayoutDirection) -> UITextRange? { nil }
+    func baseWritingDirection(for position: UITextPosition, in direction: UITextStorageDirection) -> NSWritingDirection { .natural }
+    func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
+    func firstRect(for range: UITextRange) -> CGRect { bounds }
+    func caretRect(for position: UITextPosition) -> CGRect { bounds }
+    func selectionRects(for range: UITextRange) -> [UITextSelectionRect] { [] }
+    func closestPosition(to point: CGPoint) -> UITextPosition? { endOfDocument }
+    func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? { range.end }
+    func characterRange(at point: CGPoint) -> UITextRange? { nil }
 
     // It is written as it is: that Mac corrects by itself what it corrects.
     var autocorrectionType = UITextAutocorrectionType.no

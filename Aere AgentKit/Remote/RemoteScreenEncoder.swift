@@ -17,6 +17,8 @@ nonisolated public final class RemoteScreenEncoder {
     private var session: VTCompressionSession?
     private var size = RemoteScreenSize(0, 0)
     private var needsWhole = true
+    /// It keeps a picture until the next one comes, unless it is told that there is none.
+    private var holdsBack = false
     private var lastTime = CMTime.zero
     /// Bits in a second.
     public var rate: Double { didSet { if let session { setRate(session) } } }
@@ -45,7 +47,10 @@ nonisolated public final class RemoteScreenEncoder {
         let status = VTCompressionSessionEncodeFrame(session, imageBuffer: pixels, presentationTimeStamp: time, duration: .invalid, frameProperties: options, infoFlagsOut: nil) { status, _, sample in
             done(status == noErr ? sample.flatMap { Self.picture($0, now) } : nil)
         }
-        if status == noErr { needsWhole = false } else {
+        if status == noErr {
+            needsWhole = false
+            if holdsBack { VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid) }
+        } else {
             // (After sleep the hardware wants a new one.)
             drop()
             done(nil)
@@ -61,8 +66,10 @@ nonisolated public final class RemoteScreenEncoder {
                                                     imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &session)
             return status == noErr ? session : nil
         }
-        // One without delay; a virtual Mac has none.
-        guard let session = made([kVTVideoEncoderSpecification_EnableLowLatencyRateControl: kCFBooleanTrue as Any] as CFDictionary) ?? made(nil) else { return }
+        // One without delay; a virtual Mac has none, and no iPhone in the Simulator.
+        let quick = made([kVTVideoEncoderSpecification_EnableLowLatencyRateControl: kCFBooleanTrue as Any] as CFDictionary)
+        guard let session = quick ?? made(nil) else { return }
+        holdsBack = quick == nil
         func set(_ key: CFString, _ value: CFTypeRef) { VTSessionSetProperty(session, key: key, value: value) }
         set(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
         set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
