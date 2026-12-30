@@ -929,8 +929,13 @@ extension AgentPaneMenuView: NSTextFieldDelegate {
 /// Catches a click outside the open menu (closes it). Clear; covers the pane under the menu.
 final class AgentPaneMenuShield: NSView {
     var onClick: (() -> Void)?
+    /// The open menu may be shorter than the one it took the place of: the second press of a double click there lands here.
+    var isUnderATakenPlace = false
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseDown(with event: NSEvent) {
+        if isUnderATakenPlace, event.clickCount > 1 { return }
+        onClick?()
+    }
     override func mouseUp(with event: NSEvent) {}
     override var mouseDownCanMoveWindow: Bool { false }
 }

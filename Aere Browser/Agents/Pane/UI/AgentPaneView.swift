@@ -605,6 +605,7 @@ final class AgentPaneView: ScribbleDrawnView {
         popUpMenu = newMenu
         menuAnchor = anchor
         menuShield.frame = bounds
+        menuShield.isUnderATakenPlace = replaced != nil
         if replaced != nil {
             addSubview(menuShield, positioned: .below, relativeTo: newMenu)
         } else {

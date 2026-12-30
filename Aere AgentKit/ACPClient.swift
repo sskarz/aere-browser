@@ -470,6 +470,8 @@ public actor ACPClient: AgentChatClient {
             do {
                 object = try await sessionCall("session/resume", params.merging(["sessionId": earlier]) { $1 })?.object ?? [:]
             } catch {
+                // (Only a refusal: one that is just slow would have the folder in its beginning, for good.)
+                if case AgentChatError.timedOut = error { throw error }
                 guard !isSessionWritten else { throw error }
                 goesOn = false
             }
