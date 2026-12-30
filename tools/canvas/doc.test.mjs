@@ -69,6 +69,12 @@ test('Two changes in one paragraph, and its lines still end where they did', asy
   assert.equal(await lab.text(), doc.replace('The sale runs', 'Note: The sale runs').replace('Every kettle', 'Every kettles').replace('by a fifth.', 'by a fifth. Tell Ana.'));
 });
 
+test('A sign that is only a word never begins a line of its own', async (lab) => {
+  await lab.mark('returns', 'after');
+  await lab.type(' only');
+  assert.equal(await lab.text(), 'A good start with - 3 returns only, all of them');
+}, simple('A good start with\n\\- 3 returns, all of them', '<p data-at="0-2">A good start with\n- 3 returns, all of them</p>\n'));
+
 test('Bold is one change, and code is typed as it is', async (lab) => {
   await lab.mark('by a fifth');
   await lab.key("ControlOrMeta+b");
@@ -77,6 +83,8 @@ test('Bold is one change, and code is typed as it is', async (lab) => {
   assert.equal(await lab.js(() => document.querySelector('main').spellcheck), true);
   await lab.mark('const off', 'after');
   assert.equal(await lab.js(() => document.querySelector('main').spellcheck), false);
+  await lab.page.locator('main.doc p').first().click();
+  assert.deepEqual(await lab.js(() => ['autocapitalize', 'autocorrect'].map((name) => document.querySelector('main').getAttribute(name))), ['sentences', 'on']);
 });
 
 test('Every block is written as it can be read', async (lab) => {

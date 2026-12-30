@@ -208,7 +208,8 @@ const DocText = (() => {
     parts.forEach(([, lead, body], i) => {
       leads.push(lead);
       if (!body) return;
-      const next = count ? to(count) : 0, after = count ? to(count - 1) + 1 : 0, at = next >= 0 ? next : words[after] && !/^([-+*]$|[#>|`~]|\p{N}+[.)]$)/u.test(words[after][0]) ? after : 0, isSpaced = i > 0 && parts[i - 1][3].length > 1;
+      // (Not before a word that is a sign there: `- `, `# `, `1. `.)
+      const found = count ? to(count) : 0, next = found > 0 && /^([-+*]|#{1,6}|\p{N}+[.)])$|^>/u.test(words[found][0]) ? -1 : found, after = count ? to(count - 1) + 1 : 0, at = next >= 0 ? next : words[after] && !/^([-+*]$|[#>|`~]|\p{N}+[.)]$)/u.test(words[after][0]) ? after : 0, isSpaced = i > 0 && parts[i - 1][3].length > 1;
       if (at > 0 || !count) begins.set(at, { leads, isSpaced });
       count += split(body).length;
       leads = [];
@@ -943,13 +944,14 @@ const DocText = (() => {
 
   let isHeld = false, waiting = 0, picked = '';
   /// What is marked, told and shown.
+  /// Capitals and corrections, as in any text; code is typed as it is.
+  const helps = (isOn) => { if (main.spellcheck === isOn) return; main.spellcheck = isOn; main.setAttribute('autocapitalize', isOn ? 'sentences' : 'off'); main.setAttribute('autocorrect', isOn ? 'on' : 'off'); };
   const look = () => {
     cancelAnimationFrame(waiting);
     waiting = requestAnimationFrame(() => {
       draw();
-      // (Code is typed as it is: no capitals, no corrections.)
-      const at = range()?.startContainer, isCode = !!(at?.nodeType === 3 ? at.parentElement : at)?.closest('pre, code');
-      if (main.spellcheck === isCode) { main.spellcheck = !isCode; main.setAttribute('autocapitalize', isCode ? 'off' : 'sentences'); }
+      const at = range()?.startContainer;
+      helps(!(at?.nodeType === 3 ? at.parentElement : at)?.closest('pre, code'));
       if (isHeld || link.isOpen) return;
       const part = canEdit && range() && !selection.isCollapsed && selection.toString().trim() ? partNow() : null, now = JSON.stringify(part);
       if (now === picked) return;
@@ -959,7 +961,8 @@ const DocText = (() => {
     });
   };
   document.addEventListener('selectionchange', () => { if (burst && Date.now() - lastKey > 60) burst = null; look(); });
-  main.addEventListener('pointerdown', (event) => { if (event.pointerType === 'mouse') isHeld = true; closeMenu(); });
+  // (An iPhone asks how words are typed once, as its keyboard comes.)
+  main.addEventListener('pointerdown', (event) => { if (event.pointerType === 'mouse') isHeld = true; closeMenu(); if (canEdit) helps(!event.target.closest('pre, code')); });
   for (const name of ['pointerup', 'pointercancel', 'blur']) addEventListener(name, () => { if (isHeld) { isHeld = false; look(); } }, true);
   document.addEventListener('pointerdown', (event) => { if (!menu.contains(event.target) && !bar.contains(event.target)) closeMenu(); });
   main.addEventListener('focusin', look);
@@ -975,7 +978,7 @@ const DocText = (() => {
     for (const box of main.querySelectorAll('input[type=checkbox]')) { box.disabled = !canEdit; box.contentEditable = 'false'; if (box.nextSibling?.nodeType === 3) box.nextSibling.data = box.nextSibling.data.trimStart(); }
     for (const el of main.querySelectorAll('figure')) el.contentEditable = 'false';
     main.contentEditable = String(canEdit);
-    main.spellcheck = true;
+    helps(true);
     main.classList.toggle('typed', canEdit);
     if (canEdit && !main.firstElementChild) main.append(filled(make('p')));
     main.classList.toggle('blank', canEdit && main.children.length === 1 && main.firstElementChild.localName === 'p' && isEmpty([main.firstElementChild]));

@@ -730,6 +730,7 @@ test('slides: new, doubled, moved, deleted, and back', async (lab) => {
   assert.equal(await left(), stood);
   await lab.page.waitForTimeout(100);
   assert.ok(await drawn(), 'no small picture is empty');
+  assert.deepEqual(await lab.js(() => [...document.querySelectorAll('.thumb')].map((el) => el.dataset.slide)), await lab.js(() => canvas.design.frames.map((frame) => frame.id)));
   await lab.key(`${command}+z`);
   assert.equal(await left(), stood, 'still in sight');
 }, talk);

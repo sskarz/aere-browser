@@ -75,9 +75,9 @@ final class ArtifactSlidesUnitTests: XCTestCase {
 
         let url = scratch.appendingPathComponent("Shop.pptx")
         try await ArtifactExport.write(artifact, version: version, as: .powerPoint, webView: nil, to: url)
-        let file = try Data(contentsOf: url)
-        XCTAssertEqual(file.prefix(4), Data([0x50, 0x4B, 3, 4]))
-        for part in ["ppt/slides/slide3.xml", "<a:t>Prices</a:t>"] { XCTAssertNotNil(file.range(of: Data(part.utf8)), part) }
+        let files = try SlidesFileUnitTests.files(try Data(contentsOf: url))
+        XCTAssertNotNil(files["ppt/slides/slide3.xml"])
+        XCTAssertTrue(files.values.contains { $0.range(of: Data("<a:t>Prices</a:t>".utf8)) != nil })
     }
 
     // MARK: Presenting

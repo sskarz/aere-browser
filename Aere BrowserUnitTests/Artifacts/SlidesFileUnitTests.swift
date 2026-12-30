@@ -15,7 +15,7 @@ import XCTest
 
 final class SlidesFileUnitTests: XCTestCase {
     /// The files in a ZIP, by its list at the end.
-    private func files(_ zip: Data) throws -> [String: Data] {
+    static func files(_ zip: Data) throws -> [String: Data] {
         func number(_ at: Int, _ bytes: Int) -> Int { (0..<bytes).reduce(0) { $0 | Int(zip[at + $1]) << (8 * $1) } }
         let end = zip.count - 22
         XCTAssertEqual(number(end, 4), 0x0605_4B50)
@@ -52,7 +52,7 @@ final class SlidesFileUnitTests: XCTestCase {
             .init(text: "Tea & <kettles>\u{0}\u{1F}", font: "\"Bricolage \\\"Grotesque\", serif", size: 68, isBold: true, colour: [18, 68, 63, 0.5], spacing: -1.36),
             .init(text: "\n"), .init(text: "“ü” 🍵", font: "system-ui", size: .nan, colour: [])])
         let picture = Data([1, 2, 3])
-        let all = try files(SlidesFile.powerPoint([.init(name: "A \"b\"", picture: picture, words: [words]), .init(name: "Two", picture: picture, words: [])], title: "Plan <1>"))
+        let all = try Self.files(SlidesFile.powerPoint([.init(name: "A \"b\"", picture: picture, words: [words]), .init(name: "Two", picture: picture, words: [])], title: "Plan <1>"))
         XCTAssertEqual(all["ppt/media/image2.png"], picture)
         for (name, data) in all where !name.hasSuffix(".png") { XCTAssertTrue(XMLParser(data: data).parse(), name) }
 

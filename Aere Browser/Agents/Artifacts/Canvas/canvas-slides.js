@@ -124,6 +124,8 @@
     ];
   };
 
+  /// (A frame that is put elsewhere in the page loads anew, empty: it is drawn again.)
+  const put = (thumb, k) => { rail.insertBefore(thumb.el, rail.children[k] ?? null); thumb.page.view?.remove(); thumb.page.view = null; thumb.shown = null; };
   const drawThumb = (frame, k) => {
     let thumb = thumbs.get(frame.id);
     if (!thumb) {
@@ -137,8 +139,10 @@
       thumbs.set(frame.id, thumb);
     }
     const { el, page, small } = thumb, isOn = frame.id === it.slide, text = it.files[frame.file], count = it.comments.filter((comment) => comment.frame === frame.id).length;
-    // (A frame that is put elsewhere in the page loads anew, empty: it is drawn again.)
-    if (rail.children[k] !== el) { rail.insertBefore(el, rail.children[k] ?? null); page.view?.remove(); page.view = null; thumb.shown = null; }
+    // (A slide that went down the row goes there itself, not all the others up.)
+    const there = rail.children[k];
+    if (there && there !== el && rail.children[k + 1] === el) { there.remove(); put(thumbs.get(there.dataset.slide), it.design.frames.findIndex(({ id }) => id === there.dataset.slide)); }
+    if (rail.children[k] !== el) put(thumb, k);
     thumb.number.textContent = String(k + 1);
     el.dataset.id = `slide.${k + 1}`;
     el.setAttribute('aria-label', `Slide ${k + 1}, ${frame.name}`);
