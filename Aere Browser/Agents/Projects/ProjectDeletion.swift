@@ -176,7 +176,7 @@ enum ProjectDeletion {
         return now
     }
 
-    private static func threadKeys(in projectID: UUID) -> Set<UUID> {
+    static func threadKeys(in projectID: UUID) -> Set<UUID> {
         Set(liveThreads(in: projectID).map(\.projectKey)).union(shownRecords(in: projectID).filter { $0.role == .thread }.map(\.key))
     }
 

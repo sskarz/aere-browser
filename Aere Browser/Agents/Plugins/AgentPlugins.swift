@@ -133,8 +133,6 @@ nonisolated extension AgentPluginsHarness {
 }
 
 nonisolated enum AgentPluginRules {
-    /// The agents that take marketplaces of the person's own.
-    static func takesMarketplaces(_ kind: AgentPaneAgentKind) -> Bool { [.claude, .codex].contains(kind) }
     /// The agents with a marketplace; OpenCode's plugins are npm modules.
     static func hasMarketplace(_ kind: AgentPaneAgentKind) -> Bool { [.claude, .codex, .antigravity].contains(kind) }
 

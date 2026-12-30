@@ -18,6 +18,8 @@ import Darwin
 nonisolated struct RemoteAllowedDevice: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var name: String
+    /// What it was called when it was let in, where it has another name now.
+    var firstName: String?
     var allowedAt: Date
     var lastSeen: Date?
     /// `RemoteIdentity.voucher(for:)`. Without a right one the device is asked about again.
@@ -31,7 +33,13 @@ nonisolated struct RemoteAllowedDevice: Codable, Equatable, Identifiable, Sendab
     /// Allowed here, while its own person hasn't said yes yet (`RemoteHost.unconfirmed`). Aere may have ended in between: then it is as if
     /// nobody had asked.
     var isUnconfirmed: Bool?
+    /// What it may do here besides the projects, and this Mac's word that its person said so (`RemoteHostGrants`). Nil: nothing.
+    var grants: RemoteGrants?
+    var grantVoucher: String?
+    /// When it last had a terminal or the screen here.
+    var lastUsed: Date?
 
+    var oldName: String? { firstName == name ? nil : firstName }
     var isPhone: Bool { kind != nil && kind != RemoteDeviceKind.mac.rawValue }
 }
 
@@ -66,7 +74,7 @@ final class RemoteHost {
 
         /// What an Allow lets it do.
         @MainActor var powers: String {
-            isPhone ? "It can then read and start chats, look through its folders, send messages, stop agents, answer their questions, sign agents in, update Aere and its agents, and change or delete projects and what agents made. Allowing something for good still happens only here."
+            isPhone ? "It can then read and start chats, look through its folders, send messages, stop agents, answer their questions, sign agents in, update Aere and its agents, and change or delete projects and what agents made. It can also allow agents things for good, choose how much they ask, and add or remove your API keys."
                 : isDirect ? "Each Mac can then open the other\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run there."
                 : "It can then open this Mac\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run here."
         }
@@ -127,17 +135,38 @@ final class RemoteHost {
     }
 
     var devices: [RemoteAllowedDevice] {
-        defaults.data(forKey: Self.devicesKey).flatMap { try? JSONDecoder().decode([RemoteAllowedDevice].self, from: $0) } ?? []
+        guard let data = defaults.data(forKey: Self.devicesKey) else { return [] }
+        // (Asked for at every piece of what a terminal writes.)
+        if let readDevices, readDevices.data == data { return readDevices.list }
+        let list = (try? JSONDecoder().decode([RemoteAllowedDevice].self, from: data)) ?? []
+        readDevices = (data, list)
+        return list
     }
+    private var readDevices: (data: Data, list: [RemoteAllowedDevice])?
 
     func setDevices(_ devices: [RemoteAllowedDevice]) {
         defaults.set(try? JSONEncoder().encode(devices), forKey: Self.devicesKey)
         RemoteHostAlerts.shared.follow()
         RemoteDirectCenter.shared.follow()
+        connections.forEach { $0.followGrants() }
         changed()
     }
 
+    /// A terminal opened, ended, or another program runs in it.
+    func terminalsChanged() { connections.forEach { $0.sayTerminals() } }
+
+    /// It used a terminal or the screen here until now.
+    func isUsed(by device: String) {
+        var list = devices
+        guard let index = list.firstIndex(where: { $0.id == device }) else { return }
+        list[index].lastUsed = Date()
+        setDevices(list)
+    }
+
     func isConnected(_ device: String) -> Bool { connections.contains { $0.device == device } }
+
+    /// It has a terminal or the screen open here now.
+    func isUsing(_ device: String) -> Bool { connections.contains { $0.device == device && $0.streams > 0 } }
 
     /// Whether the person here allowed that Mac: the list alone can be written by any program of this user.
     func isVouched(_ device: String, by identity: RemoteIdentity) -> Bool {
@@ -187,6 +216,7 @@ final class RemoteHost {
         RemoteHostFiles.shared.forget(device: device)
         RemoteHostSignIns.shared.stopAll(of: device)
         RemoteHostUpdates.shared.forget(device)
+        RemoteHostGrants.shared.forget(device)
     }
 
     func changed() {
@@ -334,6 +364,7 @@ final class RemoteHost {
 
     func endAll(_ why: RemoteEnding) {
         RemoteHostSignIns.shared.stopAll()
+        RemoteHostGrants.shared.endAll(isOver: why == .quitting || why == .agentsOff)
         for connection in connections { connection.end(why) }
         // (Quitting may be the restart they asked for.)
         if why != .quitting { RemoteHostUpdates.shared.forget() }
@@ -348,7 +379,12 @@ final class RemoteHost {
         var list = devices
         if let index = known(device, as: kind, on: connection) {
             list[index].lastSeen = Date()
-            list[index].name = name
+            if name != list[index].name {
+                // It says its name itself, and could take another device's: the one the person said yes to stays known (`oldName`).
+                let first = list[index].firstName ?? list[index].name
+                list[index].firstName = name == first ? nil : first
+                list[index].name = name
+            }
             if connection.isDirect { list[index].isDirect = true }
             if RemoteSetupHost.shared.hasOpenLink { mayRegister.insert(device) }
             // As what it was allowed.
@@ -414,6 +450,7 @@ final class RemoteHost {
         }
         // It was a Mac here until now: what it had as one ends.
         if asking.isPhone, devices.contains(where: { $0.id == asking.device && !$0.isPhone }) { remove(asking.device) }
+        let wasHere = devices.contains { $0.id == asking.device }
         var list = devices.filter { $0.id != asking.device }
         list.append(RemoteAllowedDevice(id: asking.device, name: asking.name, allowedAt: Date(), lastSeen: Date(),
                                         voucher: asking.connection.identity?.voucher(for: asking.device, kind: asking.isPhone ? .phone : .mac),
@@ -424,6 +461,8 @@ final class RemoteHost {
         if asking.usedSetupLink { mayRegister.insert(asking.device) }
         asking.connection.welcome(asking.device, isPhone: asking.isPhone)
         setDevices(list)
+        // It begins anew: a terminal it had goes with the yes to it.
+        if wasHere { RemoteHostGrants.shared.forget(asking.device) }
         return nil
     }
 
@@ -437,10 +476,12 @@ final class RemoteHost {
             settle()
             asking.connection.refuse(.tryLater)
         }
+        let wasHere = devices.contains { $0.id == device }
         var list = devices.filter { $0.id != device }
         list.append(RemoteAllowedDevice(id: device, name: name, allowedAt: Date(), lastSeen: Date(), voucher: identity.voucher(for: device), isDirect: true))
         RemoteReach.wasConnected()
         setDevices(list)
+        if wasHere { RemoteHostGrants.shared.forget(device) }
         return true
     }
 
@@ -457,6 +498,7 @@ final class RemoteHost {
 
     /// A window opened or closed: the question shows in one of those that are left.
     func windowsChanged() {
+        DispatchQueue.main.async { MainActor.assumeIsolated { RemoteHostGrants.shared.windowsChanged() } }
         guard asking != nil else { return }
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
@@ -473,11 +515,8 @@ final class RemoteHost {
     private func showCard() {
         // One that came in directly is on the Your Machines page while that is open, and here otherwise.
         guard let asking, shownCard == nil, !(asking.isDirect && RemoteDirectCenter.shared.isLooking) else { return }
-        let app = AereAppController.shared
         // Without a window the question waits in Settings and for `aere devices allow`; a window isn't opened for it.
-        let browser = [app.currentBrowser].compactMap { $0 }.first { Self.canShow($0) }
-            ?? app.browserControllers.first { Self.canShow($0) }
-        guard let browser else { return }
+        guard let browser = Self.browserForCard else { return }
         let card = RemoteAllowCardView(asking)
         card.onAnswer = { [weak self] allow in self?.answer(allow: allow, code: asking.code) }
         card.frame = browser.rootView.bounds
@@ -487,7 +526,13 @@ final class RemoteHost {
         shownCard = card
     }
 
-    private static func canShow(_ browser: BrowserWindowController) -> Bool {
+    /// The window in front, else any that is on the screen.
+    static var browserForCard: BrowserWindowController? {
+        let app = AereAppController.shared
+        return [app.currentBrowser].compactMap { $0 }.first { canShow($0) } ?? app.browserControllers.first { canShow($0) }
+    }
+
+    static func canShow(_ browser: BrowserWindowController) -> Bool {
         !browser.isIncognito && !browser.isClosingWindow && browser.putAway == nil && browser.window != nil
     }
 
@@ -560,8 +605,8 @@ final class RemoteHost {
         }
     }
 
-    /// Somebody looks at a chat on a phone, or at a site of this Mac.
-    var isLookedAt: Bool { connections.contains { $0.isPhone && !$0.watched.isEmpty || $0.showsSites } }
+    /// Somebody looks at a chat on a phone, or at a site or a terminal of this Mac.
+    var isLookedAt: Bool { connections.contains { $0.isPhone && !$0.watched.isEmpty || $0.showsSites || $0.streams > 0 } }
     /// When a device last asked for something to be done here (`ProcessInfo.systemUptime`).
     var lastPressAt: TimeInterval?
 
@@ -688,6 +733,7 @@ final class RemoteHost {
 
     func resetForTests() {
         settle()
+        RemoteHostGrants.shared.resetForTests()
         RemoteHostAlerts.shared.resetForTests()
         for connection in connections { connection.end(.quitting) }
         connections = []

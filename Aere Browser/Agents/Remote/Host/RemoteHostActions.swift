@@ -21,9 +21,9 @@ enum RemoteHostActions {
     /// `isPhone`: held to `RemotePhoneLimits`.
     static func perform(_ request: RemoteRequest, device: String, isPhone: Bool = false) async -> String? {
         switch request {
-        case .send(_, let project, let chat, let text, let ids, let next):
+        case .send(_, let project, let chat, let text, let ids, let next, let asked):
             guard let files = RemoteHostFiles.shared.files(ids, of: device) else { return RemoteHostFiles.notThere }
-            let problem = await send(AgentPaneAfar(text, files: files), to: chat, in: project, next: next)
+            let problem = await send(AgentPaneAfar(text, files: files, asked: asked), to: chat, in: project, next: next)
             if problem == nil { RemoteHostFiles.shared.areDone(ids, of: device) }
             return problem
         case .stop(_, let chat):
@@ -85,7 +85,7 @@ enum RemoteHostActions {
         case .update(_, let ask): return isPhone ? await RemoteHostUpdates.shared.take(ask, from: device) : RemotePhoneLimits.onlyOnTheMac
         case .tryAlert: return await RemoteHostAlerts.shared.tryOut(on: device)
         case .signIn(_, let run, let ask): return isPhone ? RemoteHostSignIns.shared.take(ask, run: run, from: device) : RemotePhoneLimits.onlyOnTheMac
-        case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .plugins, .settings, .changeKey, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
+        case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .plugins, .settings, .changeKey, .port, .stream, .askGrant, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
         }
     }
 
@@ -210,7 +210,7 @@ enum RemoteHostActions {
         // What was written before it and couldn't go yet.
         chat.goOnFromAfar(chat.takeUnsentFromAfar())
         // (2026-12-27) It answers the question that waits there, as one from this Mac's own box does.
-        let asked = chat.question(forMessageFromAfar: message.text), said = message.text
+        let asked = chat.question(forMessageFromAfar: message.text, asked: message.asked), said = message.text
         let isTheAnswer = asked.map(chat.isAnsweredByMessage) ?? false
         if let asked, !isTheAnswer {
             // The files go first: when there is no room for them, nothing was answered and all of it can be sent again.

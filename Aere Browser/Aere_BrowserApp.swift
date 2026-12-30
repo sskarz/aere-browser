@@ -684,6 +684,7 @@ final class AereAppController {
         // (2026-12-16) Deleted chats still in their Undo time are forgotten now; their agents are asked at the next launch.
         AgentChatRemoval.finishAllForQuit()
         RemoteHost.shared.endAll(.quitting)
+        RemoteMac.finishSavingStamp()
         RemoteMachines.shared.endAll()
         RemoteDirectCenter.shared.closeAll()
         KeepWorking.shared.takeQuestionsBack()
@@ -1223,6 +1224,7 @@ final class AereAppController {
             next.updateNotesMenu()
         } else {
             PageMenuModel.shared.apply(pageActionsEnabled: false)
+            RecentPagesMenu.shared.follow(nil)
             if NotesMenuModel.shared.isIncognito { NotesMenuModel.shared.isIncognito = false }
         }
         if activeMainWindow === controller.window {
@@ -1778,28 +1780,36 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
 
     /// (Your Machines, step 3) With agents at work and the setting on, Aere leaves the screen instead once every page agreed.
     private static func askToQuit(reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
-        guard !isPuttingDownloadsAway else { return .terminateCancel }  // a second ⌘Q: the first one answers
+        guard !isPuttingWorkAway else { return .terminateCancel }  // a second ⌘Q: the first one answers
         let stays = KeepWorking.shared.staysWhenQuit
         let answer = AereAppController.shared.askPagesBeforeQuitting { allowed in
-            if allowed, !stays, putDownloadsAway(then: { reply(true) }) { return }
+            if allowed, !stays, putWorkAway(then: { reply(true) }) { return }
             reply(allowed && !stays)
             if allowed, stays { KeepWorking.shared.goAway() }
         }
         guard answer == .terminateNow else { return answer }
-        guard stays else { return putDownloadsAway(then: { reply(true) }) ? .terminateLater : .terminateNow }
+        guard stays else { return putWorkAway(then: { reply(true) }) ? .terminateLater : .terminateNow }
         KeepWorking.shared.goAway()
         return .terminateCancel
     }
 
-    /// (Basics) Running downloads are paused before Aere quits (`DownloadCenter.stopForQuit`). False with none.
-    private static func putDownloadsAway(then quit: @escaping @MainActor () -> Void) -> Bool {
-        isPuttingDownloadsAway = AereAppController.shared.engine.downloads.stopForQuit {
-            isPuttingDownloadsAway = false
+    /// (Basics) Running downloads are paused before Aere quits (`DownloadCenter.stopForQuit`), and what was changed in a design is saved.
+    /// False with neither.
+    private static func putWorkAway(then quit: @escaping @MainActor () -> Void) -> Bool {
+        var left = 0
+        // (Both answer later, never at once.)
+        let isDone: @MainActor () -> Void = {
+            left -= 1
+            guard left == 0 else { return }
+            isPuttingWorkAway = false
             quit()
         }
-        return isPuttingDownloadsAway
+        if AereAppController.shared.engine.downloads.stopForQuit(done: isDone) { left += 1 }
+        if ArtifactCanvas.saveAllForQuit(done: isDone) { left += 1 }
+        isPuttingWorkAway = left > 0
+        return isPuttingWorkAway
     }
-    private static var isPuttingDownloadsAway = false
+    private static var isPuttingWorkAway = false
 
     /// (Decisions 2026-12-13) Tests only: set, a real ⌘Q under the test host asks the pages as a quit does and hands the
     /// answer here (true: Aere would quit) instead of quitting.
@@ -1864,6 +1874,8 @@ struct BrowserCommands: Commands {
         // (Basics) A Paper Plane or a web app has a page of its own in front: what it doesn't do itself (Find, Reader) isn't done
         // to a window behind it.
         if shortcut.actsOnSelectedPage, NSApp.keyWindow is LittleArcPanel || NSApp.keyWindow is WebAppWindow { return AereSound.beep() }
+        // (Basics 2) No tab is pinned behind another window.
+        if shortcut == .pinTab, let front = NSApp.keyWindow, !(front is BrowserWindow) { return AereSound.beep() }
         AereAppController.shared.perform(shortcut)
     }
 
@@ -2040,6 +2052,9 @@ struct BrowserCommands: Commands {
                                                          set: { AereSettings.shared.setSidebarOnRight($0) }))
             Button("Reset Sidebar Width") { AereSettings.shared.setSidebarWidth(SidebarWidth.default) }
                 .disabled(LayoutMenuModel.shared.sidebarWidthIsDefault)
+            // (Never disabled for want of a page: a note and a Sketchbook can be pinned too.)
+            Button("Pin or Unpin Tab") { perform(.pinTab) }
+                .keyboardShortcut(key(.pinTab))
             Button("Back to Pinned URL") { AereAppController.shared.currentBrowser?.backToPinnedURL() }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             Button("Mute or Unmute Tab") { AereAppController.shared.currentBrowser?.toggleMute() }
@@ -2065,6 +2080,22 @@ struct BrowserCommands: Commands {
             Button("Forward") { perform(.forward) }
                 .keyboardShortcut(key(.forward))
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            let recent = RecentPagesMenu.shared
+            if !recent.pages.isEmpty {
+                Section("Recently Visited") {
+                    ForEach(Array(recent.pages.enumerated()), id: \.offset) { index, page in
+                        Button { recent.open(index) } label: {
+                            Label {
+                                Text(verbatim: page.menuTitle)
+                            } icon: {
+                                if let icon = recent.icon(of: page) { Image(nsImage: icon) } else { Image(systemName: "globe") }
+                            }
+                            // (macOS 27 hides a menu's pictures otherwise.)
+                            .labelStyle(.titleAndIcon)
+                        }
+                    }
+                }
+            }
             Divider()
             Button("Show All History") { perform(.showHistory) }
                 .keyboardShortcut(key(.showHistory))

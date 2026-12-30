@@ -33,6 +33,7 @@ extension BrowserWindowController {
             rootView.container.show(tab: nil)
             rootView.container.suppressNextTabBlend = false
         }
+        remote.view?.closeUp()
         windowTabs.letSelectionSleep()
         HandoffController.shared.windowResignedKey(self)
         ListenToPage.shared.checkStillThere()

@@ -120,6 +120,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [the marketplace for a project's tools and skills](features/project-marketplace.md) ·
 [signing in to a project's tool (OAuth)](features/project-sign-in.md) ·
 [projects of another Mac, and the guide that sets it up](features/your-machines.md) ·
+[terminals of this Mac and another one](features/terminal.md) ·
 [a Linux machine as the home of projects](features/linux-host.md) ·
 [Aere Agents for iPhone](features/iphone-app.md) ·
 [signing an agent in again from it](features/agent-sign-in-from-iphone.md) ·

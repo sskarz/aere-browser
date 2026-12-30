@@ -35,21 +35,32 @@ enum Page: Hashable {
     case projectKit(mac: UUID, UUID)
     /// Something an agent made in that chat. `chat`: or the project itself, whose list it was opened from (`isFromList`).
     case artifact(mac: UUID, project: UUID, chat: UUID, UUID)
+    /// The terminals of a project, or of a chat outside projects (`RemoteWire.noProject`). `chat`: in whose folder a new one starts. Without either:
+    /// all of that Mac's.
+    case terminal(mac: UUID, project: UUID, chat: UUID?)
 
     var mac: UUID {
         switch self {
-        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .artifacts(let mac), .newProject(let mac), .projectSettings(let mac, _), .projectKit(let mac, _), .artifact(let mac, _, _, _): mac
+        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .artifacts(let mac), .newProject(let mac), .projectSettings(let mac, _), .projectKit(let mac, _), .artifact(let mac, _, _, _), .terminal(let mac, _, _): mac
         }
     }
 
     var project: UUID {
         switch self {
-        case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _), .projectSettings(_, let project), .projectKit(_, let project), .artifact(_, let project, _, _): project
+        case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _), .projectSettings(_, let project), .projectKit(_, let project), .artifact(_, let project, _, _), .terminal(_, let project, _): project
         case .usage, .artifacts, .newProject: RemoteWire.noProject
         }
     }
 
     var isThreads: Bool { if case .threads = self { true } else { false } }
+    /// With room for both it stands beside what it was opened from.
+    var isBeside: Bool {
+        switch self {
+        case .threads: true
+        case .terminal(_, let project, let chat): project != RemoteWire.noProject || chat != nil
+        default: false
+        }
+    }
     /// Its list can be searched (`AppModel.searchesPage`).
     var hasSearch: Bool { switch self { case .threads, .artifacts: true; default: false } }
 }
@@ -202,6 +213,8 @@ final class AppModel {
     var shares: [Page: [HoldAct]] = [:]
     /// And its versions.
     var versions: [Page: ArtifactVersions] = [:]
+    /// Those on screen (`TerminalPage`).
+    var terminals: [Page: PhoneTerminals] = [:]
     /// And the older one the person looks at.
     @ObservationIgnored var pickedVersions: [Page: Int] = [:]
     var asking: Asking? {
@@ -927,6 +940,8 @@ final class AppModel {
         case "chat", "media": if let chat = link.plainChats?.first { show([.chat(mac: link.id, project: RemoteWire.noProject, chat.id)]) }
         case "ask", "question": if let need = shown.needs.first(where: { ($0.projectID == project.id) == (name == "ask") }) { tab = .needs; open(need) }
         case "write": write()
+        case "terminal": show([.project(mac: link.id, project.id), .terminal(mac: link.id, project: project.id, chat: project.coordinator?.id)])
+        case "macTerminal": openTerminal(on: link.id)
         case "usage": show([.usage(mac: link.id)])
         case "setUp": sheet = .setUp
         case "settings", "macSettings", "agent", "keys", "plugins", "notes", "note":
@@ -1049,10 +1064,34 @@ final class AppModel {
     /// The sidebar is beside the page.
     var hasSide: Bool { isWide && keepsSide && panel == nil }
 
-    private func threadsAt(in tab: Tab) -> Int? { isWide ? paths[tab]?.firstIndex(where: \.isThreads) : nil }
+    private func threadsAt(in tab: Tab) -> Int? { isWide ? paths[tab]?.firstIndex(where: \.isBeside) : nil }
 
     /// What is beside the page: the threads, and what was opened from them.
     var panel: [Page]? { threadsAt(in: tab).map { Array(path[$0...]) } }
+
+    /// A page that takes all of the screen, without the tabs below it.
+    var fillsPage: Bool { if panel == nil, case .terminal? = path.last { true } else { false } }
+
+    /// The terminals of what is on screen come, or go.
+    func toggleTerminal() {
+        switch path.last {
+        case .project(let mac, let project)?: path.append(.terminal(mac: mac, project: project, chat: shown[mac]?.project(project)?.coordinator?.id))
+        case .chat(let mac, let project, let chat)?: path.append(.terminal(mac: mac, project: project, chat: chat))
+        case .terminal?: goBack()
+        default: break
+        }
+    }
+
+    /// All of that Mac's.
+    func openTerminal(on mac: UUID) {
+        sheet = nil
+        show([.terminal(mac: mac, project: RemoteWire.noProject, chat: nil)])
+    }
+
+    /// The last one of a page was closed or ended.
+    func leave(terminals page: Page) {
+        paths = paths.mapValues { path in path.firstIndex(of: page).map { Array(path[..<$0]) } ?? path }
+    }
 
     /// The pages of a tab that lie over each other: all of them, or those before the panel's.
     func pages(of tab: Tab) -> [Page] { threadsAt(in: tab).map { Array(paths[tab, default: []][..<$0]) } ?? paths[tab] ?? [] }

@@ -424,6 +424,9 @@ final class AgentPaneView: ScribbleDrawnView {
     let newChatButton = ScribbleIconButton(glyph: .plus, identifier: "aere.agentPane.newChat", label: "New Chat")
     let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.agentPane.close", label: "Close Agent Pane")
     /// (2026-12-12) The agent's own earlier chats (listed by the agent, not by Aere).
+    /// (Screen and terminal) Only where the page has room for one under the chat.
+    let terminalButton = ScribbleIconButton(glyph: .terminal, identifier: "aere.agentPane.terminal", label: "Terminal")
+    var offersTerminal = false { didSet { if offersTerminal != oldValue { needsLayout = true } } }
     let historyButton = ScribbleIconButton(glyph: .clock, identifier: "aere.agentPane.history", label: "Earlier chats")
     /// (2026-12-12) Opens the chat as a tab (full width), or puts it back beside the page.
     let placementButton = ScribbleIconButton(glyph: .expand, identifier: "aere.agentPane.placement", label: "Open as a Tab")
@@ -543,6 +546,8 @@ final class AgentPaneView: ScribbleDrawnView {
         placementButton.toolTip = "Open as a tab"
         placementButton.setAccessibilityValue("side")
         historyButton.toolTip = "Earlier chats"
+        terminalButton.toolTip = "Terminal"
+        terminalButton.isHidden = true
         ScribbleLabels.identify(unavailableLabel, "aere.agentPane.unavailable", label: "Agents unavailable")
         turnOnButton.title = "Turn on Agents"
         turnOnButton.style = .primary
@@ -561,7 +566,7 @@ final class AgentPaneView: ScribbleDrawnView {
         changeInContextButton.isHidden = true
         ScribbleLabels.identify(changeInContextButton, "aere.project.empty.changeInContext", label: "Change in Context")
 
-        [projectHero, folderLineLabel, changeInContextButton, headerRule, headerLogo, nameView, usageButton, historyButton, placementButton, newChatButton, closeButton,
+        [projectHero, folderLineLabel, changeInContextButton, headerRule, headerLogo, nameView, usageButton, terminalButton, historyButton, placementButton, newChatButton, closeButton,
          unavailableLabel, turnOnButton, transcript, cue, empty, recentList, plan, composerCard, queueView].forEach(addSubview)
         queueView.isHidden = true
         NotificationCenter.default.addObserver(self, selector: #selector(zoomChanged), name: AgentChatZoom.didChange, object: nil)
@@ -789,11 +794,11 @@ final class AgentPaneView: ScribbleDrawnView {
         if titleLabel.font?.pointSize != size { titleLabel.font = AereTheme.nsTitleFont(size: size, weight: .bold) }
     }
 
-    /// Right to left: close, new chat, placement, history. Returns where the leftmost starts.
+    /// Right to left: close, new chat, placement, history, terminal. Returns where the leftmost starts.
     private func layOutHeaderButtons(right: CGFloat, middle: CGFloat) -> CGFloat {
         let side: CGFloat = 28
         var x = right
-        for button in [closeButton, newChatButton, placementButton, historyButton] where !button.isHidden {
+        for button in [closeButton, newChatButton, placementButton, historyButton, terminalButton] where !button.isHidden {
             button.frame = NSRect(x: x - side, y: middle - side / 2, width: side, height: side)
             x -= side + 4
         }
@@ -821,6 +826,7 @@ final class AgentPaneView: ScribbleDrawnView {
         // On a project's page the page's header replaces this one.
         for view in [closeButton, newChatButton, placementButton] as [NSView] { view.isHidden = onPage }
         historyButton.isHidden = !offersHistory || onPage
+        terminalButton.isHidden = !offersTerminal || onPage || !isInTab
         usageButton.isHidden = !usageButton.hasUsage || onPage || mode != .chat
         hasName = !onPage && !(mode == .newChat && opening != .chat) && !(mode == .chat && showsEmpty)
         for view in [headerRule, nameView] as [NSView] { view.isHidden = !hasName }

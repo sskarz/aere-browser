@@ -18,7 +18,7 @@ struct KeyTests {
         let source = try String(contentsOf: root.appending(path: "Aere Browser/Features/Shortcuts/ShortcutBindings.swift"), encoding: .utf8)
         let names: [(PhoneKey, String)] = [
             (.newTab, "newTab"), (.newPrivateTab, "newIncognitoWindow"), (.closeTab, "closeTab"), (.reopenTab, "reopenClosedTab"), (.nextTab, "nextTab"), (.previousTab, "previousTab"),
-            (.lastUsedTab, "recentTabs"), (.sortTabs, "tidyTabs"), (.newNote, "newNote"), (.address, "openLocation"), (.tabs, "toggleSidebar"), (.back, "back"), (.forward, "forward"),
+            (.lastUsedTab, "recentTabs"), (.pin, "pinTab"), (.sortTabs, "tidyTabs"), (.newNote, "newNote"), (.address, "openLocation"), (.tabs, "toggleSidebar"), (.back, "back"), (.forward, "forward"),
             (.reload, "reload"), (.stop, "stop"), (.copyAddress, "copyURL"), (.reader, "reader"), (.ask, "summarisePage"), (.print, "print"), (.save, "savePageAs"), (.find, "find"),
             (.findNext, "findNext"), (.findPrevious, "findPrevious"), (.larger, "zoomIn"), (.smaller, "zoomOut"), (.usualSize, "zoomReset"), (.history, "showHistory"), (.library, "showLibrary"),
         ]

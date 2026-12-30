@@ -427,7 +427,9 @@ extension ContentBlockingE2ETests {
         XCTAssertTrue(active, "\(context): lists active (phase \(services.filterLists.phase))")
         XCTAssertEqual(services.filterLists.phase, .ready, "\(context): phase")
         XCTAssertNil(services.filterListsError, "\(context): no lingering compile error in the card")
-        XCTAssertFalse(services.filterLists.planIsCachePlaceholder, "\(context): the placeholder was replaced")
+        // (The cached rules can be compiled, and block, a moment before the full conversion takes their place.)
+        let isReplaced = await waitUntil(timeout: 20) { !services.filterLists.planIsCachePlaceholder && services.filterLists.phase == .ready }
+        XCTAssertTrue(isReplaced, "\(context): the placeholder was replaced")
         // A relaunched session wakes its restored selection 0.5 s after launch; that reload of the previous
         // run's page also requests the control iframe and would be counted in this load's delta.
         try await Task.sleep(for: .milliseconds(1500))
@@ -526,6 +528,24 @@ extension ContentBlockingE2ETests {
         try await qaAssertReadyAndBlocking(services, "after the list changed on disk")
         XCTAssertEqual(services.filterLists.cachedPlansInstalled, 0, "the old cache is not used for a changed list")
         XCTAssertEqual(services.filterLists.plan?.filters ?? 0, primed.filters + 1, "the new rule is in the plan")
+    }
+
+    /// (2026-12-30) A list that came again with the same rules and only another date in its head: the cache holds for the next launch.
+    func testEngineAuditAListFetchedAgainWithTheSameRulesKeepsTheCache() async throws {
+        let storageID = UUID()
+        let (cacheFile, primed) = try await qaPrime(storageID: storageID)
+        let manager = try services().filterLists, before = try Data(contentsOf: cacheFile), conversions = manager.conversionCount
+        serve(list1, "! Last modified: today\n" + ContentBlockingE2ETests.realPathList, etag: "\"qa-l1-again\"", lastModified: nil)
+        manager.checkForUpdates(force: true)
+        let isConverted = await waitUntil(timeout: 20) { manager.conversionCount > conversions && manager.phase == .ready }
+        XCTAssertTrue(isConverted)
+        XCTAssertEqual(manager.plan, primed, "the rules are the same")
+        let isWritten = await waitUntil(timeout: 10) { (try? Data(contentsOf: cacheFile)) != before }
+        XCTAssertTrue(isWritten)
+        qaRelaunch(storageID)
+        let services = try services()
+        try await qaAssertReadyAndBlocking(services, "after the list came again")
+        XCTAssertEqual(services.filterLists.cachedPlansInstalled, 1)
     }
 
     func testEngineAuditShardsEvictedFromWebKitsStoreFallBackAndStillBlock() async throws {

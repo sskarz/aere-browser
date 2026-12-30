@@ -695,8 +695,11 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         } catch {
             throw AgentChatError.launchFailed("The credential couldn't be passed to the agent.")
         }
+        // (2026-12-29) The project's tools, which inherit the agent's environment, don't get the person's keys (`HelperProjectTool.become`).
+        var environment = launchPlan.environment
+        if !plan.savedKeys.isEmpty { environment["AERE_SAVED_KEYS"] = plan.savedKeys.sorted().joined(separator: ",") }
         return AgentChatLaunch(protocolKind: plan.protocolKind, executable: launchPlan.executable, arguments: launchPlan.arguments,
-                               environment: launchPlan.environment, workingDirectory: workingDirectory,
+                               environment: environment, workingDirectory: workingDirectory,
                                deliveredKeyVariable: launchPlan.delivery == .ownLogin ? nil : plan.keyVariable, savedKeyVariables: plan.savedKeys)
     }
 

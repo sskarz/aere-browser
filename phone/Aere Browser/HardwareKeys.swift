@@ -70,6 +70,7 @@ extension BrowserModel {
             if let index = PhoneKey.index(number, of: tabs.count) { show(tabs[index]) }
         case .space(let number): if let space = space(number) { change(to: space) }
         case .tabs: if page != nil || !isWide && !isOnTabs { pressTabs() }
+        case .pin: pinOrUnpin()
         case .sortTabs:
             guard canSort else { return }
             showTabs()
@@ -114,6 +115,22 @@ extension BrowserModel {
         case .smaller: if isThere, !page.isFile { page.stepText(-1) }
         case .usualSize: if isThere, !page.isFile { page.stepText(0) }
         default: break
+        }
+    }
+
+    /// The page in front, or the row that is picked in the list. What lies over a pinned tab is a page without a row yet, and a Favorite stays one, as on the Mac.
+    private func pinOrUnpin() {
+        guard isOnTabs || page != nil, screen != .search, screen != .space else { return }
+        guard let id = isOnTabs ? marked(in: sidebar.space) : page?.id, !foldIDs.contains(id), let item = sidebar[id], item.kind == .tab else { return }
+        if screen == .menu { leaveSearch() }
+        switch item.section {
+        case .favorite: return
+        case .pinned: unpin(id)
+        case .today:
+            guard item.url != nil, !sidebar.isPrivate(item) else { return }
+            browser.change { $0.pin(id) }
+            // (In the list the row is seen to move.)
+            if !isOnTabs { say("\(item.shownTitle) is pinned now", button: "Undo") { [weak self] in self?.browser.change { $0.unpin(id) } } }
         }
     }
 

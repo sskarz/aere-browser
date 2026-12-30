@@ -110,6 +110,8 @@ enum RemoteMac {
     }
 
     private static var loaded: RemoteIdentity?
+    /// Nil until `identity()` has read it once.
+    static var loadedIdentity: RemoteIdentity? { loaded }
     private static var loading: Task<RemoteIdentity?, Never>?
 
     /// Made the first time it is needed. Nil: the keychain can't be read now (never a new key then: the person's other
@@ -119,6 +121,7 @@ enum RemoteMac {
         if let loading { return await loading.value }
         let keys = keys
         let task = Task<RemoteIdentity?, Never> {
+            if case .success(let stamp?) = await keys.secret(RemoteKeyName.grants), loadedGrantStamp == nil { loadedGrantStamp = String(decoding: stamp, as: UTF8.self) }
             guard case .success(let secret) = await keys.secret(RemoteKeyName.identity) else { return nil }
             if let secret, let identity = RemoteIdentity(secret: secret) { return identity }
             let made = RemoteIdentity()
@@ -131,7 +134,44 @@ enum RemoteMac {
         return identity
     }
 
+    /// What counts for the words this Mac gave its devices (`RemoteHostGrants`). Nil: it gave none, or the keychain can't be read; then none counts.
+    private(set) static var loadedGrantStamp: String?
+    private static var savingStamp: Task<Void, Never>?
+    /// From now on only words signed with this one count.
+    static func newGrantStamp() -> String {
+        let stamp = UUID().uuidString, keys = keys, before = savingStamp, first = stampRetry
+        loadedGrantStamp = stamp
+        // (The one before may be waiting for its next try: this one takes its place.)
+        before?.cancel()
+        savingStamp = Task.detached(priority: .userInitiated) {
+            await before?.value
+            var pause = first
+            // The keychain may be locked for a while.
+            while !Task.isCancelled, await !keys.save(Data(stamp.utf8), as: RemoteKeyName.grants) {
+                try? await Task.sleep(for: .seconds(pause))
+                pause = min(60, pause * 2)
+            }
+        }
+        return stamp
+    }
+    static var stampRetry: TimeInterval = 1
+
+    /// Aere quits: the last one gets a moment to be kept.
+    static func finishSavingStamp() {
+        guard let savingStamp else { return }
+        let isDone = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) {
+            await savingStamp.value
+            isDone.signal()
+        }
+        _ = isDone.wait(timeout: .now() + 1)
+    }
+
     static func resetForTests() {
+        loadedGrantStamp = nil
+        savingStamp?.cancel()
+        savingStamp = nil
+        stampRetry = 1
         nameOverride = nil
         kindOverride = nil
         tailscaleOverride = nil

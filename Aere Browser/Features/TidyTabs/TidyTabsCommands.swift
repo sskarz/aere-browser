@@ -59,7 +59,7 @@ final class TidyTabsWindowState {
     /// Overall time one run may take.
     var deadlineSeconds: TimeInterval = 90
     var undoNoticeSeconds: TimeInterval = 10
-    /// `.groups` won the real-model comparison (docs/features/m16-tidy-tabs.md).
+    /// (docs/features/m16-tidy-tabs.md)
     var strategy: TidyStrategy = TidyTabsWindowState.defaultStrategy
 
     // Counters (tests).

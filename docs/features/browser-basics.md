@@ -29,9 +29,13 @@ Printing is in [printing.md](printing.md), downloads in [downloads-menu.md](down
 | ⌘ keys with no page in the view | Go to the menu bar. WebKit took them and asked nobody: ⌘Q did nothing on a crashed page or an empty tab | `AereWebView.performKeyEquivalent` |
 | The name of a PDF's tab | The file's name, unless it has a title | `TabWebState.fileName` |
 | Find in a PDF | "Found" or "No matches": WebKit doesn't say how many. Before, it always said "No matches" | `FindSession.isUncounted` |
-| Quitting while something downloads | It is paused first and waits in the list for the next launch. Before, a cut-off file stayed under its real name, in no list. A download that can't be asked for again, or of a private window, is cancelled and leaves nothing. The quit waits for this, 3 seconds at most | `DownloadCenter.stopForQuit`, `AereAppDelegate.putDownloadsAway` |
+| Quitting while something downloads | It is paused first and waits in the list for the next launch. Before, a cut-off file stayed under its real name, in no list. A download that can't be asked for again, or of a private window, is cancelled and leaves nothing. The quit waits for this, 3 seconds at most | `DownloadCenter.stopForQuit`, `AereAppDelegate.putWorkAway` |
 | Misspelled words are underlined while typing | WebKit's own switch, on unless the person turned it off (Edit ▸ Spelling and Grammar) | `WebKitTabEngine.registerPageDefaults` |
 | Save in the bar of an open PDF | A download like any other: list, notice, folder or "Ask where to save" | `_webView:saveDataToFile:…`, `DownloadCenter.save` |
+| Pin or Unpin Tab ⌘D | Where others keep a bookmark: a tab of Today is pinned, a pinned one goes back to Today, and a second press right after brings it back to its folder and place. A page in a Fold becomes a pinned tab. A Favorite stays one. The page is asked first: ⌘D fills down in Google Sheets. With the sidebar away a note says what happened | `PinKey.swift`, `BrowserShortcut.isOfferedToPage` |
+| Where a link goes | In the bottom left corner while the pointer is on it, on the right when the pointer comes near. In every pane that shows a page | `LinkAddress.swift`, `TabPaneView.pointer(on:)` |
+| History ▸ Recently Visited | The last 12 pages of the profile in front; each opens in a new tab. None in a private window | `RecentPagesMenu.swift` |
+| A file's address opened from another app | The Paper Plane closes once the file has its place, and waits for a save panel. With no browser window one opens, so that the download is seen. A Fold opened only for a file closes at once | `tabHadOnlyADownload`, `DownloadCenter.isPlacing` |
 | A site asks where you are | The same card as for the camera. On macOS 26 every site was refused before | `_webView:requestGeolocationPermissionForOrigin:…` |
 
 ## Rules
@@ -40,8 +44,11 @@ Printing is in [printing.md](printing.md), downloads in [downloads-menu.md](down
 - **An agent's tab** asks before a PDF is saved, as for its other downloads, and never opens a dropped file. What the person opens from there with the right-click menu is the person's own tab.
 - **A page can make up a click with ⌘.** In a frame only a press that WebKit reports as the person's opens a tab.
 - **A PDF that is saved is written beside its place first**, under a hidden name, and moved when it is whole. A file it replaces comes back when writing fails.
+- **A link's address never hides the website**: no name and password before it, punycode as in the address bar, and of a name that is too long the end stays. Scripts and Aere's own addresses aren't shown.
+- **A page's title in the menu bar ends with a mark that can't be seen**: Aere finds its own items by their titles, and a website may be called "Close Tab". What is deleted from History leaves the menu bar at once.
+- **On the iPhone** ⌘D does the same with a keyboard. A finger points at nothing, and the last pages are in Library there.
 - **The selection is read on a pasteboard of our own**, never the person's clipboard.
 
 ## Tests
 
-`BrowserBasicsUnitTests` (keys, buttons, files, the words that are searched), `DownloadListUnitTests` (a PDF's Save), `BrowserShellE2ETests+Basics` (most of it in a real window), `testQuittingPausesWhatIsDownloading`, `ShortcutsE2ETests` (the menus).
+`BrowserBasicsUnitTests` (keys, buttons, files, the words that are searched), `DownloadListUnitTests` (a PDF's Save), `BrowserShellE2ETests+Basics` and `+BasicsMore` (most of it in a real window), `testAWindowOpenedOnlyForADownloadCloses`, `testQuittingPausesWhatIsDownloading`, `ShortcutsE2ETests` (the menus).

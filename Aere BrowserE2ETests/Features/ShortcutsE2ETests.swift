@@ -2140,7 +2140,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
                         "Reopen Closed Item", "Close Tab", "Close Window", "Toggle Sidebar", "Reload Page", "Stop Loading",
                         "Back", "Forward", "Show All History", "Clear History…", "Next Tab", "Previous Tab",
                         "Save Page As…", "Export as PDF…", "Print…", "Translate Page", "Copy URL", "Find on Page…", "Find Next", "Find Previous",
-                        "Reload Ignoring Cache"]
+                        "Reload Ignoring Cache", "Pin or Unpin Tab"]
             + AppCommand.toolsMenuCommands.map(\.menuTitle)
         for title in expected { XCTAssertNotNil(item(title), "Menu bar has \"\(title)\"") }
         // (Decisions 2026-12-13) Private windows are called private everywhere: no menu item says "Incognito".

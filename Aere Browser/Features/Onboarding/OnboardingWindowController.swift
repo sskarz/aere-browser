@@ -697,6 +697,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         if !payload.history.isEmpty {
             history = await store?.importHistoryCounting(profileID: space.profileID, entries: payload.history)
                 ?? Workspace.ImportCounts()
+            RecentPagesMenu.shared.historyChanged(profileID: space.profileID, in: workspace)
         }
         if let engine = payload.searchEngine { AereSettings.shared.setSearchEngine(engine) }
         let summary = Self.summary(source: payload.source, newSpaces: spaces.made.count, keptSpaces: spaces.reused.count,

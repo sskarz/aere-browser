@@ -90,4 +90,48 @@ final class BrowserBasicsUnitTests: AereUnitTestCase {
         XCTAssertFalse(LocalFiles.canShow(try XCTUnwrap(URL(string: "https://a.example/a.pdf"))))
         XCTAssertTrue(LocalFiles.extensions.isSuperset(of: AereAppController.openableLocalFileExtensions))
     }
+
+    // MARK: Basics 2
+
+    func testALinksAddressSaysWhereItGoes() throws {
+        func text(_ address: String, fits: (String) -> Bool = { _ in true }) throws -> String? {
+            LinkAddress.text(for: try XCTUnwrap(URL(string: address), address), fits: fits)
+        }
+        XCTAssertEqual(try text("https://example.com/"), "https://example.com")
+        XCTAssertEqual(try text("http://example.com:8080/a?b=c#d"), "http://example.com:8080/a?b=c#d")
+        XCTAssertEqual(try text("https://de.example.org/wiki/Z%C3%BCrich%20West"), "https://de.example.org/wiki/Zürich%20West")
+        XCTAssertEqual(try text("mailto:info@example.com"), "mailto:info@example.com")
+        // The real website, whatever stands around it.
+        XCTAssertEqual(try text("https://bank.example:pw@evil.example/login"), "https://evil.example/login")
+        XCTAssertEqual(try text("https://xn--pple-43d.com/"), "https://xn--pple-43d.com")
+        let long = try XCTUnwrap(try text("https://www.bank.example.aaaaaaaaaaaaaaaaaaaa.evil.example/x") { $0.count <= 30 })
+        XCTAssertTrue(long.contains("evil.example/x"), long)
+        XCTAssertFalse(long.contains("www.bank"), long)
+        let one = try XCTUnwrap(try text("https://bank-example-sign-in-and-verification.example/x") { $0.count <= 30 })
+        XCTAssertEqual(one, "https://…-verification.example/x")
+        // Not for a person.
+        for address in ["javascript:void(0)", "about:blank", "aere://settings"] { XCTAssertNil(try text(address), address) }
+        XCTAssertLessThan(try XCTUnwrap(try text("https://example.com/" + String(repeating: "a", count: 9000))).count, 600)
+    }
+
+    func testOnlyLettersOfAnAddressAreDecoded() {
+        XCTAssertEqual(LinkAddress.readable("/%E6%97%A5%E6%9C%AC"), "/日本")
+        // A mark that turns the text around, a space of another kind, half a letter, "/" and "%" as text.
+        for text in ["/%E2%80%AEgpj", "/a%C2%A0b", "/%E6%97", "/a%2Fb", "/100%25", "/%", "/%C"] { XCTAssertEqual(LinkAddress.readable(text), text) }
+    }
+
+    func testAPagesNameInTheMenuIsNeverOneOfAeres() throws {
+        let url = try XCTUnwrap(URL(string: "https://www.example.com/a"))
+        func title(_ text: String) -> String { RecentPagesMenu.Page(url: url, title: text).menuTitle }
+        XCTAssertNotEqual(title("Close Tab"), "Close Tab")
+        XCTAssertEqual(title("Close Tab").dropLast(), "Close Tab")
+        XCTAssertEqual(title("Two\nlines").dropLast(), "Two lines")
+        XCTAssertLessThanOrEqual(title(String(repeating: "long ", count: 100)).count, 62)
+        XCTAssertTrue(title(" ").contains("example.com"), title(" "))
+    }
+
+    func testCommandDIsOfferedToThePageAndNothingElseIs() throws {
+        XCTAssertEqual(BrowserShortcut.pinTab.defaultCombos, [KeyCombo("d", .command)])
+        XCTAssertEqual(BrowserShortcut.all.filter(\.isOfferedToPage), [.pinTab])
+    }
 }

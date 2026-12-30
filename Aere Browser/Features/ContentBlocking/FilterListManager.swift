@@ -2,8 +2,7 @@
 //  FilterListManager.swift
 //  Aere Browser
 //
-//  (M9) EasyList and EasyPrivacy, opt-in. Nothing is downloaded until the user switches "Use EasyList &
-//  EasyPrivacy" on (content-blocking card, Settings, or onboarding). The lists are fetched at runtime from
+//  (M9) EasyList and EasyPrivacy. Nothing is downloaded while "Use EasyList & EasyPrivacy" is off. The lists are fetched at runtime from
 //  easylist.to — Aere never bundles or redistributes them — with an ephemeral, cookie-less session, kept as text
 //  under `<storage root>/FilterLists/`, converted to WebKit rules off the main actor (FilterListConverter) and
 //  handed to WebContentServices, which compiles them through the content-rule hash cache and swaps them in only
@@ -418,6 +417,8 @@ final class FilterListManager {
             onStatusChanged?()
             onPlanChanged?()
         } else {
+            // (A list that came again with the same rules has another date, which the cache goes by.)
+            writePlanCache(newPlan)
             phase = hasPendingFetch ? .downloading : .ready
             onStatusChanged?()
         }
