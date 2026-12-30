@@ -287,7 +287,9 @@ enum ArtifactMCPTools {
         let whole = joined(note, artifact, into)
         let ticket = ticket(chat, maker, "update_artifact", arguments, artifact)
         do {
-            let payload = hasContent ? try await self.payload(chat, artifact.kind, arguments) : nil
+            var payload = hasContent ? try await self.payload(chat, artifact.kind, arguments) : nil
+            // (Of one page alone only this can be said: its frame waited for it to know its width.)
+            if file != nil || isPage, payload?.widthless.isEmpty == false { payload?.widthless = await awaited(artifact, file) }
             let done = if artifact.kind.isDesign, let payload, file != nil || isPage {
                 try await AereArtifacts.edit(artifact.id, note: whole, title: title, summary: summary, by: maker, into: into, check: {
                     if let why = await ArtifactDesignEdits.unseen(artifact, file: file, isPage: true, by: maker.chatKey) { throw EditSlip(text: why) }
@@ -308,7 +310,7 @@ enum ArtifactMCPTools {
             case .saved(let current, let version):
                 ticket.saved(current, version: version, isUpdate: true, note: whole, joins: into == version)
                 announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
-                return text("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now." + (file == nil && !isPage ? payload.map(widths) ?? "" : ""))
+                return text("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now." + (payload.map(widths) ?? ""))
             }
         } catch let slip as EditSlip {
             return error(slip.text)
@@ -328,12 +330,22 @@ enum ArtifactMCPTools {
         return "\(artifact.handle) has \(frames.count) \(artifact.kind == .slides ? "slides" : "frames"). Say with file which one content is for: \(frames.prefix(12).map(\.file).joined(separator: ", "))."
     }
 
+    /// The frame that a page goes into (`file`, or nil: the first), if it stands in design.json without a width.
+    private static func awaited(_ artifact: AereArtifact, _ file: String?) async -> [String] {
+        let (id, version, storage) = (artifact.id, artifact.latestVersion, AereArtifacts.storage)
+        return await Task.detached {
+            let data = ArtifactFiles.data(id, version: version, file: ArtifactDesign.file, storage: storage)
+            let frames = ArtifactDesign(handedOver: data.map { [ArtifactDesign.file: $0] } ?? [:]).frames
+            return (file.map { file in frames.first { $0.file == file } } ?? frames.first).flatMap { $0.awaitsWidth ? [$0.file] : nil } ?? []
+        }.value
+    }
+
     /// The design `old` with the one page of `new` as `file` (nil: as its only frame): the other frames, and where all of them stand, stay.
     private nonisolated static func frame(_ file: String?, from new: ArtifactPayload, in old: ArtifactPayload) throws -> ArtifactPayload {
         let pages = new.files.filter { ArtifactDesign.isFile($0.key) }
         guard pages.count == 1, let page = pages.first?.value else { throw ArtifactRefusal("file is for one page: give content, or path to one .html file.") }
         var files = old.files
-        var design = ArtifactDesign(reading: files[ArtifactDesign.file])
+        var design = ArtifactDesign(handedOver: files)
         guard let file = file ?? design.frames.first?.file else { throw ArtifactRefusal("There is no \(design.isSlides ? "slide" : "frame") yet. Say with file what to call it.") }
         files[file] = page
         if !design.frames.contains(where: { $0.file == file }) {

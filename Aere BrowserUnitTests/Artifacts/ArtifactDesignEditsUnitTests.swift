@@ -226,6 +226,28 @@ final class ArtifactDesignEditsUnitTests: AereUnitTestCase {
         XCTAssertTrue(read.text.contains("Pay now"))
     }
 
+    func testAFrameListedBeforeItsPageIsAsWideAsThePageSays() async throws {
+        let chat = chat()
+        _ = await run("create_artifact", chat, ["title": "Shop", "kind": "design", "content": Self.page])
+        var artifact = try XCTUnwrap(AereArtifacts.list(profileID: profileID).first)
+        let listed = #""frames": [{"file":"pay.html"},{"file":"done.html"},{"file":"wide.html","width":1280},"#
+        let edited = await run("edit_artifact", chat, ["artifact": "a1", "note": "n", "file": ArtifactDesign.file, "edits": [["old_text": "\"frames\": [", "new_text": listed]]])
+        XCTAssertFalse(edited.isError, edited.text)
+        let phone = #"<meta name="viewport" content="width=390"><p>Pay</p>"#
+        let pay = await run("update_artifact", chat, ["artifact": "a1", "note": "n", "file": "pay.html", "content": phone])
+        XCTAssertFalse(pay.isError || pay.text.contains("1280"), pay.text)
+        let done = await run("update_artifact", chat, ["artifact": "a1", "note": "n", "file": "done.html", "content": "<p>Done</p>"])
+        XCTAssertTrue(done.text.contains("gives a width: done.html."), done.text)
+        // A width that was given stays, whatever the page says, and nothing is said about it.
+        for page in [phone, "<p>Wide</p>"] {
+            let wide = await run("update_artifact", chat, ["artifact": "a1", "note": "n", "file": "wide.html", "content": page])
+            XCTAssertFalse(wide.isError || wide.text.contains("gives a width"), wide.text)
+        }
+        artifact = try XCTUnwrap(AereArtifacts.list(profileID: profileID).first)
+        let design = ArtifactDesign(reading: Data(file(artifact, ArtifactDesign.file, version: artifact.latestVersion).utf8))
+        XCTAssertEqual(design.frames.prefix(3).map(\.width), [390, 1_280, 1_280])
+    }
+
     func testThePictureOfAFrameSaysWhatIsWrong() async throws {
         let chat = chat()
         let page = "<!doctype html><body style=\"margin:0;background:#fff\"><p style=\"color:#eee;font-size:20px\">Pale words</p><img src=\"gone.png\"><a href=\"lost.html\">On</a></body>"
