@@ -97,6 +97,16 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertEqual(RemoteOut.ask(asked, folder: "/work").isHere, true)
         XCTAssertNil(RemoteOut.ask(asked, folder: "/other").isHere)
         XCTAssertNil(RemoteOut.ask(asked).isHere)
+        // A thread with its own copy that asks for something in the project's own folder.
+        var place = AgentChatWorkplace.ownCopy(of: URL(fileURLWithPath: "/work", isDirectory: true))
+        XCTAssertNil(RemoteHostChats.workingFolder(of: place), "its copy isn't made yet")
+        place.copy = URL(fileURLWithPath: "/copies/work-3f2a", isDirectory: true)
+        XCTAssertEqual(RemoteHostChats.shownFolder(of: place)?.path, "/work")
+        XCTAssertNil(RemoteOut.ask(asked, folder: RemoteHostChats.workingFolder(of: place)).isHere, "the page would say it runs in the copy")
+        step.take(input: ["command": "ls", "cwd": "/copies/work-3f2a"])
+        XCTAssertEqual(RemoteOut.ask(AgentChatPermissionRequest(id: "s", toolCall: step, options: []), folder: RemoteHostChats.workingFolder(of: place)).isHere, true)
+        XCTAssertEqual(RemoteHostChats.workingFolder(of: .sameFolder(URL(fileURLWithPath: "/work", isDirectory: true))), "/work")
+        XCTAssertNil(RemoteHostChats.workingFolder(of: .none))
     }
 
     /// Only the Mac a project lives on knows its tools: their names travel, on a question and on a step.

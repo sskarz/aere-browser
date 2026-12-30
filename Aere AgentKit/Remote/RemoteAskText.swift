@@ -19,8 +19,9 @@ nonisolated public enum RemoteAskText {
 
     /// Whether a tool's input (its detail, where that is all of it) names just this folder to run in. (`RemoteAsk.isHere`)
     public static func isHere(_ input: String?, folder: String?) -> Bool {
-        guard let input, let folder, !folder.isEmpty else { return false }
-        return object(input)?["cwd"] as? String == folder
+        guard let input, let folder, !folder.isEmpty, let named = object(input)?["cwd"] as? String else { return false }
+        // (Byte by byte: two ways to write an é are two folders on Linux.)
+        return named.utf8.elementsEqual(folder.utf8)
     }
 
     /// The command itself. A title is the agent's own words for it, which may be others. Nil: there is none, or several.

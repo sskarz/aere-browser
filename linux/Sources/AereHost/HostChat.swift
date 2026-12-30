@@ -412,8 +412,12 @@ final class HostChat {
         }
     }
 
-    /// What a device says of where it works, from the project's own line. Nil: it has its own copy, which that line isn't about.
-    var projectFolder: String? { record.wantsCopy ? nil : center.project(record.project)?.folder }
+    /// What a device says of where it works, from the project's own line. Nil: it has its own copy, which that line isn't about, or
+    /// the device wouldn't show the whole name (`PhoneText.place` reads up to the first dot).
+    var projectFolder: String? {
+        guard !record.wantsCopy, record.copy == nil, let folder = center.project(record.project)?.folder, !folder.contains(" \u{00B7} ") else { return nil }
+        return folder
+    }
 
     /// The folder this chat works in: its own copy where it was given one, made now if it isn't there.
     private func workplace(of project: HostProject) async throws -> String {

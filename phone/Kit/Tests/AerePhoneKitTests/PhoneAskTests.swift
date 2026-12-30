@@ -99,6 +99,7 @@ final class PhoneAskTests: XCTestCase {
         for other in ["/work/", "/", "", nil] { XCTAssertFalse(RemoteAskText.isHere(tool.input, folder: other)) }
         XCTAssertFalse(RemoteAskText.isHere(#"{"command":"ls"}"#, folder: "/work"))
         XCTAssertFalse(RemoteAskText.isHere(nil, folder: "/work"))
+        XCTAssertFalse(RemoteAskText.isHere(#"{"command":"ls","cwd":"/caf\#u{E9}"}"#, folder: "/cafe\u{301}"))
         XCTAssertEqual(shown.allow.map(\.id), ["once"])
         // Two commands: both are shown.
         XCTAssertEqual(ask("ls", "execute", detail: #"{"command":"ls","cmd":"rm -rf /"}"#).parts, [.code("ls"), .code("cmd: rm -rf /\ncommand: ls")])
