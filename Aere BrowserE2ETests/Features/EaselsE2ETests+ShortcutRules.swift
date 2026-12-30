@@ -207,7 +207,8 @@ extension EaselsE2ETests {
         // Menu items: disabled while the Easel is selected, enabled again on a tab.
         if let mainMenu = NSApp.mainMenu, !mainMenu.items.isEmpty {
             func enabled(_ title: String) -> Bool? { PageMenuModel.shared.menuItemIsEnabled(title) }
-            for title in ["Reload Page", "Stop Loading", "Back", "Forward", "Print…", "Save Page As…", "Export as PDF…", "Copy URL"] {
+            for title in ["Reload Page", "Stop Loading", "Back", "Forward", "Print…", "Save Page As…", "Export as PDF…", "Copy URL",
+                          "Summarise Page", "Listen to Page", "Highlight Selection", "Add to Reading List", "Add to Dock…"] {
                 XCTAssertEqual(enabled(title), false, "\"\(title)\" is disabled on a Sketchbook")
             }
             XCTAssertEqual(enabled("New Tab"), true)
