@@ -29,7 +29,7 @@ nonisolated enum OtherMacsSkill {
 
     - `~/.aere/ssh mac-mini "npm test"` runs a command there, as the person. Names are in small letters with dashes: "Mac mini" is `mac-mini`. A name it doesn't know, `~/.aere/ssh list`, is answered with those it knows.
     - `scp -S ~/.aere/ssh` and `rsync -e ~/.aere/ssh` work too.
-    - It reaches Aere through a socket on this Mac. A command sandbox keeps it from that: inside one it always fails. Ask for permission to run it outside, with the first call already.
+    - It reaches Aere through a socket on this Mac. A command sandbox keeps it from that, so it works only outside of one, from the first call on. In Codex that takes `sandbox_permissions` set to `require_escalated` and a `justification`.
     - Aere asks the person once in each chat. The command waits for their answer, for 90 seconds; a later answer comes as a message.
 
     """

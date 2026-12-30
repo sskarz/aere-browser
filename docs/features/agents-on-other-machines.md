@@ -22,7 +22,8 @@ of a skill often no more than its name, so the name says what it is for. The lin
 comes later reaches the agent as a message that says it is from Aere. A name that isn't known is answered with those that are.
 
 In a sandbox that keeps commands from Aere's socket (Codex and Antigravity in Auto) `ssh` says that it is the sandbox. The agent then asks for a
-run outside of it as it does for any other command: Aere changes no sandbox.
+run outside of it as it does for any other command: Aere changes no sandbox. Codex is told by which words it asks for that
+(`AgentMachineWork.codexSandbox`), in its line and in the skill: with general words it gave up at the sandbox.
 
 ## Who may
 

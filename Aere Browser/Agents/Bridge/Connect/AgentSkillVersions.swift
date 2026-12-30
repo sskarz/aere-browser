@@ -67,7 +67,7 @@ nonisolated enum AgentSkillVersions {
             "643323f1c21ea60876d7209e5c2e1481c0491e4577eabc44a024fc61b14f176b",
         ],
         "aere-ssh-to-other-computers": [
-            "50410a326923cf44a1690800adb2b694f3e2e1f61ee8d53f6232b89242de7d8b",
+            "cc9d7aaf039e16a62576c22c8deb89b7f51a11499b469c3fc7f7f0c563e174a3",
         ],
     ]
 

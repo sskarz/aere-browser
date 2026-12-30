@@ -48,9 +48,9 @@ final class AgentMCPServer {
         guard let paneSession else { return instructions }
         let role = ProjectMCPTools.roleInstructions(for: paneSession), earlier = EarlierChatTool.instructions(for: paneSession)
         // (Codex reads only the beginning: a project chat's is its role, a plain one's the memory's short line and the media line.)
-        let isInProject = ProjectSpaces.chat(withSession: paneSession)?.projectSpaceID != nil
+        let chat = ProjectSpaces.chat(withSession: paneSession), isInProject = chat?.projectSpaceID != nil
         // (Agents on other machines, 2026-12-29) At the end, so that nothing before it changes with it.
-        let machines = AgentMachineWork.shared.line
+        let machines = AgentMachineWork.shared.line(for: chat?.choice.kind)
         let parts: [String?] = isInProject ? [role, earlier, instructions, chatShows, machines]
             : [role, chatShows, earlier, ProjectMCPTools.outsideRole(for: paneSession), instructions, machines]
         return parts.compactMap { $0 }.joined(separator: "\n\n")

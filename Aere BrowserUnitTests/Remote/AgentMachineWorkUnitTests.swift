@@ -228,6 +228,10 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         XCTAssertTrue(line.hasPrefix("The person's other Macs, by ssh: mac-mini. "), line)
         // (Without the place of the program, which is long in a test.)
         XCTAssertLessThan(line.replacingOccurrences(of: AgentMachineWork.program.path, with: "").count, 200)
+        // Codex's own words are for Codex alone.
+        XCTAssertEqual(work.line(for: .claude), line)
+        XCTAssertEqual(work.line(for: nil), line)
+        XCTAssertEqual(work.line(for: .codex), line + " " + AgentMachineWork.codexSandbox)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: AgentMachineWork.program.path)[.posixPermissions] as? Int, 0o700)
         mac.says(isConnected: false)
         XCTAssertEqual(work.line, line)

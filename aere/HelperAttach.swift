@@ -62,7 +62,7 @@ nonisolated enum HelperMachine {
         switch HelperSocket.connect(socketPath) {
         case .success(let line): fd = line
         // An agent's sandbox. It hears which it is, or it asks the person to open Aere.
-        case .failure(.other(EPERM)), .failure(.other(EACCES)): HelperText.fail("A sandbox around this command keeps it from reaching Aere. Ask for permission to run it outside the sandbox.", code: 3)
+        case .failure(.other(EPERM)), .failure(.other(EACCES)): HelperText.fail("A sandbox around this command keeps it from reaching Aere. It works outside the sandbox.", code: 3)
         case .failure: HelperText.fail("Aere isn't open on the Mac this command runs on.", code: 3)
         }
         guard HelperHello.send(fd, mode: "machine", argv: [id]) else { HelperText.fail("Aere closed the connection.", code: 3) }
