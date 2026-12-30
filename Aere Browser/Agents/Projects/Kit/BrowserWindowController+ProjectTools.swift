@@ -60,7 +60,7 @@ extension BrowserWindowController {
         let toolID = tool?.id ?? UUID()
         func made(_ draft: ProjectToolDraft) -> ProjectTool {
             var made = ProjectTool(id: toolID, name: draft.trimmedName, target: draft.trimmedTarget, keyNames: draft.filledKeys.map(\.name),
-                                   isOn: tool?.isOn ?? true)
+                                   isOn: tool?.missingKeys != nil || tool?.isOn ?? true)
             made.origin = tool?.origin
             // (As it is now: the person may have signed in since the card opened. A sign-in is to one address.)
             if let now = ProjectKit.tool(toolID, in: project), now.target == made.target { made.signIn = now.signIn }

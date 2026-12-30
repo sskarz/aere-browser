@@ -34,6 +34,9 @@ nonisolated struct ProjectTool: Codable, Equatable, Identifiable, Sendable {
     /// The next start that gets as far as the program or the address shows that `problem` is over (its key was missing, say).
     /// Not for what only Check can see: a program that starts and then gives up.
     var startsClearProblem: Bool?
+    /// (Agents set up their project) The names of its keys, which are gone: it was undone, Aere started again, and it was put back. The
+    /// person types them again (Edit…), and then it is on.
+    var missingKeys: [String]?
     /// (Part 3) The agents it was moved here from, to move it back; nil: it was made here.
     var origin: Origin?
     /// (Project sign-in) It wants the person to sign in, or they did; nil: it never asked.
@@ -304,6 +307,7 @@ enum ProjectKit {
         edit(id, in: project) { tool in
             tool.problem = problem
             tool.startsClearProblem = problem != nil && startsClearIt ? true : nil
+            if problem == nil { tool.missingKeys = nil }
             if problem == nil, let count { tool.toolCount = count }
         }
     }

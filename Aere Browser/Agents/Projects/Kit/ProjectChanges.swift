@@ -260,7 +260,7 @@ enum ProjectChanges {
     /// Being undone or put back just now.
     private static var busy: Set<UUID> = []
 
-    /// Nil: done (or it was already). Else why not, in a sentence.
+    /// Nil: done (or it was already). Else why not, or what is left to do for the person, in a sentence.
     static func setUndone(_ isUndone: Bool, _ id: UUID, in project: UUID) async -> String? {
         guard AereProjects.project(project) != nil, let record = record(id, in: project) else { return gone }
         guard record.isUndone != isUndone else {
@@ -278,6 +278,9 @@ enum ProjectChanges {
         }) else { return ProjectKit.saveFailure }
         show(now, in: project)
         tellWindows(project)
+        if !isUndone, let tool = now.undo.tool.flatMap({ ProjectKit.tool($0, in: project) }), let missing = tool.missingKeys {
+            return "\(tool.name) is back, but off: type its \(missing.count == 1 ? "key" : "keys") again in the project’s settings on your Mac."
+        }
         return nil
     }
 
@@ -343,7 +346,8 @@ enum ProjectChanges {
                 var tool = ProjectTool(id: UUID(), name: wanted.name, target: wanted.target, keyNames: [])
                 if !wanted.keys.isEmpty {
                     tool.isOn = false
-                    tool.problem = "Its key has to be typed again: \(wanted.keys.joined(separator: ", ")). Use Edit…"
+                    tool.missingKeys = wanted.keys
+                    tool.problem = "Its key has to be typed again: \(wanted.keys.joined(separator: ", "))"
                 }
                 if let problem = await ProjectKit.save(tool, keys: [:], in: project) { return problem }
                 now.undo.tool = tool.id

@@ -38,7 +38,7 @@ The question holds no turn, like `ask_person`'s: the agent hears the answer as i
 
 ## Where things are
 
-`<storage folder>/Project Kits/<project>/changes.json` (0600): the setting and the last 60 changes with what it takes to undo them. It goes with the project. Keys and sign-ins of an undone tool are only in memory: Put Back after Aere was started again asks for the key anew.
+`<storage folder>/Project Kits/<project>/changes.json` (0600): the setting and the last 60 changes with what it takes to undo them. It goes with the project. Keys and sign-ins of an undone tool are only in memory: Put Back after Aere was started again brings the tool back switched off; its row says that the key has to be typed again, Edit… has the field for it, and saving switches it on.
 
 | | |
 |---|---|
