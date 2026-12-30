@@ -79,6 +79,14 @@ nonisolated enum ProjectPluginWords {
         times(contents).map { "In Claude Code chats of this project, \($0)." }
     }
 
+    /// All of it in a few words: "connects to mcp.notion.com, runs a script by itself when a chat starts"
+    static func byItself(_ contents: ProjectPluginContents) -> String {
+        let places = places(contents)
+        return [places.isEmpty ? nil : places.prefix(1).lowercased() + places.dropFirst(),
+                contents.unusable.isEmpty ? nil : "starts \(list(contents.unusable.keys.sorted()))",
+                times(contents).map { "runs a script by itself \($0)" }].compactMap { $0 }.joined(separator: ", ")
+    }
+
     /// "when a chat starts and before the agent does something"
     static func times(_ contents: ProjectPluginContents) -> String? {
         guard !contents.hooks.isEmpty else { return nil }
