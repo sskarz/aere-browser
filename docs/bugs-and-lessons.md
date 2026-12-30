@@ -7219,7 +7219,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Area:** Spaces, the Agents side; the keyboard
 - **Symptom:** Writing to an agent, over to another Space and back: the chat was there with its words, but typing did nothing until its message box was clicked.
 - **Root Cause:** Another Space takes the chat's view away. Back again, a new one takes the card's place and is given the keyboard at once, but it shows its chat, and so has a message box, only a few lines later. `focusComposer` did nothing, in silence.
-- **Files / Symbols:** `BrowserWindowController.noteChatTypedIn` and `typeOnInChat`, `AgentPaneController.TypedIn`.
-- **Fix / Mitigation:** Leaving a Space keeps which chat was being typed in; when it is back, that chat's box gets the keyboard, unless something else has it or another chat stands there.
-- **Verification:** `testTypingGoesOnInTheChatWhenItsSpaceIsBack`.
+- **Files / Symbols:** `BrowserWindowController.noteChatTypedIn` and `typeOnInChat`, `AgentPaneController.typedIn` and `typeOn`.
+- **Fix / Mitigation:** Leaving a Space keeps which chat was being typed in; when it is back, that chat's box gets the keyboard, unless something outside the card has it. If that chat isn't on screen any more (a thread that left the panel), nobody has it, so its words never land in the coordinator's box.
+- **Verification:** `testTypingGoesOnInTheChatWhenItsSpaceIsBack`, `testTypingGoesOnInTheThreadNotInTheCoordinator`.
 - **Lesson:** A test that only looks at pictures doesn't notice a lost keyboard: type something after every switch.

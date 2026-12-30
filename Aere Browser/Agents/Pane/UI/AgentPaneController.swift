@@ -83,7 +83,7 @@ final class AgentPaneController {
     private var spaceBeforeDesk: UUID?
     /// The Space the person last opened the pane in beside a page, and the chat it opened with.
     private var openedBeside: (space: UUID, chat: DeskChat)?
-    private struct DeskChat { weak var chat: AgentPaneChat? }
+    struct DeskChat { weak var chat: AgentPaneChat? }
     /// The plain chat each Space showed last in this window: on its Agents side, or beside a page when the pane was closed or the Space left.
     private var deskChats: [UUID: DeskChat] = [:]
     /// (Agents redesign PR 2) What detection found last (every agent the pane knows), and the ones ready to chat.
@@ -444,34 +444,29 @@ final class AgentPaneController {
         focusComposer()
     }
 
-    /// A chat whose message box (or the question in its place) had the keyboard.
-    struct TypedIn {
-        weak var chat: AgentPaneChat?
-        /// The new chat box: another one stands there when its Space is back, with the same words.
-        var isNewChat: Bool
-    }
-
-    /// The one that has it now, here or in the panel.
-    var typedIn: TypedIn? {
+    /// The chat whose message box (or the question in its place) has the keyboard, here or in the panel. Not the new chat
+    /// box: that one is made anew, and takes the keyboard itself.
+    var typedIn: DeskChat? {
         for pane in [threadPane, self] {
-            guard let pane, let view = pane.view, let responder = browser?.window?.firstResponder as? NSView else { continue }
+            guard let pane, let view = pane.view, let chat = pane.chat, !chat.isNewChat,
+                  let responder = browser?.window?.firstResponder as? NSView else { continue }
             let question = view.questionTakesBox ? view.questionCard : nil
             if responder.isDescendant(of: view.composer) || question.map({ responder.isDescendant(of: $0) }) ?? false {
-                return TypedIn(chat: pane.chat, isNewChat: pane.chat?.isNewChat ?? true)
+                return DeskChat(chat: chat)
             }
         }
         return nil
     }
 
-    /// The keyboard goes back there, if that chat is on screen.
-    func typeOn(in last: TypedIn) {
+    /// The keyboard goes to `chat`'s message box, if that chat is on screen. Elsewhere in the chats nobody has it then:
+    /// words meant for one never land in another.
+    func typeOn(in chat: AgentPaneChat?) {
         for pane in [threadPane, self] {
-            guard let pane, pane.isChatInView,
-                  last.isNewChat ? !pane.isThreadPane && pane.chat?.isNewChat ?? true : pane.chat != nil && pane.chat === last.chat
-            else { continue }
+            guard let pane, let chat, pane.chat === chat, pane.isChatInView else { continue }
             pane.view?.layoutSubtreeIfNeeded()
             return pane.focusComposer()
         }
+        if hasFocus || threadPane?.hasFocus ?? false { browser?.window?.makeFirstResponder(nil) }
     }
 
     /// The coordinator's chat is back on screen (the panel filled the page): what came meanwhile is seen now.

@@ -96,20 +96,20 @@ extension BrowserWindowController {
 
     /// The current Space is being left: whether one of its chats has the keyboard.
     func noteChatTypedIn() {
-        chatsTypedIn[currentSpaceID] = hasAgentPaneController && showsProjectDesk ? agentPaneController.typedIn : nil
+        chatsTypedIn[currentSpaceID] = hasAgentPaneController ? agentPaneController.typedIn : nil
     }
 
     /// (2026-12-29) The Space is back on screen with its chat: typing goes on in the message box it was in. (The pane made for
-    /// it shows its chat only after it took the card's place, too late for the keyboard it was given there.) Never from
-    /// something else that has the keyboard, nor into another chat than before.
-    private func typeOnInChat() {
-        guard let typedIn = chatsTypedIn.removeValue(forKey: currentSpaceID), let window, rootView.overlay == nil,
-              !privateLock.isLocked, isShowingAgentChat else { return }
-        // (A page of the Space just left may still have it, behind the chat.)
+    /// it shows its chat only after it took the card's place, too late for the keyboard it was given there.) Not when
+    /// something outside the card has the keyboard.
+    func typeOnInChat() {
+        guard let typedIn = chatsTypedIn.removeValue(forKey: currentSpaceID), hasAgentPaneController, let window,
+              rootView.overlay == nil, !privateLock.isLocked else { return }
+        // (In the card: a page of the Space just left, or the box of a chat that came up on the way here.)
         let holder = window.firstResponder as? NSView
-        let isFree = window.firstResponder === window
-            || holder.map { $0.isDescendant(of: rootView.container) && !$0.isDescendant(of: projectDesk) } ?? true
-        if isFree { agentPaneController.typeOn(in: typedIn) }
+        if window.firstResponder === window || holder?.isDescendant(of: rootView.container) ?? true {
+            agentPaneController.typeOn(in: typedIn.chat)
+        }
     }
 
     /// (2026-12-16, "coordinator like Claude Projects") The Agents side shows what its sidebar has selected: with a project
