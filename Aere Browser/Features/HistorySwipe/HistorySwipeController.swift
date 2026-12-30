@@ -175,7 +175,7 @@ final class HistorySwipeController {
     /// have moved far enough to decide.
     func noteMayBegin(at windowPoint: NSPoint) {
         guard Self.isTrackingEnabled, let target = findTarget?(windowPoint), let tab = target.tab,
-              tab.state.canGoBack || tab.state.canGoForward else { return }
+              tab.state.offersBack || tab.state.canGoForward else { return }
         startProbe(target, at: windowPoint, forMayBegin: true)
     }
 
@@ -222,7 +222,7 @@ final class HistorySwipeController {
         gestureID += 1
         timeoutScheduled = false
         guard Self.isTrackingEnabled, let target = findTarget?(windowPoint), let tab = target.tab,
-              let webView = target.webView, tab.state.canGoBack || tab.state.canGoForward,
+              let webView = target.webView, tab.state.offersBack || tab.state.canGoForward,
               abs(webView.magnification - 1) < 0.01, let sample = SpaceSwipeTracker.sample(for: event) else {
             refusedGestures += 1
             model.reject()
@@ -239,7 +239,7 @@ final class HistorySwipeController {
         model.naturalScrolling = event.isDirectionInvertedFromDevice
         model.canGo = { [weak tab] direction in
             guard let tab else { return false }
-            return direction == .back ? tab.state.canGoBack : tab.state.canGoForward
+            return direction == .back ? tab.state.offersBack : tab.state.canGoForward
         }
         model.edge = { [weak self] scrollsLeft in self?.edgeAnswer(contentScrollsLeft: scrollsLeft) ?? .blocked }
         // Only this gesture's own `mayBegin` answer is used (same page, same spot, just now); otherwise ask again: an

@@ -197,7 +197,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
                 self.rootView.favicon.image = state.shownIcon
                 self.rootView.needsLayout = true
             }
-            self.rootView.backButton.isEnabled = state.canGoBack
+            self.rootView.backButton.isEnabled = state.offersBack
             self.rootView.forwardButton.isEnabled = state.canGoForward
             self.window?.title = state.displayTitle
         }

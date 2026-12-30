@@ -3388,13 +3388,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// (Basics) A right-click on Back or Forward: the pages of this tab in that direction, the nearest first.
     func historyMenu(back: Bool) -> NSMenu? {
         guard let tab = selectedTab as? WebKitTab, let list = tab.webView?.backForwardList else { return nil }
-        let items = (back ? Array(list.backList.reversed()) : list.forwardList).prefix(15)
+        let underFailure = back && tab.state.isBackToPageUnderFailure ? [list.currentItem].compactMap(\.self) : []
+        let items = (back ? underFailure + list.backList.reversed() : list.forwardList).prefix(15)
         guard !items.isEmpty else { return nil }
         let menu = NSMenu()
         for (index, item) in items.enumerated() {
             let title = item.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             menu.addAction(title.isEmpty ? item.url.absoluteString : String(title.prefix(80)),
-                           "aere.menu.\(back ? "back" : "forward").\(index)") { [weak tab] in tab?.go(to: item) }
+                           "aere.menu.\(back ? "back" : "forward").\(index)") { [weak tab] in
+                if index < underFailure.count { tab?.goBack() } else { tab?.go(to: item) }
+            }
         }
         return menu
     }

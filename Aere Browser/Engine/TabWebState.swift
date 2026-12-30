@@ -304,10 +304,17 @@ final class TabWebState {
     /// (Basics) The address that didn't open, while its card stands over the page before: WebKit is back at that page's
     /// address by then, and a typo couldn't be corrected. Not while something else of that page stands there in place of the card.
     var failedURL: URL? {
-        guard pendingPrompt == nil, httpAuthPrompt == nil, !isCrashed, let failure = navigationFailure, failure.isOfALoad,
-              let failed = failure.failingURL, failed != url else { return nil }
+        guard let failed = failedLoad?.failingURL, failed != url else { return nil }
         return failed
     }
+    /// The failure whose card is what one sees of the tab.
+    private var failedLoad: NavigationFailure? {
+        guard pendingPrompt == nil, httpAuthPrompt == nil, !isCrashed, let failure = navigationFailure, failure.isOfALoad else { return nil }
+        return failure
+    }
+    /// (Basics) Back leaves the card of a failed address for the page under it. WebKit's Back is about the page before that one.
+    var isBackToPageUnderFailure: Bool { failedURL != nil && currentItemURL != nil }
+    var offersBack: Bool { canGoBack || isBackToPageUnderFailure }
     /// The icon of the site the chrome names.
     var shownIcon: NSImage? { failedURL == nil ? favicon : nil }
     /// (Basics) A PDF or a file from this Mac without a title of its own: the file's name.
@@ -374,7 +381,7 @@ final class TabWebState {
     /// password in the URL are never shown. URLs without a host (data:, blob:, about:) show a short excerpt.
     var displayHost: String { URLDisplay.host(of: shownURL) }
     var security: Security {
-        if failedURL != nil { return navigationFailure?.isCertificateFailure == true ? .notSecure : .none }
+        if let failedLoad { return failedLoad.isCertificateFailure ? .notSecure : .none }
         return switch shownURL?.scheme?.lowercased() {
         case "https": hasOnlySecureContent && !usesCertificateException ? .secure : .notSecure
         case "http": .notSecure

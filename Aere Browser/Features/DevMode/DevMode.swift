@@ -201,7 +201,7 @@ extension BrowserWindowController {
     /// The page the pill is about: the selected tab's committed address.
     private var devModeURL: URL? {
         guard !hasNoPageSelected else { return nil }
-        return selectedTab?.state.url
+        return selectedTab?.state.failedURL ?? selectedTab?.state.url
     }
 
     /// Whether the page in front is a developer page.

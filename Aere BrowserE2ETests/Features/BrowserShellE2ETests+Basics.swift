@@ -432,10 +432,17 @@ extension BrowserShellE2ETests {
         XCTAssertEqual(tab.state.shownURL?.host(), "exampel.invalid")
         XCTAssertEqual(tab.state.pageHost, URLDisplay.host(of: page), "What the page under the card asks is asked in its own name")
 
-        tab.load(page)
-        let back = await waitForLoad(of: tab, title: "Basics 1")
-        XCTAssertTrue(back)
+        // Back is the way to the page under the card, though it is the tab's first one.
+        XCTAssertFalse(tab.state.canGoBack)
+        let offered = await waitUntil { (self.driver.findView(identifier: "aere.navBackButton", in: browser.window) as? NSControl)?.isEnabled == true }
+        XCTAssertTrue(offered)
+        XCTAssertEqual(browser.historyMenu(back: true)?.items.map(\.title), ["Basics 1"])
+        _ = browser.perform(.back)
+        XCTAssertNil(tab.state.navigationFailure)
         XCTAssertEqual(tab.state.shownURL, page)
+        XCTAssertFalse(tab.state.offersBack)
+        let text = try await evaluateJavaScript("document.title", in: webView(of: tab)) as? String
+        XCTAssertEqual(text, "Basics 1", "It was there all along")
         XCTAssertEqual(tab.state.displayTitle, "Basics 1")
     }
 

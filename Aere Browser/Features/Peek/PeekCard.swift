@@ -69,7 +69,7 @@ final class PeekCard: OverlayCardView {
                 self.needsLayout = true
             }
             self.setAccessibilityLabel("Fold: \(state.displayTitle)")
-            self.backButton.isEnabled = state.canGoBack
+            self.backButton.isEnabled = state.offersBack
             self.forwardButton.isEnabled = state.canGoForward
             self.needsDisplay = true
         }

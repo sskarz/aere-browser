@@ -1311,7 +1311,7 @@ final class ChromeHeaderView: NSView {
         }
         binding = ObservationLoop { [weak self] in
             let state = tab.state
-            self?.apply(canGoBack: state.canGoBack, canGoForward: state.canGoForward, loading: state.isLoading,
+            self?.apply(canGoBack: state.offersBack, canGoForward: state.canGoForward, loading: state.isLoading,
                         hasPage: state.url != nil || state.isCrashed || state.navigationFailure != nil)
         }
     }

@@ -108,7 +108,7 @@ final class WebAppWindowController: NSWindowController, NSWindowDelegate, TabHos
         binding = ObservationLoop { [weak self] in
             guard let self else { return }
             let state = self.tab.state
-            self.rootView.backButton.isEnabled = state.canGoBack
+            self.rootView.backButton.isEnabled = state.offersBack
             self.rootView.forwardButton.isEnabled = state.canGoForward
             self.rootView.setOutsideHost(self.hostOutsideScope(state.url))
             self.window?.title = state.title.isEmpty ? self.app.name : "\(self.app.name) — \(state.title)"

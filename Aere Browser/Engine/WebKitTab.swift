@@ -833,6 +833,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         stopRequestedAt = nil
         abandonHTTPAuth()
         cancelledHTTPAuthSpaces.removeAll()
+        if state.isBackToPageUnderFailure {
+            state.navigationFailure = nil
+            return syncState()
+        }
         if webView?.canGoBack == true { webView?.goBack() }
     }
 
