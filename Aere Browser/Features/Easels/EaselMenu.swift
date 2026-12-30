@@ -26,7 +26,17 @@ final class PageMenuModel {
         TranslationMenuModel.translateTitle, TranslationMenuModel.showOriginalTitle, "Back to Pinned URL",
         "Mute or Unmute Tab", "Split Side by Side", "Split Stacked", "Split Grid",
         "Find on Page…", "Find Next", "Find Previous", "Reload Ignoring Cache",
+        "Summarise Page", "Listen to Page", "Highlight Selection", "Add to Reading List",
     ] + AppCommand.selectedPageCommands.map(\.menuTitle))
+
+    /// The ones that keep something of the page: off in a private window too.
+    static let keepingItemTitles: Set<String> = ["Add to Reading List", "Add to Dock…"]
+
+    /// Whether the item `title` is on. nil: it isn't about the page, and this leaves it alone.
+    static func isOn(_ title: String, pageActionsEnabled: Bool, isPrivate: Bool) -> Bool? {
+        guard pageItemTitles.contains(title) else { return nil }
+        return pageActionsEnabled && !(isPrivate && keepingItemTitles.contains(title))
+    }
 
     func apply(pageActionsEnabled enabled: Bool) {
         if pageActionsEnabled != enabled { pageActionsEnabled = enabled }
@@ -36,12 +46,13 @@ final class PageMenuModel {
     /// Sets the live menu items' enabled state from the model.
     func syncMenuBar() {
         guard let mainMenu = NSApp?.mainMenu else { return }
+        let isPrivate = AereAppController.shared.currentBrowser?.isIncognito == true
         func walk(_ menu: NSMenu) {
             for item in menu.items {
                 if let submenu = item.submenu {
                     walk(submenu)
-                } else if Self.pageItemTitles.contains(item.title) {
-                    item.isEnabled = pageActionsEnabled
+                } else if let isOn = Self.isOn(item.title, pageActionsEnabled: pageActionsEnabled, isPrivate: isPrivate) {
+                    item.isEnabled = isOn
                 }
             }
         }

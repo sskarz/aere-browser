@@ -134,4 +134,17 @@ final class BrowserBasicsUnitTests: AereUnitTestCase {
         XCTAssertEqual(BrowserShortcut.pinTab.defaultCombos, [KeyCombo("d", .command)])
         XCTAssertEqual(BrowserShortcut.all.filter(\.isOfferedToPage), [.pinTab])
     }
+
+    func testThePageItemsOfTheMenuBarAreOffWithoutAPageAndTheKeepingOnesInPrivate() {
+        func isOn(_ title: String, _ page: Bool, _ isPrivate: Bool) -> Bool? {
+            PageMenuModel.isOn(title, pageActionsEnabled: page, isPrivate: isPrivate)
+        }
+        for title in ["Print…", "Summarise Page", "Listen to Page", "Highlight Selection", "Add to Reading List", "Add to Dock…"] {
+            XCTAssertEqual(isOn(title, false, false), false, title)
+            XCTAssertEqual(isOn(title, true, false), true, title)
+        }
+        XCTAssertEqual(isOn("Print…", true, true), true)
+        for title in ["Add to Reading List", "Add to Dock…"] { XCTAssertEqual(isOn(title, true, true), false, title) }
+        XCTAssertNil(isOn("New Tab", false, true), "Not about the page")
+    }
 }

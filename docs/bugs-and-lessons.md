@@ -7359,3 +7359,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Antigravity gets a skill, there only while such a Mac is. Codex gets the line in its own instructions, with where its commands run and the two parameters a run outside its sandbox takes. And in a sandbox `ssh` says that the sandbox is in the way: "Aere isn't open" had sent Codex to the person.
 - **Verification:** 28 Codex chats on two models: with a skill its small model still took the wrong Mac in 3 of 8, with the line both went to the right one (8 of 8). `AgentMachineWorkUnitTests.testAntigravityHasItAsASkillWhileThereIsOne`.
 - **Lesson:** What every agent has to know is tried with each of them, by a request in plain words, and with its smallest model too.
+
+### 2530. Five more menu items said the wrong thing until the menu opened (2026-12-30)
+- **Area:** The menu bar; Sketchbooks, notes, agent chats, private windows
+- **Symptom:** Known since 2499. Without a page, Add to Reading List, Listen to Page, Highlight Selection and Summarise Page stayed on for VoiceOver and scripts. In a private window Add to Dock… was switched on, though it does nothing there.
+- **Root Cause:** The written list took these titles from `AppCommand.menuTitle`, which ends in "…"; the items in the menu bar don't. And the list knew only whether there is a page, not whether the window is private.
+- **Files / Symbols:** `PageMenuModel.pageItemTitles`, `keepingItemTitles`, `isOn`.
+- **Fix / Mitigation:** The four titles are in the list as the menu shows them, and the two items that keep something are off in a private window.
+- **Verification:** `BrowserBasicsUnitTests.testThePageItemsOfTheMenuBarAreOffWithoutAPageAndTheKeepingOnesInPrivate`, `EaselsE2ETests` (the shortcut audit).
+- **Lesson:** A list of titles is checked against the menu bar itself, not against the names of the commands.
