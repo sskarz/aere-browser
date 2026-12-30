@@ -1,0 +1,471 @@
+//
+//  canvas-hands.js
+//  Aere's design canvas: pointer, wheel, keys, and typing in a page.
+//
+
+(() => {
+  const it = canvas, { root, over } = it;
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const command = (event) => isMac ? event.metaKey : event.ctrlKey;
+  let drag = null, isSpace = false, lastTap = null;
+  const fingers = new Map();
+  it.guides = [];
+
+  // MARK: Pointer
+
+  const start = (event, more) => { drag = { x: event.clientX, y: event.clientY, id: event.pointerId, far: event.pointerType === 'touch' ? 8 : 3, ...more }; };
+  const pan = (event) => start(event, { kind: 'pan', from: [it.x, it.y], isMoving: true });
+
+  root.addEventListener('pointerdown', (event) => {
+    if (event.target.closest('.ui, button')) return;
+    fingers.set(event.pointerId, [event.clientX, event.clientY]);
+    root.setPointerCapture?.(event.pointerId);
+    if (fingers.size === 2) return pinch();
+    if (fingers.size > 2) return;
+    if (it.closeMenu?.()) { event.preventDefault(); return; }
+    const { clientX: x, clientY: y } = event;
+    if (event.target.closest('.typing textarea')) { fingers.delete(event.pointerId); root.releasePointerCapture?.(event.pointerId); return; }
+    if (event.button === 1 || isSpace) { event.preventDefault(); return pan(event); }
+    if (event.button !== 0) return;
+    const handle = event.target.closest('[data-handle]');
+    const inWords = it.typing?.at(x, y);
+    if (inWords !== null && inWords !== undefined && !handle) {
+      event.preventDefault();
+      if (event.detail === 2) return it.typing.word(inWords);
+      if (event.detail > 2) return it.typing.all();
+      it.typing.select(event.shiftKey ? it.typing.anchor : inWords, inWords);
+      return start(event, { kind: 'words' });
+    }
+    event.preventDefault();
+    if (document.activeElement !== root) root.focus({ preventScroll: true });
+    if (it.typing) it.typing.end();
+    if (handle && it.pick) return startSize(event, handle.dataset.handle);
+
+    const [wx, wy] = it.toWorld(x, y);
+    switch (it.tool) {
+      // (On a phone a finger still moves the canvas, and two zoom.)
+      case 'comment': return it.isPhone ? start(event, { kind: 'pan', from: [it.x, it.y], pressed: event.target }) : startComment(x, y, event.target);
+      case 'note': it.setTool('select'); return it.addNote(wx - 20, wy - 20);
+      case 'pen': return start(event, { kind: 'pen', points: [wx, wy].map(Math.round), isMoving: true });
+      case 'frame': return start(event, { kind: 'newFrame', at: [wx, wy], far: 6 });
+      case 'text': {
+        const hit = it.hit(x, y, event.target);
+        it.setTool('select');
+        if (hit?.kind === 'thing' && Page.hasWords(hit.el)) { it.setPick(hit); return it.type(false, x, y); }
+        return hit?.frame ? it.addWords(hit.frame, wx - hit.frame.x, wy - hit.frame.y) : it.addNote(wx - 20, wy - 20);
+      }
+    }
+    const hit = it.hit(x, y, event.target);
+    const isPicked = hit && it.pick && hit.kind === it.pick.kind && (hit.el ?? hit.frame ?? hit.note ?? hit.line) === (it.pick.el ?? it.pick.frame ?? it.pick.note ?? it.pick.line);
+    // A press inside what is picked holds that, not what lies deeper in it.
+    const holds = it.pick?.kind === 'thing' && hit?.kind === 'thing' && it.pick.el.contains(hit.el);
+    if (it.isPhone || !it.canEdit) return start(event, { kind: it.canEdit && (isPicked || holds) && hit.kind !== 'line' ? 'move' : 'pan', hit, from: [it.x, it.y], tap: true });
+    if (!hit) { start(event, { kind: 'pan', hit: null, from: [it.x, it.y], tap: true }); return; }
+    if (hit.kind === 'frame' && !hit.isName && !isPicked) return start(event, { kind: 'pan', hit, from: [it.x, it.y], tap: true });
+    if (!isPicked && !holds) it.setPick(hit);
+    start(event, { kind: hit.kind === 'line' ? 'none' : 'move', hit, holds: holds && !isPicked, tap: false });
+  });
+
+  const pinch = () => {
+    if (drag?.kind === 'move' && it.step) it.cancel();
+    const [a, b] = [...fingers.values()];
+    drag = { kind: 'pinch', far: 0, isMoving: true, gap: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], from: [it.x, it.y, it.zoom] };
+  };
+
+  root.addEventListener('pointermove', (event) => {
+    const { clientX: x, clientY: y } = event;
+    if (fingers.has(event.pointerId)) fingers.set(event.pointerId, [x, y]);
+    if (!drag) {
+      if (event.pointerType === 'touch' || event.buttons) return;
+      const isOver = it.tool === 'select' && !event.target.closest('.ui, [data-handle]') && it.canEdit && !it.typing ? it.hit(x, y, event.target) : null;
+      const next = isOver?.kind === 'thing' && isOver.el !== it.pick?.el ? isOver : null;
+      if (next?.el !== it.hover?.el) { it.hover = next; it.draw(); }
+      return;
+    }
+    if (drag.kind === 'pinch') {
+      if (fingers.size < 2) return;
+      const [a, b] = [...fingers.values()], gap = Math.hypot(a[0] - b[0], a[1] - b[1]), box = root.getBoundingClientRect();
+      const zoom = Math.min(4, Math.max(0.03, drag.from[2] * gap / drag.gap)), by = zoom / drag.from[2];
+      const [px, py] = [drag.mid[0] - box.left, drag.mid[1] - box.top], [nx, ny] = [(a[0] + b[0]) / 2 - box.left, (a[1] + b[1]) / 2 - box.top];
+      return it.setView(nx - (px - drag.from[0]) * by, ny - (py - drag.from[1]) * by, zoom);
+    }
+    if (event.pointerId !== drag.id) return;
+    const dx = x - drag.x, dy = y - drag.y;
+    if (!drag.isMoving) {
+      if (Math.hypot(dx, dy) < drag.far) return;
+      drag.isMoving = true;
+      it.hover = null;
+      if (drag.kind === 'move') startMove(event);
+    }
+    switch (drag.kind) {
+      case 'pan': root.classList.add('panning'); return it.setView(drag.from[0] + dx, drag.from[1] + dy, it.zoom);
+      case 'move': return move(dx / it.zoom, dy / it.zoom, event);
+      case 'size': return size(dx / it.zoom, dy / it.zoom, event);
+      case 'words': { const at = it.typing?.at(x, y, true); if (at !== null && at !== undefined) it.typing.select(it.typing.anchor, at); return; }
+      case 'pen': { const [wx, wy] = it.toWorld(x, y).map(Math.round); if (Math.hypot(wx - drag.points.at(-2), wy - drag.points.at(-1)) * it.zoom >= 3 && drag.points.length < Design.most.points) { drag.points.push(wx, wy); sketch(drag.points); } return; }
+      case 'newFrame': { const [wx, wy] = it.toWorld(x, y); drag.box = [Math.min(wx, drag.at[0]), Math.min(wy, drag.at[1]), Math.abs(wx - drag.at[0]), Math.abs(wy - drag.at[1])]; it.rubber = drag.box; return it.draw(); }
+    }
+  });
+
+  const finish = (event, isCancelled) => {
+    fingers.delete(event.pointerId);
+    root.classList.remove('panning');
+    const done = drag;
+    if (!done || (done.kind !== 'pinch' && done.id !== event.pointerId)) return;
+    drag = null;
+    it.guides = [];
+    it.rubber = null;
+    if (done.kind === 'pinch') { fingers.clear(); return; }
+    if (isCancelled) { if (it.step) it.cancel(); sketch(null); return it.draw(); }
+    if (done.kind === 'pen') {
+      sketch(null);
+      if (done.points.length >= 4 && it.design.lines.length < Design.most.lines) it.change([], () => it.design.lines.push({ id: it.freeID('line'), points: done.points }));
+      return;
+    }
+    if (done.kind === 'newFrame') {
+      const big = done.box && done.box[2] > 60 && done.box[3] > 60;
+      it.setTool('select');
+      if (big) it.addFrame(...done.box); else it.addFrame(done.at[0], done.at[1], 390, 844);
+      return;
+    }
+    if (done.isMoving) { if (done.kind === 'move' || done.kind === 'size') it.commit(); return it.draw(); }
+    if (done.kind === 'words' || done.kind === 'size') return;
+    if (done.pressed) return startComment(event.clientX, event.clientY, done.pressed);
+    // A tap.
+    const { clientX: x, clientY: y } = event, now = performance.now();
+    const isTwice = lastTap && now - lastTap.at < 400 && Math.hypot(x - lastTap.x, y - lastTap.y) < 12;
+    lastTap = isTwice ? null : { at: now, x, y };
+    if (isTwice && it.canEdit) return twice(x, y, done.hit);
+    if (done.tap) it.setPick(it.canEdit ? done.hit ?? null : null);
+    else if (done.holds) { /* a second press goes in: `twice` */ }
+  };
+  root.addEventListener('pointerup', (event) => finish(event, false));
+  root.addEventListener('pointercancel', (event) => finish(event, true));
+
+  /// Pressed twice: words are typed over, a note too, and a group opens to the thing pressed.
+  const twice = (x, y, hit) => {
+    if (hit?.kind === 'note') return it.typeNote(hit.note);
+    if (hit?.kind === 'frame' && hit.isName) return it.renameFrame?.(hit.frame);
+    if (hit?.kind !== 'thing') return hit ? it.setPick(hit) : null;
+    const isIn = it.pick?.kind === 'thing' && it.pick.el.contains(hit.el) && it.pick.el !== hit.el;
+    const target = isIn && !Page.hasWords(it.pick.el) ? it.hit(x, y, null, it.pick.el) ?? hit : hit;
+    if (it.isPhone) return it.setPick(target);
+    if (Page.hasWords(target.el) || Page.isControl(target.el)) { it.setPick(target); return it.type(false, x, y); }
+    it.setPick(target.el === it.pick?.el ? it.hit(x, y, null, target.el) ?? target : target);
+  };
+
+  root.addEventListener('contextmenu', (event) => {
+    if (event.target.closest('.ui') && !event.target.closest('.cover')) return;
+    event.preventDefault();
+    if (!it.canEdit || it.isPhone) return;
+    if (it.typing) it.typing.end();
+    const hit = it.hit(event.clientX, event.clientY, event.target);
+    if (!(hit?.kind === 'thing' && it.pick?.kind === 'thing' && it.pick.el.contains(hit.el))) it.setPick(hit);
+    it.openMenu?.(event.clientX, event.clientY);
+  });
+
+  // MARK: Moving, with lines that show what it stands level with
+
+  const startMove = () => {
+    const pick = it.pick;
+    if (pick.kind === 'thing') {
+      it.begin([pick.frame]);
+      drag.begun = it.startOf(pick.el);
+      drag.box = pick.el.getBoundingClientRect();
+      const around = [...(pick.el.parentElement?.children ?? [])].filter((el) => el !== pick.el && !Page.silent.has(el.tagName)).slice(0, 60).map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.height);
+      around.push({ left: 0, top: 0, width: pick.frame.width, height: it.heightOf(pick.frame) });
+      drag.level = { x: around.flatMap((r) => [r.left, r.left + r.width / 2, r.left + r.width]), y: around.flatMap((r) => [r.top, r.top + r.height / 2, r.top + r.height]) };
+    } else {
+      it.begin([]);
+      const thing = pick[pick.kind];
+      drag.begun = { x: thing.x, y: thing.y };
+      if (pick.kind === 'frame') {
+        drag.box = { left: thing.x, top: thing.y, width: thing.width, height: it.heightOf(thing) };
+        const around = it.design.frames.filter((frame) => frame !== thing).map((frame) => ({ left: frame.x, top: frame.y, width: frame.width, height: it.heightOf(frame) }));
+        drag.level = { x: around.flatMap((r) => [r.left, r.left + r.width]), y: around.flatMap((r) => [r.top, r.top + r.height]) };
+      }
+    }
+  };
+
+  const level = (dx, dy, isFree) => {
+    it.guides = [];
+    if (!drag.level || isFree) return [dx, dy];
+    const near = 5 / it.zoom, b = drag.box, origin = it.pick.kind === 'thing' ? [it.pick.frame.x, it.pick.frame.y] : [0, 0];
+    const best = (edges, lines) => {
+      let found = null;
+      for (const edge of edges) for (const line of lines) { const by = line - edge; if (Math.abs(by) <= near && (!found || Math.abs(by) < Math.abs(found.by))) found = { by, line }; }
+      return found;
+    };
+    const sides = it.pick.kind === 'thing' ? [0, 0.5, 1] : [0, 1];
+    const x = best(sides.map((k) => b.left + dx + b.width * k), drag.level.x), y = best(sides.map((k) => b.top + dy + b.height * k), drag.level.y);
+    if (x) { dx += x.by; it.guides.push({ x: origin[0] + x.line }); }
+    if (y) { dy += y.by; it.guides.push({ y: origin[1] + y.line }); }
+    return [dx, dy];
+  };
+
+  const move = (dx, dy, event) => {
+    if (!it.step) return;
+    if (event.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+    [dx, dy] = level(dx, dy, command(event));
+    const pick = it.pick;
+    if (pick.kind === 'thing') it.moveBy(pick.el, drag.begun, dx, dy);
+    else { const thing = pick[pick.kind]; thing.x = Math.round(drag.begun.x + dx); thing.y = Math.round(drag.begun.y + dy); it.show(true); }
+    it.draw();
+  };
+
+  // MARK: Size
+
+  const startSize = (event, corner) => {
+    const pick = it.pick;
+    it.begin(pick.kind === 'thing' ? [pick.frame] : []);
+    start(event, { kind: 'size', corner, far: 1 });
+    if (pick.kind === 'thing') { drag.begun = it.sizeStart(pick.el); drag.place = it.startOf(pick.el); drag.box = pick.el.getBoundingClientRect(); }
+    else { const thing = pick[pick.kind]; drag.begun = { width: thing.width, height: pick.kind === 'frame' ? it.heightOf(thing) : thing.height, x: thing.x, y: thing.y }; }
+  };
+
+  const size = (dx, dy, event) => {
+    if (!it.step) return;
+    const pick = it.pick, { corner, begun } = drag, isLeft = corner.includes('l'), isTop = corner.includes('t');
+    const wide = begun.width + (isLeft ? -dx : dx), tall = begun.height + (isTop ? -dy : dy);
+    if (pick.kind === 'thing') {
+      it.sizeTo(pick.el, event.shiftKey ? { ...begun, ratio: true } : begun, wide, tall);
+      const now = pick.el.getBoundingClientRect();
+      if (isLeft || isTop) {
+        it.moveBy(pick.el, drag.place, 0, 0);
+        const at = pick.el.getBoundingClientRect();
+        it.moveBy(pick.el, drag.place, isLeft ? drag.box.right - (at.left + now.width) : 0, isTop && !begun.isWords ? drag.box.bottom - (at.top + now.height) : 0);
+      }
+    } else {
+      const thing = pick[pick.kind], low = pick.kind === 'frame' ? 120 : 80;
+      thing.width = Math.max(low, Math.round(wide));
+      thing.height = Math.max(low - 20, Math.round(tall));
+      if (isLeft) thing.x = begun.x + begun.width - thing.width;
+      if (isTop) thing.y = begun.y + begun.height - thing.height;
+      it.show(true);
+    }
+    it.draw();
+  };
+
+  const sketch = (points) => {
+    let path = it.world.querySelector('.lines .now');
+    if (!points) return path?.remove();
+    if (!path) { path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.classList.add('now'); it.world.querySelector('.lines').append(path); }
+    path.setAttribute('d', 'M' + points.join(' '));
+  };
+
+  // MARK: A comment's place
+
+  const startComment = (x, y, target) => {
+    const pin = target.closest('.pin');
+    if (pin) return;
+    const hit = it.hit(x, y, target), frame = hit?.frame;
+    if (!frame) { it.draft = null; it.openComment = null; return it.draw(); }
+    const pick = hit.kind === 'thing' ? hit : { kind: 'frame', frame }, r = it.rectOfPick(pick), b = root.getBoundingClientRect();
+    it.openComment = null;
+    // Where in the part, and in its frame: the pin stands there once the part is gone.
+    const within = (r) => [(x - b.left - r.left) / (r.width || 1), (y - b.top - r.top) / (r.height || 1)].map((k) => Math.round(Math.min(1, Math.max(0, k)) * 1000) / 1000);
+    it.draft = { ...it.described(pick), at: within(r), on: within(it.rectOfPick({ kind: 'frame', frame })), text: '' };
+    it.draw();
+  };
+
+  // MARK: Wheel and pinch
+
+  root.addEventListener('wheel', (event) => {
+    if (event.target.closest('.ui')) return;
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1;
+    if (event.ctrlKey || event.metaKey) return it.zoomAt(Math.exp(-event.deltaY * unit * (event.ctrlKey ? 0.01 : 0.002)), event.clientX, event.clientY);
+    const [dx, dy] = event.shiftKey && !event.deltaX ? [event.deltaY, 0] : [event.deltaX, event.deltaY];
+    it.setView(it.x - dx * unit, it.y - dy * unit, it.zoom);
+  }, { passive: false });
+  // (A Mac's trackpad in WebKit.)
+  let scale = 1;
+  root.addEventListener('gesturestart', (event) => { event.preventDefault(); scale = 1; });
+  root.addEventListener('gesturechange', (event) => { event.preventDefault(); if (fingers.size) return; it.zoomAt(event.scale / scale, event.clientX, event.clientY); scale = event.scale; });
+  root.addEventListener('gestureend', (event) => event.preventDefault());
+
+  // MARK: Keys
+
+  const tools = { v: 'select', t: 'text', f: 'frame', n: 'note', p: 'pen', c: 'comment' };
+  let kept = null;
+  const isWriting = (el) => el && (el.localName === 'textarea' || (el.localName === 'input' && el.type !== 'range') || el.isContentEditable);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.isComposing || isWriting(event.target)) return;
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key, pick = it.pick;
+    const act = (body) => { event.preventDefault(); body(); };
+    if (command(event) && !event.altKey) {
+      if (key === 'z') return act(() => event.shiftKey ? it.redo() : it.undo());
+      if (key === '0') return act(() => it.fit());
+      if (key === '=' || key === '+') return act(() => it.zoomAt(1.25));
+      if (key === '-') return act(() => it.zoomAt(0.8));
+      if (!it.canEdit) return;
+      if (key === 'y' && !isMac) return act(() => it.redo());
+      if (key === 'd' && pick) return act(() => it.duplicate());
+      if ((key === 'c' || key === 'x') && pick?.kind === 'thing') return act(() => { kept = pick.el.cloneNode(true); if (key === 'x') it.remove(); });
+      if (key === 'v' && kept) return act(paste);
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) return;
+    if (key === ' ' && !event.target.closest?.('button, [role="switch"]')) { if (!isSpace) { isSpace = true; root.classList.add('space'); } return event.preventDefault(); }
+    if (key === 'Escape') {
+      if (it.closeMenu?.()) return event.preventDefault();
+      if (drag && it.step) { drag = null; it.guides = []; return act(() => it.cancel()); }
+      if (it.draft || it.openComment) return act(() => { it.draft = null; it.openComment = null; it.draw(); });
+      if (it.tool !== 'select') return act(() => it.setTool('select'));
+      if (pick) return act(() => { const up = pick.kind === 'thing' ? it.pageOf(pick.frame).above(pick.el) : null; it.setPick(up ? { kind: 'thing', frame: pick.frame, el: up } : pick.kind === 'thing' ? { kind: 'frame', frame: pick.frame } : null); });
+      return send({ escape: true });
+    }
+    if (event.target.closest?.('.ui') && ['Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
+    if (!it.canEdit) return;
+    if (tools[key] && !event.altKey && !it.isPhone) return act(() => it.setTool(tools[key]));
+    if (!pick) return;
+    if (key === 'Backspace' || key === 'Delete') return act(() => it.remove());
+    if (key === 'Enter') return act(() => { if (pick.kind === 'note') it.typeNote(pick.note); else if (pick.kind === 'thing' && (Page.hasWords(pick.el) || Page.isControl(pick.el))) it.type(true); });
+    const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key];
+    if (by && pick.kind !== 'line') act(() => {
+      const [dx, dy] = by.map((k) => k * (event.shiftKey ? 10 : 1));
+      if (pick.kind === 'thing') it.change([pick.frame], () => it.moveBy(pick.el, it.startOf(pick.el), dx, dy));
+      else it.change([], () => { pick[pick.kind].x += dx; pick[pick.kind].y += dy; });
+    });
+  });
+  document.addEventListener('keyup', (event) => { if (event.key === ' ') { isSpace = false; root.classList.remove('space'); } });
+  addEventListener('blur', () => { isSpace = false; root.classList.remove('space'); it.flush(); });
+  addEventListener('pagehide', () => { it.finish(); it.flush(); });
+
+  const paste = () => {
+    const pick = it.pick, frame = pick?.frame ?? it.design.frames[0], page = frame && it.pageOf(frame);
+    if (!page?.body) return;
+    let copy;
+    it.change([frame], () => {
+      copy = page.doc.importNode(kept, true);
+      if (pick?.kind === 'thing') pick.el.after(copy); else page.body.append(copy);
+      if (it.startOf(copy).isPlaced) it.moveBy(copy, it.startOf(copy), 24, 24);
+    });
+    it.setPick({ kind: 'thing', frame, el: copy });
+  };
+
+  // MARK: Typing in a page
+  //
+  // The page is asleep and may not even have our fonts, so it can't take the keys itself. A text field that nobody sees takes
+  // them (and with it an input method, the system's corrections and dictation), the words go into the page as they come, and
+  // the caret and the selection are drawn over it.
+
+  class Typing {
+    constructor(pick) {
+      this.pick = pick;
+      let el = pick.el;
+      while (!Page.hasWords(el) && el.children.length === 1) el = el.children[0];
+      this.el = el;
+      it.beginWords(pick.frame, el);
+      this.anchor = 0;
+      this.area = make('textarea', 'keys', { 'aria-label': 'Words', spellcheck: 'false', autocapitalize: 'off' });
+      this.area.value = Page.text(el);
+      over.append(this.area);
+      this.area.addEventListener('input', () => { Page.setText(this.el, this.area.value); this.wake(); });
+      this.area.addEventListener('keydown', (event) => this.key(event));
+      this.area.addEventListener('blur', () => setTimeout(() => { if (it.typing === this && document.activeElement !== this.area && document.hasFocus()) this.end(); }));
+      this.listen = () => this.wake();
+      document.addEventListener('selectionchange', this.listen);
+      this.area.focus({ preventScroll: true });
+    }
+
+    wake() { this.since = performance.now(); it.draw(); }
+    select(anchor, focus) {
+      this.anchor = anchor;
+      this.area.setSelectionRange(Math.min(anchor, focus), Math.max(anchor, focus), focus < anchor ? 'backward' : 'forward');
+      this.wake();
+    }
+    all() { this.select(0, this.area.value.length); }
+    word(at) {
+      const text = this.area.value, isPart = (k) => k >= 0 && k < text.length && /[\p{L}\p{N}'’_]/u.test(text[k]);
+      let [from, to] = [at, at];
+      while (isPart(from - 1)) from--;
+      while (isPart(to)) to++;
+      this.select(from, to);
+    }
+    get focus() { return this.area.selectionDirection === 'backward' ? this.area.selectionStart : this.area.selectionEnd; }
+
+    /// Where in the words a point of the screen is (`near`: also outside of them).
+    at(x, y, near = false) {
+      const b = root.getBoundingClientRect(), r = it.rectOf(this.pick.frame, this.el), [px, py] = [x - b.left, y - b.top];
+      const isIn = px >= r.left - 2 && py >= r.top - 2 && px <= r.left + r.width + 2 && py <= r.top + r.height + 2;
+      if (!isIn && !near) return null;
+      const [wx, wy] = it.toWorld(b.left + Math.min(r.left + r.width - 1, Math.max(r.left + 1, px)), b.top + Math.min(r.top + r.height - 1, Math.max(r.top + 1, py)));
+      return Page.offset(this.el, wx - this.pick.frame.x, wy - this.pick.frame.y) ?? this.area.value.length;
+    }
+
+    /// The caret before the letter at `offset`, in the page's own measure.
+    caret(offset) {
+      const doc = this.el.ownerDocument, range = doc.createRange(), text = this.area.value;
+      const side = (from, isEnd) => {
+        range.setStart(...Page.point(this.el, from));
+        range.setEnd(...Page.point(this.el, from + 1));
+        const rects = [...range.getClientRects()].filter((r) => r.height);
+        const r = isEnd ? rects.at(-1) : rects[0];
+        return r ? { x: isEnd ? r.right : r.left, top: r.top, height: r.height } : null;
+      };
+      const isLineEnd = offset >= text.length || text[offset] === '\n';
+      const found = !isLineEnd ? side(offset, false) : offset > 0 && text[offset - 1] !== '\n' ? side(offset - 1, true) : null;
+      if (found) return found;
+      const r = this.el.getBoundingClientRect(), style = it.styleOf(this.el), tall = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2;
+      const lines = text.slice(0, offset).split('\n').length - 1, before = lines ? this.caret(text.lastIndexOf('\n', offset - 1)) : null;
+      const x = style.textAlign === 'center' ? r.left + r.width / 2 : style.textAlign === 'right' || style.textAlign === 'end' ? r.right : r.left + parseFloat(style.paddingLeft);
+      return { x, top: before ? before.top + tall : r.top + parseFloat(style.paddingTop), height: before?.height ?? tall };
+    }
+
+    rects() {
+      const [from, to] = [this.area.selectionStart, this.area.selectionEnd];
+      if (from === to) return [];
+      const range = this.el.ownerDocument.createRange();
+      range.setStart(...Page.point(this.el, from));
+      range.setEnd(...Page.point(this.el, to));
+      return [...range.getClientRects()].filter((r) => r.width && r.height);
+    }
+
+    key(event) {
+      if (event.isComposing) return;
+      event.stopPropagation();
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown' && event.key !== 'Shift') this.column = null;
+      if (event.key === 'Escape' || (event.key === 'Enter' && command(event))) { event.preventDefault(); this.end(); return root.focus({ preventScroll: true }); }
+      if (event.key === 'Tab') return event.preventDefault();
+      const isUp = event.key === 'ArrowUp', isDown = event.key === 'ArrowDown';
+      const toStart = event.key === 'Home' || (event.metaKey && event.key === 'ArrowLeft'), toEnd = event.key === 'End' || (event.metaKey && event.key === 'ArrowRight');
+      if (!(isUp || isDown || toStart || toEnd) || event.altKey || (event.metaKey && (isUp || isDown))) return;
+      // Lines break where the page breaks them, which the field can't know.
+      event.preventDefault();
+      const caret = this.caret(this.focus), r = this.el.getBoundingClientRect(), mid = caret.top + caret.height / 2;
+      const tall = parseFloat(it.styleOf(this.el).lineHeight) || caret.height;
+      const y = isUp ? mid - tall : isDown ? mid + tall : mid;
+      // Up and down keep to the column they set out from.
+      if (!(isUp || isDown)) this.column = null; else this.column ??= caret.x;
+      const x = toStart ? r.left + 1 : toEnd ? r.right - 1 : Math.min(r.right - 1, Math.max(r.left + 1, this.column));
+      const next = y < r.top ? 0 : y > r.bottom ? this.area.value.length : Page.offset(this.el, x, y) ?? this.focus;
+      this.select(event.shiftKey ? this.anchor : next, next);
+    }
+
+    end() {
+      if (it.typing !== this) return;
+      it.typing = null;
+      document.removeEventListener('selectionchange', this.listen);
+      this.area.remove();
+      it.endWords();
+      it.draw();
+    }
+  }
+
+  /// Types over the words of what is picked: all of them chosen, or with the caret at a point of the screen.
+  it.type = (isAll, x, y) => {
+    const pick = it.pick;
+    if (pick?.kind !== 'thing' || !it.canEdit || it.typing) return;
+    it.typing = new Typing(pick);
+    if (isAll) it.typing.all(); else { const at = it.typing.at(x, y, true); it.typing.word(at); }
+    it.draw();
+  };
+
+  /// Typing in `el` begins and ends: one step, and none at all when the words are the same in the end.
+  let writing = null;
+  it.beginWords = (frame, el) => { it.begin([frame]); writing = { el, was: el.innerHTML }; Page.tidy(el); writing.text = Page.text(el); return writing.text; };
+  it.endWords = () => { if (writing && Page.text(writing.el) === writing.text) writing.el.innerHTML = writing.was; writing = null; it.commit(); };
+  it.setWords = (el, text) => { Page.setText(el, text); it.draw(); };
+})();

@@ -216,6 +216,8 @@ public final class PhoneLink: Identifiable {
     private var changesProjects = false
     /// That Mac lets a phone do the rest of what is done with a project there: its folders, tools, icon and memory, and delete it.
     public private(set) var setsUpProjects = false
+    /// That Mac lets designs be changed and commented on from here.
+    public private(set) var changesDesigns = false
     /// How those whose settings were asked for are set up, as that Mac said last.
     public private(set) var setups: [UUID: RemoteProjectSettings] = [:]
     /// Done here to a project, and not in that Mac's list yet, by project.
@@ -247,6 +249,8 @@ public final class PhoneLink: Identifiable {
         var isName: Bool { if case .rename = what { true } else { false } }
     }
     @ObservationIgnored private var editCount = 0
+    /// Changes of designs that wait for this Mac, by the artifact.
+    @ObservationIgnored private var keptChanges: [UUID: (project: UUID, change: RemoteDesignEdit.Change)] = [:]
     /// Of artifacts, on their way.
     private var artifactEdits: [(artifact: UUID, what: RemoteArtifactEdit, number: Int)] = []
     /// That Mac lets a phone open what its agents made.
@@ -673,6 +677,7 @@ public final class PhoneLink: Identifiable {
                 artifacts.lookAgain(key)
             }
             sendWaitingPresses()
+            sendKept()
             if digits == nil || isAdded { beat() }
         }
     }
@@ -891,6 +896,7 @@ public final class PhoneLink: Identifiable {
             forgetEditsThatAreThere()
             changesProjects = new.changesProjects ?? false
             setsUpProjects = new.setsUpProjects ?? false
+            if changesDesigns != (new.changesDesigns == true) { changesDesigns = new.changesDesigns == true }
             // (Said when it changed.)
             mac.archived = setsUpProjects ? new.archived ?? mac.archived : nil
             if setups.keys.contains(where: { id in !mac.projects.contains { $0.id == id } }) { setups = setups.filter { id, _ in mac.projects.contains { $0.id == id } } }
@@ -1180,7 +1186,7 @@ public final class PhoneLink: Identifiable {
                 switch edit.what {
                 case .rename(let title): item.title = title
                 case .delete: return nil
-                case .makeLatest, .duplicate: break
+                case .makeLatest, .duplicate, .design: break
                 }
             }
             return item
@@ -1202,6 +1208,23 @@ public final class PhoneLink: Identifiable {
         artifactEdits.removeAll { $0.number == mine }
         return problem
     }
+
+    /// What was changed on a design whose screen went before this Mac had it.
+    func keep(_ change: RemoteDesignEdit.Change, of artifact: UUID, in project: UUID) {
+        keptChanges[artifact] = (project, keptChanges[artifact]?.change.then(change) ?? change.again)
+        if isOn { sendKept() }
+    }
+    private func sendKept() {
+        for (artifact, (project, change)) in keptChanges {
+            keptChanges[artifact] = nil
+            Task {
+                guard await edit(artifact: artifact, of: project, .design(.change(change))) != nil else { return }
+                // (The next time it can be reached.)
+                keptChanges[artifact] = (project, keptChanges[artifact].map { change.then($0.change) } ?? change.again)
+            }
+        }
+    }
+
     public func mayEditArtifacts(of project: UUID) -> Bool { isFresh && listsArtifacts && isList(project) }
     /// It is a project here, and no chat.
     private func isList(_ place: UUID) -> Bool { place == RemoteWire.noProject || project(place) != nil }

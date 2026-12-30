@@ -26,6 +26,19 @@ final class ItemDeleteConfirmUnitTests: XCTestCase {
         XCTAssertEqual(boldPart(of: "Delete a4 · Why us? A pitch?"), "Delete a4 · Why us? A pitch?", "Nothing follows: all of it is the question")
     }
 
+    func testALongQuestionScrollsAndIsWholeInThere() throws {
+        let short = ItemDeleteConfirm(question: "Delete t3? Its chat goes.")
+        XCTAssertNil(short.questionLabel.enclosingScrollView)
+        let long = ItemDeleteConfirm(question: "Bring them over? \n" + (1...40).map { "Plugin \($0): runs a script by itself when a chat starts." }.joined(separator: "\n"))
+        let scroll = try XCTUnwrap(long.questionLabel.enclosingScrollView), label = long.questionLabel
+        XCTAssertEqual(scroll.frame.height, ItemDeleteConfirm.mostTextHeight)
+        XCTAssertGreaterThanOrEqual(label.frame.height, 41 * 14, "every line has its place")
+        XCTAssertLessThanOrEqual(label.frame.width, scroll.contentSize.width)
+        XCTAssertFalse(scroll.autohidesScrollers, "it shows that there is more")
+        XCTAssertGreaterThan(long.deleteButton.frame.minY, scroll.frame.maxY)
+        XCTAssertGreaterThan(long.view.frame.height, long.deleteButton.frame.maxY)
+    }
+
     /// The question hangs on the window, above the section it was asked in: it still goes when that section shows something else
     /// (the keys of another profile), also when the row itself was made again meanwhile.
     func testAQuestionGoesWithTheSectionItWasAskedIn() {

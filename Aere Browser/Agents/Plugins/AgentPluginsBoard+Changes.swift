@@ -194,8 +194,10 @@ extension AgentPluginsBoard {
         // (Antigravity was given the very files.)
         guard harness.kind != .antigravity else { return }
         let found = try? await harness.setup(skills: []).plugins.first { $0.id == id }, plugin = found ?? AgentPlugin(id: id)
+        // (Its marketplace may say something else of it by now than the page did.)
+        let offer = await harness.offer(of: id), manifest = offer == nil ? shown.manifest : offer?.manifest
         var why = "Aere can’t see what is in it"
-        if let folder = plugin.folder, !plugin.isMarketplaceFolder, let has = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: harness.kind, manifest: shown.manifest)) {
+        if let folder = plugin.folder, !plugin.isMarketplaceFolder, let has = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: harness.kind, manifest: manifest)) {
             defer { has.erase() }
             if has.contents.more(than: shown.contents) == nil { return }
             why = "it does more by itself than its page said"
@@ -286,10 +288,57 @@ extension AgentPluginsBoard {
         }
     }
 
+    /// A plugin that runs or reaches something by itself. `contents`: that and nothing else; nil: Aere can't tell.
+    struct Runs: Equatable {
+        var name: String
+        var contents: ProjectPluginContents?
+    }
+
+    /// What Antigravity would run or reach by itself once it has Claude Code's plugins.
+    func runsFromClaude() async throws -> [Runs] {
+        guard AereSettings.shared.agentsEnabled else { throw AgentToolsFailure(Self.areOff) }
+        guard let claude = await plugins(.claude) else { throw AgentToolsFailure("Claude Code isn’t on this Mac.") }
+        var found: [Runs] = []
+        for plugin in try await claude.allPlugins() {
+            let runs = await self.runs(plugin)
+            if let runs, !found.contains(runs) { found.append(runs) }
+        }
+        return found
+    }
+
+    /// Its files as both agents read them: each has lists that mean something only to it. Nil: it does nothing by itself.
+    private func runs(_ plugin: AgentPlugin) async -> Runs? {
+        guard let folder = plugin.folder else { return Runs(name: plugin.name) }
+        let offer = listing(of: plugin, in: .claude).flatMap { AgentPluginRules.offer($0, for: .claude) }
+        // (Without a manifest it is what its marketplace says it is.)
+        let hasManifest = ProjectPluginContents.manifests.contains { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        guard offer != nil || hasManifest else { return Runs(name: plugin.name) }
+        var all = ProjectPluginContents()
+        for kind in [AgentPaneAgentKind.claude, .antigravity] {
+            guard let copy = try? await AgentPluginInside.fetch(AgentPluginInside.own(folder, of: kind, manifest: offer?.manifest)) else { return Runs(name: plugin.name) }
+            if let more = copy.contents.more(than: all) {
+                all.servers += more.servers
+                all.unusable.merge(more.unusable) { $1 }
+                all.hooks += more.hooks
+            }
+            copy.erase()
+        }
+        return all == ProjectPluginContents() ? nil : Runs(name: plugin.name, contents: all)
+    }
+
+    /// What the person is asked before they come: a line for each that does something by itself.
+    static func bringOverQuestion(_ runs: [Runs]) -> String {
+        let lines = runs.map { "\($0.name): \($0.contents.map(ProjectPluginWords.byItself) ?? "Aere can’t tell what it runs")." }
+        return "Bring Claude Code’s plugins over to Antigravity? \n" + lines.joined(separator: "\n")
+    }
+
+    /// The busy mark while they come.
+    nonisolated static let bringing = "add/claude"
+
     /// `then`: how many came.
     func bringOverFromClaude(onProblem: @escaping (String) -> Void, then done: @escaping (Int) -> Void) {
         var count = 0
-        perform(.antigravity, on: "add/claude", onProblem: onProblem, then: { done(count) }) { harness, _ in
+        perform(.antigravity, on: Self.bringing, onProblem: onProblem, then: { done(count) }) { harness, _ in
             count = try await (harness as? AntigravityPluginsHarness)?.bringOverFromClaude() ?? 0
         }
     }

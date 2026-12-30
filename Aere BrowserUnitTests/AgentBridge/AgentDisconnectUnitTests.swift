@@ -353,7 +353,7 @@ final class AgentDisconnectUnitTests: XCTestCase {
         for (skill, text) in [("aere", AgentConnectSkill.text(commandPath: "/Users/some one/.agents/skills/aere/aere")),
                               ("aere", AgentConnectSkill.text(commandPath: "/Users/someone/.claude/skills/aere/aere")),
                               (ProjectSkill.folderName, ProjectSkill.text), (ArtifactSkill.folderName, ArtifactSkill.text),
-                              (ChatMemorySkill.folderName, ChatMemorySkill.text)] {
+                              ("aere-artifacts/designs.md", ArtifactSkill.designs), (ChatMemorySkill.folderName, ChatMemorySkill.text)] {
             XCTAssertTrue(AgentSkillVersions.isShipped(text, skill: skill), "\(skill): add \(AgentSkillVersions.hash(text, skill: skill))")
             XCTAssertFalse(AgentSkillVersions.isShipped(text + "\nMy own note.", skill: skill))
         }

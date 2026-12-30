@@ -594,6 +594,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var showsArtifacts: Bool?
     /// And is told what there is (`RemoteEvent.artifacts`), with its versions, and changes it (`RemoteRequest.artifactEdit`).
     public var listsArtifacts: Bool?
+    /// Designs are changed and commented on from a phone (`RemoteArtifactEdit.design`).
+    public var changesDesigns: Bool?
     /// It says to a phone what its agents say about their usage (`RemoteUsage`).
     public var saysUsage: Bool?
     /// A phone can read and change what its agents remember across chats (`RemoteNotes`).
@@ -618,7 +620,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
                 keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
                 showsArtifacts: Bool? = nil, listsArtifacts: Bool? = nil, setsUpProjects: Bool? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil,
-                switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, pluginAgents: [RemoteAgent]? = nil) {
+                switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, changesDesigns: Bool? = nil, pluginAgents: [RemoteAgent]? = nil) {
+        self.changesDesigns = changesDesigns
         self.takesFreeModes = takesFreeModes
         self.takesSettings = takesSettings
         self.makesFolders = makesFolders

@@ -17,6 +17,14 @@ extension BrowserWindowController {
     /// The viewer beside the chat, while it shows.
     var artifactViewer: ArtifactViewerView? { showsArtifactsBesideChat ? projectDeskStorage?.viewer : nil }
 
+    /// The zoom keys on a design in front (beside the chat, or its own tab): the canvas, 0 shows all of it. False: there is none.
+    func zoomDesign(_ direction: Int) -> Bool {
+        let viewer = isShowingAgentChat ? artifactViewer : (selectedTab as? ArtifactTab)?.viewer
+        guard peek == nil, let canvas = viewer?.surface.canvas else { return false }
+        canvas.call(direction == 0 ? "aereCanvas.fit()" : direction > 0 ? "aereCanvas.zoom(1.25)" : "aereCanvas.zoom(0.8)")
+        return true
+    }
+
     /// The artifact, when this window may show it (its profile's; never in a private window).
     private func artifactForWindow(_ id: UUID) -> AereArtifact? {
         guard !isIncognito, let artifact = AereArtifacts.artifact(id) else {
@@ -90,10 +98,26 @@ extension BrowserWindowController {
     /// Esc in the viewer: its rename field first, then the viewer. Called after the page's own fields and cards and before
     /// going back from a thread.
     func artifactViewerEscape() -> Bool {
+        if !isShowingAgentChat, let viewer = (selectedTab as? ArtifactTab)?.viewer, viewer.playing != nil {
+            viewer.endPlay()
+            return true
+        }
         guard let viewer = artifactViewer else { return false }
         if viewer.comments.escape() { return true }
+        if viewer.playing != nil {
+            viewer.endPlay()
+            return true
+        }
+        // A design's canvas ends what it is in the middle of first (typing, a tool, what is picked), and says when nothing is left.
+        if designTakesEscape { return false }
         if viewer.isRenaming { viewer.endRename(commit: false) } else { closeArtifactViewer() }
         return true
+    }
+
+    /// The keyboard is in a design's canvas: Esc is for it, not for what lies around it.
+    var designTakesEscape: Bool {
+        guard let web = artifactViewer?.surface.canvas?.view else { return false }
+        return (window?.firstResponder as? NSView)?.isDescendant(of: web) == true
     }
 
     // MARK: Renaming and deleting

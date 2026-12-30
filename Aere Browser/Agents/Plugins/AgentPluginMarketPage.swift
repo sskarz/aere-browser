@@ -71,7 +71,7 @@ final class AgentPluginMarketPage: SettingsFormView {
         guard window != nil, AereSettings.shared.agentsEnabled else { return }
         market.watch(self) { [weak self] in self?.look() }
         // (Tests give it their own lists.)
-        if !AereLaunchOptions.current.isXCTestHost || ProjectMarketplace.testLists != nil { market.load() }
+        if !AereLaunchOptions.current.isXCTestHost || ProjectMarketplace.testLists != nil { market.open() }
         board.loadOnce(kind)
         look()
     }
@@ -114,9 +114,9 @@ final class AgentPluginMarketPage: SettingsFormView {
         }
     }
 
-    /// What `kind` can add, the best known first. Without a word typed, Claude Code's wider directory stays out, as in a project's marketplace.
+    /// What `kind` can add, in its own marketplace's words, the best known first. Without a word typed, Claude Code's wider directory stays out, as in a project's marketplace.
     nonisolated static func found(_ cards: [ProjectPluginListing], typed: String, for kind: AgentPaneAgentKind) -> [ProjectPluginListing] {
-        ProjectPluginCatalog.found(cards.filter { AgentPluginRules.offer($0, for: kind) != nil }, typed: typed, filter: .popular, market: nil)
+        ProjectPluginCatalog.found(cards.compactMap { AgentPluginRules.said($0, for: kind) }, typed: typed, filter: .popular, market: nil)
     }
 
     private func showCards() {

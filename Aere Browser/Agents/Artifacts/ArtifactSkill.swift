@@ -13,12 +13,34 @@ import Foundation
 
 nonisolated enum ArtifactSkill {
     static let folderName = "aere-artifacts"
-    static let file = AereSkillFile(name: folderName, text: text)
+    static let file = AereSkillFile(name: folderName, text: text, guide: .init(file: "designs.md", text: designs))
+
+    /// Only an agent that makes a design reads it. What there is and how it fits together, nothing about how to work or what looks good.
+    static let designs = """
+    # Designs (aere-artifacts)
+
+    A design is a canvas with frames side by side. Each frame is an HTML page of its own, and the person changes it by hand: words, colours, sizes, places.
+
+    - The canvas runs no scripts, so what a script would draw is missing there. Inline SVG shows.
+    - data-name="Price" on an element is its name for the person. A colour that is a CSS variable on :root is changed in one place.
+    - Links between frames: <a href="pay.html">, or data-goes-to="pay.html" on any element. Play follows them.
+    - One frame: create_artifact with content. Several: a folder with one .html per frame, and design.json if they shouldn't just stand in a row:
+      {"frames": [{"name": "Cart", "file": "cart.html", "width": 390, "x": 0, "y": 0, "height": 844}, {"name": "Pay", "file": "pay.html", "width": 390, "x": 486, "y": 0}]}
+      Without height a frame is as tall as its page.
+    - update_artifact with file replaces or adds one frame, edit_artifact with file changes a part of one. All you save in one turn is one version.
+    - read_artifact with picture: true and file shows a frame as it is drawn, and what is wrong on it.
+    - The person's own changes are versions "by you". A frame they changed can be replaced once you have read it again.
+    - Dials are controls for this one design that the person can turn, in design.json beside frames:
+      "dials": [{"id": "accent", "name": "Accent", "kind": "color", "value": "#d9482b", "options": ["#d9482b", "#2f6fde"]}, {"id": "round", "name": "Corners", "kind": "range", "value": 12, "min": 0, "max": 32, "step": 2, "unit": "px"}, {"id": "badge", "name": "Show the badge", "kind": "switch", "value": true}, {"id": "tone", "name": "Tone", "kind": "choice", "value": "calm", "options": ["calm", "loud"]}]
+      Colours and ranges come to every page as CSS variables (--accent, --round), over the page's own of that name; switches and choices as attributes: html[data-badge="on"], html[data-tone="calm"].
+    - list_artifacts says which design is the project's house style (its colours, letters and tone). The person picks it in a design's ··· menu.
+
+    """
 
     static let text = """
     ---
     name: aere-artifacts
-    description: Make things the person can look at and keep in Aere (web pages, mockups, prototypes, slides, docs, diagrams, images). Use when Aere's MCP server offers create_artifact, and the result is visual or longer than a short reply. Answers in Aere's chats also show pictures, video and audio, written ![name](address) with an https address or an absolute file path.
+    description: Make things the person can look at and keep in Aere (designs, web pages, mockups, prototypes, slides, docs, diagrams, images). Use when Aere's MCP server offers create_artifact, and the result is visual or longer than a short reply. Answers in Aere's chats also show pictures, video and audio, written ![name](address) with an https address or an absolute file path.
     ---
 
     # Aere artifacts
@@ -39,16 +61,18 @@ nonisolated enum ArtifactSkill {
 
     ## The tools
 
-    - create_artifact saves version 1. Give content (the text) or path (a file, or a folder with index.html or doc.md, inside your working folder), never both; an image needs path. summary is one sentence on what it is.
+    - create_artifact saves version 1. Give content (the text) or path (a file, or a folder with index.html, doc.md or a design's pages, inside your working folder), never both; an image needs path. summary is one sentence on what it is.
     - update_artifact replaces the content with a new version and keeps the old one in its history. Use it after the person asks for changes or sends comments. Only a title or summary: no new version.
     - edit_artifact makes small changes without sending it all again. Each old_text must appear in the latest version exactly once, so include enough around it; all edits become one new version, or none do.
     - list_artifacts and read_artifact show what there is, its files, versions and notes, and the errors a page gave.
     - Limits: content 2 MB; a version 25 MB and 200 files; a file 20 MB (SVG 2 MB); 10 versions a minute. A refusal says what to change.
+    - read_artifact with picture: true shows how it looks, and lists what is plainly wrong on it.
     - Only the person deletes artifacts.
 
     ## Kinds
 
-    - page: one HTML document. Put everything in it, or pass path with a folder holding index.html and relative assets.
+    - design: how something looks (screens, a flow, a poster): HTML frames on a canvas, which the person moves, rewords and recolours by hand. designs.md beside this file has its files, links, dials and house style.
+    - page: one HTML document that works (a prototype, a report, slides). Put everything in it, or pass path with a folder holding index.html and relative assets.
     - doc: Markdown. ```mermaid blocks become diagrams.
     - diagram: Mermaid source, or SVG.
     - image: a PNG, JPEG, WebP or GIF file, via path.

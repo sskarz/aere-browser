@@ -3,8 +3,9 @@
 //  Aere Browser
 //
 //  (iPhone, 2026-12-25) Gives a phone what the agents made (docs/features/artifacts.md, "On the iPhone"): only what a card in a chat it looks at
-//  names or the list of an open project has, and each file as this Mac's own view gets it (`ArtifactSchemeHandler.served`). A phone renames and deletes one, and takes an older version again, as
-//  the menus here do. What is in it only agents change.
+//  names or the list of an open project has, and each file as this Mac's own view gets it (`ArtifactSchemeHandler.served`). A phone renames and
+//  deletes one, and takes an older version again, as the menus here do. A design is also changed and commented on there, as on the canvas here
+//  (docs/features/designs.md); what is in the others only agents change.
 //
 
 import AereAgentKit
@@ -18,12 +19,19 @@ enum RemoteHostArtifacts {
         let type: String
         init(_ data: Data, _ type: String) { (self.data, self.type) = (data, type) }
     }
-    /// A file goes in parts, and each part is of the same bytes: a version never changes.
+    /// A file goes in parts, and each part is of the same bytes: what is in a version has its own sha.
     private static let files: NSCache<NSString, Kept> = {
         let files = NSCache<NSString, Kept>()
         files.totalCostLimit = 32 * 1024 * 1024
         return files
     }()
+    /// The change of a phone's that made a design's newest version what it is, where nothing else did.
+    private static var changes: [UUID: (sha: String, change: UUID)] = [:]
+    /// Designs a phone's change is being saved to: what they are is said once it is known whose change it was.
+    private static var saving = Set<UUID>()
+    /// Who changes a design from afar (`ArtifactDesignEdits.save` leaves out the canvas that did).
+    private final class Afar {}
+    private static let afar = Afar()
     /// A picture as it is drawn for the cards is 480 by 300, seldom more than this.
     private static let maxPictureBytes = 200 * 1024
 
@@ -70,16 +78,31 @@ enum RemoteHostArtifacts {
         guard let artifact = AereArtifacts.artifact(ask.artifact) else { return RemoteArtifact(AereArtifacts.isGone(ask.artifact) ? .gone : .later) }
         guard !isListed || Self.isListed(artifact, in: chat) else { return RemoteArtifact(.missing) }
         if let part = ask.part { return await give(part, of: artifact) }
+        return await look(artifact.id)
+    }
+
+    /// What it is by now.
+    static func look(_ id: UUID) async -> RemoteArtifact {
+        while saving.contains(id) { try? await Task.sleep(for: .milliseconds(20)) }
+        guard let artifact = AereArtifacts.artifact(id) else { return RemoteArtifact(.gone) }
         guard let version = AereArtifacts.version(artifact.latestVersion, of: artifact.id) else { return RemoteArtifact(.missing) }
         var out = RemoteArtifact(.here)
         (out.title, out.kind, out.version, out.file) = (artifact.title, artifact.kind.rawValue, version.version, version.entry)
         func view(_ version: AereArtifactVersion) -> String { artifact.kind == .page ? version.entry : ArtifactRender.viewFile }
         out.view = view(version)
         out.versions = AereArtifacts.versions(of: artifact.id).reversed().map {
-            RemoteArtifactVersion(version: $0.version, by: $0.madeBy, note: $0.note, made: $0.createdAt, view: view($0), file: $0.entry)
+            RemoteArtifactVersion(version: $0.version, by: $0.madeBy, note: $0.note, made: $0.createdAt, view: view($0), file: $0.entry, stamp: $0.sha256)
+        }
+        out.stamp = version.sha256
+        if artifact.kind == .design {
+            await ArtifactComments.load(artifact.id)?.value
+            out.comments = ArtifactDesignComments.shown(artifact.id)
+            out.change = changes[artifact.id].flatMap { $0.sha == version.sha256 ? $0.change : nil }
+            out.isWorking = ArtifactDesignEdits.isBeingDrawn(artifact)
+            out.colours = await HouseStyle.colours(of: artifact.projectID)
         }
         out.picture = artifact.thumbnail.flatMap(small)
-        let (id, number, storage) = (artifact.id, version.version, AereArtifacts.storage)
+        let (number, storage) = (version.version, AereArtifacts.storage)
         out.isAlone = await Task.detached(priority: .userInitiated) { ArtifactFiles.list(id, version: number, storage: storage).count == 1 }.value
         return out
     }
@@ -102,21 +125,36 @@ enum RemoteHostArtifacts {
 
     private static func give(_ part: RemoteArtifactAsk.Part, of artifact: AereArtifact) async -> RemoteArtifact {
         guard part.file.utf8.count <= 1_024, part.from >= 0, let version = AereArtifacts.version(part.version, of: artifact.id) else { return RemoteArtifact(.missing) }
-        let key = "\(artifact.id)|\(part.version)|\(part.file)" as NSString
+        let key = "\(artifact.id)|\(version.sha256)|\(part.file)" as NSString  // (a design's version may be written again)
         var file = files.object(forKey: key)
         if file == nil {
             let (id, number, kind, entry, name, storage) = (artifact.id, version.version, artifact.kind, version.entry, part.file, AereArtifacts.storage)
-            file = await Task.detached(priority: .userInitiated) {
-                if name == ArtifactRules.kitName { return Kept(Data(ArtifactKit.notebookCSS.utf8), "text/css") }
-                return ArtifactSchemeHandler.served(name, of: id, version: number, kind: kind, entry: entry, storage: storage).map { Kept($0.data, $0.mime) }
-            }.value
+            if let format = ArtifactRules.format(ofExport: name) {
+                file = await export(artifact, version, format)
+            } else {
+                file = await Task.detached(priority: .userInitiated) {
+                    if name == ArtifactRules.kitName { return Kept(Data(ArtifactKit.notebookCSS.utf8), "text/css") }
+                    return ArtifactSchemeHandler.served(name, of: id, version: number, kind: kind, entry: entry, storage: storage).map { Kept($0.data, $0.mime) }
+                }.value
+            }
             if let file { files.setObject(file, forKey: key, cost: file.data.count) }
         }
         guard let file, part.from <= file.data.count else { return RemoteArtifact(.missing) }
         var out = RemoteArtifact(.here)
+        out.stamp = version.sha256
         let start = file.data.startIndex + part.from
         out.part = .init(from: part.from, total: file.data.count, type: file.type, data: Data(file.data[start..<min(file.data.endIndex, start + RemoteWire.maxPartBytes)]))
         return out
+    }
+
+    /// A design as a file for others, made here: only this Mac can draw it without the canvas around it.
+    private static func export(_ artifact: AereArtifact, _ version: AereArtifactVersion, _ name: String) async -> Kept? {
+        let formats: [String: (ArtifactExport.Format, String)] = ["pdf": (.pdf, "application/pdf"), "png": (.png, "image/png"), "zip": (.zip, "application/zip")]
+        guard artifact.kind == .design, let (format, type) = formats[name] else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        do { try await ArtifactDesignExport.write(artifact, version, as: format, frame: nil, to: url) } catch { return nil }
+        return (try? Data(contentsOf: url)).map { Kept($0, type) }
     }
 
     // MARK: Changes
@@ -144,9 +182,71 @@ enum RemoteHostArtifacts {
             guard let newest = AereArtifacts.version(artifact.latestVersion, of: id) else { return "Its files are missing on that Mac." }
             do { _ = try await AereArtifacts.duplicate(artifact, newest, as: new) }
             catch { return (error as? ArtifactRefusal)?.text ?? error.localizedDescription }
+        case .design(let edit):
+            guard artifact.kind == .design else { return "That isn’t a design." }
+            return await make(edit, on: artifact)
         }
         return nil
     }
 
-    static func resetForTests() { files.removeAllObjects() }
+    private static func make(_ edit: RemoteDesignEdit, on artifact: AereArtifact) async -> String? {
+        let id = artifact.id
+        if case .change(let change) = edit { return await save(change, to: id) }
+        if case .resolveComment(let comment) = edit {
+            await ArtifactComments.load(id)?.value
+            ArtifactComments.remove([comment], of: id)
+            return nil
+        }
+        guard let pane = RemoteHostActions.pane(for: artifact.projectID) else { return RemoteHostActions.noWindow }
+        switch edit {
+        case .change, .resolveComment: break
+        case .say(let text, let part):
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            guard text.count <= RemoteWire.maxMessageCharacters else { return "That message is too long." }
+            return await ArtifactCommentSending.say(text, about: part.flatMap { AgentPanePickedPart($0.told, of: artifact) }, of: artifact, pane: pane, fromAfar: true)
+        case .comment(let text, let part):
+            guard let place = ArtifactDesignPlace(part) else { return "That isn’t on the design any more." }
+            await ArtifactComments.load(id)?.value
+            guard let added = ArtifactDesignComments.add(place, text, to: artifact, version: artifact.latestVersion) else {
+                return "A design holds \(ArtifactComments.most) comments at most. Resolve some first."
+            }
+            ArtifactDesignComments.send(added.id, of: artifact, pane: pane, fromAfar: true)
+        case .sendComment(let comment):
+            await ArtifactComments.load(id)?.value
+            ArtifactDesignComments.send(comment, of: artifact, pane: pane, fromAfar: true)
+        case .build(let files, let number, let agent):
+            let storage = AereArtifacts.storage
+            let all = await Task.detached { ArtifactDesign(reading: ArtifactFiles.data(id, version: number, file: ArtifactDesign.file, storage: storage)).frames }.value
+            let frames = all.filter { files.contains($0.file) }
+            guard !frames.isEmpty else { return "Those frames aren’t in the design any more." }
+            let project = AereProjects.project(artifact.projectID)
+            let kind = agent.flatMap { AgentPaneAgentKind(rawValue: $0) } ?? project.flatMap { ProjectModels.threadAgent(of: $0) } ?? AgentPaneLastAgent.load()
+            guard project == nil || kind != nil else { return "No agent is ready on that Mac. Set one up there first." }
+            _ = await pane.findAgents(within: ArtifactCommentSending.findTimeout)
+            let choice = ArtifactBuildChoice(frames: frames, project: project?.id, agent: project == nil ? nil : kind)
+            if case .failure(let refusal) = await choice.start(artifact, version: number, isAll: frames.count == all.count, pane: pane, fromAfar: true) { return refusal.text }
+        }
+        return nil
+    }
+
+    static func save(_ change: RemoteDesignEdit.Change, to id: UUID) async -> String? {
+        // (Its answer got lost, and it was asked once more.)
+        if changes[id]?.change == change.id { return nil }
+        var files: [String: Data?] = change.files.mapValues { Data($0.utf8) }
+        for file in change.gone { files.updateValue(nil, forKey: file) }
+        while !saving.insert(id).inserted { try? await Task.sleep(for: .milliseconds(20)) }
+        defer { saving.remove(id) }
+        do {
+            let (version, isAlone) = try await ArtifactDesignEdits.save(id, .init(design: Data(change.design.utf8), files: files), steps: max(-1_000, min(1_000, change.steps)),
+                                                                        base: change.base.map { Data($0.utf8) }, known: change.on, from: afar)
+            changes[id] = isAlone ? (version.sha256, change.id) : nil
+            return nil
+        } catch { return (error as? ArtifactRefusal)?.text ?? error.localizedDescription }
+    }
+
+    static func resetForTests() {
+        files.removeAllObjects()
+        (changes, saving) = ([:], [])
+    }
 }
