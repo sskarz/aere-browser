@@ -215,7 +215,8 @@ final class ItemDeleteConfirm: NSObject {
             scroll.hasVerticalScroller = true
             scroll.autohidesScrollers = false
             scroll.scrollerStyle = .legacy
-            let width = scroll.contentSize.width - 6
+            // (`contentSize` still is the one without a scroller here.)
+            let width = scroll.frame.width - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) - 6
             questionLabel.frame = NSRect(x: 0, y: 0, width: width, height: textHeight(width))
             scroll.documentView = questionLabel
             view.addSubview(scroll)
