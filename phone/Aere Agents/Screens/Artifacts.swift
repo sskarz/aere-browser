@@ -78,7 +78,7 @@ struct ArtifactCard: View {
         return VStack(alignment: .leading, spacing: 0) {
             Color.ink.opacity(0.06).aspectRatio(1.6, contentMode: .fit)
                 .overlay(alignment: .top) { if let picture { Image(uiImage: picture).resizable().scaledToFill().transition(.opacity) } }
-                .overlay { if picture == nil { PenMark(item.kind == "image" ? .picture : item.kind == "design" ? .grid : .file, side: 26).opacity(0.5).transition(.opacity) } }
+                .overlay { if picture == nil { PenMark(item.kind == "image" ? .picture : ArtifactRules.isDesign(item.kind) ? .grid : .file, side: 26).opacity(0.5).transition(.opacity) } }
                 .clipped()
                 .overlay(alignment: .bottom) { Color.line.frame(height: 1.5) }
             VStack(alignment: .leading, spacing: 1) {

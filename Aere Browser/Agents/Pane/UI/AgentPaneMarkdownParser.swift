@@ -111,9 +111,11 @@ nonisolated enum AgentPaneMarkdownParser {
     /// `finished`: no more text is coming, so a block whose inner blocks never paired up is read by the book.
     /// `showsAll` (what the person is asked to approve): what Markdown keeps to itself is in the words, too, such as where
     /// a link goes (`asWritten`) and all that stands behind a code block's fence.
-    static func parse(_ text: String, wholeTables: Bool = false, finished: Bool = true, showsAll: Bool = false) -> [AgentPaneMarkdownBlock] {
+    /// `placed` hears of each block which lines it is from.
+    static func parse(_ text: String, wholeTables: Bool = false, finished: Bool = true, showsAll: Bool = false,
+                      placed: ((Range<Int>) -> Void)? = nil) -> [AgentPaneMarkdownBlock] {
         parse(lines: text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n"), wholeTables: wholeTables,
-              finished: finished, showsAll: showsAll)
+              finished: finished, showsAll: showsAll, placed: placed)
     }
 
     /// (Perf, n6) A place to start parsing again: at the line starting at `start` (UTF-8 offset in the text, "\r\n" made
@@ -169,7 +171,7 @@ nonisolated enum AgentPaneMarkdownParser {
     /// `lines` (the text split at "\n"); `restart` hears of each place parsing could start again (offsets from the
     /// first line).
     static func parse(lines: [String], wholeTables: Bool, finished: Bool, showsAll: Bool = false,
-                      restart: ((Restart) -> Void)? = nil) -> [AgentPaneMarkdownBlock] {
+                      restart: ((Restart) -> Void)? = nil, placed: ((Range<Int>) -> Void)? = nil) -> [AgentPaneMarkdownBlock] {
         var blocks: [AgentPaneMarkdownBlock] = []
         var lineStart = 0
         var lineStartIndex = 0
@@ -178,20 +180,26 @@ nonisolated enum AgentPaneMarkdownParser {
         var quote: [String] = []
         var index = 0
         var byTheBook = false
+        // The lines of the paragraph, list or quote that is open (only one of them ever is).
+        var open = 0..<0
+        func opens(_ isNew: Bool) { open = (isNew ? index : open.lowerBound)..<(index + 1) }
 
         func flushParagraph() {
             guard !paragraph.isEmpty else { return }
             blocks.append(.paragraph(joinSoftBreaks(paragraph, keepsLines: !wholeTables)))
+            placed?(open)
             paragraph = []
         }
         func flushList() {
             guard !list.isEmpty else { return }
             blocks.append(.list(list))
+            placed?(open)
             list = []
         }
         func flushQuote() {
             guard !quote.isEmpty else { return }
             blocks.append(.quote(quoteText(quote, keepsLines: !wholeTables)))
+            placed?(open)
             quote = []
         }
         func flushAll() { flushParagraph(); flushList(); flushQuote() }
@@ -210,6 +218,7 @@ nonisolated enum AgentPaneMarkdownParser {
             // Fenced code (``` or ~~~); an unclosed fence runs to the end (still streaming).
             if var fence = AgentPaneCodeFence(opening: trimmed, byTheBook: byTheBook) {
                 flushAll()
+                let begins = index
                 var body: [String] = []
                 index += 1
                 while index < lines.count {
@@ -228,6 +237,7 @@ nonisolated enum AgentPaneMarkdownParser {
                 // A block with nothing in it (a fence left over at the end of an answer) would be an empty box.
                 if body.contains(where: { !$0.allSatisfy(\.isWhitespace) }) {
                     blocks.append(.code(language: String(fence.language.prefix(24)), text: body.joined(separator: "\n")))
+                    placed?(begins..<min(index + 1, lines.count))
                 }
                 index += 1
                 continue
@@ -247,12 +257,14 @@ nonisolated enum AgentPaneMarkdownParser {
             if let heading = heading(trimmed) {
                 flushAll()
                 blocks.append(heading)
+                placed?(index..<index + 1)
                 index += 1
                 continue
             }
             if isRule(trimmed) {
                 flushAll()
                 blocks.append(.rule)
+                placed?(index..<index + 1)
                 index += 1
                 continue
             }
@@ -261,6 +273,7 @@ nonisolated enum AgentPaneMarkdownParser {
                 flushList()
                 var rest = trimmed.dropFirst()
                 if rest.first == " " { rest = rest.dropFirst() }
+                opens(quote.isEmpty)
                 quote.append(String(rest))
                 index += 1
                 continue
@@ -272,7 +285,7 @@ nonisolated enum AgentPaneMarkdownParser {
                cells(trimmed).count == cells(lines[index + 1]).count,
                lines[index + 1].contains("|") || cells(trimmed).count > 1 {
                 flushAll()
-                let header = cells(trimmed)
+                let header = cells(trimmed), begins = index
                 let alignments = cells(lines[index + 1]).map { cell -> NSTextAlignment in
                     let c = cell.trimmingCharacters(in: .whitespaces)
                     if c.hasPrefix(":") && c.hasSuffix(":") { return .center }
@@ -296,34 +309,38 @@ nonisolated enum AgentPaneMarkdownParser {
                 }
                 let width = wholeTables ? header.count : max(1, min(12, header.count))
                 func fit(_ row: [String]) -> [String] {
-                    if wholeTables { return Array(row.prefix(width)) }
                     // (Plan card) A row with more cells than the header (`curl … | sh` in one of them) keeps its words.
                     if row.count > width { return row.prefix(width - 1) + [row[(width - 1)...].joined(separator: " | ")] }
-                    return Array((row + Array(repeating: "", count: max(0, width - row.count))).prefix(width))
+                    return wholeTables ? row : row + Array(repeating: "", count: width - row.count)
                 }
                 let aligned = Array((alignments + Array(repeating: NSTextAlignment.left, count: max(0, width - alignments.count))).prefix(width))
                 blocks.append(.table(header: fit(header), rows: rows.map(fit), alignments: aligned))
+                placed?(begins..<index)
                 continue
             }
-            if let item = listItem(line) {
+            if let item = listItem(line, deepest: wholeTables ? 20 : 4) {
                 flushParagraph()
                 flushQuote()
+                opens(list.isEmpty)
                 list.append(item)
                 index += 1
                 continue
             }
             // A line indented under a list item continues it.
             if !list.isEmpty, line.hasPrefix("  ") || line.hasPrefix("\t") {
+                opens(false)
                 list[list.count - 1].text += " " + trimmed
                 index += 1
                 continue
             }
             if !quote.isEmpty {
+                opens(false)
                 quote.append(trimmed)  // lazy continuation
                 index += 1
                 continue
             }
             flushList()
+            opens(paragraph.isEmpty)
             paragraph.append(line)
             index += 1
         }
@@ -438,7 +455,9 @@ nonisolated enum AgentPaneMarkdownParser {
         let rest = trimmed.dropFirst(hashes.count)
         guard rest.isEmpty || rest.first == " " else { return nil }
         var text = rest.trimmingCharacters(in: .whitespaces)
-        while text.hasSuffix("#") { text.removeLast() }
+        // ("## Title ##". The sign in "C#" is its own.)
+        let words = text.dropLast(text.reversed().prefix { $0 == "#" }.count)
+        if words.isEmpty || words.last?.isWhitespace == true { text = String(words) }
         return .heading(level: hashes.count, text: text.trimmingCharacters(in: .whitespaces))
     }
 
@@ -448,7 +467,7 @@ nonisolated enum AgentPaneMarkdownParser {
         return compact.allSatisfy { $0 == first }
     }
 
-    static func listItem(_ line: String) -> AgentPaneMarkdownListItem? {
+    static func listItem(_ line: String, deepest: Int = 4) -> AgentPaneMarkdownListItem? {
         let indent = line.prefix { $0 == " " || $0 == "\t" }
         let width = indent.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
         let body = line.dropFirst(indent.count)
@@ -467,7 +486,7 @@ nonisolated enum AgentPaneMarkdownParser {
         var checked: Bool?
         if rest.hasPrefix("[ ] ") { checked = false; rest = rest.dropFirst(4) }
         else if rest.hasPrefix("[x] ") || rest.hasPrefix("[X] ") { checked = true; rest = rest.dropFirst(4) }
-        return AgentPaneMarkdownListItem(number: number, depth: min(4, width / 2), checked: checked,
+        return AgentPaneMarkdownListItem(number: number, depth: min(deepest, width / 2), checked: checked,
                                          text: rest.trimmingCharacters(in: .whitespaces))
     }
 

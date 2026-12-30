@@ -84,13 +84,13 @@ extension BrowserWindowController {
         }
         if isShowingRemoteProject { return .chat }
         if let viewer = artifactViewer, hasKeyboard(viewer) {
-            return viewer.surface.canvas.map { .design($0) } ?? .artifact(viewer.surface)
+            return viewer.surface.design.map { .design($0) } ?? .artifact(viewer.surface)
         }
         if isShowingAgentChat { return .chat }
         if hasAgentPaneController, let pane = agentPaneController.view, hasKeyboard(pane) { return .chat }
         if isShowingLearn || selectedNoteID != nil { return nil }
         if let selectedEaselID { return .canvas(selectedEaselID) }
-        if let design = (selectedTab as? ArtifactTab)?.viewer?.surface.canvas { return .design(design) }
+        if let design = (selectedTab as? ArtifactTab)?.viewer?.surface.design { return .design(design) }
         return selectedTab.map { .page($0) }
     }
 

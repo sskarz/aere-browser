@@ -9,6 +9,8 @@
 const Design = (() => {
   const most = { frames: 40, notes: 100, lines: 400, points: 4000, dials: 24, options: 12, side: 20000, place: 200000, name: 60, words: 2000 };
   const gap = 96;
+  /// How large a slide is. (PowerPoint's own shape.)
+  const slide = { width: 1280, height: 720 };
 
   const number = (value, low, high, otherwise) => typeof value === 'number' && Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : otherwise;
   const line = (value, limit) => typeof value === 'string' ? value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim().slice(0, limit) : '';
@@ -63,13 +65,16 @@ const Design = (() => {
     return dial;
   };
 
+  /// Slides are all alike, and stand in their order.
+  const lineUp = (design) => design.frames.forEach((frame, k) => Object.assign(frame, slide, { x: k * (slide.width + gap), y: 0 }));
+
   /// What can be drawn of a design.json (its text, or what it says). Never throws.
   const read = (source) => {
     let raw = source;
     if (typeof source === 'string') { try { raw = JSON.parse(source); } catch { raw = null; } }
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) raw = {};
     const taken = new Set(), files = new Set();
-    const design = { frames: [], notes: [], lines: [], dials: [] };
+    const design = { isSlides: raw.slides === true, frames: [], notes: [], lines: [], dials: [] };
     let right = 0;
     for (const item of list(raw.frames, most.frames)) {
       if (!isFile(item.file) || files.has(item.file)) continue;
@@ -88,7 +93,8 @@ const Design = (() => {
       right = Math.max(right, frame.x + frame.width + gap);
       design.frames.push(frame);
     }
-    for (const item of list(raw.notes, most.notes)) {
+    if (design.isSlides) lineUp(design);
+    for (const item of design.isSlides ? [] : list(raw.notes, most.notes)) {
       design.notes.push({
         id: free(isID(item.id) ? item.id : 'note', taken),
         x: Math.round(number(item.x, -most.place, most.place, 0)), y: Math.round(number(item.y, -most.place, most.place, 0)),
@@ -96,7 +102,7 @@ const Design = (() => {
         text: typeof item.text === 'string' ? item.text.slice(0, most.words) : '',
       });
     }
-    for (const item of list(raw.lines, most.lines)) {
+    for (const item of design.isSlides ? [] : list(raw.lines, most.lines)) {
       const points = Array.isArray(item.points) ? item.points.slice(0, most.points) : [];
       if (points.length < 4 || points.length % 2 || !points.every((value) => typeof value === 'number' && Math.abs(value) <= most.place)) continue;
       design.lines.push({ id: free(isID(item.id) ? item.id : 'line', taken), points });
@@ -112,8 +118,8 @@ const Design = (() => {
   /// One thing to a line: short to read for an agent, and a change is a line.
   const write = (design) => {
     const part = (name, items) => `  "${name}": ${items.length ? `[\n${items.map((item) => `    ${JSON.stringify(item)}`).join(',\n')}\n  ]` : '[]'}`;
-    const frames = design.frames.map(({ height, ...frame }) => height === null ? frame : { ...frame, height });
-    return `{\n${[part('frames', frames), ...['notes', 'lines', 'dials'].filter((name) => design[name].length).map((name) => part(name, design[name]))].join(',\n')}\n}\n`;
+    const frames = design.frames.map(({ height, ...frame }) => design.isSlides ? { id: frame.id, name: frame.name, file: frame.file } : height === null ? frame : { ...frame, height });
+    return `{\n${[...(design.isSlides ? ['  "slides": true'] : []), part('frames', frames), ...['notes', 'lines', 'dials'].filter((name) => design[name].length).map((name) => part(name, design[name]))].join(',\n')}\n}\n`;
   };
 
   /// What the dials do to a page: custom properties (`var(--round)`), and for switches and choices an attribute on <html>
@@ -129,7 +135,7 @@ const Design = (() => {
     return { css: styles.length ? `:root:root:root{${styles.join(';')}}` : '', attributes };
   };
 
-  return { read, write, dialled, isColour, isFile, line, most, gap, free };
+  return { read, write, dialled, isColour, isFile, line, lineUp, most, gap, slide, free };
 })();
 
 if (typeof module !== 'undefined') module.exports = Design;

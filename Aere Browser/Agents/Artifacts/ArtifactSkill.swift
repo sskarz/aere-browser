@@ -35,6 +35,13 @@ nonisolated enum ArtifactSkill {
       Colours and ranges come to every page as CSS variables (--accent, --round), over the page's own of that name; switches and choices as attributes: html[data-badge="on"], html[data-tone="calm"].
     - list_artifacts says which design is the project's house style (its colours, letters and tone). The person picks it in a design's ··· menu.
 
+    ## Slides
+
+    Slides are a design with a page for each slide, 1280 by 720. What doesn't fit is cut off.
+
+    - design.json holds their order and names: {"frames": [{"name": "Start", "file": "start.html"}, {"name": "Prices", "file": "prices.html"}]}. Without it they go by file name.
+    - The person presents them full screen; Aere turns them. In the PowerPoint file words in real elements stay words; words in an SVG, turned or in a gradient become part of the picture.
+
     """
 
     static let text = """
@@ -72,8 +79,9 @@ nonisolated enum ArtifactSkill {
     ## Kinds
 
     - design: how something looks (screens, a flow, a poster): HTML frames on a canvas, which the person moves, rewords and recolours by hand. designs.md beside this file has its files, links, dials and house style.
-    - page: one HTML document that works (a prototype, a report, slides). Put everything in it, or pass path with a folder holding index.html and relative assets.
-    - doc: Markdown. ```mermaid blocks become diagrams.
+    - slides: a design of 1280 by 720 pages, shown one after another. designs.md has these too.
+    - page: one HTML document that works (a prototype, a report). Put everything in it, or pass path with a folder holding index.html and relative assets.
+    - doc: Markdown that the person can also type in and change. ```mermaid blocks become diagrams.
     - diagram: Mermaid source, or SVG.
     - image: a PNG, JPEG, WebP or GIF file, via path.
 
@@ -81,10 +89,10 @@ nonisolated enum ArtifactSkill {
 
     - No network at runtime: fetch, XHR and WebSocket are blocked. Scripts, styles and fonts may load from cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com and fonts.googleapis.com.
     - Links open in a new tab; forms don't submit; no popups.
+    - Nothing typed or changed in a page is kept: it has no storage and can't save.
     - Support both light and dark with prefers-color-scheme.
     - To match Aere's notebook look, link aere-artifact://kit/notebook.css (paper, ink, hand-drawn borders and the red accent as CSS variables: --aere-paper, --aere-card, --aere-ink, --aere-ink-2, --aere-ink-faint, --aere-accent, --aere-shadow; classes .aere-card, .aere-button, .aere-chip, .aere-dots).
     - Design at 1280 px wide; it is scaled to fit.
-    - Slides: one page, one <section> per slide, arrow keys to move.
 
     ## After you make or change one
 

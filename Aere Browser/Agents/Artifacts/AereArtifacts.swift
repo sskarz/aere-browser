@@ -430,8 +430,8 @@ enum AereArtifacts {
         var current = named(found)
         current.latestVersion = number
         current.updatedAt = Date()
-        // Made again for the new version (ArtifactThumbnailer). A design changes many times over: once there is a pause.
-        if found.kind == .design, found.thumbnail != nil { ArtifactThumbnailer.isOld(id) } else { current.thumbnail = nil }
+        // Made again for the new version (ArtifactThumbnailer). What the person works on changes many times over: once there is a pause.
+        if found.kind.isTypedIn, found.thumbnail != nil { ArtifactThumbnailer.isOld(id) } else { current.thumbnail = nil }
         all[id] = current
         versions[id, default: []].removeAll { $0.version == number }
         versions[id, default: []].append(version)

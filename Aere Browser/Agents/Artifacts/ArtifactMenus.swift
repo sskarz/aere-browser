@@ -91,10 +91,10 @@ extension ArtifactViewerView {
         }
         menu.addItem(.separator())
         for format in ArtifactExport.formats(artifact, version: shown, fileCount: fileCount) {
-            let item = menu.addAction("Save as \(format.title)…", "aere.menu.artifact.save.\(format.rawValue)") { [weak self] in
+            let item = menu.addAction("Save as \(format.title(artifact.kind))…", "aere.menu.artifact.save.\(format.rawValue)") { [weak self] in
                 self?.save(artifact, shown, as: format)
             }
-            item.isEnabled = !(format.needsView && artifact.kind != .image && artifact.kind != .design) || surface.webView != nil
+            item.isEnabled = !(format.needsView && artifact.kind != .image && !artifact.kind.isDesign) || surface.webView != nil
         }
         menu.addItem(.separator())
         if artifact.kind == .design, let browser, !browser.isIncognito {

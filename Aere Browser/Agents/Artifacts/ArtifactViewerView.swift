@@ -223,7 +223,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     /// The design on screen goes: what the person changes next in it is a new version.
     private func leaveDesign() {
-        guard let artifactID, isDesign || playing != nil else { return }
+        guard let artifactID, isTypedIn || playing != nil else { return }
         withdrawPart()
         playing = nil
         // (What was changed last still belongs to it.)
@@ -300,10 +300,10 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             present(artifact.latestVersion)
         } else if followsLatest, version != artifact.latestVersion {
             // (Never from under the person's hands.)
-            if isDesign, let canvas = surface.canvas, canvas.isReady {
+            if let canvas = surface.canvas, canvas.isReady {
                 canvas.whenFree { [weak self, weak canvas] in if let self, surface.canvas === canvas { goOn() } }
             } else { goOn() }
-        } else if followsLatest, isDesign, let row = shownVersion, row.sha256 != shownHash {
+        } else if followsLatest, isTypedIn, let row = shownVersion, row.sha256 != shownHash {
             // The same version, written again: an agent that draws one frame after the other, or the person in another view.
             if let canvas = surface.canvas, canvas.isReady, canvas.served == row.version {
                 shownHash = row.sha256
@@ -326,7 +326,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     private func goOn() {
         guard followsLatest, let artifact, let before = version, before != artifact.latestVersion else { return }
         present(artifact.latestVersion, keepingScroll: true)
-        if !isDesign || shownVersion?.madeByAgent.isEmpty == false { announceUpdate(artifact, from: before) }
+        if !isTypedIn || shownVersion?.madeByAgent.isEmpty == false { announceUpdate(artifact, from: before) }
         refreshBar()
     }
 
@@ -452,7 +452,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             widthButton.title = pageWidth?.title ?? "Fit"
             widthButton.setAccessibilityValue(widthButton.title)
             playButton.glyph = playing == nil ? .play : .easel
-            playButton.setAccessibilityLabel(playing == nil ? "Play" : "Back to the design")
+            playButton.setAccessibilityLabel(isSlides ? "Present" : playing == nil ? "Play" : "Back to the design")
         } else {
             setAccessibilityLabel(message ?? "Artifact")
         }

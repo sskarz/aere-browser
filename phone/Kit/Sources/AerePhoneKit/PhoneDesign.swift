@@ -96,7 +96,8 @@ public final class PhoneDesign {
 
     /// One message of the canvas, as JSON. No script of a design's runs in it, and what it says is read as if one did.
     public func hear(_ message: Data) {
-        guard let told = try? JSONDecoder().decode(Told.self, from: message) else { return }
+        guard var told = try? JSONDecoder().decode(Told.self, from: message) else { return }
+        if !ArtifactRules.isDesign(artifact.about?.kind) { (told.askDials, told.fix, told.comment, told.play) = (nil, nil, nil, nil) }
         if told.ready != nil {
             (isReady, base) = (true, told.design)
             say(isNew: true)
