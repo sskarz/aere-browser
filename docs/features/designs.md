@@ -75,6 +75,7 @@ The person types in a doc right where it is shown. The file stays plain Markdown
 
 - What an agent is told is what there is and how it fits together, never how to work or what looks good. An agent that makes no design carries only the kind and two inputs; the rest is in `designs.md` beside the `aere-artifacts` skill (`ArtifactSkill.designs`).
 - `create_artifact` with `kind: "design"` or `"slides"`; `update_artifact` with `file` replaces or adds one frame; `edit_artifact` with `file` changes a part, `design.json` included.
+- An agent reads what the person changed before it can write over it. A read that was cut (more than 60,000 characters) does not count: `edit_artifact` still changes such a file, since its edits fit only what is there.
 - `read_artifact` with `picture` answers with the frame drawn (or the whole canvas) and what is wrong with it: files that don't load, links that go nowhere, words that are cut off or hard to read.
 - A design opens by itself beside the chat that makes it, only while that chat is on screen and nothing else is open there.
 - A new design can follow an earlier one: agents read its files (`read_artifact`). There is no button for it (Sanskar, 2026-12-30: what the models can do, they do).

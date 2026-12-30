@@ -89,6 +89,16 @@ final class ArtifactDocEditsUnitTests: AereUnitTestCase {
         XCTAssertNil(isSeen)
     }
 
+    func testAReadThatWasCutIsntTheWholeDoc() async throws {
+        let artifact = try await make(), chat = UUID()
+        let long = Self.plan + "\n" + String(repeating: "word ", count: ArtifactLimits.readCharacters / 5) + "\n"
+        _ = try await ArtifactDesignEdits.save(artifact.id, typed(Self.plan, long, in: Self.plan), steps: 1, base: Data(Self.plan.utf8), known: sha(artifact, 1), from: self)
+        let now = try XCTUnwrap(AereArtifacts.artifact(artifact.id))
+        await ArtifactDesignEdits.read(now, version: 2, file: "doc.md", by: chat)
+        let why = await ArtifactDesignEdits.unseen(now, by: chat)
+        XCTAssertEqual(why, "The person changed a1. It is too long to be read whole, but edit_artifact can change it.")
+    }
+
     func testAPhoneTypesInIt() async throws {
         let artifact = try await make(), first = await RemoteHostArtifacts.look(artifact.id)
         XCTAssertEqual(first.isTypedIn, true)
