@@ -63,29 +63,53 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
         XCTAssertEqual(AgentAttentionCaption.singleLine(long), whole(long, limit: Int.max))
     }
 
-    /// (2026-12-18) The monitor card's buttons: every label (Pause's "Resume" too) on one line, all four inside the
-    /// row, side by side; after the session ended Take over and Expand stay equal halves.
-    func testMonitorButtonLabelsFitOnOneLine() {
+    /// (2026-12-29) What a press does in every state: Stop stays in the header, the rest lies on the page's dock, one main
+    /// button at most two in all, each label on one line and inside the page.
+    func testMonitorButtonsOfEveryState() {
         let card = AgentMonitorCardView(frame: .zero)
-        card.layout(aspect: 0.625, thumbnailCount: 0)
-        let pad = AgentMonitorLayout.pad
-        let rowEnd = pad + AgentMonitorLayout.viewportWidth
-        let row = [card.takeOverButton, card.pauseButton, card.stopButton, card.expandButton]
-        for button in row {
-            XCTAssertGreaterThanOrEqual(button.frame.width, button.oneLineWidth(), "\(button.title) on one line")
-            XCTAssertGreaterThanOrEqual(button.titleSize, 12, "\(button.title) stays readable")
+        func shown() -> [String] {
+            card.dock.buttons.filter { !$0.isHidden }.compactMap { $0.identifier?.rawValue.components(separatedBy: ".").last }
         }
-        XCTAssertGreaterThanOrEqual(card.pauseButton.frame.width, card.pauseButton.oneLineWidth(for: "Resume"))
-        XCTAssertEqual(row.first?.frame.minX ?? 0, pad, accuracy: 0.5)
-        XCTAssertEqual(row.last?.frame.maxX ?? 0, rowEnd, accuracy: 0.5)
-        for (left, right) in zip(row, row.dropFirst()) {
-            XCTAssertGreaterThan(right.frame.minX, left.frame.maxX, "\(left.title) | \(right.title) side by side")
+        let states: [(AgentMonitorDockMode, [String], stop: Bool, stays: Bool)] = [
+            (.working, ["pause", "takeOver"], true, false), (.paused(taken: false), ["resume"], true, true),
+            (.paused(taken: true), ["resume"], true, true), (.needsYou, ["takeOver"], true, true), (.over, ["open"], false, false),
+        ]
+        for (mode, buttons, hasStop, stays) in states {
+            card.layout(aspect: 0.625, thumbnailCount: 0, mode: mode)
+            XCTAssertEqual(shown(), buttons, "\(mode)")
+            XCTAssertEqual(card.stopButton.isHidden, !hasStop, "\(mode)")
+            XCTAssertTrue(card.expandButton.isDescendant(of: card) && !card.expandButton.isHidden, "the page opens the tab: \(mode)")
+            XCTAssertEqual(card.dock.isShown, stays || NSWorkspace.shared.isVoiceOverEnabled, "\(mode)")
+            card.setPointing(true)
+            XCTAssertTrue(card.dock.isShown, "\(mode)")
+            card.setPointing(false)
+            for case let button as AgentMonitorButton in card.dock.buttons where !button.isHidden {
+                XCTAssertGreaterThanOrEqual(button.frame.width, button.intrinsicContentSize.width, button.title)
+                XCTAssertTrue(card.viewport.frame.contains(card.convert(button.bounds, from: button)), "\(button.title) on the page")
+            }
+            XCTAssertEqual(card.expandButton.isDimmed, buttons == ["resume"], "\(mode)")
         }
+        card.layout(aspect: 0.625, thumbnailCount: 0, mode: .paused(taken: true))
+        XCTAssertEqual(card.resumeButton.title, "Give back")
+        card.layout(aspect: 0.625, thumbnailCount: 0, mode: .paused(taken: false))
+        XCTAssertEqual(card.resumeButton.title, "Resume")
+    }
 
-        card.layout(aspect: 0.625, thumbnailCount: 0, ended: true)
-        XCTAssertEqual(card.takeOverButton.frame.width, card.expandButton.frame.width, accuracy: 1)
-        XCTAssertEqual(card.expandButton.frame.maxX, rowEnd, accuracy: 0.5)
-        XCTAssertGreaterThanOrEqual(card.takeOverButton.frame.width, card.takeOverButton.oneLineWidth())
+    func testMonitorDockModeOfAnEntry() {
+        func mode(_ state: AgentAttentionState, paused: Bool = false, ended: Bool = false, taken: Bool = false) -> AgentMonitorDockMode {
+            AgentMonitorDockMode(AgentMonitorEntry(sessionID: AgentSessionID(rawValue: "s"), agentName: "A", colorHex: "#2F6FDE", tabID: UUID(),
+                                                   caption: "", state: state, isPaused: paused, startedAt: Date()), ended: ended, taken: taken)
+        }
+        let need = AgentAttentionState.needsYou(AgentNeedsYou(kind: .handoff, note: "Needs you"))
+        XCTAssertEqual(mode(.working), .working)
+        XCTAssertEqual(mode(.working, paused: true), .paused(taken: false))
+        XCTAssertEqual(mode(.working, paused: true, taken: true), .paused(taken: true))
+        XCTAssertEqual(mode(need), .needsYou)
+        XCTAssertEqual(mode(need, paused: true), .needsYou, "a handed-over tab is paused, but nobody took it yet")
+        XCTAssertEqual(mode(need, paused: true, taken: true), .paused(taken: true))
+        XCTAssertEqual(mode(.done), .over)
+        XCTAssertEqual(mode(.failed(reason: "x")), .over)
+        XCTAssertEqual(mode(need, ended: true), .over, "nothing to take over once it is gone")
     }
 
     /// (2026-12-18) A session with no tab of its own (only reading the person's page): no empty lens box saying
@@ -94,7 +118,7 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
         let card = AgentMonitorCardView(frame: .zero)
         card.layout(aspect: 0.625, thumbnailCount: 0)
         let withPage = card.frame.height
-        let row = [card.takeOverButton, card.pauseButton, card.stopButton, card.expandButton]
+        let row = [card.takeOverButton, card.pauseButton, card.stopButton, card.expandButton, card.dock] as [NSView]
 
         XCTAssertTrue(card.layout(aspect: 0.625, thumbnailCount: 0, hasPage: false), "the buttons went: the guard re-arms")
         XCTAssertTrue(card.viewport.isHidden)

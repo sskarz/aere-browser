@@ -235,11 +235,11 @@ final class UpdateCardView: FlippedDrawnView {
         closeButton.frame = NSRect(x: face.maxX - 30, y: 7, width: 24, height: 24)
         if !primaryButton.isHidden {
             let buttonY = max(y + 10, 12 + 34 + 4)
-            let primaryWidth = primaryButton.intrinsicContentSize.width + 8
-            let jiggle = Self.buttonJiggle(at: celebrationTime)
-            primaryButton.frame = NSRect(x: 14 + jiggle, y: buttonY, width: primaryWidth, height: 28)
-            let laterWidth = laterButton.intrinsicContentSize.width + 6
-            laterButton.frame = NSRect(x: primaryButton.frame.maxX + 8 - jiggle, y: buttonY, width: laterWidth, height: 28)
+            // The main one at the bottom right, "Later" beside it.
+            let primaryWidth = primaryButton.intrinsicContentSize.width, laterWidth = laterButton.intrinsicContentSize.width
+            let primaryX = face.maxX - 10 - primaryWidth
+            primaryButton.frame = NSRect(x: primaryX + Self.buttonJiggle(at: celebrationTime), y: buttonY, width: primaryWidth, height: 28)
+            laterButton.frame = NSRect(x: primaryX - 6 - laterWidth, y: buttonY, width: laterWidth, height: 28)
         }
     }
 

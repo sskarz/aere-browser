@@ -120,6 +120,27 @@ extension AgentMonitorE2ETests {
         XCTAssertFalse(monitor.hasPendingThumbnailWork)
     }
 
+    /// (#2488) A finished card doesn't go from under the pointer, where its Open is about to be pressed.
+    func testFinishAPointedCardStaysUntilThePointerLeaves() async throws {
+        attentionRig()
+        AgentMonitorController.enabledUnderTests = true
+        addTeardownBlock { @MainActor in AgentMonitorController.enabledUnderTests = false }
+        AgentAttentionModel.doneRemovalDelay = 0.3
+        let session = try await openAttentionSession()
+        _ = try await attentionTab(session)
+        let panel = try await monitorViewPanel()
+        _ = try await session.perform(step(.read))
+        panel.card.setPointing(true)
+        let held = AgentAttentionModel.shared.heldRemovals
+        AgentSessionManager.shared.closeSession(session.id)
+        let isHeld = await waitUntil(timeout: 5) { AgentAttentionModel.shared.heldRemovals >= held + 2 }
+        XCTAssertTrue(isHeld, "its time was over, twice")
+        XCTAssertEqual(entry(session)?.state, .done, "still there under the pointer")
+        panel.card.setPointing(false)
+        let gone = await waitUntil(timeout: 3) { self.entry(session) == nil }
+        XCTAssertTrue(gone, "gone once the pointer left")
+    }
+
     /// A still that comes back one flat colour (a page with nothing painted) is never shown: "No page" instead.
     func testFinishABlankStillShowsTheNoPageFace() async throws {
         let white = NSImage(size: NSSize(width: 40, height: 30), flipped: false) { rect in
@@ -165,9 +186,9 @@ extension AgentMonitorE2ETests {
 
     // MARK: #1642 ended card
 
-    /// After the session has ended the card shows only Take over and Expand (no Pause / Resume, no Stop); Expand still
-    /// works by a real click, and the change of buttons re-arms the press guard.
-    func testFinishAnEndedSessionsCardOffersOnlyTakeOverAndExpand() async throws {
+    /// After the session has ended the card offers only to open its tab (no Pause, Take over or Stop): with Open on the page
+    /// and by a press on the page, both by a real click; the change of buttons re-arms the press guard.
+    func testFinishAnEndedSessionsCardOffersOnlyToOpenItsTab() async throws {
         _ = monitorViewRig()
         var expanded: [AgentMonitorExpandRequest] = []
         AgentMonitorController.expandHandler = { expanded.append($0) }
@@ -184,15 +205,14 @@ extension AgentMonitorE2ETests {
         monitorViewFeed(session, tab: tab, caption: "Done", state: .done)
         _ = await waitUntil { card.isEnded }
         XCTAssertTrue(card.isEnded)
-        XCTAssertTrue(card.pauseButton.isHidden, "no Pause / Resume after the session ended")
+        XCTAssertTrue(card.pauseButton.isHidden && card.resumeButton.isHidden, "no Pause / Resume after the session ended")
         XCTAssertTrue(card.stopButton.isHidden, "no Stop after the session ended")
         XCTAssertFalse(card.pauseButton.isEnabled)
         XCTAssertFalse(card.stopButton.isEnabled)
-        XCTAssertFalse(card.takeOverButton.isHidden)
+        XCTAssertTrue(card.takeOverButton.isHidden, "nothing to take over")
+        XCTAssertFalse(card.openButton.isHidden)
         XCTAssertFalse(card.expandButton.isHidden)
-        XCTAssertTrue(card.takeOverButton.isEnabled && card.expandButton.isEnabled)
-        XCTAssertEqual(card.takeOverButton.frame.width, card.expandButton.frame.width, accuracy: 0.5)
-        XCTAssertGreaterThan(card.expandButton.frame.minX, card.takeOverButton.frame.maxX, "side by side")
+        XCTAssertTrue(card.openButton.isEnabled && card.expandButton.isEnabled)
         XCTAssertFalse(panel.acceptsPresses, "the buttons moved: the press guard re-arms")
         await monitorViewSnapshot(panel, "finish-ended-buttons")
 
@@ -205,7 +225,8 @@ extension AgentMonitorE2ETests {
         _ = await waitUntil { panel.isVisible }
         XCTAssertTrue(panel.isVisible, "back once the person looks away")
         await monitorViewWaitForPresses(panel)
-        monitorViewClick(try monitorViewButton("aere.agentMonitor.takeOver", in: panel), in: panel)
-        XCTAssertEqual(expanded.last, AgentMonitorExpandRequest(sessionID: session.id, tabID: tab.id, fromTakeOver: true))
+        monitorViewClick(try monitorViewButton("aere.agentMonitor.open", in: panel), in: panel)
+        XCTAssertEqual(expanded.count, 2)
+        XCTAssertEqual(expanded.last, AgentMonitorExpandRequest(sessionID: session.id, tabID: tab.id, fromTakeOver: false))
     }
 }

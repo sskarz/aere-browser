@@ -306,7 +306,7 @@ enum ChatCopies {
         return await withCheckedContinuation { continuation in
             queue.async {
                 let copy = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(ChatCopy.self, from: $0) }
-                continuation.resume(returning: copy.flatMap { $0.entries.isEmpty ? nil : $0 })
+                continuation.resume(returning: copy.flatMap { $0.entries.isEmpty ? nil : ChatCopy(entries: ProjectChatStore.mended($0.entries)) })
             }
         }
     }

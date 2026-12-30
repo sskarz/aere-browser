@@ -532,7 +532,7 @@ final class ScriptMessageRouter: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let webView = message.webView as? AereWebView, let body = message.body as? [String: Any] else { return }
         if body["kind"] as? String == "look" {
-            if let tab = webView.tab, let on = body["on"] as? Bool { PageLook.frameSaidHello(tab, frame: message.frameInfo, on: on) }
+            if let tab = webView.tab { PageLook.heard(body, in: message.frameInfo, of: tab) }
             return
         }
         let origin = message.frameInfo.securityOrigin

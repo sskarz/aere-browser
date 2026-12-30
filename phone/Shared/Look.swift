@@ -63,6 +63,8 @@ extension ButtonStyle where Self == InkButton {
     static var ink: InkButton { InkButton() }
     static var inkPrimary: InkButton { InkButton(isPrimary: true) }
     static var inkSmall: InkButton { InkButton(isWide: false) }
+    /// The main one of a row of small ones.
+    static var inkSmallPrimary: InkButton { InkButton(isPrimary: true, isWide: false) }
 }
 
 /// Only its word, and as much to press as any button.

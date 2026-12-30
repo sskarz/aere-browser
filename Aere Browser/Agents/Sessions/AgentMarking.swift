@@ -165,7 +165,7 @@ final class AgentRingView: NSView {
     }
 }
 
-// MARK: - Chip (caption + Take over / Give back + Stop)
+// MARK: - Chip (caption + Stop + Take over / Give back)
 
 final class AgentChipButton: ScribbleNSButton {
     var onPress: (() -> Void)?
@@ -193,9 +193,9 @@ final class AgentChipView: NSView {
         super.init(frame: .zero)
         ScribbleLabels.identify(label, AgentMarking.chipLabelID)
         label.lineBreakMode = .byClipping
-        primary.style = .secondary
-        stopButton.style = .primary
-        stopButton.title = "Stop"
+        primary.style = .primary
+        stopButton.look = .stop
+        stopButton.toolTip = "Stop"
         ScribbleLabels.identify(stopButton, AgentMarking.stopID, label: "Stop the agent")
         primary.onPress = { [weak self] in
             guard let self, let state = self.state else { return }
@@ -239,8 +239,8 @@ final class AgentChipView: NSView {
 
     private var contentSize: NSSize {
         let off = AereTheme.shadowOffset
-        let width = 14 + labelWidth + 10 + primary.intrinsicContentSize.width + 6 + stopButton.intrinsicContentSize.width + 8
-        return NSSize(width: width, height: 36 + off)
+        let width = 14 + labelWidth + 8 + stopButton.intrinsicContentSize.width + 4 + primary.intrinsicContentSize.width + 4 + off
+        return NSSize(width: width, height: 42 + off)
     }
 
     override func layout() {
@@ -248,13 +248,12 @@ final class AgentChipView: NSView {
         let off = AereTheme.shadowOffset
         let height = bounds.height - off
         label.frame = NSRect(x: 14, y: (height - 16) / 2, width: labelWidth, height: 16)
-        var x = label.frame.maxX + 10
-        let primarySize = primary.intrinsicContentSize
-        primary.frame = NSRect(x: x, y: (height - primarySize.height + off) / 2, width: primarySize.width,
-                               height: primarySize.height)
-        x = primary.frame.maxX + 6
+        // (Their faces are 2 pt smaller than the buttons at the right and bottom.)
         let stopSize = stopButton.intrinsicContentSize
-        stopButton.frame = NSRect(x: x, y: (height - stopSize.height + off) / 2, width: stopSize.width, height: stopSize.height)
+        stopButton.frame = NSRect(x: label.frame.maxX + 8, y: (height - stopSize.height) / 2 + 1, width: stopSize.width, height: stopSize.height)
+        let primarySize = primary.intrinsicContentSize
+        primary.frame = NSRect(x: stopButton.frame.maxX + 4, y: (height - primarySize.height) / 2 + 1, width: primarySize.width,
+                               height: primarySize.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {

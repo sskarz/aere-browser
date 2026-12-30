@@ -29,7 +29,7 @@ extension AgentPaneE2ETests {
         let session = try XCTUnwrap(handle as? AgentSession)
         defer { AgentMonitorCenter.shared.remove(session.id) }
 
-        // First seen with no tab: only Stop, under the line.
+        // First seen with no tab: only Stop, beside the line.
         AgentMonitorCenter.shared.upsert(monitorEntry(session, name: "Antigravity (aere command line)", tab: nil))
         _ = await waitUntil(timeout: 3) { self.driver.findView(identifier: "aere.agentPane.external.0", in: window) != nil }
         window.layoutIfNeeded()
@@ -39,21 +39,21 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(row.takeOverButton.isHidden)
         XCTAssertFalse(row.stopButton.isHidden)
         XCTAssertGreaterThan(row.stopButton.frame.width, 20)
-        XCTAssertGreaterThanOrEqual(row.stopButton.frame.minY, row.line.frame.maxY, "Stop sits under the line")
+        XCTAssertGreaterThanOrEqual(row.stopButton.frame.minX, row.line.frame.maxX, "Stop sits beside the line")
 
         // Its tab arrives: Watch and Take over get real frames, side by side, none on top of another or the line.
         let tab = try await workingAgentTab(session)
         AgentMonitorCenter.shared.upsert(monitorEntry(session, name: "Antigravity (aere command line)", tab: tab.id))
         _ = await waitUntil(timeout: 3) { !row.watchButton.isHidden }
         window.layoutIfNeeded()
-        let buttons = [row.watchButton, row.takeOverButton, row.stopButton]
+        let buttons = [row.watchButton, row.stopButton, row.takeOverButton]
         for button in buttons {
-            XCTAssertGreaterThan(button.frame.width, 20, "\(button.title) has a real frame: \(button.frame)")
-            XCTAssertTrue(row.bounds.contains(button.frame), "\(button.title) inside its row: \(button.frame) in \(row.bounds)")
-            XCTAssertGreaterThanOrEqual(button.frame.minY, row.line.frame.maxY, "\(button.title) under the line")
+            XCTAssertGreaterThan(button.frame.width, 20, "\(button.toolTip ?? "") has a real frame: \(button.frame)")
+            XCTAssertTrue(row.bounds.contains(button.frame), "\(button.toolTip ?? "") inside its row: \(button.frame) in \(row.bounds)")
+            XCTAssertGreaterThanOrEqual(button.frame.minX, row.line.frame.maxX, "\(button.toolTip ?? "") beside the line")
         }
         for (a, b) in zip(buttons, buttons.dropFirst()) {
-            XCTAssertFalse(a.frame.intersects(b.frame), "\(a.title) and \(b.title) don't overlap")
+            XCTAssertFalse(a.frame.intersects(b.frame), "\(a.toolTip ?? "") and \(b.toolTip ?? "") don't overlap")
         }
         // The line: a plain left-aligned link, not a pill.
         XCTAssertEqual(row.line.frame.minX, 0)

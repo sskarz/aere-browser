@@ -22,6 +22,10 @@ final class AgentAttentionModel {
 
     /// How long a `done` entry stays (the tick shows, then it fades to the pill and goes).
     nonisolated(unsafe) static var doneRemovalDelay: TimeInterval = 6
+    /// How long an over one stays on after the pointer was seen on its page.
+    nonisolated static let pointedRemovalDelay: TimeInterval = 1
+    /// (Tests) How often the pointer has kept one.
+    private(set) var heldRemovals = 0
     /// How long a `failed` entry stays unless a new task starts.
     nonisolated(unsafe) static var failedRemovalDelay: TimeInterval = 20
     /// A session with nothing in flight and no call for this long has finished its task: `done`.
@@ -284,6 +288,11 @@ final class AgentAttentionModel {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                // (#2488) Never from under the pointer: its Open may be about to be pressed.
+                if AgentMonitorController.shared.isPointed(at: session) {
+                    self.heldRemovals += 1
+                    return self.scheduleRemoval(session, after: Self.pointedRemovalDelay)
+                }
                 self.removals[session] = nil
                 self.needs[session] = nil
                 self.center.remove(session)
