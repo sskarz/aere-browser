@@ -75,6 +75,8 @@ final class ArtifactDocUnitTests: XCTestCase {
         XCTAssertEqual(tasks("- [ ] Buy milk", "- [x] Call Ana"), "- [ ] Buy milk\n- [ ] Pay rent")
         XCTAssertEqual(tasks("- [x] Call Ana", "- [ ] Write report"), "- [x] Call Ana\n- [ ] Pay rent")
         XCTAssertEqual(two("My own\nof two lines.\n\nTwo.", "# Prices\n\nTwo."), "My own\nof two lines.\n\nTwo.")
+        // Between them they took every line away: the person's stands.
+        XCTAssertEqual(ArtifactDoc.merged(base: "Milk\nEggs\nBread\nTea", mine: "Eggs\nBread", theirs: "Milk\nTea"), "Eggs\nBread")
         var seed: UInt64 = 11
         func next(_ most: Int) -> Int { seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return Int((seed >> 33) % UInt64(most)) }
         for round in 0..<2_000 {
