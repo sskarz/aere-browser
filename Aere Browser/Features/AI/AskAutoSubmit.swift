@@ -22,7 +22,8 @@
 //    - Never twice: once a send was attempted Aere only verifies (any sign it was sent wins, whatever the box holds),
 //      presses Return/send again (at most `maxSendTries` in all) only while the question still sits in the box, waits
 //      `verifyWindow` before deciding a send was dropped, and treats a step that timed out after it may have pressed
-//      send as a send. A question the address put in the box sits there first (`holdGrace`, `watchHoldGrace`) in case
+//      send as a send. A page that sent the address' question before Aere's first look (box empty, address moved on, the
+//      question on the page) is done, too: Aere doesn't fill it again. A question the address put in the box sits there first (`holdGrace`, `watchHoldGrace`) in case
 //      the page sends it itself. A box holding OTHER text (a draft the site restored, something the user typed) is
 //      never overwritten: Aere stops and shows the copy card. A sign-in form (password, email, one-time-code field,
 //      or a /login-style path) is never typed into, even when a chat box is on the same page; nor a custom site.
@@ -243,6 +244,10 @@ final class AskAutoSubmitter {
                 // Only an address that sends by itself could have sent it, and only before Aere tried (a signed-in sidebar
                 // that later lists an older identical question must not read as sent in prefill / fill).
                 "mayBeSent": (plan.mode == .watch || sawHolding) && sendTries == 0 && refills == 0,
+                // (2026-12-30) The same page can send what the address brought before Aere's first look, and Aere never saw it in
+                // the box. Asked before Aere fills an empty box itself; not after a wait for the person (a sign-in moves the
+                // address too).
+                "mayHaveGone": plan.mode == .prefill && !cameBack && waitRounds == 0 && sendTries == 0 && refills == 0,
                 // An address that sends by itself: the question anywhere on the page means it went.
                 "watch": plan.mode == .watch,
                 "pressAgain": pressAgain,
@@ -483,6 +488,10 @@ final class AskAutoSubmitter {
             // The address sent it (the page shows it more often than when Aere first looked, or is answering).
             if (mayBeSent && (answering() || (shown() > 0 && (watch || shown() > initialCount || movedFrom(openedPath))))) return out("sent");
             if (loginPage()) return out("login");
+            // Sent before Aere's first look: the box is empty, the question shows on the page, and the page moved on from the
+            // address Aere opened (or is answering). An older identical question in a sidebar moves nothing.
+            if (typeof mayHaveGone !== "undefined" && mayHaveGone && composer && inBox.length === 0
+                && (movedFrom(openedPath) || answering()) && shown() > 0) return out("sent");
             if (!composer) {
                 if (behindDialog()) return out("blocked");
                 const signIn = query('a, button, [role="button"]').find(el => visible(el) && /^\\s*(sign in|log in|sign up|continue with)/i.test(el.innerText || el.getAttribute("aria-label") || ""));
