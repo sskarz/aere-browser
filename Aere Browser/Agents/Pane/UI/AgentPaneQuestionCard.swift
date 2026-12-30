@@ -402,10 +402,21 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
 
     private static let logoSide: CGFloat = 17
     private static let pad: CGFloat = 14
-    private static let headerHeight: CGFloat = 28
+    private var headerHeight: CGFloat { max(28, style.room(28)) }
     private static let footerHeight: CGFloat = 34
     private static let peekStep: CGFloat = 7
     private static let peekInset: CGFloat = 14
+
+    override func resize() {
+        super.resize()
+        askerLabel.font = AereTheme.nsBodyFont(size: style.sized(12.5), weight: .semibold)
+        topicLabel.font = AereTheme.nsBodyFont(size: style.sized(12.5))
+        positionLabel.font = AereTheme.nsBodyFont(size: style.sized(12), weight: .medium)
+        questionLabel.font = AereTheme.nsTitleFont(size: style.sized(17), weight: .bold)
+        hintLabel.font = AereTheme.nsBodyFont(size: style.sized(11.5))
+        choices.forEach { $0.scale = style.scale }
+        ownAnswer?.scale = style.scale
+    }
 
     /// The sheets behind it: questions of the form still to come (at most two show).
     var sheetsBehind: Int { question.position.map { min(2, max(0, $0.count - $0.index - 1)) } ?? 0 }
@@ -420,7 +431,7 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
 
     /// Everything but the question and its rows.
     private var fixedHeight: CGFloat {
-        Self.margins.top + CGFloat(sheetsBehind) * Self.peekStep + 10 + Self.headerHeight + 4 + 6 + Self.footerHeight + 10 + Self.margins.bottom
+        Self.margins.top + CGFloat(sheetsBehind) * Self.peekStep + 10 + headerHeight + 4 + 6 + Self.footerHeight + 10 + Self.margins.bottom
     }
 
     /// The whole frame's height at `width`, both with the margins.
@@ -451,7 +462,7 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         let left = sheet.minX + Self.pad, width = Self.inner(bounds.width), right = left + width
         layOutHeader(y: sheet.minY + 10, left: left, right: right)
 
-        let top = sheet.minY + 10 + Self.headerHeight + 4
+        let top = sheet.minY + 10 + headerHeight + 4
         let footerY = sheet.maxY - 10 - Self.footerHeight
         scroll.frame = NSRect(x: left, y: top, width: width, height: max(1, footerY - 6 - top))
         document.frame = NSRect(x: 0, y: 0, width: width, height: placeRows(width: width, place: true))
@@ -473,29 +484,30 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         let room = x - hintX
         let hint = hints.first { ceil(($0 as NSString).size(withAttributes: [.font: hintLabel.font as Any]).width) + 6 <= room }
         if hintLabel.stringValue != hint ?? "" { hintLabel.stringValue = hint ?? "" }
-        hintLabel.frame = NSRect(x: hintX - 2, y: footerY + 8, width: max(0, room), height: 16)
+        hintLabel.frame = NSRect(x: hintX - 2, y: footerY + 16 - style.room(16) / 2, width: max(0, room), height: style.room(16))
         needsDisplay = true
     }
 
     private func layOutHeader(y: CGFloat, left: CGFloat, right: CGFloat) {
         var x = left, end = right
+        let line = style.room(17), lineY = y + ((headerHeight - line) / 2).rounded()
         if question.position != nil {
-            let side: CGFloat = 24, middle = y + (Self.headerHeight - side) / 2
+            let side: CGFloat = 24, middle = y + (headerHeight - side) / 2
             let width = ceil(positionLabel.intrinsicContentSize.width) + 4
             forwardButton.frame = NSRect(x: end - side + 4, y: middle, width: side, height: side)
-            positionLabel.frame = NSRect(x: forwardButton.frame.minX - width, y: y + 6, width: width, height: 16)
+            positionLabel.frame = NSRect(x: forwardButton.frame.minX - width, y: lineY, width: width, height: style.room(16))
             backButton.frame = NSRect(x: positionLabel.frame.minX - side, y: middle, width: side, height: side)
             end = backButton.frame.minX - 6
         }
         if logo.logo != nil {
-            logo.frame = NSRect(x: x, y: y + (Self.headerHeight - Self.logoSide) / 2, width: Self.logoSide, height: Self.logoSide)
+            logo.frame = NSRect(x: x, y: y + (headerHeight - Self.logoSide) / 2, width: Self.logoSide, height: Self.logoSide)
             x += Self.logoSide + 6
         }
         let asker = min(max(0, end - x), ceil(askerLabel.attributedStringValue.size().width) + 5)
-        askerLabel.frame = NSRect(x: x, y: y + 6, width: asker, height: 17)
+        askerLabel.frame = NSRect(x: x, y: lineY, width: asker, height: line)
         let topicX = x + asker + 4
         topicLabel.isHidden = topicLabel.stringValue.isEmpty || end - topicX < 40
-        topicLabel.frame = NSRect(x: topicX, y: y + 6, width: max(0, end - topicX), height: 17)
+        topicLabel.frame = NSRect(x: topicX, y: lineY, width: max(0, end - topicX), height: line)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {

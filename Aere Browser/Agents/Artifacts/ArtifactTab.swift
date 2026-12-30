@@ -17,7 +17,7 @@ final class ArtifactTab: NSObject, BrowserTabHandle {
     let state = TabWebState()
     var openerID: UUID?
     weak var host: TabHost?
-    var pageZoom = 1.0
+    var pageZoom = 1.0 { didSet { viewer?.surface.zoom = pageZoom } }
     var spaceID: UUID?
     private weak var engine: WebKitTabEngine?
     private var address: ArtifactAddress?
@@ -95,6 +95,7 @@ final class ArtifactTab: NSObject, BrowserTabHandle {
             guard let self else { return }
             self.host?.tabDidRequestClose(self)
         }
+        viewer.surface.zoom = pageZoom
         self.viewer = viewer
         state.isHibernated = false
         showInViewer()

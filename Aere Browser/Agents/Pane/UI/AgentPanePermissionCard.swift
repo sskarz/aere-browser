@@ -38,6 +38,36 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     /// The agent's options, in its order (a question's choices, then Skip: `AgentPaneQuestionCard` sets them).
     var buttons: [(option: AgentChatPermissionRequest.Option, button: ScribbleNSButton)] = []
 
+    /// How the chat is drawn: the card's words are as big as the chat's.
+    var style = AgentPaneStyle.side {
+        didSet {
+            guard style.scale != oldValue.scale else { return }
+            resize()
+            needsLayout = true
+            needsDisplay = true
+            superview?.needsLayout = true
+        }
+    }
+    /// A held card's words at their usual size, with their own fonts.
+    private var heldWords: NSAttributedString?
+
+    /// The words again at the chat's size.
+    func resize() {
+        titleLabel.font = AereTheme.nsBodyFont(size: style.sized(15), weight: .semibold)
+        if let heldWords { detailLabel.attributedStringValue = style.sized(heldWords) } else { detailLabel.font = detailFont }
+        for case let button as AgentQuestionChoiceButton in buttons.map(\.button) { button.scale = style.scale }
+        if let planView {
+            var plan = AgentPaneStyle.side
+            plan.scale = style.scale
+            planView.markdown.style = plan
+            planView.needsLayout = true
+        }
+    }
+
+    private var detailFont: NSFont {
+        detailIsProse ? AereTheme.nsBodyFont(size: style.sized(13.5)) : .monospacedSystemFont(ofSize: style.sized(12), weight: .regular)
+    }
+
     /// Room in the card's frame round the sheet for its shadow; the pointer passes through it.
     static let margins = NSEdgeInsets(top: 8, left: 10, bottom: 14, right: 10)
     static let radius: CGFloat = 18
@@ -77,7 +107,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         titleLabel.toolTip = fullTitle.isEmpty || title.contains(fullTitle) ? title : fullTitle
         detailLabel.stringValue = shown.detail
         detailIsProse = shown.isProse
-        detailLabel.font = shown.isProse ? AereTheme.nsBodyFont(size: 13.5) : NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        detailLabel.font = detailFont
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         detailLabel.maximumNumberOfLines = shown.isProse ? 5 : Self.mostLines
         // (Play-test) What doesn't fit ends in "…", so it shows that there is more (the tooltip has all of it).
@@ -123,6 +153,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             ]))
             detailLabel.attributedStringValue = words
         }
+        heldWords = words
         detailLabel.toolTip = [whole, why.map { AgentAttentionCaption.singleLine($0) }].compactMap { $0 }.joined(separator: "\n\n")
         [titleLabel, detailLabel].forEach(addSubview)
         addButtons()
@@ -206,6 +237,8 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         heightWithoutPlan(forWidth: width) + (planView.map { $0.height(forWidth: Self.inner(width)) + Self.planGap } ?? 0)
     }
 
+    /// The most room its words are measured in.
+    private static let tallest: CGFloat = 200
     /// Above a plan.
     private static let planGap: CGFloat = 10
     /// The least of a plan that shows, however short the pane is.
@@ -213,8 +246,8 @@ class AgentPanePermissionCard: ScribbleDrawnView {
 
     private func heightWithoutPlan(forWidth width: CGFloat) -> CGFloat {
         let inner = Self.inner(width)
-        let titleHeight = titleLabel.sizeThatFits(NSSize(width: inner, height: 200)).height
-        let detailHeight = detailLabel.isHidden ? 0 : detailLabel.sizeThatFits(NSSize(width: inner, height: 200)).height + 6
+        let titleHeight = titleLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height
+        let detailHeight = detailLabel.isHidden ? 0 : detailLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height + 6
         return Self.margins.top + 14 + titleHeight + detailHeight + 14 + placedButtons(inner: inner).height + 14 + Self.margins.bottom
     }
 
@@ -281,12 +314,12 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         noteWhereItIs()
         let inner = Self.inner(bounds.width), left = sheetRect.minX + Self.pad
         var y = sheetRect.minY + 14
-        let titleHeight = titleLabel.sizeThatFits(NSSize(width: inner, height: 200)).height
+        let titleHeight = titleLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height
         titleLabel.frame = NSRect(x: left, y: y, width: inner, height: titleHeight)
         y += titleHeight
         if !detailLabel.isHidden {
             y += 6
-            let h = detailLabel.sizeThatFits(NSSize(width: inner, height: 200)).height
+            let h = detailLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height
             detailLabel.frame = NSRect(x: left, y: y, width: inner, height: h)
             y += h
         }

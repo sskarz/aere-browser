@@ -1287,6 +1287,16 @@ final class AereAppController {
         perform(.closeTab)
     }
 
+    /// View ▸ Zoom In, Zoom Out and Actual Size. A Paper Plane and a web app's window answer their keys themselves; chosen with
+    /// the mouse, the page in them is zoomed here. In Settings, or the welcome tour, there is nothing to zoom.
+    func zoomFrontWindow(_ shortcut: BrowserShortcut, keyWindow: NSWindow? = NSApp.keyWindow) {
+        let direction = shortcut == .zoomIn ? 1 : shortcut == .zoomOut ? -1 : 0
+        if let plane = keyWindow?.windowController as? LittleArcWindowController { return plane.zoom(direction) }
+        if let webApp = keyWindow?.windowController as? WebAppWindowController { return webApp.zoom(direction) }
+        if let keyWindow, keyWindow === settingsController?.window || keyWindow === onboarding?.window { return }
+        perform(shortcut)
+    }
+
     /// Menu-bar entry point for browser shortcuts (the window handles them first when it is key).
     func perform(_ shortcut: BrowserShortcut) {
         if let browser = currentBrowser {
@@ -1942,6 +1952,14 @@ struct BrowserCommands: Commands {
             Button("Stop Loading") { perform(.stop) }
                 .keyboardShortcut(key(.stop))
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Divider()
+            // (Never disabled for want of a page: they zoom an agent chat and a Sketchbook too.)
+            Button("Actual Size") { AereAppController.shared.zoomFrontWindow(.zoomReset) }
+                .keyboardShortcut(key(.zoomReset))
+            Button("Zoom In") { AereAppController.shared.zoomFrontWindow(.zoomIn) }
+                .keyboardShortcut(key(.zoomIn))
+            Button("Zoom Out") { AereAppController.shared.zoomFrontWindow(.zoomOut) }
+                .keyboardShortcut(key(.zoomOut))
             Divider()
             // (M12d) No shortcut: no browser has a conventional one. "Show Original" while the page in front is
             // translated.

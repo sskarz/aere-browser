@@ -92,25 +92,35 @@ final class AgentPaneWorkingView: FlippedView {
     private let chevron = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 14), swatch: .inkSecondary, selectable: false)
     /// Over the words: opens and folds the steps.
     let button = NSButton(title: "", target: nil, action: nil)
-    static let height: CGFloat = 28
+    var height: CGFloat { style.room(28) }
     /// Beside a page the pen is shorter, and so are the words before a name.
     private static let narrow: CGFloat = 480
     private var isNarrow: Bool { bounds.width < Self.narrow }
     private var penWidth: CGFloat { isNarrow ? 46 : 64 }
     /// Where the pen writes (Cue looks at it).
-    var penPoint: CGPoint { CGPoint(x: penWidth - 7, y: 16) }
+    var penPoint: CGPoint { CGPoint(x: penWidth - 7, y: style.room(16)) }
     /// Animations running (tests: none while hidden or under Reduce Motion).
     var isAnimating: Bool { mark.isAnimating }
 
-    static var handFont: NSFont {
-        NSFont(name: "Noteworthy-Bold", size: 15) ?? AereTheme.nsBodyFont(size: 13, weight: .semibold)
+    static var handFont: NSFont { handFont(.side) }
+
+    static func handFont(_ style: AgentPaneStyle) -> NSFont {
+        NSFont(name: "Noteworthy-Bold", size: style.sized(15)) ?? AereTheme.nsBodyFont(size: style.sized(13), weight: .semibold)
     }
 
     /// The line was pressed.
     var onPress: (() -> Void)?
     /// Whether the steps are open; nil: there are none to open.
     var stepsAreOpen: Bool? { didSet { if stepsAreOpen != oldValue { showChevron() } } }
-    var style = AgentPaneStyle.side { didSet { if style.kind != oldValue.kind { draw(moves: false) } } }
+    var style = AgentPaneStyle.side {
+        didSet {
+            guard !style.isSameSize(as: oldValue) else { return }
+            elapsed.font = AereTheme.nsBodyFont(size: style.sized(13))
+            chevron.font = AereTheme.nsBodyFont(size: style.sized(14))
+            draw(moves: false)
+            needsLayout = true
+        }
+    }
 
     private var line = AgentStepLine()
     private var work: AgentStepLine.Work?
@@ -185,8 +195,8 @@ final class AgentPaneWorkingView: FlippedView {
 
     private func draw(moves: Bool) {
         guard let shown else { return }
-        let size = style.stepSize + 1
-        let font = shown.isByHand ? Self.handFont : AereTheme.nsBodyFont(size: size, weight: shown.isStill ? .medium : .regular)
+        let size = style.stepSize + style.sized(1)
+        let font = shown.isByHand ? Self.handFont(style) : AereTheme.nsBodyFont(size: size, weight: shown.isStill ? .medium : .regular)
         let ink: AereTheme.Swatch = shown.isByHand || shown.isStill ? .ink : .inkSecondary
         let start = shown.link.isEmpty || isNarrow ? shown.verb : shown.verb + " " + shown.link
         // (A step's own words have no verb of their own: they are the rest, and are cut at their end.)
@@ -223,7 +233,7 @@ final class AgentPaneWorkingView: FlippedView {
                 line = AgentStepLine()
                 work = nil
                 shown = nil
-                [verb, rest, more].forEach { $0.show("", font: Self.handFont, swatch: .ink, moves: false) }
+                [verb, rest, more].forEach { $0.show("", font: Self.handFont(style), swatch: .ink, moves: false) }
                 elapsed.stringValue = ""
             } else {
                 look()
@@ -255,13 +265,13 @@ final class AgentPaneWorkingView: FlippedView {
         // The seconds, how many more there are and the mark that it opens always stay whole: the name is cut. (Each digit as wide as a 0, so that nothing ticks to and fro.)
         let digits = NSAttributedString(string: String(elapsed.stringValue.map { $0.isNumber ? "0" : $0 }), attributes: [.font: elapsed.font as Any])
         let timeWidth = elapsed.stringValue.isEmpty ? 0 : ceil(digits.size().width) + 6
-        let after = (timeWidth > 0 ? timeWidth + 4 : 0) + (chevron.isHidden ? 0 : 18)
+        let after = (timeWidth > 0 ? timeWidth + 4 : 0) + (chevron.isHidden ? 0 : style.room(14) + 4)
         let room = max(40, bounds.width - left - after)
         let moreWidth = more.fullWidth > 0 ? more.fullWidth - 3 : 0
         let verbWidth = min(verb.fullWidth, max(0, room - moreWidth))
         // (Tall enough for the hand font's g, y and p tails.)
         let isByHand = shown?.isByHand ?? true
-        let y: CGFloat = isByHand ? 2 : 6, height = Self.height - y
+        let y = style.room(isByHand ? 2 : 6), height = self.height - y
         verb.frame = NSRect(x: left, y: y, width: verbWidth, height: height)
         let restX = verbWidth > 0 ? verb.frame.maxX - 3 : left
         rest.frame = NSRect(x: restX, y: y, width: min(rest.fullWidth, max(0, left + room - restX - moreWidth)), height: height)
@@ -269,20 +279,20 @@ final class AgentPaneWorkingView: FlippedView {
         more.frame = NSRect(x: x - 3, y: y, width: min(more.fullWidth, max(0, left + room - x + 3)), height: height)
         if moreWidth > 0 { x = more.frame.maxX }
         if timeWidth > 0 {
-            elapsed.frame = NSRect(x: x + 4, y: 7, width: timeWidth, height: 18)
+            elapsed.frame = NSRect(x: x + 4, y: style.room(7), width: timeWidth, height: style.room(18))
             x = elapsed.frame.maxX
         } else {
             elapsed.frame = .zero
         }
-        chevron.frame = NSRect(x: x + 4, y: 6, width: 14, height: 20)
-        button.frame = NSRect(x: left, y: 0, width: chevron.frame.maxX - left, height: Self.height)
+        chevron.frame = NSRect(x: x + 4, y: style.room(6), width: style.room(14), height: style.room(20))
+        button.frame = NSRect(x: left, y: 0, width: chevron.frame.maxX - left, height: height)
         updateAnimations()
     }
 
     /// One cursive line across the mark's width, written by a red pen that stays at its right end.
     private func layOutMark() {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        mark.frame = CGRect(x: 0, y: 0, width: penWidth, height: Self.height)
+        mark.frame = CGRect(x: 0, y: 0, width: penWidth, height: height)
         mark.configure(geometry: .init(penX: penPoint.x, midY: penPoint.y, amplitude: 4.6, wavelength: 23, lineWidth: 2,
                                        fadeLeft: isNarrow ? 16 : 24),
                        ink: AereTheme.Swatch.ink.cgColor(dark: dark), penColor: AereTheme.Swatch.accent.cgColor(dark: dark))

@@ -32,6 +32,8 @@ final class LittleArcPanel: NSPanel {
 
     /// (M13b) ⇧⌘C (or its custom binding) copies this window's page, before a focused web field sees the key.
     var onCopyURL: (() -> Void)?
+    /// ⌘+ (1), ⌘− (−1), ⌘0 (0).
+    var onZoom: ((Int) -> Void)?
 
     /// The shortcuts this window answers itself. (Lesson #2223) ⌘W has to be one: left to the menus, Close Tab goes to the
     /// main window (a panel is never main) and closed a tab there, with this window in front.
@@ -40,6 +42,9 @@ final class LittleArcPanel: NSPanel {
         case .copyURL:
             guard let onCopyURL else { return false }
             onCopyURL()
+        case .zoomIn: onZoom?(1)
+        case .zoomOut: onZoom?(-1)
+        case .zoomReset: onZoom?(0)
         case .closeTab, .closeWindow:
             // (Held down, it closes this window only, not what comes to the front after it.)
             if !event.isARepeat { performClose(nil) }
@@ -134,6 +139,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
         super.init(window: panel)
         panel.delegate = self
         panel.onCopyURL = { [weak self] in self?.copyURL() }
+        panel.onZoom = { [weak self] in self?.zoom($0) }
         tab.host = self
 
         rootView.addressBox.field.delegate = self
@@ -295,6 +301,12 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
         CopiedToastView.show("Copied", detail: shared.absoluteString, in: rootView, anchor: anchor)
     }
 
+    /// ⌘+ (1), ⌘− (−1), ⌘0 (0): the website's zoom, as in a browser window.
+    func zoom(_ direction: Int) {
+        guard let zoom = workspace.stepPageZoom(direction, of: tab) else { return AereSound.beep() }
+        ZoomIndicatorView.show(zoom: zoom, in: rootView, over: rootView.pane.frame)
+    }
+
     @objc private func closeAction() { window?.close() }
     @objc private func promoteAction() { promote() }
 
@@ -347,6 +359,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
     }
 
     func tabDidRequestClose(_ tab: BrowserTabHandle) { window?.close() }
+    func tabDidCommitNavigation(_ tab: BrowserTabHandle) { workspace.applyPageZoom(to: tab) }
     func tabDidFinishNavigation(_ tab: BrowserTabHandle) {}
     func tabDidChangeTitle(_ tab: BrowserTabHandle) {}
     func tab(_ tab: BrowserTabHandle, didRequestPeek url: URL) { follow(url) }

@@ -60,7 +60,7 @@ enum AgentPaneMarkdownStyle {
             if intent.contains(.stronglyEmphasized) { traits.insert(.bold) }
             if intent.contains(.emphasized) { traits.insert(.italic) }
             if intent.contains(.code) {
-                runFont = NSFont.monospacedSystemFont(ofSize: font.pointSize - 1.5, weight: traits.contains(.bold) ? .semibold : .regular)
+                runFont = NSFont.monospacedSystemFont(ofSize: font.pointSize - style.sized(1.5), weight: traits.contains(.bold) ? .semibold : .regular)
                 attributes[.backgroundColor] = AereTheme.Swatch.inkFaint.nsColor.withAlphaComponent(0.35)
                 attributes[AgentPaneInlineLinks.codeKey] = true
             } else if !traits.isEmpty {
@@ -162,8 +162,8 @@ enum AgentPaneMarkdownStyle {
                 newline()
                 let font: NSFont
                 switch level {
-                case 1: font = AereTheme.nsTitleFont(size: bodySize + 4.5, weight: .bold)
-                case 2: font = AereTheme.nsBodyFont(size: bodySize + 1.5, weight: .bold)
+                case 1: font = AereTheme.nsTitleFont(size: bodySize + style.sized(4.5), weight: .bold)
+                case 2: font = AereTheme.nsBodyFont(size: bodySize + style.sized(1.5), weight: .bold)
                 default: font = AereTheme.nsBodyFont(size: bodySize, weight: .bold)
                 }
                 let line = inline(text, font: font, style: style)
@@ -177,27 +177,28 @@ enum AgentPaneMarkdownStyle {
             case .quote(let text):
                 newline()
                 let line = NSMutableAttributedString(string: "“ ", attributes: [
-                    .font: AereTheme.nsTitleFont(size: 17, weight: .bold), .foregroundColor: AereTheme.Swatch.accent.nsColor,
+                    .font: AereTheme.nsTitleFont(size: style.sized(17), weight: .bold), .foregroundColor: AereTheme.Swatch.accent.nsColor,
                 ])
                 line.append(inline(text, font: NSFont(descriptor: bodyFont.fontDescriptor.withSymbolicTraits(.italic), size: bodySize) ?? bodyFont,
                                    color: .inkSecondary, style: style))
-                line.addAttribute(.paragraphStyle, value: paragraphStyle(style, head: 14, first: 0, tab: 14),
+                line.addAttribute(.paragraphStyle, value: paragraphStyle(style, head: style.room(14), first: 0, tab: style.room(14)),
                                   range: NSRange(location: 0, length: line.length))
                 out.append(line)
             case .list(let items):
                 // Room for the widest number: past its tab stop, "100." would stand alone on a line.
                 let numberFont = AereTheme.nsBodyFont(size: bodySize, weight: .semibold)
                 let digits = items.map { $0.number?.count ?? 0 }.max() ?? 0
-                let numberWidth = digits < 3 ? 26 : max(26, ceil((String(repeating: "0", count: digits - 1) + "." as NSString)
+                let usual = style.room(26)
+                let numberWidth = digits < 3 ? usual : max(usual, ceil((String(repeating: "0", count: digits - 1) + "." as NSString)
                     .size(withAttributes: [.font: numberFont]).width) + 6)
                 for (i, item) in items.enumerated() {
                     newline()
-                    let indent = CGFloat(item.depth) * 16
+                    let indent = CGFloat(item.depth) * style.room(16)
                     let marker: String
                     if let checked = item.checked { marker = checked ? "☑" : "☐" }
                     else if let number = item.number { marker = number }
                     else { marker = item.depth == 0 ? "•" : "◦" }
-                    let markerWidth: CGFloat = item.number != nil ? numberWidth : 20
+                    let markerWidth: CGFloat = item.number != nil ? numberWidth : style.room(20)
                     let line = NSMutableAttributedString(string: marker + "\t", attributes: [
                         .font: item.number != nil ? numberFont : bodyFont,
                         .foregroundColor: AereTheme.Swatch.ink.nsColor,
@@ -734,11 +735,17 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
     private var language = ""
     private var codeSize: NSSize = .zero
     /// The code's size (set before `show`).
-    var style = AgentPaneStyle.side
+    var style = AgentPaneStyle.side {
+        didSet {
+            guard style.scale != oldValue.scale else { return }
+            languageLabel.font = AereTheme.nsBodyFont(size: style.sized(12), weight: .medium)
+            copyButton.font = AereTheme.nsBodyFont(size: style.sized(12), weight: .medium)
+        }
+    }
     /// (Plan card) Set before `show`: long lines wrap, and all of it stands there without scrolling.
     var wraps = false
     private var wrapWidth: CGFloat = -1
-    static let headerHeight: CGFloat = 30
+    private var headerHeight: CGFloat { style.room(30) }
     private static let pad: CGFloat = 14
     static let maxHeight: CGFloat = 360
 
@@ -807,15 +814,15 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
 
     func height(forWidth width: CGFloat) -> CGFloat {
         wrap(to: width - 2 * Self.pad)
-        let whole = Self.headerHeight + codeSize.height + 16
-        return wraps ? whole : min(Self.maxHeight, whole)
+        let whole = headerHeight + codeSize.height + 16
+        return wraps ? whole : min(style.room(Self.maxHeight), whole)
     }
 
     override func layout() {
         super.layout()
-        languageLabel.frame = NSRect(x: Self.pad - 2, y: 8, width: max(0, bounds.width - Self.pad - 70), height: 16)
-        copyButton.frame = NSRect(x: bounds.width - 62, y: 6, width: 54, height: 20)
-        let body = NSRect(x: Self.pad, y: Self.headerHeight + 2, width: bounds.width - 2 * Self.pad, height: bounds.height - Self.headerHeight - 10)
+        languageLabel.frame = NSRect(x: Self.pad - 2, y: style.room(8), width: max(0, bounds.width - Self.pad - style.room(62) - 8), height: style.room(16))
+        copyButton.frame = NSRect(x: bounds.width - style.room(54) - 8, y: style.room(6), width: style.room(54), height: style.room(20))
+        let body = NSRect(x: Self.pad, y: headerHeight + 2, width: bounds.width - 2 * Self.pad, height: bounds.height - headerHeight - 10)
         scroll.frame = body
         wrap(to: body.width)
         codeView.frame = NSRect(x: 0, y: 0, width: max(body.width, codeSize.width), height: max(body.height, codeSize.height))
@@ -913,7 +920,7 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
     /// A label draws its text this much inside its frame, left and right together.
     private static let labelInset: CGFloat = 4
     /// A column asks for at most this much by itself (a longer word, such as a web address, may break).
-    private static let widestColumn: CGFloat = 260
+    private var widestColumn: CGFloat { style.room(260) }
     /// What each column wants: all of its text on one line, and the least that keeps every word whole. Measured once
     /// per content, not per width.
     private var columnNeeds: [(natural: CGFloat, least: CGFloat)]?
@@ -957,8 +964,8 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
                     cell = known
                 } else {
                     let text = cells[r][c].attributedStringValue
-                    cell = (natural: min(Self.widestColumn, ceil(text.size().width) + around),
-                            least: min(Self.widestColumn, Self.longestWordWidth(text) + around))
+                    cell = (natural: min(widestColumn, ceil(text.size().width) + around),
+                            least: min(widestColumn, Self.longestWordWidth(text) + around))
                     cellsMeasuredForTests += 1
                 }
                 measured[key] = cell
@@ -1181,7 +1188,7 @@ final class AgentPaneMarkdownView: FlippedView {
     var style = AgentPaneStyle.side {
         didSet {
             // (Only the person's bubbles wear the project's colour.)
-            guard style.kind != oldValue.kind, !views.isEmpty else { return }
+            guard !style.isSameSize(as: oldValue), !views.isEmpty else { return }
             let shown = segments
             views.forEach { $0.removeFromSuperview() }
             views = []

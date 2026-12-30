@@ -7177,3 +7177,21 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** While the pointer is over the page of the card, it stays, and it goes within a second after the pointer left.
 - **Verification:** `testFinishAPointedCardStaysUntilThePointerLeaves`.
 - **Lesson:** Something that goes by itself must not go while somebody points at it.
+
+### 2490. ⌘+ and ⌘− did nothing in agent chats, in files and in some windows (2026-12-29)
+- **Area:** Zoom
+- **Symptom:** Sanskar: "magnifying the browser or page or agent doesn't work at all". In a chat the keys zoomed the page hidden behind it, or beeped. They beeped on a file from this Mac, did nothing in a Paper Plane, and zoomed the page behind an open Fold. There was no Zoom In in the menus.
+- **Root Cause:** Zoom was written once, for `selectedTab` with an http address, and its tests pressed the keys only there. Whatever came later (chats, Folds, Paper Planes, artifacts) never got it.
+- **Files / Symbols:** `BrowserWindowController+Zoom.swift` (`zoomTarget`), `Workspace.stepPageZoom`, `placeZooms`, `AgentChatZoom`, `AgentPaneStyle.scale`, `AereAppController.zoomFrontWindow`.
+- **Fix / Mitigation:** One place decides what is in front, and everything that can be there has a size (`docs/features/zoom.md`).
+- **Verification:** `ZoomE2ETests`, `testAChatIsZoomedWhereTheKeyboardIsAndInATab`, `ZoomUnitTests`.
+- **Lesson:** A key everybody knows from other apps works on whatever is in front. A new kind of thing in front has to answer the old keys: ⌘+, ⌘F, ⌘P, ⌘R, ⌘W.
+
+### 2491. ⌘+ on a German keyboard went forward, on a Swedish one it zoomed out (2026-12-29)
+- **Area:** Keyboard shortcuts
+- **Symptom:** With a layout that has "+" on a key of its own, ⌘+ did what the American key at that place does: ⌘] or ⌘−.
+- **Root Cause:** The rule of #239: a symbol that takes ⇧ on an American keyboard, typed without ⇧, is named by the key's place. It is right for AZERTY's "&". The number pad's "+" had been left out of it, the other layouts' hadn't.
+- **Files / Symbols:** `KeyCombo.init(keyCode:characters:flags:shiftedCharacters:)`.
+- **Fix / Mitigation:** "+" is always "=".
+- **Verification:** `ZoomUnitTests.testZoomKeysOnEveryKeyboard`, `ZoomE2ETests.testTheKeysOfOtherKeyboardsAndTheNumberPad`.
+- **Lesson:** Try a shortcut with a symbol on the layouts where that symbol has its own key.

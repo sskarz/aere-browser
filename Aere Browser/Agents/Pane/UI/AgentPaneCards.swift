@@ -26,8 +26,6 @@ final class AgentPaneCardRow: AgentPaneRowView {
     var otherField: NSTextField? { ownAnswer?.field }
     private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), swatch: .inkSecondary, selectable: false)
     private let body = AgentPaneRowView.label("", font: AgentPaneStyle.side.bodyFont, selectable: true)
-    /// (Question card) A question that waits reads as on its own thread's card.
-    private static let questionFont = AereTheme.nsTitleFont(size: 15, weight: .bold)
     private(set) var buttons: [ScribbleNSButton] = []
     /// A plan's rows: logo, title, task, and its Start button (or "Started t3").
     private var planRows: [(logo: AgentBrandLogoView, title: NSTextField, task: NSTextField)] = []
@@ -58,7 +56,12 @@ final class AgentPaneCardRow: AgentPaneRowView {
 
     /// (Only the fonts: a card drawn anew would lose what is being typed in it.)
     private func setFonts() {
-        body.font = if isNeedsYou, case .question = card?.kind { Self.questionFont } else { AereTheme.nsBodyFont(size: style.tableSize) }
+        heading.font = AereTheme.nsBodyFont(size: style.sized(12.5), weight: .semibold)
+        // (Question card) A question that waits reads as on its own thread's card.
+        body.font = if isNeedsYou, case .question = card?.kind { AereTheme.nsTitleFont(size: style.sized(15), weight: .bold) }
+            else { AereTheme.nsBodyFont(size: style.tableSize) }
+        for case let choice as AgentQuestionChoiceButton in buttons { choice.scale = style.scale }
+        ownAnswer?.scale = style.scale
         for row in planRows {
             row.title.font = AereTheme.nsBodyFont(size: style.tableSize, weight: .semibold)
             row.task.font = AereTheme.nsBodyFont(size: style.noteSize)
@@ -364,24 +367,25 @@ final class AgentPaneCardRow: AgentPaneRowView {
     private func measure(width: CGFloat, place: Bool) -> CGFloat {
         let inner = max(60, width - 2 * Self.pad)
         var y: CGFloat = 12
-        if place { heading.frame = NSRect(x: Self.pad, y: y, width: inner, height: 17) }
-        y += 21
+        if place { heading.frame = NSRect(x: Self.pad, y: y, width: inner, height: style.room(17)) }
+        y += style.room(21)
         let bh = Self.textHeight(body, width: inner)
         if place { body.frame = NSRect(x: Self.pad, y: y, width: inner, height: bh) }
         y += bh + 8
         var planButtons = 0
+        let titleHeight = style.room(20)
         for (index, row) in planRows.enumerated() {
             let start = buttons[index]
             let sw = start.intrinsicContentSize.width
             let textWidth = max(40, inner - 22 - sw - 8)
             let th = Self.textHeight(row.task, width: textWidth)
             if place {
-                row.logo.frame = NSRect(x: Self.pad, y: y + 2, width: 16, height: 16)
-                row.title.frame = NSRect(x: Self.pad + 22, y: y, width: textWidth, height: 20)
-                row.task.frame = NSRect(x: Self.pad + 22, y: y + 20, width: textWidth, height: th)
+                row.logo.frame = NSRect(x: Self.pad, y: y + (titleHeight - 16) / 2, width: 16, height: 16)
+                row.title.frame = NSRect(x: Self.pad + 22, y: y, width: textWidth, height: titleHeight)
+                row.task.frame = NSRect(x: Self.pad + 22, y: y + titleHeight, width: textWidth, height: th)
                 start.frame = NSRect(x: Self.pad + inner - sw, y: y, width: sw, height: Self.buttonHeight)
             }
-            y += max(Self.buttonHeight, 20 + th) + 8
+            y += max(Self.buttonHeight, titleHeight + th) + 8
             planButtons += 1
         }
         // (Question card) A question's choices, a row each, and the row for the person's own words.

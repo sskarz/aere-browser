@@ -22,6 +22,17 @@ final class BrowserRootView: NSView {
     let container = WebViewHostContainerView()
     let bezel = SpaceBezelView(frame: .zero)
     let zoomIndicator = ZoomIndicatorView()
+    /// What was zoomed is the chat beside the page: the card stands over it.
+    private var zoomIsOnAgentPane = false
+
+    /// "110 %" for a moment, over what was zoomed.
+    func showZoom(_ zoom: Double, overAgentPane: Bool = false) {
+        if zoomIsOnAgentPane != overAgentPane {
+            zoomIsOnAgentPane = overAgentPane
+            needsLayout = true
+        }
+        zoomIndicator.show(zoom: zoom)
+    }
     /// (M12b) "Saved …" / why a page couldn't be printed or saved, at the bottom of the page card.
     let pageNotice = PageNoticeView()
     /// Message boxes and questions of the chats on the page card (`BrowserWindowController.chatControlsOnCard`): the notice
@@ -987,7 +998,8 @@ final class BrowserRootView: NSView {
         // (Pushed aside by the Library, the page card runs off the window: what is said on it stays in view.)
         let seen = seenPart(of: card)
         let zoomSize = ZoomIndicatorView.size
-        zoomIndicator.frame = NSRect(x: seen.midX - zoomSize.width / 2, y: card.minY + 14, width: zoomSize.width,
+        let zoomed = zoomIsOnAgentPane ? agentPane?.frame ?? seen : seen
+        zoomIndicator.frame = NSRect(x: zoomed.midX - zoomSize.width / 2, y: card.minY + 14, width: zoomSize.width,
                                      height: zoomSize.height)
         if !cue.isHidden {
             let cueWidth = cue.preferredWidth(maxWidth: max(CueView.mascotSize, card.width - 32))

@@ -335,10 +335,21 @@ final class AgentPaneView: ScribbleDrawnView {
             style.kind = isThreadPane ? .panel : .page
             if let page = projectPage, case .stamp(_, let color) = page.icon { style.tint = color }
         }
+        style.scale = AgentChatZoom.value
         composerCard.style = style
         transcript.style = style
         plan.style = style
+        queueView.style = style
+        permissionCard?.style = style
+        var column = isThreadPane ? PageColumn.thread : .chat
+        column.maxWidth = style.room(column.maxWidth)
+        pageColumn = column
         empty.isLarge = isInTab
+    }
+    /// The person made the chats bigger or smaller, here or in another window.
+    @objc private func zoomChanged() {
+        refreshStyle()
+        needsLayout = true
     }
     /// The project's empty state, and the line under its composer.
     let projectHero = ProjectEmptyHeroView(frame: .zero)
@@ -369,7 +380,6 @@ final class AgentPaneView: ScribbleDrawnView {
     var isThreadPane = false {
         didSet {
             guard isThreadPane != oldValue else { return }
-            pageColumn = isThreadPane ? .thread : .chat
             refreshStyle()
             needsDisplay = true
         }
@@ -546,6 +556,7 @@ final class AgentPaneView: ScribbleDrawnView {
         [projectHero, folderLineLabel, changeInContextButton, headerRule, headerLogo, nameView, usageButton, historyButton, placementButton, newChatButton, closeButton,
          unavailableLabel, turnOnButton, transcript, cue, empty, recentList, plan, folderLine, composerCard, queueView].forEach(addSubview)
         queueView.isHidden = true
+        NotificationCenter.default.addObserver(self, selector: #selector(zoomChanged), name: AgentChatZoom.didChange, object: nil)
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
         cue.pen = { [weak self] in
             guard let self, !self.transcript.working.isHidden else { return nil }
@@ -573,6 +584,7 @@ final class AgentPaneView: ScribbleDrawnView {
             old.removeFromSuperview()
         }
         permissionCard = card
+        card?.style = transcript.style
         // (`ask_person` holds no turn up: the person may write on, so the box stays.)
         questionTakesBox = questionCard?.holdsTurn == true && !composerCard.hasContent
         if questionTakesBox { willRemove(composerCard) }
