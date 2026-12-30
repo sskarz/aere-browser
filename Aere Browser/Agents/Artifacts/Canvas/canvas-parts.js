@@ -409,7 +409,7 @@
         parts.push(words);
       }
       const start = it.sizeStart(el);
-      if (hasWords || Page.isControl(el)) { const size = Math.round(parseFloat(style.fontSize)); parts.push(styleSlider('size', 'Size', 8, Math.max(100, size), size, '', (now) => it.setStyle(el, { 'font-size': `${now}px` }))); }
+      if (hasWords || Page.isControl(el)) { const size = Math.round(parseFloat(style.fontSize)); parts.push(styleSlider('size', 'Size', 8, Math.max(it.design.isSlides ? 240 : 100, size), size, '', (now) => it.setStyle(el, { 'font-size': `${now}px` }))); }
       else parts.push(styleSlider('width', 'Width', 8, Math.max(frame.width, Math.round(start.width)), Math.round(start.width), '', (now) => it.sizeTo(el, start, now, start.height)));
       if (!isDrawing(el)) { const face = faceOf(el); parts.push(swatches('sheet.colours', palette(frame).slice(0, 6), style.getPropertyValue(face), (colour) => recolour(face, colour))); }
     } else parts.push(...(it.design.dials.length ? drawDials() : []), ...(it.design.isSlides ? [make('div', 'chips', {}, button('sheet.duplicate', 'Duplicate', 'Duplicate', it.duplicate, 'chip'), button('sheet.remove', 'Delete', 'Delete', it.remove, 'chip'))] : []));

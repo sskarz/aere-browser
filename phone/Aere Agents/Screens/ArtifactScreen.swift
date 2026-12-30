@@ -347,7 +347,7 @@ final class ArtifactPage: NSObject, Identifiable {
         web?.stopLoading()
     }
 
-    @objc private func isTouched() {
+    @objc func isTouched() {
         touched = Date()
         touches += 1
     }

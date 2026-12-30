@@ -119,6 +119,8 @@ nonisolated enum ArtifactRender {
     .source { text-align: left; }
     body.diagram { box-sizing: border-box; min-height: 100vh; padding: 28px; display: grid; align-items: center; } body.diagram .aere-mermaid { margin: 0; }
     @media (max-width: 500px) { main.doc { padding: 18px 20px 60px; } body.diagram { padding: 16px; } }
+    /* (Typed in, smaller words make an iPhone zoom in, and the page is cut off at its side.) */
+    .phone main.doc { font-size: 16px; }
     body.picture { display: grid; place-items: center; min-height: 100vh; }
     img.picture { display: block; max-width: 100%; max-height: 100vh; cursor: zoom-in; }
     img.picture.actual { max-width: none; max-height: none; cursor: zoom-out; }

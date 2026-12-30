@@ -24,7 +24,13 @@ struct PlayScreen: View {
     var body: some View {
         ZStack {
             if page.isSlides {
-                Color.black.ignoresSafeArea()
+                // (Beside the slide, too: upright, most of the screen is that.)
+                Color.black.ignoresSafeArea().contentShape(.rect).accessibilityHidden(true)
+                    .onTapGesture { page.isTouched() }
+                    .gesture(DragGesture(minimumDistance: 30).onEnded { drag in
+                        let (x, y) = (drag.translation.width, drag.translation.height)
+                        if abs(x) > abs(y) { page.turn(x < 0 ? 1 : -1) }
+                    })
                 view.aspectRatio(ArtifactDesign.slide.width / ArtifactDesign.slide.height, contentMode: .fit)
             } else { view.ignoresSafeArea() }
             if page.isBroken { Text("It couldn\u{2019}t be opened.").soft() } else if !page.isThere { LoopMark(side: 30).accessibilityLabel("Loading") }
