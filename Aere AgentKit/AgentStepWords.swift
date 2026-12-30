@@ -91,7 +91,8 @@ nonisolated public enum AgentStepWords {
 
         /// Not said twice: the agent's own words may name it.
         private var on: String {
-            guard let place, !rest.lowercased().replacing("-", with: " ").contains(place.lowercased().replacing("-", with: " ")) else { return "" }
+            func words(_ text: String) -> [Substring] { text.lowercased().split { !$0.isLetter && !$0.isNumber } }
+            guard let place, !words(rest).contains(words(place)) else { return "" }
             return " on " + place
         }
 

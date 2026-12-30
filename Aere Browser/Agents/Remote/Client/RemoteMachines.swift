@@ -46,6 +46,8 @@ nonisolated struct RemoteMachine: Codable, Equatable, Identifiable, Sendable {
     var agentWork: String?
     /// The account agents work as there, as that Mac last said. Nil: it lets none in.
     var agentUser: String?
+    /// What agents call it (`RemoteWork.aliases`).
+    var agentAlias: String?
 
     var shownKind: RemoteMachineKind { isLinux == true ? .linux : kind.map { RemoteMachineKind(said: $0) } ?? RemoteMachineKind(named: name) }
 
@@ -132,6 +134,7 @@ final class RemoteMachines {
             machine.projects = machine.projects ?? old.projects
             if machine.direct != nil, machine.address == nil { (machine.address, machine.helperPath) = (old.address, old.helperPath) }
             if machine.agentWork == nil { machine.agentWork = old.agentWork }
+            machine.agentAlias = old.agentAlias
         }
         machine.browserUse = machine.browserUse ?? (list.first { $0.id == machine.id } ?? replaced.first)?.browserUse
         let kept = list.filter { old in old.id != machine.id && !replaced.contains { $0.id == old.id } }

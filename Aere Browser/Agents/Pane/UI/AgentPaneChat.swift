@@ -3887,7 +3887,7 @@ final class AgentPaneChat {
             // (SEC-B2) Nor what was typed for an MCP server's form: it may be a token the server asked for.
             said = question.hidesAnswer ? nil : (answer == .keep ? question.earlierAnswer : labels).map { question.shown($0).joined(separator: ", ") }
         }
-        ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: kind, said: said)
+        ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: kind, said: said, isForChat: request.machine != nil)
         onChange?(.permission)
         ProjectCoordinator.permissionsChanged(self)
         if local {

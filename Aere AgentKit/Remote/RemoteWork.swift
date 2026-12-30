@@ -53,17 +53,41 @@ nonisolated public struct RemoteWorkOpening: Codable, Equatable, Sendable {
 nonisolated public enum RemoteWork {
     // MARK: Names
 
-    /// How each machine is called on a command line: "Mac mini" is `mac-mini`. In the order given, so that a second one of the same name is
-    /// `mac-mini-2`.
-    public static func aliases(for machines: [(id: UUID, name: String)]) -> [UUID: String] {
+    /// A machine that gets one.
+    public struct Named: Sendable {
+        public var id: UUID
+        public var name: String
+        /// Whose it is, also after it was set up again (`RemoteIdentity.id`).
+        public var owner: String
+        /// The one it has.
+        public var kept: String?
+        public init(id: UUID, name: String, owner: String, kept: String? = nil) {
+            self.id = id
+            self.name = name
+            self.owner = owner
+            self.kept = kept
+        }
+    }
+
+    /// How each machine is called on a command line: "Mac mini" is `mac-mini`, a second one of that name `mac-mini-2`. It keeps its alias until
+    /// it is renamed. `given`: whose each alias was before; an agent may still know it, so nobody else gets it.
+    public static func aliases(for machines: [Named], given: [String: String] = [:]) -> [UUID: String] {
         var used: Set<String> = [], all: [UUID: String] = [:]
+        func isFree(_ name: String, for machine: Named) -> Bool { !used.contains(name) && given[name].map { $0 == machine.owner } ?? true }
         for machine in machines {
             let base = alias(machine.name)
+            guard let kept = machine.kept, kept == base || kept.hasPrefix(base + "-") && Int(kept.dropFirst(base.count + 1)) != nil, isFree(kept, for: machine) else { continue }
+            used.insert(kept)
+            all[machine.id] = kept
+        }
+        for machine in machines where all[machine.id] == nil {
+            let base = alias(machine.name)
             var name = base, number = 2
-            while !used.insert(name).inserted {
+            while !isFree(name, for: machine) {
                 name = "\(base)-\(number)"
                 number += 1
             }
+            used.insert(name)
             all[machine.id] = name
         }
         return all
@@ -85,7 +109,8 @@ nonisolated public enum RemoteWork {
     /// A command that runs on another machine with Aere's `ssh`, taken apart again for the chat's steps: "~/.aere/ssh mac-mini 'npm test'" is
     /// (`mac-mini`, `npm test`). Nil: any other command. (Only words on the screen depend on it.)
     public static func place(in command: String) -> (alias: String, command: String)? {
-        var rest = command.trimmingCharacters(in: .whitespacesAndNewlines)[...]
+        guard let (own, input) = own(command.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        var rest = own[...]
         func word() -> String? {
             rest = rest.drop(while: \.isWhitespace)
             guard let first = rest.first else { return nil }
@@ -111,7 +136,51 @@ nonisolated public enum RemoteWork {
         if let quote = asked.first, quote == "\"" || quote == "'", asked.count > 1, asked.dropFirst().firstIndex(of: quote) == asked.index(before: asked.endIndex) {
             asked = String(asked.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        // A script it is handed.
+        if let input, asked.isEmpty || ["sh", "bash", "zsh"].contains(asked.split(whereSeparator: \.isWhitespace).first?.split(separator: "/").last ?? "") { asked = input }
         return (alias, asked)
+    }
+
+    /// What of a command goes to `ssh`, and the text it is handed (`<<'EOF'`). What this machine's shell does behind it may only show less of the
+    /// answer (`2>&1 | tail -20`). Nil: it does more, so the command isn't only about the other machine.
+    private static func own(_ command: String) -> (String, input: String?)? {
+        let line = command.unicodeScalars
+        var quote: Unicode.Scalar?, isEscaped = false, end = line.endIndex
+        scan: for at in line.indices {
+            let next = line[at]
+            if isEscaped {
+                isEscaped = false
+            } else if next == "\\", quote != "'" {
+                isEscaped = true
+            } else if quote != "'", next == "`" || next == "$" && line[line.index(after: at)...].first == "(" {
+                return nil
+            } else if let open = quote {
+                if next == open { quote = nil }
+            } else if next == "'" || next == "\"" {
+                quote = next
+            } else if "&|;<>\r\n".unicodeScalars.contains(next) {
+                end = at
+                break scan
+            }
+        }
+        var own = String(line[..<end]), rest = String(line[end...])
+        if rest.hasPrefix("<<"), let mark = rest.dropFirst(2).split(separator: "\n", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces),
+           mark.count > 2, let sign = mark.first, sign == "'" || sign == "\"", mark.last == sign {
+            let lines = rest.components(separatedBy: "\n").dropFirst()
+            // (Unquoted, this machine's shell would run what is in it.)
+            guard let last = lines.firstIndex(of: String(mark.dropFirst().dropLast())), last == lines.indices.last else { return nil }
+            return (own, lines[..<last].joined(separator: "\n"))
+        }
+        if own.hasSuffix(" 2"), let arrow = [">&1", "> /dev/null", ">/dev/null"].first(where: rest.hasPrefix) {
+            own.removeLast(2)
+            rest = String(rest.dropFirst(arrow.count).drop { $0 == " " })
+        }
+        guard !rest.isEmpty else { return (own, nil) }
+        guard rest.hasPrefix("|") else { return nil }
+        let shows = rest.dropFirst().split(separator: "|", omittingEmptySubsequences: false).allSatisfy { part in
+            !part.unicodeScalars.contains { "&;<>`$\r\n".unicodeScalars.contains($0) } && ["head", "tail", "grep", "wc", "cat", "cut"].contains(part.split(separator: " ").first ?? "")
+        }
+        return shows ? (own, nil) : nil
     }
 
     // MARK: On the Mac the agent runs on
@@ -127,8 +196,8 @@ nonisolated public enum RemoteWork {
         }
     }
 
-    /// What `ssh -F` reads. Nil: a path or an account that can't be written into it safely. Only these machines: for any other the person's
-    /// own `ssh` is the way.
+    /// What `ssh -F` reads. Nil: a path or an account that can't be written into it safely. Only these machines: any other is looked for
+    /// nowhere, as the person's own `ssh` is the way there.
     public static func clientConfig(_ machines: [Machine], helper: String, socket: String, keyFile: String) -> String? {
         guard [helper, socket, keyFile].allSatisfy(isPlain) else { return nil }
         var text = "# Aere writes this file.\n"
@@ -145,6 +214,7 @@ nonisolated public enum RemoteWork {
         return text + """
 
         Host *
+          ProxyCommand /bin/sh -c "echo 'None of the machines Aere knows has that name.' >&2"
           IdentityFile "\(keyFile)"
           IdentitiesOnly yes
           IdentityAgent none

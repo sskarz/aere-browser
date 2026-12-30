@@ -208,8 +208,12 @@ final class RemoteWorkTests: XCTestCase {
         let refused = try await run(["mac-mini", "echo in"])
         XCTAssertEqual(refused.status, 255)
         XCTAssertEqual(refused.text, "")
-        // A machine it doesn't know isn't looked for by another way.
+        // A machine it doesn't know isn't looked for by another way: this one would answer.
         way.otherKey = nil
+        let unknown = try await run(["localhost", "echo in"])
+        XCTAssertEqual(unknown.status, 255)
+        XCTAssertEqual(unknown.text, "")
+        XCTAssertTrue(unknown.problem.hasPrefix("None of the machines Aere knows has that name."), unknown.problem)
         way.mayUse = false
         let no = try await run(["mac-mini", "echo in"])
         XCTAssertEqual(no.status, 255)
@@ -256,8 +260,25 @@ final class RemoteWorkTests: XCTestCase {
 
     @MainActor func testNames() {
         let ids = (0..<6).map { _ in UUID() }
-        let names = RemoteWork.aliases(for: Array(zip(ids, ["Mac mini", "Sam\u{2019}s MacBook Pro", "Mac Mini", "書斎", "-oProxyCommand=x", "Büro 2"])))
+        let names = RemoteWork.aliases(for: zip(ids, ["Mac mini", "Sam\u{2019}s MacBook Pro", "Mac Mini", "書斎", "-oProxyCommand=x", "Büro 2"]).map { .init(id: $0, name: $1, owner: $0.uuidString) })
         XCTAssertEqual(ids.map { names[$0] }, ["mac-mini", "sams-macbook-pro", "mac-mini-2", "mac", "oproxycommand-x", "buro-2"])
+    }
+
+    /// An agent that has a yes for one Mac and knows it by a name must not reach another one by it.
+    func testAnAliasStaysWithItsMac() {
+        let one = UUID(), two = UUID()
+        func names(_ machines: [RemoteWork.Named], _ given: [String: String] = [:]) -> [String?] {
+            let all = RemoteWork.aliases(for: machines, given: given)
+            return machines.map { all[$0.id] }
+        }
+        // Whatever the order, and when the first one goes.
+        XCTAssertEqual(names([.init(id: two, name: "Mac mini", owner: "b", kept: "mac-mini-2"), .init(id: one, name: "Mac mini", owner: "a", kept: "mac-mini")]), ["mac-mini-2", "mac-mini"])
+        XCTAssertEqual(names([.init(id: two, name: "Mac mini", owner: "b", kept: "mac-mini-2")]), ["mac-mini-2"])
+        XCTAssertEqual(names([.init(id: two, name: "Mac mini", owner: "b"), .init(id: one, name: "Mac mini", owner: "a", kept: "mac-mini")]), ["mac-mini-2", "mac-mini"])
+        // Renamed: a new one, and nobody else gets the old one, but the Mac itself, also when it was set up again.
+        let given = ["mac-mini": "a"]
+        XCTAssertEqual(names([.init(id: one, name: "Studio", owner: "a", kept: "mac-mini"), .init(id: two, name: "Mac mini", owner: "b")], given), ["studio", "mac-mini-2"])
+        XCTAssertEqual(names([.init(id: UUID(), name: "Mac mini", owner: "a")], given), ["mac-mini"])
     }
 
     func testAStepSaysWhereItRuns() {
@@ -267,6 +288,17 @@ final class RemoteWorkTests: XCTestCase {
         XCTAssertEqual(place("'/tmp/x y/aere-ssh/ssh' mac-mini uname -a"), "mac-mini|uname -a")
         XCTAssertEqual(place("~/.aere/ssh mac-mini"), "mac-mini|")
         XCTAssertEqual(place("~/.aere/ssh mac-mini 'a' 'b'"), "mac-mini|'a' 'b'")
+        // What this machine's shell does with it.
+        XCTAssertEqual(place("~/.aere/ssh mac-mini \"npm test\" 2>&1 | tail -20"), "mac-mini|npm test")
+        XCTAssertEqual(place("~/.aere/ssh mac-mini 'ls' 2>/dev/null"), "mac-mini|ls")
+        XCTAssertEqual(place("~/.aere/ssh mac-mini 'cd a && rm b; echo $(ls) > c'"), "mac-mini|cd a && rm b; echo $(ls) > c")
+        XCTAssertEqual(place("~/.aere/ssh mac-mini 'bash -s' <<'EOF'\nrm -rf build\nEOF"), "mac-mini|rm -rf build")
+        XCTAssertEqual(place("~/.aere/ssh mac-mini \"cat > a\" <<'EOF'\nhello\nEOF\n"), "mac-mini|cat > a")
+        for here in ["&& rm -rf build", "|| rm a", "; rm a", ";rm a", "\nrm a", "\r\nrm a", "| sh", "| tee a", "> a", "2>&1 > a", "2>a", "& rm a", "| tail -1 && rm a", "| tail $(rm a)", "\"$(rm a)\"", "\"`rm a`\"", "< a",
+                     "<<EOF\n$(rm a)\nEOF", "<<'EOF'\nls\nEOF\nrm a"] {
+            XCTAssertNil(place("~/.aere/ssh mac-mini ls \(here)"), here)
+        }
+        XCTAssertNil(place("~/.aere/ssh -o a;rm mac-mini ls"))
         XCTAssertNil(place("ssh mac-mini ls"))
         XCTAssertNil(place("cat ~/.aere/ssh"))
         XCTAssertNil(place("~/.aere/ssh"))
@@ -284,6 +316,7 @@ final class RemoteWorkTests: XCTestCase {
         XCTAssertEqual(words("~/.aere/ssh mac-mini 'df -h'", "Show free disk space"), "Showed free disk space on mac-mini")
         XCTAssertEqual(words("~/.aere/ssh mac-mini 'df -h; rm -rf build'", "Show free disk space"), "Showed free disk space and deleted build on mac-mini")
         XCTAssertEqual(words("~/.aere/ssh mac-mini 'df -h'", "Check the disk of the Mac Mini"), "Checked the disk of the Mac Mini", "not twice")
+        XCTAssertEqual(words("~/.aere/ssh mac 'df -h'", "Check machine.txt"), "Checked machine.txt on mac", "a word, not a part of one")
         XCTAssertEqual(words("ssh mac-mini 'npm test'"), "Ran a command", "the person's own ssh")
         let there = AgentStepWords.group(of: step("~/.aere/ssh mac-mini 'npm test'")), here = AgentStepWords.group(of: step("npm test"))
         XCTAssertEqual(AgentStepWords.summary(of: [there, there, here]), "Ran 2 commands on mac-mini, ran a command")

@@ -24,11 +24,12 @@ comes later reaches the agent as a message that says it is from Aere.
 1. **It is a whole shell**, as the person's account there, past the cards that Mac's own agents would show. The question says so. It isn't a
    sandbox.
 2. **Never on either Mac wins**, then Always on either, else the chat asks (`RemoteWorkRule.both`). The Mac that is worked on looks at its own
-   setting for every message (`RemoteHostWork.mayWork`): changed to Never, what runs there ends at once.
+   setting for every message (`RemoteHostWork.mayWork`): changed to Never, what runs there ends at once. (What a finished command had left running there, with `nohup` say, stays,
+   as after any `ssh`.)
 3. **"Always" counts only with the Mac's own signature, kept in its Keychain** (`RemoteWorkWord`): another program can write the setting, but
    neither sign it nor put an old one back. A yes for one chat is only in memory, and gone when Aere quits.
 4. **Never takes every yes back**, those of single chats and questions that still stand there too. Always back to Ask leaves only what a chat was
-   allowed itself. Stop Working There is for that chat until it is closed; under "Always" a new one starts again.
+   allowed itself; what runs for another one ends. Stop Working There is for that chat until it is closed; under "Always" a new one starts again.
 5. **The question is asked where the chat is.** A Mac that is connected is trusted to ask: the one that is worked on asks nothing itself, as
    with everything else a connected Mac may do. Connecting two Macs says so (`RemoteHost.Asking.powers`), and Never is there for one that shouldn't.
 6. **Which chat asks is what the Mac's process list says** (`AgentSessionCallers`), not what the caller says. A program outside of Aere's
@@ -38,6 +39,9 @@ comes later reaches the agent as a message that says it is from Aere.
 8. No project rule and no coordinator answers the question for the person (`ProjectCoordinator`).
 
 ## How it works
+
+A Mac keeps its alias until it is renamed, and no other Mac gets that alias while Aere runs: an agent that still knows it must not end up on
+another machine. Two Macs of one name are "Mac mini (mac-mini)" and "Mac mini (mac-mini-2)" on the card. Any other name is looked for nowhere.
 
 `~/.aere/ssh` is two lines: the system's `ssh` with Aere's file (`RemoteWork.clientConfig`), whose `ProxyCommand` is `aere machine <id>`. That
 helper reaches the app over its socket; the app finds the chat, asks, opens a stream of the kind `ssh` on the encrypted line the two Macs have

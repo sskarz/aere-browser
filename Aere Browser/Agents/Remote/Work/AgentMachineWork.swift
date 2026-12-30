@@ -82,7 +82,17 @@ final class AgentMachineWork {
 
     /// The other Macs, however they are now. Linux machines are reached by the person's own `ssh`.
     private var machines: [RemoteMachine] { RemoteMachines.shared.list.filter { $0.isLinux != true } }
-    private var aliases: [UUID: String] { RemoteWork.aliases(for: machines.map { ($0.id, $0.name) }) }
+    private var aliases: [UUID: String] {
+        RemoteWork.aliases(for: machines.map { .init(id: $0.id, name: $0.name, owner: $0.host ?? $0.id.uuidString, kept: $0.agentAlias) }, given: given)
+    }
+    /// Whose each alias is or was since Aere started. A chat that has a yes for one Mac must not reach another one by the name it knows.
+    private var given: [String: String] = [:]
+
+    /// Its name, and what tells it from another one of that name.
+    private func name(of machine: RemoteMachine) -> String {
+        let isAlone = machines.count { $0.name.caseInsensitiveCompare(machine.name) == .orderedSame } < 2
+        return isAlone ? machine.name : aliases[machine.id].map { "\(machine.name) (\($0))" } ?? machine.name
+    }
 
     func rule(for machine: RemoteMachine) -> RemoteWorkRule {
         guard let kept = machine.agentWork else { return .ask }
@@ -112,7 +122,7 @@ final class AgentMachineWork {
         return machines.compactMap { machine in
             guard let there = way(machine.id)?.there, let alias = aliases[machine.id] else { return nil }
             let rule = RemoteWorkRule.both(there.rule, rule(for: machine))
-            return rule == .never ? nil : Place(id: machine.id, name: machine.name, alias: alias, user: there.user, rule: rule)
+            return rule == .never ? nil : Place(id: machine.id, name: name(of: machine), alias: alias, user: there.user, rule: rule)
         }
     }
 
@@ -129,7 +139,7 @@ final class AgentMachineWork {
     /// For the steps of a chat: "On Mac mini".
     func name(ofAlias alias: String) -> String? {
         let aliases = aliases
-        return machines.first { aliases[$0.id] == alias }?.name
+        return machines.first { aliases[$0.id] == alias }.map(name(of:))
     }
 
     // MARK: What an agent is told
@@ -173,6 +183,9 @@ final class AgentMachineWork {
             let user = way.there.flatMap { $0.rule == .never ? nil : $0.user }
             if user != machine.agentUser { RemoteMachines.shared.update(machine.id) { $0.agentUser = user } }
         }
+        let aliases = aliases
+        for machine in machines { aliases[machine.id].map { given[$0] = machine.host ?? machine.id.uuidString } }
+        for machine in machines where machine.agentAlias != aliases[machine.id] { RemoteMachines.shared.update(machine.id) { $0.agentAlias = aliases[machine.id] } }
         let places = places
         takeBack(places)
         write()
@@ -196,12 +209,15 @@ final class AgentMachineWork {
         // What went by "Always" goes with it.
         let always = Set(places.filter { $0.rule == .always }.map(\.id))
         for chat in used.keys { used[chat] = used[chat]?.filter { !isOver($0) && (always.contains($0) || !now.contains($0)) } }
-        for one in running where isOver(one.machine) { one.stop() }
-        running.removeAll { isOver($0.machine) }
+        func ends(_ one: Running) -> Bool {
+            isOver(one.machine) || now.contains(one.machine) && !always.contains(one.machine) && allowed[one.chat]?.contains(one.machine) != true
+        }
+        for one in running where ends(one) { one.stop() }
+        running.removeAll(where: ends)
         for one in asked where isOver(one.machine) {
             asked.removeAll { $0.request == one.request }
             one.card?.withdrawMachineAsk(one.request)
-            for answer in one.waiting.values { answer(.failure(Self.notLet(RemoteMachines.shared.machine(one.machine)?.name))) }
+            for answer in one.waiting.values { answer(.failure(Self.notLet(RemoteMachines.shared.machine(one.machine).map(name(of:))))) }
         }
     }
 
@@ -264,7 +280,7 @@ final class AgentMachineWork {
     }
 
     private func notOpen(_ machine: RemoteMachine) -> Problem {
-        way(machine.id) != nil || rule(for: machine) == .never ? Self.notLet(machine.name) : .init(text: "\(machine.name) isn\u{2019}t connected to this Mac right now.")
+        way(machine.id) != nil || rule(for: machine) == .never ? Self.notLet(name(of: machine)) : .init(text: "\(name(of: machine)) isn\u{2019}t connected to this Mac right now.")
     }
 
     struct Opened {
@@ -397,7 +413,7 @@ final class AgentMachineWork {
         return ids.isEmpty ? [] : machines.filter { ids.contains($0.id) }
     }
 
-    func shown(for chat: UUID) -> [RemoteChatMachine] { machines(of: chat).map { RemoteChatMachine(id: $0.id, name: $0.name, kind: $0.shownKind.rawValue) } }
+    func shown(for chat: UUID) -> [RemoteChatMachine] { machines(of: chat).map { RemoteChatMachine(id: $0.id, name: name(of: $0), kind: $0.shownKind.rawValue) } }
 
     /// The person's "Stop working there": what runs there ends, and the chat asks again.
     func stop(_ chat: UUID, on machine: UUID) {
@@ -462,6 +478,7 @@ final class AgentMachineWork {
     func resetForTests() {
         endAll()
         asked = []
+        given = [:]
         wayForTests = nil
         RemoteWorkWord.resetForTests()
         Self.patience = 90

@@ -767,7 +767,7 @@ enum ProjectCoordinator {
     }
 
     /// The person answered a thread's question somewhere: remembered for its card.
-    static func noteAnswer(_ thread: AgentPaneChat, requestID: String, optionKind: String?, said: String? = nil) {
+    static func noteAnswer(_ thread: AgentPaneChat, requestID: String, optionKind: String?, said: String? = nil, isForChat: Bool = false) {
         let key = cardKey(thread, requestID)
         // (Review) Only questions with a card, and a card's own wording ("Always allowed in this project") stays.
         guard permissionCards[key] != nil, answers[key] == nil else { return }
@@ -775,7 +775,7 @@ enum ProjectCoordinator {
         case "answer": said.map { "Answered: \(AgentAttentionCaption.singleLine($0, limit: 80))" } ?? "Answered"
         case "skipped": "Skipped"
         case "back": "Went back a question"
-        case "allow_once": "Allowed once"
+        case "allow_once": isForChat ? "Allowed in that chat" : "Allowed once"
         case "allow_always": "Allowed"
         case "reject_once", "reject_always": "Denied"
         case "cancelled": "No longer asked (its turn ended)"

@@ -37,6 +37,17 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         }
     }
 
+    private final class QuietAgent: AgentChatClient, @unchecked Sendable {
+        let events = AsyncStream<AgentChatEvent> { _ in }
+        let sendsTurnEnded = false
+        func start() async throws -> AgentChatAgentInfo { .init(name: "quiet", version: nil, acceptsImages: false, acceptsEmbeddedContext: false) }
+        func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
+        func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason { .endTurn }
+        func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
+        func cancel() async {}
+        func close() async {}
+    }
+
     private let work = AgentMachineWork.shared
     private var mac: OtherMac!
     private var heard: [String] = []
@@ -133,6 +144,10 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         ssh(chat)
         XCTAssertEqual(heard, Array(repeating: "The person said no to this chat working on Mac mini.", count: 2))
         XCTAssertNil(chat.pendingPermission)
+        chat.becomeReadyForTests(QuietAgent())
+        XCTAssertTrue(chat.send("Go on", context: [], contextNames: nil))
+        ssh(chat)
+        XCTAssertNotNil(chat.pendingPermission)
     }
 
     func testAnAnswerAfterTheCommandGaveUp() async throws {
@@ -160,7 +175,16 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         ssh(other)
         XCTAssertNotNil(other.pendingPermission, "stopped is stopped, for that chat")
 
+        let third = makeChat()
+        heard = []
+        ssh(third)
+        let isOpen = await waitUntil { self.heard == ["open"] }
+        XCTAssertTrue(isOpen)
+        var isOver = false
+        mac.ends.last?.onEnd = { _ in isOver = true }
         work.set(.ask, for: mac.id)
+        let isEnded = await waitUntil { isOver }
+        XCTAssertTrue(isEnded, "what ran by it alone ends with it")
         XCTAssertTrue(work.shown(for: chat.projectKey).count == 1 && work.shown(for: other.projectKey).isEmpty, "only what this chat itself was allowed stays")
         // The setting as it was, put back by some program.
         RemoteMachines.shared.update(mac.id) { $0.agentWork = "always" }
@@ -269,11 +293,32 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         let out = RemoteOut.ask(request, holdsTurn: false), back = RemoteIn.ask(out)
         XCTAssertEqual(back.machine, "Mac mini")
         XCTAssertFalse(chat.isAnsweredByMessage(request))
+        let project = AereProjects.create(name: "Shop", icon: .stamp(ProjectStamp.allCases[0], ProjectStampColor.allCases[0]), folders: [], coordinator: .claude, profileID: UUID())
+        addTeardownBlock { MainActor.assumeIsolated { AereProjects.delete(project.id) } }
+        chat.projectSpaceID = project.id
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: request, in: chat))
+        XCTAssertFalse(ProjectCoordinator.wouldHold(request, in: chat, whoeverWroteLast: true))
+        XCTAssertFalse(ProjectCoordinator.answer(.alwaysInProject, thread: chat.projectKey, requestID: request.id))
+        XCTAssertNotNil(chat.pendingPermission)
     }
 
     func testAStepSaysWhereItRuns() {
         let call = AgentChatToolCall(id: "1", title: "`\(AgentMachineWork.shownProgram) mac-mini \"npm test\"`", kind: "execute", status: .completed)
         XCTAssertEqual(AgentPaneToolText.phrase(for: call).text(in: .done), "Ran the tests on Mac mini")
+    }
+
+    func testTwoMacsOfOneName() {
+        let second = RemoteMachine(name: "Mac mini", host: "host-of-another-mini")
+        RemoteMachines.shared.add(second, link: nil)
+        addTeardownBlock { MainActor.assumeIsolated { RemoteMachines.shared.remove(second.id) } }
+        work.follow()
+        XCTAssertEqual(work.name(ofAlias: "mac-mini"), "Mac mini (mac-mini)")
+        XCTAssertEqual(work.name(ofAlias: "mac-mini-2"), "Mac mini (mac-mini-2)")
+        XCTAssertEqual(work.places.map(\.name), ["Mac mini (mac-mini)"])
+        RemoteMachines.shared.remove(mac.id)
+        work.follow()
+        XCTAssertNil(work.name(ofAlias: "mac-mini"), "nobody gets it")
+        XCTAssertEqual(work.name(ofAlias: "mac-mini-2"), "Mac mini")
     }
 
     // MARK: This Mac as the one that is worked on
