@@ -526,11 +526,14 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
         refresh(resetScroll: true)
     }
 
+    /// What it said didn't happen, or was undone. A newer line stays.
+    func takeBackNotice(_ text: String) { if noticeText == text { setNotice("") } }
+
     func setNotice(_ text: String) {
         noticeText = text
-        noticeLabel.stringValue = text
+        noticeLabel.stringValue = noticeLabel.fitted(text)
         noticeLabel.setAccessibilityValue(text)
-        noticeLabel.toolTip = noticeLabel.stringValue
+        noticeLabel.toolTip = text
     }
 
     /// Title, search placeholder, filter and footer for the chosen section.
@@ -1086,6 +1089,8 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
             right = link.frame.minX - 12
         }
         noticeLabel.frame = NSRect(x: pane.minX, y: footerY + 2, width: max(0, right - pane.minX), height: 16)
+        let shown = noticeLabel.fitted(noticeText)
+        if noticeLabel.stringValue != shown { noticeLabel.stringValue = shown }
         let bottom = footerY - 8
         let detailVisible = !detailBox.isHidden
         let detailTop = detailVisible ? bottom - Self.detailHeight : bottom

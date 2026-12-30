@@ -69,10 +69,34 @@ nonisolated enum ToastMotionMath {
     /// The part of an Undo toast's message the red strike goes through: the first quoted name (“…”) of a deletion
     /// ("Deleted …" / "Removed …"); nil when there is no deletion or no complete quote.
     static func strikeRange(in message: String) -> Range<String.Index>? {
-        guard message.hasPrefix("Deleted ") || message.hasPrefix("Removed ") else { return nil }
+        message.hasPrefix("Deleted ") || message.hasPrefix("Removed ") ? quotedName(in: message) : nil
+    }
+
+    /// The first “…” in `message`, with its quotes.
+    static func quotedName(in message: String) -> Range<String.Index>? {
         guard let open = message.firstIndex(of: "“") else { return nil }
         guard let close = message[message.index(after: open)...].firstIndex(of: "”") else { return nil }
         return open..<message.index(after: close)
+    }
+
+    /// As much of `message` as `width` has room for: its quoted name gives way first, in the middle (a file's ending says what
+    /// it is), then all that stands before a second sentence, which says what became of the thing.
+    static func fitted(_ message: String, width: Double, measure: (String) -> Double) -> String {
+        guard measure(message) > width, let quoted = quotedName(in: message) else { return message }
+        let name = Array(message[quoted].dropFirst().dropLast())
+        func short(_ kept: Int) -> String {
+            let end = kept / 3
+            return "\(message[..<quoted.lowerBound])“\(String(name.prefix(kept - end)))…\(String(name.suffix(end)))”\(message[quoted.upperBound...])"
+        }
+        // The most letters that fit, of at least three.
+        var (fits, tooMany) = (2, name.count)
+        while tooMany - fits > 1 {
+            let kept = (fits + tooMany) / 2
+            if measure(short(kept)) <= width { fits = kept } else { tooMany = kept }
+        }
+        if fits > 2 { return short(fits) }
+        let rest = message[quoted.upperBound...]
+        return rest.range(of: ". ").map { String(rest[$0.upperBound...]) } ?? message
     }
 }
 

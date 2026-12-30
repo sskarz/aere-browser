@@ -471,14 +471,12 @@ extension BrowserWindowController {
     private func removeDownload(_ item: DownloadItem, keepsFile: Bool = false, card: (any DownloadListCard)?) {
         let file = DownloadCenter.file(of: item)
         let isTrashing = file == .same && !keepsFile
-        // (Its ending says what it is, and the line's end what became of it.)
-        let whole = item.displayName, name = whole.count > 40 ? "\(whole.prefix(28))…\(whole.suffix(11))" : whole
-        let removed = "Removed “\(name)” from the list"
+        let removed = "Removed “\(item.displayName)”"
         let message = switch file {
-        case .never: removed
+        case .never: "\(removed) from the list"
         case .gone: "\(removed). Its file wasn’t found."
-        case .same where isTrashing: "Moved “\(name)” to the Trash"
-        case .other where !keepsFile: "\(removed). Its file has changed, so it stays."
+        case .same where isTrashing: "Moved “\(item.displayName)” to the Trash"
+        case .other where !keepsFile: "\(removed). The changed file stays."
         case .same, .other: "\(removed). The file stays."
         }
         removeDownloads([item], trashing: isTrashing, message: message, card: card)
@@ -492,6 +490,7 @@ extension BrowserWindowController {
         guard !ids.isEmpty else { return }
         workspace.deletions.begin(ids, in: window) { [weak self] ids in
             for item in downloads.letGo(ids) {
+                self?.libraryCard?.takeBackNotice(message)
                 let isListed = downloads.items.contains { $0 === item }
                 self?.rootView.pageNotice.show("“\(item.displayName)” couldn’t be moved to the Trash\(isListed ? ", so it’s back on the list" : "").", kind: .problem)
             }
