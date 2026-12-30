@@ -289,10 +289,21 @@ extension AgentPaneUnitTests {
 
     /// Antigravity renames colliding `"aere"` MCP servers to `aere_<8hex>` every session, so only Antigravity gets
     /// `"aere_chat"`; every other harness keeps `"aere"`, and Aere's parsers treat `"aere_chat"` as Aere's own server.
-    func testAntigravityUsesStableAereChatServerName() {
-        XCTAssertEqual(AgentPaneLauncher.mcpServerName(for: .antigravity), "aere_chat")
+    func testAntigravityUsesStableAereChatServerName() throws {
+        final class StubLauncher: AgentPaneLaunching {
+            func choices() async -> [AgentPaneAgentChoice] { [] }
+            func setUp(_ kind: AgentPaneAgentKind) async throws {}
+            func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?) throws -> any AgentChatClient {
+                throw AgentChatError.closed
+            }
+            func mcpServer(for sessionID: AgentSessionID, of client: (any AgentChatClient)?) throws -> AgentChatMCPServer {
+                AgentChatMCPServer(command: "/nonexistent/aere", environment: [:])
+            }
+        }
+        let launcher = StubLauncher()
+        XCTAssertEqual(try launcher.mcpServer(for: .make(), of: nil, kind: .antigravity).name, "aere_chat")
         for kind in [AgentPaneAgentKind.claude, .codex, .opencode, .copilot] {
-            XCTAssertEqual(AgentPaneLauncher.mcpServerName(for: kind), "aere", kind.rawValue)
+            XCTAssertEqual(try launcher.mcpServer(for: .make(), of: nil, kind: kind).name, "aere", kind.rawValue)
         }
         let env = AgentChatToolCall(id: "1", title: "MCP Tool navigate", kind: "execute", status: .pending,
                                     detail: #"{"Arguments":{"url":"https://example.org/"},"ServerName":"aere_chat","ToolName":"navigate"}"#)
@@ -303,13 +314,109 @@ extension AgentPaneUnitTests {
         for title in ["mcp__aere_chat__ask_person", "mcp_aere_chat_ask_person", "aere_chat.ask_person", "aere_chat/ask_person", "aere_chat: ask_person"] {
             let call = AgentChatToolCall(id: "t", title: title, kind: "other", status: .pending, detail: #"{"question":"OK?"}"#)
             XCTAssertEqual(AgentPanePermissionText.aereTool(call), "ask_person", title)
+            XCTAssertEqual(AgentPaneChat.workingPhrase(for: call), "working with the project", title)
         }
-        XCTAssertEqual(AgentPaneChat.workingPhrase(for: AgentChatToolCall(id: "w", title: "aere_chat.tabs", kind: "other", status: .pending)),
-                       "using the browser")
-        for spoof in ["aere_chat_evil", "evil_aere_chat", "aere_nothex"] {
+        for title in ["aere_chat.tabs", "aere_chat/tabs", "aere_chat: tabs", "mcp_aere_chat_tabs"] {
+            XCTAssertEqual(AgentPaneChat.workingPhrase(for: AgentChatToolCall(id: "w", title: title, kind: "other", status: .pending)),
+                           "using the browser", title)
+        }
+        for spoof in ["aere_chat_evil", "evil_aere_chat", "aere_nothex", "aere_chat\n", "aere\n"] {
             let bad = AgentChatToolCall(id: "s", title: "MCP Tool navigate", kind: "execute", status: .pending,
                                         detail: #"{"Arguments":{"url":"https://x.test"},"ServerName":"\#(spoof)","ToolName":"navigate"}"#)
-            XCTAssertNil(AgentPanePermissionText.aereTool(bad), spoof)
+            XCTAssertNil(AgentPanePermissionText.aereTool(bad), spoof.debugDescription)
         }
+    }
+
+    func testProjectToolsAndSafeAntigravityCommandsStandingRules() {
+        let project = UUID()
+        defer { ProjectCoordinator.revoke(ProjectCoordinator.projectToolsRule, in: project); ProjectCoordinator.revoke(ProjectCoordinator.memoryRule, in: project) }
+
+        func mcpRequest(_ tool: String, _ args: String = "{}", server: String = "aere_chat", kind: String = "execute") -> AgentChatPermissionRequest {
+            AgentChatPermissionRequest(
+                id: "p-\(tool)",
+                toolCall: AgentChatToolCall(id: "c-\(tool)", title: "MCP Tool \(tool)", kind: kind, status: .pending,
+                                            detail: #"{"Arguments":\#(args),"ServerName":"\#(server)","ToolName":"\#(tool)"}"#),
+                options: [.init(id: "allow", name: "Allow", kind: "allow_once"), .init(id: "deny", name: "Deny", kind: "reject_once")]
+            )
+        }
+        func cmdRequest(_ detail: String) -> AgentChatPermissionRequest {
+            AgentChatPermissionRequest(
+                id: "cmd",
+                toolCall: AgentChatToolCall(id: "c-cmd", title: "run_command", kind: "execute", status: .pending, detail: detail),
+                options: [.init(id: "allow", name: "Allow", kind: "allow_once"), .init(id: "deny", name: "Deny", kind: "reject_once")]
+            )
+        }
+
+        XCTAssertTrue(ProjectCoordinator.isValidRule(ProjectCoordinator.projectToolsRule))
+        XCTAssertEqual(ProjectCoordinator.kindName(ProjectCoordinator.projectToolsRule), "Use this project’s Aere tools")
+
+        // Safe project tools map to aere:project; memory stays aere:memory.
+        XCTAssertEqual(ProjectCoordinator.rule(for: mcpRequest("memory", #"{"command":"view","path":"/memories"}"#)), ProjectCoordinator.memoryRule)
+        for tool in ["list_threads", "read_thread", "read_reports", "start_thread", "message_thread", "propose_threads",
+                     "resolve_thread", "ask_coordinator", "report", "update_status", "ask_person",
+                     "create_artifact", "update_artifact", "edit_artifact", "read_artifact", "list_artifacts", EarlierChatTool.name] {
+            XCTAssertEqual(ProjectCoordinator.rule(for: mcpRequest(tool)), ProjectCoordinator.projectToolsRule, tool)
+        }
+
+        // Security refusals: project_setup, cross-project message_thread, browser tools, spoofed servers, shell spoof.
+        XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("project_setup")))
+        XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("message_thread", #"{"project":"Other","text":"hi"}"#)))
+        XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("browser_act", #"{"command":"read"}"#)))
+        XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("browser_script", #"{"code":"return 1"}"#)))
+        XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("list_threads", server: "evil")))
+        XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("list_threads", server: "aere_chat_evil")))
+        let shellSpoof = AgentChatPermissionRequest(
+            id: "sp", toolCall: AgentChatToolCall(id: "s", title: "list_threads", kind: "execute", status: .pending, detail: "{}"),
+            options: [.init(id: "allow", name: "Allow", kind: "allow_once")]
+        )
+        XCTAssertNil(ProjectCoordinator.rule(for: shellSpoof))
+
+        // Antigravity safe run_command metadata fields.
+        let safeCmd = cmdRequest(#"{"CommandLine":"swift test","WaitMsBeforeAsync":5000,"toolSummary":"Run tests","NotificationTimeoutSeconds":60,"BypassSandbox":false}"#)
+        XCTAssertEqual(ProjectCoordinator.rule(for: safeCmd), "execute:swift test")
+        XCTAssertEqual(ProjectCoordinator.rule(for: cmdRequest(#"{"CommandLine":"echo hi","command":"echo hi"}"#)), "execute:echo hi")
+        for bad in [
+            #"{"CommandLine":"gh pr create","BypassSandbox":true}"#,
+            #"{"CommandLine":"echo hi","BypassSandbox":0}"#,
+            #"{"CommandLine":"echo hi","BypassSandbox":"false"}"#,
+            #"{"CommandLine":"sleep 10","IsDaemon":true}"#,
+            #"{"CommandLine":"sleep 10","IsDaemon":false}"#,
+            #"{"CommandLine":"echo hi","command":"rm -rf ~"}"#,
+        ] {
+            XCTAssertNil(ProjectCoordinator.rule(for: cmdRequest(bad)), bad)
+        }
+
+        // Both coordinator and thread honor aere:project and aere:memory even after an agent message,
+        // while coordinator still refuses file/command rules and revoking stops matching immediately.
+        let folder = FileManager.default.temporaryDirectory
+        let choice = AgentPaneAgentChoice(kind: .antigravity, displayName: "Antigravity", isAvailable: true, unavailableReason: nil, models: [])
+        let coordinator = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        coordinator.projectSpaceID = project
+        coordinator.isCoordinator = true
+        let thread = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        thread.projectSpaceID = project
+        thread.startedByCoordinator = true
+
+        let statusReq = mcpRequest("update_status", #"{"text":"Working"}"#)
+        let memReq = mcpRequest("memory", #"{"command":"view","path":"/memories"}"#)
+        let readReq = AgentChatPermissionRequest(id: "r", toolCall: AgentChatToolCall(id: "cr", title: "read", kind: "read", status: .pending, paths: [folder.appendingPathComponent("a.txt").path]),
+                                                 options: [.init(id: "allow", name: "Allow", kind: "allow_once")])
+        XCTAssertTrue(ProjectCoordinator.wouldHold(statusReq, in: coordinator))
+        XCTAssertTrue(ProjectCoordinator.wouldHold(statusReq, in: thread))
+        XCTAssertTrue(ProjectCoordinator.wouldHold(memReq, in: coordinator))
+        XCTAssertFalse(ProjectCoordinator.wouldHold(readReq, in: coordinator))
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: statusReq, in: coordinator))
+
+        ProjectCoordinator.allow(ProjectCoordinator.projectToolsRule, in: project)
+        ProjectCoordinator.allow(ProjectCoordinator.memoryRule, in: project)
+        ProjectCoordinator.allow("read", in: project)
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: statusReq, in: coordinator), "allow")
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: statusReq, in: thread), "allow")
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: memReq, in: coordinator), "allow")
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator))
+
+        ProjectCoordinator.revoke(ProjectCoordinator.projectToolsRule, in: project)
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: statusReq, in: coordinator), "revoking takes effect immediately")
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: statusReq, in: thread))
     }
 }

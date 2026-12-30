@@ -450,17 +450,32 @@ enum ProjectCoordinator {
     /// would ask for each note. It only reads and writes the project's memory, so the person may let threads use it
     /// without asking, even after another agent's message (a background tidy can't save without it there).
     static let memoryRule = "aere:memory"
+    /// Aere's own project coordination tools (never `project_setup`, never browser tools, never cross-project
+    /// `message_thread(project:)`, never external MCP servers). Allowed in both coordinator and threads when granted.
+    static let projectToolsRule = "aere:project"
+    static let ownToolRules: Set<String> = [memoryRule, projectToolsRule]
+    static let safeProjectTools: Set<String> = [
+        "list_threads", "read_thread", "read_reports",
+        "start_thread", "message_thread", "propose_threads", "resolve_thread",
+        "ask_coordinator", "report", "update_status", "ask_person",
+        "create_artifact", "update_artifact", "edit_artifact", "read_artifact", "list_artifacts",
+        EarlierChatTool.name,
+    ]
 
     static func isValidRule(_ rule: String) -> Bool {
-        if lowRiskKinds.contains(rule) || rule == memoryRule { return true }
+        if lowRiskKinds.contains(rule) || ownToolRules.contains(rule) { return true }
         guard rule.hasPrefix("execute:") else { return false }
         let command = rule.dropFirst("execute:".count)
         return !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && command.count <= 1000
     }
 
     /// The input fields a command rule may be made from: anything else (sandbox switches, escalation, background runs)
-    /// means no rule, so the person is asked each time.
-    private static let plainCommandFields: Set<String> = ["command", "cmd", "cwd", "description", "timeout"]
+    /// means no rule, so the person is asked each time. Antigravity's benign metadata fields are allowed; `BypassSandbox`
+    /// is checked separately and only passes when it is explicitly JSON boolean `false`. `IsDaemon` is never allowed.
+    private static let plainCommandFields: Set<String> = [
+        "command", "cmd", "CommandLine", "cwd", "description", "timeout",
+        "WaitMsBeforeAsync", "toolSummary", "NotificationTimeoutSeconds", "BypassSandbox",
+    ]
 
     /// (PR 97 review) The exact command an `execute` call runs, with the folder it runs in when the harness says, as
     /// one rule key; nil when the harness's input doesn't give it as a structured field (a free-text reason is never
@@ -470,19 +485,47 @@ enum ProjectCoordinator {
               let data = detail.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               Set(object.keys).isSubset(of: plainCommandFields) else { return nil }
-        let command: String
-        if let text = (object["command"] ?? object["cmd"]) as? String {
-            command = text
-        } else if let parts = (object["command"] ?? object["cmd"]) as? [String],
-                  let json = try? JSONSerialization.data(withJSONObject: parts), let text = String(data: json, encoding: .utf8) {
-            command = text  // an argument list stays a list: ["ls","a b"] isn't ["ls","a","b"]
-        } else {
-            return nil
+        if let bypass = object["BypassSandbox"] {
+            guard let flag = bypass as? Bool, flag == false, CFGetTypeID(bypass as CFTypeRef) == CFBooleanGetTypeID() else { return nil }
         }
-        guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        var found: [String] = []
+        for key in ["command", "cmd", "CommandLine"] {
+            guard let raw = object[key] else { continue }
+            if let text = raw as? String {
+                found.append(text)
+            } else if let parts = raw as? [String],
+                      let json = try? JSONSerialization.data(withJSONObject: parts), let text = String(data: json, encoding: .utf8) {
+                found.append(text)  // an argument list stays a list: ["ls","a b"] isn't ["ls","a","b"]
+            } else {
+                return nil
+            }
+        }
+        guard let command = found.first, found.allSatisfy({ $0 == command }),
+              !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !command.contains(folderSeparator) else { return nil }
         if let cwd = object["cwd"] as? String, !cwd.isEmpty { return command + folderSeparator + cwd }
         return command
+    }
+
+    /// True when `call` is one of Aere's own safe project tools (never `project_setup`, never cross-project
+    /// `message_thread(project:)`, never spoofed shell commands or external MCP servers).
+    private static func isSafeProjectTool(_ call: AgentChatToolCall) -> Bool {
+        guard let tool = AgentPanePermissionText.aereTool(call), safeProjectTools.contains(tool) else { return false }
+        let envelope = AgentPanePermissionText.mcpEnvelope(call)
+        if call.kind.lowercased() == "execute", envelope == nil { return false }
+        if tool == "message_thread" {
+            let arguments: [String: Any]?
+            if let envelope {
+                arguments = envelope.arguments
+            } else if let detail = call.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
+                arguments = AgentPanePermissionText.strictJSONObject(detail)
+            } else {
+                arguments = [:]
+            }
+            guard let arguments else { return false }
+            if let target = arguments["project"], !(target is NSNull) { return false }
+        }
+        return true
     }
 
     /// The rule "Always allow in this project" would add for `request`, or nil when none may be added for it.
@@ -493,6 +536,7 @@ enum ProjectCoordinator {
     /// helper's: that one may have a folder of its own.
     static func rule(for request: AgentChatPermissionRequest, in chat: AgentPaneChat? = nil) -> String? {
         if AgentPanePermissionText.aereTool(request.toolCall) == ProjectMemoryTool.name { return memoryRule }
+        if isSafeProjectTool(request.toolCall) { return projectToolsRule }
         // More than the person would see in the rule.
         if request.toolCall.goesFurther { return nil }
         let kind = request.toolCall.kind
@@ -555,6 +599,7 @@ enum ProjectCoordinator {
         case RemoteHostCard.heldKind: "Held back"
         case RemoteHostCard.machineKind: "Another Mac"
         case memoryRule: "Use the project’s memory"
+        case projectToolsRule: "Use this project’s Aere tools"
         case "", "other": "Other actions"
         default: kind.prefix(1).uppercased() + kind.dropFirst()
         }
@@ -565,10 +610,11 @@ enum ProjectCoordinator {
     /// the project's settings ▸ Allowed) works at once. Nil: the person is asked. Never for the coordinator's
     /// own questions (those are always asked).
     static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
-        guard !request.isHeld, request.machine == nil, let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
+        guard !request.isHeld, request.machine == nil, let project = chat.projectSpaceID, let rule = rule(for: request, in: chat),
               allowedKinds(in: project).contains(rule), holds(rule, in: chat) else { return nil }
-        // (Project memory) Only Aere's memory: no files and no web, so it doesn't wait for the person's own words.
-        if rule == memoryRule { return request.options.first { $0.kind == "allow_once" }?.id }
+        // (Project memory & project tools) Only Aere's own project/memory tools: no arbitrary files, shell or cross-project calls.
+        if ownToolRules.contains(rule) { return request.options.first { $0.kind == "allow_once" }?.id }
+        guard !chat.isCoordinator else { return nil }
         // (PR 97 review) A rule holds only while the thread works on the person's own words (its latest message is
         // theirs, not an agent's). (SEC-C6) Command rules too, not only kind rules.
         guard chat.latestMessageIsThePersons else { return nil }
@@ -590,9 +636,10 @@ enum ProjectCoordinator {
     /// `whoeverWroteLast`: as if the person had written last (why a card has no Always allow).
     static func wouldHold(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat, whoeverWroteLast: Bool = false) -> Bool {
         // (What the agent's own reviewer refused is allowed one by one.)
-        guard !request.isHeld, request.machine == nil, let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
+        guard !request.isHeld, request.machine == nil, let project = chat.projectSpaceID, let rule = rule(for: request, in: chat),
               request.options.contains(where: { $0.kind == "allow_once" }), holds(rule, in: chat) else { return false }
-        if rule == memoryRule { return true }
+        if ownToolRules.contains(rule) { return true }
+        guard !chat.isCoordinator else { return false }
         guard whoeverWroteLast || chat.latestMessageIsThePersons else { return false }
         if rule.hasPrefix("execute:") {
             // One that leaves the folder itself would be asked about again the next time.
@@ -815,27 +862,35 @@ enum ProjectCoordinator {
         return true
     }
 
+    /// Saves the project rule (if it still holds) and answers `allow_once` on `chat`'s waiting request.
+    @discardableResult
+    static func allowInProject(requestID: String, in chat: AgentPaneChat) -> Bool {
+        guard let request = chat.permissionQueue.first(where: { $0.id == requestID }),
+              chat.pendingPermission?.id == requestID,
+              request.toolCall.plan == nil, !request.isHeld, request.machine == nil,
+              let project = chat.projectSpaceID,
+              let option = request.options.first(where: { $0.kind == "allow_once" }) else { return false }
+        if let rule = rule(for: request, in: chat), wouldHold(request, in: chat) {
+            allow(rule, in: project)
+            answers[cardKey(chat, requestID)] = "Always allowed in this project"
+        }
+        chat.answerPermission(requestID: requestID, optionID: option.id)
+        return true
+    }
+
     /// A permission card's button: answers the thread's question (only while it still waits).
     @discardableResult
     static func answer(_ answer: Answer, thread key: UUID, requestID: String) -> Bool {
-        guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key }),
-              let request = thread.permissionQueue.first(where: { $0.id == requestID }),
+        guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key }) else { return false }
+        if answer == .alwaysInProject { return allowInProject(requestID: requestID, in: thread) }
+        guard let request = thread.permissionQueue.first(where: { $0.id == requestID }),
               thread.pendingPermission?.id == requestID, request.toolCall.plan == nil || answer == .deny else { return false }
-        // (Review) Exactly what was pressed: Allow once never picks the agent's allow-always. (PR 97 review) Always
-        // allow in this project answers allow once too: the project-wide rule is Aere's alone, so it can be taken back.
+        // (Review) Exactly what was pressed: Allow once never picks the agent's allow-always.
         let wanted: [String] = switch answer {
         case .allowOnce, .alwaysInProject: ["allow_once"]
         case .deny: ["reject_once", "reject_always"]
         }
         guard let option = wanted.lazy.compactMap({ kind in request.options.first { $0.kind == kind } }).first else { return false }
-        if answer == .alwaysInProject {
-            guard !request.isHeld, request.machine == nil, let project = thread.projectSpaceID else { return false }
-            // (2026-12-29) No rule any more since the card came (the thread's mode or folder changed): this once.
-            if let rule = rule(for: request, in: thread), holds(rule, in: thread) {
-                allow(rule, in: project)
-                answers[cardKey(thread, requestID)] = "Always allowed in this project"
-            }
-        }
         thread.answerPermission(requestID: requestID, optionID: option.id)
         return true
     }
@@ -1055,14 +1110,19 @@ enum ProjectCoordinator {
 
     // MARK: Where the coordinator works
 
-    /// The project's first folder that is there (the coordinator reads and plans; threads do the work), with the rest
-    /// behind it so agents that take extra roots receive every folder of the project, or its scratch folder when it
-    /// has none. Nil: its folders are gone.
+    /// The project's first folder that is there (the coordinator reads and plans; threads do the work), with all
+    /// present folders behind it (deduplicated by resolved path) so agents that take extra roots receive every folder
+    /// of the project even after a reorder on reopen, or its scratch folder when it has none. Nil: its folders are gone.
     static func workplace(for project: AereProject) -> AgentChatWorkplace? {
         if project.folders.isEmpty { return AereProjects.scratchFolder(for: project).map { .sameFolder($0) } }
-        let present = project.folders.filter { AgentWorkplaceMemory.isFolder($0.path) }
+        var seen = Set<String>()
+        let present = project.folders.filter { folder in
+            guard AgentWorkplaceMemory.isFolder(folder.path) else { return false }
+            let resolved = folder.url.resolvingSymlinksInPath().standardizedFileURL.path
+            return seen.insert(resolved).inserted
+        }
         guard var place = present.first.map({ AgentChatWorkplace.sameFolder($0.url) }) else { return nil }
-        if present.count > 1 { place.foldersBehind = present.dropFirst().map { $0.url.standardizedFileURL } }
+        if present.count > 1 { place.foldersBehind = present.map { $0.url.standardizedFileURL } }
         return place
     }
 

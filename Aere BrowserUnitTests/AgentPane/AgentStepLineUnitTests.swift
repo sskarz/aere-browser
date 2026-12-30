@@ -505,8 +505,12 @@ final class AgentStepLineUnitTests: XCTestCase {
         XCTAssertEqual(try says(step("Terminal", "npm test", "CommandLine")), "Running the tests")
         XCTAssertEqual(try says(step("Terminal", "aere read; rm -rf build")), "Using the browser and deleting build")
         XCTAssertEqual(try AgentStepWords.group(of: step("Terminal", "aere read")), .aere)
-        XCTAssertEqual(AgentStepWords.group(of: Step(title: "aere_chat.tabs", kind: "other")), .aere)
-        XCTAssertEqual(AgentStepWords.group(of: Step(title: "mcp__aere_chat__tabs", kind: "other")), .aere)
+        for title in ["aere_chat.tabs", "aere_chat/tabs", "aere_chat: tabs", "mcp__aere_chat__tabs", "mcp_aere_chat_navigate"] {
+            XCTAssertEqual(AgentStepWords.group(of: Step(title: title, kind: "other")), .aere, title)
+        }
+        XCTAssertEqual(says(Step(title: "mcp_aere_chat_navigate", kind: "other")), "Using navigate")
+        XCTAssertEqual(says(Step(title: "aere_chat/navigate", kind: "other")), "Using navigate")
+        XCTAssertEqual(says(Step(title: "aere_chat: navigate", kind: "other")), "Using navigate")
         XCTAssertEqual(says(run("1", "")), "Running a command")
         // The agent's own words say it only with a verb.
         for (own, words) in [("Check that the working tree is clean", "Checking that the working tree is clean and deleting build"), ("Clean the build folder", "Cleaning the build folder")] {

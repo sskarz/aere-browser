@@ -128,13 +128,34 @@ final class ProjectThreadSafetyUnitTests: AereUnitTestCase {
     func testCoordinatorWorkplaceIncludesOtherProjectFolders() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent("coord-workplace-\(UUID().uuidString)", isDirectory: true)
+        let scratchRoot = root.appendingPathComponent("scratch", isDirectory: true)
         let first = root.appendingPathComponent("first", isDirectory: true)
         let second = root.appendingPathComponent("second", isDirectory: true)
         let third = root.appendingPathComponent("third", isDirectory: true)
         let missing = root.appendingPathComponent("missing", isDirectory: true)
-        defer { try? manager.removeItem(at: root) }
+        let symlink = root.appendingPathComponent("first-link", isDirectory: true)
+        let prevScratch = AereProjects.scratchRootOverride
+        AereProjects.scratchRootOverride = scratchRoot
+        defer {
+            AereProjects.scratchRootOverride = prevScratch
+            try? manager.removeItem(at: root)
+        }
         for dir in [first, second, third] { try manager.createDirectory(at: dir, withIntermediateDirectories: true) }
+        try manager.createSymbolicLink(at: symlink, withDestinationURL: first)
 
+        // 0 folders -> scratch folder
+        let empty = AereProject(id: UUID(), profileID: UUID(), name: "Empty", icon: .stamp(.star, .ink), folders: [], coordinator: nil)
+        let emptyPlace = try XCTUnwrap(ProjectCoordinator.workplace(for: empty))
+        XCTAssertEqual(emptyPlace.mode, .sameFolder)
+        XCTAssertTrue(emptyPlace.workingFolder?.path.hasPrefix(scratchRoot.standardizedFileURL.path) == true)
+        XCTAssertEqual(emptyPlace.foldersToTell, [])
+
+        // All missing -> nil
+        let gone = AereProject(id: UUID(), profileID: UUID(), name: "Gone", icon: .stamp(.star, .ink),
+                               folders: [.init(path: missing.path, mode: .inPlace, isGit: false)], coordinator: nil)
+        XCTAssertNil(ProjectCoordinator.workplace(for: gone))
+
+        // 1 folder -> no extra roots
         let one = AereProject(id: UUID(), profileID: UUID(), name: "One", icon: .stamp(.star, .ink),
                               folders: [.init(path: first.path, mode: .inPlace, isGit: false)], coordinator: nil)
         let onePlace = try XCTUnwrap(ProjectCoordinator.workplace(for: one))
@@ -142,15 +163,22 @@ final class ProjectThreadSafetyUnitTests: AereUnitTestCase {
         XCTAssertEqual(onePlace.workingFolder?.path, first.standardizedFileURL.path)
         XCTAssertEqual(onePlace.foldersToTell, [])
 
+        // Multiple folders (including missing, duplicate, and symlink to first) -> all unique present folders kept so reopen after reorder keeps current first folder
         let many = AereProject(id: UUID(), profileID: UUID(), name: "Many", icon: .stamp(.star, .ink),
                                folders: [.init(path: missing.path, mode: .inPlace, isGit: false),
                                          .init(path: first.path, mode: .ownCopy, isGit: true),
+                                         .init(path: first.path + "/", mode: .ownCopy, isGit: true),
+                                         .init(path: symlink.path, mode: .inPlace, isGit: false),
                                          .init(path: second.path, mode: .inPlace, isGit: false),
                                          .init(path: third.path, mode: .ownCopy, isGit: true)], coordinator: nil)
         let manyPlace = try XCTUnwrap(ProjectCoordinator.workplace(for: many))
         XCTAssertEqual(manyPlace.mode, .sameFolder)
         XCTAssertEqual(manyPlace.workingFolder?.path, first.standardizedFileURL.path)
-        XCTAssertEqual(manyPlace.foldersToTell.map(\.path), [second.standardizedFileURL.path, third.standardizedFileURL.path])
+        XCTAssertEqual(manyPlace.foldersToTell.map(\.path), [
+            first.standardizedFileURL.path,
+            second.standardizedFileURL.path,
+            third.standardizedFileURL.path,
+        ])
     }
 }
 

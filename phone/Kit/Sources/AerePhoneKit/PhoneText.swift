@@ -159,7 +159,8 @@ public enum PhoneText {
         var input = tool.detail ?? "", name = ownName(tool.title)
         // A command can have any title. (Antigravity calls these "execute" too, with the server's name and the input inside.)
         if tool.kind == "execute" || name == nil {
-            guard let whole = object(input), let server = whole["ServerName"] as? String, server == "aere" || server.hasPrefix("aere_") && server.dropFirst(5).allSatisfy(\.isHexDigit),
+            guard let whole = object(input), let server = whole["ServerName"] as? String,
+                  server == "aere" || server == "aere_chat" || (server.hasPrefix("aere_") && server.count > 5 && server.dropFirst(5).allSatisfy(\.isHexDigit)),
                   let named = whole["ToolName"] as? String, [named, "mcp tool " + named].contains(tool.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) else { return nil }
             name = named
             input = whole["Arguments"] as? String ?? whole["Arguments"].flatMap { try? JSONSerialization.data(withJSONObject: $0, options: .fragmentsAllowed) }.map { String(decoding: $0, as: UTF8.self) } ?? ""
@@ -169,10 +170,12 @@ public enum PhoneText {
         return (what, words?.isEmpty == false ? words : nil)
     }
 
-    /// "start_thread" of "mcp__aere__start_thread" (Claude Code), "aere.start_thread" (Codex), "aere_start_thread" (OpenCode), "aere: start_thread".
+    /// "start_thread" of "mcp__aere__start_thread" (Claude Code), "mcp__aere_chat__start_thread" (Antigravity), "aere.start_thread" (Codex), "aere_start_thread" (OpenCode), "aere: start_thread".
     private static func ownName(_ title: String) -> String? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard let start = ["mcp__aere__", "aere.", "aere/", "aere_", "aere: ", "aere:"].first(where: title.hasPrefix) else { return nil }
+        let prefixes = ["mcp__aere_chat__", "mcp_aere_chat_", "aere_chat.", "aere_chat/", "aere_chat_", "aere_chat: ", "aere_chat:",
+                        "mcp__aere__", "aere.", "aere/", "aere_", "aere: ", "aere:"]
+        guard let start = prefixes.first(where: title.hasPrefix) else { return nil }
         let name = title.dropFirst(start.count).prefix { $0.isLetter || $0 == "_" }
         return name.isEmpty ? nil : String(name)
     }

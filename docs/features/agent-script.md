@@ -69,7 +69,8 @@ weighted tokens. The two MCP tools were the leaner of the two, so (Sanskar's pic
   matches: its chats aren't in this app's list. For Antigravity, the chat's own keyed server is named `"aere_chat"`
   (`AgentPaneLauncher.mcpServerName(for:)`) so it doesn't collide with the global `"aere"` entry (otherwise `agy acp`
   renames the per-chat server to a random `aere_<8hex>` suffix on every session/restart); Claude Code, Codex, OpenCode
-  and Copilot keep `"aere"` because they shadow or merge by name.
+  and Copilot keep `"aere"` because they shadow or merge by name. In `agy acp` 1.6.5, Auto mode approves benign shell
+  commands without asking, while every MCP tool call still asks `allow_once` / `reject_once` in every mode.
 - **The skill** (`AgentConnectSkill.text`, ≈ 480 tokens, was ≈ 870): script first with one example, one page of
   commands, four rules. Its front matter lists `allowed-tools: Bash(<its own command>:*)`, so Claude Code doesn't ask
   for each `aere` call while the skill is in use (left out when the path isn't plain). The launch repair writes a

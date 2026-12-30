@@ -27,6 +27,9 @@ class AgentPanePermissionCard: ScribbleDrawnView {
 
     let request: AgentChatPermissionRequest
     var onAnswer: ((String) -> Void)?
+    var onAlwaysInProject: (() -> Void)?
+    private var alwaysButton: ScribbleNSButton?
+    private let alwaysInProjectLabel: String?
     private(set) var ignoredEarlyPresses = 0
     private var shownAt = ProcessInfo.processInfo.systemUptime
     private var lastPlace: NSRect?
@@ -80,8 +83,9 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     }
 
     /// `cwd`: the chat's working folder, which a file's relative path ("../notes.md") is read against.
-    init(request: AgentChatPermissionRequest, agentName: String, cwd: String? = nil) {
+    init(request: AgentChatPermissionRequest, agentName: String, cwd: String? = nil, alwaysInProject: String? = nil) {
         self.request = request
+        alwaysInProjectLabel = alwaysInProject
         planView = request.question == nil ? request.toolCall.plan.map {
             AgentPaneApprovalPlanView(plan: $0, rest: AgentPanePlanText.rest(request.toolCall))
         } : nil
@@ -193,7 +197,23 @@ class AgentPanePermissionCard: ScribbleDrawnView {
 
     private func addButtons() {
         var used: [String: Int] = [:]
+        var addedAlways = false
+        func addAlwaysButton() {
+            guard !addedAlways, let alwaysInProjectLabel, request.options.contains(where: { $0.kind == "allow_once" }) else { return }
+            addedAlways = true
+            let id = "aere.agentPane.permission.alwaysInProject"
+            let button = AgentQuestionChoiceButton(.init(label: ""), key: .number(buttons.count + 1), identifier: id)
+            button.minHeight = Self.rowHeight
+            button.title = alwaysInProjectLabel
+            ScribbleLabels.identify(button, id, label: alwaysInProjectLabel)
+            button.target = self
+            button.action = #selector(pressed(_:))
+            addSubview(button)
+            alwaysButton = button
+            buttons.append((.init(id: "aere.alwaysInProject", name: alwaysInProjectLabel, kind: "always_in_project"), button))
+        }
         for option in request.options.prefix(6) {
+            if option.kind.hasPrefix("reject") { addAlwaysButton() }
             let base = Self.slug(option.kind.isEmpty ? option.id : option.kind)
             used[base, default: 0] += 1
             let id = "aere.agentPane.permission.\(base)\(used[base]! > 1 ? ".\(used[base]!)" : "")"
@@ -210,7 +230,9 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             button.action = #selector(pressed(_:))
             addSubview(button)
             buttons.append((option, button))
+            if option.kind == "allow_once" { addAlwaysButton() }
         }
+        addAlwaysButton()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -252,6 +274,11 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     }
 
     @objc private func pressed(_ sender: ScribbleNSButton) {
+        if let alwaysButton, sender === alwaysButton {
+            guard acceptsAnswer else { return }
+            onAlwaysInProject?()
+            return
+        }
         guard let match = buttons.first(where: { $0.button === sender }), acceptsAnswer else { return }
         var option = match.option
         // (Screen and terminal) A device that uses this screen lets this chat work on another Mac, never all of them from now on: that is a setting of the
@@ -548,7 +575,7 @@ enum AgentPanePermissionText {
         guard let object = strictJSONObject(call.detail ?? ""),
               Set(object.keys).isSubset(of: ["Arguments", "ServerName", "ToolName"]),
               let server = object["ServerName"] as? String,
-              server.range(of: #"^aere(_chat|_[0-9a-f]{4,})?$"#, options: .regularExpression) != nil,
+              server.range(of: #"^aere(_chat|_[0-9a-f]{4,})?\z"#, options: .regularExpression) != nil,
               let tool = (object["ToolName"] as? String)?.lowercased(),
               tool.range(of: #"^[a-z_]+$"#, options: .regularExpression) != nil else { return nil }
         let title = call.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

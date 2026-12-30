@@ -554,12 +554,16 @@ Cards are entries that the person sees; none of them is sent to the agent.
   - "Always allow in this project" answers the agent **allow once** (it never picks the agent's own `allow_always`,
     which the agent would keep and Aere couldn't take back) and remembers a rule in Aere only. Taking the rule back
     works at once.
-  - Only some questions offer it: reading, searching and editing (a rule per kind), or running one command (the rule
+  - Only some questions offer it: reading, searching and editing (a rule per kind), Aere's own project memory (`aere:memory`)
+    and safe project coordination tools (`aere:project`, `"Use this project’s Aere tools"` — never `project_setup`, never
+    cross-project `message_thread(project:)`, never browser or external MCP tools), or running one command (the rule
     is that exact command plus the folder it runs in, e.g. "Run `npm test` in /…"). The command must come from a
-    structured field of the tool's input; a free-text reason (Codex's approval requests) never counts, and an input
-    with anything beyond the command, its folder, a description and a timeout (a sandbox switch, a background run)
-    gets no rule. Fetching, deleting, moving, switching modes and anything unclassified are always asked. The card
-    offers the button only when the rule would hold for that very question.
+    structured field of the tool's input (`command`, `cmd`, or `CommandLine`); a free-text reason (Codex's approval requests) never counts, and an input
+    with anything beyond the command, its folder, a description, a timeout, and Antigravity's benign metadata (`WaitMsBeforeAsync`,
+    `toolSummary`, `NotificationTimeoutSeconds`, or `BypassSandbox: false`) gets no rule (`BypassSandbox: true` and `IsDaemon`
+    are always asked). Fetching, deleting, moving, switching modes and anything unclassified are always asked. The card
+    offers the button only when the rule would hold for that very question (and on a chat's own `AgentPanePermissionCard`
+    when the agent doesn't offer `allow_always`).
   - A kind rule answers on its own only when every file the tool works on (its locations, or the path in its input)
     is in the project's folders or the thread's own folder, links followed and `..` refused; a call naming no file is
     asked. It also holds only while the thread's latest message is the person's (not one from the coordinator or
@@ -567,7 +571,8 @@ Cards are entries that the person sees; none of them is sent to the agent.
     rule answered.
     A command rule holds only where Aere knows that the command runs in the thread's folder (`ProjectShellPlace`), and rules for
     changes and commands don't hold in a thread that only reads or plans. Where Aere can't tell, the person is asked.
-    The coordinator's own questions are always asked.
+    The coordinator's own file and command questions are always asked; `aere:memory` and `aere:project` apply in both the
+    coordinator and threads once explicitly granted, and can be revoked at once.
   - These standing answers are listed, and can be taken back, under the project menu's "Things threads may do
     without asking…" (`aere.menu.project.allowed`); since 2026-12-26 in the project's settings
     (`aere.context.allowed`).
