@@ -1864,6 +1864,8 @@ struct BrowserCommands: Commands {
         // (Basics) A Paper Plane or a web app has a page of its own in front: what it doesn't do itself (Find, Reader) isn't done
         // to a window behind it.
         if shortcut.actsOnSelectedPage, NSApp.keyWindow is LittleArcPanel || NSApp.keyWindow is WebAppWindow { return AereSound.beep() }
+        // (Basics 2) No tab is pinned behind another window.
+        if shortcut == .pinTab, let front = NSApp.keyWindow, !(front is BrowserWindow) { return AereSound.beep() }
         AereAppController.shared.perform(shortcut)
     }
 
@@ -2040,6 +2042,9 @@ struct BrowserCommands: Commands {
                                                          set: { AereSettings.shared.setSidebarOnRight($0) }))
             Button("Reset Sidebar Width") { AereSettings.shared.setSidebarWidth(SidebarWidth.default) }
                 .disabled(LayoutMenuModel.shared.sidebarWidthIsDefault)
+            // (Never disabled for want of a page: a note and a Sketchbook can be pinned too.)
+            Button("Pin or Unpin Tab") { perform(.pinTab) }
+                .keyboardShortcut(key(.pinTab))
             Button("Back to Pinned URL") { AereAppController.shared.currentBrowser?.backToPinnedURL() }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             Button("Mute or Unmute Tab") { AereAppController.shared.currentBrowser?.toggleMute() }
