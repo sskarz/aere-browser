@@ -63,12 +63,18 @@ enum DownloadRows {
         return parts.joined(separator: " · ")
     }
 
-    /// What × and ⌫ do: the file goes along while it is the one that was saved.
-    static func removeLabel(_ item: DownloadItem) -> String { DownloadCenter.file(of: item) == .same ? "Move to Trash" : "Remove from List" }
+    /// What takes a download away: its file goes along while it is the one that was saved. What the words promised holds: a file
+    /// that is back in its place since stays.
+    private static func remove(_ item: DownloadItem, actions: LibraryActions) -> (takesFile: Bool, label: String, run: () -> Void) {
+        DownloadCenter.file(of: item) == .same
+            ? (true, "Move to Trash", { actions.removeDownload(item) })
+            : (false, "Remove from List", { actions.takeDownloadOffList(item) })
+    }
 
     static func row(_ item: DownloadItem, actions: LibraryActions) -> LibraryRowView {
         let id = item.id.uuidString
         var buttons: [LibraryRowView.ButtonSpec] = []
+        let remove = Self.remove(item, actions: actions)
         switch item.status {
         case .inProgress, .paused:
             // (Decisions 2026-12-13) Pause (running) / Resume (paused) beside Cancel.
@@ -93,10 +99,7 @@ enum DownloadRows {
             buttons.append(.init(glyph: .folder, identifier: "aere.libraryRevealButton.downloads.\(id)", label: "Show in Finder") {
                 actions.revealDownload(item)
             })
-            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: removeLabel(item),
-                                 removesAtOnce: true) {
-                actions.removeDownload(item)
-            })
+            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: remove.label, removesAtOnce: true, action: remove.run))
         default:
             // (Decisions 2026-12-13) A failed download that can be asked for again offers Try Again.
             if item.canRetry {
@@ -104,10 +107,7 @@ enum DownloadRows {
                     actions.retryDownload(item)
                 })
             }
-            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: removeLabel(item),
-                                 removesAtOnce: true) {
-                actions.removeDownload(item)
-            })
+            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: remove.label, removesAtOnce: true, action: remove.run))
         }
         let finished = item.status == .finished
         let row = LibraryRowView(identifier: rowPrefix + id, title: item.displayName, detail: detail(item),
@@ -145,9 +145,9 @@ enum DownloadRows {
         if item.status.isActive { own.append(.action(.init("Cancel Download", id("cancel")) { actions.cancelDownload(item) })) }
         var menu = ItemMenu(open: [.init("Open", id("open"), isEnabled: finished) { actions.openDownload(item) }], own: own)
         if !item.status.isActive {
-            let takesFile = DownloadCenter.file(of: item) == .same
-            if takesFile { menu.delete.append(.init("Remove from List Only", id("removeOnly")) { actions.takeDownloadOffList(item) }) }
-            menu.delete.append(.init(removeLabel(item), id(takesFile ? "trash" : "remove")) { actions.removeDownload(item) })
+            let remove = Self.remove(item, actions: actions)
+            if remove.takesFile { menu.delete.append(.init("Remove from List Only", id("removeOnly")) { actions.takeDownloadOffList(item) }) }
+            menu.delete.append(.init(remove.label, id(remove.takesFile ? "trash" : "remove"), remove.run))
         }
         return menu.build()
     }

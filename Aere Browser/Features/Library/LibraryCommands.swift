@@ -471,11 +471,13 @@ extension BrowserWindowController {
     private func removeDownload(_ item: DownloadItem, keepsFile: Bool = false, card: (any DownloadListCard)?) {
         let file = DownloadCenter.file(of: item)
         let isTrashing = file == .same && !keepsFile
-        let removed = "Removed “\(item.displayName)” from the list"
+        // (Its ending says what it is, and the line's end what became of it.)
+        let whole = item.displayName, name = whole.count > 40 ? "\(whole.prefix(28))…\(whole.suffix(11))" : whole
+        let removed = "Removed “\(name)” from the list"
         let message = switch file {
         case .never: removed
-        case .gone: "\(removed). Its file wasn’t there any more."
-        case .same where isTrashing: "Moved “\(item.displayName)” to the Trash"
+        case .gone: "\(removed). Its file wasn’t found."
+        case .same where isTrashing: "Moved “\(name)” to the Trash"
         case .other where !keepsFile: "\(removed). Its file has changed, so it stays."
         case .same, .other: "\(removed). The file stays."
         }
