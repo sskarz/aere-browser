@@ -21,6 +21,8 @@ public nonisolated enum PhonePageRules {
 
     /// `isTouched`: it came from the person's own press. A page can't call up other apps by itself, and neither can a frame in it.
     public static func answer(for url: URL?, isTouched: Bool) -> Answer {
+        // `window.open('')`: a window the page writes into itself, as many receipts are printed.
+        if let url, url.absoluteString.isEmpty { return .load }
         guard let url, let scheme = url.scheme?.lowercased(), !never.contains(scheme) else { return .refuse }
         if web.contains(scheme) { return .load }
         return isTouched ? .ask(url) : .refuse

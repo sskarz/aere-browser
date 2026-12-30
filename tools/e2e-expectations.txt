@@ -13,7 +13,7 @@
 # [quarantined]  skipped in every run unless --include-quarantined or named exactly with -only-testing; MUST have an
 #                expiry, and an expired quarantine fails the run
 # [nightly]      skipped unless --nightly (long or heavy tests that don't need to gate every merge)
-# [premerge]     always part of tools/e2e.sh --premerge (the rest of its 3 minutes goes to the tests nearest the change);
+# [premerge]     always part of tools/e2e.sh --premerge (the rest of its time goes to the tests nearest the change);
 #                the reason names the bug class. Keep it to about 25 quick tests: every second here is one less there
 # [release]      tools/e2e.sh --release-checks: real public websites, before a release. Keep it to about 10; they skip
 #                in every other run

@@ -2,7 +2,7 @@
 //  PageText.swift
 //  Aere Browser (iPhone)
 //
-//  How large a site's text is, and a page as a PDF or on paper.
+//  How large a site's text is, and a page as a PDF. (On paper: PagePrinting.swift.)
 //
 
 import AereBrowserKit
@@ -75,20 +75,6 @@ extension TabPage {
         web.createPDF(configuration: WKPDFConfiguration()) { [weak self] result in
             turnBack()
             guard case .success(let data) = result, self?.keepFile(data, named: name) == true else { return self?.say("This page can\u{2019}t be saved") ?? () }
-        }
-    }
-
-    /// Once the menu is gone: while the page still gets its room back, WebKit prints a long one as empty sheets.
-    func printPage() {
-        Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(600))
-            guard let web = self?.web, web.window != nil else { return }
-            let printer = UIPrintInteractionController.shared, info = UIPrintInfo.printInfo()
-            info.jobName = web.title ?? ""
-            info.outputType = .general
-            printer.printInfo = info
-            printer.printFormatter = web.viewPrintFormatter()
-            printer.present(animated: true)
         }
     }
 }
