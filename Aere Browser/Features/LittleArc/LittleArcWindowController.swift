@@ -79,7 +79,7 @@ final class LittleArcPanel: NSPanel {
 
     /// (Basics) ⌘← and ⌘→ the page had no use for.
     override func keyDown(with event: NSEvent) {
-        guard firstResponder is AereWebView, let step = BrowserWindow.historyStep(for: event) else { return super.keyDown(with: event) }
+        guard BrowserWindow.isAtPage(firstResponder), let step = BrowserWindow.historyStep(for: event) else { return super.keyDown(with: event) }
         if !event.isARepeat { onPageKey?(step) }
     }
 

@@ -438,8 +438,13 @@ extension BrowserShellE2ETests {
         let offered = await waitUntil { (self.driver.findView(identifier: "aere.navBackButton", in: window) as? ScribbleIconButton)?.isEnabled == true }
         XCTAssertTrue(offered)
         XCTAssertEqual(browser.historyMenu(back: true)?.items.map(\.title), ["Basics 1"])
-        _ = browser.perform(.back)
+        let atCard = await waitUntil { window.firstResponder is NSButton }
+        XCTAssertTrue(atCard, "Try Again has the keyboard")
+        driver.pressKey("\u{F702}", keyCode: 123, modifiers: [.command, .function, .numericPad], in: window)
         XCTAssertNil(tab.state.navigationFailure)
+        let web = try webView(of: tab)
+        let atPage = await waitUntil { window.firstResponder === web }
+        XCTAssertTrue(atPage, "The page has the keyboard again")
         XCTAssertEqual(tab.state.shownURL, page)
         XCTAssertFalse(tab.state.offersBack)
         let text = try await evaluateJavaScript("document.title", in: webView(of: tab)) as? String

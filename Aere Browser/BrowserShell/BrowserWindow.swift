@@ -176,7 +176,7 @@ final class BrowserWindow: NSWindow {
     /// (Basics) ⌘← and ⌘→ go back and forward, as in every browser. They move the caret in a text field, so they are no
     /// shortcuts of the window: a page sees the key first, and only one it had no use for arrives here.
     override func keyDown(with event: NSEvent) {
-        if firstResponder is AereWebView, let step = Self.historyStep(for: event) {
+        if Self.isAtPage(firstResponder), let step = Self.historyStep(for: event) {
             if !event.isARepeat, shortcutHandler?.perform(step) == true { keyObserver?(step) }
             return
         }
@@ -195,6 +195,14 @@ final class BrowserWindow: NSWindow {
         guard let tab = (responder as? AereWebView)?.tab, tab.state.isLoading else { return false }
         tab.stopLoading()
         return true
+    }
+
+    /// The page has the focus, or a button of the card over it ("Try Again"), which takes it.
+    static func isAtPage(_ responder: NSResponder?) -> Bool {
+        if responder is AereWebView { return true }
+        var view = (responder as? NSButton)?.superview
+        while let above = view, !(above is TabNoticeView) { view = above.superview }
+        return view != nil
     }
 
     static func historyStep(for event: NSEvent) -> BrowserShortcut? {
