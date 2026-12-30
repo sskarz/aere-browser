@@ -434,7 +434,8 @@ extension BrowserShellE2ETests {
 
         // Back is the way to the page under the card, though it is the tab's first one.
         XCTAssertFalse(tab.state.canGoBack)
-        let offered = await waitUntil { (self.driver.findView(identifier: "aere.navBackButton", in: browser.window) as? NSControl)?.isEnabled == true }
+        let window = try XCTUnwrap(browser.window)
+        let offered = await waitUntil { (self.driver.findView(identifier: "aere.navBackButton", in: window) as? ScribbleIconButton)?.isEnabled == true }
         XCTAssertTrue(offered)
         XCTAssertEqual(browser.historyMenu(back: true)?.items.map(\.title), ["Basics 1"])
         _ = browser.perform(.back)
