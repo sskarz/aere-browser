@@ -32,6 +32,9 @@ final class MacScreen {
 
     private init() {}
 
+    /// (Tests) What macOS lets Aere do, instead of asking it.
+    static var systemForTests: (shows: Bool, presses: Bool)?
+
     /// macOS asks the person at this Mac, once: right after they allowed a device, not when it comes.
     static func askSystem() { if !AereLaunchOptions.current.isXCTestHost, !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() } }
 

@@ -73,7 +73,7 @@ public final class PhoneScreen {
             }
             wantsControl.toggle()
         case .notAllowedThere:
-            gate.problem = "macOS doesn\u{2019}t let Aere press for you there yet. Allow it on \(link.name), in System Settings, Privacy & Security, Accessibility."
+            gate.problem = "macOS doesn\u{2019}t let Aere press for you there yet. Allow it on \(link.name), in Aere\u{2019}s Settings, Your Machines."
         case .off:
             wantsControl = true
             guard !isAsked, link.grants?.grants.has(.control) == false else { return }

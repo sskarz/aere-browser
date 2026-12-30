@@ -55,7 +55,7 @@ nonisolated final class ScreenCamera: NSObject, SCStreamOutput, SCStreamDelegate
     /// (Tests) What there is to see instead of this Mac's screen, which nobody's test run may look at.
     @MainActor static var drawn: (@Sendable (RemoteScreenSize) -> CVPixelBuffer?)?
     /// macOS lets Aere see the screen.
-    @MainActor static var isAllowed: Bool { drawn != nil || CGPreflightScreenCaptureAccess() }
+    @MainActor static var isAllowed: Bool { MacScreen.systemForTests.map(\.shows) ?? (drawn != nil || CGPreflightScreenCaptureAccess()) }
 
     // MARK: On and off
 

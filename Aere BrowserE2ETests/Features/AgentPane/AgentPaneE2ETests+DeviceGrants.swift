@@ -328,6 +328,48 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(reach.problem, .notAllowed)
     }
 
+    /// What macOS still keeps back stands in Your Machines, with the way there, one after the other, and goes when it is allowed.
+    func testSettingsSayWhatMacOSKeepsBack() async throws {
+        let (window, reach) = try await grantsRig()
+        let grants = RemoteHostGrants.shared, device = reach.phone.identity.id
+        var opened: [String] = []
+        RemoteGuideLinks.onOpen = { opened.append($0.absoluteString) }
+        MacScreen.systemForTests = (false, false)
+        addTeardownBlock { MainActor.assumeIsolated {
+            RemoteGuideLinks.onOpen = nil
+            MacScreen.systemForTests = nil
+        } }
+        let page = RemoteSettingsView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 900))
+        try XCTUnwrap(window.contentView).addSubview(page)
+        addTeardownBlock { MainActor.assumeIsolated { page.removeFromSuperview() } }
+        page.refresh()
+        XCTAssertTrue(page.systemRow.isHidden, "nobody may see it")
+
+        grants.set(.init(terminal: true), for: device)
+        page.refresh()
+        XCTAssertTrue(page.systemRow.isHidden, "a terminal needs nothing of macOS")
+
+        grants.set(.init(screen: .control), for: device)
+        page.refresh()
+        XCTAssertFalse(page.systemRow.isHidden)
+        try press("aere.settings.machines.system.open", window)
+        XCTAssertTrue(opened.last?.hasSuffix("Privacy_ScreenCapture") == true, "\(opened)")
+
+        MacScreen.systemForTests = (true, false)
+        page.refresh()
+        XCTAssertFalse(page.systemRow.isHidden)
+        try press("aere.settings.machines.system.open", window)
+        XCTAssertTrue(opened.last?.hasSuffix("Privacy_Accessibility") == true, "\(opened)")
+
+        grants.set(.init(screen: .look), for: device)
+        page.refresh()
+        XCTAssertTrue(page.systemRow.isHidden, "to look it needs no more")
+        grants.set(.init(screen: .control), for: device)
+        MacScreen.systemForTests = (true, true)
+        page.refresh()
+        XCTAssertTrue(page.systemRow.isHidden)
+    }
+
     /// One device's yes is its own, and stays when another's changes; a device that was removed has none when it is back.
     func testAYesIsForOneDeviceUntilItIsRemoved() async throws {
         let (_, reach) = try await grantsRig()

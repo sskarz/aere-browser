@@ -21,6 +21,7 @@ final class ScreenHands {
 
     /// macOS lets Aere press for somebody (Privacy & Security, Accessibility).
     static var isAllowed: Bool {
+        if let system = MacScreen.systemForTests { return system.presses }
         // (Looked up at every word: macOS is asked once a second.)
         let now = ProcessInfo.processInfo.systemUptime
         if let known, now - known.at < 1 { return known.isAllowed }

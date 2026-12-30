@@ -14,6 +14,7 @@
 //    `aere.settings.machines.looking`                         nothing found yet, or why nothing can be
 //    `aere.settings.machines.notThere`                        "It Doesn't Show Up…": what to check; `.tailscale`, `.address`, `.phone`
 //    `aere.settings.machines.device.<n>`, `.remove.<n>`       a device that only opens this Mac: an iPhone, or one connected over SSH
+//    `aere.settings.machines.system`, `….open`            macOS keeps back what a device may (hidden else)
 //    `aere.settings.machines.grant.<n>`, `….<n>.terminal.On`  what each device may do here besides the projects
 //    `aere.settings.machines.asks`                            Touch ID before another Mac's terminal opens here
 //
@@ -49,6 +50,8 @@ final class RemoteSettingsView: SettingsFormView {
     /// Whose rows these are. Nil: not made yet.
     private var granted: [String]?
     private var asksRow: SettingsRowView!
+    /// macOS keeps back what the person here allowed a device.
+    private(set) var systemRow: SettingsRowView!
     private var observers: [NSObjectProtocol] = []
     private var windowObservers: [NSObjectProtocol] = []
 
@@ -67,6 +70,10 @@ final class RemoteSettingsView: SettingsFormView {
             .flat("Turn On", identifier: "aere.settings.machines.looking.help", target: self, action: #selector(lookingPressed)) as ScribbleNSButton,
         ], leading: lookingSpinner)
         ScribbleLabels.identify(lookingRow, "aere.settings.machines.looking")
+        systemRow = SettingsRowView(rowID: "aere.settings.machines.system", label: "", notes: [SettingsText.note("Switch on Aere Browser there.")], controls: [
+            .flat("Open System Settings", identifier: "aere.settings.machines.system.open", target: self, action: #selector(systemPressed)) as ScribbleNSButton,
+        ])
+        ScribbleLabels.identify(systemRow, "aere.settings.machines.system")
         helpGroup = SettingsGroupView("If another device doesn\u{2019}t show up", helpRows())
         helpGroup.isHidden = true
         problemGroup.isHidden = true
@@ -131,7 +138,11 @@ final class RemoteSettingsView: SettingsFormView {
                          NSWindow.didDeminiaturizeNotification, NSWindow.willCloseNotification] {
                 let isClosing = name == NSWindow.willCloseNotification
                 windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.followWindow(isClosing: isClosing) }
+                    MainActor.assumeIsolated {
+                        self?.followWindow(isClosing: isClosing)
+                        // (Back from System Settings.)
+                        if name == NSWindow.didBecomeKeyNotification { self?.refresh() }
+                    }
                 })
             }
         }
@@ -523,7 +534,7 @@ final class RemoteSettingsView: SettingsFormView {
                 return SettingsRowView(rowID: id, label: device.name, notes: [SettingsText.note("")], controls: pickers,
                                        leading: RemoteMachineIconView(device.isPhone ? .phone : RemoteMachineKind(named: device.name)))
             }
-            grantsGroup.setBlocks(grantRows + [asksRow])
+            grantsGroup.setBlocks(grantRows + [systemRow, asksRow])
         }
         for (row, device) in zip(grantRows, list) {
             row.label.stringValue = device.name
@@ -533,6 +544,24 @@ final class RemoteSettingsView: SettingsFormView {
             row.controls.forEach { ($0 as? RemoteGrantPicker)?.show(grants) }
             row.needsLayout = true
         }
+        let missing = missing
+        systemRow.isHidden = missing == nil
+        systemRow.label.stringValue = missing == .control ? "macOS doesn\u{2019}t let Aere use the pointer and keys yet" : "macOS doesn\u{2019}t let Aere show this screen yet"
+        systemRow.needsLayout = true
+    }
+
+    /// What macOS doesn't let Aere do for a device that may do it: first the picture, then the hands.
+    private var missing: RemoteScreenGrant? {
+        let grants = granted?.map { RemoteHostGrants.shared.grants(of: $0).screen } ?? []
+        if grants.contains(where: { $0 != .off }), !ScreenCamera.isAllowed { return .look }
+        return grants.contains(.control) && !ScreenHands.isAllowed ? .control : nil
+    }
+
+    @objc private func systemPressed() {
+        guard let missing else { return refresh() }
+        // (Asked, Aere stands in the list there.)
+        if missing == .look { MacScreen.askSystem() } else { ScreenHands.askSystem() }
+        RemoteGuideLinks.openPrivacy(missing == .look ? "ScreenCapture" : "Accessibility")
     }
 
     // MARK: Devices that only open this Mac

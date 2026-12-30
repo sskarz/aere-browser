@@ -158,7 +158,7 @@ public final class RemoteScreenSight {
         case .off, .live: ("", nil, false)
         case .coming, .away(.broken): ("", nil, true)
         case .away(.locked): ("\(name) is locked.", nil, false)
-        case .away(.notAllowedThere): ("macOS doesn\u{2019}t show Aere this screen yet. Allow it on \(name), in System Settings, Privacy & Security.", nil, false)
+        case .away(.notAllowedThere): ("macOS doesn\u{2019}t show Aere this screen yet. Allow it on \(name), in Aere\u{2019}s Settings, Your Machines.", nil, false)
         case .away(.noDisplay): ("No display is on at \(name).", nil, false)
         case .stopped: ("It was stopped on \(name).", "Try Again", false)
         case .full: ("Two other devices see this screen now.", "Try Again", false)

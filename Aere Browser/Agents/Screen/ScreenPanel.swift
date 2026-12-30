@@ -229,7 +229,7 @@ final class ScreenPanel: FlippedDrawnView {
         case .on:
             wantsControl.toggle()
             follow()
-        case .notAllowedThere: onNotice?("macOS doesn\u{2019}t let Aere press for you there yet. Allow it on \(name), in System Settings, Privacy & Security, Accessibility.")
+        case .notAllowedThere: onNotice?("macOS doesn\u{2019}t let Aere press for you there yet. Allow it on \(name), in Aere\u{2019}s Settings, Your Machines.")
         case .off:
             wantsControl = true
             access.ask(.control) { [weak self] problem in self?.onNotice?(problem ?? "Allow it on \(name).") }
