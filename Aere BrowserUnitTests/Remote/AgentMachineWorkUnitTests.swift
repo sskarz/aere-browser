@@ -225,7 +225,11 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         work.set(.always, for: mac.id)
         work.set(.never, for: mac.id)
         let chat = makeChat()
-        try await Task.sleep(for: .milliseconds(300))
+        // The Keychain's steps go one after another: once a third is through, the two before it are.
+        let areThrough = expectation(description: "the words before it")
+        RemoteWorkWord.give("another-host") { areThrough.fulfill() }
+        await fulfillment(of: [areThrough], timeout: 5)
+        RemoteWorkWord.takeBack("another-host")
         XCTAssertEqual(RemoteMachines.shared.machine(mac.id).map(work.rule), .never)
         ssh(chat)
         XCTAssertEqual(heard, ["The person doesn\u{2019}t let agents work on Mac mini."])
@@ -298,11 +302,13 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
 
     /// Between that Mac's first words and the moment the helper has the socket, nothing is lost, nor that it was all.
     func testNothingIsLostBeforeTheHelperHasIt() async throws {
+        let isAllSaid = expectation(description: "that Mac's words are here")
         mac.says(.always)
         mac.there.onOpen = { end, _ in
             end.send(Data("a".utf8))
             end.send(Data("b".utf8))
             end.finish()
+            DispatchQueue.main.async { isAllSaid.fulfill() }
             return nil
         }
         let chat = makeChat()
@@ -310,7 +316,7 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         work.open(mac.id.uuidString, for: chat, run: UUID(), command: nil) { opened = try? $0.get() }
         let isOpen = await waitUntil { opened != nil }
         XCTAssertTrue(isOpen)
-        try await Task.sleep(for: .milliseconds(50))
+        await fulfillment(of: [isAllSaid], timeout: 5)
         var ends: [Int32] = [0, 0]
         XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends), 0)
         let helper = ends[1]
