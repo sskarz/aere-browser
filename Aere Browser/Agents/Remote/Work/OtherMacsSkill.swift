@@ -2,32 +2,35 @@
 //  OtherMacsSkill.swift
 //  Aere Browser
 //
-//  (Agents on other machines, 2026-12-30) What `AgentMachineWork.line` says, for the one agent that shows its model neither a server's
-//  instructions nor its tools, only what skills there are: Antigravity. Without it one looked for the other Mac on the network and in the
-//  person's own `ssh` files. It is there while a Mac lets agents in, as `~/.aere/ssh` is, and gone with the last one. The names aren't in it:
-//  they change, and `~/.aere/ssh` says them.
+//  (Agents on other machines, 2026-12-30) What `AgentMachineWork.line` says, for the agents that don't show their model a server's
+//  instructions by themselves. Antigravity shows it only what skills there are: without this one it looked for the other Mac on the network
+//  and in the person's own `ssh` files. Codex shows Aere's words only once its model has looked for tools, and of a skill often no more than
+//  its name: so the name says what it is for. Without it Codex answered about the wrong Mac. It is there while a Mac lets agents in, as
+//  `~/.aere/ssh` is, and gone with the last one. The Macs' names aren't in it: they change, and `~/.aere/ssh` says them.
 //
 
 import AereAgentKit
 import Foundation
 
 nonisolated enum OtherMacsSkill {
-    static let folderName = "aere-other-macs"
+    static let folderName = "aere-ssh-to-other-computers"
     static let file = AereSkillFile(name: folderName, text: text)
-    static let agents: [AgentPaneAgentKind] = [.antigravity]
+    static let agents: [AgentPaneAgentKind] = [.antigravity, .codex]
 
     static let text = """
     ---
-    name: aere-other-macs
-    description: The person's other Macs, by ssh, from a chat in Aere. For a request about another of their computers ("run it on Mac mini"). `~/.aere/ssh <name> "command"` is set up and is the way there; the network and the person's own ssh settings know nothing of it.
+    name: aere-ssh-to-other-computers
+    description: The person has other computers, and commands in this chat run on this one only. For a request that names another one ("on the Mac mini", "on my MacBook Air") or means one. From a chat in Aere, `~/.aere/ssh <name> "command"` runs a command on it.
     ---
 
     # The person's other Macs
 
+    This chat's commands run on one Mac. `sw_vers`, `df` or a file written here say and change nothing on the others.
+
     - `~/.aere/ssh mac-mini "npm test"` runs a command there, as the person. Names are in small letters with dashes: "Mac mini" is `mac-mini`. A name it doesn't know, `~/.aere/ssh list`, is answered with those it knows.
     - `scp -S ~/.aere/ssh` and `rsync -e ~/.aere/ssh` work too.
+    - It reaches Aere through a socket on this Mac. A command sandbox keeps it from that, so it works only outside of one, from the first call on.
     - Aere asks the person once in each chat. The command waits for their answer, for 90 seconds; a later answer comes as a message.
-    - It reaches Aere through a socket on this Mac. In a sandbox that allows none it says so, and works outside of it.
 
     """
 

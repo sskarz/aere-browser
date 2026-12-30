@@ -15,8 +15,9 @@ port, no new tool, and nothing of the agent's or the person's own `ssh` is chang
 ## What an agent sees
 
 One line at the end of its instructions (`AgentMachineWork.line`), only while the person has such a Mac: which there are, and how a command
-looks. Antigravity shows its model no server's instructions, only what skills there are, so there it is a skill (`OtherMacsSkill`, 70 tokens),
-written when a chat with it starts and removed with the last such Mac. The line stays the same while a Mac is away, so that instructions an agent keeps don't change with every lost line. What goes wrong is said on
+looks. Two agents don't show that to their model by themselves, so they get a skill (`OtherMacsSkill`), written when a chat starts and removed
+with the last such Mac: Antigravity shows only what skills there are, and Codex shows Aere's words only once its model has looked for tools, and
+of a skill often no more than its name, so the name says what it is for. The line stays the same while a Mac is away, so that instructions an agent keeps don't change with every lost line. What goes wrong is said on
 `ssh`'s own error output, as what is so: no answer yet, a no, not connected. After a no, or no answer for 90 seconds, `ssh` ends; an answer that
 comes later reaches the agent as a message that says it is from Aere. A name that isn't known is answered with those that are.
 

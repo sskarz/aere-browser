@@ -7353,9 +7353,9 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 
 ### 2521. An agent that wasn't told of the other Mac went looking for it (2026-12-30)
 - **Area:** Agents on another Mac
-- **Symptom:** Asked to check something on the other Mac, Antigravity looked on the network and in the person's own `ssh` files.
-- **Root Cause:** The line about it was only in Aere's MCP server's instructions. Antigravity shows its model none of those (2326).
+- **Symptom:** Asked to check something on the other Mac, Antigravity looked on the network and in the person's own `ssh` files. Codex took this Mac for the other one: twice it answered with this Mac's numbers, twice it tried to write the file here.
+- **Root Cause:** The line about it was only in Aere's MCP server's instructions. Antigravity shows its model none of those (2326). Codex shows them only once its model has looked for tools, and of a skill often no more than its name.
 - **Files / Symbols:** `OtherMacsSkill`, `AgentMachineWork.line`, `HelperMachine`.
-- **Fix / Mitigation:** For Antigravity alone it is a skill, there only while such a Mac is. And in a sandbox `ssh` says that the sandbox is in the way: "Aere isn't open" had sent Codex to the person.
-- **Verification:** `AgentMachineWorkUnitTests.testAntigravityHasItAsASkillWhileThereIsOne`.
+- **Fix / Mitigation:** For these two it is a skill, there only while such a Mac is, and its name says what it is for (`aere-ssh-to-other-computers`). And in a sandbox `ssh` says that the sandbox is in the way: "Aere isn't open" had sent Codex to the person.
+- **Verification:** `AgentMachineWorkUnitTests.testAntigravityAndCodexHaveItAsASkillWhileThereIsOne`.
 - **Lesson:** What every agent has to know is tried with each of them, by a request in plain words.

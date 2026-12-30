@@ -338,18 +338,22 @@ final class AgentMachineWorkUnitTests: AereUnitTestCase {
         XCTAssertNil(work.name(ofAlias: "virtual-mac-2"))
     }
 
-    /// Antigravity shows its model only what skills there are.
-    func testAntigravityHasItAsASkillWhileThereIsOne() async throws {
+    /// Antigravity shows its model only what skills there are, and Codex their names.
+    func testAntigravityAndCodexHaveItAsASkillWhileThereIsOne() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-skill-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
-        let file = home.appendingPathComponent(".gemini/skills/aere-other-macs/SKILL.md")
-        OtherMacsSkill.install(for: .codex, home: home)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".agents").path))
-        OtherMacsSkill.install(for: .antigravity, home: home)
-        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), OtherMacsSkill.text)
+        OtherMacsSkill.install(for: .claude, home: home)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path), [])
+        for (kind, folder) in [(AgentPaneAgentKind.antigravity, ".gemini"), (.codex, ".agents")] {
+            let file = home.appendingPathComponent("\(folder)/skills/aere-ssh-to-other-computers/SKILL.md")
+            OtherMacsSkill.install(for: kind, home: home)
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), OtherMacsSkill.text)
+        }
         OtherMacsSkill.remove(home: home)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path))
+        for folder in [".gemini", ".agents"] {
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("\(folder)/skills").path), [])
+        }
         let description = try XCTUnwrap(OtherMacsSkill.text.components(separatedBy: "\n").first { $0.hasPrefix("description: ") })
         XCTAssertLessThanOrEqual(description.count, ProjectSkill.maxDescriptionCharacters)
         // YAML: nothing in it reads as another key.

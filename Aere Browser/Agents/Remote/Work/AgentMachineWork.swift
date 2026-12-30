@@ -147,7 +147,7 @@ final class AgentMachineWork {
     /// One line, and only where there is such a machine: what is so, and nothing to do about it.
     static func line(_ aliases: [String], program: String) -> String? {
         guard let first = aliases.first else { return nil }
-        return "The person's other Macs, by ssh: \(aliases.prefix(5).joined(separator: ", ")). For example `\(program) \(first) \"command\"`; scp -S and rsync -e take \(program) too."
+        return "The person's other Macs, by ssh: \(aliases.prefix(5).joined(separator: ", ")). For example `\(program) \(first) \"command\"`; scp -S and rsync -e take \(program) too. A command sandbox keeps it from reaching Aere: it works outside of one."
     }
 
     var line: String? { written == nil ? nil : Self.line(known.map(\.alias), program: Self.shownProgram) }
