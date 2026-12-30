@@ -135,11 +135,7 @@ final class RemoteProjectView: FlippedDrawnView {
             self.onHelp?(help, machine)
         }
         followThisMac()
-<<<<<<< HEAD
-        [coordinator, list, thread, banner, stamp, chatLogo, nameLabel, machineChip, machineIcon, folderButton, threadsButton, terminalButton, screenTab, terminalTab, zoomButton, displaysButton, controlButton, fullButton, backButton, threadLogo, threadLabel, terminal].forEach(addSubview)
-=======
-        [coordinator, list, thread, banner, stamp, chatLogo, nameLabel, machineChip, worksChip, threadWorksChip, machineIcon, folderButton, threadsButton, terminalButton, backButton, threadLogo, threadLabel, terminal].forEach(addSubview)
->>>>>>> origin/main
+        [coordinator, list, thread, banner, stamp, chatLogo, nameLabel, machineChip, worksChip, threadWorksChip, machineIcon, folderButton, threadsButton, terminalButton, screenTab, terminalTab, zoomButton, displaysButton, controlButton, fullButton, backButton, threadLogo, threadLabel, terminal].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

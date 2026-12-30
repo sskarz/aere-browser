@@ -51,15 +51,12 @@ final class RemoteSettingsView: SettingsFormView {
     /// Whose rows these are. Nil: not made yet.
     private var granted: [String]?
     private var asksRow: SettingsRowView!
-<<<<<<< HEAD
     /// macOS keeps back what the person here allowed a device.
     private(set) var systemRow: SettingsRowView!
-=======
     private let workGroup = SettingsGroupView("Agents may work on", [])
     /// Made anew when there are other machines.
     private(set) var workSet = SettingsRowSet()
     private var worked: [String]?
->>>>>>> origin/main
     private var observers: [NSObjectProtocol] = []
     private var windowObservers: [NSObjectProtocol] = []
 
@@ -85,13 +82,8 @@ final class RemoteSettingsView: SettingsFormView {
         helpGroup = SettingsGroupView("If another device doesn\u{2019}t show up", helpRows())
         helpGroup.isHidden = true
         problemGroup.isHidden = true
-<<<<<<< HEAD
         asksRow = rowSet.row(SettingsRowSpec(label: "Touch ID to open another Mac\u{2019}s screen or terminal", control: .toggle(identifier: "aere.settings.machines.asks", isOn: { RemoteUnlock.isOn }, set: { [weak self] in RemoteUnlock.set($0) { self?.refresh() } })))
-        setGroups([thisMacGroup, pairingGroup, problemGroup, machinesGroup, foundGroup, helpGroup, devicesGroup, grantsGroup])
-=======
-        asksRow = rowSet.row(SettingsRowSpec(label: "Touch ID to open another Mac\u{2019}s terminal", control: .toggle(identifier: "aere.settings.machines.asks", isOn: { RemoteUnlock.isOn }, set: { [weak self] in RemoteUnlock.set($0) { self?.refresh() } })))
         setGroups([thisMacGroup, pairingGroup, problemGroup, machinesGroup, foundGroup, helpGroup, devicesGroup, workGroup, grantsGroup])
->>>>>>> origin/main
         let center = NotificationCenter.default
         for name in [RemoteMachines.didChange, RemoteHost.didChange, RemotePairing.didChange, RemoteNearbyFinder.didChange, AereSettings.agentsEnabledDidChange] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -584,6 +576,9 @@ final class RemoteSettingsView: SettingsFormView {
         (RemoteWorkRule.ask.rawValue, "Ask in each chat"), (RemoteWorkRule.always.rawValue, "Always"), (RemoteWorkRule.never.rawValue, "Never"),
     ]
 
+    /// A device that uses this screen may only take it back: more is the person's at this Mac.
+    private static func picked(_ choice: String) -> RemoteWorkRule? { RemoteWorkRule(rawValue: choice).flatMap { $0 == .never || ScreenHands.isPersonHere ? $0 : nil } }
+
     private func refreshWork() {
         let isOn = AereSettings.shared.agentsEnabled
         // (Agents reach a Linux machine by the person's own `ssh`.)
@@ -599,7 +594,7 @@ final class RemoteSettingsView: SettingsFormView {
             if letsIn {
                 rows.append(workSet.row(SettingsRowSpec(
                     label: "This Mac", control: .menu(identifier: "aere.settings.machines.agents.this", choices: Self.workRules, selected: { RemoteHostWork.shared.rule.rawValue },
-                                                      set: { RemoteWorkRule(rawValue: $0).map(RemoteHostWork.shared.set) }),
+                                                      set: { Self.picked($0).map(RemoteHostWork.shared.set) }),
                     notes: [SettingsNote { "For the agents on your other Macs." }])))
             }
             for (index, machine) in list.enumerated() {
@@ -607,7 +602,7 @@ final class RemoteSettingsView: SettingsFormView {
                 rows.append(workSet.row(SettingsRowSpec(
                     label: machine.name, control: .menu(identifier: "aere.settings.machines.agents.\(index)", choices: Self.workRules, selected: {
                         RemoteMachines.shared.machine(id).map { AgentMachineWork.shared.rule(for: $0).rawValue } ?? RemoteWorkRule.ask.rawValue
-                    }, set: { choice in RemoteWorkRule(rawValue: choice).map { AgentMachineWork.shared.set($0, for: id) } }))))
+                    }, set: { choice in Self.picked(choice).map { AgentMachineWork.shared.set($0, for: id) } }))))
             }
             workGroup.setBlocks(rows)
         }

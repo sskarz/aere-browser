@@ -407,16 +407,12 @@ final class RemoteHostConnection {
         case .terminal:
             guard let opening = RemoteWire.read(RemoteTerminalOpening.self, from: Data(what.utf8)) else { return .refused }
             if let problem = MacTerminals.shared.open(opening, on: end, for: device) { return problem }
-<<<<<<< HEAD
         case .screen:
             guard let opening = RemoteWire.read(RemoteScreenOpening.self, from: Data(what.utf8)), let name = host?.devices.first(where: { $0.id == device })?.name else { return .refused }
             if let problem = MacScreen.shared.open(opening, on: end, for: device, name: name) { return problem }
-=======
-        case .screen: return .refused
         case .ssh:
             guard let opening = RemoteWire.read(RemoteWorkOpening.self, from: Data(what.utf8)) else { return .refused }
             return RemoteHostWork.shared.open(opening, on: end, for: device)
->>>>>>> origin/main
         }
         // After this message is done with: it writes the list of devices.
         DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.host?.isUsed(by: device) } }
