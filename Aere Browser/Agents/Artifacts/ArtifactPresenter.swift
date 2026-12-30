@@ -147,6 +147,11 @@ final class ArtifactPresenterWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
+    // (Page Up and Page Down come this way, and the page would keep them.)
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        onKey?(event) == true || super.performKeyEquivalent(with: event)
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, onKey?(event) == true { return }
         super.sendEvent(event)

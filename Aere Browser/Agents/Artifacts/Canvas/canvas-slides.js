@@ -17,12 +17,16 @@
   const at = () => it.design.frames.findIndex((frame) => frame.id === it.slide);
   it.slideAt = () => it.design.frames[at()] ?? null;
   /// The slide that is shown is one there is: where it went, the one that took its place.
-  let place = 0;
+  let place = 0, stood = null;
   it.keepSlide = () => {
     const { frames } = it.design;
-    if (!it.isSlides() || !frames.length) { it.slide = null; return; }
+    if (!it.isSlides() || !frames.length) { it.slide = null; stood = null; return; }
     if (at() < 0) it.slide = frames[Math.min(place, frames.length - 1)].id;
     place = at();
+    // (Another place in the row, after an undo or in a newer version: the view goes along.)
+    const { x } = frames[place];
+    if (stood !== null) it.x -= (x - stood) * it.zoom;
+    stood = x;
   };
 
   /// Shows slide `id`. What was picked on another one isn't any more.
@@ -49,6 +53,8 @@
     place = at();
     it.show(true);
     it.fit();
+    // (Its number is another now, and so are its words in the message box.)
+    if (it.pick) it.setPick(it.pick);
   };
 
   /// A new slide after the one that is shown, looking like it: its styles and its paper, with a heading to type over.
@@ -131,7 +137,8 @@
       thumbs.set(frame.id, thumb);
     }
     const { el, page, small } = thumb, isOn = frame.id === it.slide, text = it.files[frame.file], count = it.comments.filter((comment) => comment.frame === frame.id).length;
-    if (rail.children[k] !== el) rail.insertBefore(el, rail.children[k] ?? null);
+    // (A frame that is put elsewhere in the page loads anew, empty: it is drawn again.)
+    if (rail.children[k] !== el) { rail.insertBefore(el, rail.children[k] ?? null); page.view?.remove(); page.view = null; thumb.shown = null; }
     thumb.number.textContent = String(k + 1);
     el.dataset.id = `slide.${k + 1}`;
     el.setAttribute('aria-label', `Slide ${k + 1}, ${frame.name}`);

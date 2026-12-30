@@ -118,11 +118,11 @@ final class ArtifactDocEditsUnitTests: AereUnitTestCase {
         XCTAssertTrue(ready)
         let canvas = try XCTUnwrap(view.surface.canvas)
         var isEditable = false
-        for _ in 0..<100 where !isEditable {
-            isEditable = try await canvas.view.evaluateJavaScript("document.querySelector('main.doc').isContentEditable", contentWorld: .page) as? Bool ?? false
-            if !isEditable { try await Task.sleep(for: .milliseconds(20)) }
+        let isOpen = await waitUntil {
+            canvas.view.evaluateJavaScript("document.querySelector('main.doc').isContentEditable", in: nil, in: .page) { isEditable = (try? $0.get()) as? Bool ?? false }
+            return isEditable
         }
-        XCTAssertTrue(isEditable)
+        XCTAssertTrue(isOpen)
         canvas.call("""
         const words = document.querySelector('main.doc p').firstChild;
         getSelection().setBaseAndExtent(words, words.length, words, words.length);

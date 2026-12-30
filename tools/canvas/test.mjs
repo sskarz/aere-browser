@@ -721,6 +721,17 @@ test('slides: new, doubled, moved, deleted, and back', async (lab) => {
   assert.deepEqual(await order(), ['start.html', 'sold.html', 'prices.html', 'who.html']);
   await lab.press('slide.2');
   assert.equal((await lab.picked()).name, 'Slide 2', 'a press after a drag still counts');
+
+  // Its number, its place in view and the small pictures go along with a move, and with its undo.
+  const left = () => lab.js(() => Math.round(canvas.pages.get(canvas.slide).el.getBoundingClientRect().left)), stood = await left();
+  const drawn = () => lab.js(() => [...document.querySelectorAll('.thumb')].every((el) => el.querySelector('iframe')?.contentDocument?.body?.innerText.trim()));
+  await lab.drag(await middle(2), [to[0], to[1] + 120]);
+  assert.equal((await lab.picked()).name, 'Slide 4');
+  assert.equal(await left(), stood);
+  await lab.page.waitForTimeout(100);
+  assert.ok(await drawn(), 'no small picture is empty');
+  await lab.key(`${command}+z`);
+  assert.equal(await left(), stood, 'still in sight');
 }, talk);
 
 test('slides: words change in the strip, a comment goes to its slide, and a new state keeps it', async (lab) => {

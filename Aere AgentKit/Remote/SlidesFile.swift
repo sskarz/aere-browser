@@ -93,8 +93,10 @@ nonisolated public enum SlidesFile {
         for (k, slide) in slides.enumerated() {
             let number = k + 1
             zip.add("ppt/media/image\(number).png", slide.picture)
-            add("ppt/slides/_rels/slide\(number).xml.rels", relations([("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"), ("rId2", "image", "../media/image\(number).png")]))
-            add("ppt/slides/slide\(number).xml", #"<p:sld \#(spaces)><p:cSld name="\#(escape(slide.name))"><p:bg><p:bgPr><a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="rId2"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg><p:spTree>\#(group)"#
+            // (Quick Look keeps pictures by this name alone: under one name, every slide would have the first one's.)
+            let picture = "rId\(number + 1)"
+            add("ppt/slides/_rels/slide\(number).xml.rels", relations([("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"), (picture, "image", "../media/image\(number).png")]))
+            add("ppt/slides/slide\(number).xml", #"<p:sld \#(spaces)><p:cSld name="\#(escape(slide.name))"><p:bg><p:bgPr><a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="\#(picture)"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg><p:spTree>\#(group)"#
                 + slide.words.enumerated().map { box($0.element, id: $0.offset + 2) }.joined() + "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>")
         }
         return zip.end()

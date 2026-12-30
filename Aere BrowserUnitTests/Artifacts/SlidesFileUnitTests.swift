@@ -58,6 +58,8 @@ final class SlidesFileUnitTests: XCTestCase {
             }
         }
         let slide = String(decoding: try XCTUnwrap(all["ppt/slides/slide1.xml"]), as: UTF8.self)
+        XCTAssertTrue(slide.contains(#"r:embed="rId2""#))
+        XCTAssertTrue(String(decoding: try XCTUnwrap(all["ppt/slides/slide2.xml"]), as: UTF8.self).contains(#"r:embed="rId3""#), "a name of its own, for Quick Look")
         XCTAssertTrue(slide.contains("<a:t>Tea &amp; &lt;kettles&gt;</a:t>"))
         XCTAssertTrue(slide.contains(#"sz="5100" b="1""#) && slide.contains(#"spc="-102""#) && slide.contains(#"<a:srgbClr val="12443F"><a:alpha val="50000"/>"#))
         XCTAssertTrue(slide.contains(#"<a:off x="762000" y="685800"/>"#) && slide.contains(#"algn="ctr""#) && slide.contains(#"wrap="none""#))
