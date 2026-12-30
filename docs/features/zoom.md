@@ -53,7 +53,7 @@ American key at that place, ⌘], which is Forward, and a Swedish or Danish one 
 - **New rows and cards must do the same**, in `restyle()` or `resize()`, or their text is cut at 150 %. `ZoomUnitTests` measures the
   common ones.
 - The column grows with the text, so a line keeps its number of words until the window is full.
-- The new chat's page grows too: its heading, the folder and Recent.
+- The new chat's page grows too: its heading and Recent.
 - **Not scaled:** buttons, menus ("/" as well), the message box's choices, the header and the lines of other agents at work. They are the window's.
 - Chats on another Mac (`RemoteChatView`) are drawn the same way.
 

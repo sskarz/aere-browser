@@ -140,16 +140,15 @@ final class ZoomUnitTests: AereUnitTestCase {
         }
     }
 
-    /// The new chat's page and the line under the box grow with the chat, and come back.
+    /// The new chat’s page grows with the chat, and comes back.
     func testTheNewChatsPageGrows() {
-        let empty = AgentPaneEmptyView(frame: .zero), hero = ProjectEmptyHeroView(frame: .zero), line = AgentPaneFolderLine(frame: .zero)
+        let empty = AgentPaneEmptyView(frame: .zero), hero = ProjectEmptyHeroView(frame: .zero)
         let recent = AgentPaneRecentList(frame: .zero)
         recent.show([AgentPaneRecentItem(kind: .codex, title: "Old", state: "Today", target: .open(ObjectIdentifier(self)))], projectName: nil)
-        line.content = .init(folder: "docs", detail: "", mode: nil)
         func measures() -> [CGFloat] {
-            [empty.preferredHeight(width: 700), hero.preferredHeight, line.height, line.folderButton.textWidth, recent.height(forRows: 1)]
+            [empty.preferredHeight(width: 700), hero.preferredHeight, recent.height(forRows: 1)]
         }
-        func scale(_ scale: CGFloat) { (empty.scale, hero.scale, line.scale, recent.scale) = (scale, scale, scale, scale) }
+        func scale(_ scale: CGFloat) { (empty.scale, hero.scale, recent.scale) = (scale, scale, scale) }
         let usual = measures()
         scale(2)
         for (large, before) in zip(measures(), usual) { XCTAssertGreaterThan(large, before * 1.7) }

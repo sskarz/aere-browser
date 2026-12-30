@@ -62,7 +62,7 @@ extension AgentPaneE2ETests {
         if !controller.isAgentPaneOpen { XCTAssertTrue(panePressShortcut(in: window)) }
         try await panePickAgent(.claude, window: window)
         if panes.nextWorkplace.folder != project {
-            panes.chooseFolder()
+            panePickFolder(controller)
             _ = await waitUntil(timeout: 10) { !panes.workplacePickerIsChecking && panes.nextWorkplace.folder != nil }
         }
         XCTAssertEqual(panes.nextWorkplace.mode, .ownCopy)
@@ -122,7 +122,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(second.workplace.mode, .ownCopy)
         XCTAssertEqual(second.workplace.copy?.path, copy.path, "its copy is made again where it was")
         XCTAssertTrue(FileManager.default.fileExists(atPath: copy.appendingPathComponent("README.md").path))
-        XCTAssertEqual(pane.folderContent, .init(folder: "shop · own copy", detail: "shop · own copy · \(second.workplace.branch ?? "-")"))
+        XCTAssertEqual(try paneFolders(of: controller), ["shop"])
         XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, sessionID, "still the last chat")
         try await paneSend("stream again", controller: controller, window: window)
         let answered = await paneWaitTurn(controller, timeout: 10)

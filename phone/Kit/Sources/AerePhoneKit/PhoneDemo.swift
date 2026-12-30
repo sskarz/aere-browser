@@ -97,7 +97,13 @@ public final class PhoneDemo: @unchecked Sendable {
         return PhoneMacs([mac], world: PhoneWorld(keys: keys, name: "iPhone") { _, _ in Line(demo) })
     }
 
-    private init() { streams = Self.chats().mapValues { RemoteStream($0) } }
+    private init() {
+        streams = Self.chats().mapValues { chat in
+            var chat = chat
+            if chat.state.folders == nil { chat.state.folders = [] }
+            return RemoteStream(chat)
+        }
+    }
 
     // MARK: What is on it
 
@@ -142,6 +148,12 @@ public final class PhoneDemo: @unchecked Sendable {
 
     private static func folder(_ path: String) -> RemoteFolders.Folder {
         .init(path: home + "/" + path, name: path.split(separator: "/").last.map(String.init) ?? path, isGit: git.contains(path) ? true : nil)
+    }
+
+    /// `path`: whole.
+    private static func inChat(_ path: String, ownCopy: Bool? = nil, waits: Bool = false, isFirst: Bool = false) -> RemoteChatFolder {
+        let folder = folder(String(path.dropFirst(home.count + 1))), isGit = folder.isGit == true
+        return RemoteChatFolder(path: path, name: folder.name, ownCopy: isGit ? ownCopy ?? true : nil, isOpen: isGit && !isFirst ? true : nil, waits: waits ? true : nil, isFirst: isFirst ? true : nil)
     }
 
     /// `new`: made from the phone.
@@ -206,6 +218,7 @@ public final class PhoneDemo: @unchecked Sendable {
         func inFolder(_ folder: String, _ chat: RemoteChat) -> RemoteChat {
             var chat = chat
             chat.state.folder = folder
+            chat.state.folders = [Self.inChat(RemoteFolderLook.whole(folder, home: home), ownCopy: false, isFirst: true)]
             return chat
         }
         return [
@@ -281,7 +294,7 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true, pluginAgents: PhoneDemoPlugins.agents)
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true, takesFolders: true, pluginAgents: PhoneDemoPlugins.agents)
     }
 
     // MARK: Another agent
@@ -573,6 +586,17 @@ public final class PhoneDemo: @unchecked Sendable {
             picked[chat] = options
             sayOptions(of: chat)
             done(press)
+        case .chatFolder(let press, let chat, let path, let change):
+            done(press)
+            self.change(chat) { one in
+                var folders = one.state.folders ?? []
+                switch change {
+                case .add: if !folders.contains(where: { $0.path == path }) { folders.append(Self.inChat(path, waits: one.state.status == "working")) }
+                case .remove: folders.removeAll { $0.path == path && $0.isFirst != true }
+                case .ownCopy(let isOwn): if let index = folders.firstIndex(where: { $0.path == path && $0.isOpen == true }) { folders[index].ownCopy = isOwn }
+                }
+                one.state.folders = folders
+            }
         case .send(let press, let project, let chat, let text, let files, let next):
             done(press)
             if let next, let chat { handOn(chat, to: next) }
@@ -674,7 +698,9 @@ public final class PhoneDemo: @unchecked Sendable {
                 if setup?.ownCopy == true { state.isOwnCopy = true }
             }
             let before = setup?.goesOnFrom.flatMap { streams[$0]?.chat }
-            if let before { (state.title, state.folder, state.isOwnCopy) = (before.state.title, before.state.folder, before.state.isOwnCopy) }
+            let first = folder.map { RemoteFolderLook.whole($0, home: Self.home) }
+            state.folders = (first.map { [Self.inChat($0, ownCopy: setup?.ownCopy, isFirst: true)] } ?? []) + (setup?.folders ?? []).map { Self.inChat($0.path, ownCopy: $0.ownCopy) }
+            if let before { (state.title, state.folder, state.isOwnCopy, state.folders) = (before.state.title, before.state.folder, before.state.isOwnCopy, before.state.folders) }
             let options = (usual[state.agent] ?? []).map { option in
                 var option = option
                 if let value = setup?.picks[option.id], option.takes(value) { option.value = value }
@@ -857,6 +883,14 @@ public final class PhoneDemo: @unchecked Sendable {
     private func change(_ id: UUID, _ body: (inout RemoteChat) -> Void) {
         guard var next = streams[id]?.chat else { return }
         body(&next)
+        // Its answer is done: what waited is in.
+        if next.state.status != "working", let folders = next.state.folders {
+            next.state.folders = folders.map { folder in
+                var folder = folder
+                folder.waits = nil
+                return folder
+            }
+        }
         if let change = streams[id]?.update(to: next) { line?.send(.changed(change)) }
         sayProjects()
     }

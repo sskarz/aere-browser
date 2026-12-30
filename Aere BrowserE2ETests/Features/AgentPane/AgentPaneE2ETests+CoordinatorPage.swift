@@ -483,7 +483,7 @@ extension AgentPaneE2ETests {
         let panes = controller.agentPaneController
         if !panes.isOpen { XCTAssertTrue(panePressShortcut(in: window)) }
         _ = await waitUntil(timeout: 8) { panes.chat?.isNewChat == true && panes.chat?.phase == .ready }
-        panes.chooseFolder()
+        panePickFolder(controller)
         _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready && panes.chat?.workplace.folder?.lastPathComponent == "Picked Folder" }
         let box = try XCTUnwrap(panes.chat)
         XCTAssertEqual(box.workplace.folder?.lastPathComponent, "Picked Folder")
@@ -495,7 +495,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { panes.chat === box }
         XCTAssertTrue(panes.chat === box)
         XCTAssertEqual(panes.nextWorkplace.folder?.standardizedFileURL, folder.standardizedFileURL)
-        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Picked Folder")
+        XCTAssertEqual(try paneFolders(of: controller), ["Picked Folder"])
     }
 
     /// A new chat beside the page in `folder`, with the project's page a ⌘J away.
@@ -508,7 +508,7 @@ extension AgentPaneE2ETests {
         let panes = controller.agentPaneController
         if !panes.isOpen { XCTAssertTrue(panePressShortcut(in: window)) }
         _ = await waitUntil(timeout: 8) { panes.chat?.isNewChat == true && panes.chat?.phase == .ready }
-        panes.chooseFolder()
+        panePickFolder(controller)
         let works = await waitUntil(timeout: 20) { panes.chat?.phase == .ready && panes.chat?.workplace.folder != nil }
         XCTAssertTrue(works, "\(String(describing: panes.chat?.workplace))")
         return (controller, window, space)
@@ -527,13 +527,13 @@ extension AgentPaneE2ETests {
         controller.setProjectSide(.tabs)
         _ = await waitUntil(timeout: 8) { panes.chat === box }
         XCTAssertEqual(try paneView(controller).composer.string, "Plan the trip")
-        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Picked Folder")
+        XCTAssertEqual(try paneFolders(of: controller), ["Picked Folder"])
 
         panes.setNextFolder(nil)
         _ = await waitUntil(timeout: 8) { panes.chat !== box && panes.chat?.phase == .ready }
         XCTAssertFalse(panes.chat === box)
         XCTAssertNil(panes.chat?.workplace.folder)
-        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Add folder")
+        XCTAssertEqual(try paneFolders(of: controller), [])
         XCTAssertEqual(try paneView(controller).composer.string, "Plan the trip")
     }
 
@@ -581,7 +581,7 @@ extension AgentPaneE2ETests {
         }
         controller.newPlainChat()
         _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready && panes.chat?.projectSpaceID == nil }
-        panes.chooseFolder()
+        panePickFolder(controller)
         _ = await waitUntil(timeout: 8) { worksInFolder() }
         try XCTUnwrap(panes.chat).attachments.add(data: Data("notes".utf8), name: "notes.txt", mimeType: "text/plain")
 

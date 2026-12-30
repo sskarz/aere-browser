@@ -19,9 +19,9 @@ enum Setup: Hashable {
     case who
     /// What it may do by itself.
     case mode
-    case mac, folder
-    /// The agent works in a copy of its own, or in the person's files.
-    case own
+    case mac
+    /// The one a new project begins in. A chat's are in `add`.
+    case folder
     /// Where a chat runs can't be changed: a new one there instead.
     case again
     /// How full a chat is, and what is left of its agent's plan.
@@ -164,12 +164,11 @@ struct SetupChips<Mark: View>: View {
 
 // MARK: - Below the box
 
-/// Where it runs: the Mac, the folder, and whose files.
+/// Where it runs: the Mac, and a new project's folder. (A chat's folders are behind the + in the box.)
 struct WhereLine: View {
     let link: PhoneLink?
+    var takesFolder = false
     var folder: RemoteFolders.Folder?
-    /// Nil: there is nothing to choose.
-    var isOwnCopy: Bool?
     /// The next new chat: all of it can be picked.
     var isNew = false
     /// The chat it is about. Nil: a new one.
@@ -191,23 +190,13 @@ struct WhereLine: View {
                 .accessibilityLabel("On \(link.name)\(link.isOn ? "" : link.trouble == nil ? ", connecting" : ", away")")
                 // A long name, or large letters, share the room with the folder's: "fern" was only "f". A short one stays whole.
                 .layoutPriority(link.name.count > 12 || textSize > .xLarge ? 0 : 1)
-                if folder != nil || (isNew && link.takesPicks) {
-                    part(isNew ? .folder : .again, hint: isNew ? "Picks the folder it works in" : "Offers a new chat here") {
+                if takesFolder, folder != nil || link.takesPicks {
+                    part(.folder, hint: "Picks the folder it works in") {
                         PenMark(.folder, side: 16, weight: 2.4)
                         Text(verbatim: folder?.name ?? "Add folder").truncationMode(.middle)
                     }
                     .foregroundStyle(folder == nil ? Color.inkSoft : .ink)
                     .id(folder?.path)
-                    .transition(.opacity)
-                }
-                if folder != nil, let isOwnCopy {
-                    part(isNew ? .own : .again, hint: isNew ? "Picks whose files it changes" : "Offers a new chat here") {
-                        PenMark(isOwnCopy ? .copy : .here, side: 16, weight: 2.4)
-                        if !isTight { Text(isOwnCopy ? "Own copy" : "Your files").contentTransition(.opacity) }
-                    }
-                    .foregroundStyle(Color.ink)
-                    .accessibilityLabel(isOwnCopy ? "Own copy" : "Your files")
-                    .layoutPriority(1)
                     .transition(.opacity)
                 }
                 if pay != nil || showsUsage { Spacer(minLength: 0) }
@@ -222,7 +211,7 @@ struct WhereLine: View {
                 }
                 if let chat, showsUsage {
                     // Where the names need the room the ring says it alone.
-                    UsageButton(link: link, chat: chat, hasWords: textSize <= .xLarge && width > (folder != nil && isOwnCopy != nil ? 390 : 300) + (folder != nil && pay != nil ? 60 : 0), setup: $setup).fixedSize().transition(.opacity)
+                    UsageButton(link: link, chat: chat, hasWords: textSize <= .xLarge && width > 300, setup: $setup).fixedSize().transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -231,7 +220,6 @@ struct WhereLine: View {
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .animation(.fade, value: link.id)
             .animation(.fade, value: folder)
-            .animation(.fade, value: isOwnCopy)
             .animation(.fade, value: showsUsage)
             .animation(.fade, value: pay)
         }
@@ -242,9 +230,6 @@ struct WhereLine: View {
         guard let link, let chat, app.nextAgent(of: chat) == nil else { return nil }
         return link.options(in: chat)?.pay
     }
-
-    /// Large letters on a narrow phone, or what pays beside it: the names of the Mac and the folder need the room, and the symbol says whose files.
-    private var isTight: Bool { textSize > .xLarge && width < 480 || pay != nil && width < 430 }
 
     /// Something is known of it.
     private var showsUsage: Bool {
@@ -287,6 +272,9 @@ struct SetupCard: View {
         case option(String)
         /// `path` nil: where to begin.
         case folder(path: String?, name: String)
+        /// The chat's folders and those it could have, then one of its own.
+        case folders
+        case mine(path: String, name: String)
     }
     @State private var deep: [Deep] = []
     @State private var isGoingBack = false
@@ -301,6 +289,9 @@ struct SetupCard: View {
     @State private var headTall: CGFloat = 0
     /// Whether there was a folder to go without when one was taken: the list stays as it is until the card is gone.
     @State private var hadFolder: Bool?
+    /// Given to the project from here: it says so itself a moment later.
+    @State private var joined: Set<String> = []
+    @State private var joinProblem: String?
     /// A mode in which the agent never asks was pressed.
     @State private var warning: FreeMode?
     @FocusState private var hasKeyboard: Bool
@@ -374,7 +365,9 @@ struct SetupCard: View {
         .onChange(of: setup) { if setup == asks { hadFolder = nil } }
         .warns(of: $warning)
         // Asked again when that Mac is back.
-        .task(id: "\(link?.isOn == true) \(folderOnScreen ?? "")") { if asks == .folder { await look(in: folderOnScreen) } }
+        .task(id: "\(link?.isOn == true) \(placeOnScreen ?? "-")") { if let place = placeOnScreen { await look(in: place.isEmpty ? nil : place) } }
+        // Taken out of the chat on its Mac, while its page is open here.
+        .onChange(of: chatFolders.map(\.path)) { _, paths in if case .mine(let path, _)? = deep.last, next == deep, !paths.contains(path) { back() } }
         // (The words that look for a command are written in the box.)
         .accessibilityAddTraits(asks == .commands ? [] : .isModal)
         .accessibilityAction(.escape) { if deep.isEmpty { setup = nil } else { back() } }
@@ -395,7 +388,7 @@ struct SetupCard: View {
                     }
                     // Not beside what is typed: that would read as if it took the one that was found.
                     if case .folder(let path?, let name)? = deep.last, wanted.isEmpty {
-                        Button("Choose") { take(RemoteFolders.Folder(path: path, name: name, isGit: isGit(path))) }.buttonStyle(.inkSmall).accessibilityLabel("Choose \(name)").transition(.inTurn)
+                        Button("Choose") { choose(RemoteFolders.Folder(path: path, name: name, isGit: isGit(path))) }.buttonStyle(.inkSmall).accessibilityLabel("Choose \(name)").transition(.inTurn)
                     }
                 }
                 .padding(.leading, deep.isEmpty ? 16 : 5)
@@ -411,7 +404,7 @@ struct SetupCard: View {
     private var search: some View {
         let isModel = if case .option(let id)? = deep.last { options.first { $0.id == id }?.kind == "model" } else { false }
         // A folder's name needs the room, and the mark says the rest.
-        let here = deep.last.map(name(of:)), hint = isModel ? "Search models" : here ?? "Search folders", said = isModel ? hint : here.map { "Search \($0)" } ?? hint
+        let here = deep.last == .folders ? nil : deep.last.map(name(of:)), hint = isModel ? "Search models" : here ?? "Search folders", said = isModel ? hint : here.map { "Search \($0)" } ?? hint
         return HStack(spacing: 8) {
             PenMark(.search, side: 17).soft()
             TextField(hint, text: $words, prompt: Text(verbatim: hint).foregroundStyle(Color.inkSoft)).focused($hasKeyboard).accessibilityLabel(said).submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -425,14 +418,17 @@ struct SetupCard: View {
         switch deep.last {
         case .option(let id)?: (options.first { $0.id == id }?.offered.count ?? 0) > 9
         case .folder(let path, _)?: (looks[path ?? ""]??.folders.count ?? 0) > 9
-        case nil: asks == .folder
+        case .folders?: takesFolders
+        case .mine?: false
+        case nil: asks == .folder && (box == .newProject || takesFolders)
         }
     }
 
     private func name(of page: Deep) -> String {
         switch page {
         case .option(let id): options.first { $0.id == id }?.name ?? ""
-        case .folder(_, let name): name
+        case .folder(_, let name), .mine(_, let name): name
+        case .folders: "Folder"
         }
     }
 
@@ -451,6 +447,15 @@ struct SetupCard: View {
     }
 
     private var folderOnScreen: String? { if case .folder(let path, _)? = deep.last { path } else { nil } }
+    /// What its Mac is asked for: "" where to begin. Nil: nothing.
+    private var placeOnScreen: String? {
+        switch deep.last {
+        case .folder(let path, _)?: path ?? ""
+        case .folders?: takesFolders ? "" : nil
+        case .option?, .mine?: nil
+        case nil: asks == .folder ? "" : nil
+        }
+    }
 
     /// The tick is seen before the card goes.
     private func close() {
@@ -466,6 +471,8 @@ struct SetupCard: View {
         switch deep.last {
         case .option(let id)?: if let option = options.first(where: { $0.id == id }) { if option.kind == "mode" { modes(of: option) } else { choices(of: option) } }
         case .folder(let path, _)?: folders(in: path)
+        case .folders?: ofChat
+        case .mine(let path, _)?: if let folder = chatFolders.first(where: { $0.path == path }) { mine(folder) }
         case nil:
             switch asks {
             case .add: add
@@ -477,8 +484,7 @@ struct SetupCard: View {
                 }
                 if let chat, to == nil, let problem = link?.pickProblem(in: chat) { Text(verbatim: problem).font(.footnote).foregroundStyle(Color.signal).padding(9).transition(.opacity) }
             case .mac: macs
-            case .folder: places
-            case .own: own
+            case .folder: if box == .newProject { places } else { ofChat }
             case .usage: if let link, let chat { UsageOfChat(link: link, chat: chat) }
             case .commands: commands
             case .steps: if let link, let chat { StepsOfChat(steps: link.chats[chat]?.state.steps ?? []) }
@@ -511,6 +517,9 @@ struct SetupCard: View {
                 }
             }
             .disabled(app.room(in: box) == 0)
+        }
+        if takesFolders || !chatFolders.isEmpty {
+            Button { go(.folders) } label: { deeper("Folder", note: chatFolders.isEmpty ? nil : "\(chatFolders.count)") { PenMark(.folder, side: 21) } }.buttonStyle(.pressRow)
         }
         if !app.offeredCommands(in: box).isEmpty {
             // (A command is the beginning of a message.)
@@ -724,15 +733,158 @@ struct SetupCard: View {
         }
     }
 
-    private var own: some View {
-        ForEach([true, false], id: \.self) { isOwn in
-            row(isOwn ? "Own copy" : "Your files", note: isOwn ? "You merge it" : "Changes them", isPicked: app.takesOwnCopy == isOwn) { PenMark(isOwn ? .copy : .here, side: 21) } action: {
-                app.message.ownCopy = nil
-                app.ownsCopy = isOwn
-                close()
+    // MARK: A chat's folders
+
+    private var chatFolders: [RemoteChatFolder] { chat.flatMap { link?.folders(in: $0) } ?? app.folders(in: box) }
+
+    /// Folders come and go now.
+    private var takesFolders: Bool {
+        guard let link else { return false }
+        if let chat { return link.changesFolders(in: chat) }
+        return switch box {
+        case .new: link.takesPicks && app.addressee(in: box).map { if case .agent = $0 { true } else { false } } != false
+        case .thread: link.takesFolders && link.takesPicks
+        case .newProject, .chat: false
+        }
+    }
+
+    private enum FolderLine: Identifiable {
+        case mine(RemoteChatFolder), rule, other(RemoteFolders.Folder)
+        var id: String {
+            switch self {
+            case .mine(let folder): folder.path
+            case .rule: "-"
+            case .other(let folder): folder.path
             }
         }
     }
+
+    /// Its own first, then those used last there. What is typed looks through all of them.
+    private var folderLines: [FolderLine] {
+        let own = chatFolders, start = looks[""] ?? nil, recent = start?.recent ?? []
+        let mine = own.filter { isWanted($0.name) }.map { FolderLine.mine($0) }
+        var others: [RemoteFolders.Folder] = []
+        if takesFolders {
+            others = (recent + (wanted.isEmpty ? [] : (start?.folders ?? []).filter { folder in !recent.contains { $0.path == folder.path } }))
+                .filter { folder in isWanted(folder.name) && !own.contains { $0.path == folder.path } }
+            if wanted.isEmpty { others = Array(others.prefix(6)) }
+        }
+        return mine + (mine.isEmpty || others.isEmpty ? [] : [.rule]) + others.map { .other($0) }
+    }
+
+    private var ofChat: some View {
+        let lines = folderLines, hasStart = (looks[""] ?? nil) != nil
+        return VStack(alignment: .leading, spacing: 0) {
+            // A folder that is taken in or let go runs to its new place.
+            ForEach(lines) { line in
+                switch line {
+                case .mine(let folder): Button { go(.mine(path: folder.path, name: folder.name)) } label: { own(folder) }.buttonStyle(.pressRow)
+                case .rule: Rectangle().fill(Color.line).frame(height: 1.5).padding(.horizontal, 9).padding(.vertical, 5).transition(.opacity)
+                case .other(let folder): row(folder.name, isPicked: false) { PenMark(.folder, side: 21) } action: { add(folder) }.transition(.opacity)
+                }
+            }
+            if takesFolders, let link {
+                if !hasStart { folders(in: nil) }
+                else if wanted.isEmpty { Button { go(.folder(path: nil, name: link.name)) } label: { deeper("On \(link.name)") { MacMark(link: link, side: 26, hasLamp: false) } }.buttonStyle(.pressRow) }
+                else if lines.isEmpty { nothing("Nothing found") }
+            }
+            folderProblem
+        }
+        .animation(Feel.quiet.moving(isCalm) ?? .fade, value: chatFolders)
+    }
+
+    @ViewBuilder private var folderProblem: some View {
+        if let problem = joinProblem ?? chat.flatMap({ link?.pickProblem(in: $0) }) { Text(verbatim: problem).font(.footnote).foregroundStyle(Color.signal).padding(9).transition(.opacity) }
+    }
+
+    /// Dashed while it waits for the agent's answer to end, then ticked.
+    private func own(_ folder: RemoteChatFolder) -> some View {
+        let waits = folder.waits == true
+        return deeper(folder.name, note: folder.ownCopy.map { $0 ? "Own copy" : "Your files" }) {
+            ZStack {
+                PenDrawing(data: PenIcon.folder.rawValue, box: CGSize(width: 24, height: 24)).stroke(style: .init(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [3, 4])).frame(width: 21, height: 21).opacity(waits ? 1 : 0)
+                DrawnTick(isOn: !waits, side: 20)
+            }
+        }
+        .foregroundStyle(waits ? Color.inkSoft : .ink)
+        .accessibilityLabel(folder.name)
+        .accessibilityValue([waits ? "Waits for the answer" : nil, folder.ownCopy.map { $0 ? "Own copy" : "Your files" }].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(.isSelected)
+    }
+
+    /// One of them. The one a chat began in stays.
+    @ViewBuilder private func mine(_ folder: RemoteChatFolder) -> some View {
+        let isOpen = folder.isOpen == true && (chat == nil || takesFolders)
+        if isOpen {
+            ForEach([true, false], id: \.self) { isOwn in
+                row(isOwn ? "Own copy" : "Your files", note: isOwn ? "You merge it" : "Changes them", isPicked: folder.ownCopy == isOwn) { PenMark(isOwn ? .copy : .here, side: 21) } action: {
+                    if let chat { link?.change(folder, .ownCopy(isOwn), in: chat) } else { app.setOwnCopy(isOwn, of: folder.path, in: box) }
+                }
+            }
+        }
+        if folder.isFirst == true {
+            row("New chat here", isPicked: false) { PenMark(.write, side: 21) } action: {
+                setup = nil
+                if let link { app.newChat(on: link, like: chat) }
+            }
+        } else if takesFolders {
+            if isOpen { Rectangle().fill(Color.line).frame(height: 1.5).padding(.horizontal, 9).padding(.vertical, 5) }
+            if let link, let project, folder.isInProject != true, !joined.contains(folder.path) {
+                row("Add to \(project.name)", isPicked: false) { PenMark(.stack, side: 21) } action: { join(folder, to: project.id, on: link) }.transition(.opacity)
+            }
+            row("Remove", isPicked: false) { PenMark(.close, side: 21) } action: {
+                turn(to: folderRoot, isBack: true)
+                // Its page goes with what is on it, and in the list it is seen to go.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { if let chat { link?.change(folder, .remove, in: chat) } else { app.remove(folder: folder.path, in: box) } }
+                }
+            }
+        }
+        folderProblem
+    }
+
+    /// The one its chat or new thread is in, where folders can be given to it from here.
+    private var project: RemoteProject? {
+        guard let link, link.setsUpProjects else { return nil }
+        return switch box {
+        case .thread(_, let project), .chat(_, let project, _): link.project(project)
+        case .new, .newProject: nil
+        }
+    }
+
+    private func join(_ folder: RemoteChatFolder, to project: UUID, on link: PhoneLink) {
+        joinProblem = nil
+        withAnimation(.fade) { _ = joined.insert(folder.path) }
+        Task {
+            var problem = await link.change(folder: folder.path, of: project, .add)
+            // As in the chat: its threads each get a copy of their own, or share it.
+            if problem == nil, let isOwn = folder.ownCopy { problem = await link.change(folder: folder.path, of: project, .ownCopy(isOwn)) }
+            if let problem { withAnimation(.fade) { (joinProblem, _) = (problem, joined.remove(folder.path)) } }
+        }
+    }
+
+    /// The page with all of them, wherever the card was opened.
+    private var folderRoot: [Deep] { asks == .folder ? [] : [.folders] }
+
+    private func add(_ folder: RemoteFolders.Folder) {
+        guard let link else { return }
+        joinProblem = nil
+        withAnimation(Feel.quiet.moving(isCalm) ?? .fade) {
+            // (Whether it gets its own copy is up to that Mac, as for a folder picked there.)
+            if let chat { link.change(RemoteChatFolder(path: folder.path, name: folder.name), .add, in: chat) } else { app.add(folder, on: link, in: box) }
+            words = ""
+        }
+    }
+
+    /// The folder whose page is open.
+    private func choose(_ folder: RemoteFolders.Folder) {
+        if box == .newProject { return take(folder) }
+        turn(to: folderRoot, isBack: true)
+        add(folder)
+    }
+
+    // MARK: A new project's folder
 
     /// The folders used last, and the way to all others.
     @ViewBuilder private var places: some View {
@@ -834,10 +986,11 @@ struct SetupCard: View {
         .accessibilityAddTraits(isPicked ? .isSelected : [])
     }
 
-    private func deeper(_ name: String, @ViewBuilder mark: () -> some View) -> some View {
+    private func deeper(_ name: String, note: String? = nil, @ViewBuilder mark: () -> some View) -> some View {
         HStack(spacing: 12) {
             mark().frame(minWidth: 28)
             Text(verbatim: name).bold().lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+            if let note { Text(verbatim: note).font(.small).soft().contentTransition(.opacity).transition(.opacity) }
             PenMark(.next, side: 13, weight: 2.8).soft()
         }
         .padding(.horizontal, 9)
@@ -1040,7 +1193,6 @@ private struct WithSetupCard: ViewModifier {
         case .who, .mac, .again: 0.12
         case .mode: 0.4
         case .folder: 0.45
-        case .own: 0.75
         case .usage: 0.94
         }
     }
