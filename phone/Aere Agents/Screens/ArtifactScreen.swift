@@ -97,7 +97,7 @@ struct ArtifactScreen: View {
         let last = pages.last, isLatest = version == one.about?.version, isStuck = last?.isBroken == true && last?.isThere == false
         // (The canvas of the newest stays, whatever comes: it is told.)
         guard isStuck || (last?.design.map { $0.isLatest && isLatest } != true && last?.version != version) else { return }
-        guard let new = ArtifactPage(one, about, version, design: about.kind == "design" ? PhoneDesign(link, one, of: project, version: version, isLatest: isLatest) : nil) else { return }
+        guard let new = ArtifactPage(one, about, version, design: ArtifactRules.isDesign(about.kind) || about.isTypedIn == true ? PhoneDesign(link, one, of: project, version: version, isLatest: isLatest) : nil) else { return }
         new.design?.onProblem = { [app] in app.editProblem = $0 }
         new.design?.onPlay = { [weak new] frame in if let new { play(frame, of: one, on: new) } }
         pages = pages.filter(\.isThere).suffix(1) + [new]
@@ -160,9 +160,9 @@ struct ArtifactScreen: View {
 
     private func shares(_ one: PhoneArtifact) -> [HoldAct] {
         guard let about = pages.last(where: \.isThere)?.about, let file = about.file else { return [] }
-        if about.kind == "design" {
+        if ArtifactRules.isDesign(about.kind) {
             guard link.changesDesigns else { return [] }
-            return [("PDF", "pdf"), ("PNG", "png"), ("ZIP", "zip")].map { name, ending in
+            return [about.kind == ArtifactRules.slides ? ("PowerPoint", "pptx") : ("PNG", "png"), ("PDF", "pdf"), ("ZIP", "zip")].map { name, ending in
                 HoldAct(name: name, icon: .file) {
                     share(one, ending) { page in
                         await page.settled()
@@ -198,11 +198,15 @@ final class ArtifactPage: NSObject, Identifiable {
     /// Of a design's canvas the one it shows by now.
     var version: Int { design?.version ?? first }
     private let first: Int
-    /// A design's canvas. Nil: anything else, also a frame of one that is played.
+    /// A design's canvas, or the page of a doc that is typed in. Nil: anything else, also a frame of a design that is played.
     let design: PhoneDesign?
     /// A frame that is played, and what its links may lead to.
     @ObservationIgnored private let frames: [ArtifactDesign.Frame]
     var isPlayed: Bool { !frames.isEmpty }
+    /// Slides, shown one after another. Which one is on screen (`frames`), and how often it was touched.
+    var isSlides: Bool { isPlayed && about.kind == ArtifactRules.slides }
+    private(set) var shown = 0
+    private(set) var touches = 0
     /// As it was when this version was the newest.
     let about: RemoteArtifact
     /// It is drawn.
@@ -228,6 +232,7 @@ final class ArtifactPage: NSObject, Identifiable {
     init?(_ artifact: PhoneArtifact, _ about: RemoteArtifact, _ version: Int, playing frame: ArtifactDesign.Frame, of frames: [ArtifactDesign.Frame]) {
         guard let url = ArtifactRules.url(artifact.id, version: version, file: frame.file) else { return nil }
         (self.artifact, self.about, self.first, self.url, self.design, self.frames) = (artifact, about, version, url, nil, frames)
+        shown = frames.firstIndex { $0.id == frame.id } ?? 0
     }
 
     private static var siteRules: WKContentRuleList?
@@ -256,11 +261,13 @@ final class ArtifactPage: NSObject, Identifiable {
         }
         let web = WKWebView(frame: .zero, configuration: configuration)
         if let design {
-            // (It has the whole view, and moves by itself.)
-            web.scrollView.contentInsetAdjustmentBehavior = .never
-            web.scrollView.isScrollEnabled = false
-            web.isOpaque = false
-            web.backgroundColor = .clear
+            if ArtifactRules.isDesign(about.kind) {
+                // (It has the whole view, and moves by itself.)
+                web.scrollView.contentInsetAdjustmentBehavior = .never
+                web.scrollView.isScrollEnabled = false
+                web.isOpaque = false
+                web.backgroundColor = .clear
+            } else { web.scrollView.keyboardDismissMode = .interactive }
             design.call = { [weak web] name, json, then in
                 guard let web else { return then(true) }
                 web.callAsyncJavaScript("return window.aereCanvas?.[name](JSON.parse(value)) !== false", arguments: ["name": name, "value": json], in: nil, in: .page) { found in
@@ -276,6 +283,17 @@ final class ArtifactPage: NSObject, Identifiable {
         touch.cancelsTouchesInView = false
         touch.delegate = self
         web.addGestureRecognizer(touch)
+        if isSlides {
+            web.scrollView.isScrollEnabled = false
+            web.isOpaque = false
+            web.backgroundColor = .clear
+            for (way, action) in [(UISwipeGestureRecognizer.Direction.left, #selector(turnsOn)), (.right, #selector(turnsBack))] {
+                let swipe = UISwipeGestureRecognizer(target: self, action: action)
+                swipe.direction = way
+                swipe.delegate = self
+                web.addGestureRecognizer(swipe)
+            }
+        }
         (self.web, hasEnded) = (web, false)
         load()
         return web
@@ -329,7 +347,21 @@ final class ArtifactPage: NSObject, Identifiable {
         web?.stopLoading()
     }
 
-    @objc private func isTouched() { touched = Date() }
+    @objc func isTouched() {
+        touched = Date()
+        touches += 1
+    }
+
+    @objc private func turnsOn() { turn(1) }
+    @objc private func turnsBack() { turn(-1) }
+
+    func canTurn(_ by: Int) -> Bool { frames.indices.contains(shown + by) }
+
+    func turn(_ by: Int) {
+        guard canTurn(by), let web, let to = ArtifactRules.url(artifact.id, version: first, file: frames[shown + by].file) else { return }
+        shown += by
+        web.load(URLRequest(url: to))
+    }
 
     private func isDrawn() { if !isThere, !isBroken { comes(self) } }
 
@@ -425,6 +457,8 @@ extension ArtifactPage: WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerD
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         // (A canvas says itself when it is drawn.)
         guard design == nil else { return }
+        // (A link may have led there.)
+        if isSlides, let on = frame(at: webView.url), let at = frames.firstIndex(where: { $0.id == on.id }) { shown = at }
         // A library that comes slowly doesn't keep the page from being seen.
         Task {
             try? await Task.sleep(for: .seconds(1))
@@ -542,7 +576,7 @@ struct ArtifactRow: View {
         HStack(spacing: 12) {
             ZStack {
                 Color.ink.opacity(0.06)
-                if let picture { Image(uiImage: picture).resizable().scaledToFill().transition(.opacity) } else { PenMark(card.kind == "image" ? .picture : card.kind == "design" ? .grid : .file, side: 20).opacity(0.55) }
+                if let picture { Image(uiImage: picture).resizable().scaledToFill().transition(.opacity) } else { PenMark(card.kind == "image" ? .picture : ArtifactRules.isDesign(card.kind) ? .grid : .file, side: 20).opacity(0.55) }
             }
             .frame(width: width, height: width * 0.625)
             .clipShape(.rect(cornerRadius: 8, style: .continuous))

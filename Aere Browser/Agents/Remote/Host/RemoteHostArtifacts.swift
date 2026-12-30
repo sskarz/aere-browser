@@ -94,7 +94,11 @@ enum RemoteHostArtifacts {
             RemoteArtifactVersion(version: $0.version, by: $0.madeBy, note: $0.note, made: $0.createdAt, view: view($0), file: $0.entry, stamp: $0.sha256)
         }
         out.stamp = version.sha256
-        if artifact.kind == .design {
+        if artifact.kind == .doc {
+            out.isTypedIn = true
+            out.change = changes[artifact.id].flatMap { $0.sha == version.sha256 ? $0.change : nil }
+        }
+        if artifact.kind.isDesign {
             await ArtifactComments.load(artifact.id)?.value
             out.comments = ArtifactDesignComments.shown(artifact.id)
             out.change = changes[artifact.id].flatMap { $0.sha == version.sha256 ? $0.change : nil }
@@ -149,8 +153,9 @@ enum RemoteHostArtifacts {
 
     /// A design as a file for others, made here: only this Mac can draw it without the canvas around it.
     private static func export(_ artifact: AereArtifact, _ version: AereArtifactVersion, _ name: String) async -> Kept? {
-        let formats: [String: (ArtifactExport.Format, String)] = ["pdf": (.pdf, "application/pdf"), "png": (.png, "image/png"), "zip": (.zip, "application/zip")]
-        guard artifact.kind == .design, let (format, type) = formats[name] else { return nil }
+        let formats: [String: (ArtifactExport.Format, String)] = ["pdf": (.pdf, "application/pdf"), "png": (.png, "image/png"), "zip": (.zip, "application/zip"),
+                                                                  "pptx": (.powerPoint, "application/vnd.openxmlformats-officedocument.presentationml.presentation")]
+        guard artifact.kind.isDesign, let (format, type) = formats[name], ArtifactExport.formats(artifact, version: version, fileCount: 1).contains(format) else { return nil }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         do { try await ArtifactDesignExport.write(artifact, version, as: format, frame: nil, to: url) } catch { return nil }
@@ -183,7 +188,11 @@ enum RemoteHostArtifacts {
             do { _ = try await AereArtifacts.duplicate(artifact, newest, as: new) }
             catch { return (error as? ArtifactRefusal)?.text ?? error.localizedDescription }
         case .design(let edit):
-            guard artifact.kind == .design else { return "That isn’t a design." }
+            let isOfADoc = switch edit {
+            case .change, .say: artifact.kind == .doc
+            default: false
+            }
+            guard artifact.kind.isDesign || isOfADoc else { return "That isn’t a design." }
             return await make(edit, on: artifact)
         }
         return nil

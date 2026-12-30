@@ -14,6 +14,7 @@ enum ArtifactLook {
         switch kind {
         case .page, .doc: .note
         case .design: .easel
+        case .slides: .slides
         case .diagram: .sketchbook
         case .image: .captures
         }

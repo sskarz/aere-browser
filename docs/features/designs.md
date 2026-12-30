@@ -18,8 +18,9 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 
 | File | What |
 |---|---|
-| `Canvas/` | The canvas page: plain JavaScript, the same in every Aere app. `canvas-page.js` reads and changes a frame's page, `canvas-hands.js` is pointer, keys and fingers, `canvas-parts.js` the panels, `canvas.js` holds it together |
-| `ArtifactCanvas.swift` | One canvas in its web view, and its queue of saves |
+| `Canvas/` | The canvas page: plain JavaScript, the same in every Aere app. `canvas-page.js` reads and changes a frame's page, `canvas-hands.js` is pointer, keys and fingers, `canvas-slides.js` the strip of slides, `canvas-parts.js` the panels, `canvas.js` holds it together |
+| `Canvas/doc.js`, `ArtifactDocHTML.swift`, `ArtifactDoc.swift` (AereAgentKit) | The page a doc is typed in; that page from Markdown; two people's changes to one text |
+| `ArtifactCanvas.swift` | One canvas (or doc) in its web view, and its queue of saves |
 | `ArtifactViewerView+Design.swift` | What the canvas and the viewer tell each other; Play |
 | `ArtifactDesignEdits.swift` | Versions: sittings, turns, joining |
 | `ArtifactDesignComments.swift` | Comments and their answers |
@@ -27,16 +28,40 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 | `ArtifactDrawing.swift` | A design drawn out of sight: pictures for agents and files, and what is wrong with a frame |
 | `ArtifactDesignExport.swift` | PNG, a folder of PNGs, PDF (a page for each frame), HTML, ZIP |
 | `../Remote/Host/RemoteHostArtifacts.swift` | What a phone gets of a design, and does to it |
+| `ArtifactPresenter.swift` | Slides on the whole screen |
+| `SlidesFile.swift` (AereAgentKit), `Canvas/slide-words.js` | The PowerPoint file, and the words of a slide for it |
 | `HouseStyle.swift` | The project's house style |
 
 ## The canvas
 
 - **Frames can't run anything.** Each is an iframe with `sandbox="allow-same-origin"` and no scripts, so the canvas can read and change it while nothing in it runs. The Content-Security-Policy is the artifacts' own.
 - **It hears everything itself.** WebKit calls no listener inside a frame without scripts, so the caret, the selection and the text field are the canvas's.
-- **To the app** (`webkit.messageHandlers.aereCanvas`, else `window.aereCanvasHost(json)`): `ready` with the design it shows, `changed {design, files, steps}` (an Undo counts -1), `picked`, `tool`, `escape`, `ask`, `askDials`, `fix`, `play`, `comment`, `free`.
+- **To the app** (`webkit.messageHandlers.aereCanvas`, else `window.aereCanvasHost(json)`): `ready` with the design it shows, `changed {design, files, steps}` (an Undo counts -1), `picked`, `tool`, `escape`, `ask`, `askDials`, `fix`, `play`, `comment`, `free`, and for slides `slide` (the one shown now).
 - **From the app** (`window.aereCanvas`): `load(state)`, `comments(list)`, `openComment(id)`, `tool`, `undo`, `redo`, `fit`, `zoom`, `flush()`, `view()`, `dropPick()`, `waits()`.
 - **Nothing is taken from under the person's hands.** While they type, are in a field or hold something, `load` with other files answers false (as `waits()` answers true), and `free` comes when they are done, after their `changed`. The app gives what is stored then. What stands around a design (comments, that an agent works) is taken at once.
 - `document.documentElement.dataset.aereReady` is `1` once every frame stands.
+
+## Slides
+
+Slides (`kind: "slides"`) are a design with `"slides": true` in its `design.json`: the same canvas, tools, versions, comments and dials.
+
+- **Every slide is 1280 by 720**, and they stand in the order of `frames`, which hold only id, name and file. There are no notes and no pen lines. The artifact's kind decides, whatever `design.json` says. Pages without one go by their names, 2 before 10.
+- **On the canvas** one slide shows at a time, with a strip of all of them beside it, where they are moved, added, duplicated and deleted.
+- **Joined** like frames; the order is the person's when they moved one, else the agent's.
+- **Present** (`ArtifactPresenter`): each slide as the real page, on the whole screen its window is on. Arrow keys, space, Page Up and Down and a click turn them; Escape ends it, back at the slide it ended on. The screen stays awake, and another app in front ends it. On the iPhone (`PlayScreen`) a swipe or the two buttons turn them.
+- **PowerPoint** (`SlidesFile`): each slide is a picture of the page without its words, and its words over it as text boxes that can be changed. `slide-words.js` reads each block of words with its place, letters and colour from the real page, then takes them out of the picture. Words a text box can't show as they are (turned, faded, filled with a gradient, covered, in an SVG) stay in the picture. `node tools/canvas/powerpoint.mjs <folder>` and `testMakesAFile` with `AERE_SLIDES=<folder>` make one from the samples.
+
+## Docs
+
+The person types in a doc right where it is shown. The file stays plain Markdown, and an agent reads and writes that.
+
+- **The page** is Aere's own, from the doc's Markdown (`ArtifactDocHTML`). Each block says which lines it is from (`data-at="from-to"`), and a link or picture keeps what HTML can't hold of it (`data-md`). `#aere-state` holds the Markdown and the file's name.
+- **`Canvas/doc.js`** turns what was changed back into Markdown, and nothing else: a block, item or row the person didn't touch keeps its lines as they were written, and a paragraph its line ends around the words that changed. It does nothing until the app says `canEdit`, so pictures, files and older versions are the plain page.
+- **With the app** it talks as the canvas does: `changed {design, files, steps}` with the Markdown as `design` and no files, `picked` and `ask` with `kind: "words"`, `escape`, `free`. `load({html, design})` gives it another text; blocks that are the same stay, and the caret stays with its words. A new version's page gets it from `view().spot`. After that the page hears `aere-draw`, and Mermaid drawings are made again.
+- **Signs at the start of a line** make what they mean in Markdown (`# `, `- `, `1. `, `[] `, `> `), and an Undo gives the signs back. What is pasted comes as plain words, lines as lines. What is marked gets a bar: kind of block, bold, italic, link, Ask.
+- **Ask** beside a chat puts the words with the next message, as a part of a design is. On the iPhone the bar takes the question itself.
+- **Both at once are joined** (`ArtifactDoc.merged`) piece by piece: a paragraph, an item, a row, a code block. Where both changed the same piece, the person's stays; other spaces, line ends or numbers are no change.
+- Comments on a doc are the artifacts' own ([artifacts.md](artifacts.md)).
 
 ## Versions
 
@@ -49,7 +74,7 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 ## For agents
 
 - What an agent is told is what there is and how it fits together, never how to work or what looks good. An agent that makes no design carries only the kind and two inputs; the rest is in `designs.md` beside the `aere-artifacts` skill (`ArtifactSkill.designs`).
-- `create_artifact` with `kind: "design"`; `update_artifact` with `file` replaces or adds one frame; `edit_artifact` with `file` changes a part, `design.json` included.
+- `create_artifact` with `kind: "design"` or `"slides"`; `update_artifact` with `file` replaces or adds one frame; `edit_artifact` with `file` changes a part, `design.json` included.
 - `read_artifact` with `picture` answers with the frame drawn (or the whole canvas) and what is wrong with it: files that don't load, links that go nowhere, words that are cut off or hard to read.
 - A design opens by itself beside the chat that makes it, only while that chat is on screen and nothing else is open there.
 - **House style:** the ··· menu's "Use as House Style" makes a design the one a project's others follow. `list_artifacts` says which it is, and its colours stand on the canvas.
@@ -70,17 +95,18 @@ Share ▾ › Build This… starts a thread with the frames that are picked, in 
 
 ## On the iPhone
 
-The canvas is the Mac's own page, served by that Mac like any artifact's view ([artifacts.md](artifacts.md), "On the iPhone"); what the person does on it is saved there as if it was done there.
+The canvas (or a doc's page, `RemoteArtifact.isTypedIn`) is the Mac's own page, served by that Mac like any artifact's view ([artifacts.md](artifacts.md), "On the iPhone"); what the person does on it is saved there as if it was done there.
 
 - **`PhoneDesign`** (AerePhoneKit) hears the canvas and sends one change after the other (`RemoteDesignEdit`), each with the design it was made on, so that the Mac can join it with what an agent changed meanwhile. `RemoteArtifact.stamp` names what a version holds by now, `change` whose change made it: its own is on the canvas already, anything else is loaded into it in place. A change that couldn't be saved goes with the next one, or when the Mac is back, also when the screen has gone by then.
 - **On screen:** a message field, Play and Comment stand at the bottom; what is picked, its look and a comment open in a sheet there. While the Mac is away the design is only looked at.
 - **Play** (`PlayScreen`) is one frame as the real page, under an artifact page's rules, on the whole screen. Its links lead to the design's other frames and nowhere else. A frame drawn wider than the screen is fitted to it.
-- **Share** gives PDF, PNG and ZIP, made by the Mac (`ArtifactRules.exportFile`). **Build This…** is in the menu that holding the title or its card opens.
+- **Share** gives PNG (slides: PowerPoint), PDF and ZIP, made by the Mac (`ArtifactRules.exportFile`). **Build This…** is in the menu that holding the title or its card opens.
 - A Mac says that it takes changes (`RemoteProjects.changesDesigns`). With an older one a design can't be changed from the phone.
 
 ## Tests
 
 - `node tools/canvas/test.mjs`: the canvas in a real browser.
+- `node tools/canvas/doc.test.mjs`: a doc's page. With `--fuzz` it writes thousands of random docs, which `ArtifactDocHTMLTests` in `phone/Kit` reads back.
 - `ArtifactDesignTests` in `phone/Kit`: reading, joining, the shared cases.
 - `PhoneDesignTests` in `phone/Kit`: changes, joining, comments and words from a phone.
-- `ArtifactDesignEditsUnitTests`: files, versions, the tools, the viewer, Play, comments, exports.
+- `ArtifactDesignEditsUnitTests`: files, versions, the tools, the viewer, Play, comments, exports. `ArtifactSlidesUnitTests`: slides, PowerPoint, presenting. `SlidesFileUnitTests`: the file itself. `ArtifactDocEditsUnitTests`: a doc's versions, a phone, typing in the viewer. `ArtifactDocUnitTests`: joining.

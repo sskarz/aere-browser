@@ -20,6 +20,8 @@ enum ArtifactExport {
         case pdf, png
         /// A design's: a picture of each.
         case frames
+        /// Slides'.
+        case powerPoint
 
         var title: String {
             switch self {
@@ -33,8 +35,11 @@ enum ArtifactExport {
             case .png: "PNG"
             case .zip: "ZIP"
             case .frames: "PNG, All Frames"
+            case .powerPoint: "PowerPoint"
             }
         }
+
+        func title(_ kind: ArtifactKind) -> String { self == .frames && kind == .slides ? "PNG, All Slides" : title }
 
         var needsView: Bool { self == .pdf || self == .png }
     }
@@ -47,6 +52,7 @@ enum ArtifactExport {
     static func formats(_ artifact: AereArtifact, version: AereArtifactVersion, fileCount: Int) -> [Format] {
         let ext = (version.entry as NSString).pathExtension.lowercased()
         switch artifact.kind {
+        case .slides: return [.powerPoint, .pdf, .png, .frames, .folder, .zip]
         case .design: return [.png, .frames, .pdf, .folder, .zip]
         case .page: return [fileCount > 1 ? .folder : .html, .pdf, .png]
         case .doc: return [fileCount > 1 ? .folder : .markdown, .pdf, .png]
@@ -61,6 +67,7 @@ enum ArtifactExport {
         case .markdown: "md"
         case .folder, .frames: ""
         case .zip: "zip"
+        case .powerPoint: "pptx"
         case .mermaid, .svg, .image: (entry as NSString).pathExtension.lowercased()
         case .pdf: "pdf"
         case .png: "png"
@@ -73,7 +80,7 @@ enum ArtifactExport {
     static func copyTitle(_ artifact: AereArtifact, entry: String) -> String {
         switch artifact.kind {
         case .page: "Copy HTML"
-        case .design: "Copy Picture"
+        case .design, .slides: "Copy Picture"
         case .doc: "Copy Markdown"
         case .diagram: entry.lowercased().hasSuffix(".svg") ? "Copy SVG" : "Copy Mermaid"
         case .image: "Copy Image"
@@ -86,7 +93,7 @@ enum ArtifactExport {
     static func copy(_ artifact: AereArtifact, version: AereArtifactVersion, frame: String? = nil) async -> Bool {
         let board = URLCopier.pasteboard
         let before = board.changeCount
-        if artifact.kind == .design {
+        if artifact.kind.isDesign {
             guard let png = try? await ArtifactDesignExport.picture(artifact, version, of: frame) else { return false }
             guard board.changeCount == before else { return true }
             board.clearContents()
@@ -136,7 +143,7 @@ enum ArtifactExport {
         }
         let types = ext.isEmpty ? [] : [UTType(filenameExtension: ext)].compactMap { $0 }
         let request = SavePanelRequest(purpose: .artifact, suggestedFilename: name, allowedContentTypes: types, directory: nil,
-                                       title: "Save as \(format.title)")
+                                       title: "Save as \(format.title(artifact.kind))")
         AereAppController.shared.engine.presentSavePanel(request, for: window) { url in
             guard let url else { return done(.cancelled) }
             Task { @MainActor in
@@ -154,7 +161,7 @@ enum ArtifactExport {
 
     static func write(_ artifact: AereArtifact, version: AereArtifactVersion, as format: Format, frame: String? = nil, webView: WKWebView?,
                       to url: URL) async throws {
-        if artifact.kind == .design { return try await ArtifactDesignExport.write(artifact, version, as: format, frame: frame, to: url) }
+        if artifact.kind.isDesign { return try await ArtifactDesignExport.write(artifact, version, as: format, frame: frame, to: url) }
         let storage = AereArtifacts.storage
         let id = artifact.id, number = version.version, entry = version.entry
         if format == .folder {
@@ -185,6 +192,8 @@ enum ArtifactExport {
     /// (Play-test) A doc or diagram goes on paper in ink on white: the view is light while `body` runs. A page stays as
     /// the person sees it.
     private static func inLight<T>(_ webView: WKWebView, _ kind: ArtifactKind, _ body: () async throws -> T) async throws -> T {
+        // (What is marked in a doc has a bar over it.)
+        if kind == .doc { _ = try? await webView.callAsyncJavaScript("window.aereCanvas?.dropPick(); await new Promise((done) => setTimeout(done, 80))", contentWorld: .page) }
         let isDark = webView.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         guard isDark, kind == .doc || kind == .diagram else { return try await body() }
         let before = webView.appearance

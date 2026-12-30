@@ -4,7 +4,7 @@
 //
 //  A design (docs/features/designs.md): frames, each an HTML page of its own, on one canvas. Its design.json says where they stand, and holds
 //  the person's notes and lines and the agent's dials. The canvas that draws it (Artifacts/Canvas/canvas-design.js) reads the file by the
-//  same rules; both are held to Canvas/design-cases.json.
+//  same rules; both are held to Canvas/design-cases.json. Slides are a design too, whose frames are all alike and stand in their order.
 //
 //  An agent writes design.json, so nothing in it is trusted: `init(reading:)` keeps only what can be drawn, and never fails.
 //
@@ -14,6 +14,8 @@ import Foundation
 nonisolated public struct ArtifactDesign: Equatable, Sendable {
     public static let file = "design.json"
     public static let gap = 96.0
+    /// How large a slide is. (PowerPoint's own shape.)
+    public static let slide = (width: 1_280.0, height: 720.0)
 
     nonisolated enum Most {
         static let frames = 40, notes = 100, lines = 400, points = 4_000, dials = 24, options = 12, name = 60, words = 2_000, bytes = 4_000_000
@@ -57,6 +59,7 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         public var kind: Kind
     }
 
+    public var isSlides = false
     public var frames: [Frame] = []
     public var notes: [Note] = []
     public var lines: [Line] = []
@@ -75,6 +78,7 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
     private init(_ raw: [String: JSON]) {
         var taken = Set<String>(), files = Set<String>()
         var right = 0.0
+        isSlides = raw["slides"] == .bool(true)
         for item in Self.items(raw["frames"], Most.frames) {
             guard let file = item["file"]?.text, Self.isFile(file), files.insert(file).inserted else { continue }
             let plain = Self.plainName(file)
@@ -88,13 +92,14 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             let name = Self.line(item["name"], Most.name)
             frames.append(Frame(id: id, name: name.isEmpty ? plain : name, file: file, width: width, x: x, y: y, height: height))
         }
-        for item in Self.items(raw["notes"], Most.notes) {
+        if isSlides { lineUp() }
+        for item in isSlides ? [] : Self.items(raw["notes"], Most.notes) {
             func at(_ key: String) -> Double { Self.whole(Self.number(item[key], -Most.place, Most.place) ?? 0) }
             notes.append(Note(id: Self.free(item["id"]?.text.flatMap { Self.isID($0) ? $0 : nil } ?? "note", &taken), x: at("x"), y: at("y"),
                               width: Self.whole(Self.number(item["width"], 80, 2_000) ?? 240), height: Self.whole(Self.number(item["height"], 60, 2_000) ?? 180),
                               text: Self.cut(item["text"]?.text ?? "", Most.words)))
         }
-        for item in Self.items(raw["lines"], Most.lines) {
+        for item in isSlides ? [] : Self.items(raw["lines"], Most.lines) {
             guard case .array(let given)? = item["points"] else { continue }
             let points = given.prefix(Most.points).compactMap(\.number)
             guard points.count == min(given.count, Most.points), points.count >= 4, points.count % 2 == 0,
@@ -107,6 +112,14 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             names.insert(id)
             let name = Self.line(item["name"], Most.name)
             dials.append(Dial(id: id, name: name.isEmpty ? id : name, kind: kind))
+        }
+    }
+
+    /// Slides stand in their order.
+    private mutating func lineUp() {
+        for k in frames.indices {
+            (frames[k].width, frames[k].height) = (Self.slide.width, Self.slide.height)
+            (frames[k].x, frames[k].y) = (Double(k) * (Self.slide.width + Self.gap), 0)
         }
     }
 
@@ -149,15 +162,17 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             items.isEmpty ? "  \"\(name)\": []" : "  \"\(name)\": [\n" + items.map { "    " + JSON.written($0) }.joined(separator: ",\n") + "\n  ]"
         }
         let parts = fields
-        return "{\n" + parts.filter { $0.name == "frames" || !$0.items.isEmpty }.map { part($0.name, $0.items) }.joined(separator: ",\n") + "\n}\n"
+        let written = (isSlides ? ["  \"slides\": true"] : []) + parts.filter { $0.name == "frames" || !$0.items.isEmpty }.map { part($0.name, $0.items) }
+        return "{\n" + written.joined(separator: ",\n") + "\n}\n"
     }
 
     fileprivate typealias Fields = [(key: String, value: JSON)]
 
     private var fields: [(name: String, items: [Fields])] {
         [("frames", frames.map { frame in
-            [("id", .string(frame.id)), ("name", .string(frame.name)), ("file", .string(frame.file)), ("width", .number(frame.width)),
-             ("x", .number(frame.x)), ("y", .number(frame.y))] + (frame.height.map { [("height", .number($0))] } ?? [])
+            let start: Fields = [("id", .string(frame.id)), ("name", .string(frame.name)), ("file", .string(frame.file))]
+            return isSlides ? start : start + [("width", .number(frame.width)), ("x", .number(frame.x)), ("y", .number(frame.y))]
+                + (frame.height.map { [("height", .number($0))] } ?? [])
         }),
         ("notes", notes.map { note in
             [("id", .string(note.id)), ("x", .number(note.x)), ("y", .number(note.y)), ("width", .number(note.width)), ("height", .number(note.height)),
@@ -182,10 +197,12 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
     // MARK: Changing
 
     /// The files of a design made of one page.
-    public static func files(page: Data) -> [String: Data] {
+    public static func files(page: Data, isSlides: Bool = false) -> [String: Data] {
         var design = Self()
-        design.add("page.html", width: width(of: page) ?? 1_280)
-        return ["page.html": page, file: design.data]
+        design.isSlides = isSlides
+        let name = isSlides ? "slide-1.html" : "page.html"
+        design.add(name, width: width(of: page) ?? 1_280)
+        return [name: page, file: design.data]
     }
 
     /// A frame for `file`, to the right of the others. False: it has one, there is no room, or it isn't a page.
@@ -197,14 +214,15 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         let given = Self.line(.string(name ?? ""), Most.name)
         frames.append(Frame(id: Self.free(Self.id(from: plain), &taken), name: given.isEmpty ? plain.prefix(1).uppercased() + plain.dropFirst() : given, file: file,
                             width: width, x: frames.map { $0.x + $0.width + Self.gap }.max() ?? 0, y: frames.map(\.y).min() ?? 0, height: height))
+        if isSlides { lineUp() }
         return true
     }
 
-    /// Pages that came without a design.json: side by side, the one people begin with first, each as wide as it says it is made for.
+    /// Pages that came without a design.json: side by side, the one people begin with first (slide 2 before slide 10), each as wide as it says it is made for.
     public mutating func add(pages: [String: Data]) {
         let starts = ["index", "home", "start", "main", "welcome"]
         let rank = { (file: String) in starts.firstIndex(of: String(file.prefix { $0 != "." }).lowercased()) ?? starts.count }
-        for file in pages.keys.filter({ !$0.contains("/") }).sorted(by: { (rank($0), $0) < (rank($1), $1) }) { add(file, width: pages[file].flatMap(Self.width) ?? 1_280) }
+        for file in pages.keys.filter({ !$0.contains("/") }).sorted(by: { rank($0) == rank($1) ? $0.compare($1, options: .numeric) == .orderedAscending : rank($0) < rank($1) }) { add(file, width: pages[file].flatMap(Self.width) ?? 1_280) }
     }
 
     /// The width in a page's `<meta name="viewport" content="width=390">`. Nil: none, or the screen's own.
@@ -268,7 +286,24 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             let ids = new.items.compactMap { $0[0].value.text }
             raw[new.name] = .array((ids + own.items.compactMap { $0[0].value.text }.filter { after[$0] == nil }).compactMap(both).map(JSON.object))
         }
-        return Self(raw)
+        // (Which of the two they are doesn't change: Aere writes that by the artifact's kind.)
+        raw["slides"] = .bool(mine.isSlides)
+        var result = Self(raw)
+        if mine.isSlides { result.sort(base: base, mine: mine, theirs: theirs) }
+        return result
+    }
+
+    /// Slides in the person's order if they moved any, else in the other's. One that only the other has comes after the slide it stood after.
+    private mutating func sort(base: Self, mine: Self, theirs: Self) {
+        let (old, own, new) = (base.frames.map(\.id), mine.frames.map(\.id), theirs.frames.map(\.id))
+        let isMoved = own.filter(old.contains) != old.filter(own.contains)
+        var order = isMoved ? own : new
+        let other = isMoved ? new : own
+        for (k, id) in other.enumerated() where !order.contains(id) {
+            order.insert(id, at: other[..<k].last.flatMap(order.firstIndex).map { $0 + 1 } ?? 0)
+        }
+        frames.sort { (order.firstIndex(of: $0.id) ?? .max) < (order.firstIndex(of: $1.id) ?? .max) }
+        lineUp()
     }
 
     /// Both added something since `base` and called it the same ("note"): these are two things, and this one's gets another id.

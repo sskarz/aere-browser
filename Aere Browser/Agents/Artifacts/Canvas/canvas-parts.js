@@ -113,11 +113,13 @@
     menu.style.left = `${Math.max(8, Math.min(b.width - w - 8, x - b.left))}px`;
     menu.style.top = `${Math.max(8, y - b.top + h > b.height - 8 ? Math.min(b.height - h - 8, y - b.top - h) : y - b.top)}px`;
   };
+  it.parts = { button, icon, showMenu };
   const under = (el, rows, width) => { const r = el.getBoundingClientRect(); showMenu(r.left, r.bottom + 6, rows, width ?? Math.max(160, r.width)); };
 
   const order = (isUp) => { const { frame, el } = it.pick; it.change([frame], () => { if (isUp) el.parentElement.append(el); else el.parentElement.prepend(el); if (it.styleOf(el).position === 'static') it.setStyle(el, { position: 'relative' }); it.setStyle(el, { 'z-index': isUp ? '1' : '0' }); }); };
   it.openMenu = (x, y) => {
     const pick = it.pick;
+    if (it.design.isSlides && (!pick || pick.kind === 'frame')) { const frame = it.slideAt(); if (!frame) return; it.setPick({ kind: 'frame', frame }); return showMenu(x, y, it.slideMenu(frame)); }
     if (!pick) return showMenu(x, y, [{ id: 'fit', name: 'Show everything', act: () => it.fit() }, '-', { id: 'frame', name: 'New frame', icon: 'frame', act: () => { const [wx, wy] = it.toWorld(x, y); it.addFrame(wx, wy, 390, 844); } }, { id: 'note', name: 'New note', icon: 'note', act: () => { const [wx, wy] = it.toWorld(x, y); it.addNote(wx, wy); } }]);
     const isThing = pick.kind === 'thing', isFrame = pick.kind === 'frame';
     showMenu(x, y, [
@@ -274,7 +276,7 @@
     if (!isDrawing(el)) parts.push(...colourRow('fill', 'Behind it', 'background-color', pick, colours));
     const to = goesTo(el, frame), others = it.design.frames.filter((item) => item !== frame);
     if (others.length || to) {
-      const pop = button('goesTo', 'Goes to', [make('span', '', {}, to?.name ?? 'Nowhere'), icon('down', 13, 1.8)], () => under(pop, [{ id: 'goesTo.none', name: 'Nowhere', isOn: !to, act: () => it.change([frame], () => setGoesTo(el, frame, null)) }, '-', ...others.map((item) => ({ id: `goesTo.${item.id}`, name: item.name, isOn: item === to, act: () => it.change([frame], () => setGoesTo(el, frame, item)) }))]), 'pp wide');
+      const pop = button('goesTo', 'Goes to', [make('span', '', {}, to ? it.nameOf(to) : 'Nowhere'), icon('down', 13, 1.8)], () => under(pop, [{ id: 'goesTo.none', name: 'Nowhere', isOn: !to, act: () => it.change([frame], () => setGoesTo(el, frame, null)) }, '-', ...others.map((item) => ({ id: `goesTo.${item.id}`, name: it.nameOf(item), isOn: item === to, act: () => it.change([frame], () => setGoesTo(el, frame, item)) }))]), 'pp wide');
       parts.push(make('div', 'lb', {}, 'Goes to'), pop);
     }
     return parts;
@@ -288,9 +290,9 @@
     name.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Enter' || event.key === 'Escape') name.blur(); });
     const side = (id, label, value, put) => { const field = make('input', 'wt', { type: 'number', min: '40', max: String(Design.most.side), 'aria-label': label, 'data-id': id, value: String(value) }); writes(field, () => { const now = Math.round(Number(field.value)); if (now === value) return; if (now >= 40 && now <= Design.most.side) put(now); else field.value = String(value); }); field.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Enter' || event.key === 'Escape') field.blur(); }); return make('label', 'nu', {}, label, field); };
     const ground = it.pageOf(frame)?.body, colours = palette(frame);
-    const parts = [make('div', 'who', {}, 'Frame'), name, make('div', 'two', {}, side('frame.width', 'Width', frame.width, (now) => set(now, frame.height)), side('frame.height', 'Height', it.heightOf(frame), (now) => set(frame.width, now))),
+    const parts = [make('div', 'who', {}, it.design.isSlides ? it.nameOf(frame) : 'Frame'), name, ...it.design.isSlides ? [] : [make('div', 'two', {}, side('frame.width', 'Width', frame.width, (now) => set(now, frame.height)), side('frame.height', 'Height', it.heightOf(frame), (now) => set(frame.width, now))),
       make('div', 'chips', {}, sizes.map(([label, width, height]) => button(`frame.${label.toLowerCase()}`, label, label, () => set(width, height), 'chip' + (frame.width === width && frame.height === height ? ' on' : ''))),
-        button('frame.fit', 'As tall as its page', 'Whole page', () => { it.pages.get(frame.id).measured = null; it.pages.get(frame.id).shown = null; set(frame.width, null); it.show(); }, 'chip' + (frame.height === null ? ' on' : '')))];
+        button('frame.fit', 'As tall as its page', 'Whole page', () => { it.pages.get(frame.id).measured = null; it.pages.get(frame.id).shown = null; set(frame.width, null); it.show(); }, 'chip' + (frame.height === null ? ' on' : '')))]];
     if (ground) {
       const chosen = it.styleOf(ground).backgroundColor, put = (colour) => it.change([frame], () => it.setStyle(ground, { 'background-color': colour, 'background-image': 'none' })), row = swatches('ground', colours.slice(0, 7), chosen, put);
       row.append(more('ground.more', chosen, put));
@@ -299,9 +301,9 @@
     return parts;
   };
 
-  const drawLayers = () => it.design.frames.flatMap((frame) => {
+  const drawLayers = () => (it.design.isSlides ? [it.slideAt()].filter(Boolean) : it.design.frames).flatMap((frame) => {
     const isOn = it.pick?.kind === 'frame' && it.pick.frame.id === frame.id;
-    return [button(`layer.${frame.id}`, frame.name, frame.name, () => it.setPick({ kind: 'frame', frame }), 'lay fh' + (isOn ? ' on' : '')),
+    return [button(`layer.${frame.id}`, it.nameOf(frame), it.nameOf(frame), () => it.setPick({ kind: 'frame', frame }), 'lay fh' + (isOn ? ' on' : '')),
       ...(it.pageOf(frame)?.layers() ?? []).map(({ el, depth, name }) => { const row = button('layer', name, name, () => it.setPick({ kind: 'thing', frame, el }), 'lay' + (it.pick?.el === el ? ' on' : '')); row.style.paddingLeft = `${22 + depth * 14}px`; return row; })];
   });
 
@@ -345,7 +347,7 @@
   let draftEl = null;
   const placeOf = (comment) => {
     const frame = it.frame(comment.frame);
-    if (!frame) return null;
+    if (!frame || (it.design.isSlides && frame.id !== it.slide)) return null;
     const el = comment.selector ? it.pageOf(frame)?.find(comment.selector) : null;
     const r = el ? it.rectOf(frame, el) : it.rectOfPick({ kind: 'frame', frame });
     const at = (comment.selector && !el ? comment.on : null) ?? comment.at ?? [0.5, 0.5];
@@ -395,7 +397,7 @@
   const sheet = make('div', 'sheet ui', { role: 'dialog' }), sheetIn = make('div', 'shin');
   sheet.append(sheetIn);
   const drawSheet = once((pick, version) => [Page.selector(pick.el ?? it.pageOf(pick.frame)?.body ?? document.body), pick.kind, pick.frame.id, version], (pick) => {
-    const { frame, el } = pick, isThing = pick.kind === 'thing', name = isThing ? `${Page.kind(el)} on ${frame.name}` : frame.name, parts = [];
+    const { frame, el } = pick, isThing = pick.kind === 'thing', name = it.described(pick).name, parts = [];
     sheet.setAttribute('aria-label', name);
     parts.push(make('div', 'sht', {}, make('b', '', {}, name), button('sheet.done', 'Done', icon('check', 22, 1.9), () => it.setPick(null))));
     if (isThing) {
@@ -407,11 +409,11 @@
         parts.push(words);
       }
       const start = it.sizeStart(el);
-      if (hasWords || Page.isControl(el)) { const size = Math.round(parseFloat(style.fontSize)); parts.push(styleSlider('size', 'Size', 8, Math.max(100, size), size, '', (now) => it.setStyle(el, { 'font-size': `${now}px` }))); }
+      if (hasWords || Page.isControl(el)) { const size = Math.round(parseFloat(style.fontSize)); parts.push(styleSlider('size', 'Size', 8, Math.max(it.design.isSlides ? 240 : 100, size), size, '', (now) => it.setStyle(el, { 'font-size': `${now}px` }))); }
       else parts.push(styleSlider('width', 'Width', 8, Math.max(frame.width, Math.round(start.width)), Math.round(start.width), '', (now) => it.sizeTo(el, start, now, start.height)));
       if (!isDrawing(el)) { const face = faceOf(el); parts.push(swatches('sheet.colours', palette(frame).slice(0, 6), style.getPropertyValue(face), (colour) => recolour(face, colour))); }
-    } else parts.push(...(it.design.dials.length ? drawDials() : []));
-    const field = make('textarea', '', { rows: '1', 'aria-label': 'Ask for a change', 'data-id': 'sheet.ask', placeholder: `Ask about ${isThing ? Page.kind(el).toLowerCase() : frame.name}` });
+    } else parts.push(...(it.design.dials.length ? drawDials() : []), ...(it.design.isSlides ? [make('div', 'chips', {}, button('sheet.duplicate', 'Duplicate', 'Duplicate', it.duplicate, 'chip'), button('sheet.remove', 'Delete', 'Delete', it.remove, 'chip'))] : []));
+    const field = make('textarea', '', { rows: '1', 'aria-label': 'Ask for a change', 'data-id': 'sheet.ask', placeholder: `Ask about ${isThing ? Page.kind(el).toLowerCase() : it.nameOf(frame)}` });
     parts.push(make('div', 'askr', {}, field, button('sheet.send', 'Send', '↑', () => { const text = field.value.trim(); if (text) { send({ ask: { ...it.described(), text } }); field.value = ''; field.blur(); } }, 'go')));
     sheetIn.replaceChildren(...parts);
   });
@@ -431,18 +433,19 @@
   // MARK: What a phone has at the bottom while nothing is picked
 
   const dock = make('div', 'dock ui', { role: 'toolbar', 'aria-label': 'Design' });
-  const drawDock = once((canEdit, tool) => [canEdit, tool], (canEdit, tool) => {
+  const drawDock = once((canEdit, tool, isSlides) => [canEdit, tool, isSlides], (canEdit, tool, isSlides) => {
     const round = (id, label, name, act, isOn) => ink(button(id, label, icon(name, 22, 1.7), act, 'rnd' + (isOn ? ' on' : '')), { radius: 23, seed: 40 + label.length });
     const field = make('textarea', '', { rows: '1', 'aria-label': 'Ask for a change', 'data-id': 'dock.ask', placeholder: 'Ask for a change' });
     const go = button('dock.send', 'Send', '\u2191', () => { const text = field.value.trim(); if (!text) return; send({ ask: { text } }); field.value = ''; go.hidden = true; field.blur(); }, 'go');
     go.hidden = true;
     field.addEventListener('input', () => { go.hidden = !field.value.trim(); });
-    dock.replaceChildren(...[round('dock.play', 'Play', 'play', () => { const frame = it.nearestFrame(); if (frame) send({ play: { frame: frame.id } }); }, true),
+    dock.replaceChildren(...[round('dock.play', isSlides ? 'Present' : 'Play', 'play', () => { const frame = it.nearestFrame(); if (frame) send({ play: { frame: frame.id } }); }, true),
       canEdit ? ink(make('div', 'fld', {}, field, go), { radius: 18, seed: 61 }) : null,
       canEdit ? round('dock.comment', 'Comment', 'comment', () => it.setTool(tool === 'comment' ? 'select' : 'comment'), tool === 'comment') : null].filter(Boolean));
   });
   /// The frame in the middle of the screen, or the one closest to it.
   it.nearestFrame = () => {
+    if (it.design.isSlides) return it.slideAt();
     const middle = [(root.clientWidth - it.inset) / 2, root.clientHeight / 2];
     const far = (frame) => { const r = it.rectOfPick({ kind: 'frame', frame }); return Math.hypot(Math.max(r.left - middle[0], 0, middle[0] - r.left - r.width), Math.max(r.top - middle[1], 0, middle[1] - r.top - r.height)); };
     return it.design.frames.reduce((best, frame) => !best || far(frame) < far(best) ? frame : best, null);
@@ -481,14 +484,14 @@
     root.classList.toggle('typing', !!typing);
     root.classList.toggle('far', it.zoom < 0.25);  // (names alone stand over small frames)
     percent.textContent = `${Math.round(it.zoom * 100)}%`;
-    for (const [name] of [['select'], ['text'], ['frame'], ['note'], ['pen']]) { const el = toolbar.querySelector(`[data-id="tool.${name}"]`); el.classList.toggle('on', it.tool === name); el.setAttribute('aria-pressed', String(it.tool === name)); el.hidden = !it.canEdit && name !== 'select'; }
+    for (const [name] of [['select'], ['text'], ['frame'], ['note'], ['pen']]) { const el = toolbar.querySelector(`[data-id="tool.${name}"]`); el.classList.toggle('on', it.tool === name); el.setAttribute('aria-pressed', String(it.tool === name)); el.hidden = (!it.canEdit && name !== 'select') || (it.design.isSlides && ['frame', 'note', 'pen'].includes(name)); }
     toolbar.hidden = it.isPhone;
     // (Where the panel leaves too little room beside it, it ends above the tools.)
-    const isNarrow = !!it.inset && box.width - it.inset < 420;
+    const isNarrow = !!it.inset && box.width - it.inset - it.strip() < 420;
     root.classList.toggle('narrow', isNarrow);
-    toolbar.style.left = `${(box.width - (isNarrow ? 0 : it.inset)) / 2}px`;
+    toolbar.style.left = `${(box.width - (isNarrow ? 0 : it.inset) + it.strip()) / 2}px`;
     fit(mark, r, pick?.kind === 'thing' ? 4 : 1);
-    mark.classList.toggle('bare', pick?.kind === 'line' || !!typing);
+    mark.classList.toggle('bare', pick?.kind === 'line' || !!typing || (it.design.isSlides && pick?.kind === 'frame'));
     fit(hover, it.hover && it.rectOfPick(it.hover), 3);
     fit(rubber, it.rubber && { left: it.x + it.rubber[0] * it.zoom, top: it.y + it.rubber[1] * it.zoom, width: it.rubber[2] * it.zoom, height: it.rubber[3] * it.zoom });
     guides.replaceChildren(...it.guides.map((line) => make('i', '', { style: line.x !== undefined ? `left:${it.x + line.x * it.zoom}px;top:0;bottom:0;width:1px` : `top:${it.y + line.y * it.zoom}px;left:0;right:0;height:1px` })));
@@ -541,7 +544,7 @@
     if (holds !== 'pick') inSight = aside = null;
 
     const isDock = it.isPhone && !it.isStill && !isSheet && it.design.frames.length > 0;
-    if (isDock) { if (!dock.parentElement) root.append(dock); drawDock(it.canEdit, it.tool); } else dock.remove();
+    if (isDock) { if (!dock.parentElement) root.append(dock); drawDock(it.canEdit, it.tool, it.design.isSlides); } else dock.remove();
 
     drawComments();
   });
@@ -549,7 +552,7 @@
   window.aereCanvas = {
     load: it.load, undo: it.undo, redo: it.redo, fit: () => it.fit(), view: it.view, flush, waits: it.waits,
     tool: (name) => it.setTool(name), panel: (name) => it.openPanel(name), dropPick: it.dropPick, say: it.say, change: () => it.pick && it.described(),
-    comments: (list) => { it.comments = list; it.draw(); }, openComment: (id) => { it.openComment = id; it.draw(); },
+    comments: (list) => { it.comments = list; it.draw(); }, openComment: (id) => { const frame = it.comments.find((comment) => comment.id === id)?.frame; if (frame) it.goTo(frame); it.openComment = id; it.draw(); },
     zoom: (by) => it.zoomAt(by),
   };
 

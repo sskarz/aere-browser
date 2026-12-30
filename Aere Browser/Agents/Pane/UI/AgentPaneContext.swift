@@ -54,13 +54,14 @@ struct AgentPanePickedPart: Equatable {
         artifactID = artifact.id
         handle = artifact.handle
         self.name = ArtifactCommentAnchor.pageText(name, limit: 80)
-        (frame, file, kind, words, selector) = (text("frameName", 80), text("file"), text("kind", 40), text("words"), text("selector", 400))
+        (frame, file, kind, words, selector) = (text("frameName", 80), text("file"), text("kind", 40), text("words", picked["kind"] as? String == "words" ? 1_000 : 200), text("selector", 400))
     }
 
     /// The line the agent gets with the message. (It goes in the person's name, and an agent wrote the page: its words stand in quotes they can't end.)
     var line: String {
         guard let file else { return "What I picked in \(handle): the note “\(words ?? "")”" }
         let at = "in “\(file)”" + (frame.map { " (the frame “\($0)”)" } ?? "")
+        if kind == "words", let words { return "What I picked in \(handle): the words “\(words)” \(at)" }
         guard let kind else { return "What I picked in \(handle): the frame “\(frame ?? name)”, “\(file)”" }
         return "What I picked in \(handle): “\(kind.lowercased())”" + (words.map { " with the words “\($0)”" } ?? "") + (selector.map { ", “\($0)”," } ?? "") + " \(at)"
     }

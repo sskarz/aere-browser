@@ -29,6 +29,13 @@ nonisolated public struct RemoteDesignPart: Codable, Equatable, Sendable {
     }
 }
 
+/// What the page a doc is typed in says to the app: a design's canvas says more.
+nonisolated public enum RemoteDocMessages {
+    public static let known: Set<String> = ["ready", "design", "changed", "free", "picked", "ask", "escape", "undo"]
+
+    public static func only(_ message: [String: Any]) -> [String: Any] { message.filter { known.contains($0.key) } }
+}
+
 nonisolated public enum RemoteDesignEdit: Codable, Equatable, Sendable {
     public struct Change: Codable, Equatable, Sendable {
         /// Made up by the phone: where the newest version is this one's alone, `RemoteArtifact.change` says so.
@@ -108,6 +115,10 @@ nonisolated public struct RemoteDesignComment: Codable, Equatable, Sendable, Ide
 nonisolated public struct RemoteDesignState: Codable, Equatable, Sendable {
     public var files: [String: String]
     public var design: String
+    /// A doc's page (`design` is its Markdown).
+    public var html: String?
+
+    public init(doc: String, html: String) { (files, design, self.html) = ([:], doc, html) }
 
     public init(_ files: [String: Data]) {
         self.files = files.filter { ArtifactDesign.isFile($0.key) }.mapValues { String(decoding: $0, as: UTF8.self) }

@@ -10,14 +10,17 @@ import AereAgentKit
 import AppKit
 
 extension ArtifactViewerView {
-    var isDesign: Bool { artifact?.kind == .design }
+    var isDesign: Bool { artifact?.kind.isDesign == true }
+    /// The page tells what the person does on it: a design's canvas, or a doc they type in.
+    var isTypedIn: Bool { artifact?.kind.isTypedIn == true }
+    var isSlides: Bool { artifact?.kind == .slides }
 
     /// An older version is only looked at; so is one that isn't there yet.
     private var canChange: Bool { followsLatest && artifact != nil }
 
     /// The strip at the bottom where the canvas has its tools.
     var toolsPlace: NSRect? {
-        guard surface.canvas != nil else { return nil }
+        guard surface.canvas != nil, isDesign else { return nil }  // (A doc has none.)
         let place = surface.frame
         return NSRect(x: place.minX, y: place.maxY - 64, width: place.width, height: 64)
     }
@@ -46,7 +49,7 @@ extension ArtifactViewerView {
         }
         if message.keys.contains("picked"), let artifact {
             let part = AgentPanePickedPart(message["picked"], of: artifact)
-            pickedFrame = part?.file.map { ($0, part?.frame ?? $0) }
+            pickedFrame = !isDesign ? nil : part?.file.map { ($0, part?.frame ?? $0) }
             return offer(part, canvas)
         }
         if let tool = message["tool"] as? String { commentButtonIsOn = tool == "comment" }
@@ -64,7 +67,7 @@ extension ArtifactViewerView {
         if message["askDials"] != nil { say("Add dials to \(artifact.handle), for what I would want to try in it.", about: nil) }
         if let fix = message["fix"] as? [String: Any], let problem = fix["problem"] as? String {
             let frame = AgentPanePickedPart(["name": fix["name"] ?? "", "frameName": fix["name"] ?? "", "file": fix["file"] ?? ""], of: artifact)
-            say("Fix this frame: \(AgentAttentionCaption.singleLine(problem, limit: 300)).", about: frame)
+            say("Fix this \(isSlides ? "slide" : "frame"): \(AgentAttentionCaption.singleLine(problem, limit: 300)).", about: frame)
         }
     }
 
@@ -107,7 +110,7 @@ extension ArtifactViewerView {
     /// The design isn't on screen any more: nothing of it goes with a message.
     func withdrawPart() {
         pickedFrame = nil
-        guard isDesign, let browser, browser.hasAgentPaneController else { return }
+        guard isTypedIn, let browser, browser.hasAgentPaneController else { return }
         browser.agentPaneController.offerPart(nil)
     }
 
@@ -147,6 +150,7 @@ extension ArtifactViewerView {
     @objc func playPressed() {
         if playing != nil { return endPlay() }
         guard let canvas = surface.canvas else { return }
+        if isSlides { return canvas.call("return aereCanvas.view().slide ?? ''") { [weak self] in self?.startPlay(frame: $0 as? String ?? "") } }
         canvas.call("const pick = aereCanvas.view().pick; return pick && ['frame', 'thing'].includes(pick.kind) ? pick.id : ''") { [weak self] found in
             self?.startPlay(frame: found as? String ?? "")
         }
@@ -165,6 +169,12 @@ extension ArtifactViewerView {
                 guard self.artifactID == artifactID, self.playing == nil,
                       let frame = design.frames.first(where: { $0.id == id }) ?? design.frames.first else { return }
                 self.withdrawPart()
+                if self.isSlides {
+                    return ArtifactPresenter.start(artifactID, version: number, files: design.frames.map(\.file), at: frame.file, over: self.window) { [weak self] file in
+                        guard let self, self.artifactID == artifactID, let last = design.frames.first(where: { $0.file == file }) else { return }
+                        self.surface.canvas?.call("aereCanvas.load({ view: { ...aereCanvas.view(), slide, isFitted: true } })", ["slide": last.id])
+                    }
+                }
                 self.playing = frame.file
                 self.setPageWidth(PageWidth.allCases.last { CGFloat(frame.width) <= $0.rawValue })
                 self.present(number, keepingScroll: true)

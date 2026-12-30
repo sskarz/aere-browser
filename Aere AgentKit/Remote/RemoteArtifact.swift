@@ -84,6 +84,8 @@ nonisolated public struct RemoteArtifact: Codable, Equatable, Sendable {
     public var comments: [RemoteDesignComment]?
     /// (A design) Its agent is drawing it: a frame without its page isn't broken.
     public var isWorking: Bool?
+    /// A doc whose page can be typed in (`ArtifactRules.docFile`). Nil also from an Aere that only shows docs.
+    public var isTypedIn: Bool?
     /// (A design) Those of its project's house style.
     public var colours: [String]?
 
@@ -170,9 +172,14 @@ nonisolated public enum ArtifactRules {
     public static let mermaidFile = ".aere-mermaid.js"
     /// Of a design: the canvas that shows it, and what is in it (`RemoteDesignState`).
     public static let canvasFile = ".aere-canvas.js", canvasStyleFile = ".aere-canvas.css", designFile = ".aere-design.json"
-    /// (To a phone) A design as "pdf", "png" (its first frame) or "zip", made there.
+    /// The script of the page a doc is typed in.
+    public static let docFile = ".aere-doc.js"
+    /// (To a phone) A design as "pdf", "png" (its first frame) or "zip", slides as "pptx" too, made there.
     public static func exportFile(_ format: String) -> String { ".aere-export.\(format)" }
     public static func format(ofExport file: String) -> String? { file.hasPrefix(".aere-export.") ? String(file.dropFirst(13)) : nil }
+    /// The kinds that are drawn and changed on the canvas (`ArtifactDesign`).
+    public static func isDesign(_ kind: String?) -> Bool { kind == "design" || kind == slides }
+    public static let slides = "slides"
     /// The sites a page may load libraries and fonts from.
     public static let libraries = ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com", "fonts.gstatic.com"]
 
@@ -181,6 +188,10 @@ nonisolated public enum ArtifactRules {
         + "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net aere-artifact://kit; "
         + "font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; "
         + "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
+
+    /// For a doc, diagram or picture, whose page is all Aere's: no script stands in the page, and nothing comes from anywhere else.
+    public static let ownCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' aere-artifact://kit; font-src 'self' data:; "
+        + "img-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
 
     /// The same sites for WebKit's content rules, which hold also where the CSP has no say.
     public static let siteRules: String = {
@@ -208,6 +219,18 @@ nonisolated public enum ArtifactRules {
          "X-DNS-Prefetch-Control": "off",
          "Permissions-Policy": "camera=(), microphone=(), geolocation=(), display-capture=()",
          "Cache-Control": "no-store"]
+    }
+
+    /// A relative path with no `..`, no leading `/`, no empty or dot-only parts, and no line breaks or the like.
+    public static func isSafeRelative(_ path: String) -> Bool {
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\\"), !path.unicodeScalars.contains(where: isUnseen) else { return false }
+        return path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { part in
+            !part.isEmpty && part != "." && part != ".."
+        }
+    }
+
+    public static func isUnseen(_ scalar: Unicode.Scalar) -> Bool {
+        CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar)
     }
 
     /// The links that may leave the view, once the person said so.
