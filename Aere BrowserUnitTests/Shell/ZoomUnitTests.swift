@@ -204,4 +204,28 @@ final class ZoomUnitTests: AereUnitTestCase {
         card.style.scale = 1
         XCTAssertEqual(place(), usual, accuracy: 0.5)
     }
+
+    /// An agent asks to change its project: the words of what a yes does grow, and Yes and No stay inside.
+    func testAProjectChangeCardGrowsToo() throws {
+        let change = AgentProjectChange(project: "Kettle shop", tool: .init(name: "Parcels", target: "npx -y parcels-mcp", isProgram: true, keys: ["PARCELS_KEY"]))
+        let call = AgentChatToolCall(id: "c1", title: "Set up the project", kind: "other", status: .pending, detail: nil)
+        let request = AgentChatPermissionRequest(id: "p1", toolCall: call, options: [.init(id: "no", name: "No", kind: "reject_once")])
+        let card = AgentProjectChangeCard(request: request, change: change, agentName: "Claude Code")
+        let words = try XCTUnwrap(card.scroll.documentView?.subviews.first as? NSTextField)
+        func size() throws -> CGFloat { try XCTUnwrap(words.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont).pointSize }
+        func place() -> CGFloat {
+            card.frame = NSRect(x: 0, y: 0, width: 420, height: card.height(forWidth: 420))
+            card.layoutSubtreeIfNeeded()
+            return card.frame.height
+        }
+        let usual = place()
+        card.style.scale = 2
+        XCTAssertGreaterThan(place(), usual)
+        XCTAssertEqual(try size(), 24, accuracy: 0.01)
+        XCTAssertFalse(card.scroll.hasVerticalScroller, "all of it has room")
+        for button in [card.yesButton, card.noButton] { XCTAssertTrue(card.sheetRect.contains(button.frame)) }
+        card.style.scale = 1
+        XCTAssertEqual(place(), usual, accuracy: 0.5)
+        XCTAssertEqual(try size(), 12, accuracy: 0.01)
+    }
 }
