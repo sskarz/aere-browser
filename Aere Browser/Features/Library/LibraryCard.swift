@@ -232,6 +232,8 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
     private var downloadsSignature = ""
     private var artifactsObserver: (any NSObjectProtocol)?
     private var downloadsStructure = ""
+    /// What the rows of Downloads were built from (nil in another section).
+    private var drawnDownloads: [String]?
     /// The text of the notice line (tests).
     private(set) var noticeText = ""
 
@@ -658,6 +660,13 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
     var shownCount: Int { items.count { $0.entryID != nil } }
 
     private func updateList(resetScroll: Bool) {
+        // (Basics) The stored lists are read again whenever a tab comes or goes, and a tab opened for a download goes by itself:
+        // the same downloads keep their rows.
+        let downloads = section == .downloads ? items.map { Self.downloadRowKey($0) } : nil
+        defer { drawnDownloads = downloads }
+        if let downloads, downloads == drawnDownloads, !resetScroll {
+            return DownloadRows.update(list.cellsInOrder, from: shown.downloads.map(\.item))
+        }
         let style: LibraryListView.Style = switch section {
         case .easels: .grid(columns: 2, height: LibrarySketchTile.height, spacing: 10)
         case .captures: .grid(columns: 3, height: LibraryCaptureCell.height, spacing: 8)
@@ -665,6 +674,15 @@ final class LibraryCard: OverlayCardView, DownloadListCard {
         }
         list.makeCell = { [weak self] index in self?.makeCell(index) ?? NSView() }
         list.reload(count: items.count, style: style, resetScroll: resetScroll)
+    }
+
+    private static func downloadRowKey(_ item: LibraryListItem) -> String {
+        switch item {
+        case .header(let title, _): title
+        // (Its file decides between Move to Trash and Remove from List.)
+        case .download(let entry): DownloadRows.structure(of: [entry.item]) + "|\(DownloadCenter.file(of: entry.item))|\(entry.item.originalFilename ?? "")"
+        default: ""
+        }
     }
 
     private func makeCell(_ index: Int) -> NSView {

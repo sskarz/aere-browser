@@ -220,6 +220,11 @@ extension LibraryE2ETests {
         window.layoutIfNeeded()
         let doneRow = try XCTUnwrap(driver.findView(identifier: "aere.libraryRow.downloads.\(done.id.uuidString)", in: window) as? LibraryRowView)
         let runningRow = try XCTUnwrap(driver.findView(identifier: "aere.libraryRow.downloads.\(slow.id.uuidString)", in: window) as? LibraryRowView)
+        // A tab that comes or goes has the stored lists read again: the rows of Downloads stay all the same.
+        let loads = browser.library.loadCount
+        browser.openTab(url: fixtureURL("/page-a"), inBackground: true)
+        let readAgain = await waitUntil { browser.library.loadCount > loads }
+        XCTAssertTrue(readAgain)
         let before = slow.progress
         let ticked = await waitUntil(timeout: 8) { slow.progress > before + 0.01 }
         XCTAssertTrue(ticked, "The slow download moves on")
