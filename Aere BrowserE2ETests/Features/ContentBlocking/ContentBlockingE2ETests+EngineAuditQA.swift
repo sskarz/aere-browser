@@ -528,6 +528,24 @@ extension ContentBlockingE2ETests {
         XCTAssertEqual(services.filterLists.plan?.filters ?? 0, primed.filters + 1, "the new rule is in the plan")
     }
 
+    /// (2026-12-30) A list that came again with the same rules and only another date in its head: the cache holds for the next launch.
+    func testEngineAuditAListFetchedAgainWithTheSameRulesKeepsTheCache() async throws {
+        let storageID = UUID()
+        let (cacheFile, primed) = try await qaPrime(storageID: storageID)
+        let manager = try services().filterLists, before = try Data(contentsOf: cacheFile), conversions = manager.conversionCount
+        serve(list1, "! Last modified: today\n" + ContentBlockingE2ETests.realPathList, etag: "\"qa-l1-again\"", lastModified: nil)
+        manager.checkForUpdates(force: true)
+        let isConverted = await waitUntil(timeout: 20) { manager.conversionCount > conversions && manager.phase == .ready }
+        XCTAssertTrue(isConverted)
+        XCTAssertEqual(manager.plan, primed, "the rules are the same")
+        let isWritten = await waitUntil(timeout: 10) { (try? Data(contentsOf: cacheFile)) != before }
+        XCTAssertTrue(isWritten)
+        qaRelaunch(storageID)
+        let services = try services()
+        try await qaAssertReadyAndBlocking(services, "after the list came again")
+        XCTAssertEqual(services.filterLists.cachedPlansInstalled, 1)
+    }
+
     func testEngineAuditShardsEvictedFromWebKitsStoreFallBackAndStillBlock() async throws {
         let storageID = UUID()
         _ = try await qaPrime(storageID: storageID)

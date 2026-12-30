@@ -7323,3 +7323,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Quitting asks each open design for its last change and waits until it is stored, about four seconds at most.
 - **Verification:** `ArtifactViewerE2ETests.testQuittingWaitsForTheLastChangeOfADesign`.
 - **Lesson:** Whatever saves a moment later needs a place in `putWorkAway`.
+
+### 2505. Two waits that never ended for good (2026-12-30)
+- **Area:** Filter lists; Tidy Downloads
+- **Symptom:** Found while the pages about them were shortened. (1) A filter list that came again with the same rules made the next launch begin without the big lists for some seconds. (2) After eight downloads that were cleared from the list while the model thought about their names, no download got a name from it until the next launch.
+- **Root Cause:** (1) The cache goes by the time a list was fetched, but was written only when its rules changed. (2) A job gave its place back only through its download, which was gone.
+- **Files / Symbols:** `FilterListManager.rebuildPlan`, `DownloadTidier.askModel`.
+- **Fix / Mitigation:** The cache is written also when only the time changed. A job gives its place back however it ends.
+- **Verification:** `testEngineAuditAListFetchedAgainWithTheSameRulesKeepsTheCache`, `testTidyDownloadsBurstKeepsModelJobsBoundedAndDoesNotRetroTidyOlderDownloads`.
+- **Lesson:** What takes a place in a queue gives it back in a `defer`, not at the end of each good path.

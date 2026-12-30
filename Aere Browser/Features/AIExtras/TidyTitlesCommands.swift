@@ -160,7 +160,7 @@ extension BrowserWindowController {
         let candidates = titleCandidates(only: id)
         guard !candidates.isEmpty else {
             titles.finish(.nothingToChange)
-            rootView.pageNotice.show("No website tabs to group.", kind: .problem)
+            rootView.pageNotice.show("No website tabs to shorten.", kind: .problem)
             return
         }
         var jobs: [TitleJob] = []
