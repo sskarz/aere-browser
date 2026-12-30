@@ -42,6 +42,17 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     /// Only this profile's artifacts show.
     var profileID: UUID?
     private(set) var pageWidth: PageWidth?
+    /// (Designs) The frame that is played, by its file; nil: the canvas.
+    var playing: String?
+    /// The content on screen: a design's version may be written again.
+    private var shownHash: String?
+    var isDrawingShown = false
+    /// What is picked on the canvas: the frame it is on.
+    var pickedFrame: (file: String, name: String)?
+    var commentButtonIsOn: Bool {
+        get { comments.button.isOn }
+        set { comments.button.isOn = newValue }
+    }
     /// Console errors of the version on screen.
     private(set) var errors: [String] = []
 
@@ -67,6 +78,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     let openInTabButton = ScribbleIconButton(glyph: .expand, identifier: "aere.artifact.openInTab", label: "Open in tab")
     let shareButton = ScribbleIconButton(glyph: .download, identifier: "aere.artifact.share", label: "Share")
     let moreButton = ScribbleIconButton(glyph: .sliders, identifier: "aere.artifact.more", label: "More")
+    let playButton = ScribbleIconButton(glyph: .play, identifier: "aere.artifact.play", label: "Play")
     let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.artifact.close", label: "Close the artifact")
     let messageLabel = ScribbleLabels.title("", size: 17)
     let messageCloseButton: ScribbleNSButton
@@ -121,7 +133,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         shareButton.iconImage = Self.shareIcon
         moreButton.iconImage = Self.moreIcon
         for (button, action) in [(openInTabButton, #selector(openInTabPressed)), (shareButton, #selector(sharePressed)),
-                                 (moreButton, #selector(morePressed)), (closeButton, #selector(closePressed))] {
+                                 (moreButton, #selector(morePressed)), (playButton, #selector(playPressed)), (closeButton, #selector(closePressed))] {
             button.target = self
             button.action = action
         }
@@ -130,7 +142,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         surface.onLink = { [weak self] url in self?.openLink(url) }
         surface.onHoverLink = { [weak self] url in self?.showLink(url) }
         surface.onErrors = { [weak self] list in self?.errors = list }
-        [surface, titleLabel, renameField, versionButton, captionLabel, widthButton, backButton, openInTabButton, shareButton,
+        wireCanvas()
+        [surface, titleLabel, renameField, versionButton, captionLabel, widthButton, backButton, openInTabButton, shareButton, playButton,
          moreButton, closeButton, messageLabel, messageCloseButton, linkLabel].forEach(addSubview)
         comments = ArtifactCommentsController(viewer: self)
         refreshBar()
@@ -161,6 +174,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     func show(_ id: UUID, version wanted: Int? = nil) {
         if id != artifactID {
             endRename(commit: false)
+            leaveDesign()
             setPageWidth(nil)
         }
         toast?.removeFromSuperview()
@@ -185,7 +199,10 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         guard let artifact, AereArtifacts.version(number, of: artifact.id) != nil else { return }
         toast?.removeFromSuperview()
         followsLatest = number == artifact.latestVersion
-        if number != version { present(number) }
+        if number != version {
+            withdrawPart()
+            present(number)
+        }
         refreshBar()
     }
 
@@ -199,20 +216,46 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     func close() {
         NotificationCenter.default.removeObserver(self)
         comments.close()
+        leaveDesign()
         surface.close()
         version = nil
     }
 
-    private func present(_ number: Int, keepingScroll: Bool = false) {
+    /// The design on screen goes: what the person changes next in it is a new version.
+    private func leaveDesign() {
+        guard let artifactID, isDesign || playing != nil else { return }
+        withdrawPart()
+        playing = nil
+        // (What was changed last still belongs to it.)
+        guard let canvas = surface.canvas else { return ArtifactDesignEdits.endSitting(artifactID) }
+        canvas.saved { ArtifactDesignEdits.endSitting(artifactID) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // (A tab that isn't the one on screen offers nothing; picked again there, it does.)
+        surface.canvas?.call("aereCanvas.dropPick()")
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window { withdrawPart() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    func present(_ number: Int, keepingScroll: Bool = false) {
         guard let artifactID else { return }
         version = number
+        shownHash = shownVersion?.sha256
         errors = []
         showLink(nil)
-        surface.show(artifactID, version: number, keepingScroll: keepingScroll)
+        surface.show(artifactID, version: number, keepingScroll: keepingScroll, playing: playing)
     }
 
     private func settle(message text: String?) {
-        if version != nil { surface.close() }
+        if version != nil {
+            leaveDesign()
+            surface.close()
+        }
         version = nil
         message = text
         errors = []
@@ -223,10 +266,21 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     @objc private func artifactsChanged(_ note: Notification) {
         if let id = note.object as? UUID, id != artifactID { return }
+        if let canvas = surface.canvas, note.userInfo?[AereArtifacts.originKey] as? ArtifactCanvas === canvas, followsLatest, let artifact,
+           let row = AereArtifacts.version(artifact.latestVersion, of: artifact.id) {
+            // What this very canvas shows was saved.
+            canvas.adopt(row)
+            surface.adopt(row)
+            (version, shownHash) = (row.version, row.sha256)
+        }
         refresh()
     }
 
-    @objc private func projectsChanged() { if artifactID != nil { refreshBar() } }
+    @objc private func projectsChanged() {
+        guard artifactID != nil else { return }
+        refreshBar()
+        refreshCanvas()
+    }
 
     private func refresh() {
         guard let artifactID else { return }
@@ -244,10 +298,35 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         if version == nil {
             followsLatest = true  // (also back after an undone delete)
             present(artifact.latestVersion)
-        } else if followsLatest, let before = version, before != artifact.latestVersion {
-            present(artifact.latestVersion, keepingScroll: true)
-            announceUpdate(artifact, from: before)
+        } else if followsLatest, version != artifact.latestVersion {
+            // (Never from under the person's hands.)
+            if isDesign, let canvas = surface.canvas, canvas.isReady {
+                canvas.whenFree { [weak self, weak canvas] in if let self, surface.canvas === canvas { goOn() } }
+            } else { goOn() }
+        } else if followsLatest, isDesign, let row = shownVersion, row.sha256 != shownHash {
+            // The same version, written again: an agent that draws one frame after the other, or the person in another view.
+            if let canvas = surface.canvas, canvas.isReady, canvas.served == row.version {
+                shownHash = row.sha256
+                surface.adopt(row)
+                canvas.show(row)
+            } else if let canvas = surface.canvas, canvas.isReady {
+                canvas.whenFree { [weak self, weak canvas] in
+                    guard let self, surface.canvas === canvas, let row = shownVersion, row.sha256 != shownHash else { return }
+                    present(row.version, keepingScroll: true)
+                }
+            } else {
+                present(row.version, keepingScroll: true)
+            }
         }
+        refreshBar()
+        refreshCanvas()
+    }
+
+    /// To the newest version.
+    private func goOn() {
+        guard followsLatest, let artifact, let before = version, before != artifact.latestVersion else { return }
+        present(artifact.latestVersion, keepingScroll: true)
+        if !isDesign || shownVersion?.madeByAgent.isEmpty == false { announceUpdate(artifact, from: before) }
         refreshBar()
     }
 
@@ -266,7 +345,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             self?.pick(before)
         }
         layoutSubtreeIfNeeded()
-        toast.present(Self.updatedMessage(latest), seconds: 8, in: self, anchor: surface.frame)
+        toast.present(Self.updatedMessage(latest), seconds: 8, in: self, anchor: toastPlace)
         self.toast = toast
     }
 
@@ -307,7 +386,10 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     // MARK: Width
 
     /// Offered for a page while the viewer is narrower than a desktop page.
-    var offersWidths: Bool { artifact?.kind == .page && version != nil && bounds.width > 0 && bounds.width < PageWidth.desktop.rawValue }
+    var offersWidths: Bool {
+        if playing != nil { return version != nil }
+        return artifact?.kind == .page && version != nil && bounds.width > 0 && bounds.width < PageWidth.desktop.rawValue
+    }
 
     func setPageWidth(_ width: PageWidth?) {
         pageWidth = width
@@ -358,7 +440,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     // MARK: The bar
 
-    private func refreshBar() {
+    func refreshBar() {
         let artifact = version == nil ? nil : self.artifact
         if let artifact {
             titleLabel.attributedStringValue = title(artifact)
@@ -369,6 +451,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             captionLabel.stringValue = caption(artifact)
             widthButton.title = pageWidth?.title ?? "Fit"
             widthButton.setAccessibilityValue(widthButton.title)
+            playButton.glyph = playing == nil ? .play : .easel
+            playButton.setAccessibilityLabel(playing == nil ? "Play" : "Back to the design")
         } else {
             setAccessibilityLabel(message ?? "Artifact")
         }
@@ -409,7 +493,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         // Wide enough for a desktop page: no width to choose any more.
-        if pageWidth != nil, newSize.width >= PageWidth.desktop.rawValue { setPageWidth(nil) }
+        if pageWidth != nil, playing == nil, newSize.width >= PageWidth.desktop.rawValue { setPageWidth(nil) }
         relayout()
     }
 
@@ -420,7 +504,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         func center(_ view: NSView, x: CGFloat, width: CGFloat, height: CGFloat) {
             view.frame = NSRect(x: x, y: ((bar - height) / 2).rounded(), width: max(0, width), height: height)
         }
-        // Right to left: ×, ···, Share, Open in tab, Comment.
+        // Right to left: ×, ···, Share, Open in tab, Play, Comment.
         var right = bounds.width - 10
         func place(_ view: NSView, shown: Bool, width: CGFloat = 28, height: CGFloat = 28) {
             view.isHidden = !shown
@@ -434,7 +518,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         place(moreButton, shown: showsArtifact)
         place(shareButton, shown: showsArtifact)
         place(openInTabButton, shown: showsArtifact && beside)
-        if let commentButton {
+        place(playButton, shown: showsArtifact && isDesign)
+        if playing != nil { commentButton?.isHidden = true } else if let commentButton {
             comments.button.isCompact = !beside || bounds.width < 560
             let size = commentButton.intrinsicContentSize
             place(commentButton, shown: showsArtifact, width: max(28, size.width), height: max(28, size.height))

@@ -91,7 +91,7 @@ nonisolated extension ManagedItems {
         .init(
             name: "Version of an artifact",
             found: "The version menu on the artifact.",
-            made: "Every change an agent makes.",
+            made: "Every change an agent makes. What the person changes in a design is one for each sitting.",
             opened: "Pick it in the menu.",
             renamed: nil,
             closed: nil,
@@ -102,6 +102,19 @@ nonisolated extension ManagedItems {
             gaps: [
                 .init(need: .remove, part: 5, auditRow: "Artifact versions")
             ]
+        ),
+        .init(
+            name: "House style of a project",
+            found: "list_artifacts names it to the project’s agents; its colours stand on the canvas of the project’s designs.",
+            made: "Use as House Style in the ··· menu of a design.",
+            opened: "Click the design’s card.",
+            renamed: "As any artifact.",
+            closed: nil,
+            removed: "Stop Using as House Style in the same menu; the design stays. It goes with the design or the project.",
+            removal: .nothingLost(because: "The design is still there, and the same menu makes it the house style again."),
+            sources: [],
+            noSource: "Kept as `aere.projects.houseStyle`, an artifact’s id for each project.",
+            noRow: "It is a design like the others."
         ),
         .init(
             name: "Comment on an artifact",

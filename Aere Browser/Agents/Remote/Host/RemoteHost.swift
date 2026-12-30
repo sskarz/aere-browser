@@ -671,12 +671,20 @@ final class RemoteHost {
             },
             center.addObserver(forName: AereArtifacts.changed, object: nil, queue: .main) { note in
                 let id = note.object as? UUID
-                MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.artifactChanged(id) } }
+                MainActor.assumeIsolated { RemoteHost.shared.artifactChanged(id) }
+            },
+            // (A design's stand on it, also on a phone.)
+            center.addObserver(forName: ArtifactComments.changed, object: nil, queue: .main) { note in
+                guard let id = note.object as? UUID else { return }
+                MainActor.assumeIsolated { if AereArtifacts.artifact(id)?.kind == .design { RemoteHost.shared.artifactChanged(id) } }
             },
         ] + [AgentPaneSignInMemory.didChange, AgentPaneSignInMemory.didOfferAgain].map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostSignIns.shared.remember(); RemoteHostUsage.signInsChanged(); RemoteHostOptions.signInsChanged() } }
         }
     }
+
+    /// Nil: any of them.
+    func artifactChanged(_ id: UUID?) { connections.forEach { $0.artifactChanged(id) } }
 
     func resetForTests() {
         settle()

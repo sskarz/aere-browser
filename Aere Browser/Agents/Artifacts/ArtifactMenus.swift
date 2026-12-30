@@ -84,8 +84,9 @@ extension ArtifactViewerView {
         let menu = newMenu()
         menu.addAction(ArtifactExport.copyTitle(artifact, entry: shown.entry), "aere.menu.artifact.copy") { [weak self] in
             Task { @MainActor in
-                let copied = await ArtifactExport.copy(artifact, version: shown)
-                self?.notice(copied ? "Copied \(artifact.title)." : "That version’s file is missing.", copied ? .saved : .problem)
+                let frame = self?.pickedFrame
+                let copied = await ArtifactExport.copy(artifact, version: self?.shownVersion ?? shown, frame: frame?.file)
+                self?.notice(copied ? "Copied \(frame?.name ?? artifact.title)." : "That version’s file is missing.", copied ? .saved : .problem)
             }
         }
         menu.addItem(.separator())
@@ -93,15 +94,20 @@ extension ArtifactViewerView {
             let item = menu.addAction("Save as \(format.title)…", "aere.menu.artifact.save.\(format.rawValue)") { [weak self] in
                 self?.save(artifact, shown, as: format)
             }
-            item.isEnabled = !(format.needsView && artifact.kind != .image) || surface.webView != nil
+            item.isEnabled = !(format.needsView && artifact.kind != .image && artifact.kind != .design) || surface.webView != nil
         }
         menu.addItem(.separator())
+        if artifact.kind == .design, let browser, !browser.isIncognito {
+            menu.addAction("Build This…", "aere.menu.artifact.build") { [weak self, weak browser] in
+                browser?.buildDesign(artifact, version: self?.followsLatest == false ? shown : nil, picked: self?.pickedFrame?.file)
+            }
+        }
         menu.addAction("Show in Finder", "aere.menu.artifact.reveal") { ArtifactExport.reveal(artifact, version: shown) }
         return menu
     }
 
-    private func save(_ artifact: AereArtifact, _ version: AereArtifactVersion, as format: ArtifactExport.Format) {
-        ArtifactExport.save(artifact, version: version, as: format, webView: surface.webView, window: window) { [weak self] outcome in
+    func save(_ artifact: AereArtifact, _ version: AereArtifactVersion, as format: ArtifactExport.Format) {
+        ArtifactExport.save(artifact, version: version, as: format, frame: pickedFrame, webView: surface.webView, window: window) { [weak self] outcome in
             switch outcome {
             case .saved(let url): self?.notice("Saved \(url.lastPathComponent).", .saved)
             case .failed(let why): self?.notice(why, .problem)
@@ -126,6 +132,12 @@ extension ArtifactViewerView {
                             delete: [.init("Delete Artifact", "aere.menu.artifact.delete") { [weak self] in
                                 self?.browser?.deleteArtifact(artifact.id)
                             }])
+        if artifact.kind == .design, let project = artifact.projectID {
+            let isStyle = HouseStyle.isStyle(artifact)
+            menu.own.append(.action(.init(isStyle ? "Stop Using as House Style" : "Use as House Style", "aere.menu.artifact.houseStyle") {
+                HouseStyle.set(isStyle ? nil : artifact.id, of: project)
+            }))
+        }
         let errors = shownErrors
         if !errors.isEmpty {
             let list = newMenu()

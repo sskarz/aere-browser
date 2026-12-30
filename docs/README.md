@@ -139,6 +139,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [queue, steer, interrupt](features/agent-queue-steer.md) ·
 [one line for what an agent does](features/agent-step-line.md) ·
 [artifacts](features/artifacts.md) ·
+[designs: a canvas of frames, changed by hand and by agents](features/designs.md) ·
 [project memory](features/project-memory.md) ·
 [earlier chats and memory for every agent](features/earlier-chat-and-memory.md) ·
 [project models](features/project-models.md) ·

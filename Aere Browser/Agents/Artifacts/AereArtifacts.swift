@@ -145,6 +145,8 @@ struct ArtifactMaker: Sendable {
 enum AereArtifacts {
     /// Posted on every change (object: the artifact's id, or nil for many).
     static let changed = Notification.Name("AereArtifactsChanged")
+    /// (userInfo of `changed`) The view the change came from: it shows it already.
+    static let originKey = "origin"
 
     private(set) static var all: [UUID: AereArtifact] = [:]
     private(set) static var versions: [UUID: [AereArtifactVersion]] = [:]
@@ -175,6 +177,8 @@ enum AereArtifacts {
     private static var unsaved = Set<UUID>()
     /// When each artifact got its recent versions (10 a minute at most).
     private static var recent: [UUID: [Date]] = [:]
+    /// The same for saves that went into the version there was (a design drawn frame by frame; an agent's only).
+    private static var recentJoins: [UUID: [Date]] = [:]
     /// When each chat made its recent artifacts (`ArtifactLimits.createsPerMinute` at most).
     private static var recentCreates: [UUID: [Date]] = [:]
     /// Deleted, with Undo still offered: listed nowhere, gone for good later.
@@ -322,7 +326,7 @@ enum AereArtifacts {
     }
 
     /// Runs `body` once the changes to artifact `id` asked for before it are done.
-    private static func serially<T>(_ id: UUID, _ body: () async throws -> T) async rethrows -> T {
+    static func serially<T>(_ id: UUID, _ body: () async throws -> T) async rethrows -> T {
         let before = turns[id]?.done
         let (stream, finish) = AsyncStream<Void>.makeStream()
         turnCount += 1
@@ -343,32 +347,38 @@ enum AereArtifacts {
     }
 
     /// A new version with `payload` (nil: only the title or summary changes, which makes no new version).
-    static func update(_ id: UUID, payload: ArtifactPayload?, note: String, title: String?, summary: String?,
-                       by maker: ArtifactMaker) async throws -> UpdateResult {
+    /// `into`: as in `updateNow`. `check` may refuse it; what it saw is still so when the version is written.
+    static func update(_ id: UUID, payload: ArtifactPayload?, note: String, title: String?, summary: String?, by maker: ArtifactMaker, into: Int? = nil,
+                       check: () async throws -> Void = {}) async throws -> UpdateResult {
         try await serially(id) {
-            try await updateNow(id, payload: payload, note: note, title: title, summary: summary, by: maker)
+            try await check()
+            return try await updateNow(id, payload: payload, note: note, title: title, summary: summary, by: maker, into: into)
         }
     }
 
     /// A new version made by `change` (off the main thread: the files may be large) from the latest one's files, and
     /// nothing lands in between.
-    static func edit(_ id: UUID, note: String, by maker: ArtifactMaker,
+    static func edit(_ id: UUID, note: String, title: String? = nil, summary: String? = nil, by maker: ArtifactMaker, into: Int? = nil,
+                     check: () async throws -> Void = {},
                      change: @escaping @Sendable (ArtifactPayload, AereArtifactVersion) throws -> ArtifactPayload) async throws -> UpdateResult {
         try await serially(id) {
+            try await check()
             guard let artifact = artifact(id) else { throw ArtifactRefusal(goneText(id)) }
             guard let latest = version(artifact.latestVersion, of: id) else { throw ArtifactRefusal("\(artifact.handle)'s files are missing.") }
             let storage = storage
             let payload = try await Task.detached(priority: .userInitiated) {
                 try change(ArtifactFiles.payload(of: id, version: latest.version, entry: latest.entry, storage: storage), latest)
             }.value
-            return try await updateNow(id, payload: payload, note: note, title: nil, summary: nil, by: maker)
+            return try await updateNow(id, payload: payload, note: note, title: title, summary: summary, by: maker, into: into)
         }
     }
 
-    private static func goneText(_ id: UUID) -> String { "\(all[id]?.handle ?? "That artifact") was deleted by the person." }
+    static func goneText(_ id: UUID) -> String { "\(all[id]?.handle ?? "That artifact") was deleted by the person." }
 
-    private static func updateNow(_ id: UUID, payload: ArtifactPayload?, note: String, title: String?, summary: String?,
-                                  by maker: ArtifactMaker) async throws -> UpdateResult {
+    /// (Within `serially`) `into`: where that version is still the newest and `maker`'s own, it is written again instead of a new one after it
+    /// (one sitting of the person's at a design, one turn of an agent's). `origin`: the view it came from, which shows it already.
+    static func updateNow(_ id: UUID, payload: ArtifactPayload?, note: String, title: String?, summary: String?,
+                          by maker: ArtifactMaker, into: Int? = nil, origin: AnyObject? = nil) async throws -> UpdateResult {
         let hash = payload == nil ? nil : await Task.detached(priority: .userInitiated) { payload?.sha256 }.value
         guard let artifact = artifact(id) else { throw ArtifactRefusal(goneText(id)) }
         /// The new title and summary on the artifact as it is now (the person may rename it while a version is written).
@@ -390,40 +400,44 @@ enum AereArtifacts {
         }
         try Task.checkCancellation()
         let now = Date()
-        let lastMinute = (recent[id] ?? []).filter { now.timeIntervalSince($0) < 60 }
-        guard lastMinute.count < ArtifactLimits.versionsPerMinute else {
-            throw ArtifactRefusal("\(artifact.handle) already got \(ArtifactLimits.versionsPerMinute) versions this minute. Wait a minute, and put the changes in one update.")
+        let joined = version(artifact.latestVersion, of: id).flatMap { $0.version == into && $0.madeBy == maker.label && $0.madeByAgent == maker.agent ? $0 : nil }
+        let lastMinute = ((joined == nil ? recent : recentJoins)[id] ?? []).filter { now.timeIntervalSince($0) < 60 }
+        let most = joined == nil ? ArtifactLimits.versionsPerMinute : ArtifactLimits.joinsPerMinute
+        guard lastMinute.count < most || maker.agent.isEmpty else {  // (never the person's own)
+            throw ArtifactRefusal("\(artifact.handle) already got \(most) \(joined == nil ? "versions" : "changes") this minute. Wait a minute, and put the changes in one update.")
         }
         // Counted while it is written, as in `create`: updates to several artifacts at once can't pass the limit together.
         let size = Int64(payload.bytes)
         try checkStorage(adding: size, profileID: artifact.profileID)
         creatingBytes[artifact.profileID, default: 0] += size
         defer { creatingBytes[artifact.profileID, default: size] -= size }
-        let number = artifact.latestVersion + 1
+        let number = joined?.version ?? artifact.latestVersion + 1
         let storage = storage
         try await Task.detached(priority: .userInitiated) { try ArtifactFiles.write(payload, artifactID: id, version: number, storage: storage) }.value
         // The person may have deleted it meanwhile.
         guard let found = all[id] else {
             // Its other files only when it really is deleted (not because another store was opened).
-            let isDeleted = deleted.contains(id)
+            let isDeleted = deleted.contains(id), isNew = joined == nil
             Task.detached(priority: .utility) {
-                if isDeleted { ArtifactFiles.remove(id, storage: storage) } else { ArtifactFiles.removeVersion(id, version: number, storage: storage) }
+                if isDeleted { ArtifactFiles.remove(id, storage: storage) } else if isNew { ArtifactFiles.removeVersion(id, version: number, storage: storage) }
             }
             throw ArtifactRefusal("\(artifact.handle) was deleted by the person.")
         }
         // Counted only once it is saved: a write that failed doesn't use up the minute.
-        recent[id] = lastMinute + [now]
+        if joined == nil { recent[id] = lastMinute + [now] } else { recentJoins[id] = lastMinute + [now] }
         let version = AereArtifactVersion(artifactID: id, version: number, madeBy: maker.label, madeByAgent: maker.agent,
                                           note: clip(note, ArtifactLimits.noteCharacters), payload: payload, sha256: hash, at: now)
         var current = named(found)
         current.latestVersion = number
         current.updatedAt = Date()
-        current.thumbnail = nil  // made again for the new version (ArtifactThumbnailer)
+        // Made again for the new version (ArtifactThumbnailer). A design changes many times over: once there is a pause.
+        if found.kind == .design, found.thumbnail != nil { ArtifactThumbnailer.isOld(id) } else { current.thumbnail = nil }
         all[id] = current
+        versions[id, default: []].removeAll { $0.version == number }
         versions[id, default: []].append(version)
         save(current, version)
         prune(id)
-        post(id)
+        post(id, origin: origin)
         return .saved(current, version: number)
     }
 
@@ -474,6 +488,7 @@ enum AereArtifacts {
         unsaved.remove(id)
         versions[id] = nil
         recent[id] = nil
+        recentJoins[id] = nil
         ArtifactPageErrors.forget(id)
         deleted.insert(id)
         hidden.remove(id)
@@ -628,12 +643,14 @@ enum AereArtifacts {
         loading?.cancel()
         loading = nil
         recent = [:]
+        recentJoins = [:]
         recentCreates = [:]
         AereSettings.shared.defaults.removeObject(forKey: numbersKey)
         AereSettings.shared.defaults.removeObject(forKey: toRemoveKey)
         hidden = []
         store = nil
         ArtifactComments.resetForTests()
+        ArtifactDesignEdits.resetForTests()
     }
 
     // MARK: Helpers
@@ -656,8 +673,8 @@ enum AereArtifacts {
         text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines).joined(separator: " ")
     }
 
-    private static func post(_ id: UUID?) {
-        NotificationCenter.default.post(name: changed, object: id)
+    private static func post(_ id: UUID?, origin: AnyObject? = nil) {
+        NotificationCenter.default.post(name: changed, object: id, userInfo: origin.map { [originKey: $0] })
         ProjectSpaces.changed()
     }
 }
