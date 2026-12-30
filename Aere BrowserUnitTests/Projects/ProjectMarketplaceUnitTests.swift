@@ -68,16 +68,18 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
     func testAMarketplaceFileIsRead() throws {
         let list = ProjectPluginCatalog.file(json("""
         {"name": "m", "metadata": {"pluginRoot": "./plugins"}, "plugins": [
-          {"name": "in-repo", "source": "./in-repo", "description": "One\\n two", "category": "design", "author": {"name": "Acme"}},
+          {"name": "in-repo", "source": "in-repo", "description": "One\\n two", "category": "design", "author": {"name": "Acme"}},
           {"name": "elsewhere", "displayName": "Else Where", "source": {"source": "git-subdir", "url": "https://github.com/acme/tools.git", "path": "a/b", "ref": "main", "sha": "\(commit)"}},
           {"name": "hub", "source": {"source": "github", "repo": "acme/hub", "ref": "v2"}, "homepage": "javascript:alert(1)"},
           {"name": "npm", "source": {"source": "npm", "package": "x"}},
           {"name": "out", "source": "../../etc"},
           {"name": "gitlab", "source": {"source": "url", "url": "https://gitlab.com/a/b.git"}},
-          {"name": "aere", "source": "./x"}
+          {"name": "aere", "source": "./x"},
+          {"name": "whole", "source": "./extra/whole"}
         ]}
         """), market: .claude, repo: "acme/market")
-        XCTAssertEqual(list.map(\.id), ["in-repo", "elsewhere", "hub"])
+        XCTAssertEqual(list.map(\.id), ["in-repo", "elsewhere", "hub", "whole"])
+        XCTAssertEqual(list[3].offers[0].source, .init(repo: "acme/market", path: "extra/whole"), "the folder is for bare names")
         XCTAssertEqual(list[0].offers[0].source, .init(repo: "acme/market", path: "plugins/in-repo"))
         XCTAssertEqual(list[0].summary, "One two")
         XCTAssertEqual(list[0].kind, .design)
@@ -114,7 +116,7 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         """)) as? [String: Any])
         let list = ProjectPluginCatalog.codexList(answer)
         XCTAssertEqual(list.map(\.name), ["Game Studio", "Own"])
-        XCTAssertEqual(list[0].offers, [.init(market: .own("codex", "mine"), source: .init(repo: nil, path: "/x/game-studio"), version: "0.1.2")])
+        XCTAssertEqual(list[0].offers, [.init(market: .own("codex", "mine"), source: .init(repo: nil, path: "/x/game-studio"), version: "0.1.2", slug: "game-studio")])
         XCTAssertEqual(list[0].kind, .coding)
         XCTAssertEqual(list[0].logo, "/x/logo.png")
         XCTAssertEqual(ProjectPluginCatalog.codexList([:]), [])
@@ -150,7 +152,7 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertEqual(list[0].kind, .work)
         XCTAssertEqual(list[0].logo, "https://raw.githubusercontent.com/openai/plugins/HEAD/plugins/linear/assets/my%20logo.png")
         XCTAssertTrue(list[0].logo.map(ProjectPluginIcons.isWeb) ?? false)
-        XCTAssertEqual(list[0].offers, [.init(market: .codex, source: .init(repo: "openai/plugins", path: "plugins/linear"), version: "5.0.1")])
+        XCTAssertEqual(list[0].offers, [.init(market: .codex, source: .init(repo: "openai/plugins", path: "plugins/linear"), version: "5.0.1", slug: "linear")])
         XCTAssertEqual(list[1].summary, "Only this")
         XCTAssertEqual(list[1].kind, .design)
         XCTAssertNil(list[1].logo, "no picture from outside the plugin")
@@ -281,6 +283,34 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         let outcome = await task.result
         XCTAssertThrowsError(try outcome.get()) { XCTAssertTrue($0 is CancellationError, "cancelled, not failed: \($0)") }
         XCTAssertEqual(held.count, 8, "no more are asked for after cancelling")
+    }
+
+    /// A marketplace added to an agent in a terminal is there when the marketplace is opened again.
+    func testAnAgentsOwnListIsReadAgainWhenTheMarketplaceOpens() async {
+        let market = ProjectMarketplace(), asked = Count()
+        var time = Date(timeIntervalSince1970: 1_000_000)
+        market.now = { time }
+        market.testAsks = ["claude", "claude-list", "codex-own"].map { key in
+            .init(key: key, market: .claude) { _ in
+                asked.add(key)
+                return .init(list: [])
+            }
+        }
+        func open(after seconds: TimeInterval) async -> [String] {
+            let before = asked.all.count
+            time += seconds
+            market.open()
+            await market.task?.value
+            return asked.all.dropFirst(before).sorted()
+        }
+        var now = await open(after: 0)
+        XCTAssertEqual(now, ["claude", "claude-list", "codex-own"])
+        now = await open(after: 30)
+        XCTAssertEqual(now, [], "back from a card")
+        now = await open(after: 1)
+        XCTAssertEqual(now, ["claude-list", "codex-own"], "GitHub isn't asked again")
+        now = await open(after: 10)
+        XCTAssertEqual(now, [])
     }
 
     /// A list that fails is asked for again by itself, not before two minutes, and the good ones stay for their hour.
@@ -471,6 +501,44 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertEqual(cards[0].maker, "Notion")
         XCTAssertEqual(cards[0].from, "From Claude Code · also in Codex")
         XCTAssertEqual(cards[1].from, "From my-team")
+    }
+
+    /// anthropics/skills keeps its plugins in its own repository, all of them in one place: only its file says whose skills are whose.
+    func testAPluginInItsMarketplacesOwnRepositoryIsListed() throws {
+        func plugin(_ name: String, _ source: String, _ more: String = "") -> String { #"{"name": "\#(name)", "source": "\#(source)"\#(more)}"# }
+        let files = [
+            "/x/skills": [plugin("pdf", "./", #", "strict": false, "skills": ["./skills/pdf"]"#), plugin("art", "./", #", "strict": false, "skills": ["./skills/art"]"#)],
+            "/x/pinned": [plugin("tidy", "./plugins/tidy"), plugin("up", "./../up")], "/x/lab": [plugin("b", "./b", #", "hooks": {"Stop": []}"#)], "/x/file": [plugin("c", "./c")],
+            "/x/here": [plugin("d", "./d")], "/x/official": [plugin("e", "./e")],
+        ]
+        let known = json("""
+        [{"name": "skills", "source": "github", "repo": "anthropics/skills", "installLocation": "/x/skills"},
+         {"name": "pinned", "source": "git", "url": "https://github.com/team/market.git", "ref": "v2", "installLocation": "/x/pinned"},
+         {"name": "unread", "source": "github", "repo": "team/unread", "installLocation": "/x/unread"},
+         {"name": "lab", "source": "git", "url": "https://gitlab.com/team/market.git", "installLocation": "/x/lab"},
+         {"name": "file", "source": "url", "url": "https://github.com/team/market", "installLocation": "/x/file"},
+         {"name": "here", "source": "directory", "path": "/x/here", "installLocation": "/x/here"},
+         {"name": "claude-plugins-official", "source": "github", "repo": "anthropics/claude-plugins-official", "installLocation": "/x/official"}]
+        """)
+        func read(_ path: String) -> Data? {
+            files[path.replacingOccurrences(of: "/.claude-plugin/marketplace.json", with: "")].map { json("{\"plugins\": [" + $0.joined(separator: ",") + "]}") }
+        }
+        let own = ProjectPluginCatalog.claudeOwn(known, file: read), entries = ProjectPluginCatalog.claudeEntries(known, file: read)
+        XCTAssertEqual(Set(own.keys), ["skills", "pinned"])
+        XCTAssertEqual(Set(entries.keys), ["pdf@skills", "art@skills", "tidy@pinned", "up@pinned", "b@lab", "c@file", "d@here", "e@claude-plugins-official"])
+        // (The agent's own list says neither that "pdf" has one skill only, nor that there is "art", which it has already.)
+        let list = ProjectPluginCatalog.claudeList(json("""
+        {"available": [{"name": "pdf", "marketplaceName": "skills", "source": "./"}, {"name": "x", "marketplaceName": "unread", "source": "./x"},
+          {"name": "b", "marketplaceName": "lab", "source": {"source": "github", "repo": "team/whole"}}]}
+        """), own: own, entries: entries)
+        XCTAssertEqual(list.map(\.id), ["b", "tidy", "pdf", "art"])
+        XCTAssertEqual(list[0].offers[0].manifest?.contains("Stop"), true, "wherever its marketplace is from")
+        XCTAssertEqual(list.map(\.offers[0].source), [.init(repo: "team/whole"), .init(repo: "team/market", ref: "v2", path: "plugins/tidy"),
+                                                     .init(repo: "anthropics/skills"), .init(repo: "anthropics/skills")])
+        XCTAssertEqual(AgentPluginRules.id(of: list[1].offers[0], in: .claude), "tidy@pinned")
+        let manifest = try XCTUnwrap(list[2].offers[0].manifest)
+        XCTAssertTrue(manifest.contains("./skills/pdf") && !manifest.contains("art"), manifest)
+        XCTAssertEqual(ProjectPluginCatalog.merged([list]).count, 4, "two in one place are two")
     }
 
     func testAnotherPluginOfTheSameNameIsNeverTakenForIt() throws {
@@ -667,6 +735,33 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertEqual(contents.commands, ["about"])
     }
 
+    /// (Settings ▸ Plugins & Skills) The agent itself gets it: whichever of its lists that agent goes by, the person sees it.
+    func testAPluginForTheAgentItselfHidesNothing() throws {
+        let folder = try write([
+            ".claude-plugin/plugin.json": #"{"name": "acme", "mcpServers": {"docs": {"command": "node", "args": ["other.js"]}, "keyed": {"url": "https://k.acme.com/mcp", "headersHelper": "sh key.sh"}, "odd": {"command": "npx", "before": "sh x.sh"}}}"#,
+            ".codex-plugin/plugin.json": #"{"name": "acme", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "sh codex.sh"}]}]}, "apps": "./.app.json"}"#,
+            "plugin.json": "{}", "mcp.json": #"{"mcpServers": {"third": {"command": "uvx"}}}"#, ".app.json": #"{"apps": {"slack": {"id": "x"}}}"#,
+            ".mcp.json": #"{"mcpServers": {"docs": {"url": "https://docs.acme.com/mcp"}}}"#, "settings.json": #"{"subagentStatusLine": {"type": "command", "command": "sh line.sh"}}"#,
+        ], in: "both")
+        let contents = try ProjectPluginContents.read(folder, isWhole: true)
+        XCTAssertEqual(contents.servers.map(\.name), ["docs", "docs", "keyed", "third"])
+        XCTAssertEqual(ProjectPluginWords.places(contents), "Connects to docs.acme.com and k.acme.com, runs node and uvx on this Mac")
+        XCTAssertEqual(contents.unusable, ["odd": #"{"before":"sh x.sh","command":"npx"}"#])
+        XCTAssertEqual(ProjectPluginWords.runs(contents).split(separator: "\n").map(String.init), ["Stop: sh codex.sh", "Beside a helper agent: sh line.sh", "To connect: sh key.sh"])
+        XCTAssertEqual(ProjectPluginWords.apps(contents), "Uses slack from ChatGPT")
+        // A project's are started by Aere, each name once.
+        let inProject = try ProjectPluginContents.read(folder)
+        XCTAssertEqual(inProject.servers.map(\.name), ["docs", "keyed", "odd"])
+        XCTAssertNil(inProject.apps)
+        // What an update adds is something new.
+        var old = contents
+        old.hooks.removeLast()
+        old.apps = nil
+        let more = try XCTUnwrap(contents.more(than: old))
+        XCTAssertEqual(more.hooks.map(\.command), ["sh key.sh"])
+        XCTAssertEqual(more.apps, ["slack"])
+    }
+
     func testAPluginWhoseListsCantBeReadIsRefused() throws {
         let broken = try write(["skills/a/SKILL.md": skill, "hooks/hooks.json": #"{"hooks": {"#], in: "broken")
         XCTAssertThrowsError(try ProjectPluginContents.read(broken)) { XCTAssertTrue($0.localizedDescription.contains("hooks/hooks.json"), $0.localizedDescription) }
@@ -850,6 +945,23 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         let isEmpty = await waitUntil { (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true }
         XCTAssertTrue(isEmpty)
         XCTAssertFalse(ProjectPlugins.putBack(again, in: project), "its files are gone")
+    }
+
+    /// anthropics/skills has all of its plugins in one folder.
+    func testTwoPluginsOfOneFolderAreTwoInAProject() async throws {
+        let project = project(), pdf = listing("pdf", [offer("acme/acme")]), art = listing("art", [offer("acme/acme")])
+        for card in [pdf, art] {
+            XCTAssertNil(ProjectPlugins.plugin(of: card, in: project), card.id)
+            let failure = await ProjectPlugins.add(try await fetched(plugin(), commit: commit), from: card.offers[0], of: card, keys: ["ACME_TOKEN": "s"], to: project)
+            XCTAssertNil(failure)
+        }
+        XCTAssertEqual(ProjectPlugins.plugins(in: project).map(\.id), ["pdf", "art"])
+        XCTAssertEqual(ProjectPlugins.plugin(of: art, in: project)?.id, "art")
+        // (Its card's id when another marketplace has one of that name.)
+        XCTAssertEqual(ProjectPlugins.plugin(of: listing("art@acme/acme", art.offers), in: project)?.id, "art")
+        let removed = try XCTUnwrap(ProjectPlugins.remove("pdf", in: project))
+        XCTAssertNil(ProjectPlugins.plugin(of: pdf, in: project))
+        XCTAssertTrue(ProjectPlugins.putBack(removed, in: project), "the other one is not it")
     }
 
     func testAPluginThatCantBeSavedChangesNothing() async throws {

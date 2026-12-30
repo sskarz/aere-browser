@@ -17,13 +17,19 @@ enum RemoteHostProjectSettings {
         // (Which agents are ready here is looked up when a device connects, and that may still be under way.)
         if RemoteHostProjects.agents == nil { await RemoteHostProjects.lookForAgents() }
         guard RemoteHostChats.isOpen(id), let project = AereProjects.project(id) else { return nil }
+        RemoteHostPlugins.glance()
+        ProjectAgentItems.tidy(id)
         return settings(of: project)
     }
 
     static func settings(of project: AereProject) -> RemoteProjectSettings {
-        RemoteProjectSettings(instructions: ProjectInstructions.text(in: project.id), most: ProjectInstructions.maxLength, models: models(of: project),
+        var settings = RemoteProjectSettings(instructions: ProjectInstructions.text(in: project.id), most: ProjectInstructions.maxLength, models: models(of: project),
                               folders: project.folders.map(folder), parts: parts(of: project.id),
-                              allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(id: $0, name: ProjectCoordinator.kindName($0).replacing("`", with: "")) })
+                              allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(id: $0, name: ProjectCoordinator.kindName($0).replacing("`", with: "")) }, agentItems: RemoteHostPlugins.items(in: project.id))
+        if RemoteHostPlugins.isReadingItems { settings.isReadingAgentItems = true }
+        settings.agentsMay = ProjectChanges.rule(in: project.id).rawValue
+        settings.changes = ProjectChanges.listed(in: project.id)
+        return settings
     }
 
     static func change(_ change: RemoteProjectChange) async -> String? {
@@ -54,9 +60,20 @@ enum RemoteHostProjectSettings {
         case .part(let id, let part, let change):
             guard RemoteHostChats.isOpen(id) else { return gone }
             return await make(change, of: part, in: id)
+        case .agentItem(let id, let item, let isOn):
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            if let problem = RemoteHostPlugins.turn(isOn, item, in: id) { return problem }
+            startNewChatsAgain(in: id)
         case .disallow(let id, let rule):
             guard RemoteHostChats.isOpen(id) else { return gone }
             if ProjectCoordinator.allowedKinds(in: id).contains(rule) { ProjectCoordinator.revoke(rule, in: id) }
+        case .agentsMay(let id, let rule):
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            guard let rule = ProjectChanges.Rule(rawValue: rule) else { return RemotePhoneLimits.onlyOnTheMac }
+            guard ProjectChanges.rule(in: id) == rule || ProjectChanges.setRule(rule, in: id) else { return ProjectKit.saveFailure }
+        case .agentChange(let id, let change, let isUndone):
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            return await ProjectChanges.setUndone(isUndone, change, in: id)
         case .archive(let id):
             // (Asked once more after a line that broke, or archived here meanwhile.)
             guard RemoteHostChats.isOpen(id) else { return nil }
@@ -147,14 +164,15 @@ enum RemoteHostProjectSettings {
     private static func parts(of id: UUID) -> [RemoteProjectSettings.Part] {
         func line(_ words: String) -> String { AgentAttentionCaption.singleLine(words, limit: 160) }
         let plugins = ProjectPlugins.plugins(in: id).map { ProjectContextView.PluginItem($0, in: id) }.map {
-            RemoteProjectSettings.Part(id: plugin + $0.id, kind: "plugin", name: $0.name, line: line($0.line), isOn: $0.isOn, isProblem: $0.hasProblem ? true : nil)
+            RemoteProjectSettings.Part(id: plugin + $0.id, kind: "plugin", name: $0.name, line: line($0.line), isOn: $0.isOn, isProblem: $0.hasProblem ? true : nil,
+                                       picture: RemoteHostPlugins.picture(.letter, logo: $0.logo))
         }
         // (A plugin's tools are in its row.)
         let tools = ProjectKit.tools(in: id).filter { $0.plugin == nil }.map { ProjectContextView.ToolItem($0) }.map {
-            RemoteProjectSettings.Part(id: tool + $0.id.uuidString, kind: "tool", name: $0.name, line: line($0.line), isOn: $0.isOn, isProblem: $0.hasProblem ? true : nil)
+            RemoteProjectSettings.Part(id: tool + $0.id.uuidString, kind: "tool", name: $0.name, line: line($0.line), isOn: $0.isOn, isProblem: $0.hasProblem ? true : nil, picture: .init(.plug))
         }
         let skills = ProjectSkills.skills(in: id).map {
-            RemoteProjectSettings.Part(id: skill + $0.id, kind: "skill", name: $0.name, line: line($0.problem ?? $0.summary), isOn: $0.isOn, isProblem: $0.isOn && $0.problem != nil ? true : nil)
+            RemoteProjectSettings.Part(id: skill + $0.id, kind: "skill", name: $0.name, line: line($0.problem ?? $0.summary), isOn: $0.isOn, isProblem: $0.isOn && $0.problem != nil ? true : nil, picture: .init(.skill))
         }
         return plugins + tools + skills
     }

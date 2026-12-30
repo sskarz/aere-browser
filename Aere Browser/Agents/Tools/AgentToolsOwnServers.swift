@@ -159,9 +159,11 @@ nonisolated enum AgentToolsOwnServers {
         }.sorted { $0.name < $1.name }
     }
 
-    /// The settings of each `[mcp_servers.<name>]`.
+    /// The settings of each `[mcp_servers.<name>]`; nil: which servers there are can't be read.
     static func codexSettings(_ toml: String) -> [String: Set<String>]? {
         guard let statements = try? AgentConnectTOML.statements(toml) else { return nil }
+        // `mcp_servers = { … }`: what is inside isn't looked at.
+        guard !statements.contains(where: { $0.path == ["mcp_servers"] && $0.kind == .key }) else { return nil }
         var found: [String: Set<String>] = [:]
         for statement in statements where statement.path.count >= 2 && statement.path[0] == "mcp_servers" {
             let name = statement.path[1]

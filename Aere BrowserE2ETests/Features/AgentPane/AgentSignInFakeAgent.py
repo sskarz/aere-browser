@@ -34,11 +34,12 @@
 #       completes on its 2nd status poll, as if the browser finished),
 #       "code-plan" (OAuth in code mode: complete {code: "good-code"} finishes it), "needs-account" (an OAuth method
 #       whose form has a required field with no default: left out), "keys-only" (key method only: left out), and
-#       "already" (signed in as "me"), and with $OPENCODE_FAKE_OWN "opencode", OpenCode's own. Like the real one, the list is
+#       "already" (signed in as "me"), and with $OPENCODE_FAKE_OWN "opencode", OpenCode's own, and "opencode-go" (keys only). Like the real one, the list is
 #       empty the first time and one short the second, and a required field counts only when its "when" holds. A finished
 #       sign-in is an account, `DELETE /api/credential/ID` forgets one (204, also for one it doesn't know), and both last:
 #       HOME/accounts.json, {integration: [connection]}. Requests go to $OPENCODE_FAKE_LOG when set. Reading
-#       /api/credential answers 500 and is logged: the tests check it is never done. "code-plan"'s page is
+#       /api/credential answers 500 and is logged: the tests check it is never done. /api/experimental/usage/limits
+#       answers what is in HOME/limits.json while "opencode" has an account, else null. "code-plan"'s page is
 #       $OPENCODE_FAKE_PAGE when set.
 import base64
 import json
@@ -243,6 +244,7 @@ INTEGRATIONS = [
 if os.environ.get("OPENCODE_FAKE_OWN"):
     INTEGRATIONS.insert(2, {"id": "opencode", "name": "OpenCode", "connections": [],
                             "methods": [{"type": "oauth", "id": "device", "label": "OpenCode account"}]})
+    INTEGRATIONS.insert(3, {"id": "opencode-go", "name": "OpenCode Go", "connections": [], "methods": [{"type": "key", "id": "key", "label": "API key"}]})
 ATTEMPTS = {}
 LISTED = [0]   # times the list was asked for
 LOCK = threading.Lock()
@@ -320,6 +322,14 @@ class Handler(BaseHTTPRequestHandler):
             price = {"input": 1, "output": 2, "cache": {"read": 0, "write": 0}}
             return self.reply(200, [{"providerID": p, "id": m, "cost": [dict(price, input=0, output=0) if free else price]} for p, m, free in [
                 ("opencode", "big", False), ("opencode", "pickle", True), ("fake-plan", "large", True), ("already", "one", False)]])
+        if verb == "GET" and parts == ["api", "experimental", "usage", "limits"]:
+            # Like the real one: only of its own account.
+            file = os.path.join(os.environ.get("HOME", "/tmp"), "limits.json")
+            own = next((i["connections"] for i in oc_list() if i["id"] == "opencode"), [])
+            if not os.path.exists(file) or not any(c.get("method") == "oauth" for c in own):
+                return self.reply(200, None)
+            with open(file) as f:
+                return self.reply(200, json.load(f))
         if parts[:2] != ["api", "integration"]:
             return self.reply(404, {"message": "Not found"})
         if verb == "GET" and len(parts) == 2:

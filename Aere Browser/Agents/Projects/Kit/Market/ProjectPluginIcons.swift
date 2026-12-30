@@ -209,7 +209,7 @@ final class ProjectItemPictureView: ScribbleDrawnView {
         case plugin(name: String, logo: String?)
         case glyph(ScribbleGlyph)
 
-        fileprivate var logo: String? {
+        var logo: String? {
             if case .plugin(_, let logo) = self { return logo }
             return nil
         }

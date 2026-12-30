@@ -262,7 +262,7 @@ nonisolated public enum RemoteUsageText {
     /// Agents send a window's end a second or so either side of it.
     public static func toTheMinute(_ date: Date) -> Date { Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 60).rounded() * 60) }
 
-    /// "resets 4:10 PM" today or tomorrow before this hour, else "resets Mon 9 AM"; nil when past or unknown.
+    /// "resets 4:10 PM" today or tomorrow before this hour, "resets Mon 9 AM" within six days, else "resets Jan 27" (a monthly limit); nil when past or unknown.
     public static func resets(_ date: Date?, now: Date = Date(), calendar: Calendar = .current) -> String? {
         guard let date = date.map(toTheMinute), date > now else { return nil }
         let formatter = DateFormatter()
@@ -271,8 +271,10 @@ nonisolated public enum RemoteUsageText {
         let minutes = calendar.component(.minute, from: date)
         if date.timeIntervalSince(now) < 20 * 3600 {
             formatter.dateFormat = minutes == 0 ? "h a" : "h:mm a"
-        } else {
+        } else if date.timeIntervalSince(now) < 6 * 86400 {
             formatter.dateFormat = minutes == 0 ? "EEE h a" : "EEE h:mm a"
+        } else {
+            formatter.dateFormat = "MMM d"
         }
         return "resets " + formatter.string(from: date)
     }

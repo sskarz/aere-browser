@@ -287,7 +287,7 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true)
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true, pluginAgents: PhoneDemoPlugins.agents)
     }
 
     // MARK: Another agent
@@ -362,6 +362,18 @@ public final class PhoneDemo: @unchecked Sendable {
         }
     }
 
+    // MARK: Plugins
+
+    private var kit = PhoneDemoPlugins()
+    private var followedPlugins: String?
+    private func sayPlugins() { if let followedPlugins { line?.send(.plugins(kit.look(at: followedPlugins))) } }
+
+    private func look(at project: UUID) -> RemoteProjectSettings {
+        var setup = setups[project] ?? Self.setup(of: project)
+        setup.agentItems = kit.items(in: project)
+        return setup
+    }
+
     // MARK: Notes
 
     private static let owner = UUID()
@@ -406,7 +418,7 @@ public final class PhoneDemo: @unchecked Sendable {
         func models(_ id: String, _ name: String, of options: [RemoteOption], itself: String) -> RemoteOption {
             RemoteOption(id: id, name: name, kind: "model", value: "", choices: [.init(value: "", name: itself)] + (options.first { $0.kind == "model" }?.choices ?? []))
         }
-        return RemoteProjectSettings(instructions: "Metric units. Ask before you add a package.", most: 4_000, models: [
+        var setup = RemoteProjectSettings(instructions: "Metric units. Ask before you add a package.", most: 4_000, models: [
             models("coordinator.claude", "Coordinator", of: claude, itself: "Automatic"),
             models("thread.claude", "Threads", of: claude, itself: "Automatic"), models("thread.codex", "Codex threads", of: codex, itself: "Automatic"),
         ], folders: [Self.project: ["code/field-notes"], bakery: ["code/bakery"], server: ["code/home-server"]][project, default: []].map(inProject), parts: project != Self.project ? [] : [
@@ -414,7 +426,13 @@ public final class PhoneDemo: @unchecked Sendable {
             .init(id: "tool.map", kind: "tool", name: "Maps", line: "Not signed in", isProblem: true),
             .init(id: "skill.release-notes", kind: "skill", name: "release-notes", line: "Writes what is new for the people who use it", isOn: false),
         ], allowed: project != Self.project ? [] : [.init(id: "edit", name: "Edit files"), .init(id: "execute npm test", name: "Run npm test")])
+        setup.agentsMay = RemoteProjectSettings.AgentsMay.ask.rawValue
+        if project == Self.project {
+            setup.changes = [.init(id: photosTool.id, title: "Photo library, a tool", by: "Claude Code", date: photosTool.date, isUndone: false)]
+        }
+        return setup
     }
+    private static let photosTool = (id: UUID(), date: Date().addingTimeInterval(-7_200))
 
     private static func inProject(_ path: String) -> RemoteProjectSettings.Folder {
         let folder = folder(RemoteFolderLook.whole(path, home: home).replacingOccurrences(of: home + "/", with: ""))
@@ -426,7 +444,7 @@ public final class PhoneDemo: @unchecked Sendable {
         var setup = setups[project] ?? Self.setup(of: project)
         change(&setup)
         setups[project] = setup
-        line?.send(.projectSetup(project: project, setup))
+        line?.send(.projectSetup(project: project, look(at: project)))
     }
 
     // MARK: Usage
@@ -492,6 +510,13 @@ public final class PhoneDemo: @unchecked Sendable {
         case .notes(let follows):
             followsNotes = follows
             sayNotes()
+        case .plugins(let agent):
+            followedPlugins = agent
+            sayPlugins()
+        case .changePlugin(let press, let agent, let item, let change):
+            let problem = kit.change(change, of: item, agent: agent)
+            sayPlugins()
+            line?.send(.done(id: press, problem: problem))
         case .note(let id, _, let file): line?.send(.note(id: id, text: notes.first { $0.note.file == file }?.text))
         case .changeNote(let press, let change):
             self.change(change)
@@ -537,7 +562,7 @@ public final class PhoneDemo: @unchecked Sendable {
             switch edit {
             case .rename(let title): if let index = artifacts.firstIndex(where: { $0.item.id == id }) { artifacts[index].item.title = title }
             case .delete: artifacts.removeAll { $0.item.id == id }
-            case .makeLatest: break
+            case .makeLatest, .design: break
             case .duplicate(let new): if let one = artifacts.first(where: { $0.item.id == id }) { artifacts.insert(one.copy(new, number: (artifacts.map(\.item.number).max() ?? 0) + 1), at: 0) }
             }
             sayArtifacts()
@@ -629,13 +654,23 @@ public final class PhoneDemo: @unchecked Sendable {
                 if case .turn(let isOn) = change { setup.parts?[index].isOn = isOn } else { setup.parts?.remove(at: index) }
             }
             done(press)
+        case .project(let press, .agentItem(let id, let item, let isOn)):
+            kit.turn(item, isOn, in: id)
+            line?.send(.projectSetup(project: id, look(at: id)))
+            done(press)
         case .project(let press, .disallow(let id, let rule)):
             setUp(id) { $0.allowed?.removeAll { $0.id == rule } }
+            done(press)
+        case .project(let press, .agentsMay(let id, let rule)):
+            setUp(id) { $0.agentsMay = rule }
+            done(press)
+        case .project(let press, .agentChange(let id, let change, let isUndone)):
+            setUp(id) { setup in if let index = setup.changes?.firstIndex(where: { $0.id == change }) { setup.changes?[index].isUndone = isUndone } }
             done(press)
         case .project(let press, .model(let id, let option, let value)):
             setUp(id) { setup in if let index = setup.models.firstIndex(where: { $0.id == option && $0.takes(value) }) { setup.models[index].value = value } }
             done(press)
-        case .projectSettings(let id, let project): line?.send(.projectSettings(id: id, setups[project] ?? Self.setup(of: project)))
+        case .projectSettings(let id, let project): line?.send(.projectSettings(id: id, look(at: project)))
         case .newChat(let press, let chat, let folder, let agent, let text, let setup, let files, let project):
             done(press)
             guard streams[chat] == nil else { return }

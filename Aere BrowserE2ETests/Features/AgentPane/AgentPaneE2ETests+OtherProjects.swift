@@ -479,9 +479,16 @@ extension AgentPaneE2ETests {
         // Its agent can't start: there is no coordinator, as before, and the same words may be sent again.
         rig.launcher.startErrorsByKind[.claude] = .launchFailed("no such program")
         let sent = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Update the page"])
-        XCTAssertTrue(sent.isError || sent.text.contains("If nothing comes back, ask the person to open that project."), sent.text)
+        XCTAssertFalse(sent.isError, sent.text)
+        XCTAssertFalse(sent.text.contains("If nothing comes back"), sent.text)
         let isGone = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: other.id) == nil }
         XCTAssertTrue(isGone)
+        // The person reads it where the message was written, once; the agent there gets no turn for it.
+        func unsent(in chat: AgentPaneChat) -> Int {
+            chat.entries.count { if case .notice(let text, false) = $0.kind { text.hasSuffix("couldn't start, so the message to it wasn't sent.") } else { false } }
+        }
+        XCTAssertEqual(unsent(in: browser), 1)
+        XCTAssertEqual(browser.phase, .ready)
         XCTAssertNil(ProjectChatStore.coordinatorRecord(in: other.id))
         rig.launcher.startErrorsByKind[.claude] = nil
         let again = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Update the page"])
@@ -491,6 +498,9 @@ extension AgentPaneE2ETests {
             ProjectSpaces.coordinator(in: other.id).map { $0.phase == .ready && !self.said($0, from: "the coordinator of “Browser”").isEmpty } ?? false
         }
         XCTAssertTrue(isThere)
+        // It got there: whatever stops that agent later isn't about the message.
+        XCTAssertEqual(ProjectSpaces.coordinator(in: other.id)?.whenItCantStart.count, 0)
+        XCTAssertEqual(unsent(in: browser), 1)
     }
 
     func testTwoCoordinatorsCantGoOnForEver() async throws {
@@ -564,6 +574,15 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(ProjectMessageGuard.exchanges(between: space.id, and: other.id), 0, "it counts for nothing")
         controller.switchToSpace(home)
         controller.openProjectPage(space.id)
+
+        // Its agent can't start: the person reads it here, it sleeps again, and the same words may be sent again.
+        rig.launcher.startErrorsByKind[.claude] = .launchFailed("no such program")
+        let lost = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Update the page"])
+        XCTAssertFalse(lost.isError, lost.text)
+        let isAsleep = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: other.id) == nil }
+        XCTAssertTrue(isAsleep)
+        XCTAssertTrue(browser.entries.contains { if case .notice("The coordinator of “Website” couldn't start, so the message to it wasn't sent.", false) = $0.kind { true } else { false } })
+        rig.launcher.startErrorsByKind[.claude] = nil
 
         let programs = rig.launcher.clients.count
         let sent = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Update the page"])

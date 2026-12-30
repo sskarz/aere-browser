@@ -72,6 +72,8 @@ public actor ACPClient: AgentChatClient {
     private var followStoppedAt: Date?
     /// (Review) The commands the agent listed (`available_commands_update`): only those are followed.
     private var listedCommands = Set<String>()
+    /// The skills this session goes without. OpenCode leaves them out of the chat, and still lists them as commands.
+    private var skillsLeftOut = Set<String>()
     /// (2026-12-15) The agent can say what it left running in the background (`backgroundFeed`), and what it said last.
     private var reportsBackgroundWork = false
     /// (Project instructions, 2026-12-22) How the agent takes words to add to its own instructions, if it does.
@@ -106,6 +108,9 @@ public actor ACPClient: AgentChatClient {
     private var pay: AgentPay?
     private var openCodePay: OpenCodePay?
     private var isAskingWhoPays = false
+    private var isAskingGoPlan = false
+    /// When a reply on Go failed: its limits may be used up since.
+    private var goFailedAt = Date.distantPast
     /// Whose models OpenCode listed when it was asked.
     private var knownProviders: Set<String> = []
     private var toolOrder: [String] = []
@@ -259,12 +264,18 @@ public actor ACPClient: AgentChatClient {
     /// (2026-12-22) the project's own instructions, its plugins and the servers it goes without, each only for an agent that has a
     /// way to take them.
     private func addExtras(_ options: AgentChatSessionOptions, to params: inout [String: Any]) {
+        skillsLeftOut = info?.name == "OpenCode" ? Set(options.leftOut.skills) : []
         var meta: [String: Any] = [:]
         if reportsBackgroundWork {
             var claude: [String: Any] = ["emitRawSDKMessages": Self.backgroundFeed]
             // For this session only, on top of the person's own settings and plugins.
             var own: [String: Any] = [:]
-            if !options.hiddenServers.isEmpty { own["settings"] = ["deniedMcpServers": options.hiddenServers.map { ["serverName": $0] }] }
+            let leftOut = options.leftOut
+            var settings: [String: Any] = [:]
+            if !leftOut.servers.isEmpty { settings["deniedMcpServers"] = leftOut.servers.map { ["serverName": $0] } }
+            if !leftOut.plugins.isEmpty { settings["enabledPlugins"] = Dictionary(leftOut.plugins.map { ($0, false) }, uniquingKeysWith: { first, _ in first }) }
+            if !leftOut.skills.isEmpty { settings["skillOverrides"] = Dictionary(leftOut.skills.map { ($0, "off") }, uniquingKeysWith: { first, _ in first }) }
+            if !settings.isEmpty { own["settings"] = settings }
             if !options.pluginFolders.isEmpty {
                 own["plugins"] = options.pluginFolders.map { ["type": "local", "path": $0.path, "skipMcpDiscovery": true] as [String: Any] }
             }
@@ -485,6 +496,9 @@ public actor ACPClient: AgentChatClient {
             throw error.chatError
         }
         continuation.yield(.configOptions(paidOptions))
+        #if canImport(Security)
+        askGoPlan()
+        #endif
         return paidOptions
     }
 
@@ -541,6 +555,10 @@ public actor ACPClient: AgentChatClient {
             }
         } catch let error as AgentRPCError {
             showChangedPlan()
+            #if canImport(Security)
+            if isOnGo { goFailedAt = Date() }
+            askGoPlan()
+            #endif
             if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
             throw error.chatError
         }
@@ -555,6 +573,9 @@ public actor ACPClient: AgentChatClient {
         showChangedPlan()
         continuation.yield(.turnEnded(ended))
         askAntigravityUsage()
+        #if canImport(Security)
+        askGoPlan()
+        #endif
         return ended
     }
 
@@ -597,6 +618,9 @@ public actor ACPClient: AgentChatClient {
                     if outcome != "succeeded" {
                         let said = step.error.map { AgentChatText.line($0) } ?? "OpenCode couldn't finish the command (\(AgentChatText.line(outcome)))."
                         continuation.yield(.failed(said))
+                        #if canImport(Security)
+                        if isOnGo { goFailedAt = Date() }  // (asked at the turn's end)
+                        #endif
                     }
                     return .endTurn
                 }
@@ -903,6 +927,7 @@ public actor ACPClient: AgentChatClient {
         #if canImport(Security)
         followSignIns()
         askWhoPays()
+        askGoPlan()
         #endif
         if offersQuota {
             let pushes = quotaPushes
@@ -982,7 +1007,32 @@ public actor ACPClient: AgentChatClient {
     private func signInsChanged() {
         guard !closed, sessionID != nil else { return }
         askWhoPays()
+        askGoPlan()
     }
+
+    /// How much of OpenCode's Go plan is used (`OpenCodeGoLook`), in a chat on one of its models: with another one its limits don't count.
+    private func askGoPlan() {
+        guard info?.name == "OpenCode", launch.arguments.first == "acp", !closed else { return }
+        guard isOnGo else { return changeUsage { ($0.pools, $0.hasNoPools, $0.isSubscription) = ([], true, nil) } }
+        // (The cost it says is each token at its list price, which nobody pays here.)
+        changeUsage { $0.isSubscription = true }
+        guard !isAskingGoPlan else { return }
+        isAskingGoPlan = true
+        let launch = launch, since = goFailedAt
+        Task { [weak self] in
+            let found = await OpenCodeGoLook.shared.plan(program: launch.executable, environment: launch.environment, workingDirectory: launch.workingDirectory, since: since)
+            await self?.adopt(found, since: since)
+        }
+    }
+
+    private func adopt(_ found: OpenCodeGoPlan?, since: Date) {
+        isAskingGoPlan = false
+        guard !closed, isOnGo else { return }
+        if let found { changeUsage { ($0.pools, $0.hasNoPools) = (found.pools, found.pools.isEmpty) } }
+        if goFailedAt > since { askGoPlan() }
+    }
+
+    private var isOnGo: Bool { configOptions.first(where: \.isModel).flatMap { OpenCodePay.provider(of: $0.currentValue) } == OpenCodePay.goID }
 
     private func followSignIns() {
         guard info?.name == "OpenCode" else { return }
@@ -1066,10 +1116,17 @@ public actor ACPClient: AgentChatClient {
         }
         guard (params["sessionId"] as? String) == sessionID || sessionID == nil,
               let update = params["update"] as? [String: Any], let kind = update["sessionUpdate"] as? String else { return }
+        // (2026-12-29) What a helper writes and thinks is for the agent that sent it, not part of the answer. Only its steps are shown.
+        if Self.isByHelper(update), !["tool_call", "tool_call_update"].contains(kind) { return }
         switch kind {
         case "agent_message_chunk":
             if let text = Self.text(of: update["content"]), !text.isEmpty {
                 turnShown += 1
+                // Another message than the last words': two that follow each other would read as one sentence.
+                if let id = update["messageId"] as? String {
+                    if let before = writtenMessage, before != id { continuation.yield(.messageEnded) }
+                    writtenMessage = id
+                }
                 continuation.yield(.messageChunk(text))
             } else if let media = AgentChatMedia.block(update["content"]) {
                 turnShown += 1
@@ -1100,13 +1157,18 @@ public actor ACPClient: AgentChatClient {
             configOptions = keepingLegacy(updated)
             continuation.yield(.configOptions(paidOptions))
             noticeNewProviders()
+            #if canImport(Security)
+            askGoPlan()
+            #endif
         case "current_mode_update":
             guard let mode = (update["currentModeId"] as? String) ?? (update["modeId"] as? String),
                   let index = configOptions.firstIndex(where: { $0.id == AgentChatConfigParsing.legacyModeID }) else { return }
             configOptions[index].currentValue = mode
             continuation.yield(.configOptions(paidOptions))
         case "available_commands_update":
-            let commands: [AgentChatCommand] = (update["availableCommands"] as? [[String: Any]] ?? []).prefix(100).compactMap {
+            let commands: [AgentChatCommand] = (update["availableCommands"] as? [[String: Any]] ?? []).filter {
+                !skillsLeftOut.contains($0["name"] as? String ?? "")
+            }.prefix(100).compactMap {
                 guard let name = $0["name"] as? String, !name.isEmpty else { return nil }
                 let hint = ($0["input"] as? [String: Any])?["hint"] as? String
                 return AgentChatCommand(name: AgentChatText.line(name), description: AgentChatText.line(($0["description"] as? String) ?? ""),
@@ -1195,16 +1257,28 @@ public actor ACPClient: AgentChatClient {
         planEdits.remove(id)
     }
 
+    /// The message the agent's last words belong to, where the agent says it (OpenCode and Claude Code do).
+    private var writtenMessage: String?
+
+    /// OpenCode and Claude Code send what the agent's helpers do in the agent's own session, with their mark on it.
+    private nonisolated static func isByHelper(_ update: [String: Any]) -> Bool {
+        guard let meta = update["_meta"] as? [String: Any] else { return false }
+        return meta["opencode/child-session"] is [String: Any]
+            || ((meta["claudeCode"] as? [String: Any])?["parentToolUseId"] as? String)?.isEmpty == false
+    }
+
     /// The tool call with `id` after applying the fields `update` carries (updates carry only what changed).
     private func merged(_ id: String, from update: [String: Any]) -> AgentChatToolCall {
         var call = toolCalls[id] ?? AgentChatToolCall(id: id, title: "", kind: "other", status: .pending)
         if let title = update["title"] as? String { call.title = AgentChatText.line(title) }
-        if let kind = update["kind"] as? String { call.kind = kind }
+        // (Review) Two are Aere's own words on a card (`RemoteHostCard`): no agent calls its step that.
+        if let kind = update["kind"] as? String { call.kind = ["held", "plan"].contains(kind) ? "other" : kind }
         // (Claude Code) A helper it sends, and which steps are a helper's.
         if let claude = (update["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any] {
             if let tool = claude["toolName"] as? String { call.isHelper = ["Agent", "Task"].contains(tool) }
             if let helper = claude["parentToolUseId"] as? String, !helper.isEmpty { call.helper = String(helper.prefix(200)) }
         }
+        if Self.isByHelper(update) { call.isByHelper = true }
         if call.kind != "switch_mode" { call.plan = nil }
         switch update["status"] as? String {
         case "pending": call.status = .pending

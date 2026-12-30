@@ -390,9 +390,10 @@ final class AgentSignInUnitTests: AereUnitTestCase {
 
         XCTAssertTrue(OpenCodeSignInServer.mayAsk("GET", ["api", "integration"]))
         XCTAssertTrue(OpenCodeSignInServer.mayAsk("GET", ["api", "model"]))
+        XCTAssertTrue(OpenCodeSignInServer.mayAsk("GET", ["api", "experimental", "usage", "limits"]))
         for (method, path) in [("GET", ["api", "credential"]), ("GET", ["api", "credential", "cred_1"]), ("POST", ["api", "credential"]), ("DELETE", ["api", "credential"]),
                                ("DELETE", ["api", "credential", "cred_1", "x"]), ("DELETE", ["api", "credential", ".."]), ("DELETE", ["api", "session", "x"]), ("POST", ["api", "model"]),
-                               ("GET", ["api", "model", "x"])] {
+                               ("GET", ["api", "model", "x"]), ("POST", ["api", "experimental", "usage", "limits"]), ("GET", ["api", "experimental", "usage"])] {
             XCTAssertFalse(OpenCodeSignInServer.mayAsk(method, path), "\(method) \(path)")
         }
     }

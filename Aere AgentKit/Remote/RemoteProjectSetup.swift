@@ -3,7 +3,8 @@
 //  AereAgentKit
 //
 //  (iPhone, 2026-12-25) How a project is set up on its Mac, for a phone to see and change (docs/features/iphone-app.md): what the Mac's
-//  Context tab has. What brings something new onto that Mac (a tool, a plugin, a sign-in, "always allow") stays there.
+//  Context tab has. What brings something new onto that Mac (a plugin, a sign-in, "always allow") stays there; a tool an agent asks for is
+//  the exception: its card is on the phone too (docs/features/project-changes.md).
 //
 
 import Foundation
@@ -40,13 +41,39 @@ nonisolated public struct RemoteProjectSettings: Codable, Equatable, Sendable {
         public var line: String
         public var isOn: Bool
         public var isProblem: Bool?
-        public init(id: String, kind: String, name: String, line: String, isOn: Bool = true, isProblem: Bool? = nil) {
+        /// Nil: an Aere from before it said that.
+        public var picture: RemoteKitPicture?
+        public init(id: String, kind: String, name: String, line: String, isOn: Bool = true, isProblem: Bool? = nil, picture: RemoteKitPicture? = nil) {
+            self.picture = picture
             self.id = id
             self.kind = kind
             self.name = name
             self.line = line
             self.isOn = isOn
             self.isProblem = isProblem
+        }
+    }
+
+    /// Something its agents have for every chat ("From your agents"), once for all that have it.
+    public struct AgentItem: Codable, Equatable, Sendable, Identifiable {
+        public var id: String
+        public var group: RemoteKitGroup
+        public var name: String
+        public var picture: RemoteKitPicture
+        /// `RemoteAgent.kind` of each that has it.
+        public var agents: [String]
+        /// Of these, the ones that go without it in this project.
+        public var without: [String]
+        /// Nil: none of them can leave it out of one project.
+        public var isOn: Bool?
+        public init(id: String, group: RemoteKitGroup, name: String, picture: RemoteKitPicture, agents: [String], without: [String] = [], isOn: Bool? = true) {
+            self.id = id
+            self.group = group
+            self.name = name
+            self.picture = picture
+            self.agents = agents
+            self.without = without
+            self.isOn = isOn
         }
     }
 
@@ -61,6 +88,36 @@ nonisolated public struct RemoteProjectSettings: Codable, Equatable, Sendable {
         }
     }
 
+    /// What its agents may change about it.
+    public enum AgentsMay: String, Codable, CaseIterable, Sendable {
+        case ask, alone, never
+        public var name: String {
+            switch self {
+            case .ask: "Ask me"
+            case .alone: "By themselves"
+            case .never: "Never"
+            }
+        }
+    }
+
+    /// Something an agent changed about it.
+    public struct AgentChange: Codable, Equatable, Sendable, Identifiable {
+        public var id: UUID
+        /// "Parcels, a tool".
+        public var title: String
+        /// Who, "Claude Code in t3".
+        public var by: String
+        public var date: Date
+        public var isUndone: Bool
+        public init(id: UUID, title: String, by: String, date: Date, isUndone: Bool) {
+            self.id = id
+            self.title = title
+            self.by = by
+            self.date = date
+            self.isUndone = isUndone
+        }
+    }
+
     /// "": none.
     public var instructions: String
     /// The longest they can be.
@@ -71,7 +128,16 @@ nonisolated public struct RemoteProjectSettings: Codable, Equatable, Sendable {
     public var folders: [Folder]?
     public var parts: [Part]?
     public var allowed: [Allowed]?
-    public init(instructions: String = "", most: Int, models: [RemoteOption] = [], folders: [Folder]? = nil, parts: [Part]? = nil, allowed: [Allowed]? = nil) {
+    /// An `AgentsMay`. Nil: an Aere from before agents could. So for the next.
+    public var agentsMay: String?
+    /// The newest first.
+    public var changes: [AgentChange]?
+    /// Nil: an Aere from before it said them.
+    public var agentItems: [AgentItem]?
+    /// Some of its agents are still being asked, so there may be more.
+    public var isReadingAgentItems: Bool?
+    public init(instructions: String = "", most: Int, models: [RemoteOption] = [], folders: [Folder]? = nil, parts: [Part]? = nil, allowed: [Allowed]? = nil, agentItems: [AgentItem]? = nil) {
+        self.agentItems = agentItems
         self.instructions = instructions
         self.most = most
         self.models = models

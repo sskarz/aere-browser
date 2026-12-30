@@ -73,6 +73,9 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         case projectServers(folder: String, servers: [ClaudeProjectServer], answer: String?)
         /// (Question card) In the chat that asked: what the person answered to `agent`'s questions, once all were asked.
         case answered(agent: String, answers: [Answered])
+        /// (Agents set up their project, 2026-12-29) What this chat's agent changed about its project: a quiet line, with Undo while it is
+        /// done. `record`: `ProjectChanges.Record` (nil: it is being made, or couldn't be).
+        case projectChange(project: UUID, record: UUID?, words: String, state: AgentProjectChange.State)
     }
 
     /// One question and its answer, as the "You answered" card shows it.
@@ -95,7 +98,7 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
              .permission(let thread, _, _, _, _, _, _),
              .question(let thread, _, _, _, _): thread
         case .report(let thread, _, _), .ended(let thread, _, _, _): thread
-        case .reportedBack, .plan, .away, .catchUp, .artifact, .projectServers, .answered: nil
+        case .reportedBack, .plan, .away, .catchUp, .artifact, .projectServers, .answered, .projectChange: nil
         }
     }
 
@@ -240,7 +243,9 @@ enum ProjectChatStore {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return files.filter { $0.pathExtension == "json" }.compactMap { file in
-            (try? Data(contentsOf: file)).flatMap { try? decoder.decode(ProjectChatRecord.self, from: $0) }
+            guard var record = (try? Data(contentsOf: file)).flatMap({ try? decoder.decode(ProjectChatRecord.self, from: $0) }) else { return nil }
+            record.entries = mended(record.entries)
+            return record
         }
     }
 
@@ -366,6 +371,30 @@ enum ProjectChatStore {
 
     /// What the line of a saved tool trail starts with.
     nonisolated static let savedStepsPrefix = "Earlier: "
+
+    /// An answer that was saved in pieces is one again (`AgentChatPieces`).
+    nonisolated static func mended(_ stored: [ProjectChatRecord.Entry]) -> [ProjectChatRecord.Entry] {
+        let rows = stored.map { entry -> AgentChatPieces.Row in
+            switch entry.type {
+            case "agent": .answer(entry.text)
+            case "user": .message
+            default: isOnlyAThought(entry) ? .thought : .other
+            }
+        }
+        return AgentChatPieces.joined(rows, most: ProjectChatRecord.maxEntryCharacters).map { pieces in
+            var entry = stored[pieces[0]]
+            if pieces.count > 1 { entry.text = pieces.map { stored[$0].text }.joined() }
+            return entry
+        }
+    }
+
+    /// "Thought 1 s", as it was saved, or saved again since.
+    private nonisolated static func isOnlyAThought(_ entry: ProjectChatRecord.Entry) -> Bool {
+        guard entry.type == "activity" || entry.type == "notice" else { return false }
+        let line = entry.text.hasPrefix(savedStepsPrefix) ? entry.text.dropFirst(savedStepsPrefix.count) : entry.text[...]
+        guard line.hasPrefix("Thought "), line.hasSuffix(" s") else { return false }
+        return Int(line.dropFirst(8).dropLast(2)) != nil
+    }
 
     /// Saved entries as transcript rows (a tool trail comes back as its one-line summary).
     static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool)] {
@@ -677,7 +706,7 @@ enum ProjectCoordinator {
         let prefix = thread.projectKey.uuidString + "|"
         // (Away mode) A new question notifies at once while Aere is in the background; an answered one's goes.
         for request in thread.permissionQueue {
-            ProjectInbox.questionWaiting(thread, requestID: request.id, what: AgentPanePlanText.asked(request.toolCall))
+            ProjectInbox.questionWaiting(thread, request)
         }
         for key in ProjectInbox.notifiedQuestions(of: thread) where !waiting.contains(key) {
             ProjectInbox.questionDone(thread, requestID: String(key.dropFirst(prefix.count)))
@@ -762,7 +791,9 @@ enum ProjectCoordinator {
     static func answerQuestion(thread key: UUID, requestID: String, optionID: String) -> Bool {
         guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key }),
               let request = thread.permissionQueue.first, request.id == requestID, request.question != nil,
-              request.options.contains(where: { $0.id == optionID }) else { return false }
+              request.options.contains(where: { $0.id == optionID }),
+              // (Only the card that shows all of a change of the project can say yes to it.)
+              request.question?.change == nil || optionID == AgentChatQuestion.skipID else { return false }
         thread.answerPermission(requestID: requestID, optionID: optionID)
         return true
     }
@@ -839,26 +870,24 @@ enum ProjectCoordinator {
 
     // MARK: Saving
 
-    private static var pendingSaves: Set<ObjectIdentifier> = []
-
     /// Saves `chat`'s session and transcript (soon, once per burst), of one outside projects a copy (`ChatCopies`). Only one
     /// that was talked in (a new chat box isn't kept).
     static func persist(_ chat: AgentPaneChat) {
         guard chat.hasBeenTalkedIn, chat.phase != .closed, !chat.isBehind else { return }
-        let id = ObjectIdentifier(chat)
-        guard !pendingSaves.contains(id) else { return }
-        pendingSaves.insert(id)
+        guard !chat.waitsToBeSaved else { return }
+        chat.waitsToBeSaved = true
         Task { @MainActor [weak chat] in
             try? await Task.sleep(for: .milliseconds(300))
-            pendingSaves.remove(id)
+            guard let chat else { return }
+            chat.waitsToBeSaved = false
             // (Review) A chat closed meanwhile (its record may have been removed) isn't written back.
-            if let chat, chat.phase != .closed { saveNow(chat) }
+            if chat.phase != .closed { saveNow(chat) }
         }
     }
 
     /// Aere quits: what was said in the chats outside projects since their copies were written.
     static func saveCopiesAtQuit() {
-        for chat in ProjectSpaces.allChats where chat.projectSpaceID == nil && (chat.isBusy || pendingSaves.contains(ObjectIdentifier(chat))) { saveNow(chat) }
+        for chat in ProjectSpaces.allChats where chat.projectSpaceID == nil && (chat.isBusy || chat.waitsToBeSaved) { saveNow(chat) }
     }
 
     static func saveNow(_ chat: AgentPaneChat) {
@@ -975,11 +1004,11 @@ enum ProjectCoordinator {
             case "user" where entry.from == AgentPaneChat.aereAnswerSource:
                 line = AgentAttentionCaption.singleLine("(Aere passed on the person's pick on your question card: \(entry.text))", limit: 300)
             case "user" where entry.from == AgentPaneChat.codexAnswerSource:
-                line = AgentAttentionCaption.singleLine("(The person answered your questions: \(entry.text))", limit: 300)
+                line = AgentAttentionCaption.singleLine("(Aere passed on the person's answers to your questions, or how a change of the project went: \(entry.text))", limit: 300)
             case "user" where entry.from == AgentPaneChat.forwardedSource:
                 line = AgentAttentionCaption.singleLine("The person (forwarded by the coordinator): " + entry.text, limit: 600)
                 if let note = entry.note {
-                    line += "\n" + AgentAttentionCaption.singleLine("(The coordinator's note with it, an agent, not the person: \(note))", limit: 600)
+                    line += "\n" + AgentAttentionCaption.singleLine("(What it means for you, in the coordinator's words, an agent's, not the person's: \(note))", limit: 600)
                 }
             case "user":
                 // (Nightly SEC-C3) Another agent's message keeps the label its bubble has.
@@ -1037,7 +1066,6 @@ enum ProjectCoordinator {
     static func resetForTests() {
         permissionCards = [:]
         answers = [:]
-        pendingSaves = []
         AereSettings.shared.defaults.removeObject(forKey: allowedKey)
         ProjectModels.resetForTests()
         ProjectMessageGuard.resetForTests()
@@ -1158,6 +1186,7 @@ enum ProjectMessageGuard {
         writers[project] = nil
         across = across.filter { !$0.key.contains(project) }
         ProjectInbox.personWrote(in: project)
+        ProjectChanges.personWrote(in: project)
     }
 
     /// The person wrote in `chat`, in a project or not.

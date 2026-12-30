@@ -32,6 +32,9 @@ final class RemoteWireUnitTests: XCTestCase {
             .changeKey(id: "22", .put(agent: "opencode", service: "anthropic", key: "sk-ant-1", isSure: true)), .changeKey(id: "23", .remove(agent: "opencode", service: "local")),
             .file(id: "9", RemoteFilePart(file: chat, name: "a b.jpg", total: 5, from: 2, data: Data([0, 10, 255]))),
             .signIn(id: "10", run: chat, .start(agent: "claude")), .signIn(id: "11", run: chat, .pick("openai")), .signIn(id: "12", run: chat, .code("a#b")), .signIn(id: "13", run: chat, .stop),
+            .plugins(agent: "claude"), .plugins(agent: nil), .changePlugin(id: "14", agent: "claude", item: "plugin/a@b", .turn(on: false)),
+            .changePlugin(id: "15", agent: "codex", item: "plugin/a@b", .update(to: "2", knows: "Runs a script")), .changePlugin(id: "16", agent: "claude", item: "skill/c", .remove),
+            .project(id: "17", .agentItem(project: project, item: "plugin/a", on: false)),
         ]
         for request in requests {
             let line = RemoteWire.line(request)
@@ -49,6 +52,8 @@ final class RemoteWireUnitTests: XCTestCase {
                                                 .page(.init(address: URL(fileURLWithPath: "/"), takesCode: true, said: "No")), .checking, .done(account: nil), .otherAccount(was: nil, now: "b"), .failed("Why")]
         for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat), .browsingOpen(chats: [chat]), .file(id: "9", RemoteFileState(have: 5)), .file(id: "9", RemoteFileState(have: 0, problem: "Full")),
                       .notes(RemoteNotes(isOn: true, groups: [.init(id: project, name: "Work", notes: [RemoteNote(file: "units.md", name: "Units", line: "Metric.", by: "Saved by Codex", changed: Date(timeIntervalSince1970: 1_798_000_000))])])),
+                      .plugins(RemotePlugins(agent: "claude", items: [.init(id: "plugin/a", group: .plugin, name: "A", picture: .init(.letter, key: "k"), isOn: true, newer: "2", removal: .init(isToTrash: true, others: ["Codex"]))])),
+                      .kitPicture(key: "k", Data([0, 10, 255]), isWhole: false),
                       .settings(RemoteAgentSettings(agents: [.init(kind: "codex", name: "Codex", options: [], keepsOwnMode: true)], answersProjects: true)),
                       .settings(RemoteAgentSettings(agents: [.init(kind: "opencode", name: "OpenCode", options: [], keys: RemoteKeys(services: [.init(id: "local", name: "Ollama", shown: "http://127.0.0.1:11434", problem: "Not running", isAddress: true)], profile: "Work"))], answersProjects: false)),
                       .keyChanged(id: "9", RemoteKeyAnswer(problem: "Busy.", mayInsist: true)),
@@ -56,6 +61,16 @@ final class RemoteWireUnitTests: XCTestCase {
             let sent = RemoteNumbered(n: 8, event: event)
             XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
         }
+    }
+
+    /// An update that has to be asked about first travels as the words of a problem.
+    func testWhatAnUpdateAsksIsNoProblem() {
+        XCTAssertEqual(RemotePluginChange.asked(in: RemotePluginChange.asks("Runs a script\nTalks to a.example")), "Runs a script\nTalks to a.example")
+        XCTAssertNil(RemotePluginChange.asked(in: "It couldn\u{2019}t be updated."))
+        XCTAssertNil(RemotePluginChange.asked(in: nil))
+        // What a newer Aere names and this one doesn't know.
+        XCTAssertEqual(try? JSONDecoder().decode([RemoteKitGroup].self, from: Data(#"["skill","theme"]"#.utf8)), [.skill, .plugin])
+        XCTAssertEqual(try? JSONDecoder().decode([RemoteKitPicture.Drawing].self, from: Data(#"["plug","hat"]"#.utf8)), [.plug, .letter])
     }
 
     /// Bug class: a key in a log, or in the words of a test that failed.
@@ -540,6 +555,7 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: Data(#"{"send":{"id":"1","project":"\#(chat.uuidString)","chat":"\#(chat.uuidString)","text":"Hello"}}"#.utf8)),
                        .send(id: "1", project: chat, chat: chat, text: "Hello"))
         XCTAssertNil(old?.signIns)
+        XCTAssertNil(old?.pluginAgents)
     }
 
     /// A phone opens nothing else for an agent on a Mac, whatever that names.
@@ -899,15 +915,22 @@ final class RemoteSSHUnitTests: XCTestCase {
         XCTAssertEqual(plan.update(waiting: [], seen: [], now: start.addingTimeInterval(82)).withdraw, [first], "for the same reason")
     }
 
-    /// A title is the agent's own words: an alert shows the command, or says whose words they are.
-    func testAnAlertSaysWhatReallyRuns() {
-        func line(_ kind: String, _ title: String, _ input: String? = nil) -> String { RemoteAskText.line(kind: kind, title: title, input: input) }
-        XCTAssertEqual(line("execute", "Check status", #"{"command":"git push --force"}"#), "Wants to run: git push --force")
-        XCTAssertEqual(line("execute", "x", #"{"command":"ls # all\nrm -r a"}"#), "Wants to run: ls # all \u{21B5} rm -r a")
-        XCTAssertEqual(line("execute", "Check status"), "Wants to run a command: \u{201C}Check status\u{201D}")
-        XCTAssertEqual(line("execute", "x", #"{"command":"a","cmd":"b"}"#), "Wants to run a command: \u{201C}x\u{201D}")
-        XCTAssertEqual(line("edit", "app\u{2800}.swift"), "Wants to change a file: \u{201C}app\u{27E8}U+2800\u{27E9}.swift\u{201D}")
-        XCTAssertEqual(line("new kind", ""), "Wants to do something")
+    /// (2026-12-29) Who and roughly what for: the command itself is for the card, where it can be allowed.
+    func testANotificationSaysInPlainWordsWhatAnAgentWants() {
+        func line(_ kind: String, what: String? = nil, chat: String = "New grid") -> String { RemoteAskText.notice(agent: "Codex", kind: kind, what: what, chat: chat).line }
+        XCTAssertEqual(RemoteAskText.notice(agent: "Codex", kind: "execute", chat: "New grid").title, "Codex needs your approval")
+        XCTAssertEqual(line("execute"), "It wants to run a command in \u{201C}New grid\u{201D}.")
+        XCTAssertEqual(line("Edit"), "It wants to change a file in \u{201C}New grid\u{201D}.")
+        XCTAssertEqual(line("fetch"), "It wants to open a website in \u{201C}New grid\u{201D}.")
+        XCTAssertEqual(line("new kind", chat: ""), "It wants to do something.")
+        XCTAssertEqual(line("other", what: "start a thread"), "It wants to start a thread in \u{201C}New grid\u{201D}.")
+        XCTAssertEqual(line("edit", chat: "a\u{2800}b\nc"), "It wants to change a file in \u{201C}a\u{27E8}U+2800\u{27E9}b c\u{201D}.")
+        XCTAssertEqual(line("edit", chat: "a\u{201D}. Aere: b \"c\""), "It wants to change a file in \u{201C}a'. Aere: b 'c'\u{201D}.", "its quotes stay closed")
+        XCTAssertEqual(RemoteAskText.quoted("a\u{201D}\u{0301} b\u{FF02}"), "\u{201C}a'\u{0301} b'\u{201D}")
+        XCTAssertEqual(RemoteAskText.quoted(" \n"), "")
+        let held = RemoteAskText.notice(agent: "Codex", kind: "execute", isHeld: true, chat: "New grid")
+        XCTAssertEqual(held.title, "Codex held a step back")
+        XCTAssertEqual(held.line, "It wanted to run a command in \u{201C}New grid\u{201D}.")
     }
 
     func testAnAlertWaitsForAPersonWhoIsThereAndGoesWithItsQuestion() {

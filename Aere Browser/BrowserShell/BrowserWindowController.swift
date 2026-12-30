@@ -3553,7 +3553,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
                 easelCanvas(for: easelID).zoomStep(direction)
             } else if selectedNoteID != nil, peek == nil {
                 break  // a note has no page to zoom
-            } else {
+            } else if !zoomDesign(direction) {
                 zoom(direction)
             }
         case .reader: showReader()

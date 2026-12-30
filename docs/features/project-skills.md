@@ -9,7 +9,7 @@
 Each row shows the skill's name and description. A click opens its SKILL.md in the person's editor. The `···` menu or right-click has **Open**, **Show in Finder**, **Turn Off** and **Remove from Project** (it goes to the Trash, with Undo).
 
 - **Changing a skill:** edit the files Show in Finder leads to. New chats read them as they are then. A chat that is open keeps what it started with until its agent starts again.
-- **"Claude Code has it in every chat anyway":** a skill with that folder name is also among that agent's own skills. Adding it to a project doesn't take it out there: that is done in Settings ▸ AI Agents ▸ Tools & skills.
+- **"Claude Code has it in every chat anyway":** a skill with that folder name is also among that agent's own skills. Adding it to a project doesn't take it out there: that is done in Settings ▸ Plugins & Skills, or for one project under "From your agents".
 - **A SKILL.md without a name or a description** can't be added, and one that loses them later says so on its row and isn't given to agents: they choose a skill by those two lines.
 
 ## How a skill reaches an agent
@@ -51,7 +51,7 @@ What this doesn't do: being read-only stops a slip, not an agent that sets out t
 
 ## Rules
 
-- Only the person adds, turns off or removes a skill. No agent can: no MCP tool or command reaches `ProjectSkills`.
+- Only the person turns off or removes a skill. An agent can write a new one (2026-12-29, [agents set up their own project](project-changes.md)): the person reads all of it and says yes, or lets agents of that project do it by themselves.
 - A folder's `.git` and `.DS_Store` stay behind. One with a link to something outside it is refused: the copy would lead agents there.
 - Aere's own names (`aere`, `aere-…`) are refused.
 - 20 skills in a project, 500 files and 20 MB in a skill.

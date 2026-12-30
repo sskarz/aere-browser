@@ -80,7 +80,11 @@ extension BrowserWindowController {
     /// What the person presses in the chats on the page card (message box, questions), in the root view's coordinates: a notice
     /// at the card's bottom stands above it.
     var chatControlsOnCard: [NSRect] {
-        guard isShowingAgentChat else { return [] }
+        guard isShowingAgentChat else {
+            // (A design's tools are pressed there too.)
+            guard let viewer = (selectedTab as? ArtifactTab)?.viewer, viewer.window === window, let tools = viewer.toolsPlace else { return [] }
+            return [viewer.convert(tools, to: rootView)]
+        }
         // Where they are now, also in the pass that moves them.
         rootView.container.layoutSubtreeIfNeeded()
         var parts: [(view: NSView, rect: NSRect)] = []

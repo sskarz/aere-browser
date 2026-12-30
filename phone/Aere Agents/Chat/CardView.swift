@@ -23,7 +23,7 @@ struct CardView: View {
 
     var body: some View {
         switch card.kind {
-        case .permission(let thread, let title, let tool, let answer): waiting(thread, title, tool, answer)
+        case .permission(let thread, let title, let tool, let answer, let isHeld): waiting(thread, title, isHeld ? "Held back: \(tool)" : tool, answer)
         case .question(let thread, let title, let question, let answer): waiting(thread, title, question.text, answer)
         case .plan(let steps): plan(steps)
         case .answered(let answers):
@@ -39,6 +39,7 @@ struct CardView: View {
             .paperCard()
         case .artifact(let artifact): ArtifactRow(card: artifact, words: words, link: link, project: project, chat: chat)
         case .away(let summary): AwayLine(summary: summary)
+        case .change(let words, let state): ChangeLine(words: words, state: state, link: link, chat: chat, card: card.id)
         // (What goes between the coordinator and its threads is a `NoteLine`.)
         case .started, .report, .wrote, .reportedBack, .other: NoticeView(text: words)
         }
@@ -178,7 +179,7 @@ struct AskCard: View {
         .buttonStyle(.pressRow)
         .place(asking.place)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Needs you. Shows exactly what it asks")
+        .accessibilityHint("Needs you. Shows all of it")
     }
 }
 

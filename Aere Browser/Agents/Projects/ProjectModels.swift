@@ -90,7 +90,8 @@ enum ProjectModels {
         return (all?[project.uuidString] as? [String: String])?[threadAgentSlot].flatMap(AgentPaneAgentKind.init(rawValue:))
     }
 
-    private static func setThreadAgent(_ kind: AgentPaneAgentKind?, in project: UUID) {
+    /// Only for an Undo besides `use`.
+    static func setThreadAgent(_ kind: AgentPaneAgentKind?, in project: UUID) {
         guard pickedThreadAgent(in: project) != kind else { return }
         keep(kind?.rawValue, at: threadAgentSlot, in: project)
     }

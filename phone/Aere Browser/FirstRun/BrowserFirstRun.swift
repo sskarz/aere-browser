@@ -47,6 +47,17 @@ final class BrowserFirstRun {
     /// Where the slip, or the small phone, is right now.
     @ObservationIgnored var origin = CGRect.zero
 
+    /// Spaces are just coming in, or the app is growing out of the last page: a link waits that moment (`BrowserModel.showArrived`).
+    var holdsLinks: Bool { flood != nil || run.map { $0.isBusy && !$0.takesLong } == true }
+
+    /// A link from another app comes first. Spaces that weren't brought in are offered later (`lookForMacOnce`).
+    func stepAside() {
+        guard let run else { return }
+        run.close()
+        self.run = nil
+        if run.broughtIn { model?.tidyPages() }
+    }
+
     func finish() {
         guard let run, let model, flood == nil else { return }
         if run.isDeclined { model.declineSpaces() }
@@ -56,7 +67,7 @@ final class BrowserFirstRun {
             try? await Task.sleep(for: .milliseconds(480))
             model.showTabs()
             self.run = nil
-            model.teach(hasSpaces: run.broughtIn)
+            if model.arriving.isEmpty { model.teach(hasSpaces: run.broughtIn) }
             try? await Task.sleep(for: .milliseconds(120))
             flood = nil
         }
@@ -122,7 +133,7 @@ struct JoinScreen: View {
         .onDisappear {
             guard let run else { return }
             // Also when it was swiped away.
-            if run.isDeclined { model.declineSpaces() }
+            if run.isDeclined, !model.cameForLink { model.declineSpaces() }
             run.close()
         }
     }

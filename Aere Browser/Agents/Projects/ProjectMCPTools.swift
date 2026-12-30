@@ -16,6 +16,9 @@
 //  (2026-12-24) `message_thread` also takes `project` instead of `thread`: another project's coordinator gets the
 //  message (`ProjectMCPTools+OtherProjects.swift`). (2026-12-29) From threads, and from chats outside projects, too.
 //
+//  (2026-12-29) Both also get `project_setup`: a tool, a skill, instructions or models for the project, after the person's yes
+//  (`ProjectMCPTools+Setup.swift`).
+//
 //  Nothing answers a permission question: only the person does (in the thread, its card in the coordinator chat, or
 //  the Tabs side's answer card). A message from an agent is labelled as such and never counts as the person's OK.
 //  Messages between agents are limited (`ProjectMessageGuard`).
@@ -27,8 +30,8 @@ import Foundation
 @MainActor
 enum ProjectMCPTools {
     static let coordinatorTools = ["list_threads", "read_thread", "start_thread", "message_thread", "read_reports", "propose_threads",
-                                   "resolve_thread"]
-    static let threadTools = ["list_threads", "read_thread", "message_thread", "ask_coordinator", "report"]
+                                   "resolve_thread", setupTool]
+    static let threadTools = ["list_threads", "read_thread", "message_thread", "ask_coordinator", "report", setupTool]
     /// What `read_thread` returns at most.
     static let maxReadEntries = 40
     static let maxEntryCharacters = 1_500
@@ -53,7 +56,8 @@ enum ProjectMCPTools {
     }
 
     /// The project tools the chat with session `id` is offered (none outside a project). (Context budget, 2026-12-15)
-    /// They depend only on the chat's role, never on a setting: a list that changes mid-session breaks the harness's
+    /// They depend on the chat's role, and `project_setup` on whether the person lets agents change the project at all. A connection keeps
+    /// the list it began with, whatever is set meanwhile: a list that changes mid-session breaks the harness's
     /// prompt cache, and a harness that listed once never sees a tool added later.
     static func names(for id: AgentSessionID?) -> [String] {
         // (Project memory, part 3) The background tidy's hidden session: its memory and two read-only views of the chats.
@@ -63,8 +67,14 @@ enum ProjectMCPTools {
         guard chat.projectSpaceID != nil else {
             return (ChatMemory.isOffered(to: chat) ? [ProjectMemoryTool.name] : []) + (reachesProjects(chat) ? ["message_thread"] : [])
         }
+        return names(of: chat)
+    }
+
+    /// Those of a project's chat.
+    static func names(of chat: AgentPaneChat) -> [String] {
         // (Project memory, 2026-12-17) Both roles keep the project's memory.
-        let base = (chat.isCoordinator ? coordinatorTools : threadTools) + [ProjectMemoryTool.name]
+        let mayChange = chat.projectSpaceID.map { ProjectChanges.rule(in: $0) != .never } ?? false
+        let base = (chat.isCoordinator ? coordinatorTools : threadTools).filter { $0 != setupTool || mayChange } + [ProjectMemoryTool.name]
         return hasOwnQuestionTool(chat.choice.kind) ? base : base + [askTool]
     }
 
@@ -115,8 +125,8 @@ enum ProjectMCPTools {
         + "working at the same time) with start_thread, one per independent part, all in the same turn, then combine "
         + "their reports for the person. Yourself, do only a quick answer, a few lookups in the project's files or "
         + "one small edit. First read the aere-projects skill. Parts are, for example, a mockup and a build, or several "
-        + "sites; work whose steps depend on each other goes to one thread. Tell the person what you started. You decide "
-        + "how many threads the work needs: there is no limit. Give a finished thread its next part with message_thread. Another "
+        + "sites; work whose steps depend on each other goes to one thread. Tell the person what you started. Give "
+        + "a finished thread its next part with message_thread. Another "
         + "project's coordinator is in Aere too: write to it with message_thread's project, not with your own tools for "
         + "other sessions. Only when the person asks to decide first, propose them with propose_threads instead. " + memoryRole
     }
@@ -255,11 +265,12 @@ enum ProjectMCPTools {
                 + "Use it when you're unsure what the project wants; for a decision only the person can make, use report.",
              ["question": ["type": "string", "description": "One clear question."]],
              ["question"], false)
+        case setupTool: setupDefinition
         case askTool:
             ("Ask the person a question with a few choices: Aere shows it as a card in your chat and in the project's "
                 + "Needs you list, and the person picks one (or writes their own answer, or skips). Use it only for a "
-                + "decision that is the person's to make. It returns at once: end your turn, and Aere sends the person's pick "
-                + "as your next message. At most \(AgentPaneChat.maxLocalQuestions) waiting at once.",
+                + "decision that is the person's to make. It returns at once, and the person's pick comes as your next message, once this turn has ended. "
+                + "At most \(AgentPaneChat.maxLocalQuestions) waiting at once.",
              ["question": ["type": "string", "description": "One clear question."],
               "options": ["type": "array", "maxItems": maxAskChoices, "items": ["type": "string"],
                           "description": "2 to \(maxAskChoices) short choices, the one you recommend first. Leave out for an open question."],
@@ -298,9 +309,10 @@ enum ProjectMCPTools {
         guard let chat, let space = chat.projectSpaceID else {
             return error("This chat isn't part of an Aere project, so it has no project tools.")
         }
-        guard names(for: id).contains(name) else {
+        // (A chat that began before the person said never still has it, and hears that.)
+        guard name == setupTool || names(for: id).contains(name) else {
             return error(chat.isCoordinator ? "The coordinator can't use \(name)."
-                         : "Only the project's coordinator can use \(name). A thread can list, read and message threads, ask the coordinator and report.")
+                         : "Only the project's coordinator can use \(name). A thread can list, read and message threads, ask the coordinator, report and use \(setupTool).")
         }
         switch name {
         case "list_threads": return text(listThreads(in: space, forCoordinator: chat.isCoordinator))
@@ -313,6 +325,7 @@ enum ProjectMCPTools {
         case "ask_coordinator": return await askCoordinator(from: chat, in: space, arguments)
         case ProjectMemoryTool.name: return await ProjectMemoryTool.call(arguments, chat: chat, space: space)
         case askTool: return askPerson(from: chat, arguments)
+        case setupTool: return await setup(from: chat, in: space, arguments)
         default:
             let message = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !message.isEmpty else { return error("report needs text.") }
@@ -327,7 +340,7 @@ enum ProjectMCPTools {
                 if isDone {
                     if let refusal = await ProjectThreadSafety.doneRefusal(for: chat) { return text(refusal) }
                     chat.resolvesWhenTurnEnds = true
-                    return text("Dropped the repeated report. Your thread is resolved when this turn ends; end it now.")
+                    return text("Dropped the repeated report. Your thread is resolved when this turn ends.")
                 }
                 return text("Dropped: you just reported that.")
             case .tooMany(let why): return error("Not reported: \(why). Put it in one report, or wait a minute.")
@@ -346,7 +359,7 @@ enum ProjectMCPTools {
                 // (2026-12-18, thread safety) Done means committed: a copy with uncommitted changes is asked to commit first, once.
                 if let refusal = await ProjectThreadSafety.doneRefusal(for: chat) { return text(refusal) }
                 chat.resolvesWhenTurnEnds = true
-                return text("Reported. The person and the coordinator see it. Your thread is resolved when this turn ends; end it now.")
+                return text("Reported. The person and the coordinator see it. Your thread is resolved when this turn ends.")
             }
             return text("Reported. The person and the coordinator see it.")
         }
@@ -574,7 +587,7 @@ enum ProjectMCPTools {
     }
 
     /// (2026-12-29) How many threads there are is the coordinator's choice, so it hears when the Mac can't take more at the moment.
-    static let shortOnMemory = "This Mac is short on memory: the thread starts when memory frees up or no other agent works, so don't wait for it in this turn."
+    static let shortOnMemory = "This Mac is short on memory: the thread starts when memory frees up or no other agent works."
 
     /// A thread by id: a running one, or one asleep since Aere restarted (its record; `wake` reopens it).
     enum Target {
@@ -800,9 +813,9 @@ enum ProjectMCPTools {
         let asked = AgentChatQuestion(header: header, text: question, options: options.map { .init(label: $0) },
                                       multiSelect: arguments["multi_select"] as? Bool ?? false, allowsOther: true)
         guard chat.askPerson(asked) else {
-            return error("\(AgentPaneChat.maxLocalQuestions) questions already wait for the person. Wait for their answers.")
+            return error("\(AgentPaneChat.maxLocalQuestions) questions already wait for the person.")
         }
-        return text("Asked. The person sees it as a card. End your turn now; Aere sends their pick as your next message.")
+        return text("Asked. The person sees it as a card; their pick comes as your next message, once this turn has ended.")
     }
 
     private static func readReports(in space: UUID, _ arguments: [String: Any]) -> [String: Any] {

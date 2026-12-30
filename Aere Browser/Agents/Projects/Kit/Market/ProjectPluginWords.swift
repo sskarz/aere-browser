@@ -45,7 +45,7 @@ nonisolated enum ProjectPluginWords {
     }
 
     /// Where its tools are: "Connects to mcp.notion.com", "Runs npx on this Mac".
-    static func places(_ contents: ProjectPluginContents) -> String {
+    static func places(_ contents: ProjectPluginContents, on mac: String = "this Mac") -> String {
         var hosts: [String] = [], programs: [String] = []
         for server in contents.servers {
             if server.recipe.isWeb {
@@ -59,13 +59,36 @@ nonisolated enum ProjectPluginWords {
         }
         var parts: [String] = []
         if !hosts.isEmpty { parts.append("connects to \(list(hosts))") }
-        if !programs.isEmpty { parts.append("runs \(list(programs)) on this Mac") }
+        if !programs.isEmpty { parts.append("runs \(list(programs)) on \(mac)") }
         let words = parts.joined(separator: ", ")
         return words.prefix(1).uppercased() + words.dropFirst()
     }
 
+    /// The servers only the agent itself can start: "Also starts maps and search."
+    static func others(_ contents: ProjectPluginContents) -> String? {
+        contents.unusable.isEmpty ? nil : "Also starts \(list(contents.unusable.keys.sorted()))"
+    }
+
+    /// "Uses github and slack from ChatGPT"
+    static func apps(_ contents: ProjectPluginContents) -> String? {
+        contents.apps.map { "Uses \(list($0)) from ChatGPT" }
+    }
+
     /// When its scripts run by themselves: "Each time a chat starts and before a tool is used."
     static func scripts(_ contents: ProjectPluginContents) -> String? {
+        times(contents).map { "In Claude Code chats of this project, \($0)." }
+    }
+
+    /// All of it in a few words: "connects to mcp.notion.com, runs a script by itself when a chat starts"
+    static func byItself(_ contents: ProjectPluginContents) -> String {
+        let places = places(contents)
+        return [places.isEmpty ? nil : places.prefix(1).lowercased() + places.dropFirst(),
+                contents.unusable.isEmpty ? nil : "starts \(list(contents.unusable.keys.sorted()))",
+                times(contents).map { "runs a script by itself \($0)" }].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// "when a chat starts and before the agent does something"
+    static func times(_ contents: ProjectPluginContents) -> String? {
         guard !contents.hooks.isEmpty else { return nil }
         let known = ["SessionStart": "when a chat starts", "SessionEnd": "when a chat ends", "UserPromptSubmit": "when you send a message",
                      "PreToolUse": "before the agent does something", "PostToolUse": "after the agent does something", "Stop": "when the agent finishes",
@@ -73,13 +96,16 @@ nonisolated enum ProjectPluginWords {
                      ProjectPluginContents.Hook.monitor: "all the time a chat is open", ProjectPluginContents.Hook.module: "all the time a chat is open",
                      ProjectPluginContents.Hook.languageServer: "when the agent works on code",
                      ProjectPluginContents.Hook.inUse: "while one of its skills or helper agents is used",
-                     ProjectPluginContents.Hook.programs: "when the agent runs a command by one of its names"]
+                     ProjectPluginContents.Hook.programs: "when the agent runs a command by one of its names",
+                     ProjectPluginContents.Hook.fetched: "when Antigravity fetches programs for it",
+                     ProjectPluginContents.Hook.connecting: "when its tools are connected to",
+                     ProjectPluginContents.Hook.statusLine: "while a helper agent works"]
         var times: [String] = []
         for hook in contents.hooks {
             let time = known[hook.event] ?? "at other times"
             if !times.contains(time) { times.append(time) }
         }
-        return "In Claude Code chats of this project, \(list(times))."
+        return list(times)
     }
 
     /// All of it, a line each: "SessionStart: node start.js".
@@ -91,6 +117,9 @@ nonisolated enum ProjectPluginWords {
             case ProjectPluginContents.Hook.languageServer: "Code checking"
             case ProjectPluginContents.Hook.inUse: "Scripts of its own, in"
             case ProjectPluginContents.Hook.programs: "A command called"
+            case ProjectPluginContents.Hook.fetched: "Programs Antigravity fetches"
+            case ProjectPluginContents.Hook.connecting: "To connect"
+            case ProjectPluginContents.Hook.statusLine: "Beside a helper agent"
             default: hook.event
             }
             return "\(when): \(hook.command)"

@@ -15,8 +15,8 @@
 //                  `<storage folder>/Project Kits/marketplaces.json`, for every project
 //
 //  The lists arrive one by one, so the first can be used while a slower one is on its way. One that can't be read is said by
-//  name, and the others stay. Each is kept for an hour; one that couldn't be read is asked again by itself, two minutes later at
-//  the earliest.
+//  name, and the others stay. Each is kept for an hour, the agents' own until a marketplace is opened
+//  again; one that couldn't be read is asked again by itself, two minutes later at the earliest.
 //
 
 import AereAgentKit
@@ -54,7 +54,11 @@ final class ProjectMarketplace {
         watchers.append(({ [weak owner] in owner }, changed))
     }
 
+    /// Goes up with every change.
+    private(set) var revision = 0
+
     private func tell() {
+        revision += 1
         watchers.removeAll { $0.owner() == nil }
         watchers.forEach { $0.changed() }
     }
@@ -99,8 +103,7 @@ final class ProjectMarketplace {
 
     /// The card of a plugin a project has: by where its files are from, for another may have its name by now.
     func listing(of plugin: ProjectPlugin) -> ProjectPluginListing? {
-        func isIts(_ listing: ProjectPluginListing) -> Bool { listing.offers.contains { $0.source.isSamePlace(as: plugin.source) } }
-        return listing(plugin.listing).flatMap { isIts($0) ? $0 : nil } ?? listings.first(where: isIts)
+        listing(plugin.listing).flatMap { plugin.isOne(of: $0) ? $0 : nil } ?? listings.first(where: plugin.isOne)
     }
 
     /// Every marketplace something came from, in their order.
@@ -120,6 +123,28 @@ final class ProjectMarketplace {
     private func isDue(_ ask: Ask) -> Bool {
         if let failure = failures[ask.key] { return now().timeIntervalSince(failure.at) >= Self.askedAgainAfter }
         return readAt[ask.key].map { now().timeIntervalSince($0) > Self.keptFor } ?? true
+    }
+
+    /// The lists the agents on this Mac give: the person may add a marketplace to one of them in a terminal.
+    private static let ownLists = ["claude-list", "codex-own"]
+    static let ownKeptFor: TimeInterval = 30
+
+    /// A marketplace is opened: asks for the lists that are due, and for the agents' own unless they were read just now.
+    func open() {
+        if !isLoading {
+            for key in Self.ownLists where readAt[key].map({ now().timeIntervalSince($0) > Self.ownKeptFor }) ?? false { readAt[key] = nil }
+        }
+        load()
+    }
+
+    /// Asks for the agents' own lists now: one of them has another marketplace.
+    func reload() {
+        Self.ownLists.forEach { readAt[$0] = nil }
+        guard let task, isLoading else { return load() }
+        Task { @MainActor [weak self] in
+            await task.value
+            self?.load()
+        }
     }
 
     /// Asks for the lists that are due.
@@ -150,10 +175,11 @@ final class ProjectMarketplace {
             guard !Task.isCancelled else { return }
             readAt[ask.key] = now()
             guard let reading else { return }
+            let isNew = lists[ask.key]?.map(\.offers) != reading.list.map(\.offers)
             lists[ask.key] = reading.list
             if !reading.isWhole { failures[ask.key] = (ask.market, now()) }
             // (The next card has files at least as new as what the list says.)
-            ProjectPluginArchives.shared.forget()
+            if isNew { ProjectPluginArchives.shared.forget() }
         } catch {
             guard !Task.isCancelled else { return }
             // (An older list is better than none.)
@@ -199,9 +225,15 @@ final class ProjectMarketplace {
     /// Nil without Claude Code on this Mac.
     private static func claudeList() async throws -> [ProjectPluginListing]? {
         guard let program = await AgentToolsServices.program(for: .claude) else { return nil }
-        let answer = await AgentToolsCLI.run(program, ["plugin", "list", "--available", "--json"], nil, AgentToolsCLI.listTimeout)
+        async let plugins = AgentToolsCLI.run(program, ["plugin", "list", "--available", "--json"], nil, AgentToolsCLI.listTimeout)
+        async let markets = AgentToolsCLI.run(program, ["plugin", "marketplace", "list", "--json"], nil, AgentToolsCLI.listTimeout)
+        let (answer, known) = await (plugins, markets)
         guard answer.succeeded else { throw AgentToolsFailure(answer.reason) }
-        return await AgentToolsFiles.offMain { ProjectPluginCatalog.claudeList(Data(answer.output.utf8)) }
+        // (Without the second, only plugins that say their whole address are listed.)
+        return await AgentToolsFiles.offMain {
+            let list = known.succeeded ? Data(known.output.utf8) : Data()
+            return ProjectPluginCatalog.claudeList(Data(answer.output.utf8), own: ProjectPluginCatalog.claudeOwn(list), entries: ProjectPluginCatalog.claudeEntries(list))
+        }
     }
 
     /// Nil without Codex on this Mac.
@@ -211,29 +243,10 @@ final class ProjectMarketplace {
     }
 
     nonisolated static func codexList(_ program: AgentToolsProgram) async throws -> [ProjectPluginListing] {
-        let channel = AgentRPCChannel(sendsVersionMember: true)
-        try channel.start(AgentChatLaunch(protocolKind: .codexAppServer, executable: program.executable, arguments: program.prefix + ["app-server"],
-                                          environment: program.environment, workingDirectory: program.workFolder))
-        let reader = Task.detached {
-            for await message in channel.messages {
-                switch message {
-                case .response(let id, let result, let error): channel.complete(id: id, result: result, error: error)
-                case .request(let id, _, _): channel.replyError(to: id, code: -32601, message: "Not available while Aere reads the marketplace.")
-                case .exited: channel.failAll(AgentChatError.closed)
-                case .notification, .invalid, .oversize: break
-                }
-            }
-            channel.failAll(AgentChatError.closed)
-        }
-        defer {
-            reader.cancel()
-            Task.detached { await channel.close() }
-        }
-        _ = try await channel.request("initialize", ["clientInfo": ["name": "aere", "title": "Aere Browser", "version": "1"],
-                                                     "capabilities": ["experimentalApi": true]], timeout: 30)
-        channel.notify("initialized", nil)
+        let line = try await CodexSettingsLine.open(program)
+        defer { line.close() }
         // (Only the ones on this Mac: for its own marketplace Codex asks OpenAI's server, which can take minutes.)
-        let answer = try await channel.request("plugin/list", ["marketplaceKinds": ["local"]], timeout: 30)
+        let answer = try await line.ask("plugin/list", AgentJSON(["marketplaceKinds": ["local"]]), 30)
         return ProjectPluginCatalog.codexList(answer?.object ?? [:])
     }
 

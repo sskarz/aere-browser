@@ -30,7 +30,7 @@ final class RemoteAlertCloud: RemoteAlertCarrier {
         do {
             switch try await container.accountStatus() {
             case .available: return .success(RemoteAlertAccount.word(for: try await container.userRecordID().recordName))
-            case .noAccount: return .failure(.init(words: "\(RemoteMac.name) isn\u{2019}t signed in to iCloud. Alerts travel through your own iCloud."))
+            case .noAccount: return .failure(.init(words: "\(RemoteMac.name) isn\u{2019}t signed in to iCloud. Notifications travel through your own iCloud."))
             case .restricted: return .failure(.init(words: "iCloud isn\u{2019}t allowed on \(RemoteMac.name)."))
             case .couldNotDetermine, .temporarilyUnavailable: break
             @unknown default: break

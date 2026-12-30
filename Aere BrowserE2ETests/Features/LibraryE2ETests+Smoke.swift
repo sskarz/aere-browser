@@ -347,7 +347,7 @@ extension LibraryE2ETests {
         let copied = await waitUntil { CapturePasteboard.board.data(forType: .png) != nil }
         XCTAssertTrue(copied, "The picture is on the private pasteboard")
 
-        XCTAssertTrue(driver.pressElement(identifier: "aere.libraryCaptureRevealButton", in: window))
+        try choose("aere.library.menu.reveal", inPicker: "aere.libraryCaptureMoreButton", in: window)
         XCTAssertEqual(browser.library.revealedFiles.count, 1, "Reveal is recorded, Finder never opens")
         XCTAssertTrue(browser.library.revealedFiles[0].lastPathComponent.hasPrefix(first.id.uuidString))
 
@@ -359,7 +359,7 @@ extension LibraryE2ETests {
 
         // Delete: off the list at once, both files stay until the Undo is over.
         try clickRow(.captures, second.id, in: window)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.libraryCaptureDeleteButton", in: window))
+        try choose("aere.library.menu.delete", inPicker: "aere.libraryCaptureMoreButton", in: window)
         XCTAssertNil(row(.captures, second.id, in: window))
         XCTAssertEqual(tabCount(.captures, in: window), 1)
         XCTAssertEqual(captureFiles(profileID: profileID).count, 4, "Undo still needs them")
@@ -367,7 +367,7 @@ extension LibraryE2ETests {
         let listed = await waitUntil { self.row(.captures, second.id, in: window) != nil }
         XCTAssertTrue(listed, "Undo lists it again")
         try clickRow(.captures, second.id, in: window)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.libraryCaptureDeleteButton", in: window))
+        try choose("aere.library.menu.delete", inPicker: "aere.libraryCaptureMoreButton", in: window)
         workspace.deletions.finishAll()
         let removed = await waitUntil { self.captureFiles(profileID: profileID).count == 2 }
         XCTAssertTrue(removed, "The picture and its sidecar are gone")

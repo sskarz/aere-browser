@@ -16,6 +16,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 
 **Shell and design**
 [logo and design system](features/logo-and-design-system.md) ·
+[cards and their buttons](design/cards-and-buttons.md) ·
 [browser shell](features/browser-shell.md) ·
 [sidebar: collapse, floating, width, side](features/ui-fixes-sidebar-layout.md) ·
 [page fit](features/ui-fixes-page-fit.md) ·
@@ -109,9 +110,11 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [M18 bridge: socket, `aere` helper, MCP, CLI, one-click setup, real agents](features/m18-agent-bridge.md) ·
 [Agents do more with fewer calls: names instead of refs, drag, hover, whole pages in answers](features/agent-reach.md) ·
 [`aere script`: several browser steps in one call, only what the script prints comes back](features/agent-script.md) ·
+[plugins and skills of each agent, for all of its chats](features/agent-plugins.md) ·
 [a project's own tools (MCP servers only its chats load)](features/project-tools.md) ·
 [a project's own skills](features/project-skills.md) ·
 [a project's instructions](features/project-instructions.md) ·
+[agents set up their own project](features/project-changes.md) ·
 [the marketplace for a project's tools and skills](features/project-marketplace.md) ·
 [signing in to a project's tool (OAuth)](features/project-sign-in.md) ·
 [projects of another Mac, and the guide that sets it up](features/your-machines.md) ·
@@ -138,6 +141,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [queue, steer, interrupt](features/agent-queue-steer.md) ·
 [one line for what an agent does](features/agent-step-line.md) ·
 [artifacts](features/artifacts.md) ·
+[designs: a canvas of frames, changed by hand and by agents](features/designs.md) ·
 [project memory](features/project-memory.md) ·
 [earlier chats and memory for every agent](features/earlier-chat-and-memory.md) ·
 [project models](features/project-models.md) ·

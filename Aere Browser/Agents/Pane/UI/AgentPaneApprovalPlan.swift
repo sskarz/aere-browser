@@ -82,12 +82,6 @@ enum AgentPanePlanText {
         return words.isEmpty || words.lowercased() == "plan" ? nil : AgentAttentionCaption.singleLine(words, limit: limit)
     }
 
-    /// What the call asks, for a notification: its title, or the plan's.
-    static func asked(_ call: AgentChatToolCall) -> String {
-        guard let plan = call.plan else { return call.title }
-        return title(plan).map { "Approve its plan: \($0)" } ?? "Approve its plan"
-    }
-
     /// What the call sends besides its plan and the file the agent keeps it in: nothing else may be approved unread.
     static func rest(_ call: AgentChatToolCall) -> String {
         let detail = (call.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

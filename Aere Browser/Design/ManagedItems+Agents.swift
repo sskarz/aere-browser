@@ -104,7 +104,7 @@ nonisolated extension ManagedItems {
         .init(
             name: "Version of an artifact",
             found: "The version menu on the artifact.",
-            made: "Every change an agent makes.",
+            made: "Every change an agent makes. What the person changes in a design is one for each sitting.",
             opened: "Pick it in the menu.",
             renamed: nil,
             closed: nil,
@@ -115,6 +115,19 @@ nonisolated extension ManagedItems {
             gaps: [
                 .init(need: .remove, part: 5, auditRow: "Artifact versions")
             ]
+        ),
+        .init(
+            name: "House style of a project",
+            found: "list_artifacts names it to the project’s agents; its colours stand on the canvas of the project’s designs.",
+            made: "Use as House Style in the ··· menu of a design.",
+            opened: "Click the design’s card.",
+            renamed: "As any artifact.",
+            closed: nil,
+            removed: "Stop Using as House Style in the same menu; the design stays. It goes with the design or the project.",
+            removal: .nothingLost(because: "The design is still there, and the same menu makes it the house style again."),
+            sources: [],
+            noSource: "Kept as `aere.projects.houseStyle`, an artifact’s id for each project.",
+            noRow: "It is a design like the others."
         ),
         .init(
             name: "Comment on an artifact",
@@ -268,24 +281,35 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Agent's MCP server",
-            found: "Settings ▸ AI Agents, “Tools & skills” on the agent's row (or /mcp in its chat).",
-            made: "+ Add a server…: it shows what it runs, then the agent's own command adds it.",
+            found: "Settings ▸ Plugins & Skills, on the agent's page under “Plugins” (or /mcp in its chat).",
+            made: "+, Your Own Plugin…: the agent's own command adds it. In a chat's sheet, + Add a server… shows what it runs first.",
             opened: nil,
             renamed: nil,
             closed: nil,
-            removed: "Remove on its line, Remove… on right-click, or ⌫, then Remove. One from the person's account or a plugin says where it is removed instead.",
+            removed: "Remove… in its ··· menu, on right-click, or ⌫, then Remove. One from the person's account or a plugin says where it is removed instead.",
             removal: .confirm(because: "It lives in the agent's own settings: the agent's own command removes it, and only adding it again brings it back."),
             sources: [],
             noSource: "In the agent's own settings, read and changed through its own command line (or its config file)."
         ),
         .init(
-            name: "Agent's skill",
-            found: "Settings ▸ AI Agents, “Tools & skills” on the agent's row.",
-            made: "Add a skill… copies a folder with a SKILL.md into the agent's skills folder.",
+            name: "Agent's plugin",
+            found: "Settings ▸ Plugins & Skills, on the agent's page.",
+            made: "Add on the plugin's page, from Marketplace (for OpenCode, by its name on npm).",
+            opened: "A click on its row, or Details… in its ··· menu.",
+            renamed: nil,
+            closed: nil,
+            removed: "Remove… in its ··· menu, on right-click, or ⌫, then Remove.",
+            removal: .confirm(because: "It lives in the agent's own settings: the agent's own command removes it, and only adding it again brings it back."),
+            sources: [.row("AgentPluginRowView")]
+        ),
+        .init(
+            name: "Agent's skill, command or helper agent",
+            found: "Settings ▸ Plugins & Skills, on the agent's page under “Skills” and “Helper agents”.",
+            made: "+, Your Own Skill… copies a folder with a SKILL.md into the agent's skills folder. Commands and helper agents are files the person or the agent writes.",
             opened: "Show in Finder, Return or a double-click.",
             renamed: nil,
             closed: nil,
-            removed: "Move to Trash on its line or on right-click, or ⌫. Aere's own skill goes with Disconnect.",
+            removed: "Move to Trash in its ··· menu, on right-click, or ⌫. Aere's own skill goes with Disconnect.",
             removal: .undo,
             sources: [],
             noSource: "A folder in the agent's own skills folder."

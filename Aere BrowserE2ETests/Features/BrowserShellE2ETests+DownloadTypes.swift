@@ -228,6 +228,77 @@ extension BrowserShellE2ETests {
         downloads.clearInactive()
     }
 
+    /// (Sanskar 2026-12-29) A site's own export sends the file into a hidden frame (Google Docs' PDF). A PDF, a video or a
+    /// text WebKit could show there is saved like any other attachment; one that isn't an attachment stays in its frame.
+    func testAFileSentIntoAHiddenFrameIsSaved() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerDownloadTypeRoutes()
+        fixtureServer.registerRoute("/dl/shown.pdf") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "application/pdf", headers: [:], body: Self.downloadTypesFiles["/dl/report.pdf"]!.body)
+        }
+        fixtureServer.registerRoute("/dl/export") { _ in
+            .html("""
+            <!doctype html><title>Export</title>
+            <style>button { display: block; margin: 12px; width: 160px; height: 32px; }</style>
+            <button id="pdf">PDF</button><button id="txt">Text</button><button id="shown">Show</button>
+            <script>
+              function send(address) {
+                const frame = document.createElement('iframe');
+                frame.style.display = 'none';
+                frame.onload = () => { document.title = 'Loaded ' + address; };
+                frame.src = address;
+                document.body.append(frame);
+              }
+              // (An export takes its time: the frame comes well after the press.)
+              document.getElementById('pdf').onclick = () => setTimeout(() => send('/dl/report.pdf'), 1500);
+              document.getElementById('txt').onclick = () => send('/dl/notes.txt');
+              document.getElementById('shown').onclick = () => send('/dl/shown.pdf');
+            </script>
+            """)
+        }
+        let downloads = try browser.engine.downloads
+        let tab = try await openTabAndWait(fixtureURL("/dl/export"))
+        let webView = try webView(of: tab)
+        for (button, path, name) in [("#pdf", "/dl/report.pdf", "report.pdf"), ("#txt", "/dl/notes.txt", "notes.txt")] {
+            let count = downloads.items.count
+            let clicked = try await clickElement(button, in: webView)
+            XCTAssertTrue(clicked, "Clicked \(button)")
+            try assertDownloaded(await finishedDownload(after: count, in: downloads, path),
+                                 named: name, bytes: Self.downloadTypesFiles[path]!.body, path)
+            XCTAssertNil(tab.state.pendingPrompt, "the person pressed for it: no question")
+        }
+        XCTAssertNil(tab.state.navigationFailure)
+
+        let count = downloads.items.count
+        let clicked = try await clickElement("#shown", in: webView)
+        XCTAssertTrue(clicked)
+        let shown = await waitUntil { tab.state.title == "Loaded /dl/shown.pdf" }
+        XCTAssertTrue(shown, "a PDF that isn't an attachment is the frame's")
+        XCTAssertEqual(downloads.items.count, count)
+        downloads.clearInactive()
+    }
+
+    /// A frame may send one by itself, too: that is asked about like any other.
+    func testAFileAFrameSendsByItselfAsksFirst() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerDownloadTypeRoutes()
+        fixtureServer.registerRoute("/dl/framed") { _ in
+            .html("<!doctype html><title>Framed</title><iframe src=\"/dl/report.pdf\"></iframe>")
+        }
+        let browser = try browser
+        let downloads = browser.engine.downloads
+        let count = downloads.items.count
+        // (Not `openTabAndWait`: the page isn't done loading while the question waits.)
+        let tab = browser.openTab(url: fixtureURL("/dl/framed"))
+        let asked = await waitUntil { tab.state.pendingPrompt != nil }
+        XCTAssertTrue(asked)
+        XCTAssertEqual(tab.state.pendingPrompt?.title, "Download “report.pdf”?")
+        tab.state.pendingPrompt?.resolve(accepted: false, answered: true)
+        let loaded = await waitUntil { !tab.state.isLoading && tab.state.title == "Framed" }
+        XCTAssertTrue(loaded, "the page goes on without the file")
+        XCTAssertEqual(downloads.items.count, count)
+    }
+
     /// (Owner 2026-12-24) A file nobody asked for: the page starts it itself, by a timer. Aere asks, once for all of them.
     func testADownloadThePageStartsItselfAsksFirst() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])

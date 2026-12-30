@@ -67,6 +67,11 @@ enum AereMotion {
         static let captureOut: TimeInterval = 0.08
         /// (Capture snapping) The outline gliding from one part of the page to the next under the pointer.
         static let captureSnap: TimeInterval = 0.10
+        /// The buttons on a picture rising into place as the pointer comes over it / going.
+        static let dockIn: TimeInterval = 0.18
+        static let dockOut: TimeInterval = 0.12
+        /// "Copied" on the button that copied.
+        static let doneStays: TimeInterval = 1.6
         // Windows and toasts
         /// Settings tab switch (crossfade + window resize).
         static let settingsTab: TimeInterval = 0.18
@@ -102,6 +107,7 @@ enum AereMotion {
             ("commandBarIn", commandBarIn), ("commandBarOut", commandBarOut), ("peekIn", peekIn),
             ("peekOut", peekOut), ("findBarIn", findBarIn), ("findBarOut", findBarOut),
             ("captureIn", captureIn), ("captureOut", captureOut), ("captureSnap", captureSnap),
+            ("dockIn", dockIn), ("dockOut", dockOut),
             ("settingsTab", settingsTab), ("toastFade", toastFade), ("easelZoom", easelZoom),
             ("historySwipeArm", historySwipeArm), ("historySwipeCommitFade", historySwipeCommitFade),
             ("historySwipeBadgeOut", historySwipeBadgeOut), ("historySwipeCancel", historySwipeCancel),

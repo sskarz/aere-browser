@@ -170,9 +170,16 @@ One task per agent, later presses join it.
   mode's name; one Aere can't read has none.
 - **Codex's modes** are its own `/permissions`: "Ask for approval" and "Auto" both keep it in its folder and differ in who answers what it wants
   beyond that, the person or Codex's own reviewer (`approvalsReviewer`). Codex has no reviewer without its sandbox. The person's own `[sandbox_workspace_write]`
-  settings hold in both. With an older Codex, or an organization that rules the reviewer out, Auto asks the person.
+  settings hold in both, and what a profile of theirs keeps out (`deny`) Codex goes on keeping out under a policy. With an older Codex, or an
+  organization that rules the reviewer out, Auto asks the person. Which modes there are comes from Codex (`permissionProfile/list`): one the
+  organization rules out is gone, and the person's own profiles, or one Codex gets later, are in the menu under their names. Aere can't tell
+  what those allow, so they have no symbol and can't be picked from an iPhone, and a chat whose profile is gone comes back in Read only.
+  New chats start in the profile that the person's config names, unless they picked a mode for Codex. Full access ends a profile's `deny` for the thread
+  (0.180.0), so the thread is put back into the profile before the next mode goes out.
+  In a profile the person's config says who is asked: a reopened thread answers with the mode it was in last, so that is never taken for the config. Aere's written list counts only with a Codex that doesn't know the question.
+  Asking for Codex's `:workspace` by name would lose the person's network setting (0.180.0), so its own modes go out as a policy.
 - **What the reviewer refuses** (`AgentChatHeld`) comes as a card, "Codex held this back", with the reason and Allow Once, on the Mac, the iPhone and
-  in the coordinator's chat. Codex goes on without it, so the card holds no turn; the person's next message takes it away, and so does quitting Aere (in the Rust app it stays). Allowed, the review goes back to
+  in the coordinator's chat. (In a chat on the iPhone the card that opens it says so too: `PhoneText.waiting`.) Codex goes on without it, so the card holds no turn; the person's next message takes it away, and so does quitting Aere (in the Rust app it stays). Allowed, the review goes back to
   Codex as it came (`thread/approveGuardianDeniedAction`), and a message lets it try that one thing again. Its reviewer still looks at it, knowing of the yes. Stop takes a yes back that Codex hasn't heard yet; its line then says "Taken back".
   Of a change that review names only the files, and of a tool only its name: the button says so ("Allow these files once").
   That message is in Aere's own words: Codex's reviewer takes what the person says as leave, so nothing the agent wrote may stand in it. What can't be shown
@@ -187,7 +194,9 @@ One task per agent, later presses join it.
 - First in, first out, one at a time; an answer is tied to its request's id (#1739). End of turn and cancel answer all that wait.
 - **Press guard** (`answerGuardDelay`, 0.5 s after it appears or moves), never first responder, no Return or Esc default. The guard counts from
   when the card stands still, also when the pane around it moved (2330).
-- Empty arguments show nothing; a file's path that climbs is written out (`readablePaths`, never for a command); long buttons wrap (2321).
+- Empty arguments show nothing; a file's path that climbs is written out (`readablePaths`, never for a command); long answers wrap (2321).
+- **A numbered row per answer,** the agent's own words, as on a question's card. In a chat too low for them the answers stand beside each
+  other (`isLow`), and only then are the command's lines cut further.
 
 ### A plan to approve
 
@@ -266,7 +275,7 @@ Copilot has clear, status, copy, help and exit. Codex's native calls: compact, r
 
 ## Tools & skills
 
-A sheet (`AgentToolsSheetController`, `aere.agentTools`) from an agent's row in Settings, or `/mcp` in a chat whose agent lists none. It
+(In Settings an agent's row opens [Plugins & Skills](agent-plugins.md) since 2026-12-29.) A sheet (`AgentToolsSheetController`, `aere.agentTools`) from `/mcp` in a chat whose agent lists none. It
 shows what the agent really has, read and changed through **the agent's own command line**, never a list of Aere's. The commands and skill
 folders per agent are in the headers of `AgentToolsHarnesses.swift` and `AgentToolsSkills.swift`. Copilot has none.
 

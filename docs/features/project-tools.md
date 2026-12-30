@@ -27,7 +27,7 @@ A tool that can't start never stops a chat. The helper then answers as an MCP se
 
 An agent also has MCP servers of its own, in its own settings, and loads them in every chat. A project can do two things about one (part 3, `ProjectSharedTools`).
 
-**Go without it.** Under the project's tools, "From your agents' own settings" opens a switch for each. Off: this project's chats start without it. The agent's settings aren't touched, and its other chats have it. A name that its agent doesn't have any more is forgotten when the list is opened, so another server given that name later starts on.
+**Go without it.** "From your agents" in the project's settings has a switch for each, with the agents' plugins and skills ([agent-plugins.md](agent-plugins.md)). Off: this project's chats start without it. The agent's settings aren't touched, and its other chats have it. A name that its agent doesn't have any more is forgotten when the list is opened, so another server given that name later starts on.
 
 | Agent | How one chat goes without a server |
 |---|---|
@@ -65,7 +65,7 @@ The command and the address are saved as typed. A key typed inside one is in tha
 
 ## Rules
 
-- Only the person adds, changes or removes a tool. No agent can: no MCP tool or command reaches `ProjectKit`.
+- Only the person changes or removes a tool. An agent can ask for a new one (2026-12-29, [agents set up their own project](project-changes.md)): the person sees what it runs and says yes.
 - A key is never written to a file, a log, a command line (but for the moment of Move Back), an accessibility value or an error sentence (`ProjectToolCheck.line` takes it out of what a crashed program printed).
 - A web address is `https`, or on this Mac or the home network. A redirect within its site is followed, one to another site is not.
 - A program is a whole path or a name on the login PATH, never a path relative to a folder.

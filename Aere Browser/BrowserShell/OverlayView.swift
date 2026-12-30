@@ -82,6 +82,10 @@ class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
     var onSubmit: (() -> Void)?
 
     static let padding: CGFloat = 20
+    /// False: the card's name is only VoiceOver's (what is on it says what it is).
+    var showsTitle = true { didSet { titleLabel.isHidden = !showsTitle; needsDisplay = true } }
+    /// From the view's top to `contentRect`.
+    var headHeight: CGFloat { showsTitle ? 16 + titleLabel.fittingSize.height + 14 : 16 }
 
     init(identifier: String, title: String) {
         titleLabel = ScribbleLabels.title(title)
@@ -134,7 +138,7 @@ class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
     /// Where subclasses put their controls: below the title, inside the padding.
     var contentRect: NSRect {
         let face = faceRect
-        let top = titleLabel.frame.maxY + 14
+        let top = showsTitle ? titleLabel.frame.maxY + 14 : face.minY + 16
         return NSRect(x: face.minX + Self.padding, y: top, width: face.width - 2 * Self.padding,
                       height: face.maxY - Self.padding - top)
     }
@@ -201,6 +205,7 @@ class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let seed = AereTheme.seed(for: identifier?.rawValue ?? "overlay")
         ScribbleCardPainter.drawCard(ctx, rect: faceRect, seed: seed, dark: dark)
+        guard showsTitle else { return }
         ScribbleCardPainter.drawUnderline(ctx, under: titleLabel.frame, textWidth: titleLabel.attributedStringValue.size().width,
                                           seed: seed, dark: dark)
     }

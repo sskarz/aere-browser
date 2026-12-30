@@ -38,6 +38,8 @@
 #   writeplan    (ACP) a plan as agy 1.6.1 writes it: a file of its own, which the answer links to
 #   finalplan    (codex) the plan item of Codex's Plan mode
 #   nametitle    (ACP) names the session as claude-agent-acp does
+#   byhelper  helpers work while it writes: what they say, think and do comes in between, as OpenCode 2.6.7 and Claude's adapter
+#           0.120.1 mark it ("byhelper opencode" | "byhelper claude"), or as codex-cli 0.180 sends it (a thread of their own)
 #   plan    a plan                        permission  request_permission, reports the outcome in a message
 #   cancel  waits for cancel, then ends   fsread:<path> / fswrite:<path>  ask the client for a file, report the answer
 #   mcp:<tool> {json}              the same with arguments, told as a tool call first and after (like Claude Code)
@@ -173,11 +175,19 @@ DEV_INSTRUCTIONS = arg_value("--dev-instructions")
 # codex: it says who answers its requests, and has a reviewer of its own (0.180); --no-own-reviewer: the organization rules that out;
 # --network: the person's own config lets commands use the network.
 REVIEWS = "--reviews" in args
+# --profiles: it lists its permission modes (0.180), two pages of them, with one of the person's own, their default; the organization rules
+# out Full access. --was-free: a thread it opens again was in Full access; --profile-gone: in a profile that is gone.
+# --renames: the person gives theirs another name once the thread had Full access; --renames-only: and their settings still name the old
+# one; --other-is-usual (with it): it is gone, and they name another they had before; --network-refused: the organization doesn't allow it; --modes-refused: nor any mode told without a turn.
+PROFILES = "--profiles" in args
 REVIEWER = {"approvalsReviewer": "user"} if REVIEWS else {}
 NO_CONFIG_READ = "--no-config-read" in args
 # codex: the names of the servers in the person's own config, comma separated. A thread that names another without saying
 # how to reach it is refused, as the real one does.
 OWN_SERVERS = [n for n in (arg_value("--own-servers") or "").split(",") if n]
+# codex: the plugins in the person's own config, comma separated, and the SKILL.md of a skill that is off there.
+OWN_PLUGINS = [n for n in (arg_value("--own-plugins") or "").split(",") if n]
+OWN_SKILL_OFF = arg_value("--own-skill-off")
 NO_EXTRA_ROOTS = "--no-extra-roots" in args
 FAKE_AUTH_QUERY = ("response_type=code&client_id=app_fakeCodexClient&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
                    "&scope=openid+profile+email+offline_access&code_challenge=fakeChallenge-123_abc&code_challenge_method=S256"
@@ -673,6 +683,21 @@ def acp_answer(msg, text, blocks):
         if USAGE:
             send({"jsonrpc": "2.0", "method": "quota/status_update", "params": fake_quota(40)})
         acp_message("counted")
+    elif "byhelper" in text:
+        if "opencode" in text:
+            meta = {"opencode/child-session": {"id": "ses_child", "parentID": state["session"], "depth": 1, "title": "Prices"}}
+        else:
+            meta = {"claudeCode": {"parentToolUseId": "toolu_helper"}}
+        acp_message("No valid ")
+        for kind, words in (("agent_message_chunk", "A helper's report."), ("agent_thought_chunk", "A helper's thought.")):
+            acp_update({"sessionUpdate": kind, "content": {"type": "text", "text": words}, "_meta": meta})
+        acp_update({"sessionUpdate": "plan", "entries": [{"content": "A helper's plan", "priority": "high", "status": "pending"}], "_meta": meta})
+        acp_update({"sessionUpdate": "tool_call", "toolCallId": "h1", "title": "Prices: Search", "kind": "search", "status": "in_progress", "_meta": meta})
+        acp_update({"sessionUpdate": "tool_call_update", "toolCallId": "h1", "status": "completed", "_meta": meta})
+        acp_message("coupon code.")
+        # A second message of the agent's own.
+        for number, words in (("m1", " Found "), ("m1", "none."), ("m2", "All "), ("m2", "done.")):
+            acp_update({"sessionUpdate": "agent_message_chunk", "messageId": number, "content": {"type": "text", "text": words}})
     elif "stream" in text:
         for chunk in ["Hello", ", ", "world"]:
             acp_message(chunk)
@@ -977,7 +1002,9 @@ def cx_prompt(msg):
     thread = state["thread"]
     turn_id = "turn-%d" % state["turn"]
     text = " ".join(i.get("text", "") for i in msg["params"]["input"] if i.get("type") == "text")
-    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "approvalsReviewer", "sandboxPolicy")}
+    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "approvalsReviewer", "sandboxPolicy", "permissions")}
+    if ("--renames" in args or "--renames-only" in args) and (state["turn_params"].get("sandboxPolicy") or {}).get("type") == "dangerFullAccess":
+        state["renamed"] = "auto-free" if "--other-is-usual" in args else "new"
     cancelled.clear()
     send({"id": msg["id"], "result": {"turn": {"id": turn_id, "status": "inProgress", "items": []}}})
     cx_notify("turn/started", {"threadId": thread, "turn": {"id": turn_id, "status": "inProgress", "items": []}})
@@ -1076,6 +1103,10 @@ def cx_prompt(msg):
             cancelled.wait(30)
             status = "interrupted"
     elif "settings" in text:
+        if state.get("put_in"):
+            delta("put in %s first; " % state.pop("put_in"))
+        if state.get("refused"):
+            delta("refused %d; " % state["refused"])
         delta("settings: " + json.dumps(state["turn_params"], sort_keys=True))
     elif "echo" in text:
         for item in msg["params"]["input"]:
@@ -1094,6 +1125,27 @@ def cx_prompt(msg):
         delta("edited")
     elif "markdown" in text:
         delta(MARKDOWN)
+    elif "byhelper" in text:
+        def helper(method, **fields):
+            cx_notify(method, dict({"threadId": "helper", "turnId": "h1", "rootTurnId": turn_id}, **fields))
+        delta("No valid ")
+        inner = {"id": "h1", "rootTurnId": turn_id, "status": "inProgress", "items": []}
+        cx_notify("turn/started", {"threadId": "helper", "turn": inner})
+        helper("turn/plan/updated", plan=[{"step": "A helper's plan", "status": "pending"}])
+        helper("error", error={"message": "A helper's trouble"}, willRetry=False)
+        helper("item/started", item={"type": "agentMessage", "id": "hm", "text": ""}, startedAtMs=1)
+        helper("item/agentMessage/delta", itemId="hm", delta="A helper's ")
+        helper("item/reasoning/summaryTextDelta", itemId="hr", summaryIndex=0, delta="A helper's thought.")
+        helper("item/completed", item={"type": "agentMessage", "id": "hm", "text": "A helper's report."}, completedAtMs=2)
+        # (One that sent no deltas.)
+        helper("item/completed", item={"type": "agentMessage", "id": "hn", "text": "Another report."}, completedAtMs=2)
+        command = {"type": "commandExecution", "id": "h1", "command": "ls", "cwd": "/tmp", "status": "inProgress", "aggregatedOutput": None}
+        helper("item/started", item=command, startedAtMs=1)
+        helper("item/completed", item=dict(command, status="completed", aggregatedOutput="total 0", exitCode=0), completedAtMs=2)
+        # Its turn ends, and names ours as its root (codex-cli 0.167 and later).
+        cx_notify("turn/completed", {"threadId": "helper", "turn": dict(inner, status="failed", error={"message": "A helper's trouble"})})
+        time.sleep(0.2)
+        delta("coupon code.")
     elif "stream" in text:
         for chunk in ["Hello", ", ", "world"]:
             delta(chunk)
@@ -1321,7 +1373,10 @@ def codex_main():
         elif method == "config/read" and not NO_CONFIG_READ:
             state["config_read"] = msg.get("params") or {}
             send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "sandbox_workspace_write": {"network_access": True} if "--network" in args else None, "developer_instructions": DEV_INSTRUCTIONS,
-                                                         "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS}},
+                                                         **({"default_permissions": "mine" if "--renames-only" in args else state.get("renamed", "mine"), "approval_policy": "untrusted"} if PROFILES else {}),
+                                                         "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS},
+                                                         "plugins": {n: {"enabled": True} for n in OWN_PLUGINS},
+                                                         "skills": {"config": [{"path": OWN_SKILL_OFF, "enabled": False}] if OWN_SKILL_OFF else []}},
                                               "origins": {}}})
         elif method == "thread/start":
             params = msg["params"]
@@ -1337,7 +1392,23 @@ def codex_main():
             state["cwd"] = params.get("cwd")
             state["thread"] = new_session_id("thr") if SESSIONS_FILE else "thr-1"
             send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": params.get("cwd", "/"),
-                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER}})
+                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER,
+                                              **({"activePermissionProfile": {"id": "mine", "extends": ":read-only"}} if PROFILES else {})}})
+        elif method in ("turn/start", "thread/settings/update") and "--network-refused" in args and (msg["params"].get("sandboxPolicy") or {}).get("networkAccess"):
+            state["refused"] = state.get("refused", 0) + 1
+            send({"id": msg["id"], "error": {"code": -32600, "message": "sandboxPolicy exceeds the built-in permissions. Select an allowed permission profile."}})
+        elif method == "thread/settings/update" and "--modes-refused" in args:
+            send({"id": msg["id"], "error": {"code": -32600, "message": "managed requirements do not allow it"}})
+        elif method == "thread/settings/update" and state.get("renamed") and msg["params"].get("permissions") == "mine":
+            send({"id": msg["id"], "error": {"code": -32600, "message": "failed to load configuration: default_permissions refers to undefined profile `mine`"}})
+        elif method == "thread/settings/update" and PROFILES:
+            state["put_in"] = msg["params"].get("permissions")
+            send({"id": msg["id"], "result": {}})
+        elif method == "permissionProfile/list" and PROFILES:
+            first = not (msg.get("params") or {}).get("cursor")
+            named = [(":read-only", None, True), (":workspace", None, True), (":danger-full-access", None, "--was-free" in args)] if first else [
+                (state.get("renamed", "mine"), "Keeps the secrets out", True), ("auto-free", None, True), (":newer", None, True)]
+            send({"id": msg["id"], "result": {"data": [{"id": i, "description": d, "allowed": a} for i, d, a in named], "nextCursor": "2" if first else None}})
         elif method == "configRequirements/read" and REVIEWS:
             send({"id": msg["id"], "result": {"requirements": {"allowedApprovalsReviewers": ["user"]} if "--no-own-reviewer" in args else None}})
         elif method == "thread/approveGuardianDeniedAction" and REVIEWS:
@@ -1365,6 +1436,9 @@ def codex_main():
             send({"id": msg["id"], "error": {"code": -32600, "message": "Invalid request: unknown variant `thread/delete`, expected one of `initialize`, `thread/start`"}})
         elif method == "thread/resume":
             params = msg.get("params") or {}
+            if "--profile-gone" in args and params.get("permissions") != ("mine" if PROFILES else ":read-only"):
+                send({"id": msg["id"], "error": {"code": -32600, "message": "Could not load saved permission profile `gone`. Select a permission profile explicitly to continue."}})
+                continue
             entry = find_session(load_store(), params.get("threadId"))
             if entry is None:
                 send({"id": msg["id"], "error": {"code": -32600, "message": "no rollout found for thread id %s" % params.get("threadId")}})
@@ -1378,7 +1452,8 @@ def codex_main():
             state["cwd"] = params.get("cwd") or entry.get("cwd")
             thread = cx_thread(entry, "--no-turns" not in args)
             send({"id": msg["id"], "result": {"thread": thread, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": state["cwd"] or "/",
-                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER}})
+                                              **({"approvalPolicy": "never", "sandbox": {"type": "workspaceWrite", "writableRoots": ["/"], "networkAccess": True}}
+                                                 if "--was-free" in args else {"approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}), **REVIEWER}})
         elif method == "account/rateLimits/read" and USAGE:
             now = int(time.time())
             send({"id": msg["id"], "result": {"rateLimits": {"limitId": "codex", "planType": "plus",

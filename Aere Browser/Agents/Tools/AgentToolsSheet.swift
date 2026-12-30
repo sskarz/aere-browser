@@ -65,7 +65,8 @@ final class AgentToolsSheetController: NSObject {
         view.controller = self
     }
 
-    private static var quitObserver: NSObjectProtocol?
+    /// What this sheet runs stops when it closes (`AgentToolsCLI`).
+    private let owner = UUID()
     /// (Tests) Where the last skill moved to the Trash is there (nil once Undo put it back), so a test can clean up.
     private(set) static var lastTrashed: URL?
     /// What an add or remove said after its sheet closed (it runs to its end, never cut off mid-write): shown by the
@@ -107,11 +108,6 @@ final class AgentToolsSheetController: NSObject {
         panel.appearance = window.effectiveAppearance
         self.panel = panel
         Self.current = self
-        // A sign-in still waiting for the browser (or any other of the agent's commands) ends when Aere quits.
-        if Self.quitObserver == nil {
-            Self.quitObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
-                                                                       object: nil, queue: nil) { _ in AgentToolsCLI.stopAll() }
-        }
         parentCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
                                                                      queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
@@ -139,7 +135,7 @@ final class AgentToolsSheetController: NSObject {
         }
         ItemDeleteConfirm.withdraw(askedIn: view)
         // Lists and sign-ins stop; an add or remove finishes and leaves its result for the next sheet (`leaveNote`).
-        AgentToolsCLI.stopOnClose()
+        AgentToolsCLI.stopOnClose(of: owner)
         if let panel, let parent = panel.sheetParent { parent.endSheet(panel) }
         panel?.orderOut(nil)
         panel = nil
@@ -183,7 +179,8 @@ final class AgentToolsSheetController: NSObject {
                 return
             }
             do {
-                let list = try await harness.servers(project: self.project)
+                let project = self.project
+                let list = try await AgentToolsCLI.$owner.withValue(self.owner) { try await harness.servers(project: project) }
                 guard self.loadGeneration == mine else { return }
                 let marked = list.map(Self.markingAeres)
                 // The agent's own servers first, in its order; then the account's connectors and plugins' servers.
@@ -305,9 +302,10 @@ final class AgentToolsSheetController: NSObject {
         busy = true
         view.setMessage("Signing in to \(server.name): finish in your browser…")
         view.render()
+        let (owner, project) = (owner, project)
         Task { [weak self] in
             do {
-                try await harness.signIn(server, project: self?.project)
+                try await AgentToolsCLI.$owner.withValue(owner) { try await harness.signIn(server, project: project) }
                 guard let self else { return }
                 self.busy = false
                 self.reload(message: "You're signed in to \(server.name).")

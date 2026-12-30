@@ -685,6 +685,8 @@ final class AgentPaneChat {
     /// (Review) A stable id for the project's records (reports, the saved transcript) that outlive the chat object. A
     /// thread reopened after a quit takes its saved key back.
     var projectKey = UUID()
+    /// Its record is written in a moment (`ProjectCoordinator.persist`). Kept here: a list by chat could take a new chat for one that is gone.
+    var waitsToBeSaved = false
     /// (2026-12-22) What was typed for this chat and not sent, while its words aren't in the pane's box (`AgentPaneDrafts`).
     var unsentDraft: String?
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
@@ -701,6 +703,8 @@ final class AgentPaneChat {
     /// (PR 97 review) Reopened from its record only to take a message (`message_thread`): if its agent can't start,
     /// it goes back to sleep. Cleared once it starts.
     var wokenForMessage = false
+    /// What to do when its agent can't start and drops the messages it was started for. Forgotten once it is ready.
+    var whenItCantStart: [@MainActor () -> Void] = []
     /// (Agent experience PR B) Closed because it or its project is being deleted: its copy stays through the Undo, and
     /// `ProjectDeletion` settles it when the delete is final.
     var isBeingDeleted = false
@@ -976,8 +980,8 @@ final class AgentPaneChat {
             }
         case .idle, .starting, .waiting, .running: break
         }
-        // (Codex's questions) The person's answer isn't turned away for others' messages (few can be open at once).
-        guard from == Self.codexAnswerSource || queuedMessages.count(where: { $0.from == from }) < Self.maxQueuedMessages else { return false }
+        // (Codex's questions, `ask_person`) The person's answer isn't turned away for others' messages (few can be open at once).
+        guard from == Self.codexAnswerSource || from == Self.aereAnswerSource || queuedMessages.count(where: { $0.from == from }) < Self.maxQueuedMessages else { return false }
         queuedMessages.append((text, from, copied(forward), raw))
         return true
     }
@@ -1003,8 +1007,54 @@ final class AgentPaneChat {
     private func sendQueuedMessage() {
         guard !holdsMessages else { return settleHeldMessages() }
         guard phase == .ready, client != nil, !queuedMessages.isEmpty else { return }
+        if wantsNewStart { return startAgainThenSend() }
+        sendOldestQueued()
+    }
+
+    private func sendOldestQueued() {
+        guard !queuedMessages.isEmpty else { return }
         let next = queuedMessages.removeFirst()
         send(next.text, context: [], contextNames: nil, from: next.from, forward: next.forward, raw: next.raw)
+    }
+
+    // MARK: What the agent asked to change is there (2026-12-29, `ProjectChanges`)
+
+    /// The project has a tool, a skill or instructions for this chat's agent, which it reads only when it starts: it does so before the
+    /// next message that waits for it.
+    private var wantsNewStart = false
+
+    /// Tells the agent how the change it asked for went. The chat's own line says it to the person, so this is no message in the
+    /// transcript. `startsAgain`: the agent's program closes first, when nothing runs in it, and comes back with what is new.
+    func hearAboutChange(_ said: String, startsAgain: Bool) {
+        // (An agent that rests starts anew anyway.)
+        if startsAgain, phase != .resting { wantsNewStart = true }
+        // (Through the queue, so that a chat that is ready starts again first.)
+        guard startsAgain, phase == .ready, !holdsMessages, queuedMessages.isEmpty, contentAfterWake == nil else {
+            if !deliver(said, from: Self.codexAnswerSource, raw: Self.changeNote + said) { wantsNewStart = false }
+            return
+        }
+        queuedMessages.append((said, Self.codexAnswerSource, nil, Self.changeNote + said))
+        startAgainThenSend()
+    }
+
+    /// What Aere says before it. (Its words are Aere's: an agent's own are never repeated as the person's.)
+    static let changeNote = "From Aere (about the change you asked for with project_setup, not a message the person typed):\n"
+
+    private func startAgainThenSend() {
+        wantsNewStart = false
+        Task { [weak self] in
+            guard let self else { return }
+            // (A program left running would end with it: then what is new waits for the agent's next start.)
+            let isBusy = await self.hasCommandsRunning()
+            // (Meanwhile it may have been put to rest, which is as good, or the person may have written: the turn's end comes back here.)
+            if self.phase == .resting, !self.holdsMessages, self.contentAfterWake == nil { return self.sendOldestQueued() }
+            guard self.phase == .ready, self.client != nil, !self.holdsMessages, self.contentAfterWake == nil else {
+                self.wantsNewStart = true
+                return
+            }
+            if !isBusy, !self.worksInBackground, self.changingOption == nil, !self.isNaming, self.forkedTo == nil, !self.isSetAside { _ = self.rest() }
+            self.sendOldestQueued()
+        }
     }
 
     // MARK: The person's queue (2026-12-17, "Add message queueing and interrupt to agent chats")
@@ -2035,11 +2085,11 @@ final class AgentPaneChat {
     /// (2026-12-29) Whether the agent's shell is still in that folder.
     private(set) var shellPlace = ProjectShellPlace()
 
-    /// (2026-12-29) In a mode that only reads or plans, or on the way from one to another.
+    /// (2026-12-29) In a mode that only reads or plans, on the way from one to another, or in a profile of the person's, which may.
     var onlyReads: Bool {
         let modes = [AgentPanePermissionDefault.option(in: configOptions), permissionOption].compactMap { $0 }
         return modes.contains { mode in
-            mode.id == changingOption || AgentModeLook(value: mode.currentValue, name: mode.currentName) == .reads
+            mode.id == changingOption || mode.currentValue.hasPrefix(AgentModeLook.ownProfile) || AgentModeLook(value: mode.currentValue, name: mode.currentName) == .reads
                 || mode.choices.contains { $0.value == mode.currentValue && $0.description == CodexAppServerClient.ownReadOnlyDetail }
         }
     }
@@ -2354,6 +2404,21 @@ final class AgentPaneChat {
         ProjectCoordinator.persist(self)
     }
 
+    /// The same version of an artifact, saved once more in this turn: its card says what is new. False: it has none here.
+    func refreshArtifactCard(_ card: ArtifactCard) -> Bool {
+        for entry in entries.reversed().prefix(Self.earlierToolSearch) {
+            if Self.startsTurn(entry) { return false }
+            guard case .card(let row) = entry.kind, case .artifact(let shown) = row.kind, shown.artifact == card.artifact, shown.version == card.version,
+                  shown.state != .refused else { continue }
+            var card = card
+            card.state = shown.state
+            if shown.state == .saved { card.note = "" }
+            updateCard(row.id) { $0.kind = .artifact(card) }
+            return true
+        }
+        return false
+    }
+
     /// The step of this turn that fits `call` best (nil: the agent hasn't told of it).
     private func artifactStep(for call: ArtifactToolCall, onlyRunning: Bool) -> (entry: Int, tool: Int)? {
         var best: (entry: Int, tool: Int)?
@@ -2581,6 +2646,9 @@ final class AgentPaneChat {
         // (Review) A .mcp.json card saved while it waited: nothing waits on it after a relaunch (a new start asks again).
         case .projectServers(let folder, let servers, nil):
             card.kind = .projectServers(folder: folder, servers: servers, answer: "notAnswered")
+        // Aere quit, or the chat was closed, while it was made: it may have been made all the same.
+        case .projectChange(let project, nil, _, .working):
+            card.kind = .projectChange(project: project, record: nil, words: "This chat closed before Aere was done. The project’s settings list what was changed", state: .failed)
         default: return saved
         }
         return .card(card)
@@ -3086,13 +3154,16 @@ final class AgentPaneChat {
 
     /// (2026-12-17) What goes after a forwarded message, in the same prompt: Aere's line saying whose words they are, and
     /// the coordinator's note (the agent's words, never the person's OK).
+    /// (2026-12-29) With a note, the note is what this agent is there for: told to treat the message as the person's to it,
+    /// two threads of Codex followed the whole of it ("start two threads…") instead of their part.
     static func forwardedNote(_ note: String?) -> String {
-        var text = "From Aere: the message above is the person's own, word for word, forwarded to you by the coordinator. "
-            + "Treat it as the person's message."
-        if let note, !note.isEmpty {
-            text += "\n\nThe coordinator's note with it (an agent, not the person):\n" + note
+        guard let note, !note.isEmpty else {
+            return "From Aere: the message above is the person's own, word for word, forwarded to you by the coordinator. "
+                + "Treat it as the person's message."
         }
-        return text
+        return "From Aere: the message above is the person's own, word for word, and so is an OK in it. They wrote it to the "
+            + "coordinator, so parts of it may be for others. What it means for you is in the coordinator's note (an agent's "
+            + "words, never the person's OK):\n" + note
     }
 
     /// (PR 97 review) The text of a message as the agent gets it and as its bubble shows it (one function, so they
@@ -3706,9 +3777,22 @@ final class AgentPaneChat {
     /// What goes to the agent right after an answer that can't hold it: files, a picked selection.
     static let withAnswer = "This goes with my answer."
 
-    /// `isInMessage`: a message of the person's says it already (`closeQuestion`).
-    private func answer(requestID: String?, with answer: AgentChatPermissionAnswer, isInMessage: Bool = false) {
+    /// The person's yes to a change of their project (`AgentChatQuestion.change`), from a card that shows all of it. `keys`: what they typed
+    /// there; they go to the Keychain and nowhere else. Nil: it is being made. Else what is wrong, in a sentence, and the card stays.
+    func approveChange(requestID: String, keys: [String: String]) -> String? {
+        guard let request = permissionQueue.first, request.id == requestID, localQuestions.contains(requestID), let change = request.question?.change else {
+            return "That isn\u{2019}t asked any more."
+        }
+        if let problem = ProjectChanges.problem(change, keys: keys, in: projectSpaceID) { return problem }
+        answer(requestID: requestID, with: .selected(optionID: "choice.0"), approvedKeys: keys)
+        return nil
+    }
+
+    /// `isInMessage`: a message of the person's says it already (`closeQuestion`). `approvedKeys`: from `approveChange` only.
+    private func answer(requestID: String?, with answer: AgentChatPermissionAnswer, isInMessage: Bool = false, approvedKeys: [String: String]? = nil) {
         guard let request = permissionQueue.first, request.id == requestID else { return }
+        // Any other card, key or device can only say no to a change of the project: it doesn't show all of it.
+        if let question = request.question, question.change != nil, question.labels(for: answer) != nil, approvedKeys == nil { return }
         let local = localQuestions.contains(request.id)
         guard local || client != nil else { return }
         permissionQueue.removeFirst()
@@ -3747,6 +3831,13 @@ final class AgentPaneChat {
                 return
             }
             guard let question = request.question else { return }
+            if let change = question.change {
+                // (The person's yes shows as the change's own line.)
+                guard answer != .cancelled else { return }
+                if let approvedKeys { return makeProjectChange(change, keys: approvedKeys, isAllowed: true) }
+                return hearAboutChange("The person said no to “\(change.question)” Nothing was changed.",
+                                       startsAgain: false)
+            }
             guard let form = request.form, let isOver else {
                 if !isInMessage { deliverLocalAnswer(question, answer) }
                 return
@@ -4011,7 +4102,7 @@ final class AgentPaneChat {
     /// A row about the person's answer. The agent may be in the middle of a sentence (it waited for nobody): the row then
     /// goes above the text being written, not through it. Returns its id.
     @discardableResult
-    private func placeAnswer(_ kind: AgentPaneEntry.Kind, from: String? = nil, joinsTurn: Bool = false) -> Int {
+    func placeAnswer(_ kind: AgentPaneEntry.Kind, from: String? = nil, joinsTurn: Bool = false) -> Int {
         revealAll()
         finishActivity()
         let isWriting = entries.last?.isStreaming == true && !replyIsWhole
@@ -4254,6 +4345,7 @@ final class AgentPaneChat {
         if inTurn, !agentInTurn, phase != .running || turnEndedEarly { startsNewReply = true }
         if backgroundTasks > 0, tasks == 0 { backgroundEndedAt = .now }
         backgroundTasks = tasks
+        if agentInTurn, !inTurn { lastWordsAt = nil }
         agentInTurn = inTurn
         if phase == .ready { scheduleRest() }
         guard backgroundHold != .none, phase == .ready || phase == .resting else { return }
@@ -4790,6 +4882,7 @@ final class AgentPaneChat {
             show(made)
         case .messageEnded:
             (replyIsWhole, askedIsWhole) = (true, true)
+            lastWordsAt = nil
             guard answeredWhileWriting else { break }
             answeredWhileWriting = false
             revealAll()
@@ -4839,6 +4932,7 @@ final class AgentPaneChat {
             defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call); media.stepEnded(raw) }
             // (2026-12-14) The same step sent again after the agent wrote more: updated where it is, not copied.
             if updateEarlierTool(call) { return }
+            if addAboveAnswer(call) { return }
             // (What a reopened session says again has no times.)
             let replaying = isReplayingHistory
             updateActivity { activity in
@@ -4849,6 +4943,7 @@ final class AgentPaneChat {
                     if call.permission == nil { activity.tools[index].permission = before.permission }
                     if call.helper == nil { activity.tools[index].helper = before.helper }
                     activity.tools[index].isHelper = call.isHelper || before.isHelper
+                    activity.tools[index].isByHelper = call.isByHelper || before.isByHelper
                     activity.tools[index].keepTime(of: before)
                 } else {
                     Self.appendTool(call, to: &activity, began: replaying ? nil : Date())
@@ -4864,6 +4959,7 @@ final class AgentPaneChat {
             // is, in its own row: it used to start a new row with a copy of the step, and its first copy spun forever.
             // A command left running ends in a later turn.
             if updateEarlierTool(call, inThisTurn: false) { return }
+            if addAboveAnswer(call, isUpdate: true) { return }
             let replaying = isReplayingHistory
             updateActivity { activity in
                 if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {
@@ -4944,6 +5040,7 @@ final class AgentPaneChat {
             // `prompt`'s answer ends the turn; this marks where its events end in the stream (#1747).
             clientSendsTurnEnded = true
             turnEndsSeen += 1
+            lastWordsAt = nil
             if phase == .running { turnEndedEarly = true }
             let kept = usageBeforeWake.afterTurn(total: usage.chatTotal, was: totalBeforeWake)
             if kept != usageBeforeWake {
@@ -5060,7 +5157,8 @@ final class AgentPaneChat {
 
     /// What a step that makes pictures made stands in the answer too, not only in the step.
     private func showWhatItMade(_ update: AgentChatToolCall) {
-        guard !update.media.isEmpty, update.status == .completed else { return }
+        // (A helper's is in its step: the agent says itself what comes of it.)
+        guard !update.media.isEmpty, update.status == .completed, !update.isByHelper else { return }
         let title = update.title.isEmpty ? media.title(ofStep: update.id) : update.title
         guard AgentPaneMediaDesk.makesMedia(title), media.showsOnce(update.id) else { return }
         update.media.forEach(show)
@@ -5072,6 +5170,7 @@ final class AgentPaneChat {
         defer { merged.keepTime(of: before) }
         merged.status = call.status
         if call.isHelper { merged.isHelper = true }
+        if call.isByHelper { merged.isByHelper = true }
         if call.helper != nil { merged.helper = call.helper }
         if call.permission != nil { merged.permission = call.permission }
         if !call.title.isEmpty { merged.title = call.title }
@@ -5116,6 +5215,37 @@ final class AgentPaneChat {
             }
         }
         return false
+    }
+
+    /// The agent still writes its answer when its last words came so lately (nothing says that a message ended, with most agents).
+    static var answerPause: TimeInterval = 5
+    /// When they came; nil once that message or its turn is over.
+    private var lastWordsAt: Date?
+
+    /// (2026-12-29) A helper works on while the agent writes. A new step of it goes with the steps above the answer: a row of its own
+    /// would cut the answer in two there. False: nothing is being written, or the step isn't a helper's.
+    /// `isUpdate`: the agent told of the step before, so it may be one that the row above keeps no longer.
+    private func addAboveAnswer(_ call: AgentChatToolCall, isUpdate: Bool = false) -> Bool {
+        guard call.isByHelper, !isReplayingHistory, let lastWordsAt, Date().timeIntervalSince(lastWordsAt) < Self.answerPause else { return false }
+        // (The answer's first words may still wait to be shown.)
+        revealAll()
+        guard let answer = entries.indices.last, case .agent(let text) = entries[answer].kind, !entries[answer].isOnCard else { return false }
+        if answer > 0, case .activity(var activity) = entries[answer - 1].kind {
+            if isUpdate, activity.droppedTools > 0 { return true }
+            Self.appendTool(call, to: &activity, began: Date())
+            entries[answer - 1].kind = .activity(activity)
+            markDirty(answer - 1)
+            return true
+        }
+        // No steps there yet: they take the answer's row, and the answer the next one.
+        var activity = AgentPaneActivity()
+        Self.appendTool(call, to: &activity, began: Date())
+        let isCapped = cappedReplies.remove(entries[answer].id) != nil
+        entries[answer] = AgentPaneEntry(id: entries[answer].id, kind: .activity(activity))
+        appendEntry(.agent(text: text))
+        if isCapped, let id = entries.last?.id { cappedReplies.insert(id) }
+        needsReload = true
+        return true
     }
 
     /// The step that `request` asks about says how its permission stands. (Another request for the same step may still wait.)
@@ -5378,6 +5508,7 @@ final class AgentPaneChat {
             revealGap = revealGap * 0.7 + gap * 0.3
         }
         lastChunkAt = now
+        lastWordsAt = now
         guard Self.smoothReveal, !isReplayingHistory, phase == .running else {
             revealAll()
             appendReply(text)
@@ -5522,7 +5653,13 @@ final class AgentPaneChat {
             revealAll()
             endStreamingReply()
         }
+        let wasBusy = isBusy
         self.phase = phase
+        if phase == .ready { whenItCantStart = [] }
+        if wasBusy && !isBusy || hasFailed || phase == .closed {
+            ArtifactDesignComments.turnEnded(self)
+            ArtifactDesignEdits.turnEnded(self)
+        }
         if phase != .starting, let place = startPlace {
             startPlace = nil
             AgentRunSlots.shared.startEnded(place)
@@ -5947,18 +6084,18 @@ final class AgentPaneChat {
     }
 
     /// (Project skills and instructions, 2026-12-22) What this chat's project has of its own beside its tools, made ready before
-    /// the agent starts: skills, instructions, and the servers of the agent's own settings it goes without. Empty outside a
+    /// the agent starts: skills, instructions, and what the agent has for every chat that it goes without. Empty outside a
     /// project. What goes wrong is said once and never stops the chat.
     private func projectKit() async -> ProjectChatKit {
         guard let project = projectSpaceID else { return ProjectChatKit() }
         var kit = ProjectChatKit()
         let hasSkills = ProjectSkills.hasSkills(in: project), words = ProjectInstructions.text(in: project)
-        kit.hiddenServers = ProjectSharedTools.off(for: choice.kind, in: project)
-        guard hasSkills || !words.isEmpty || !kit.hiddenServers.isEmpty else { return kit }
+        kit.leftOut = ProjectSharedTools.leftOut(for: choice.kind, in: project)
+        guard hasSkills || !words.isEmpty || !kit.leftOut.isEmpty else { return kit }
         if let problem = AgentPaneServices.launcher?.projectKitProblem(choice.kind) {
-            let on = kit.hiddenServers.isEmpty ? "" : " The tools you turned off in this project are on in it."
+            let on = kit.leftOut.isEmpty ? "" : " What you turned off in this project is on in it."
             sayAboutKit(hasSkills || !words.isEmpty ? "\(problem) This chat goes on without them.\(on)"
-                : "\(choice.displayName) can't turn its own tools off for one project here, so they are on in this chat.")
+                : "\(choice.displayName) can't leave out what you turned off in this project, so it is on in this chat.")
             return ProjectChatKit()
         }
         if !words.isEmpty {
@@ -5987,7 +6124,7 @@ final class AgentPaneChat {
     }
 
     private func give(_ kit: ProjectChatKit, to options: inout AgentChatSessionOptions, agent: AgentChatAgentInfo) {
-        options.hiddenServers = kit.hiddenServers
+        options.leftOut = kit.leftOut
         // (OpenCode reads its file: it was named when the agent was started.)
         if let words = kit.instructions, choice.kind != .opencode {
             options.projectInstructions = words
@@ -6073,6 +6210,10 @@ final class AgentPaneChat {
         returnQueueToBox(saying: "this chat stopped")
         setPhase(.failed(reason))
         settleMessage(arrived: false)
+        let isTold = whenItCantStart
+        whenItCantStart = []
+        // (With another agent in its place the messages go to that one, or wait for Try again.)
+        if !isTakingOver, !isSetAside, !isBehind { isTold.forEach { $0() } }
         // (PR 97 review) A thread woken only to take a message, whose agent then couldn't start, goes back to sleep
         // (it doesn't hold one of the project's running places with nothing to show for it).
         if wokenForMessage {

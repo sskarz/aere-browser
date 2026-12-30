@@ -1,11 +1,11 @@
 # Settings
 
-The Settings window (⌘,) since 2026-12-21: one window size, a sidebar with twelve sections in groups, search, and on top of a page a small moving picture that shows what the row you point at does. The owner picked this layout ("Picture on top") from three mockups; the design is in [settings-redesign](../design/settings-redesign/README.md).
+The Settings window (⌘,) since 2026-12-21: one window size, a sidebar with thirteen sections in groups, search, and on top of a page a small moving picture that shows what the row you point at does. The owner picked this layout ("Picture on top") from three mockups; the design is in [settings-redesign](../design/settings-redesign/README.md).
 
 ## The window
 
 - The window belongs to AppKit, not to a SwiftUI `Settings` scene: a scene sizes its window from the content and fights a view that sets the frame (#497). `Settings { EmptyView() }` is only there because `App` needs a scene; "Settings…" (⌘,) is a `CommandGroup(replacing: .appSettings)`.
-- `AereSettingsWindowController` (`Features/Settings/AereSettingsWindow.swift`) owns one AppKit window. Its size is the same for every page: 900 × 700 pt to start, 900 × 608 at least (every section shows in the sidebar), smaller if the screen is. The person may make it larger, by hand or with the green button; the last size is kept (`aere.settings.windowSize`). Tab goes from the search field through the sections and on to the page.
+- `AereSettingsWindowController` (`Features/Settings/AereSettingsWindow.swift`) owns one AppKit window. Its size is the same for every page: 900 × 700 pt to start, 900 × 640 at least (every section shows in the sidebar), smaller if the screen is. The person may make it larger, by hand or with the green button; the last size is kept (`aere.settings.windowSize`). Tab goes from the search field through the sections and on to the page.
 - `AereSettingsTabsView` (`AereSettingsTabs.swift`): the sidebar (`SettingsSidebar.swift`, 228 pt), the back button and the page's name, the picture panel, and under it the page in its own scroll view (`aere.settings.pageScroll.<id>`). A switch crossfades, at once under Reduce Motion; the window never moves.
 - **Search** (`aere.settings.search`, ⌘F): lists every single setting that has all the words, in any order, in its label, note, group, section or picture; those with them in their label come first. It also finds search keywords, shortcuts, and the agents and services on the agents page by name. Choosing one opens its page, scrolls to the row and lights it up. Esc or × clears it, and so does opening Settings again.
 - **Back** (`aere.settings.back`, ⌘[): the page before.
@@ -28,6 +28,7 @@ The Settings window (⌘,) since 2026-12-21: one window size, a sidebar with twe
 | | Websites & Extensions (`websites`) | Notification requests, always-translated languages, developer bar, all websites (its own page, `websiteList`), extensions, web apps |
 | Smart help | On-Device AI (`ai`) | The master switch and each feature |
 | | AI Agents (`agents`) | The master switch, your agents, keys, what agents can do, More |
+| | Plugins & Skills (`plugins`) | What each agent has for all of its chats, its marketplace, and what of it is on ([agent-plugins.md](agent-plugins.md)). Its marketplace (`pluginMarket`) and a plugin (`plugin`) are pages of its own that search doesn't list (`isSearched`) |
 | | Your Machines (`machines`) | Finding and connecting other Macs, whose projects, chats and local sites then open here and this one's there, and Stay reachable ([your-machines.md](your-machines.md)) |
 
 "Check for Updates" is the menu's command, also here.

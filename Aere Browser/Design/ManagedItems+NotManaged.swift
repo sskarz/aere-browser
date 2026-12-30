@@ -18,7 +18,7 @@ nonisolated extension ManagedItems {
     ]
 
     static let notManagedRows: [NotManaged] = [
-        .init(source: .row("ProjectSharedToolRowView"), reason: "A switch for this project. The server itself is the agent’s (Agent's MCP server)."),
+        .init(source: .row("ProjectAgentItemRowView"), reason: "A switch for this project. The plugin, server or skill itself is the agent’s (Agent's plugin, Agent's MCP server, Agent's skill, command or helper agent)."),
         .init(source: .row("ProjectMovableToolRowView"), reason: "An agent’s own server in the “Add a tool” card, to move into the project. The server itself is the agent’s (Agent's MCP server)."),
         .init(source: .row("SettingsRowView"), reason: "A line of Settings: a setting with its switch, menu or button."),
         .init(source: .row("ProjectModelsView.Row"), reason: "A setting of the project: the coordinator’s model or the threads’, changed from its button’s menu."),
@@ -33,6 +33,7 @@ nonisolated extension ManagedItems {
         .init(source: .row("AgentPaneCardRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AwaySummaryRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneAnswersRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
+        .init(source: .row("AgentProjectChangeRow"), reason: "A part of a chat’s transcript: what its agent changed about the project, with Undo. The project’s settings list them all."),
         .init(source: .row("ProjectNoteLineRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneRelayRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneWaitingRow"), reason: "A part of a chat’s transcript. It goes with the chat."),

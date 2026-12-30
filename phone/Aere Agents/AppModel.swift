@@ -31,6 +31,8 @@ enum Page: Hashable {
     case newProject(mac: UUID)
     /// What its new chats start with, and the models it uses.
     case projectSettings(mac: UUID, UUID)
+    /// The plugins and skills its chats work with.
+    case projectKit(mac: UUID, UUID)
     /// Something an agent made in that chat. `chat`: or the project itself, whose list it was opened from (`isFromList`).
     case artifact(mac: UUID, project: UUID, chat: UUID, UUID)
     /// The terminals of a project, or of a chat outside projects (`RemoteWire.noProject`). `chat`: in whose folder a new one starts. Without either:
@@ -39,13 +41,13 @@ enum Page: Hashable {
 
     var mac: UUID {
         switch self {
-        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .artifacts(let mac), .newProject(let mac), .projectSettings(let mac, _), .artifact(let mac, _, _, _), .terminal(let mac, _, _): mac
+        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .artifacts(let mac), .newProject(let mac), .projectSettings(let mac, _), .projectKit(let mac, _), .artifact(let mac, _, _, _), .terminal(let mac, _, _): mac
         }
     }
 
     var project: UUID {
         switch self {
-        case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _), .projectSettings(_, let project), .artifact(_, let project, _, _), .terminal(_, let project, _): project
+        case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _), .projectSettings(_, let project), .projectKit(_, let project), .artifact(_, let project, _, _), .terminal(_, let project, _): project
         case .usage, .artifacts, .newProject: RemoteWire.noProject
         }
     }
@@ -76,6 +78,8 @@ enum Sheet: Identifiable, Hashable {
     case setUp, settings
     /// What a project's chats remember, and a folder more for it.
     case memory(mac: UUID, project: UUID), folder(mac: UUID, project: UUID)
+    /// A design's frames, for a coding thread.
+    case build(mac: UUID, project: UUID, artifact: UUID)
     var id: Self { self }
 }
 
@@ -893,12 +897,13 @@ final class AppModel {
         case "macTerminal": openTerminal(on: link.id)
         case "usage": show([.usage(mac: link.id)])
         case "setUp": sheet = .setUp
-        case "settings", "macSettings", "agent", "keys", "notes", "note":
+        case "settings", "macSettings", "agent", "keys", "plugins", "notes", "note":
             let mac = SettingsPage.mac(link.id)
             SettingsScreen.first = switch name {
             case "macSettings": [mac]
             case "agent": [mac, .agent(mac: link.id, "claude")]
             case "keys": [mac, .agent(mac: link.id, "opencode")]
+            case "plugins": [mac, .plugins(mac: link.id)]
             case "notes": [mac, .notes(mac: link.id)]
             case "note": [mac, .notes(mac: link.id), .note(mac: link.id, PhoneNoteDraft(owner: RemoteWire.noProject), by: nil)]
             default: []
@@ -916,6 +921,7 @@ final class AppModel {
                 if let made { return path = [page, .artifact(mac: link.id, project: RemoteWire.noProject, chat: chat.id, made)] }
             }
         case "projectSettings": show([.projectSettings(mac: link.id, project.id)])
+        case "projectKit": show([.projectSettings(mac: link.id, project.id), .projectKit(mac: link.id, project.id)])
         default: break
         }
     }

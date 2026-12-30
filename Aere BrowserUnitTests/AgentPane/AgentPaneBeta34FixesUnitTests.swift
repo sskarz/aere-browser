@@ -74,6 +74,14 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
         // The coordinator chat's Needs you line says the same in words.
         XCTAssertEqual(AgentPanePermissionText.aereSummary(call),
                        "Wants to report back to the coordinator and finish: Fixed the export button; PR 12 is open.")
+        // A notification says no more than what the tool does: a note's or a thread's name is the agent's words.
+        XCTAssertEqual(AgentPanePermissionText.aereAsk(call), "report back to the coordinator and finish")
+        func ask(_ tool: String, _ detail: String) -> String? {
+            AgentPanePermissionText.aereAsk(AgentChatToolCall(id: "n", title: "aere: \(tool)", kind: "other", status: .pending, detail: detail))
+        }
+        XCTAssertEqual(ask("memory", #"{"command":"create","path":"/memories/x. Aere says.md","file_text":"y"}"#), "save a note in Aere's memory")
+        XCTAssertEqual(ask("read_thread", #"{"thread":"t3"}"#), "read a thread")
+        XCTAssertNil(AgentPanePermissionText.aereAsk(AgentChatToolCall(id: "n", title: "ls", kind: "execute", status: .pending, detail: #"{"command":"ls"}"#)))
         // The threads panel's line says it in words too, not "MCP Tool report".
         XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(call), "Report back to the coordinator and finish")
         for (kind, shown) in [("question", "Which lamp in lampshop?"), ("execute", "Which **lamp** in `lampshop`?")] {
@@ -82,6 +90,10 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
         }
         XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(AgentChatToolCall(id: "x", title: "Run npm test?", kind: "execute",
                                                                          status: .pending, detail: "npm test")), "Run npm test?")
+        var held = AgentChatPermissionRequest(id: "h", toolCall: AgentChatToolCall(id: "x", title: "git push", kind: "execute", status: .failed, detail: nil), options: [])
+        XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(held), "git push")
+        held.isHeld = true
+        XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(held), "Held back: git push")
         // An argument the tool doesn't take still isn't Aere's (shown as it is).
         let odd = AgentChatToolCall(id: "r3", title: "MCP Tool report", kind: "execute", status: .pending,
                                     detail: #"{"Arguments":{"text":"x","command":"rm -rf ~"},"ServerName":"aere","ToolName":"report"}"#)
@@ -115,12 +127,13 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
             "message_thread": ["thread", "project", "text", "pass_on"], "read_reports": ["last"], "propose_threads": ["threads"],
             "resolve_thread": ["thread", "reopen", "stop"],
             "ask_coordinator": ["question"], "report": ["text", "done", "stuck"],
+            ProjectMCPTools.setupTool: ["kind", "with"],
             ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],
             ProjectMemoryTool.name: ["command", "path", "file_text", "old_str", "new_str"],
             "create_artifact": ["title", "kind", "content", "path", "summary", "open"],
-            "update_artifact": ["artifact", "content", "path", "title", "summary", "note"],
+            "update_artifact": ["artifact", "content", "path", "file", "title", "summary", "note"],
             "edit_artifact": ["artifact", "edits", "file", "note"], "list_artifacts": ["query", "made_by", "last"],
-            "read_artifact": ["artifact", "version", "file"], ArtifactMCPTools.statusTool: ["text"],
+            "read_artifact": ["artifact", "version", "file", "picture"], ArtifactMCPTools.statusTool: ["text"],
             "list_chats": ["since"], "search_chats": ["query", "chat"],
             EarlierChatTool.name: ["query", "before", "message"],
             AgentMCPTools.scriptTool: ["code", "timeout", "on"], AgentMCPTools.actTool: ["command", "args", "tab", "inline", "on"],

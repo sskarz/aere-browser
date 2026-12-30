@@ -325,16 +325,12 @@ final class AgentAttentionMarksView: AgentAttentionOverlayView {
         note.isHidden = true
         caret.isHidden = true
         reasonLabel.isHidden = true
-        // (2026-12-12) Unfolded: the header slot just left of Fold (it used to sit on top of Fold). Folded: the pill's
-        // right end, where the pill's caption leaves room for it.
+        // (2026-12-12) Unfolded: the header slot just left of Stop and Fold (it used to sit on top of Fold). Folded: the
+        // pill's right end, where the pill's caption leaves room for it.
         func headerRect(_ size: CGFloat) -> NSRect {
-            if folded {
-                let pillFace = cardRect.width - AereTheme.shadowOffset
-                return NSRect(x: cardRect.minX + pillFace - AgentMonitorLayout.pillMarkInset - size,
-                              y: (cardRect.minY + (cardRect.height - AereTheme.shadowOffset - size) / 2).rounded(),
-                              width: size, height: size)
-            }
-            return AgentMonitorLayout.headerMarkFrame(size: size).offsetBy(dx: cardRect.minX, dy: cardRect.minY)
+            let slot = folded ? AgentMonitorLayout.pillMarkFrame(size: size, hasStop: hasStop)
+                : AgentMonitorLayout.headerMarkFrame(size: size, hasStop: hasStop)
+            return slot.offsetBy(dx: cardRect.minX, dy: cardRect.minY)
         }
         switch entry.state {
         case .working:

@@ -31,6 +31,8 @@ final class RemoteCardUnitTests: XCTestCase {
             XCTAssertEqual(try read(.permission(thread: thread, threadTitle: "Photos", requestID: "perm-1-1", tool: "npm install", toolKind: "execute", offersAlways: true, answer: answer)),
                            .permission(thread: thread, title: "Photos", tool: "npm install", answer: answer))
         }
+        XCTAssertEqual(try read(.permission(thread: thread, threadTitle: "Photos", requestID: "held-1", tool: "git push", toolKind: RemoteHostCard.heldKind, offersAlways: false, answer: nil)),
+                       .permission(thread: thread, title: "Photos", tool: "git push", answer: nil, isHeld: true))
         let question = AgentChatQuestion(text: "Which one?", options: [.init(label: "A"), .init(label: "B")])
         XCTAssertEqual(try read(.question(thread: thread, threadTitle: "Photos", requestID: "perm-1-2", question: question, answer: nil)),
                        .question(thread: thread, title: "Photos", question: question, answer: nil))
@@ -45,6 +47,9 @@ final class RemoteCardUnitTests: XCTestCase {
         }
         XCTAssertEqual(try read(.asked(thread: thread, name: "t3 \u{00B7} Photos", text: "Make them small")), .wrote(thread: thread, name: "t3 \u{00B7} Photos", text: "Make them small"))
         XCTAssertEqual(try read(.forwarded(thread: thread, name: "t3 \u{00B7} Photos")), .wrote(thread: thread, name: "t3 \u{00B7} Photos", text: nil))
+        for record in [nil, UUID()] {
+            XCTAssertEqual(try read(.projectChange(project: thread, record: record, words: "Parcels added to Shop", state: .done)), .change(words: "Parcels added to Shop", state: .done))
+        }
         let told = Date(timeIntervalSinceReferenceDate: 820_000_000.5)
         XCTAssertEqual(try read(.reportedBack(at: told)), .reportedBack(at: told))
         let away = AwaySummary(parts: [.init(thread: thread, label: "t3", title: "Photos", phrase: "making the photos small", state: .finished), .init(thread: UUID(), label: "t4", title: "Text", state: .working)], away: "2 h")

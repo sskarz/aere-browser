@@ -77,6 +77,7 @@ final class AskAICopyCardView: NSView {
         ScribbleLabels.identify(questionLabel, "aere.askAICopyQuestion")
         copyButton = ScribbleNSButton.make("Copy", identifier: "aere.askAICopyButton", style: .primary, target: self,
                                            action: #selector(copyPressed))
+        copyButton.doneTitle = "Copied"
         closeButton = ScribbleNSButton.make("Close", identifier: "aere.askAICopyClose", style: .secondary, target: self,
                                             action: #selector(closePressed))
         // (QA) A question over the cap is cut: the card says so rather than copying less than was typed in silence.
@@ -116,8 +117,7 @@ final class AskAICopyCardView: NSView {
         let hint = hintLabel.fittingSize.height
         hintLabel.frame = NSRect(x: Self.pad, y: y, width: textWidth, height: hint)
         y += hint + 10
-        copyButton.frame = NSRect(x: Self.pad - 2, y: y, width: copyButton.intrinsicContentSize.width, height: 34)
-        closeButton.frame = NSRect(x: copyButton.frame.maxX + 6, y: y, width: closeButton.intrinsicContentSize.width, height: 34)
+        ScribbleButtonRow.layout(trailing: [closeButton, copyButton], in: NSRect(x: Self.pad, y: y, width: textWidth, height: ScribbleNSButton.solidHeight))
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -136,7 +136,7 @@ final class AskAICopyCardView: NSView {
 
     @objc private func copyPressed() {
         AskAIPasteboard.copy(question)
-        copyButton.title = "Copied"
+        copyButton.fade(to: "Copied", icon: .check)
     }
 
     @objc private func closePressed() { onClose?() }

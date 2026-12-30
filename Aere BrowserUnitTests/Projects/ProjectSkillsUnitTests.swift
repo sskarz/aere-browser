@@ -273,6 +273,16 @@ final class ProjectSkillsUnitTests: AereUnitTestCase {
         XCTAssertEqual(other(#"{"mcp":{"timeout":5,"servers":{"notes":{"type":"local"}}}}"#, hiding: ["GitHub"]),
                        #"{"mcp":{"servers":{"GitHub":{"command":["true"],"disabled":true,"type":"local"},"notes":{"type":"local"}},"timeout":5}}"#)
         XCTAssertNil(other(#"{"mcp":[]}"#, hiding: ["GitHub"]))
+
+        // And the skills: after the person's own rules, because the last one that fits counts.
+        func without(_ config: String?) -> String? {
+            AgentOpenCodeEnvironment.adding(skills: nil, instructions: nil, hiding: [], skills: ["tidy"], to: config)
+        }
+        let rule = #"{"action":"skill","effect":"deny","resource":"tidy"}"#
+        XCTAssertEqual(without(nil), #"{"permissions":["# + rule + "]}")
+        XCTAssertEqual(without(#"{"permissions":[{"action":"shell","effect":"ask","resource":"*"}]}"#),
+                       #"{"permissions":[{"action":"shell","effect":"ask","resource":"*"},"# + rule + "]}")
+        XCTAssertNil(without(#"{"permissions":{}}"#), "the person's own stays as it is")
     }
 
     func testASkillAmongAnAgentsOwnIsStillLoadedEverywhere() async throws {

@@ -95,19 +95,20 @@ final class HostConnection {
         case .file(let id, _): send(.file(id: id, RemoteFileState(have: 0, problem: "That machine takes no files from a phone.")))
         case .folders(let id, let path): send(.folders(id: id, RemoteFolderLook.list(path, home: HostFiles.home.path, recent: center.projects.reversed().map(\.folder))))
         // For phones, which it doesn't let in.
-        case .usage, .notes, .note, .settings: break
+        case .usage, .notes, .note, .plugins, .settings: break
         case .artifactEdit(let id, _, _, _): send(.done(id: id, problem: "That machine keeps no artifacts."))
         case .update(let id, _): send(.done(id: id, problem: "Aere on that machine is updated there."))
         case .changeNote(let id, _): send(.done(id: id, problem: "That machine keeps no notes."))
         case .changeSetting(let id, _): send(.done(id: id, problem: "That machine can't do that."))
         case .changeKey(let id, _): send(.keyChanged(id: id, RemoteKeyAnswer(problem: "That machine keeps no keys.")))
+        case .changePlugin(let id, _, _, _): send(.done(id: id, problem: "What the agents on that machine have is changed there."))
         // Not offered (`RemoteProjects.chats`): every chat here is a project's.
         case .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _, _): send(.done(id: id, problem: "Chats on that machine belong to a project."))
         case .stop(let id, let chat):
             // Not behind a message that is still waking an agent.
             center.chats[chat]?.stop()
             send(.done(id: id, problem: nil))
-        case .send, .answer, .card, .move, .register, .project, .edit, .queue, .alerts, .tryAlert, .signIn:
+        case .send, .answer, .approve, .card, .move, .register, .project, .edit, .queue, .alerts, .tryAlert, .signIn:
             guard let id = request.pressID, id.count <= 100, let device else { return }
             let devices = center.devices, center = center
             // Outer nil: not done yet.
@@ -149,12 +150,12 @@ final class HostConnection {
             case .lookForAgents:
                 await center.lookForAgents()
                 return nil
-            case .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .disallow, .instruct, .model: return .init("That machine can't do that.")
+            case .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .agentItem, .disallow, .instruct, .model, .agentsMay, .agentChange: return .init("That machine can't do that.")
             }
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")
-        case .edit, .queue, .alerts, .tryAlert, .signIn: return .init("That machine can't do that.")
-        case .watch, .unwatch, .seen, .stop, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .changeNote, .settings, .changeSetting, .changeKey, .artifactEdit, .newChat, .option, .port, .stream, .askGrant, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping, .update: return nil
+        case .edit, .queue, .alerts, .tryAlert, .signIn, .approve: return .init("That machine can't do that.")
+        case .watch, .unwatch, .seen, .stop, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .changeNote, .plugins, .changePlugin, .settings, .changeSetting, .changeKey, .artifactEdit, .newChat, .option, .port, .stream, .askGrant, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping, .update: return nil
         }
     }
 
