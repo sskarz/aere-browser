@@ -71,7 +71,9 @@ public final class TerminalShell {
     /// The source sleeps while what it read is passed on, and for good once nothing more comes.
     private var isReadAsleep = false, hasReadAll = false
     private var typed: [(rest: Data, through: () -> Void)] = []
-    private var isOver = false, isClosed = false
+    private var isOver = false
+    /// Nothing goes in or out any more. What ran in it may take a moment to end.
+    public private(set) var isClosed = false
     private var code: Int32?
 
     /// Nil: it can't be started.

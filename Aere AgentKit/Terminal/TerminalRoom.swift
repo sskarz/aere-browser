@@ -63,8 +63,8 @@ public final class TerminalRoom {
         self.launch = launch
     }
 
-    /// The oldest first, so that none moves under a finger.
-    public var terminals: [RemoteTerminal] { sessions.values.filter { $0.end == nil }.map(\.terminal).sorted { ($0.began, $0.id.uuidString) < ($1.began, $1.id.uuidString) } }
+    /// The oldest first, so that none moves under a finger. One that was closed isn't one any more, however long its shell takes to end.
+    public var terminals: [RemoteTerminal] { sessions.values.filter { $0.end == nil && !$0.shell.isClosed }.map(\.terminal).sorted { ($0.began, $0.id.uuidString) < ($1.began, $1.id.uuidString) } }
 
     /// Somebody wants to look at one, or at a new one. `owner`: the device. `place`: where a new one starts.
     public func open(_ opening: RemoteTerminalOpening, on end: RemoteBytesEnd, owner: String?, place: () -> Place?) -> RemoteBytesProblem? {
@@ -194,16 +194,20 @@ public final class TerminalRoom {
     // MARK: The end
 
     /// The person closed it: what runs in it ends.
-    public func close(_ id: UUID) { sessions[id]?.shell.close() }
+    public func close(_ id: UUID) { close { $0.terminal.id == id } }
+
+    private func close(_ which: (Session) -> Bool) {
+        let those = sessions.values.filter { !$0.shell.isClosed && which($0) }
+        those.forEach { $0.shell.close() }
+        if !those.isEmpty { onChange?() }
+    }
 
     /// The device was removed: what it opened ends.
-    public func closeAll(of owner: String) {
-        for session in sessions.values where session.owner == owner { session.shell.close() }
-    }
+    public func closeAll(of owner: String) { close { $0.owner == owner } }
 
     /// These chats were deleted, or this project with all it had.
     public func closeAll(in chats: Set<UUID>, project: UUID? = nil) {
-        for session in sessions.values where session.terminal.chat.map(chats.contains) == true || project != nil && session.terminal.project == project { session.shell.close() }
+        close { $0.terminal.chat.map(chats.contains) == true || project != nil && $0.terminal.project == project }
     }
 
     /// The chat goes on under another key.
@@ -214,10 +218,8 @@ public final class TerminalRoom {
     }
 
     /// No device may come in any more.
-    public func closeAllOfDevices() {
-        for session in sessions.values where session.owner != nil { session.shell.close() }
-    }
+    public func closeAllOfDevices() { close { $0.owner != nil } }
 
     /// Aere quits.
-    public func closeAll() { sessions.values.forEach { $0.shell.close() } }
+    public func closeAll() { close { _ in true } }
 }

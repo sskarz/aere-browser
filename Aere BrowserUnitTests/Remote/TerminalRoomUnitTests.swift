@@ -349,7 +349,7 @@ final class TerminalRoomUnitTests: XCTestCase {
         world.room.closeAll(of: "somebody else")
         XCTAssertEqual(world.room.terminals.count, 1)
         world.room.closeAll(of: "phone")
-        await wait("gone") { world.room.terminals.isEmpty }
+        XCTAssertTrue(world.room.terminals.isEmpty, "at once")
         // A folder that is gone is no reason not to open one.
         world.place = TerminalRoom.Place(folder: "/nowhere/at/all", name: "nowhere")
         let next = Screen()
