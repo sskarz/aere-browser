@@ -196,42 +196,47 @@ nonisolated enum ProjectPluginCatalog {
     }
 
     /// A marketplace file, as Claude Code and Codex write them (`.claude-plugin/marketplace.json`,
-    /// `.agents/plugins/marketplace.json`), of the repository `repo`.
-    static func file(_ data: Data, market: ProjectMarket, repo: String) -> [ProjectPluginListing] {
+    /// `.agents/plugins/marketplace.json`), of the repository `repo`. `ref`: the commit, branch or tag of it that the file is from.
+    static func file(_ data: Data, market: ProjectMarket, repo: String, ref: String? = nil) -> [ProjectPluginListing] {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
         let base = (object["metadata"] as? [String: Any])?["pluginRoot"] as? String
         return (object["plugins"] as? [[String: Any]] ?? []).compactMap { plugin in
             // (Codex's word for one that nobody can add now.)
             guard (plugin["policy"] as? [String: Any])?["installation"] as? String != "NOT_AVAILABLE" else { return nil }
-            return listing(plugin, market: market, repo: repo, base: base)
+            return listing(plugin, market: market, repo: repo, ref: ref, base: base)
         }
     }
 
     /// `claude plugin list --available --json`: how often each was installed, the wider directory, and marketplaces the person
-    /// added to Claude Code themselves. `homes`: where those are.
-    static func claudeList(_ data: Data, homes: [String: ProjectPluginSource] = [:]) -> [ProjectPluginListing] {
+    /// added to Claude Code themselves. `own`: those of them whose file was read (`claudeOwn`). That says more: which of the
+    /// repository's skills are whose, and plugins that Claude Code has already, which its list leaves out.
+    static func claudeList(_ data: Data, own: [String: [ProjectPluginListing]] = [:]) -> [ProjectPluginListing] {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
-        return (object["available"] as? [[String: Any]] ?? []).compactMap { plugin -> ProjectPluginListing? in
-            // (A bare name is in a folder that only the marketplace's file names.)
-            if let place = plugin["source"] as? String, !place.hasPrefix(".") { return nil }
-            return switch plugin["marketplaceName"] as? String ?? "" {
+        let listed = (object["available"] as? [[String: Any]] ?? []).compactMap { plugin -> ProjectPluginListing? in
+            let market = plugin["marketplaceName"] as? String ?? ""
+            guard own[market] == nil else { return nil }
+            return switch market {
             case "claude-plugins-official": listing(plugin, market: .claude, repo: claudeRepo, base: nil)
             case "anthropic-plugin-directory": listing(plugin, market: .directory, repo: nil, base: nil)
-            case let name:
-                // (What is in the marketplace's own repository is at the commit or branch it was added with.)
-                source(plugin["source"], repo: homes[name]?.repo, ref: homes[name]?.ref, base: nil).flatMap { listing(plugin, market: .own("claude", name), at: $0) }
+            default: listing(plugin, market: .own("claude", market), repo: nil, base: nil)
             }
         }
+        return listed + own.sorted { $0.key < $1.key }.flatMap(\.value)
     }
 
-    /// `claude plugin marketplace list --json`: the repository of each marketplace that is one on GitHub, by its name.
-    static func claudeHomes(_ data: Data) -> [String: ProjectPluginSource] {
-        let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
-        return Dictionary(list.compactMap { market -> (String, ProjectPluginSource)? in
+    /// The marketplaces the person added to Claude Code that are repositories on GitHub, by name. `data`: `claude plugin
+    /// marketplace list --json`. `file`: what is at a path; the files are read from the copies Claude Code keeps and installs from.
+    static func claudeOwn(_ data: Data, file read: (String) -> Data?) -> [String: [ProjectPluginListing]] {
+        var own: [String: [ProjectPluginListing]] = [:]
+        for market in (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? [] {
             guard ["github", "git"].contains(market["source"] as? String ?? ""), let name = words(market["name"]),
-                  let repo = (words(market["repo"]) ?? words(market["url"])).flatMap(ProjectPluginSource.repo) else { return nil }
-            return (name, ProjectPluginSource(repo: repo, ref: words(market["ref"])))
-        }, uniquingKeysWith: { first, _ in first })
+                  !["claude-plugins-official", "anthropic-plugin-directory"].contains(name),
+                  let repo = (words(market["repo"]) ?? words(market["url"])).flatMap(ProjectPluginSource.repo),
+                  let copy = words(market["installLocation"]), let data = read(copy + "/.claude-plugin/marketplace.json") else { continue }
+            let list = file(data, market: .own("claude", name), repo: repo, ref: words(market["ref"]))
+            if !list.isEmpty { own[name] = list }
+        }
+        return own
     }
 
     /// OpenAI's public repository of plugins, and its marketplace file for anyone: the plugins that need no ChatGPT account.
@@ -301,8 +306,8 @@ nonisolated enum ProjectPluginCatalog {
         (value as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    private static func listing(_ plugin: [String: Any], market: ProjectMarket, repo: String?, base: String?) -> ProjectPluginListing? {
-        source(plugin["source"], repo: repo, base: base).flatMap { listing(plugin, market: market, at: $0) }
+    private static func listing(_ plugin: [String: Any], market: ProjectMarket, repo: String?, ref: String? = nil, base: String?) -> ProjectPluginListing? {
+        source(plugin["source"], repo: repo, ref: ref, base: base).flatMap { listing(plugin, market: market, at: $0) }
     }
 
     private static func listing(_ plugin: [String: Any], market: ProjectMarket, at source: ProjectPluginSource) -> ProjectPluginListing? {

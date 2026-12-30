@@ -227,11 +227,15 @@ final class ProjectMarketplace {
         guard let program = await AgentToolsServices.program(for: .claude) else { return nil }
         async let plugins = AgentToolsCLI.run(program, ["plugin", "list", "--available", "--json"], nil, AgentToolsCLI.listTimeout)
         async let markets = AgentToolsCLI.run(program, ["plugin", "marketplace", "list", "--json"], nil, AgentToolsCLI.listTimeout)
-        let (answer, homes) = await (plugins, markets)
+        let (answer, known) = await (plugins, markets)
         guard answer.succeeded else { throw AgentToolsFailure(answer.reason) }
         // (Without the second, only plugins that say their whole address are listed.)
         return await AgentToolsFiles.offMain {
-            ProjectPluginCatalog.claudeList(Data(answer.output.utf8), homes: homes.succeeded ? ProjectPluginCatalog.claudeHomes(Data(homes.output.utf8)) : [:])
+            let own = ProjectPluginCatalog.claudeOwn(known.succeeded ? Data(known.output.utf8) : Data()) { path in
+                guard let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int, size <= 20 * 1_048_576 else { return nil }
+                return try? Data(contentsOf: URL(fileURLWithPath: path))
+            }
+            return ProjectPluginCatalog.claudeList(Data(answer.output.utf8), own: own)
         }
     }
 

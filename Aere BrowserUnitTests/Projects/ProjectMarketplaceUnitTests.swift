@@ -503,27 +503,38 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertEqual(cards[1].from, "From my-team")
     }
 
-    /// anthropics/skills keeps its plugins in its own repository, and all of them in one place.
-    func testAPluginInItsMarketplacesOwnRepositoryIsListed() {
-        let homes = ProjectPluginCatalog.claudeHomes(json("""
-        [{"name": "skills", "source": "github", "repo": "anthropics/skills", "installLocation": "/x"},
-         {"name": "pinned", "source": "git", "url": "https://github.com/team/market.git", "ref": "v2"},
-         {"name": "lab", "source": "git", "url": "https://gitlab.com/team/market.git"},
-         {"name": "file", "source": "url", "url": "https://github.com/team/market"},
-         {"name": "here", "source": "directory", "path": "/Users/me/market"}]
-        """))
-        XCTAssertEqual(homes, ["skills": .init(repo: "anthropics/skills"), "pinned": .init(repo: "team/market", ref: "v2")])
-        func plugin(_ name: String, _ market: String, _ source: String) -> String {
-            #"{"name": "\#(name)", "marketplaceName": "\#(market)", "source": "\#(source)", "strict": false, "skills": ["./skills/\#(name)"]}"#
+    /// anthropics/skills keeps its plugins in its own repository, all of them in one place: only its file says whose skills are whose.
+    func testAPluginInItsMarketplacesOwnRepositoryIsListed() throws {
+        func plugin(_ name: String, _ source: String, _ more: String = "") -> String { #"{"name": "\#(name)", "source": "\#(source)"\#(more)}"# }
+        let files = [
+            "/x/skills": [plugin("pdf", "./", #", "strict": false, "skills": ["./skills/pdf"]"#), plugin("art", "./", #", "strict": false, "skills": ["./skills/art"]"#)],
+            "/x/pinned": [plugin("tidy", "./plugins/tidy"), plugin("up", "./../up")], "/x/lab": [plugin("b", "./b")], "/x/file": [plugin("c", "./c")],
+            "/x/here": [plugin("d", "./d")], "/x/official": [plugin("e", "./e")],
+        ]
+        let own = ProjectPluginCatalog.claudeOwn(json("""
+        [{"name": "skills", "source": "github", "repo": "anthropics/skills", "installLocation": "/x/skills"},
+         {"name": "pinned", "source": "git", "url": "https://github.com/team/market.git", "ref": "v2", "installLocation": "/x/pinned"},
+         {"name": "unread", "source": "github", "repo": "team/unread", "installLocation": "/x/unread"},
+         {"name": "lab", "source": "git", "url": "https://gitlab.com/team/market.git", "installLocation": "/x/lab"},
+         {"name": "file", "source": "url", "url": "https://github.com/team/market", "installLocation": "/x/file"},
+         {"name": "here", "source": "directory", "path": "/x/here", "installLocation": "/x/here"},
+         {"name": "claude-plugins-official", "source": "github", "repo": "anthropics/claude-plugins-official", "installLocation": "/x/official"}]
+        """)) { path in
+            files[path.replacingOccurrences(of: "/.claude-plugin/marketplace.json", with: "")].map { self.json("{\"plugins\": [" + $0.joined(separator: ",") + "]}") }
         }
-        let list = ProjectPluginCatalog.claudeList(json("{\"available\": [" + [
-            plugin("pdf", "skills", "./"), plugin("art", "skills", "./"), plugin("tidy", "pinned", "./plugins/tidy"), plugin("bare", "pinned", "bare"),
-            plugin("up", "pinned", "./../up"), plugin("b", "lab", "./b"), plugin("c", "file", "./c"), plugin("d", "here", "./d"),
-        ].joined(separator: ",") + "]}"), homes: homes)
-        XCTAssertEqual(list.map(\.id), ["pdf", "art", "tidy"])
-        XCTAssertEqual(list.map(\.offers[0].source), [.init(repo: "anthropics/skills"), .init(repo: "anthropics/skills"), .init(repo: "team/market", ref: "v2", path: "plugins/tidy")])
-        XCTAssertEqual(AgentPluginRules.id(of: list[2].offers[0], in: .claude), "tidy@pinned")
-        XCTAssertEqual(ProjectPluginCatalog.merged([list]).count, 3, "two in one place are two")
+        XCTAssertEqual(Set(own.keys), ["skills", "pinned"])
+        // (The agent's own list says neither that "pdf" has one skill only, nor that there is "art", which it has already.)
+        let list = ProjectPluginCatalog.claudeList(json("""
+        {"available": [{"name": "pdf", "marketplaceName": "skills", "source": "./"}, {"name": "x", "marketplaceName": "unread", "source": "./x"},
+          {"name": "whole", "marketplaceName": "unread", "source": {"source": "github", "repo": "team/whole"}}]}
+        """), own: own)
+        XCTAssertEqual(list.map(\.id), ["whole", "tidy", "pdf", "art"])
+        XCTAssertEqual(list.map(\.offers[0].source), [.init(repo: "team/whole"), .init(repo: "team/market", ref: "v2", path: "plugins/tidy"),
+                                                     .init(repo: "anthropics/skills"), .init(repo: "anthropics/skills")])
+        XCTAssertEqual(AgentPluginRules.id(of: list[1].offers[0], in: .claude), "tidy@pinned")
+        let manifest = try XCTUnwrap(list[2].offers[0].manifest)
+        XCTAssertTrue(manifest.contains("./skills/pdf") && !manifest.contains("art"), manifest)
+        XCTAssertEqual(ProjectPluginCatalog.merged([list]).count, 4, "two in one place are two")
     }
 
     func testAnotherPluginOfTheSameNameIsNeverTakenForIt() throws {
