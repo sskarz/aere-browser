@@ -53,6 +53,9 @@ struct ProjectAgentItem: Equatable, Identifiable {
         return able == 0 || agentsWithout(off).count < able
     }
 
+    /// Whether no agent has it here any more: then it looks off. One that can't leave it out still has it.
+    func isGone(_ off: [String: AgentChatLeftOut]) -> Bool { agentsWithout(off).count == owners.count }
+
     /// What is turned on or off with it: for `kind`, or for every agent that can.
     func parts(for kind: AgentPaneAgentKind? = nil) -> [AgentPaneAgentKind: AgentChatLeftOut] {
         Dictionary(owners.compactMap { owner in
