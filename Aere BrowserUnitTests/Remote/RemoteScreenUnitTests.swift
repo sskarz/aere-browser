@@ -16,6 +16,16 @@ final class RemoteScreenUnitTests: XCTestCase {
         return RemotePicture(isWhole: isWhole, size: .init(1920, 1200), units: isWhole ? [Data([0x67, 1, 2]), Data([0x68, 3]), slice] : [slice])
     }
 
+    /// Whether it is so before that time is over. Asked for what must not happen, it waits all of it.
+    @MainActor private func happens(within seconds: TimeInterval, _ isSo: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while !isSo() {
+            guard Date() < end else { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
     func testPicturesArriveHoweverTheyWereCut() {
         let sent = [picture(40, isWhole: true), picture(1), picture(9_000), picture(3)]
         let line = sent.reduce(Data()) { $0 + $1.data }
@@ -182,16 +192,15 @@ final class RemoteScreenUnitTests: XCTestCase {
         XCTAssertEqual(words.count, 1)
         XCTAssertEqual(got.count, 2)
         // It got lost there: it asks again, but not for each that comes.
-        try? await Task.sleep(for: .milliseconds(120))
-        run()
+        let asksTooOften = await happens(within: 0.12) { run(); return words.count > 4 }
+        XCTAssertFalse(asksTooOften)
         XCTAssertTrue((2...4).contains(words.count), "\(words.count)")
         there?.send(picture(9, isWhole: true).data)
         run()
         XCTAssertEqual(got.count, 3)
         let asked = words.count
-        try? await Task.sleep(for: .milliseconds(120))
-        run()
-        XCTAssertEqual(words.count, asked)
+        let asksOn = await happens(within: 0.12) { run(); return words.count != asked }
+        XCTAssertFalse(asksOn, "it has a whole one")
         let one = RemoteDisplay(id: 3, name: "Studio Display", size: .init(2_560, 1_440))
         there?.say(RemoteScreenWord.displays([one, one], shown: 3))
         there?.say(RemoteScreenWord.away(.locked))
@@ -205,7 +214,7 @@ final class RemoteScreenUnitTests: XCTestCase {
         XCTAssertFalse(reader.isOn)
     }
 
-    @MainActor func testAPageFollowsIt() async throws {
+    @MainActor func testAPageFollowsIt() async {
         var toMac: [(Int, RemoteBytesMessage)] = [], toDevice: [(Int, RemoteBytesMessage)] = [], there: RemoteBytesEnd?, opened: [RemoteScreenOpening] = [], no: RemoteBytesProblem?
         let device = RemoteBytesDesk { toMac.append(($0, $1)) }, mac = RemoteBytesDesk { toDevice.append(($0, $1)) }
         mac.mayUse = { $0 == .screen }
@@ -223,12 +232,9 @@ final class RemoteScreenUnitTests: XCTestCase {
                 for (stream, message) in down { device.hear(message, on: stream) }
             }
         }
-        func wait(_ what: String, _ isSo: () -> Bool) async throws {
-            for _ in 0..<200 where !isSo() {
-                try await Task.sleep(for: .milliseconds(10))
-                run()
-            }
-            XCTAssertTrue(isSo(), what)
+        func wait(_ what: String, _ isSo: () -> Bool) async {
+            let isSoNow = await happens(within: 2) { run(); return isSo() }
+            XCTAssertTrue(isSoNow, what)
         }
         let sight = RemoteScreenSight(second: 0.02) { device.open(.screen, $0) }
         XCTAssertEqual(sight.state, .off)
@@ -249,7 +255,7 @@ final class RemoteScreenUnitTests: XCTestCase {
         mac.lineEnded()
         device.lineEnded()
         XCTAssertEqual(sight.state, .coming)
-        try await wait("it opens it again") { opened.count == 2 }
+        await wait("it opens it again") { opened.count == 2 }
         XCTAssertEqual(opened.last, .init(room: .init(800, 600), display: 7))
         // Stopped there: only the person here opens it again.
         there?.say(RemoteScreenWord.stopped)
@@ -286,8 +292,7 @@ final class RemoteScreenUnitTests: XCTestCase {
         run()
         XCTAssertEqual(sight.state, .off)
         XCTAssertEqual(there?.isOver, true)
-        try await Task.sleep(for: .milliseconds(60))
-        run()
-        XCTAssertEqual(opened.count, 3, "nothing is opened behind a page that is away")
+        let opensAgain = await happens(within: 0.06) { run(); return opened.count != 3 }
+        XCTAssertFalse(opensAgain, "nothing is opened behind a page that is away")
     }
 }
