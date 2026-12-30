@@ -7205,3 +7205,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `PagePrintsUnitTests`, `testAPagesOwnPrintButtonPrintsThePageAFrameAndAPDF`, `testAPrintViewPrintsOnceByItself`.
 - **Found with it, older:** ⌘P on a PDF cut an inch off its edges, because WebKit cuts a PDF off at the margins it is given. A PDF gets none now (`showsPDF`).
 - **Lesson:** What a page asks of the browser and nobody answers fails in silence. Go through WebKit's delegate headers, not only the features we thought of.
+
+### 2493. Going from a Space with an agent's page to another one flashed (2026-12-29)
+- **Area:** Spaces, the slide between them; Agents side
+- **Symptom:** Sanskar recorded it. Away from a project's page: after the next Space had slid in, the sidebar of the Space just left showed again for a frame, a web tab lit in it, beside an empty card. Back to it while its agent worked: an empty card slid in, the hidden web tab was lit for about 130 ms, then the page popped in. The Tabs | Agents switch slid each time.
+- **Root Cause:** Four things. (1) `performSwitch` puts the agents' page away while the old Space is still the current one, and that refreshed sidebar and card of that Space. (2) The landing showed the Space's selected tab first and the agents' page after it. (3) No picture of a page with a working agent was used, and the fade meant to cover that began in the landing itself: drawing a long chat took longer than the fade. (4) The switch slid for every change of side, also when only the Space had changed.
+- **Files / Symbols:** `BrowserWindowController.performSwitch(to:landing:)`, `isLeavingSpace`, `ProjectPageSnapshot.Key`, `WebViewHostContainerView.takeIncomingFace` and `uncover`, `ProjectSideSwitch.apply(slides:)`, `SpaceSlideController.previewInputs`.
+- **Fix / Mitigation:** Nothing of the Space being left is refreshed on the way out; an Agents side lands on its page at once; a picture of the page as it was left slides in and fades off it once the page is drawn; the switch slides only when it is flipped; the sliding sidebar lights no tab beside an agents' page.
+- **Verification:** `testSlidingAwayAndBackWhileAnAgentWorksShowsNothingInBetween`.
+- **Lesson:** What a change does on its way counts as shown: any step in between can reach the screen. A fade that hides slow drawing must begin after that drawing.
