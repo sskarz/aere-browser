@@ -7196,7 +7196,17 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testAFileSentIntoAHiddenFrameIsSaved`, `testAFileAFrameSendsByItselfAsksFirst`.
 - **Lesson:** Try a download with a type the browser can show itself, and from a frame: a zip hides the fault.
 
-### 2490. ⌘+ and ⌘− did nothing in agent chats, in files and in some windows (2026-12-29)
+### 2490. A website's own Print button did nothing (2026-12-29)
+- **Area:** Aere Browser, printing
+- **Symptom:** `window.print()` on any page, so a Print button of the site: nothing, no word. ⌘P worked. (Google Docs' File ▸ Print is another thing: it sends a PDF as a download, see 2489.)
+- **Root Cause:** WebKit offers `window.print()` only to a private UI delegate method, and drops it without a word when there is none.
+- **Files / Symbols:** `PagePrint.swift`, `PagePrints`, `BrowserWindowController.runPrint`.
+- **Fix / Mitigation:** The method is there and prints the frame that asked. One window for a press; prints nobody pressed for wait longer and longer.
+- **Verification:** `PagePrintsUnitTests`, `testAPagesOwnPrintButtonPrintsThePageAFrameAndAPDF`, `testAPrintViewPrintsOnceByItself`.
+- **Found with it, older:** ⌘P on a PDF cut an inch off its edges, because WebKit cuts a PDF off at the margins it is given. A PDF gets none now (`showsPDF`).
+- **Lesson:** What a page asks of the browser and nobody answers fails in silence. Go through WebKit's delegate headers, not only the features we thought of.
+
+### 2491. ⌘+ and ⌘− did nothing in agent chats, in files and in some windows (2026-12-29)
 - **Area:** Zoom
 - **Symptom:** Sanskar: "magnifying the browser or page or agent doesn't work at all". In a chat the keys zoomed the page hidden behind it, or beeped. They beeped on a file from this Mac, did nothing in a Paper Plane, and zoomed the page behind an open Fold. There was no Zoom In in the menus.
 - **Root Cause:** Zoom was written once, for `selectedTab` with an http address, and its tests pressed the keys only there. Whatever came later (chats, Folds, Paper Planes, artifacts) never got it.
@@ -7205,7 +7215,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `ZoomE2ETests`, `testAChatIsZoomedWhereTheKeyboardIsAndInATab`, `ZoomUnitTests`.
 - **Lesson:** A key everybody knows from other apps works on whatever is in front. A new kind of thing in front has to answer the old keys: ⌘+, ⌘F, ⌘P, ⌘R, ⌘W.
 
-### 2491. ⌘+ on a German keyboard went forward, on a Swedish one it zoomed out (2026-12-29)
+### 2492. ⌘+ on a German keyboard went forward, on a Swedish one it zoomed out (2026-12-29)
 - **Area:** Keyboard shortcuts
 - **Symptom:** With a layout that has "+" on a key of its own, ⌘+ did what the American key at that place does: ⌘] or ⌘−.
 - **Root Cause:** The rule of #239: a symbol that takes ⇧ on an American keyboard, typed without ⇧, is named by the key's place. It is right for AZERTY's "&". The number pad's "+" had been left out of it, the other layouts' hadn't.
