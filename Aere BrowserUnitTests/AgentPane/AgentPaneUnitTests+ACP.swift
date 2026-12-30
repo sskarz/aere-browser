@@ -319,6 +319,29 @@ extension AgentPaneUnitTests {
         await client.close()  // closing a finished chat is harmless
     }
 
+    /// Bug class (2026-12-29): what a helper wrote and thought stood in the chat as the agent's answer. OpenCode and Claude Code
+    /// send it in the agent's own session, each with a mark of its own.
+    func testOnlyTheStepsOfAnAgentsHelpersAreTold() async throws {
+        for agent in ["opencode", "claude"] {
+            let (client, log, _) = try await startFake(scratch: try makeScratch())
+            try await ask(client, "byhelper \(agent)")
+            let ended = await waitUntil { log.turnEnds == [.endTurn] }
+            XCTAssertTrue(ended, "\(agent): \(log.events)")
+            XCTAssertEqual(log.text, "No valid coupon code. Found none.All done.", agent)
+            let ends = log.events.indices.filter { log.events[$0] == .messageEnded }
+            XCTAssertEqual(ends.count, 1, "\(agent): one message ends where the next begins")
+            XCTAssertEqual(ends.first.map { log.events[$0 + 1] }, .messageChunk("All "), agent)
+            XCTAssertEqual(log.thoughts, "", agent)
+            XCTAssertEqual(log.plans.count, 0, agent)
+            XCTAssertEqual((log.toolCalls + log.toolUpdates).map(\.id), ["h1", "h1"], agent)
+            XCTAssertTrue((log.toolCalls + log.toolUpdates).allSatisfy(\.isByHelper), agent)
+            try await ask(client, "tool")
+            _ = await waitUntil { log.turnEnds.count == 2 }
+            XCTAssertEqual(log.toolUpdates.last?.isByHelper, false, "\(agent): its own step")
+            await client.close()
+        }
+    }
+
     /// (Background work) ACP ends the prompt while a command runs on: Claude Code's adapter says what still runs and when
     /// the agent follows up. Only that adapter is asked for it.
     func testACPClaudeSaysWhatStillRunsInTheBackground() async throws {
