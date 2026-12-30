@@ -7241,3 +7241,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** `paneRig`, and the base of the unit tests (`testQueuedMessagesGoTogetherOrOnePerTurn` met the same), say memory is fine, and macOS' own word is not heard while a test says so. The tests of the waiting itself use `setPressure` and see it as before. The premerge's limit is 5 minutes in place of 3: the unit tests alone take 94 s by now.
 - **Verification:** The tests named above and those that use `setPressure`, on the Mac mini with other work beside them.
 - **Lesson:** Look at the picture a failed test keeps before you call it slow. What a test doesn't mean to test (memory, power, network) it has to fix.
+
+### 2496. Back in a Space, words typed for its chat went nowhere (2026-12-29)
+- **Area:** Spaces, the Agents side; the keyboard
+- **Symptom:** Writing to an agent, over to another Space and back: the chat was there with its words, but typing did nothing until its message box was clicked.
+- **Root Cause:** Another Space takes the chat's view away. Back again, a new one takes the card's place and is given the keyboard at once, but it shows its chat, and so has a message box, only a few lines later. `focusComposer` did nothing, in silence.
+- **Files / Symbols:** `BrowserWindowController.noteChatTypedIn` and `typeOnInChat`, `AgentPaneController.typedIn` and `typeOn`.
+- **Fix / Mitigation:** Leaving a Space keeps which chat was being typed in; when it is back, that chat's box gets the keyboard, unless something outside the card has it. If that chat isn't on screen any more (a thread that left the panel), nobody has it, so its words never land in the coordinator's box.
+- **Verification:** `testTypingGoesOnInTheChatWhenItsSpaceIsBack`, `testTypingGoesOnInTheThreadNotInTheCoordinator`.
+- **Lesson:** A test that only looks at pictures doesn't notice a lost keyboard: type something after every switch.
