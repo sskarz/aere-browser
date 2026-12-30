@@ -4672,8 +4672,11 @@ final class AgentPaneChat {
         let modeID = AgentPanePermissionDefault.option(in: configOptions)?.id
         // (Project models) A project chat's model never becomes the model of the chats outside projects.
         let projectModelID = projectSpaceID == nil ? nil : configOptions.first(where: \.isModel)?.id
+        let generation = clientGeneration
         Task {
             for (id, value) in wanted {
+                // (The chat rests: they are set when it wakes.)
+                if self.clientGeneration != generation, !self.hasFailed, self.phase != .closed { return }
                 // (Review) Replaced by a newer pick meanwhile: that one went (or goes) by itself.
                 guard self.pendingPicks[id] == value else { continue }
                 if let updated = try? await client.setConfigOption(id, value: value), !updated.isEmpty {
@@ -4684,6 +4687,8 @@ final class AgentPaneChat {
                     if id != modeID, id != projectModelID, updated.first(where: { $0.id == id })?.currentValue == value {
                         AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, id))
                     }
+                } else if self.clientGeneration != generation, !self.hasFailed, self.phase != .closed {
+                    return
                 }
                 if self.pendingPicks[id] == value { self.pendingPicks[id] = nil }
                 if self.configOptions.first(where: { $0.id == id })?.currentValue == value { self.keepMode() }
@@ -5655,7 +5660,8 @@ final class AgentPaneChat {
         }
         let wasBusy = isBusy
         self.phase = phase
-        if phase == .ready { whenItCantStart = [] }
+        // (With a folder taken out meanwhile it starts once more for them.)
+        if phase == .ready, !hasMessageWaiting || foldersStillOpen.isEmpty { whenItCantStart = [] }
         if wasBusy && !isBusy || hasFailed || phase == .closed {
             ArtifactDesignComments.turnEnded(self)
             ArtifactDesignEdits.turnEnded(self)
@@ -5784,6 +5790,7 @@ final class AgentPaneChat {
         // Closing the program would end what it runs in the background, so that gets much longer (not forever).
         if agentInTurn { return watchAgentTurn() }
         takeNewVersionSoon()
+        closeTakenOutFoldersLater()
         guard canRest, onlyLocalQuestionsWait, Self.restAfter > 0 else { return }
         let wait = backgroundTasks == 0 && !isWorkingInBackground ? Self.restAfter : max(Self.restAfter, Self.restWithBackgroundAfter)
         restTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
@@ -5796,6 +5803,8 @@ final class AgentPaneChat {
         restTimer = nil
         newVersionTask?.cancel()
         newVersionTask = nil
+        folderCloseTask?.cancel()
+        folderCloseTask = nil
         agentTurnWatch?.cancel()
         agentTurnWatch = nil
     }
@@ -5829,6 +5838,7 @@ final class AgentPaneChat {
             pendingPicks[id] = value
             (changingOption, changingValue) = (nil, nil)
             changes += 1
+            if id == permissionOption?.id, let session = writtenSessionID { AgentChatModes.set(value, of: session, kind: choice.kind) }
         }
         (givenFolders, saidStillOpen) = ([], [])
         if workplace.workingFolder == nil, let cwd = sessionCwd {
@@ -6131,7 +6141,8 @@ final class AgentPaneChat {
         // (The answer it writes goes on with what it began with.)
         if phase == .running || phase == .waiting && agentInfo?.takesFoldersBack != true {
             let there = Set(foldersThere.map(\.standardizedFileURL.path))
-            sayStillOpen(givenFolders.filter { !there.contains($0.standardizedFileURL.path) }, "until this answer is done")
+            sayStillOpen(givenFolders.filter { !there.contains($0.standardizedFileURL.path) },
+                         agentInfo?.takesFoldersBack == true || agentInfo?.canLoadSessions == true ? "until this answer is done" : "in this chat")
         }
     }
 
@@ -6234,10 +6245,35 @@ final class AgentPaneChat {
         return false
     }
 
+    /// What it runs in the background may end without a word of it: looked at now and then.
+    private func closeTakenOutFoldersLater() {
+        folderCloseTask?.cancel()
+        folderCloseTask = nil
+        guard canRest, !foldersStillOpen.isEmpty else { return }
+        folderCloseTask = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: Self.commandsWait)
+                guard !Task.isCancelled, let self, self.phase == .ready, !self.foldersStillOpen.isEmpty, !self.closeTakenOutFolders() else { return }
+            }
+        }
+    }
+    private var folderCloseTask: Task<Void, Never>?
+
+    /// Never as a problem: that would count as the turn having failed.
     private func sayStillOpen(_ open: [URL], _ howLong: String) {
         guard !open.isEmpty else { return }
         let names = open.map { url in addedFolders.first { $0.place?.standardizedFileURL == url.standardizedFileURL }?.name ?? url.lastPathComponent }
-        appendEntry(.notice(text: "\(choice.displayName) can still use \(names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) \(howLong).", isProblem: true))
+        let notice = AgentPaneEntry.Kind.notice(text: "\(choice.displayName) can still use \(names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) \(howLong).", isProblem: false)
+        // It stands above an answer that is being written, which it would cut in two.
+        revealAll()
+        guard phase == .running, let answer = entries.indices.last, case .agent(let text) = entries[answer].kind, !entries[answer].isOnCard else {
+            return appendEntry(notice)
+        }
+        let isCapped = cappedReplies.remove(entries[answer].id) != nil
+        entries[answer] = AgentPaneEntry(id: entries[answer].id, kind: notice)
+        appendEntry(.agent(text: text))
+        if isCapped, let id = entries.last?.id { cappedReplies.insert(id) }
+        needsReload = true
     }
 
     private func joined(_ given: [URL]) {
@@ -6260,6 +6296,8 @@ final class AgentPaneChat {
             // (One picked just before is still on its way: the settings don't have it yet.)
             if changingOption == nil || changingOption != permissionOption?.id { modePickedMeanwhile = nil }
             let change = try? await client.changeFolders(wanted)
+            // (It starts its tool servers again for that: they are no commands of the chat's.)
+            commandsSince = Date()
             guard phase == .running else { return [] }
             let mode = modePickedMeanwhile ?? modeBefore
             if let change {
