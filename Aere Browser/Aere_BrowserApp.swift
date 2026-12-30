@@ -1832,6 +1832,9 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
 /// while a web page has focus); these make them discoverable and cover the Command Bar panel being key.
 struct BrowserCommands: Commands {
     private func perform(_ shortcut: BrowserShortcut) {
+        // (Basics) A Paper Plane or a web app has a page of its own in front: what it doesn't do itself (Find, Reader) isn't done
+        // to a window behind it.
+        if shortcut.actsOnSelectedPage, NSApp.keyWindow is LittleArcPanel || NSApp.keyWindow is WebAppWindow { return AereSound.beep() }
         AereAppController.shared.perform(shortcut)
     }
 

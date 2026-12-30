@@ -32,6 +32,8 @@ final class LittleArcPanel: NSPanel {
 
     /// (M13b) ⇧⌘C (or its custom binding) copies this window's page, before a focused web field sees the key.
     var onCopyURL: (() -> Void)?
+    /// (Basics) Back, forward, reload and stop are about this window's page. Left to the menus they did it to the main window's.
+    var onPageKey: ((BrowserShortcut) -> Void)?
 
     /// The shortcuts this window answers itself. (Lesson #2223) ⌘W has to be one: left to the menus, Close Tab goes to the
     /// main window (a panel is never main) and closed a tab there, with this window in front.
@@ -40,6 +42,9 @@ final class LittleArcPanel: NSPanel {
         case .copyURL:
             guard let onCopyURL else { return false }
             onCopyURL()
+        case .back?, .forward?, .reload?, .hardReload?, .stop?:
+            guard let onPageKey, let shortcut = BrowserShortcut.match(event) else { return false }
+            onPageKey(shortcut)
         case .closeTab, .closeWindow:
             // (Held down, it closes this window only, not what comes to the front after it.)
             if !event.isARepeat { performClose(nil) }
@@ -59,7 +64,18 @@ final class LittleArcPanel: NSPanel {
         if event.type == .keyDown, event.modifierFlags.contains(.control), !event.modifierFlags.contains(.command), handle(event) {
             return
         }
+        // (Basics) A mouse's side buttons, as in a browser window.
+        if [.otherMouseDown, .otherMouseUp, .otherMouseDragged].contains(event.type), let step = BrowserWindow.historyStep(forButton: event.buttonNumber) {
+            if event.type == .otherMouseDown { onPageKey?(step) }
+            return
+        }
         super.sendEvent(event)
+    }
+
+    /// (Basics) ⌘← and ⌘→ the page had no use for.
+    override func keyDown(with event: NSEvent) {
+        guard firstResponder is AereWebView, let step = BrowserWindow.historyStep(for: event) else { return super.keyDown(with: event) }
+        if !event.isARepeat { onPageKey?(step) }
     }
 
     /// The standard close button is hidden, so the default `performClose` would only beep.
@@ -134,6 +150,16 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
         super.init(window: panel)
         panel.delegate = self
         panel.onCopyURL = { [weak self] in self?.copyURL() }
+        panel.onPageKey = { [weak self] shortcut in
+            guard let tab = self?.tab else { return }
+            switch shortcut {
+            case .back: tab.goBack()
+            case .forward: tab.goForward()
+            case .stop: tab.stopLoading()
+            case .hardReload: (tab as? WebKitTab)?.reload(ignoringCache: true)
+            default: tab.reload()
+            }
+        }
         tab.host = self
 
         rootView.addressBox.field.delegate = self

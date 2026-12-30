@@ -38,11 +38,40 @@ final class AereWebView: WKWebView {
         super.mouseDown(with: event)
     }
 
-    /// (Basics) A file dropped where the page takes none is WebKit's to open, in place of the page: see `takesDroppedFile`.
+    // MARK: Files held over the page
+
+    /// (Basics) What Aere can open of the files that are held over the page (empty for anything else), and whether the page had
+    /// no use for them where they were last: then they open in tabs. WebKit's own answer is "not here", and nothing happens.
+    private var openableFiles: [URL] = []
+    private var takesFilesItself = false
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        openableFiles = tab?.openableFiles(on: sender.draggingPasteboard) ?? []
+        return answer(super.draggingEntered(sender), to: sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        answer(super.draggingUpdated(sender), to: sender)
+    }
+
+    private func answer(_ operation: NSDragOperation, to sender: any NSDraggingInfo) -> NSDragOperation {
+        takesFilesItself = operation.isEmpty && !openableFiles.isEmpty && sender.draggingSourceOperationMask.contains(.copy)
+        return takesFilesItself ? .copy : operation
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        (openableFiles, takesFilesItself) = ([], false)
+        super.draggingExited(sender)
+    }
+
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        let files = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
-        tab?.filesWereDropped(files ?? [])
-        return super.performDragOperation(sender)
+        let files = takesFilesItself ? openableFiles : []
+        (openableFiles, takesFilesItself) = ([], false)
+        guard !files.isEmpty else { return super.performDragOperation(sender) }
+        // The page hears that they are gone, as when they are taken elsewhere.
+        super.draggingExited(sender)
+        tab?.openDropped(files)
+        return true
     }
 
     override func rightMouseDown(with event: NSEvent) {

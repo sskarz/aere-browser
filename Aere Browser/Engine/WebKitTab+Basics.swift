@@ -119,23 +119,17 @@ extension WebKitTab {
 
     // MARK: A file dropped on the page
 
-    /// Notes the files of a drop on the page. A page that takes files (an upload box) gets them; where none does, WebKit goes to
-    /// the file itself, in place of the page, right after the drop.
-    func filesWereDropped(_ files: [URL]) {
-        droppedFiles = files.isEmpty ? nil : (files, ProcessInfo.processInfo.systemUptime)
+    /// The files of a drag that open in tabs when the page has no use for them. None on an agent's page, which can't be led to
+    /// the person's files, nor on another Mac's, which shows none of them.
+    func openableFiles(on board: NSPasteboard) -> [URL] {
+        guard !isClosed, !isAgentControlled, profile.guest == nil else { return [] }
+        let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        return (files ?? []).filter(LocalFiles.canShow)
     }
 
-    /// WebKit is about to leave the page for a file that was just dropped: the files Aere can show open in tabs of their own, and
-    /// the page stays. True: handled.
-    func takesDroppedFile(_ url: URL) -> Bool {
-        guard let dropped = droppedFiles, ProcessInfo.processInfo.systemUptime - dropped.at < 5,
-              dropped.urls.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) else { return false }
-        droppedFiles = nil
-        // An agent's page can't be led to the person's files, and another Mac's chat shows none of them.
-        guard !isAgentControlled, profile.guest == nil else { return false }
-        let showable = dropped.urls.filter(LocalFiles.canShow)
-        guard !showable.isEmpty else { return false }
-        for file in showable { openByPerson(file) }
-        return true
+    /// Each in a tab of its own; the page stays.
+    func openDropped(_ files: [URL]) {
+        guard !isAgentControlled else { return }  // (an agent may have begun meanwhile)
+        for file in files { openByPerson(file) }
     }
 }

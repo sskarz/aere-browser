@@ -1520,7 +1520,13 @@ extension DownloadCenter: WKDownloadDelegate {
             }
             guard problem == nil, item.status == .inProgress else {
                 Self.removePartialFile(at: partial)
-                if let replaced = self.replacedFiles.removeValue(forKey: item.id) { Self.restore(replaced, to: destination) }
+                // (Cancelled, the name is free at once: a file that came there meanwhile stays, and the old one goes beside it.)
+                if let replaced = self.replacedFiles.removeValue(forKey: item.id) {
+                    let isTaken = FileManager.default.fileExists(atPath: destination.path) || (item.status != .inProgress
+                        && self.reservedPaths.contains(destination.standardizedFileURL.path))
+                    Self.restore(replaced, to: isTaken ? Self.uniqueDestination(for: destination.lastPathComponent, in: destination.deletingLastPathComponent(),
+                                                                               reserved: self.reservedPaths) : destination)
+                }
                 if let problem, item.status == .inProgress {
                     item.status = .failed(problem)
                     self.finish(item)

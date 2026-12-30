@@ -199,6 +199,10 @@ final class BrowserWindow: NSWindow {
               let step = Self.historyStep(forButton: event.buttonNumber) else { return false }
         if event.type == .otherMouseDown {
             mouseDownObserver?(event)
+            // (As for every press on it: an agent driving the page pauses.)
+            var view = contentView?.superview.flatMap { contentView?.hitTest($0.convert(event.locationInWindow, from: nil)) }
+            while let above = view, !(above is AereWebView) { view = above.superview }
+            if let page = view as? AereWebView { AgentInputHooks.webViewReceived(.mouse, in: page.tab) }
             _ = shortcutHandler?.perform(step)
         }
         return true

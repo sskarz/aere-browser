@@ -75,7 +75,10 @@ extension TabPage {
     /// The words that are held, with the person's search engine, in a tab of their own.
     func searchSelection() {
         Task {
-            guard let words = await run("return String(getSelection())") as? String, let model, model.page === self, let url = model.browser.searchURL(forHeld: words) else { return }
+            let words = await run("return String(getSelection())") as? String ?? ""
+            guard let model, model.page === self else { return }
+            // (Words in a frame of another site: only iOS's own Copy gets them.)
+            guard let url = model.browser.searchURL(forHeld: words) else { return model.say("Aere can\u{2019}t read these words", detail: "Copy them and search from the address") }
             model.open(url)
         }
     }
@@ -232,7 +235,8 @@ final class PageWeb: WKWebView {
         // (What can be cut is a field.)
         guard builder.system == .context, let page, !canPerformAction(#selector(UIResponderStandardEditActions.cut(_:)), withSender: nil) else { return }
         // (iOS's own "Search Web" leaves for Safari.)
-        if let engine = page.model?.browser.engineName {
+        // (With only a cursor in an empty field there is nothing to copy.)
+        if let engine = page.model?.browser.engineName, canPerformAction(#selector(UIResponderStandardEditActions.copy(_:)), withSender: nil) {
             let search = UIAction(title: "Search with \(engine)", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.page?.searchSelection() }
             builder.insertSibling(UIMenu(options: .displayInline, children: [search]), afterMenu: .standardEdit)
         }

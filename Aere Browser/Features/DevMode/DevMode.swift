@@ -242,11 +242,8 @@ extension BrowserWindowController {
     /// The page from the server again, nothing from the cache.
     func hardReload() {
         guard let tab = selectedTab as? WebKitTab else { return AereSound.beep() }
-        if tab.webView == nil { tab.wake() }
-        // A page that never came has nothing WebKit could reload.
-        guard let webView = tab.webView, webView.url != nil, tab.state.navigationFailure == nil, !tab.state.isCrashed else { return tab.reload() }
         devMode.hardReloads += 1
-        webView.reloadFromOrigin()
+        tab.reload(ignoringCache: true)
     }
 
     func runDevModeAction(_ action: DevModeAction) {

@@ -7189,7 +7189,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 
 ### 2490. Basics of every browser were missing, and no test could tell (2026-12-29)
 - **Area:** Pages, keys, menus
-- **Symptom:** Sanskar: PDFs from Google Docs weren't saved and ⌘+ did nothing; "features that every browser has" should work. Looking for more: Safari's and Chrome's keys for tabs, ⌘←, side buttons, ⌘-click in a frame, Open File, Find in the menu bar, Save on an open PDF and the location on macOS 26 did nothing. "Search with Google" left for another browser, and a file dropped on a page replaced it.
+- **Symptom:** Sanskar: PDFs from Google Docs weren't saved and ⌘+ did nothing; "features that every browser has" should work. Looking for more: Safari's and Chrome's keys for tabs, ⌘←, side buttons, ⌘-click in a frame, Open File, Find in the menu bar, Save on an open PDF and the location on macOS 26 did nothing. "Search with Google" left for another browser, and a file dropped on a page was refused.
 - **Root Cause:** The tests were written from what Aere has, not from what people bring along from other browsers. Much of it WebKit leaves to the app, and says nothing when the app has no answer: a delegate method that isn't there is a button that does nothing.
 - **Files / Symbols:** `WebKitTab+Basics.swift`, `OpenFile.swift`, `BrowserShortcut.familiarKeys`, `BrowserWindow.historyStep`, `DownloadCenter.save`; on the iPhone `PhoneKey.familiar`, `TabPage.searchSelection`.
 - **Fix / Mitigation:** [What every browser has](features/browser-basics.md).

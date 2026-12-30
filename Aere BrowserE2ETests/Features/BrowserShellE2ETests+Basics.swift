@@ -26,6 +26,7 @@ extension BrowserShellE2ETests {
               <p><span id="words">red
                  pandas</span></p>
               <img id="picture" src="/dl/photo.png" width="80" height="80" alt="">
+              <input id="upload" type="file" style="width: 300px">
               <iframe id="frame" src="/basics/frame" width="300" height="80" style="border: 0; display: block"></iframe>
             </body></html>
             """)
@@ -180,18 +181,52 @@ extension BrowserShellE2ETests {
         let loaded = await waitUntil { browser.tabs.contains { $0.state.title == "From a file" } && browser.selectedTab?.state.url?.lastPathComponent == "notes.txt" }
         XCTAssertTrue(loaded)
 
-        // A drop the page doesn't take: WebKit goes to the file itself. Without a drop a page gets nowhere near one.
+        // Dropped where the page has no use for files: tabs of their own, and the page stays.
         browser.selectTab(id: tab.id)
-        let web = try webView(of: tab)
-        web.load(URLRequest(url: page))
-        let refused = await waitUntil { (tab as? WebKitTab)?.blockedNavigationCount == 1 }
-        XCTAssertTrue(refused)
-        XCTAssertEqual(browser.tabs.count, count + 2)
-        (tab as? WebKitTab)?.filesWereDropped([page])
-        web.load(URLRequest(url: page))
+        let web = try XCTUnwrap(try webView(of: tab) as? AereWebView)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.writeObjects([page as NSURL, zip as NSURL])
+        let words = try await visibleCenter(of: "#words", in: web), upload = try await visibleCenter(of: "#upload", in: web)
+        let drag = HeldFiles(board: board, window: window, at: try XCTUnwrap(words))
+        XCTAssertEqual(web.draggingEntered(drag), .copy)
+        // (WebKit asks the page in between, and then says "not here".)
+        try await hold(drag, over: "words", in: web)
+        XCTAssertEqual(web.draggingUpdated(drag), .copy)
+        XCTAssertTrue(web.performDragOperation(drag))
         let dropped = await waitUntil { browser.tabs.count == count + 3 && browser.selectedTab?.state.title == "From a file" }
-        XCTAssertTrue(dropped)
+        XCTAssertTrue(dropped, "The page opens, the zip doesn't")
         XCTAssertEqual(tab.state.title, "Basics 1", "The page stays")
+
+        // On an upload box they are the page's.
+        browser.selectTab(id: tab.id)
+        drag.draggingLocation = try XCTUnwrap(upload)
+        _ = web.draggingEntered(drag)
+        try await hold(drag, over: "upload", in: web)
+        XCTAssertEqual(web.draggingUpdated(drag), .copy)
+        _ = web.performDragOperation(drag)
+        let uploaded = await waitUntilAsync {
+            (try? await self.evaluateJavaScript("document.getElementById('upload').files.length", in: web)) as? Int == 1
+        }
+        XCTAssertTrue(uploaded)
+        XCTAssertEqual(browser.tabs.count, count + 3)
+
+        // Files no page can show, and a page an agent drives: as before, nothing.
+        board.clearContents()
+        board.writeObjects([zip as NSURL])
+        XCTAssertEqual((tab as? WebKitTab)?.openableFiles(on: board), [])
+    }
+
+    /// Holds the files there until the page has heard of them twice: WebKit's answer is the one it got from the page before.
+    private func hold(_ drag: HeldFiles, over id: String, in web: AereWebView) async throws {
+        _ = try await evaluateJavaScript("""
+        window.heard = 0; document.getElementById('\(id)').addEventListener('dragover', () => { window.heard++ }); 0
+        """, in: web)
+        let heard = await waitUntilAsync {
+            _ = web.draggingUpdated(drag)
+            return ((try? await self.evaluateJavaScript("window.heard", in: web)) as? Int ?? 0) >= 2
+        }
+        XCTAssertTrue(heard)
     }
 
     // MARK: What WebKit leaves to the app
@@ -227,4 +262,31 @@ extension BrowserShellE2ETests {
         }
         XCTAssertTrue(answered, "and the site gets the answer")
     }
+}
+
+/// Files the pointer holds over a window, as Finder's are.
+@MainActor
+private final class HeldFiles: NSObject, @preconcurrency NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard
+    let draggingDestinationWindow: NSWindow?
+    var draggingLocation: NSPoint
+    let draggingSourceOperationMask: NSDragOperation = [.copy, .link, .generic]
+    var draggedImageLocation: NSPoint { draggingLocation }
+    let draggedImage: NSImage? = nil
+    let draggingSource: Any? = nil
+    let draggingSequenceNumber = 1
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    let springLoadingHighlight: NSSpringLoadingHighlight = .none
+
+    init(board: NSPasteboard, window: NSWindow, at point: NSPoint) {
+        (draggingPasteboard, draggingDestinationWindow, draggingLocation) = (board, window, point)
+    }
+
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
 }

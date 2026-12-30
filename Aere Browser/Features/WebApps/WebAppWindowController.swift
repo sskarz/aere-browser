@@ -176,6 +176,7 @@ final class WebAppWindowController: NSWindowController, NSWindowDelegate, TabHos
         guard let shortcut = BrowserShortcut.match(event) else { return false }
         switch shortcut {
         case .reload: tab.reload()
+        case .hardReload: (tab as? WebKitTab)?.reload(ignoringCache: true)
         case .back: tab.goBack()
         case .forward: tab.goForward()
         case .closeTab, .closeWindow: window?.performClose(nil)

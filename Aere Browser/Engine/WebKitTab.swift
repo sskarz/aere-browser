@@ -58,8 +58,6 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (Basics) The picture under it, for "Copy Image Address".
     private(set) var contextImageURL: URL?
     func forgetContextTarget() { (contextLinkURL, contextImageURL) = (nil, nil) }
-    /// (Basics) The files dropped on the page last, and when: `takesDroppedFile`.
-    var droppedFiles: (urls: [URL], at: TimeInterval)?
     /// (M16d) The link the pointer is over (from WebKit's native hover callback), for modifier-key changes.
     private(set) var hoveredLinkURL: URL?
     /// (M6) Content blocking can be off per Space; moving the tab re-applies the rule lists.
@@ -69,7 +67,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         }
     }
 
-    private weak var engine: WebKitTabEngine?
+    private(set) weak var engine: WebKitTabEngine?
     /// (Pages 2026-12-13) Saved logins, for the HTTP sign-in sheet.
     var passwordManager: PasswordManager? { engine?.passwords }
     private var observations: [NSKeyValueObservation] = []
@@ -438,7 +436,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// WebKit's, tied to this web view).
     var hasDownloadInProgress: Bool { pageDownloads.contains { $0.status == .inProgress } }
 
-    func trackPageDownload() {
+    private func trackPageDownload() {
         guard let item = engine?.downloads.items.last else { return }
         pageDownloads.removeAll { $0.status != .inProgress }
         pageDownloads.append(item)
@@ -796,7 +794,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         if webView?.canGoForward == true { webView?.goForward() }
     }
 
-    func reload() {
+    func reload() { reload(ignoringCache: false) }
+
+    /// (Basics) `ignoringCache`: everything from the server again, where there is a page that could be loaded again.
+    func reload(ignoringCache: Bool) {
         stopRequestedAt = nil
         abandonHTTPAuth()
         cancelledHTTPAuthSpaces.removeAll()
@@ -814,6 +815,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         } else if webView.url == nil, !webView.isLoading, let url = state.url ?? userInitiatedURL {
             // The tab's first page was stopped before it arrived: WebKit has nothing to reload.
             load(url)
+        } else if ignoringCache {
+            webView.reloadFromOrigin()
         } else {
             webView.reload()
         }
@@ -1869,7 +1872,6 @@ extension WebKitTab: WKNavigationDelegate {
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
 
         if Self.webSchemes.contains(scheme) {
-            if isMainFrame, scheme == "file", takesDroppedFile(url) { return decisionHandler(.cancel) }
             // A page can't take the whole tab to a local file or a data: document on its own (link, script,
             // redirect or popup): only an address the user typed, history navigation in this tab, or a file
             // page moving to another file may (M7 hardening).
