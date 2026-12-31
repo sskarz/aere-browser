@@ -15,9 +15,9 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         try await super.tearDown()
     }
 
-    private func makePNG() -> Data {
+    private func makePNG(color: NSColor = .systemRed) -> Data {
         let image = NSImage(size: NSSize(width: 4, height: 4), flipped: false) { rect in
-            NSColor.systemRed.setFill()
+            color.setFill()
             rect.fill()
             return true
         }
@@ -510,5 +510,89 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         _ = await older.value
         XCTAssertEqual(store.metadata[artifactID]?.title, "Newest v3")
         XCTAssertEqual(store.metadata[artifactID]?.version, 3)
+    }
+
+    func testThumbnailCacheEvictsOnZeroOrChangedStampAndRejectsStaleFetch() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
+        let red = makePNG(color: .systemRed)
+        let blue = makePNG(color: .systemBlue)
+        let chatID = UUID()
+        var currentItems = [
+            RemoteArtifactItem(id: artifactID, number: 13, title: "Design", kind: "design", version: 1,
+                               by: "coordinator", chat: chatID, changed: Date(), picture: 7),
+        ]
+        store.itemsOverride = { [project] id in id == project ? currentItems : [] }
+        var fetchCalls = 0
+        var pendingThumb: CheckedContinuation<RemoteArtifact, Never>?
+        var nextPicture: Data? = red
+        var holdFetch = false
+
+        store.fetchOverride = { [artifactID] ask, _ in
+            guard ask.artifact == artifactID, ask.part == nil else { return RemoteArtifact(.missing) }
+            fetchCalls += 1
+            if holdFetch {
+                return await withCheckedContinuation { pendingThumb = $0 }
+            }
+            var reply = RemoteArtifact(.here)
+            reply.title = "Design"
+            reply.kind = "design"
+            reply.version = currentItems.first?.version ?? 1
+            reply.picture = nextPicture
+            return reply
+        }
+
+        // Load v1 thumbnail for stamp 7.
+        let loadedV1 = expectation(forNotification: RemoteArtifactStore.thumbnailsChanged, object: store)
+        XCTAssertNil(store.picture(for: artifactID, in: project))
+        await fulfillment(of: [loadedV1], timeout: 3)
+        XCTAssertEqual(store.thumbnailData(for: artifactID), red)
+        XCTAssertNotNil(store.picture(for: artifactID, in: project))
+        XCTAssertEqual(fetchCalls, 1)
+
+        // Host clears thumbnail (picture == 0): cached v1 image is evicted immediately and shelf exposes 0.
+        currentItems[0].version = 2
+        currentItems[0].picture = 0
+        XCTAssertEqual(store.shelfModel(for: project).items.first?.thumbnail, 0)
+        XCTAssertNil(store.picture(for: artifactID, in: project))
+        XCTAssertNil(store.thumbnailData(for: artifactID))
+        XCTAssertEqual(fetchCalls, 1, "picture == 0 must not trigger a thumbnail fetch")
+
+        // Stamp changes directly from 7 to 99: stale v1 is evicted immediately and v2 is fetched.
+        store.setThumbnail(red, for: artifactID, stamp: 7)
+        currentItems[0].picture = 99
+        nextPicture = blue
+        let loadedV2 = expectation(forNotification: RemoteArtifactStore.thumbnailsChanged, object: store)
+        XCTAssertNil(store.picture(for: artifactID, in: project), "stale stamp 7 image must never show for stamp 99")
+        await fulfillment(of: [loadedV2], timeout: 3)
+        XCTAssertEqual(store.thumbnailData(for: artifactID), blue)
+
+        // Stamp changes while fetch is in flight: stale bytes must not be cached under the newer stamp.
+        holdFetch = true
+        currentItems[0].picture = 123
+        XCTAssertNil(store.picture(for: artifactID, in: project))
+        let waitedHold = await waitUntil(timeout: 2) { pendingThumb != nil }
+        XCTAssertTrue(waitedHold)
+        currentItems[0].picture = 0
+        var lateReply = RemoteArtifact(.here)
+        lateReply.title = "Design"
+        lateReply.kind = "design"
+        lateReply.version = 2
+        lateReply.picture = red
+        pendingThumb?.resume(returning: lateReply)
+        pendingThumb = nil
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertNil(store.thumbnailData(for: artifactID), "late reply must not populate cache when stamp reset to 0")
+
+        // Non-zero stamp returning picture == nil stops spinning on repeated redraws until stamp changes.
+        holdFetch = false
+        nextPicture = nil
+        currentItems[0].picture = 55
+        let beforeNilFetch = fetchCalls
+        XCTAssertNil(store.picture(for: artifactID, in: project))
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(fetchCalls, beforeNilFetch + 1)
+        XCTAssertNil(store.picture(for: artifactID, in: project))
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(fetchCalls, beforeNilFetch + 1, "same stamp returning nil must not spin-fetch on every redraw")
     }
 }

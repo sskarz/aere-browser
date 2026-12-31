@@ -64,7 +64,15 @@ enum ArtifactLook {
         var hasher = Hasher()
         hasher.combine(artifact.latestVersion)
         hasher.combine(data.count)
-        hasher.combine(data.suffix(64))
+        let sample = 128
+        hasher.combine(data.prefix(sample))
+        if data.count > sample * 2 {
+            let mid = (data.count - sample) / 2
+            hasher.combine(data[data.index(data.startIndex, offsetBy: mid)..<data.index(data.startIndex, offsetBy: mid + sample)])
+        }
+        if data.count > sample {
+            hasher.combine(data.suffix(sample))
+        }
         return hasher.finalize() | 1
     }
 

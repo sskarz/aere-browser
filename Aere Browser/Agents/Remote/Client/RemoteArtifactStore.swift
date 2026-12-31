@@ -86,6 +86,8 @@ final class RemoteArtifactStore {
     private var refreshGenerations: [UUID: Int] = [:]
     private var inFlightInfo: [UUID: Int] = [:]
     private var inFlightThumbs: [UUID: (token: Int, generation: Int)] = [:]
+    /// Stamps whose last fetch returned `.here` with `picture == nil`, to avoid spinning on redraw until stamp/info changes.
+    private var failedThumbStamps: [UUID: Int] = [:]
     private var nextThumbToken = 0
     private var observer: NSObjectProtocol?
 
@@ -221,23 +223,33 @@ final class RemoteArtifactStore {
                 chatKey: entry.chat,
                 madeBy: entry.by,
                 maker: entry.by.isEmpty ? "on \(machineName)" : "by \(entry.by)",
-                thumbnail: thumbCache.object(forKey: entry.id as NSUUID)?.stamp ?? entry.picture
+                thumbnail: entry.picture
             )
         })
     }
 
     /// Returns cached thumbnail image and lazily fetches it from the remote Mac when missing or outdated.
+    /// Evicts any cached image immediately when the host reports `picture == 0` or a different stamp.
     func picture(for id: UUID, in project: UUID) -> NSImage? {
         let known = item(id, in: project)
-        let wantedStamp = known?.picture ?? 0
-        let cached = thumbCache.object(forKey: id as NSUUID)
-        if let cached, wantedStamp == 0 || cached.stamp == wantedStamp {
-            return cached.image
+        if let known, known.picture == 0 {
+            thumbCache.removeObject(forKey: id as NSUUID)
+            failedThumbStamps[id] = nil
+            return nil
         }
-        if isConnected, inFlightThumbs[id] == nil, !gone.contains(id), !missing.contains(id) {
+        let wantedStamp = known?.picture ?? 0
+        if let cached = thumbCache.object(forKey: id as NSUUID) {
+            if known == nil || cached.stamp == wantedStamp {
+                return cached.image
+            }
+            thumbCache.removeObject(forKey: id as NSUUID)
+        }
+        if isConnected, inFlightThumbs[id] == nil, !gone.contains(id), !missing.contains(id),
+           (known == nil || failedThumbStamps[id] != wantedStamp) {
             nextThumbToken += 1
             let token = nextThumbToken
             let generation = refreshGenerations[id] ?? 0
+            let requestedStamp = known?.picture
             inFlightThumbs[id] = (token, generation)
             places[id] = project
             Task { @MainActor [weak self] in
@@ -248,13 +260,16 @@ final class RemoteArtifactStore {
                 let reply = await self.performFetch(RemoteArtifactAsk(id), in: project)
                 guard (self.refreshGenerations[id] ?? 0) == generation else { return }
                 let hadPicture = reply.picture != nil
-                self.ingest(reply, for: id, in: project, postChange: false)
-                if hadPicture, self.thumbCache.object(forKey: id as NSUUID) != nil {
+                let evicted = self.ingest(reply, for: id, in: project, postChange: false, requestedStamp: requestedStamp)
+                if !hadPicture, reply.state == .here, let requestedStamp, requestedStamp != 0 {
+                    self.failedThumbStamps[id] = requestedStamp
+                }
+                if (hadPicture && self.thumbCache.object(forKey: id as NSUUID) != nil) || evicted {
                     NotificationCenter.default.post(name: Self.thumbnailsChanged, object: self, userInfo: ["artifact": id, "project": project])
                 }
             }
         }
-        return cached?.image
+        return nil
     }
 
     func thumbnailData(for id: UUID) -> Data? { thumbCache.object(forKey: id as NSUUID)?.data }
@@ -263,12 +278,14 @@ final class RemoteArtifactStore {
     func setThumbnail(_ data: Data, for id: UUID, stamp: Int = 1) {
         guard let image = NSImage(data: data) else { return }
         thumbCache.setObject(CachedThumb(stamp: stamp, data: data, image: image), forKey: id as NSUUID, cost: data.count)
+        failedThumbStamps[id] = nil
     }
 
     private func evict(artifact id: UUID, clearPlace: Bool = true) {
         _ = bumpGeneration(for: id)
         inFlightInfo[id] = nil
         inFlightThumbs[id] = nil
+        failedThumbStamps[id] = nil
         thumbCache.removeObject(forKey: id as NSUUID)
         metadata[id] = nil
         if let keys = fileCacheKeys.removeValue(forKey: id) {
@@ -394,13 +411,17 @@ final class RemoteArtifactStore {
             return metadata[id]
         }
         let generation = bumpGeneration(for: id)
+        let requestedStamp = item(id, in: place)?.picture
         inFlightInfo[id] = generation
         defer {
             if inFlightInfo[id] == generation { inFlightInfo[id] = nil }
         }
         let reply = await performFetch(RemoteArtifactAsk(id), in: place)
         guard refreshGenerations[id] == generation else { return nil }
-        ingest(reply, for: id, in: place, postChange: true)
+        let evicted = ingest(reply, for: id, in: place, postChange: true, requestedStamp: requestedStamp)
+        if evicted {
+            NotificationCenter.default.post(name: Self.thumbnailsChanged, object: self, userInfo: ["artifact": id, "project": place])
+        }
         return reply.state == .here ? metadata[id] : nil
     }
 
@@ -432,16 +453,31 @@ final class RemoteArtifactStore {
         }
     }
 
-    private func ingest(_ reply: RemoteArtifact, for id: UUID, in place: UUID, postChange: Bool) {
+    @discardableResult
+    private func ingest(_ reply: RemoteArtifact, for id: UUID, in place: UUID, postChange: Bool, requestedStamp: Int? = nil) -> Bool {
+        var evictedThumb = false
         switch reply.state {
         case .here:
             gone.remove(id)
             missing.remove(id)
             pendingInfo.remove(id)
             lastProblem[id] = nil
+            let currentStamp = item(id, in: place)?.picture
             if let data = reply.picture, let image = NSImage(data: data) {
-                let stamp = item(id, in: place)?.picture ?? 0
-                thumbCache.setObject(CachedThumb(stamp: stamp, data: data, image: image), forKey: id as NSUUID, cost: data.count)
+                if let currentStamp, currentStamp == 0 {
+                    evictedThumb = thumbCache.object(forKey: id as NSUUID) != nil
+                    thumbCache.removeObject(forKey: id as NSUUID)
+                } else if let requestedStamp, let currentStamp, requestedStamp != currentStamp {
+                    // The host's thumbnail stamp moved on while this reply was in flight; never cache stale bytes under the new stamp.
+                    evictedThumb = thumbCache.object(forKey: id as NSUUID) != nil
+                    thumbCache.removeObject(forKey: id as NSUUID)
+                } else {
+                    thumbCache.setObject(CachedThumb(stamp: currentStamp ?? requestedStamp ?? 0, data: data, image: image), forKey: id as NSUUID, cost: data.count)
+                    failedThumbStamps[id] = nil
+                }
+            } else {
+                evictedThumb = thumbCache.object(forKey: id as NSUUID) != nil
+                thumbCache.removeObject(forKey: id as NSUUID)
             }
             var stripped = reply
             stripped.picture = nil
@@ -450,11 +486,13 @@ final class RemoteArtifactStore {
             gone.insert(id)
             missing.remove(id)
             lastProblem[id] = nil
+            evictedThumb = thumbCache.object(forKey: id as NSUUID) != nil
             evict(artifact: id)
         case .missing:
             missing.insert(id)
             pendingInfo.remove(id)
             lastProblem[id] = "This artifact isn\u{2019}t available on \(machineName)."
+            evictedThumb = thumbCache.object(forKey: id as NSUUID) != nil
             evict(artifact: id, clearPlace: false)
         case .later:
             pendingInfo.insert(id)
@@ -465,6 +503,7 @@ final class RemoteArtifactStore {
         if postChange {
             NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": place])
         }
+        return evictedThumb
     }
 
     func fetchFile(_ id: UUID, version: Int, file: String, stamp expected: String? = nil, in place: UUID) async -> (data: Data, mime: String, stamp: String?)? {
@@ -585,16 +624,32 @@ final class RemoteArtifactStore {
     // MARK: Notifications
 
     private func handleProjectChanged(_ project: UUID) {
-        let liveIDs = Set(items(for: project).map(\.id))
+        let entries = items(for: project)
+        let liveIDs = Set(entries.map(\.id))
         let stale = places.compactMap { id, place -> UUID? in
             guard place == project, !liveIDs.contains(id), inFlightInfo[id] == nil, inFlightThumbs[id] == nil else { return nil }
             return id
         }
         for id in stale { evict(artifact: id) }
+        var invalidated: [UUID] = []
+        for entry in entries {
+            if let failed = failedThumbStamps[entry.id], failed != entry.picture {
+                failedThumbStamps[entry.id] = nil
+            }
+            if let cached = thumbCache.object(forKey: entry.id as NSUUID),
+               entry.picture == 0 || cached.stamp != entry.picture {
+                thumbCache.removeObject(forKey: entry.id as NSUUID)
+                invalidated.append(entry.id)
+            }
+        }
+        for id in invalidated {
+            NotificationCenter.default.post(name: Self.thumbnailsChanged, object: self, userInfo: ["artifact": id, "project": project])
+        }
         NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["project": project])
     }
 
     private func handleArtifactChanged(_ id: UUID) {
+        failedThumbStamps[id] = nil
         guard let place = places[id] else {
             NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id])
             return

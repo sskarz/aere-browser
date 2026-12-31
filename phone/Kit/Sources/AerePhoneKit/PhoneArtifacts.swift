@@ -26,6 +26,8 @@ public final class PhoneArtifact: Identifiable {
     nonisolated let chat: UUID
     /// As that Mac last said. Nil: it hasn't yet.
     public private(set) var about: RemoteArtifact?
+    /// The host thumbnail stamp that `about?.picture` belongs to (0: none / unknown).
+    public private(set) var pictureStamp: Int = 0
     /// The person deleted it. (`about` is what it was.)
     public private(set) var isGone = false
     /// That Mac was asked and said nothing of it.
@@ -34,6 +36,8 @@ public final class PhoneArtifact: Identifiable {
     @ObservationIgnored private weak var artifacts: PhoneArtifacts?
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var looksAgain = false
+    @ObservationIgnored private var knownListStamp: Int?
+    @ObservationIgnored private var pictureGeneration = 0
 
     init(_ id: UUID, in chat: UUID, of artifacts: PhoneArtifacts) {
         self.id = id
@@ -60,14 +64,47 @@ public final class PhoneArtifact: Identifiable {
         await task.value
     }
 
+    /// Keeps thumbnail state aligned with the host's latest project-list stamp, evicting stale v1 bytes immediately.
+    public func syncListItem(_ item: RemoteArtifactItem) {
+        let hadStamp = knownListStamp
+        knownListStamp = item.picture
+        if item.picture == 0 {
+            if about?.picture != nil || pictureStamp != 0 || hadStamp != 0 {
+                pictureGeneration += 1
+                pictureStamp = 0
+                if about?.picture != nil { about?.picture = nil }
+            }
+        } else if pictureStamp != item.picture && (hadStamp != item.picture || about?.picture != nil) {
+            pictureGeneration += 1
+            pictureStamp = 0
+            if about?.picture != nil { about?.picture = nil }
+        }
+    }
+
     private func ask() async {
         isSilent = false
+        let generation = pictureGeneration
+        let expectedStamp = knownListStamp
         let answer = await artifacts?.ask(RemoteArtifactAsk(id), in: chat)
         switch answer?.state {
         case .here:
-            if about != answer { about = answer }
+            guard var reply = answer else { return }
+            if generation != pictureGeneration {
+                // List stamp changed or cleared while this response was in flight; drop stale picture and re-fetch.
+                reply.picture = nil
+                looksAgain = true
+            } else if let expectedStamp, expectedStamp == 0 {
+                reply.picture = nil
+                pictureStamp = 0
+            } else {
+                pictureStamp = reply.picture != nil ? (expectedStamp ?? pictureStamp) : 0
+            }
+            if about != reply { about = reply }
             isGone = false
-        case .gone: isGone = true
+        case .gone:
+            pictureGeneration += 1
+            pictureStamp = 0
+            isGone = true
         case .missing, .later, nil: isSilent = true
         }
     }
@@ -163,11 +200,33 @@ public final class PhoneArtifacts {
     /// A project's list is another one: what was seen of it is asked for again where it changed.
     func changed(in project: UUID, from old: [RemoteArtifactItem], to new: [RemoteArtifactItem]) {
         let had = Dictionary(old.map { ($0.id, $0) }) { $1 }, has = Dictionary(new.map { ($0.id, $0) }) { $1 }
-        for (id, item) in items[project] ?? [:] where had[id] != has[id] { Task { await item.look() } }
+        let changedIDs = Set(had.keys).union(has.keys).filter { had[$0] != has[$0] }
+        for id in changedIDs {
+            for item in items.values.compactMap({ $0[id] }) {
+                if let next = has[id] { item.syncListItem(next) }
+                Task { await item.look() }
+            }
+        }
     }
 
     /// The line is back.
     func lookAgain(_ chat: UUID) { for item in (items[chat] ?? [:]).values { Task { await item.look() } } }
+
+    /// After reconnecting, refreshes any tracked project-list artifact whose metadata or thumbnail is missing or stale.
+    func lookAgainMissingThumbnails() {
+        guard let link else { return }
+        for (project, byID) in items {
+            let list = Dictionary(link.artifacts(of: project).map { ($0.id, $0) }) { $1 }
+            for (id, item) in byID {
+                guard let entry = list[id] else { continue }
+                item.syncListItem(entry)
+                let needsPicture = entry.picture != 0 && item.pictureStamp != entry.picture
+                if item.about == nil || needsPicture {
+                    Task { await item.look() }
+                }
+            }
+        }
+    }
 
     /// Nobody looks at the chat any more.
     func leaves(_ chat: UUID) {

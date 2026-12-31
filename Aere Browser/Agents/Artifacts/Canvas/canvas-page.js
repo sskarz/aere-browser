@@ -296,9 +296,15 @@ const Page = (() => {
       const { href } = Page.baseURL(file);
       const editHTML = href ? Page.insertHead(html, `<base href="${href}" ${own}>`) : html;
       const doc = view.contentDocument;
-      doc.open();
-      doc.write(editHTML);
-      doc.close();
+      if (!doc) { soon(done); return; }
+      try {
+        doc.open();
+        doc.write(editHTML);
+        doc.close();
+      } catch {
+        soon(done);
+        return;
+      }
       this.dial(this.dials);
       const waits = [...docAll(doc, 'link[rel~="stylesheet"], img')].filter((item) => item.localName === 'link' ? !item.sheet : !item.complete);
       if (!waits.length) { soon(done); return; }

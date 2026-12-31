@@ -409,6 +409,23 @@ test('a small picture: no tools, and it says when all of it stands', async (lab)
   assert.equal((await lab.picked()).kind, 'Heading');
 }, { state: { canEdit: false, isStill: true } });
 
+test('a multi-page design becomes ready without waiting for hidden tabs', async (lab) => {
+  await lab.page.waitForFunction(() => document.documentElement.dataset.aereReady === '1');
+  assert.equal(await lab.js(() => document.documentElement.dataset.aereReady), '1');
+}, {
+  state: {
+    canEdit: false,
+    isStill: true,
+    design: JSON.stringify({
+      pages: ['Mac', 'iPhone'],
+      frames: [
+        { id: 'mac', name: 'Mac', file: 'page.html', width: 1280, height: 800, x: 0, y: 0, page: 'Mac' },
+        { id: 'phone', name: 'iPhone', file: 'phone.html', width: 390, height: 844, x: 0, y: 0, page: 'iPhone' },
+      ],
+    }),
+  },
+});
+
 test('design.json is read and written as Aere does it', async (lab) => {
   const cases = JSON.parse(fs.readFileSync(path.join(code, 'design-cases.json'), 'utf8'));
   for (const one of cases.designs) assert.deepEqual((await lab.js((given) => Design.write(Design.read(given)), one.given)).split('\n'), one.written, one.name);

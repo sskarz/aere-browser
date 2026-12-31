@@ -54,10 +54,14 @@ const canvas = (() => {
   /// Everything around the frames is drawn again, once per frame of the screen.
   it.draw = () => { if (!isDue) { isDue = true; soon(() => { isDue = false; place(); for (const listener of listeners) listener(); stand(); it.catchUp(); }); } };
 
+  /// A slide or a frame on another page tab stays hidden until selected.
+  const isAwayFrame = (frame) => (it.design.isSlides && frame.id !== it.slide)
+    || (!it.design.isSlides && it.design.pages?.length >= 2 && it.page && pageOf(frame) !== it.page);
+
   /// Says on the page that everything stands (`aereReady`): who takes a picture of it waits for that.
   const stand = () => {
     if (!it.isLoaded || document.documentElement.dataset.aereReady) return;
-    if (it.design.frames.every((frame) => { if (it.design.isSlides && frame.id !== it.slide) return true; const part = it.pages.get(frame.id); return part && (part.isReady || typeof it.files[frame.file] !== 'string'); })) document.documentElement.dataset.aereReady = '1';
+    if (it.design.frames.every((frame) => { if (isAwayFrame(frame)) return true; const part = it.pages.get(frame.id); return part && (part.isReady || typeof it.files[frame.file] !== 'string'); })) document.documentElement.dataset.aereReady = '1';
   };
 
   // MARK: Places
@@ -153,7 +157,7 @@ const canvas = (() => {
   const drawFrame = (frame, keeps) => {
     let part = it.pages.get(frame.id);
     // (A slide or a frame on another page tab nobody has looked at yet stays hidden.)
-    const isAway = (it.design.isSlides && frame.id !== it.slide) || (!it.design.isSlides && it.design.pages?.length >= 2 && it.page && pageOf(frame) !== it.page);
+    const isAway = isAwayFrame(frame);
     if (part) part.el.classList.toggle('away', isAway);
     if (isAway && !part) return;
     if (!part) {
