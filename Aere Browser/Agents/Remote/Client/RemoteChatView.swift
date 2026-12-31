@@ -723,7 +723,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         composerCard.sendButton.isEnabled = isOn && closed == nil
         composerCard.stopButton.isEnabled = isOn
         composerCard.addButton.isHidden = !sharesAll || closed != nil || !(link?.capabilities.takesFiles == true || link?.capabilities.takesFolders == true)
-        let isRunning = state?.turnSeconds != nil
+        let status = state.map { RemoteIn.status($0.status) }
+        let isRunning = state?.turnSeconds != nil || status == .working || status == .waiting
         composerCard.isTurnRunning = isRunning
         composerCard.offersSendWhileRunning = isRunning && (!composerCard.textView.string.isEmpty || !pendingFiles.isEmpty)
         composerCard.setFiles(pendingFiles)
@@ -1848,6 +1849,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     func stopWork(on machine: UUID) { press { id, chat in .stopWork(id: id, chat: chat, machine: machine) } }
 
     @objc private func stopPressed() {
+        guard isOn, place?.chat != nil, link != nil else { return }
         cue.stopped()
         press { id, chat in .stop(id: id, chat: chat) }
     }
