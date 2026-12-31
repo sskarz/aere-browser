@@ -117,7 +117,7 @@ extension AgentPaneE2ETests {
         try choose("claude.4")
         XCTAssertEqual(ticked(), ["Haiku 5.5"])
         try choose("opencode.1")
-        XCTAssertEqual(ticked(), ["OpenCode Threads", "OpenRouter / DeepSeek V4.1 Flash 1214"], "one model in all of the menu, and the submenu it is in")
+        XCTAssertEqual(ticked(), ["OpenCode Threads", "DeepSeek V4.1 Flash 1214"], "one model in all of the menu, grouped under its provider header, and the submenu it is in")
         XCTAssertEqual(section.models.map(\.value), ["Opus 5.6", "OpenRouter / DeepSeek V4.1 Flash 1214"])
         XCTAssertEqual(section.models.last?.detail, "Your pick for OpenCode.")
         XCTAssertEqual(model(coordinator), "opus", "the coordinator keeps its own")

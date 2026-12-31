@@ -211,8 +211,9 @@ final class AgentPaneOptionsMemoryUnitTests: XCTestCase {
         // Older than TTL is stale.
         AgentPaneOptionsMemory.setFetchedAtForTests(now.addingTimeInterval(-(AgentPaneOptionsMemory.defaultStaleAfter + 10)), for: .codex)
         AgentPaneOptionsMemory.setFetchedAtForTests(now.addingTimeInterval(-(AgentPaneOptionsMemory.defaultStaleAfter + 10)), for: .opencode)
-        // Signed-out harness is skipped even when stale.
+        // Explicitly signed-out harness is skipped even when stale.
         AgentPaneOptionsMemory.setFetchedAtForTests(now.addingTimeInterval(-(AgentPaneOptionsMemory.defaultStaleAfter + 10)), for: .antigravity)
+        RemoteHostOptions.markExplicitSignOut(.antigravity, true)
         AgentPaneSignInMemory.set(.antigravity, needsSignIn: true)
 
         XCTAssertEqual(Set(RemoteHostOptions.staleKinds(from: harnesses, now: now)), [.claude, .codex, .opencode])
