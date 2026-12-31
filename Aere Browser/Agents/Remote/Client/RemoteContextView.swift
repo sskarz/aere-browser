@@ -207,12 +207,32 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
     private var showsAllAgentItems = false
     private var observers: [NSObjectProtocol] = []
 
+    private struct Target: Equatable {
+        let machineID: UUID
+        let projectID: UUID
+        let linkID: ObjectIdentifier
+        let generation: Int
+    }
+
     private var machineID: UUID?
     private var projectID: UUID?
     private weak var link: RemoteMachineLink?
     private var settings: RemoteProjectSettings?
+    private var selectionGeneration = 0
+    private var fetchGeneration = 0
     private var isFollowingNotes = false
     private var isFetching = false
+    private var lastIsOn = false
+    private var lastSharesAll = false
+
+    private var currentTarget: Target? {
+        guard let machineID, let projectID, let link else { return nil }
+        return Target(machineID: machineID, projectID: projectID, linkID: ObjectIdentifier(link), generation: selectionGeneration)
+    }
+
+    private func isCurrent(_ target: Target) -> Bool {
+        currentTarget == target
+    }
 
     var onOpenArtifact: ((RemoteArtifactItem) -> Void)?
     var onOpenSettings: ((ProjectSettingsCard.Section, Bool) -> Void)?
@@ -274,7 +294,14 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
                     if let projectID = self.projectID, let latest = link.projectSettings[projectID] {
                         self.settings = latest
                     }
-                    self.rebuild()
+                    let becameReady = (link.isOn && !self.lastIsOn) || (link.capabilities.macSharesAll && !self.lastSharesAll)
+                    self.lastIsOn = link.isOn
+                    self.lastSharesAll = link.capabilities.macSharesAll
+                    if becameReady, link.isOn, link.capabilities.macSharesAll {
+                        self.reload()
+                    } else {
+                        self.rebuild()
+                    }
                 }
             })
         }
@@ -290,13 +317,28 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
 
     var emptyLine: String? { emptyLabel.isHidden ? nil : emptyLabel.stringValue }
     var statusLine: String? { statusLabel.isHidden ? nil : statusLabel.stringValue }
+    #if DEBUG
+    var testBackingRowCount: Int { backingRows.count }
+    #endif
 
     func show(machine: UUID?, project: UUID?, link: RemoteMachineLink?) {
         let changed = machine != machineID || project != projectID || link !== self.link
         guard changed else {
+            let becameReady: Bool
+            if let link {
+                becameReady = (link.isOn && !lastIsOn) || (link.capabilities.macSharesAll && !lastSharesAll)
+                lastIsOn = link.isOn
+                lastSharesAll = link.capabilities.macSharesAll
+            } else {
+                becameReady = false
+                lastIsOn = false
+                lastSharesAll = false
+            }
             if let projectID, let latest = link?.projectSettings[projectID], latest != settings {
                 settings = latest
-                rebuild()
+            }
+            if becameReady, link?.isOn == true, link?.capabilities.macSharesAll == true {
+                reload()
             } else {
                 listRows.forEach { $0.showTime() }
                 rebuild()
@@ -307,6 +349,8 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
             self.link?.unfollowNotes()
             isFollowingNotes = false
         }
+        selectionGeneration += 1
+        fetchGeneration += 1
         machineID = machine
         projectID = project
         self.link = link
@@ -315,7 +359,10 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
         showsAllAgentItems = false
         endSearch()
         isFetching = false
-        if let link, link.isOn, link.capabilities.macSharesAll {
+        lastIsOn = link?.isOn ?? false
+        lastSharesAll = link?.capabilities.macSharesAll ?? false
+        // Follow even while offline or before capabilities arrive so RemoteMachineLink resubscribes on reconnect/upgrade.
+        if let link {
             link.followNotes()
             isFollowingNotes = true
         }
@@ -323,20 +370,26 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
     }
 
     func reload() {
-        guard let projectID, let link else {
+        guard let projectID, let link, let target = currentTarget else {
             settings = nil
+            isFetching = false
             rebuild()
             return
         }
+        lastIsOn = link.isOn
+        lastSharesAll = link.capabilities.macSharesAll
         guard link.isOn, link.capabilities.macSharesAll else {
+            isFetching = false
             rebuild()
             return
         }
         guard !isFetching else { return }
         isFetching = true
+        fetchGeneration += 1
+        let expectedFetch = fetchGeneration
         rebuild()
         link.fetchProjectSettings(projectID) { [weak self] fetched in
-            guard let self, self.projectID == projectID else { return }
+            guard let self, self.isCurrent(target), self.fetchGeneration == expectedFetch else { return }
             self.isFetching = false
             if let fetched { self.settings = fetched }
             self.rebuild()
@@ -358,17 +411,22 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
     func addMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        guard let link, link.isOn, let projectID, let machineID else { return menu }
-        menu.addAction("Folder\u{2026}", "aere.remote.context.add.folder") { [weak self] in
-            guard let self, let window = self.window else { return }
-            RemoteFolderSheet.show(for: machineID, in: window, at: nil) { [weak self] folder in
-                self?.press({ .project(id: $0, .folder(project: projectID, path: folder.path, .add)) }) { [weak self] in
-                    self?.reload()
+        guard let link, link.isOn, let target = currentTarget else { return menu }
+        if settings?.folders != nil {
+            menu.addAction("Folder\u{2026}", "aere.remote.context.add.folder") { [weak self] in
+                guard let self, self.isCurrent(target), let window = self.window else { return }
+                RemoteFolderSheet.show(for: target.machineID, in: window, at: nil) { [weak self] folder in
+                    guard let self, self.isCurrent(target) else { return }
+                    self.press(for: target, via: link, { .project(id: $0, .folder(project: target.projectID, path: folder.path, .add)) }) { [weak self] in
+                        guard let self, self.isCurrent(target) else { return }
+                        self.reload()
+                    }
                 }
             }
         }
         menu.addAction("Note", "aere.remote.context.add.note") { [weak self] in
-            self?.editNote(nil, owner: projectID)
+            guard let self, self.isCurrent(target) else { return }
+            self.editNote(nil, for: target, via: link)
         }
         return menu
     }
@@ -393,14 +451,17 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
 
     // MARK: Actions
 
-    private func press(_ make: @escaping (String) -> RemoteRequest, success: String? = nil, after: (() -> Void)? = nil) {
-        guard let link, link.isOn else {
-            if let link { onNotice?("\(link.name) isn\u{2019}t reachable right now.") }
+    private func press(for target: Target, via link: RemoteMachineLink, _ make: @escaping (String) -> RemoteRequest,
+                       success: String? = nil, after: (() -> Void)? = nil) {
+        guard isCurrent(target) else { return }
+        guard link.isOn else {
+            onNotice?("\(link.name) isn\u{2019}t reachable right now.")
             return
         }
         link.press(make) { [weak self] problem in
-            if let problem { self?.onNotice?(problem) } else {
-                if let success { self?.onSaved?(success) }
+            guard let self, self.isCurrent(target) else { return }
+            if let problem { self.onNotice?(problem) } else {
+                if let success { self.onSaved?(success) }
                 after?()
             }
         }
@@ -411,25 +472,29 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
     }
 
     private func deleteInstructions() {
-        guard let projectID, let settings, !settings.instructions.isEmpty else { return }
+        guard let target = currentTarget, let link, let settings, !settings.instructions.isEmpty else { return }
         let before = settings.instructions
-        press({ .project(id: $0, .instruct(project: projectID, "", before: before)) }, success: "Deleted instructions") { [weak self] in
-            self?.reload()
+        press(for: target, via: link, { .project(id: $0, .instruct(project: target.projectID, "", before: before)) }, success: "Deleted instructions") { [weak self] in
+            guard let self, self.isCurrent(target) else { return }
+            self.reload()
         }
     }
 
-    private func editNote(_ note: RemoteNote?, owner: UUID) {
-        guard let window, let link, link.isOn else { return }
+    private func editNote(_ note: RemoteNote?, for target: Target, via link: RemoteMachineLink) {
+        guard isCurrent(target), let window, link.isOn else { return }
+        let owner = target.projectID
         if let note {
             link.fetchNote(owner: owner, file: note.file) { [weak self] body in
-                guard let self, let window = self.window else { return }
+                guard let self, self.isCurrent(target), let window = self.window else { return }
                 RemoteContextFormatting.presentNoteEditor(title: note.name, body: body ?? "", file: note.file, owner: owner, was: body, in: window) { [weak self] name, text in
-                    self?.press({ .changeNote(id: $0, .save(owner: owner, file: note.file, name: name, text: text, was: body)) }, success: "Saved note")
+                    guard let self, self.isCurrent(target) else { return }
+                    self.press(for: target, via: link, { .changeNote(id: $0, .save(owner: owner, file: note.file, name: name, text: text, was: body)) }, success: "Saved note")
                 }
             }
         } else {
             RemoteContextFormatting.presentNoteEditor(title: "", body: "", file: nil, owner: owner, was: nil, in: window) { [weak self] name, text in
-                self?.press({ .changeNote(id: $0, .save(owner: owner, file: nil, name: name, text: text, was: nil)) }, success: "Saved note")
+                guard let self, self.isCurrent(target) else { return }
+                self.press(for: target, via: link, { .changeNote(id: $0, .save(owner: owner, file: nil, name: name, text: text, was: nil)) }, success: "Saved note")
             }
         }
     }
@@ -504,6 +569,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
 
         let isOnline = link.isOn
         let isReadOnly = !isOnline
+        guard let target = currentTarget else { return }
         scroll.isHidden = false
         statusLabel.isHidden = true
         addButton.isHidden = isReadOnly
@@ -537,25 +603,37 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
             let detail = [part.kind.capitalized, part.line].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
             tile.showRemotePart(name: part.name, face: face, isOn: part.isOn, hasProblem: part.isProblem == true,
                                 isReadOnly: isReadOnly, detail: detail, at: index) { [weak self] in
-                self?.openSettings(.kit)
+                guard let self, self.isCurrent(target) else { return }
+                self.openSettings(.kit)
             }
             tile.itemMenu = { [weak self] in
                 var menu = ItemMenu()
+                guard let self, self.isCurrent(target) else { return menu }
                 menu.open = [.init("Open in Project Settings\u{2026}", "aere.remote.context.part.\(index).open") { [weak self] in
-                    self?.openSettings(.kit)
+                    guard let self, self.isCurrent(target) else { return }
+                    self.openSettings(.kit)
                 }]
                 if !isReadOnly {
                     menu.own = [.action(.init(part.isOn ? "Turn Off" : "Turn On", "aere.remote.context.part.\(index).toggle") { [weak self] in
-                        self?.press({ .project(id: $0, .part(project: projectID, part: part.id, .turn(on: !part.isOn))) }) { [weak self] in self?.reload() }
+                        self?.press(for: target, via: link, { .project(id: $0, .part(project: target.projectID, part: part.id, .turn(on: !part.isOn))) }) { [weak self] in
+                            guard let self, self.isCurrent(target) else { return }
+                            self.reload()
+                        }
                     })]
                     menu.delete = [.init("Remove", "aere.remote.context.part.\(index).remove") { [weak self] in
-                        self?.press({ .project(id: $0, .part(project: projectID, part: part.id, .remove)) }) { [weak self] in self?.reload() }
+                        self?.press(for: target, via: link, { .project(id: $0, .part(project: target.projectID, part: part.id, .remove)) }) { [weak self] in
+                            guard let self, self.isCurrent(target) else { return }
+                            self.reload()
+                        }
                     }]
                 }
                 return menu
             }
             tile.onDelete = isReadOnly ? nil : { [weak self] in
-                self?.press({ .project(id: $0, .part(project: projectID, part: part.id, .remove)) }) { [weak self] in self?.reload() }
+                self?.press(for: target, via: link, { .project(id: $0, .part(project: target.projectID, part: part.id, .remove)) }) { [weak self] in
+                    guard let self, self.isCurrent(target) else { return }
+                    self.reload()
+                }
             }
             return tile
         }
@@ -584,18 +662,24 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
             let detail = RemoteContextFormatting.agentItemLine(item)
             tile.showRemoteAgentItem(name: item.name, face: face, agents: agents, without: without,
                                      isGone: isGone, detail: detail, at: index) { [weak self] in
-                self?.openSettings(.kit)
+                guard let self, self.isCurrent(target) else { return }
+                self.openSettings(.kit)
             }
             tile.itemMenu = { [weak self] in
                 var menu = ItemMenu()
+                guard let self, self.isCurrent(target) else { return menu }
                 if !isReadOnly, let isOn = item.isOn {
                     menu.own = [.action(.init(isOn ? "Turn Off in This Project" : "Turn On in This Project",
                                               "aere.remote.context.agentItem.\(index).toggle", isOn: isOn) { [weak self] in
-                        self?.press({ .project(id: $0, .agentItem(project: projectID, item: item.id, on: !isOn)) }) { [weak self] in self?.reload() }
+                        self?.press(for: target, via: link, { .project(id: $0, .agentItem(project: target.projectID, item: item.id, on: !isOn)) }) { [weak self] in
+                            guard let self, self.isCurrent(target) else { return }
+                            self.reload()
+                        }
                     })]
                 }
                 menu.open = [.init("Open in Project Settings\u{2026}", "aere.remote.context.agentItem.\(index).open") { [weak self] in
-                    self?.openSettings(.kit)
+                    guard let self, self.isCurrent(target) else { return }
+                    self.openSettings(.kit)
                 }]
                 return menu
             }
@@ -618,13 +702,15 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
                 row.isReadOnly = isReadOnly
                 let model = RemoteContextFormatting.projectFolder(from: folder)
                 row.onMode = { [weak self] mode in
-                    self?.press({ .project(id: $0, .folder(project: projectID, path: folder.path, .ownCopy(mode == .ownCopy))) }) { [weak self] in
-                        self?.reload()
+                    self?.press(for: target, via: link, { .project(id: $0, .folder(project: target.projectID, path: folder.path, .ownCopy(mode == .ownCopy))) }) { [weak self] in
+                        guard let self, self.isCurrent(target) else { return }
+                        self.reload()
                     }
                 }
                 row.onDelete = isReadOnly ? nil : { [weak self] in
-                    self?.press({ .project(id: $0, .folder(project: projectID, path: folder.path, .remove)) }) { [weak self] in
-                        self?.reload()
+                    self?.press(for: target, via: link, { .project(id: $0, .folder(project: target.projectID, path: folder.path, .remove)) }) { [weak self] in
+                        guard let self, self.isCurrent(target) else { return }
+                        self.reload()
                     }
                 }
                 row.apply(model, missing: folder.isMissing == true, line: folder.line)
@@ -634,6 +720,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
                                    glyph: .folder,
                                    changed: nil,
                                    hasProblem: folder.isMissing == true,
+                                   showsOptions: !isReadOnly,
                                    row: row))
             }
         }
@@ -642,18 +729,19 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
             for (index, note) in notes.enumerated() where matches(note.name, note.line) {
                 let backing = KeyedItemView(itemID: note.file, kind: "note")
                 backing.toolTip = note.file
-                backing.onOpen = isReadOnly ? nil : { [weak self] in self?.editNote(note, owner: projectID) }
+                backing.onOpen = isReadOnly ? nil : { [weak self] in self?.editNote(note, for: target, via: link) }
                 backing.onDelete = isReadOnly ? nil : { [weak self] in
-                    self?.press({ .changeNote(id: $0, .delete(owner: projectID, file: note.file)) }, success: "Deleted \u{201C}\(note.name)\u{201D}")
+                    self?.press(for: target, via: link, { .changeNote(id: $0, .delete(owner: target.projectID, file: note.file)) }, success: "Deleted \u{201C}\(note.name)\u{201D}")
                 }
                 backing.itemMenu = { [weak self] in
                     var menu = ItemMenu()
-                    if !isReadOnly {
-                        menu.open = [.init("Open", "aere.remote.context.note.\(index).open") { [weak self] in self?.editNote(note, owner: projectID) }]
-                        menu.delete = [.init("Delete Note", "aere.remote.context.note.\(index).delete") { [weak self] in
-                            self?.press({ .changeNote(id: $0, .delete(owner: projectID, file: note.file)) }, success: "Deleted \u{201C}\(note.name)\u{201D}")
-                        }]
-                    }
+                    guard let self, self.isCurrent(target), !isReadOnly else { return menu }
+                    menu.open = [.init("Open", "aere.remote.context.note.\(index).open") { [weak self] in
+                        self?.editNote(note, for: target, via: link)
+                    }]
+                    menu.delete = [.init("Delete Note", "aere.remote.context.note.\(index).delete") { [weak self] in
+                        self?.press(for: target, via: link, { .changeNote(id: $0, .delete(owner: target.projectID, file: note.file)) }, success: "Deleted \u{201C}\(note.name)\u{201D}")
+                    }]
                     return menu
                 }
                 nextBackingRows.append(backing)
@@ -661,6 +749,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
                                    what: note.isRule == true ? "Your rule" : "Note",
                                    glyph: .note,
                                    changed: note.changed,
+                                   showsOptions: !isReadOnly,
                                    row: backing))
             }
         }
@@ -849,6 +938,11 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
 
     private var modelsLayout: RemoteContextFormatting.ModelsLayout?
     private var isFetching = false
+    private var fetchGeneration = 0
+    private var isInvalidated = false
+    private var isFollowingNotes = false
+    private var lastIsOn = false
+    private var lastSharesAll = false
 
     init(project: UUID, link: RemoteMachineLink, section: ProjectSettingsCard.Section = .general, writes: Bool = false) {
         self.projectID = project
@@ -856,8 +950,12 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
         self.section = section
         self.settings = link.projectSettings[project]
         self.savedInstructions = settings?.instructions ?? ""
+        self.lastIsOn = link.isOn
+        self.lastSharesAll = link.capabilities.macSharesAll
         modelsGroup = SettingsGroupView("Models", [modelsView])
         super.init(identifier: "aere.remote.projectSettings", label: "Project settings", title: section.title)
+        link.followNotes()
+        isFollowingNotes = true
         makeSide()
         makeControls()
         makePages()
@@ -877,6 +975,27 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
 
     isolated deinit {
         observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        if isFollowingNotes {
+            link?.unfollowNotes()
+            isFollowingNotes = false
+        }
+    }
+
+    /// Invalidates all pending callbacks and closes this card when its parent selection changes.
+    func invalidate() {
+        guard !isInvalidated else { return }
+        isInvalidated = true
+        fetchGeneration += 1
+        isFetching = false
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        if isFollowingNotes {
+            link?.unfollowNotes()
+            isFollowingNotes = false
+        }
+        showTitleButtons()
+        onCancel?()
     }
 
     private func makeSide() {
@@ -955,12 +1074,18 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
                 let sender = note.object.map { ObjectIdentifier($0 as AnyObject) }
                 let changedProject = note.userInfo?["project"] as? UUID
                 MainActor.assumeIsolated {
-                    guard let self, let link = self.link else { return }
+                    guard let self, !self.isInvalidated, let link = self.link else { return }
                     if name != RemoteMachines.didChange, sender != ObjectIdentifier(link) { return }
                     if name == RemoteMachineLink.settingsDidChange, let changedProject, changedProject != self.projectID { return }
                     if let latest = link.projectSettings[self.projectID] {
                         self.settings = latest
                         self.savedInstructions = latest.instructions
+                    }
+                    let becameReady = (link.isOn && !self.lastIsOn) || (link.capabilities.macSharesAll && !self.lastSharesAll)
+                    self.lastIsOn = link.isOn
+                    self.lastSharesAll = link.capabilities.macSharesAll
+                    if becameReady, link.isOn, link.capabilities.macSharesAll {
+                        self.refreshFromHost()
                     }
                     self.reloadUI()
                 }
@@ -969,10 +1094,12 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     }
 
     private func refreshFromHost() {
-        guard let link, link.isOn, link.capabilities.macSharesAll, !isFetching else { return }
+        guard !isInvalidated, let link, link.isOn, link.capabilities.macSharesAll, !isFetching else { return }
         isFetching = true
+        fetchGeneration += 1
+        let expectedFetch = fetchGeneration
         link.fetchProjectSettings(projectID) { [weak self] fetched in
-            guard let self else { return }
+            guard let self, !self.isInvalidated, self.fetchGeneration == expectedFetch else { return }
             self.isFetching = false
             if let fetched {
                 self.settings = fetched
@@ -983,13 +1110,15 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     }
 
     private func press(_ make: @escaping (String) -> RemoteRequest, success: String? = nil, after: (() -> Void)? = nil) {
-        guard let link, link.isOn else {
-            if let link { onNotice?("\(link.name) isn\u{2019}t reachable right now.") }
+        guard !isInvalidated, let link else { return }
+        guard link.isOn else {
+            onNotice?("\(link.name) isn\u{2019}t reachable right now.")
             return
         }
         link.press(make) { [weak self] problem in
-            if let problem { self?.onNotice?(problem) } else {
-                if let success { self?.onSaved?(success) }
+            guard let self, !self.isInvalidated else { return }
+            if let problem { self.onNotice?(problem) } else {
+                if let success { self.onSaved?(success) }
                 after?()
             }
         }
@@ -1016,7 +1145,7 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     }
 
     private func showTitleButtons() {
-        let canEdit = link?.isOn == true
+        let canEdit = !isInvalidated && link?.isOn == true
         newNoteButton.isHidden = section != .memory || !canEdit
         addFolderButton.isHidden = section != .folders || !canEdit || settings?.folders == nil
     }
@@ -1024,12 +1153,14 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     private func reloadUI() {
         guard let link else { return }
         let remoteProject = link.project(projectID)
-        let isReadOnly = !link.isOn
+        let isReadOnly = isInvalidated || !link.isOn
         let icon = RemoteIn.icon(remoteProject?.icon)
         let name = remoteProject?.name ?? "Project"
         sideIcon.icon = icon
         sideName.stringValue = name
-        nameBlock.show(name: name, icon: icon, about: "On \(link.name)", isReadOnly: isReadOnly)
+        nameBlock.iconButton.onPress = nil
+        nameBlock.iconButton.isEnabled = false
+        nameBlock.show(name: name, icon: icon, about: "", isReadOnly: isReadOnly)
 
         // Instructions
         let current = settings?.instructions ?? ""
@@ -1283,12 +1414,13 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     // MARK: Actions
 
     private func saveInstructions(_ text: String, before: String) {
-        guard let link, link.isOn else {
+        guard !isInvalidated, let link else { return }
+        guard link.isOn else {
             instructions.say("That Mac isn\u{2019}t reachable right now.")
             return
         }
         link.press({ .project(id: $0, .instruct(project: self.projectID, text, before: before)) }) { [weak self] problem in
-            guard let self else { return }
+            guard let self, !self.isInvalidated else { return }
             if let problem {
                 self.instructions.say(problem)
                 self.onNotice?(problem)
@@ -1367,18 +1499,18 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     }
 
     private func editNote(_ note: RemoteNote?) {
-        guard let window, let link, link.isOn else { return }
+        guard !isInvalidated, let window, let link, link.isOn else { return }
         if let note {
             link.fetchNote(owner: projectID, file: note.file) { [weak self] body in
-                guard let self, let window = self.window else { return }
+                guard let self, !self.isInvalidated, let window = self.window else { return }
                 RemoteContextFormatting.presentNoteEditor(title: note.name, body: body ?? "", file: note.file, owner: self.projectID, was: body, in: window) { [weak self] name, text in
-                    guard let self else { return }
+                    guard let self, !self.isInvalidated else { return }
                     self.press({ .changeNote(id: $0, .save(owner: self.projectID, file: note.file, name: name, text: text, was: body)) }, success: "Saved note")
                 }
             }
         } else {
             RemoteContextFormatting.presentNoteEditor(title: "", body: "", file: nil, owner: projectID, was: nil, in: window) { [weak self] name, text in
-                guard let self else { return }
+                guard let self, !self.isInvalidated else { return }
                 self.press({ .changeNote(id: $0, .save(owner: self.projectID, file: nil, name: name, text: text, was: nil)) }, success: "Saved note")
             }
         }
@@ -1399,9 +1531,9 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     @objc private func newNotePressed() { editNote(nil) }
 
     @objc private func addFolderPressed() {
-        guard let window, let link, link.isOn else { return }
+        guard !isInvalidated, let window, let link, link.isOn else { return }
         RemoteFolderSheet.show(for: link.id, in: window, at: nil) { [weak self] folder in
-            guard let self else { return }
+            guard let self, !self.isInvalidated else { return }
             self.press({ .project(id: $0, .folder(project: self.projectID, path: folder.path, .add)) }) { [weak self] in
                 self?.refreshFromHost()
             }

@@ -191,6 +191,12 @@ final class RemoteMachineLink {
     func project(_ id: UUID) -> RemoteProject? { shownProjects.first { $0.id == id } }
 
     #if DEBUG
+    var testFollowsNotesCount: Int { followsNotesCount }
+    var testSettingsFetcher: ((UUID, @escaping (RemoteProjectSettings?) -> Void) -> Void)?
+    func setStateForTesting(isOn: Bool, macSharesAll: Bool? = nil) {
+        if let macSharesAll { capabilities.macSharesAll = macSharesAll }
+        state = isOn ? .on : .off
+    }
     func seedProjectSettingsForTesting(project: UUID, name: String = "Aere", settings: RemoteProjectSettings,
                                        isMuted: Bool? = nil, tokenTotals: RemoteUsage.TokenTotals? = nil,
                                        isOn: Bool = false, macSharesAll: Bool = true, notes: RemoteNotes? = nil) {
@@ -817,6 +823,9 @@ final class RemoteMachineLink {
 
     func fetchProjectSettings(_ project: UUID, done: @escaping (RemoteProjectSettings?) -> Void) {
         guard isOn, capabilities.macSharesAll else { return done(nil) }
+        #if DEBUG
+        if let testSettingsFetcher { return testSettingsFetcher(project, done) }
+        #endif
         let id = UUID().uuidString
         settingsLookings[id] = done
         settingsProjects[id] = project

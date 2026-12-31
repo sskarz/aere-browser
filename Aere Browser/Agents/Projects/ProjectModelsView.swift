@@ -48,6 +48,7 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
     private let summaryRow: SettingsRowView
     private let summaryDetail = SettingsText.note("")
     private let roleRows: [SettingsRowView]
+    private var presentRoles: Set<ProjectModelRole> = Set(ProjectModelRole.allCases)
     private var details: [NSTextField] = []
     /// An archived project's settings show, but don't change.
     private(set) var isReadOnly = false
@@ -142,8 +143,13 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
         summaryDetail.isHidden = summary.detail.isEmpty
         customizeButton.isHidden = expanded || isReadOnly
         useDefaultsButton.isHidden = !expanded || isReadOnly
-        for row in roleRows { row.isHidden = !expanded }
-        rows = expanded ? [summaryRow] + roleRows : [summaryRow]
+        var activeRows: [SettingsRowView] = [summaryRow]
+        for (index, role) in ProjectModelRole.allCases.enumerated() {
+            let show = expanded && presentRoles.contains(role)
+            roleRows[index].isHidden = !show
+            if show { activeRows.append(roleRows[index]) }
+        }
+        rows = activeRows
         summaryRow.needsLayout = true
         roleRows.forEach { $0.needsLayout = true }
         needsLayout = true
@@ -153,23 +159,30 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
         self.models = models
         if let summary { self.summary = summary }
         self.isReadOnly = isReadOnly
-        for (index, model) in models.enumerated() where buttons.indices.contains(index) {
+        let byRole = Dictionary(models.map { ($0.role, $0) }, uniquingKeysWith: { first, _ in first })
+        presentRoles = Set(byRole.keys)
+        for (index, role) in ProjectModelRole.allCases.enumerated() {
+            guard let model = byRole[role] else {
+                buttons[index].title = ""
+                buttons[index].isEnabled = false
+                effortButtons[index].isHidden = true
+                details[index].stringValue = ""
+                continue
+            }
             buttons[index].title = model.value
             buttons[index].isEnabled = !isReadOnly
-            buttons[index].setAccessibilityLabel("\(model.role.title) model")
+            buttons[index].setAccessibilityLabel("\(role.title) model")
             buttons[index].setAccessibilityValue(model.value)
             buttons[index].invalidateIntrinsicContentSize()
-            if effortButtons.indices.contains(index) {
-                if let effortTitle = model.effortTitle {
-                    effortButtons[index].isHidden = false
-                    effortButtons[index].title = effortTitle
-                    effortButtons[index].isEnabled = !isReadOnly
-                    effortButtons[index].setAccessibilityLabel("\(model.role.title) effort")
-                    effortButtons[index].setAccessibilityValue(effortTitle)
-                    effortButtons[index].invalidateIntrinsicContentSize()
-                } else {
-                    effortButtons[index].isHidden = true
-                }
+            if let effortTitle = model.effortTitle {
+                effortButtons[index].isHidden = false
+                effortButtons[index].title = effortTitle
+                effortButtons[index].isEnabled = !isReadOnly
+                effortButtons[index].setAccessibilityLabel("\(role.title) effort")
+                effortButtons[index].setAccessibilityValue(effortTitle)
+                effortButtons[index].invalidateIntrinsicContentSize()
+            } else {
+                effortButtons[index].isHidden = true
             }
             details[index].stringValue = model.detail
         }

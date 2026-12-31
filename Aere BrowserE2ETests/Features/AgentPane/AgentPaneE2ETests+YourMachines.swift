@@ -4705,8 +4705,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(previewBytes, png, "downloaded Quick Look preview bytes match host PNG")
     }
 
-    /// (Issue #523) Opening a remote project's Context tab in a real Dev app window lays out and draws leading
-    /// `RemoteGlyphIconView` icons at 20 × 20 instead of collapsing to invalid bounds and trapping in `ScribblePen`.
+    /// Opening a remote project's Context tab in a real Dev app window lays out and draws the unified
+    /// `ProjectContextTileView` tiles, keeps list-row menus alive across rebuilds, and opens `RemoteProjectSettingsCard`.
     func testRemoteContextTabOpensAndDrawsIconsWithoutCrashing() async throws {
         let (_, controller, window, space, _, _) = try await machinesRig(hasCodex: true)
         let (machine, link) = try await addMachine()
@@ -4741,7 +4741,7 @@ extension AgentPaneE2ETests {
                 RemoteProjectSettings.AgentItem(id: "agent.skill", group: .skill, name: "Shared Skill", picture: RemoteKitPicture(.skill), agents: ["claude"]),
             ]
         )
-        link.seedProjectSettingsForTesting(project: space, name: "Aere", settings: settings)
+        link.seedProjectSettingsForTesting(project: space, name: "Aere", settings: settings, isOn: true)
         NotificationCenter.default.post(name: RemoteMachineLink.settingsDidChange, object: link, userInfo: ["project": space])
         window.layoutIfNeeded()
         window.displayIfNeeded()
@@ -4753,6 +4753,17 @@ extension AgentPaneE2ETests {
             XCTAssertGreaterThan(tile.frame.width, 0)
             XCTAssertGreaterThan(tile.frame.height, 0)
         }
+        // Verify rebuilt folder row menu survives and opening Settings presents the unified remote card.
+        XCTAssertFalse(page.contextView.listRows.isEmpty)
+        XCTAssertNotNil(page.contextView.listRows.first?.itemMenu?().build())
+        var presented: OverlayCardView?
+        let previousPresent = page.onPresentSettings
+        defer { page.onPresentSettings = previousPresent }
+        page.onPresentSettings = { presented = $0 }
+        XCTAssertTrue(page.contextView.settingsButton.accessibilityPerformPress())
+        XCTAssertTrue(presented is RemoteProjectSettingsCard)
+        (presented as? RemoteProjectSettingsCard)?.invalidate()
+
         // Also verify real AppKit caching display of the Context view succeeds cleanly.
         let rep = try XCTUnwrap(page.contextView.bitmapImageRepForCachingDisplay(in: page.contextView.bounds))
         page.contextView.cacheDisplay(in: page.contextView.bounds, to: rep)

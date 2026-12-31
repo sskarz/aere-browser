@@ -320,6 +320,8 @@ final class ProjectContextListRowView: ProjectContextItemView {
         var glyph: ScribbleGlyph
         var changed: Date?
         var hasProblem = false
+        /// Whether the row has an options menu to expose via its `···` button.
+        var showsOptions = true
         /// Its row in the settings, which knows all it does.
         var row: KeyedItemView
     }
@@ -365,6 +367,7 @@ final class ProjectContextListRowView: ProjectContextItemView {
         (item.row as? ProjectMemoryRowView)?.standIn = self
         showTime()
         row = item.row
+        moreButton.isHidden = !item.showsOptions
         toolTip = item.row.toolTip
         itemMenu = item.row.itemMenu
         onOpen = item.row.onOpen
@@ -401,9 +404,15 @@ final class ProjectContextListRowView: ProjectContextItemView {
     override func layout() {
         super.layout()
         let right = bounds.width - 8
-        moreButton.frame = NSRect(x: right - 26, y: (bounds.height - 26) / 2, width: 26, height: 26)
+        let moreRoom: CGFloat
+        if moreButton.isHidden {
+            moreRoom = 0
+        } else {
+            moreButton.frame = NSRect(x: right - 26, y: (bounds.height - 26) / 2, width: 26, height: 26)
+            moreRoom = 26 + 6
+        }
         let when = whenLabel.stringValue.isEmpty ? 0 : ceil(whenLabel.attributedStringValue.size().width) + 4
-        whenLabel.frame = NSRect(x: moreButton.frame.minX - 6 - when, y: (bounds.height - 18) / 2, width: when, height: 18)
+        whenLabel.frame = NSRect(x: right - moreRoom - when, y: (bounds.height - 18) / 2, width: when, height: 18)
         let width = max(0, whenLabel.frame.minX - 52)
         nameLabel.frame = NSRect(x: 44, y: 9, width: width, height: 21)
         whatLabel.frame = NSRect(x: 44, y: 30, width: width, height: 18)

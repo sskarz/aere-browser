@@ -138,12 +138,145 @@ final class RemoteContextViewUnitTests: AereUnitTestCase {
         XCTAssertTrue(view.tiles.isEmpty)
         XCTAssertTrue(view.addButton.isHidden)
 
-        // Online host with macSharesAll but no cached settings yet: shows loading status
+        // Online host with macSharesAll and no cached settings yet: shows loading status
         let loadingLink = RemoteMachineLink(machine: RemoteMachine(id: UUID(), name: "Studio", host: "studio.example"))
-        loadingLink.seedProjectSettingsForTesting(project: projectID, name: "Aere", settings: makeSettings(), isOn: false)
+        loadingLink.seedProjectSettingsForTesting(project: projectID, name: "Aere", settings: makeSettings(), isOn: true)
         view.show(machine: loadingLink.id, project: UUID(), link: loadingLink)
         view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.statusLine, "Loading project settings\u{2026}")
+
+        // Offline host with macSharesAll and no cached settings yet: shows unreachable status
+        let unreachableLink = RemoteMachineLink(machine: RemoteMachine(id: UUID(), name: "Studio", host: "studio.example"))
+        unreachableLink.seedProjectSettingsForTesting(project: projectID, name: "Aere", settings: makeSettings(), isOn: false)
+        view.show(machine: unreachableLink.id, project: UUID(), link: unreachableLink)
+        view.layoutSubtreeIfNeeded()
         XCTAssertEqual(view.statusLine, "Studio isn\u{2019}t reachable.")
+    }
+
+    func testStaleSettingsReplyIgnoredAcrossSameUUIDMachineAndProjectSwitches() {
+        let sharedProjectID = UUID()
+        let linkA = RemoteMachineLink(machine: RemoteMachine(id: UUID(), name: "Mac A", host: "a.example"))
+        let linkB = RemoteMachineLink(machine: RemoteMachine(id: UUID(), name: "Mac B", host: "b.example"))
+        var pendingA: ((RemoteProjectSettings?) -> Void)?
+        var pendingB: ((RemoteProjectSettings?) -> Void)?
+        linkA.testSettingsFetcher = { _, done in pendingA = done }
+        linkB.testSettingsFetcher = { _, done in pendingB = done }
+        linkA.setStateForTesting(isOn: true, macSharesAll: true)
+        linkB.setStateForTesting(isOn: true, macSharesAll: true)
+
+        let view = RemoteContextView(frame: NSRect(x: 0, y: 0, width: 480, height: 700))
+        view.show(machine: linkA.id, project: sharedProjectID, link: linkA)
+        XCTAssertNotNil(pendingA)
+
+        // Switch to another machine that happens to have the same project UUID before A answers.
+        view.show(machine: linkB.id, project: sharedProjectID, link: linkB)
+        XCTAssertNotNil(pendingB)
+
+        let staleSettings = RemoteProjectSettings(instructions: "From Mac A", most: 4_000, models: [])
+        let freshSettings = RemoteProjectSettings(instructions: "From Mac B", most: 4_000, models: [])
+        pendingA?(staleSettings)
+        XCTAssertEqual(view.instructions.text, "", "Late reply from Mac A must not overwrite Mac B")
+        XCTAssertTrue(view.instructions.isHidden)
+
+        pendingB?(freshSettings)
+        XCTAssertEqual(view.instructions.text, "From Mac B")
+        XCTAssertFalse(view.instructions.isHidden)
+    }
+
+    func testOfflineContextFollowsNotesAndRefreshesOnReconnect() {
+        let projectID = UUID()
+        let link = RemoteMachineLink(machine: RemoteMachine(id: UUID(), name: "Mac mini", host: "mini.example"))
+        link.seedProjectSettingsForTesting(project: projectID, name: "Aere", settings: makeSettings(), isOn: false, macSharesAll: false)
+        var fetchCount = 0
+        link.testSettingsFetcher = { _, done in
+            fetchCount += 1
+            done(RemoteProjectSettings(instructions: "Updated after reconnect", most: 4_000, models: []))
+        }
+
+        let view = RemoteContextView(frame: NSRect(x: 0, y: 0, width: 480, height: 700))
+        view.show(machine: link.id, project: projectID, link: link)
+        XCTAssertEqual(link.testFollowsNotesCount, 1, "Context registers note follow interest even while offline")
+        XCTAssertEqual(fetchCount, 0)
+
+        // Reconnect and upgrade capability -> automatic settings fetch fires.
+        link.setStateForTesting(isOn: true, macSharesAll: true)
+        XCTAssertEqual(fetchCount, 1)
+        XCTAssertEqual(view.instructions.text, "Updated after reconnect")
+    }
+
+    func testPartialThreadOnlyModelPayloadBindsToThreadRole() {
+        let projectID = UUID()
+        let threadOnly = RemoteProjectSettings(
+            instructions: "",
+            most: 4_000,
+            models: [
+                RemoteOption(id: "thread.codex", name: "Threads", kind: "model", value: "gpt-5",
+                             choices: [RemoteOption.Choice(value: "", name: "Automatic"), RemoteOption.Choice(value: "gpt-5", name: "GPT-5")]),
+            ],
+            usesCustomModels: true,
+            modelEfforts: [
+                "thread.codex": RemoteOption(id: "thread.codex", name: "Effort", kind: "thought_level", value: "high",
+                                             choices: [RemoteOption.Choice(value: "", name: "Default"), RemoteOption.Choice(value: "high", name: "High")],
+                                             line: "gpt-5"),
+            ]
+        )
+        let link = RemoteMachineLink(machine: RemoteMachine(id: UUID(), name: "Mac mini", host: "mini.example"))
+        link.seedProjectSettingsForTesting(project: projectID, name: "Aere", settings: threadOnly, isOn: true)
+
+        let card = RemoteProjectSettingsCard(project: projectID, link: link, section: .general)
+        card.frame = NSRect(x: 0, y: 0, width: 880, height: 680)
+        card.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(card.modelsView.rows.count, 2, "Only summary + Threads row should appear when Coordinator is absent")
+        XCTAssertEqual(card.modelsView.buttons[0].title, "", "Coordinator slot stays empty and hidden")
+        XCTAssertFalse(card.modelsView.buttons[0].isEnabled)
+        XCTAssertEqual(card.modelsView.buttons[1].title, "GPT-5")
+        XCTAssertTrue(card.modelsView.buttons[1].isEnabled)
+        XCTAssertEqual(card.modelsView.effortButtons[1].title, "High")
+        XCTAssertFalse(card.modelsView.effortButtons[1].isHidden)
+    }
+
+    func testSettingsParityReadOnlyAffordancesAndBackingRowLifetime() {
+        let projectID = UUID()
+        let link = RemoteMachineLink(machine: RemoteMachine(id: UUID(), name: "Mac mini", host: "mini.example"))
+        var withoutFolders = makeSettings()
+        withoutFolders.folders = nil
+        link.seedProjectSettingsForTesting(project: projectID, name: "Aere", settings: withoutFolders, isOn: true)
+
+        let view = RemoteContextView(frame: NSRect(x: 0, y: 0, width: 480, height: 700))
+        view.show(machine: link.id, project: projectID, link: link)
+        let addTitles = view.addMenu().items.map(\.title)
+        XCTAssertFalse(addTitles.contains("Folder\u{2026}"), "Add Folder is hidden when optional folders payload is absent")
+
+        // Online list row retains backing row across rebuilds and exposes Options button.
+        link.seedProjectSettingsForTesting(project: projectID, name: "Aere", settings: makeSettings(), isOn: true)
+        view.show(machine: link.id, project: projectID, link: link)
+        let firstRow = view.listRows.first
+        XCTAssertNotNil(firstRow)
+        XCTAssertEqual(view.testBackingRowCount, 2)
+        XCTAssertFalse(firstRow?.moreButton.isHidden ?? true)
+        XCTAssertNotNil(firstRow?.itemMenu?().build(), "Backing row menu stays alive after rebuild")
+
+        // Offline list rows hide empty Options button.
+        link.setStateForTesting(isOn: false)
+        view.show(machine: link.id, project: projectID, link: link)
+        XCTAssertTrue(view.listRows.allSatisfy(\.moreButton.isHidden), "Read-only rows hide empty Options buttons")
+
+        // Settings card hides explaining subtitle, disables unwired icon button, and invalidates cleanly.
+        let card = RemoteProjectSettingsCard(project: projectID, link: link, section: .general)
+        var didCancel = false
+        card.onCancel = { didCancel = true }
+        XCTAssertEqual(card.nameBlock.aboutLabel.stringValue, "")
+        XCTAssertFalse(card.nameBlock.iconButton.isEnabled)
+        card.invalidate()
+        XCTAssertTrue(didCancel)
+        XCTAssertTrue(card.addFolderButton.isHidden)
+
+        // Switching to an older host clears backing rows.
+        let oldLink = RemoteMachineLink(machine: RemoteMachine(id: UUID(), name: "Old Mac", host: "old.example"))
+        view.show(machine: oldLink.id, project: UUID(), link: oldLink)
+        XCTAssertTrue(view.listRows.isEmpty)
+        XCTAssertEqual(view.testBackingRowCount, 0)
     }
 
     func testRemoteContextFormattingCoversAgentItemsAndModels() {
