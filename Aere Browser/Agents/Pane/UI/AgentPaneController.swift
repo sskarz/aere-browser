@@ -2694,15 +2694,16 @@ final class AgentPaneController {
     }
 
     private func sameTurnArtifactID(in chat: AgentPaneChat) -> UUID? {
-        for entry in chat.entries.reversed() {
-            if AgentPaneChat.startsTurn(entry) { return nil }
-            guard case .card(let row) = entry.kind,
-                  case .artifact(let artifact) = row.kind,
-                  artifact.state != .refused,
-                  let id = artifact.artifact else { continue }
-            return id
-        }
-        return nil
+        AgentQuestionReferences.sameTurnArtifactID(
+            in: chat.entries,
+            startsTurn: AgentPaneChat.startsTurn,
+            artifactID: { entry in
+                guard case .card(let row) = entry.kind,
+                      case .artifact(let artifact) = row.kind,
+                      artifact.state != .refused else { return nil }
+                return artifact.artifact
+            }
+        )
     }
 
     private func questionArtifact(for question: AgentChatQuestion, in chat: AgentPaneChat) -> AgentQuestionArtifact? {

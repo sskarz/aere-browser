@@ -393,4 +393,122 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         let cleaned = await waitUntil(timeout: 3) { store.fileCacheKeyCount(for: self.artifactID) == 0 }
         XCTAssertTrue(cleaned, "NSCacheDelegate eviction must clear stale file-cache keys")
     }
+
+    func testLateHereResponseDoesNotOverwriteNewerDeletionOrClearNewerInFlight() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
+        let png = makePNG()
+        var pending: [CheckedContinuation<RemoteArtifact, Never>?] = []
+        var requestCount = 0
+
+        store.fetchOverride = { _, _ in
+            requestCount += 1
+            return await withCheckedContinuation { continuation in
+                pending.append(continuation)
+            }
+        }
+
+        func resume(_ index: Int, with reply: RemoteArtifact) {
+            guard pending.indices.contains(index), let continuation = pending[index] else {
+                return XCTFail("Continuation \(index) missing or already resumed")
+            }
+            pending[index] = nil
+            continuation.resume(returning: reply)
+        }
+
+        func resumeAllPending() {
+            for index in pending.indices {
+                if let continuation = pending[index] {
+                    pending[index] = nil
+                    continuation.resume(returning: RemoteArtifact(.later))
+                }
+            }
+        }
+
+        // Start refresh #1 (will return stale .here later) and refresh #2 (will report .gone first).
+        let first = Task { await store.fetchInfo(artifactID, in: project, force: true) }
+        let waitedFirst = await waitUntil(timeout: 2) { pending.count == 1 }
+        guard waitedFirst else {
+            resumeAllPending()
+            return XCTFail("Timed out waiting for refresh #1")
+        }
+        XCTAssertTrue(store.isInfoInFlight(artifactID))
+
+        let second = Task { await store.fetchInfo(artifactID, in: project, force: true) }
+        let waitedSecond = await waitUntil(timeout: 2) { pending.count == 2 }
+        guard waitedSecond else {
+            resumeAllPending()
+            return XCTFail("Timed out waiting for refresh #2")
+        }
+        XCTAssertTrue(store.isInfoInFlight(artifactID))
+
+        // Deliver newer deletion (#2) first.
+        resume(1, with: RemoteArtifact(.gone))
+        let secondReply = await second.value
+        XCTAssertNil(secondReply)
+        XCTAssertTrue(store.isGone(artifactID))
+        XCTAssertNil(store.metadata[artifactID])
+        XCTAssertNil(store.thumbnailData(for: artifactID))
+        XCTAssertFalse(store.isInfoInFlight(artifactID))
+
+        // Start refresh #3 so we also verify stale #1 cannot clear #3's in-flight marker.
+        let third = Task { await store.fetchInfo(artifactID, in: project, force: true) }
+        let waitedThird = await waitUntil(timeout: 2) { pending.count == 3 }
+        guard waitedThird else {
+            resumeAllPending()
+            return XCTFail("Timed out waiting for refresh #3")
+        }
+        XCTAssertTrue(store.isInfoInFlight(artifactID))
+
+        // Deliver stale .here (#1) after newer deletion (#2). Both gone state and cache must survive,
+        // and #3 must remain marked in-flight.
+        var stale = RemoteArtifact(.here)
+        stale.title = "Stale title"
+        stale.kind = "page"
+        stale.version = 1
+        stale.picture = png
+        resume(0, with: stale)
+        let firstReply = await first.value
+        XCTAssertNil(firstReply)
+        XCTAssertTrue(store.isGone(artifactID))
+        XCTAssertNil(store.metadata[artifactID])
+        XCTAssertNil(store.thumbnailData(for: artifactID))
+        XCTAssertNil(store.artifactModel(artifactID))
+        XCTAssertTrue(store.isInfoInFlight(artifactID), "stale completion must not clear a newer refresh's in-flight marker")
+
+        // Confirm out-of-order .here versions also keep the newer response.
+        var v2 = RemoteArtifact(.here)
+        v2.title = "Newer v2"
+        v2.kind = "page"
+        v2.version = 2
+        resume(2, with: v2)
+        let thirdReply = await third.value
+        XCTAssertEqual(thirdReply?.title, "Newer v2")
+        XCTAssertEqual(store.metadata[artifactID]?.version, 2)
+        XCTAssertFalse(store.isInfoInFlight(artifactID))
+        XCTAssertEqual(requestCount, 3)
+
+        // Start v1 refresh, start v3 refresh, finish v3 then v1 -> v3 survives.
+        let older = Task { await store.fetchInfo(artifactID, in: project, force: true) }
+        let waitedOlder = await waitUntil(timeout: 2) { pending.count == 4 }
+        guard waitedOlder else {
+            resumeAllPending()
+            return XCTFail("Timed out waiting for older refresh")
+        }
+        let newer = Task { await store.fetchInfo(artifactID, in: project, force: true) }
+        let waitedNewer = await waitUntil(timeout: 2) { pending.count == 5 }
+        guard waitedNewer else {
+            resumeAllPending()
+            return XCTFail("Timed out waiting for newer refresh")
+        }
+        var v3 = RemoteArtifact(.here)
+        v3.title = "Newest v3"
+        v3.kind = "page"
+        v3.version = 3
+        resume(4, with: v3)
+        _ = await newer.value
+        resume(3, with: stale)
+        _ = await older.value
+        XCTAssertEqual(store.metadata[artifactID]?.title, "Newest v3")
+        XCTAssertEqual(store.metadata[artifactID]?.version, 3)
+    }
 }

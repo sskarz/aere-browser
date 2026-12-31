@@ -120,4 +120,54 @@ final class CapturePreviewFitUnitTests: AereUnitTestCase {
         XCTAssertGreaterThan(top.redComponent, 0.9, "Top is red: \(top)")
         XCTAssertGreaterThan(bottom.blueComponent, 0.9, "Bottom is blue (not cut): \(bottom)")
     }
+
+    func testCaptureOverlaySurvivesTransientNilTargetDuringInitialLayout() async {
+        let overlay = CaptureOverlayView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        var rect: NSRect?
+        var cancelled: [CaptureCancelReason] = []
+        overlay.target = { rect }
+        overlay.onCancel = { cancelled.append($0) }
+
+        overlay.needsLayout = true
+        overlay.layoutSubtreeIfNeeded()
+        XCTAssertTrue(cancelled.isEmpty, "initial synchronous layout must not self-cancel immediately")
+
+        // Target becomes valid before the deferred recheck runs.
+        rect = NSRect(x: 0, y: 0, width: 400, height: 300)
+        let rechecked = await waitUntil(timeout: 2) { overlay.targetRecheckCount == 1 }
+        XCTAssertTrue(rechecked, "deferred nil-target recheck must complete")
+        XCTAssertTrue(cancelled.isEmpty, "transient nil target during initial mount must survive")
+    }
+
+    func testCaptureOverlayCancelsOnPersistentNilTargetBeforeFirstNonNil() async {
+        let overlay = CaptureOverlayView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        var cancelled: [CaptureCancelReason] = []
+        overlay.target = { nil }
+        overlay.onCancel = { cancelled.append($0) }
+
+        overlay.needsLayout = true
+        overlay.layoutSubtreeIfNeeded()
+        let didCancel = await waitUntil(timeout: 2) { !cancelled.isEmpty }
+        XCTAssertTrue(didCancel, "persistent nil target before any non-nil observation must still cancel")
+        XCTAssertEqual(cancelled, [.overlayNilTarget])
+    }
+
+    func testCaptureOverlayCancelsWhenTargetIsLostAfterNonNilObservation() async {
+        let overlay = CaptureOverlayView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        var rect: NSRect? = NSRect(x: 0, y: 0, width: 400, height: 300)
+        var cancelled: [CaptureCancelReason] = []
+        overlay.target = { rect }
+        overlay.onCancel = { cancelled.append($0) }
+
+        overlay.needsLayout = true
+        overlay.layoutSubtreeIfNeeded()
+        XCTAssertTrue(cancelled.isEmpty)
+
+        rect = nil
+        overlay.needsLayout = true
+        overlay.layoutSubtreeIfNeeded()
+        let didCancel = await waitUntil(timeout: 2) { !cancelled.isEmpty }
+        XCTAssertTrue(didCancel)
+        XCTAssertEqual(cancelled, [.overlayNilTarget])
+    }
 }

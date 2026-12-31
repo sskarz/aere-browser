@@ -1033,7 +1033,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard let profile = currentProfile else { return false }
         commandBar.dismiss()
         // (M14 Capture QA) A region picker over the page under the Peek would veil and capture a page the Peek hides.
-        cancelCapture()
+        cancelCapture(reason: .newPeek)
         let tab = engine.makeTab(url: url, profile: profile.tabProfile, spaceID: currentSpaceID)
         let session = PeekSession(tab: tab, sourceItemID: itemID ?? selectedItemID)
         tab.host = session
@@ -1100,7 +1100,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             return true
         }
         // (M14 Capture) The region picker, then its result card, close before anything else.
-        if cancelCapture() { return true }
+        if cancelCapture(reason: .escape) { return true }
         if dismissCaptureCard() { return true }
         // (M12c) Password suggestions under a page field close first (the page keeps its focus).
         if let layer = PasswordSuggestionsLayer.visible(in: window) {

@@ -45,7 +45,7 @@ extension CaptureE2ETests {
         let browser = try browser
         let (_, webView) = try await openCapturePage("/capture/near")
         let up = await openPicker(in: browser, window: window)
-        XCTAssertTrue(up, "The picker opens (outcome \(String(describing: browser.capture.lastOutcome)), url \(String(describing: webView.url)), picks \(browser.capture.pickCount), first responder \(String(describing: window.firstResponder)))")
+        XCTAssertTrue(up, "The picker opens (outcome \(String(describing: browser.capture.lastOutcome)), cancelReason \(String(describing: browser.capture.lastCancelReason)), url \(String(describing: webView.url)), picks \(browser.capture.pickCount), first responder \(String(describing: window.firstResponder)))")
         let overlay = try XCTUnwrap(browser.capture.overlay)
         let card = try await elementBox("card", in: webView)
         let photo = try await elementBox("photo", in: webView)

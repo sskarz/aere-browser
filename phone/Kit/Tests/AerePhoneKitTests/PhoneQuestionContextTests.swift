@@ -56,7 +56,7 @@ final class PhoneQuestionContextTests: XCTestCase {
         _ = chatID
     }
 
-    func testSameTurnArtifactIDMatchesMacParityAndRespectsTurnBoundary() {
+    func testSameTurnArtifactIDWiresRemoteEntryCardAnswersAndRefusedState() {
         func artifactEntry(id: Int, artifactID: UUID?, state: String, handle: String = "a1") -> RemoteEntry {
             var entry = RemoteEntry(id: id, kind: "card", text: "Artifact")
             let idJSON = artifactID.map { "\"\($0.uuidString)\"" } ?? "null"

@@ -1161,10 +1161,9 @@ final class DownloadCenter: NSObject {
         return false
     }
 
-    /// Drops every download that isn't running from the list (files stay on disk); `matching` limits it to the
-    /// items a window lists.
-    func clearInactive(matching: (DownloadItem) -> Bool = { _ in true }) {
-        letGo(Set(takeOff(items.filter(matching))))
+    /// Drops every download that isn't running from the list (files stay on disk).
+    func clearInactive() {
+        letGo(Set(takeOff(items)))
     }
 
     /// Its downloads leave the list.

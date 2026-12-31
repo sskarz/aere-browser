@@ -163,4 +163,31 @@ final class AgentQuestionReferencesUnitTests: XCTestCase {
         XCTAssertFalse(AgentQuestionText.overflowsTwoLines(fullHeight: 44.5, clampedHeight: 44))
         XCTAssertFalse(AgentQuestionText.overflowsTwoLines(fullHeight: 44, clampedHeight: 0))
     }
+
+    func testSameTurnArtifactIDRespectsTurnBoundaryAndSkipsNilEntries() {
+        struct Entry {
+            var startsTurn = false
+            var artifactID: UUID?
+        }
+
+        // Empty list returns nil.
+        XCTAssertNil(AgentQuestionReferences.sameTurnArtifactID(in: [Entry](), startsTurn: \.startsTurn, artifactID: \.artifactID))
+
+        // Returns latest non-nil artifact in current turn.
+        let earlier = [Entry(startsTurn: true), Entry(artifactID: a1.id), Entry(startsTurn: true), Entry(artifactID: a2.id), Entry(artifactID: a3.id), Entry()]
+        XCTAssertEqual(AgentQuestionReferences.sameTurnArtifactID(in: earlier, startsTurn: \.startsTurn, artifactID: \.artifactID), a3.id)
+
+        // Stops at turn boundary and does not leak earlier turn's artifact.
+        let crossed = [Entry(startsTurn: true), Entry(artifactID: a1.id), Entry(startsTurn: true), Entry(artifactID: nil)]
+        XCTAssertNil(AgentQuestionReferences.sameTurnArtifactID(in: crossed, startsTurn: \.startsTurn, artifactID: \.artifactID))
+
+        // Non-turn-starting entries (e.g. card answers) after the artifact do not hide it.
+        let afterAnswer = [Entry(startsTurn: true), Entry(artifactID: a2.id), Entry(startsTurn: false)]
+        XCTAssertEqual(AgentQuestionReferences.sameTurnArtifactID(in: afterAnswer, startsTurn: \.startsTurn, artifactID: \.artifactID), a2.id)
+
+        // Explicit missing prose handle still suppresses a valid same-turn fallback.
+        let fallbackID = AgentQuestionReferences.sameTurnArtifactID(in: afterAnswer, startsTurn: \.startsTurn, artifactID: \.artifactID)
+        let missing = AgentChatQuestion(text: "Compare with a99?", options: [.init(label: "Yes")])
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: missing, in: [a1, a2], fallbackID: fallbackID))
+    }
 }
