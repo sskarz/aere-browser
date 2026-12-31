@@ -93,7 +93,7 @@ enum RemoteHostUsage {
     private static func askNext(_ profile: UUID) async {
         while !toAsk.isEmpty {
             let choice = toAsk.removeFirst()
-            if RemoteHost.shared.connections.contains(where: \.isPhone) { await ask(choice, profile: profile) }
+            if !RemoteHost.shared.connections.isEmpty { await ask(choice, profile: profile) }
             asking.remove(choice.kind)
             say()
         }

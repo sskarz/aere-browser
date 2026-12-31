@@ -46,19 +46,24 @@ enum RemoteHostNotes {
         find(file, of: owner).map { ProjectMemoryStore.body(of: $0.text).trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
-    /// Nil: done. Otherwise why not.
-    static func change(_ change: RemoteNoteChange) -> String? {
+    /// Nil: done. Otherwise why not. Desktop Macs may edit project notes, while the global host memory switch
+    /// and profile-level notes stay phone-only.
+    static func change(_ change: RemoteNoteChange, isPhone: Bool = true) -> String? {
         switch change {
         case .remember(let on):
+            guard isPhone else { return RemotePhoneLimits.onlyOnTheMac }
             AereSettings.shared.setAgentsRemember(on)
             return nil
         case .save(let owner, let file, let name, let text, let was):
+            guard isPhone || !owners.contains(where: { $0.id == owner }) else { return RemotePhoneLimits.onlyOnTheMac }
             return save(name, text, as: file, of: owner, was: was)
         case .delete(let owner, let file):
+            guard isPhone || !owners.contains(where: { $0.id == owner }) else { return RemotePhoneLimits.onlyOnTheMac }
             // Deleted here already: that is what was asked.
             guard let found = find(file, of: owner) else { return nil }
             return end(ProjectMemoryStore.delete(found.note.file, by: .person, in: found.root), owner)
         case .putBack(let owner, let file):
+            guard isPhone || !owners.contains(where: { $0.id == owner }) else { return RemotePhoneLimits.onlyOnTheMac }
             guard let root = root(of: owner), isNote(file) else { return gone }
             guard ProjectMemoryStore.note(file, in: root) == nil else { return nil }
             guard let kept = ProjectMemoryStore.versions(of: file, in: root).first else { return gone }

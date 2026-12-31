@@ -91,6 +91,14 @@ final class RemoteWireUnitTests: XCTestCase {
         XCTAssertFalse(String(decoding: RemoteWire.line(RemoteRequest.option(id: "1", chat: chat, option: "mode", value: "plan")), as: UTF8.self).contains("isSure"), "and an older Mac hears nothing new")
     }
 
+    /// Bug class: an older host omits `macSharesAll`; newer clients decode nil cleanly without breaking.
+    func testMacSharesAllIsOptionalAndRoundTrips() {
+        let older = Data(#"{"projects":[]}"#.utf8)
+        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: older)?.macSharesAll)
+        let newer = RemoteProjects([], macSharesAll: true)
+        XCTAssertEqual(RemoteWire.read(RemoteProjects.self, from: RemoteWire.line(newer))?.macSharesAll, true)
+    }
+
     func testWhatANewerAereSaysIsSkippedNotAnError() {
         XCTAssertNil(RemoteWire.read(RemoteRequest.self, from: Data(#"{"dance":{"id":"1"}}"#.utf8)))
         let line = Data(#"{"n":4,"event":{"fireworks":{"count":3}}}"#.utf8)

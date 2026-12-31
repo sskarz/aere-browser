@@ -95,7 +95,9 @@ extension AgentPaneUnitTests {
         let model = option("model", "model", (0..<400).map { "m\($0)" }), mode = option("mode", "mode", ["default", "plan", "bypass"])
         let offered = RemoteHostOptions.wire([model, mode, option("effort", "thought_level", ["low", "high"]), option("allow_all", "permissions", ["off", "on"]),
                                               option("allow", nil, [], isBoolean: true), option("mode2", "mode", ["x"])], of: .copilot)
-        XCTAssertEqual(offered.map(\.id), ["model", "mode", "effort"])
+        XCTAssertEqual(offered.map(\.id), ["model", "mode", "effort", "allow_all", "allow", "mode2"])
+        XCTAssertEqual(offered.map(\.kind), ["model", "mode", "thought_level", "permissions", "option", "option"])
+        XCTAssertEqual(offered.first(where: { $0.id == "allow" })?.isBoolean, true)
         XCTAssertEqual(offered[0].choices.count, RemoteOption.maxChoices)
         XCTAssertEqual(offered[1].choices.filter { $0.onlyThere == true }.map(\.value), ["bypass"])
         func problem(_ picks: [String: String], isSure: Bool = false, in offered: [RemoteOption]) -> String? { RemoteHostOptions.problem(with: picks, isSure: isSure, in: offered, agent: "Copilot") }
