@@ -1481,7 +1481,10 @@ final class AereAppController {
         addresses = nil
         engine.addresses = nil
         // (M12c) Removing the session's storage removes its test password store too.
-        if removeStorage && wasUITesting { InMemoryPasswordStore.discard(storageID: previousStorageID) }
+        if removeStorage && wasUITesting {
+            InMemoryPasswordStore.discard(storageID: previousStorageID)
+            PasswordHealthKey.discard(storageID: previousStorageID)
+        }
         contentServices?.shutDown()
         contentServices = nil
         aiService.shutDown()

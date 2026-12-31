@@ -120,13 +120,116 @@ final class ExtensionUpdater {
         var failedCount: Int = 0
     }
 
+    struct ProfileCheckOutcome: Sendable, Equatable {
+        var result = UpdateCheckResult()
+        var firstError: String?
+    }
+
+    /// Coordinates in-flight update checks per profile: concurrent requests for the same profile coalesce onto one
+    /// task, while a request for a different profile runs its own check and gets its own result. `checkAll` reuses any
+    /// profile check already in flight and runs the rest, aggregating counts and the first error.
+    @MainActor
+    final class ProfileCheckCoordinator {
+        private struct ActiveCheck {
+            let token: UUID
+            let task: Task<ProfileCheckOutcome, Never>
+        }
+
+        private var activeProfileChecks: [UUID: ActiveCheck] = [:]
+        private var activeAllCheckCount = 0
+        private var generation = 0
+        private let onCheckingChanged: (@MainActor (Bool) -> Void)?
+        private let onBeginOperation: (@MainActor () -> Void)?
+        private let onEndOperation: (@MainActor () -> Void)?
+
+        private(set) var isChecking = false
+
+        init(onCheckingChanged: (@MainActor (Bool) -> Void)? = nil,
+             onBeginOperation: (@MainActor () -> Void)? = nil,
+             onEndOperation: (@MainActor () -> Void)? = nil) {
+            self.onCheckingChanged = onCheckingChanged
+            self.onBeginOperation = onBeginOperation
+            self.onEndOperation = onEndOperation
+        }
+
+        func check(profileID: UUID, run: @escaping @MainActor () async -> ProfileCheckOutcome) async -> ProfileCheckOutcome {
+            if let existing = activeProfileChecks[profileID] {
+                return await existing.task.value
+            }
+            let token = UUID()
+            onBeginOperation?()
+            let task = Task<ProfileCheckOutcome, Never> { [weak self] in
+                let outcome = await run()
+                if let self {
+                    if self.activeProfileChecks[profileID]?.token == token {
+                        self.activeProfileChecks.removeValue(forKey: profileID)
+                    }
+                    self.syncCheckingState()
+                    self.onEndOperation?()
+                }
+                return outcome
+            }
+            activeProfileChecks[profileID] = ActiveCheck(token: token, task: task)
+            syncCheckingState()
+            return await task.value
+        }
+
+        func checkAll(profileIDs: [UUID],
+                      run: @escaping @MainActor (UUID) async -> ProfileCheckOutcome,
+                      onFinish: (@MainActor (ProfileCheckOutcome) -> Void)? = nil) async -> ProfileCheckOutcome {
+            let generation = self.generation
+            let begin = onBeginOperation
+            let end = onEndOperation
+            activeAllCheckCount += 1
+            syncCheckingState()
+            begin?()
+            var total = ProfileCheckOutcome()
+            for profileID in profileIDs {
+                if Task.isCancelled { break }
+                let outcome = await check(profileID: profileID) {
+                    await run(profileID)
+                }
+                total.result.checkedCount += outcome.result.checkedCount
+                total.result.updatedCount += outcome.result.updatedCount
+                total.result.failedCount += outcome.result.failedCount
+                if total.firstError == nil {
+                    total.firstError = outcome.firstError
+                }
+            }
+            if self.generation == generation {
+                activeAllCheckCount = max(0, activeAllCheckCount - 1)
+                // Record the combined outcome and clear `isChecking` before `end()` posts the UI reload notification.
+                onFinish?(total)
+                syncCheckingState()
+            }
+            end?()
+            return total
+        }
+
+        func cancelAll() {
+            generation &+= 1
+            let tasks = activeProfileChecks.values.map(\.task)
+            activeProfileChecks.removeAll()
+            activeAllCheckCount = 0
+            syncCheckingState()
+            for task in tasks { task.cancel() }
+        }
+
+        private func syncCheckingState() {
+            let next = activeAllCheckCount > 0 || !activeProfileChecks.isEmpty
+            guard next != isChecking else { return }
+            isChecking = next
+            onCheckingChanged?(next)
+        }
+    }
+
     static let defaultCheckInterval: TimeInterval = 6 * 60 * 60
     static let initialCheckDelay: TimeInterval = 60
 
     private weak var manager: ExtensionManager?
     private let isTesting: Bool
     private var schedulerTask: Task<Void, Never>?
-    private var activeCheckTask: Task<UpdateCheckResult, Never>?
+    private var checkCoordinator: ProfileCheckCoordinator!
 
     private(set) var isCheckingForUpdates = false
     private(set) var lastUpdateCheckSummary: String?
@@ -135,14 +238,24 @@ final class ExtensionUpdater {
     init(manager: ExtensionManager, isTesting: Bool) {
         self.manager = manager
         self.isTesting = isTesting
+        self.checkCoordinator = ProfileCheckCoordinator(
+            onCheckingChanged: { [weak self] checking in
+                self?.isCheckingForUpdates = checking
+            },
+            onBeginOperation: { [weak manager] in
+                manager?.beginExternalOperation()
+            },
+            onEndOperation: { [weak manager] in
+                manager?.endExternalOperation()
+            }
+        )
         startSchedulerIfNeeded()
     }
 
     func shutDown() {
         schedulerTask?.cancel()
         schedulerTask = nil
-        activeCheckTask?.cancel()
-        activeCheckTask = nil
+        checkCoordinator.cancelAll()
         isCheckingForUpdates = false
     }
 
@@ -159,57 +272,60 @@ final class ExtensionUpdater {
 
     @discardableResult
     func checkForUpdates(profileID: UUID) async -> UpdateCheckResult {
-        await runCheck(profileID: profileID)
+        guard let manager else { return UpdateCheckResult() }
+        if !checkCoordinator.isChecking { lastError = nil }
+        let outcome = await checkCoordinator.check(profileID: profileID) { [weak self, weak manager] in
+            guard let self, let manager else { return ProfileCheckOutcome() }
+            let outcome = await self.performProfileCheck(profileID: profileID, manager: manager)
+            // Record before the coordinator clears checking state and calls `endExternalOperation()` (which posts
+            // the UI reload notification), so listeners always see the final summary as soon as the check finishes.
+            self.recordOutcome(outcome)
+            return outcome
+        }
+        return outcome.result
     }
 
     @discardableResult
     func checkForUpdatesAll() async -> UpdateCheckResult {
-        await runCheck(profileID: nil)
+        guard let manager else { return UpdateCheckResult() }
+        if !checkCoordinator.isChecking { lastError = nil }
+        var seen = Set<UUID>()
+        let profileIDs = (manager.workspace?.extensions.records ?? []).compactMap { record -> UUID? in
+            seen.insert(record.profileID).inserted ? record.profileID : nil
+        }
+        let outcome = await checkCoordinator.checkAll(profileIDs: profileIDs, run: { [weak self, weak manager] profileID in
+            guard let self, let manager else { return ProfileCheckOutcome() }
+            return await self.performProfileCheck(profileID: profileID, manager: manager)
+        }, onFinish: { [weak self] outcome in
+            self?.recordOutcome(outcome)
+        })
+        return outcome.result
     }
 
-    private func runCheck(profileID: UUID?) async -> UpdateCheckResult {
-        if let activeCheckTask {
-            return await activeCheckTask.value
-        }
-        guard let manager else { return UpdateCheckResult() }
-        isCheckingForUpdates = true
-        lastError = nil
-        manager.beginExternalOperation()
-        let task = Task<UpdateCheckResult, Never> { [weak self, weak manager] in
-            guard let self, let manager else { return UpdateCheckResult() }
-            let records: [ExtensionRecord]
-            if let profileID {
-                records = manager.workspace?.extensions.records(for: profileID) ?? []
-            } else {
-                records = manager.workspace?.extensions.records ?? []
-            }
-            var result = UpdateCheckResult()
-            var firstError: String?
-            for record in records {
-                if Task.isCancelled { break }
-                guard Self.isUpdatable(record) else { continue }
-                result.checkedCount += 1
-                do {
-                    if try await self.checkAndUpgrade(record, via: manager) {
-                        result.updatedCount += 1
-                    }
-                } catch {
-                    result.failedCount += 1
-                    if firstError == nil {
-                        firstError = "\(record.name): \(error.localizedDescription)"
-                    }
+    private func recordOutcome(_ outcome: ProfileCheckOutcome) {
+        lastError = outcome.firstError
+        lastUpdateCheckSummary = Self.formatSummary(outcome.result, error: outcome.firstError)
+    }
+
+    private func performProfileCheck(profileID: UUID, manager: ExtensionManager) async -> ProfileCheckOutcome {
+        let records = manager.workspace?.extensions.records(for: profileID) ?? []
+        var outcome = ProfileCheckOutcome()
+        for record in records {
+            if Task.isCancelled { break }
+            guard Self.isUpdatable(record) else { continue }
+            outcome.result.checkedCount += 1
+            do {
+                if try await checkAndUpgrade(record, via: manager) {
+                    outcome.result.updatedCount += 1
+                }
+            } catch {
+                outcome.result.failedCount += 1
+                if outcome.firstError == nil {
+                    outcome.firstError = "\(record.name): \(error.localizedDescription)"
                 }
             }
-            self.lastError = firstError
-            self.lastUpdateCheckSummary = Self.formatSummary(result, error: firstError)
-            return result
         }
-        activeCheckTask = task
-        let result = await task.value
-        activeCheckTask = nil
-        isCheckingForUpdates = false
-        manager.endExternalOperation()
-        return result
+        return outcome
     }
 
     /// Which records the store updater may touch. A record's `crxID` is only a store id when the store installed it:

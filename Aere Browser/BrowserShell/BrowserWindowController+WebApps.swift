@@ -41,7 +41,7 @@ extension BrowserWindowController {
                                 iconPNG: WebAppCenter.initialPNG(for: title), iconSource: .initial, siteIconPNG: nil,
                                 siteIconSource: nil, manifestURL: nil, notes: [])
         let card = WebAppCard(draft: quick, ready: false)
-        card.onChooseIcon = { center.chooseIconFile() }
+        card.onChooseIcon = { await center.chooseIconFile() }
         card.onCancel = { [weak self] in self?.dismissOverlay() }
         card.onAdd = { [weak self, weak card] draft, name in
             guard let self, let card else { return }
@@ -74,8 +74,22 @@ extension BrowserWindowController {
         let center = WebAppCenter.shared
         let profileID = currentSpace.profileID
         let card = WebAppsCard()
+        let loadMissingIcons = { [weak card] (records: [WebAppRecord]) in
+            let missing = records.filter { center.cachedIconImage(of: $0) == nil }
+            guard !missing.isEmpty else { return }
+            let task = Task { @MainActor [weak card] in
+                for record in missing {
+                    let image = await center.iconImage(of: record)
+                    guard let card, card.window != nil else { return }
+                    if let image { card.setIcon(image, for: record.id) }
+                }
+            }
+            center.trackIconWork(task)
+        }
         let reload = { [weak card] in
-            card?.reload(center.apps(of: profileID)) { center.iconImage(of: $0) }
+            let records = center.apps(of: profileID)
+            card?.reload(records) { center.cachedIconImage(of: $0) }
+            loadMissingIcons(records)
         }
         reload()
         card.onOpen = { id in center.open(id) }
@@ -84,9 +98,18 @@ extension BrowserWindowController {
             return renamed
         }
         card.onChangeIcon = { [weak card] id in
-            guard let png = center.chooseIconFile() else { return }
-            center.setIcon(id, png: png)
-            card?.reload(center.apps(of: profileID)) { center.iconImage(of: $0) ?? NSImage(data: png) }
+            guard let url = center.pickIconFileURL() else { return }
+            let token = center.beginIconPick(for: id)
+            let task = Task { @MainActor [weak card] in
+                let result = await Task.detached(priority: .userInitiated) { () -> (Data, NSImage?)? in
+                    guard let png = WebAppCenter.readAndDecodeChosenIcon(at: url) else { return nil }
+                    return (png, WebAppCenter.decodeDisplayImage(png))
+                }.value
+                guard center.isCurrentIconPick(token, for: id), let (png, image) = result else { return }
+                center.setIcon(id, png: png, image: image)
+                card?.setIcon(image, for: id)
+            }
+            center.trackIconWork(task)
         }
         card.onReveal = { id in center.revealLauncher(id) }
         card.onRemove = { id in
