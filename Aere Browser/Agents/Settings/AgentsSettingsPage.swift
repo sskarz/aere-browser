@@ -49,6 +49,7 @@ final class AgentsSettingsPageView: SettingsFormView {
 
     private(set) var enabledToggle: ScribbleToggle!
     let noteLabel = SettingsText.note("They browse only the sites you allow. What they read goes to their AI service.")
+    let projectDefaults = AgentsProjectDefaultsSection()
     let connect = AgentsConnectSection()
     /// Codex's ChatGPT sign-in, inside the Codex row of "Your agents".
     let accounts = AgentAccountsSectionView(frame: .zero)
@@ -75,7 +76,7 @@ final class AgentsSettingsPageView: SettingsFormView {
     /// What is under "More", for search while it is folded.
     static let moreWords = "Connect automatically · Running now · Activity log · Apps that connect without asking · Saved copies"
     private var sections: [AgentsSectionView] {
-        [connect, keys, browse, sites, remember, memory, profile, strict, pane, newChats, monitor, autoConnect, activeSessions, audit, allowedClients, copies]
+        [projectDefaults, connect, keys, browse, sites, remember, memory, profile, strict, pane, newChats, monitor, autoConnect, activeSessions, audit, allowedClients, copies]
     }
     private var mainGroups: [SettingsGroupView] = []
     /// The groups behind "More", in page order.
@@ -85,6 +86,7 @@ final class AgentsSettingsPageView: SettingsFormView {
     /// The notes, under theirs.
     private var notesBox: AgentsSectionBox!
     private var observer: NSObjectProtocol?
+    private var modelObservers: [NSObjectProtocol] = []
 
     /// Whether the sections under "More" are on the page (remembered across launches).
     private(set) var showsMore: Bool
@@ -142,6 +144,7 @@ final class AgentsSettingsPageView: SettingsFormView {
         mainGroups = [
             SettingsGroupView([SettingsRowView(rowID: "aere.settings.agents.enabled", label: "Let AI agents use Aere", notes: [noteLabel],
                                                controls: [enabledToggle])]),
+            SettingsGroupView("Projects", [projectDefaults]),
             SettingsGroupView("Your agents", accessory: connect.refreshButton, [AgentsSectionBox(connect, words: AereAgent.allCases.map(\.displayName) + ["ChatGPT plan", "Sign in"])]),
             SettingsGroupView("Your own keys", [AgentsSectionBox(keys, words: AgentKeyService.allCases.map(\.title) + ["API key", "Add a service"])]),
             permissions,
@@ -160,12 +163,23 @@ final class AgentsSettingsPageView: SettingsFormView {
                                                           queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        modelObservers = [AgentPaneOptionsMemory.didChange, ProjectModels.defaultsDidChange].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.projectDefaults.refresh()
+                    self?.connect.refreshModelPickers()
+                }
+            }
+        }
         refresh()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    isolated deinit { observer.map(NotificationCenter.default.removeObserver) }
+    isolated deinit {
+        observer.map(NotificationCenter.default.removeObserver)
+        modelObservers.forEach(NotificationCenter.default.removeObserver)
+    }
 
     /// Puts the main groups on the page, and the ones under "More" only while they are shown.
     private func placeSections() {
@@ -242,7 +256,10 @@ final class AgentsSettingsPageView: SettingsFormView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil { refresh() }
+        if window != nil {
+            refresh()
+            if AereSettings.shared.agentsEnabled { RemoteHostOptions.refreshStaleAgents() }
+        }
     }
 
     @objc private func enabledToggled() {

@@ -88,7 +88,7 @@ enum RemoteHostArtifacts {
         guard let version = AereArtifacts.version(artifact.latestVersion, of: artifact.id) else { return RemoteArtifact(.missing) }
         var out = RemoteArtifact(.here)
         (out.title, out.kind, out.version, out.file) = (artifact.title, artifact.kind.rawValue, version.version, version.entry)
-        func view(_ version: AereArtifactVersion) -> String { artifact.kind == .page ? version.entry : ArtifactRender.viewFile }
+        func view(_ version: AereArtifactVersion) -> String { ArtifactRender.viewFile }
         out.view = view(version)
         out.versions = AereArtifacts.versions(of: artifact.id).reversed().map {
             RemoteArtifactVersion(version: $0.version, by: $0.madeBy, note: $0.note, made: $0.createdAt, view: view($0), file: $0.entry, stamp: $0.sha256)
@@ -98,7 +98,7 @@ enum RemoteHostArtifacts {
             out.isTypedIn = true
             out.change = changes[artifact.id].flatMap { $0.sha == version.sha256 ? $0.change : nil }
         }
-        if artifact.kind.isDesign {
+        if artifact.kind.usesCanvas {
             await ArtifactComments.load(artifact.id)?.value
             out.comments = ArtifactDesignComments.shown(artifact.id)
             out.change = changes[artifact.id].flatMap { $0.sha == version.sha256 ? $0.change : nil }
@@ -191,7 +191,7 @@ enum RemoteHostArtifacts {
             case .change, .say: artifact.kind == .doc
             default: false
             }
-            guard artifact.kind.isDesign || isOfADoc else { return "That isn’t a design." }
+            guard artifact.kind.usesCanvas || isOfADoc else { return "That isn’t a design." }
             return await make(edit, on: artifact)
         }
         return nil

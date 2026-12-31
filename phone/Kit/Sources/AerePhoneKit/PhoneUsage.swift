@@ -13,8 +13,24 @@ extension RemoteUsage {
         public var id: String
         /// Over the first of a group.
         public var heading: String?
+        /// Pool name when multiple groups have multiple limits (kept on every row for compact horizontal layouts).
+        public var groupName: String?
         public var name: String
         public var meter: Meter
+
+        public init(id: String, heading: String? = nil, groupName: String? = nil, name: String, meter: Meter) {
+            self.id = id
+            self.heading = heading
+            self.groupName = groupName
+            self.name = name
+            self.meter = meter
+        }
+
+        /// Display and VoiceOver label preserving pool context when multiple groups exist.
+        public var qualifiedName: String {
+            guard let groupName, !groupName.isEmpty else { return name }
+            return "\(groupName) \u{B7} \(name)"
+        }
     }
 
     /// Several groups have more than one limit, as Antigravity's two families of models: their names are needed then.
@@ -28,7 +44,9 @@ extension RemoteUsage {
             group.meters.enumerated().map { index, meter in
                 // "Opus weekly" has one limit, called "Weekly limit" like the plan's own.
                 let isAlone = place > 0 && group.meters.count == 1
-                return Row(id: "\(group.id) \(meter.id)", heading: hasGroups && !isAlone && index == 0 ? group.name : nil, name: isAlone ? group.name ?? meter.name : meter.name, meter: meter)
+                let showHeading = hasGroups && !isAlone
+                let groupName = !isAlone && (hasGroups || (limits.count > 1 && limits.allSatisfy { $0.meters.count == 1 })) ? group.name : nil
+                return Row(id: "\(group.id) \(meter.id)", heading: index == 0 && showHeading ? group.name : nil, groupName: groupName, name: isAlone ? group.name ?? meter.name : meter.name, meter: meter)
             }
         }
     }

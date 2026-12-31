@@ -484,8 +484,8 @@
     root.classList.toggle('typing', !!typing);
     root.classList.toggle('far', it.zoom < 0.25);  // (names alone stand over small frames)
     percent.textContent = `${Math.round(it.zoom * 100)}%`;
-    for (const [name] of [['select'], ['text'], ['frame'], ['note'], ['pen']]) { const el = toolbar.querySelector(`[data-id="tool.${name}"]`); el.classList.toggle('on', it.tool === name); el.setAttribute('aria-pressed', String(it.tool === name)); el.hidden = (!it.canEdit && name !== 'select') || (it.design.isSlides && ['frame', 'note', 'pen'].includes(name)); }
-    toolbar.hidden = it.isPhone;
+    for (const [name] of [['select'], ['text'], ['frame'], ['note'], ['pen']]) { const el = toolbar.querySelector(`[data-id="tool.${name}"]`); el.classList.toggle('on', it.tool === name); el.setAttribute('aria-pressed', String(it.tool === name)); el.hidden = (it.mode === 'interact') || (!it.canEdit && name !== 'select') || (it.design.isSlides && ['frame', 'note', 'pen'].includes(name)); }
+    toolbar.hidden = it.isPhone || it.mode === 'interact';
     // (Where the panel leaves too little room beside it, it ends above the tools.)
     const isNarrow = !!it.inset && box.width - it.inset - it.strip() < 420;
     root.classList.toggle('narrow', isNarrow);
@@ -554,6 +554,7 @@
     tool: (name) => it.setTool(name), panel: (name) => it.openPanel(name), dropPick: it.dropPick, say: it.say, change: () => it.pick && it.described(),
     comments: (list) => { it.comments = list; it.draw(); }, openComment: (id) => { const frame = it.comments.find((comment) => comment.id === id)?.frame; if (frame) it.goTo(frame); it.openComment = id; it.draw(); },
     zoom: (by) => it.zoomAt(by),
+    setMode: it.setMode, setPage: it.setPage,
   };
 
   document.body.append(root);

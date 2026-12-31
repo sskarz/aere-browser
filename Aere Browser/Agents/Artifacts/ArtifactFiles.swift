@@ -27,8 +27,10 @@ nonisolated enum ArtifactKind: String, CaseIterable, Sendable, Codable {
 
     /// Drawn and changed on the canvas, a page for each frame or slide (`ArtifactDesign`).
     var isDesign: Bool { self == .design || self == .slides }
-    /// The person changes it right where it is shown (`ArtifactCanvas`): a design on its canvas, a doc by typing in it.
-    var isTypedIn: Bool { isDesign || self == .doc }
+    /// Opens on the unified pan/zoom canvas: designs, slides, and legacy single-file pages.
+    var usesCanvas: Bool { isDesign || self == .page }
+    /// The person changes it right where it is shown (`ArtifactCanvas`): a design or page on its canvas, a doc by typing in it.
+    var isTypedIn: Bool { usesCanvas || self == .doc }
 }
 
 /// (Agent experience PR C) The limits; each refusal names the one it hit.

@@ -147,7 +147,8 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         terminalButton.frame = NSRect(x: (panelButton.isHidden ? bounds.width - 14 : panelButton.frame.minX - 4) - 28, y: mid - 14, width: 28, height: 28)
         var right = terminalButton.frame.minX - 12
         if usageButton.hasUsage {
-            let w = usageButton.preferredWidth
+            usageButton.isCompact = right - usageButton.preferredWidth - (needsYouPill.isHidden ? 0 : needsYouPill.preferredWidth + 12) - pad - 38 < 180
+            let w = usageButton.isCompact ? AgentInkwellButton.compactWidth : usageButton.preferredWidth
             usageButton.frame = NSRect(x: right - w, y: mid - 12, width: w, height: 24)
             right = usageButton.frame.minX - 10
         }

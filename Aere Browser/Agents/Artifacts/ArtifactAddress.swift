@@ -15,6 +15,8 @@ nonisolated struct ArtifactAddress: Equatable, Sendable {
         case project(UUID)
         /// A project's name as an address spells it ("aere-site").
         case named(String)
+        /// An artifact on another Mac (`aere://artifact/remote/<machine>/<project>/<id>`).
+        case remote(machine: UUID, project: UUID)
     }
 
     enum Item: Equatable, Sendable {
@@ -34,6 +36,14 @@ nonisolated struct ArtifactAddress: Equatable, Sendable {
     init?(_ url: URL?) {
         guard let url, Self.isAere(url), url.host()?.lowercased() == "artifact", url.user == nil, url.port == nil else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }.map { $0.lowercased() }
+        if parts.count == 4, parts[0] == "remote",
+           let machine = UUID(uuidString: parts[1]),
+           let project = UUID(uuidString: parts[2]),
+           let artifact = UUID(uuidString: parts[3]) {
+            place = .remote(machine: machine, project: project)
+            item = .id(artifact)
+            return
+        }
         guard parts.count == 2 else { return nil }
         if parts[0] == "chats" {
             place = .chats
@@ -61,6 +71,7 @@ nonisolated struct ArtifactAddress: Equatable, Sendable {
 extension ArtifactAddress {
     /// The artifact the address names. One named by its id may be another profile's: the caller checks.
     func resolve(profileID: UUID) -> AereArtifact? {
+        if case .remote = place { return nil }
         switch item {
         case .id(let id):
             return AereArtifacts.artifact(id)
@@ -73,9 +84,16 @@ extension ArtifactAddress {
                 let projects = AereProjects.list(profileID: profileID) + AereProjects.list(profileID: profileID, archived: true)
                 guard let project = projects.first(where: { Self.slug($0.name) == slug }) else { return nil }
                 projectID = project.id
+            case .remote:
+                return nil
             }
             return AereArtifacts.artifact(named: "a\(number)", projectID: projectID, profileID: profileID)
         }
+    }
+
+    /// `aere://artifact/remote/<machine>/<project>/<id>` for an artifact on another Mac.
+    static func remoteURL(machine: UUID, project: UUID, artifact: UUID) -> URL {
+        URL(string: "\(scheme)://artifact/remote/\(machine.uuidString.lowercased())/\(project.uuidString.lowercased())/\(artifact.uuidString.lowercased())")!
     }
 
     /// "aere-site/a4", as the tab's toolbar shows it.

@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 import AppKit
+import WebKit
 import XCTest
 
 /// (Agent experience PR C) The artifact viewer beside a project's chat (mockup 13): its place and widths, the panel folding
@@ -84,5 +85,145 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(tab.state.title, "Pricing page · Aere Site")
         XCTAssertEqual(tab.viewer?.titleLabel.stringValue, "aere://artifact/aere-site/a1")
         XCTAssertNil(desk.viewer)
+    }
+
+    func testInteractiveDesignShowsPageTabsAndSwitchesPages() async throws {
+        _ = paneRig()
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectSpaces.resetForTests()
+                for id in Array(AereArtifacts.all.keys) { AereArtifacts.delete(id) }
+            }
+        }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-design-home-\(UUID().uuidString)", isDirectory: true)
+        ProjectSkill.homeOverride = home
+        addTeardownBlock {
+            ProjectSkill.homeOverride = nil
+            try? FileManager.default.removeItem(at: home)
+        }
+        let (controller, window) = try paneWindow()
+        let space = controller.currentSpace
+        let project = paneMakeProject(controller, space.id, folders: [], name: "Aere Site")
+        ProjectSides.set(.agents, for: space.id)
+        var frame = window.frame
+        frame.size.width = 1_440
+        window.setFrame(frame, display: true)
+        _ = try await paneCoordinator(controller, space.id)
+        let loaded = await waitUntil { AereArtifacts.isLoaded }
+        XCTAssertTrue(loaded)
+
+        let designJSON = """
+        {"pages":["Mac","iPhone","Rust"],"frames":[
+          {"id":"mac","name":"Mac Viewer","file":"screens/mac.html","width":920,"height":560,"x":0,"y":0,"page":"Mac"},
+          {"id":"iphone","name":"iPhone Canvas","file":"screens/iphone.html","width":390,"height":760,"x":0,"y":0,"page":"iPhone"},
+          {"id":"rust","name":"Rust App","file":"screens/rust.html","width":920,"height":560,"x":0,"y":0,"page":"Rust"}
+        ]}
+        """
+        func board(_ title: String, _ cssFile: String, _ jsFile: String) -> Data {
+            Data("""
+            <!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="\(cssFile)"></head><body>
+            <h1>\(title)</h1>
+            <button class="pill" id="btn">Try live control</button>
+            <div class="state" id="status">Waiting for local script…</div>
+            <script src="\(jsFile)"></script>
+            </body></html>
+            """.utf8)
+        }
+        func style(_ accent: String) -> Data {
+            Data(":root{--accent:\(accent)}body{margin:0;padding:32px;font:16px/1.4 -apple-system,sans-serif;background:#faf8f4;color:#171717}.pill{display:inline-block;padding:8px 14px;border-radius:999px;border:1.5px solid #171717;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}.state{margin-top:18px;padding:18px;border-radius:12px;border:1.5px solid #171717;background:#fff}".utf8)
+        }
+        func script(_ label: String) -> Data {
+            Data("""
+            document.getElementById('status').textContent='\(label) · nested asset loaded';
+            document.getElementById('btn').onclick=function(){this.textContent='Live JS clicked ✓';};
+            try{window.parent.postMessage({type:'aere-test-nested',label:'\(label)',status:document.getElementById('status').textContent,color:getComputedStyle(document.getElementById('btn')).backgroundColor},'*');}catch(e){}
+            """.utf8)
+        }
+        let files: [String: Data] = [
+            "design.json": Data(designJSON.utf8),
+            "screens/mac.html": board("Mac Viewer", "mac.css", "mac.js"),
+            "screens/mac.css": style("#2563eb"),
+            "screens/mac.js": script("Mac"),
+            "screens/iphone.html": board("iPhone Canvas", "iphone.css", "iphone.js"),
+            "screens/iphone.css": style("#16a34a"),
+            "screens/iphone.js": script("iPhone"),
+            "screens/rust.html": board("Rust App", "rust.css", "rust.js"),
+            "screens/rust.css": style("#ea580c"),
+            "screens/rust.js": script("Rust"),
+        ]
+        let maker = ArtifactMaker(profileID: space.profileID, projectID: project.id, chatKey: UUID(), label: "t1", agent: "codex")
+        let artifact = try await AereArtifacts.create(title: "Unified Canvas", kind: .design, summary: "",
+                                                      payload: ArtifactPayload(files: files, entry: "screens/mac.html"), by: maker)
+        controller.openArtifact(artifact.id)
+        window.layoutIfNeeded()
+        let viewer = try XCTUnwrap(controller.artifactViewer)
+        let ready = await waitUntil(timeout: 10) { viewer.surface.canvas?.isReady == true }
+        XCTAssertTrue(ready)
+
+        XCTAssertEqual(viewer.canvasMode, .interact)
+        XCTAssertEqual(viewer.designPages, ["Mac", "iPhone", "Rust"])
+        XCTAssertEqual(viewer.activeDesignPage, "Mac")
+        XCTAssertFalse(viewer.pageTabsView.isHidden)
+        XCTAssertEqual(viewer.modeToggle.frame.width, 204, accuracy: 0.5)
+
+        var macReady = false
+        var macSrcdoc = ""
+        for _ in 0..<80 {
+            let info = try? await viewer.surface.webView?.evaluateJavaScript("(() => { const f = document.querySelector('.fr[data-frame=\"mac\"] iframe'), p = document.querySelector('.fr[data-frame=\"mac\"]'); return { mode: document.querySelector('.cv')?.dataset.mode || '', sandbox: f?.getAttribute('sandbox') || '', loaded: f?.dataset.aereLoaded || '', away: !!p?.classList.contains('away'), srcdoc: f?.srcdoc || '' }; })()") as? [String: Any]
+            if (info?["mode"] as? String) == "interact"
+                && (info?["sandbox"] as? String) == "allow-scripts"
+                && (info?["loaded"] as? String) == "1"
+                && (info?["away"] as? Bool) == false {
+                macSrcdoc = info?["srcdoc"] as? String ?? ""
+                macReady = true
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(macReady, "Mac nested frame must commit and fire load in Interact mode")
+        XCTAssertTrue(macSrcdoc.contains("/screens/mac.html"), "nested board must keep its own base URL")
+        XCTAssertFalse(macSrcdoc.contains("cdn.jsdelivr.net"), "interactive CSP must block external CDNs")
+        XCTAssertTrue(macSrcdoc.contains("connect-src 'none'"), "interactive CSP must block fetch/XHR/WebSocket")
+        await paneSnapshot(window, "artifact-design-pages-mac")
+
+        // Install a test-only message listener before switching tabs so we observe real nested JS + CSS execution.
+        _ = try? await viewer.surface.webView?.evaluateJavaScript("window.__nestedMsgs = []; addEventListener('message', (e) => { if (e.data && e.data.type === 'aere-test-nested') window.__nestedMsgs.push(e.data); }); 1")
+
+        viewer.selectDesignPage("iPhone")
+        XCTAssertEqual(viewer.activeDesignPage, "iPhone")
+        var phoneReady = false
+        var phoneSrcdoc = ""
+        var phoneNestedMsg: [String: Any]?
+        for _ in 0..<80 {
+            let info = try? await viewer.surface.webView?.evaluateJavaScript("(() => { const m = document.querySelector('.fr[data-frame=\"mac\"]'), p = document.querySelector('.fr[data-frame=\"iphone\"]'), f = p?.querySelector('iframe'); return { macAway: !!m?.classList.contains('away'), phoneShown: !!p && !p.classList.contains('away'), sandbox: f?.getAttribute('sandbox') || '', loaded: f?.dataset.aereLoaded || '', srcdoc: f?.srcdoc || '', msgs: window.__nestedMsgs || [] }; })()") as? [String: Any]
+            let msgs = info?["msgs"] as? [[String: Any]] ?? []
+            if (info?["macAway"] as? Bool) == true
+                && (info?["phoneShown"] as? Bool) == true
+                && (info?["sandbox"] as? String) == "allow-scripts"
+                && (info?["loaded"] as? String) == "1",
+               let match = msgs.first(where: { ($0["label"] as? String) == "iPhone" }) {
+                phoneSrcdoc = info?["srcdoc"] as? String ?? ""
+                phoneNestedMsg = match
+                phoneReady = true
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(phoneReady, "iPhone nested frame must execute nested JS and report computed CSS without fixed sleep")
+        XCTAssertTrue(phoneSrcdoc.contains("/screens/iphone.html"), "iPhone nested board must keep its own base URL")
+        XCTAssertEqual(phoneNestedMsg?["status"] as? String, "iPhone · nested asset loaded")
+        XCTAssertEqual(phoneNestedMsg?["color"] as? String, "rgb(22, 163, 74)", "nested screens/iphone.css must apply inside srcdoc")
+        await paneSnapshot(window, "artifact-design-pages-iphone")
+
+        // In Edit mode, also confirm Mac's nested stylesheet applied directly via contentDocument.
+        viewer.selectDesignPage("Mac")
+        viewer.setCanvasMode(.edit)
+        var macCSSColor = ""
+        for _ in 0..<80 {
+            let color = try? await viewer.surface.webView?.evaluateJavaScript("(() => { const f = document.querySelector('.fr[data-frame=\"mac\"] iframe'), btn = f?.contentDocument?.getElementById('btn'); return btn ? getComputedStyle(btn).backgroundColor : ''; })()") as? String
+            if color == "rgb(37, 99, 235)" { macCSSColor = color ?? ""; break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(macCSSColor, "rgb(37, 99, 235)", "nested screens/mac.css must apply in Edit mode")
     }
 }
