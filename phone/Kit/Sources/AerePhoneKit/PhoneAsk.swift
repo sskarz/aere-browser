@@ -30,8 +30,33 @@ public struct PhoneAsk: Equatable, Sendable {
     public var isCut = false
     /// Structured, sanitized, pretty-formatted detail for UI rendering across iPhone and Duo.
     public var formattedDetail = PermissionDetailFormatter.FormattedDetail(kind: .empty)
+    public static let alwaysInProjectKind = "always_in_project"
+    public static let alwaysInProjectTitle = "Always allow in this project"
+
     /// Once first, then what allows it for good. Of a plan in the agent's order.
     public var allow: [RemoteAsk.Option] = []
+    /// Synthetic "Always allow in this project" option offered only when the Mac host explicitly advertises eligibility (`offersAlways == true`)
+    /// and this payload is whole, non-plan, non-question, non-held, non-machine, and carries an `allow_once` option.
+    public var alwaysInProject: RemoteAsk.Option?
+    /// `allow` options in display order, placing `alwaysInProject` right after the first `allow_once` (matching `AgentPanePermissionCard`).
+    public var allowButtons: [RemoteAsk.Option] {
+        guard let alwaysInProject else { return allow }
+        var result: [RemoteAsk.Option] = []
+        var inserted = false
+        for option in allow {
+            result.append(option)
+            if !inserted, option.kind == "allow_once" {
+                result.append(alwaysInProject)
+                inserted = true
+            }
+        }
+        if !inserted { result.append(alwaysInProject) }
+        return result
+    }
+    /// True when `optionID` is an affirmative answer offered by this card (`allow` or `alwaysInProject`).
+    public func allows(_ optionID: String) -> Bool {
+        allow.contains { $0.id == optionID } || alwaysInProject?.id == optionID
+    }
     /// All usable reject options (`reject_once` first, then `reject_always`), never dropping `decline`/`cancel`.
     public var denyOptions: [RemoteAsk.Option] = []
     public var deny: RemoteAsk.Option? { denyOptions.first }
@@ -41,6 +66,14 @@ public struct PhoneAsk: Equatable, Sendable {
     public var isHeld = false
     /// This answer allows more than this one time.
     public static func lasts(_ option: RemoteAsk.Option) -> Bool { option.kind != "allow_once" }
+    /// True when `option` is the Mac-scoped "Always allow in this project" action rather than a harness-wide `allow_always`.
+    public static func isAlwaysInProject(_ option: RemoteAsk.Option) -> Bool {
+        option.id == RemoteAsk.alwaysInProjectID && option.kind == alwaysInProjectKind
+    }
+    /// Builds the remote `.answer` request for tapping an option on `ask`.
+    public static func answerRequest(id: String, chat: UUID, ask: RemoteAsk, optionID: String?, words: [String]? = nil) -> RemoteRequest {
+        .answer(id: id, chat: chat, request: ask.id, option: optionID, words: words)
+    }
     /// Aere there asks whether the chat may work on this machine.
     public var machine: String?
     /// Something was left out of `allow`.
@@ -223,6 +256,18 @@ public struct PhoneAsk: Equatable, Sendable {
         let usable = ask.options.filter { RemotePhoneLimits.mayAnswer(kind: $0.kind) }
         let once = usable.filter { $0.kind == "allow_once" }, lasting = takesLasting ? usable.filter { $0.kind == "allow_always" } : []
         allow = isCut ? [] : ask.tool.plan != nil ? usable.filter { once.contains($0) || lasting.contains($0) } : once + lasting
+        let canOfferAlwaysInProject = ask.offersAlways == true
+            && !isCut
+            && ask.question == nil
+            && !isPlan
+            && ask.tool.plan == nil
+            && !isHeld
+            && ask.machine == nil
+            && !once.isEmpty
+            && !ask.options.contains { $0.id == RemoteAsk.alwaysInProjectID }
+        alwaysInProject = canOfferAlwaysInProject
+            ? RemoteAsk.Option(id: RemoteAsk.alwaysInProjectID, name: Self.alwaysInProjectTitle, kind: Self.alwaysInProjectKind)
+            : nil
         var seenDeny = Set<String>()
         denyOptions = (usable.filter { $0.kind == "reject_once" } + usable.filter { $0.kind == "reject_always" })
             .filter { seenDeny.insert($0.id).inserted }
