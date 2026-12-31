@@ -256,7 +256,10 @@ final class AgentsSettingsPageView: SettingsFormView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil { refresh() }
+        if window != nil {
+            refresh()
+            if AereSettings.shared.agentsEnabled { RemoteHostOptions.refreshStaleAgents() }
+        }
     }
 
     @objc private func enabledToggled() {

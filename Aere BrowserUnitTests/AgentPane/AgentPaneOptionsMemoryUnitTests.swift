@@ -153,4 +153,77 @@ final class AgentPaneOptionsMemoryUnitTests: XCTestCase {
         XCTAssertTrue(AgentPaneOptionsMemory.last(for: .opencode).isEmpty, "stale free-only model list is cleared")
         XCTAssertEqual(RemoteHostOptions.retryCount(for: .opencode), 0, "retry state resets for immediate re-probe")
     }
+
+    func testAllHarnessesInvalidateModelsEffortsPayAndRetriesOnSignInAndSignOut() {
+        defer {
+            AgentPaneSignInMemory.clear()
+            RemoteHostOptions.resetForTests()
+        }
+        AgentPaneSignInMemory.clear()
+        AgentPaneOptionsMemory.startFollowingSignIns()
+
+        let harnesses: [AgentPaneAgentKind] = [.claude, .codex, .antigravity, .opencode]
+        let modelWithEffort = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m1", choices: [
+            .init(value: "m1", name: "Model One", pay: AgentPay(.plan, "Pro"),
+                  supportedEfforts: [.init(value: "low", name: "Low"), .init(value: "high", name: "High")], defaultEffort: "high"),
+        ])
+        for kind in harnesses {
+            AgentPaneOptionsMemory.remember([modelWithEffort], for: kind)
+            RemoteHostOptions.recordRetryForTests(kind, times: 3, last: Date())
+            XCTAssertFalse(AgentPaneOptionsMemory.last(for: kind).isEmpty)
+            XCTAssertNotNil(AgentPaneOptionsMemory.effortOption(for: kind, model: "m1"))
+            XCTAssertNotNil(AgentPaneOptionsMemory.fetchedAt(for: kind))
+
+            // Sign out invalidates cache + efforts + pay + fetchedAt + retries.
+            AgentPaneSignInMemory.set(kind, needsSignIn: true)
+            XCTAssertTrue(AgentPaneOptionsMemory.last(for: kind).isEmpty, "\(kind) cleared on sign-out")
+            XCTAssertNil(AgentPaneOptionsMemory.effortOption(for: kind, model: "m1"), "\(kind) efforts cleared on sign-out")
+            XCTAssertNil(AgentPaneOptionsMemory.fetchedAt(for: kind), "\(kind) fetchedAt cleared on sign-out")
+            XCTAssertEqual(RemoteHostOptions.retryCount(for: kind), 0, "\(kind) retries reset on sign-out")
+
+            // Re-seed stale data and sign back in: invalidates again for immediate re-probe.
+            AgentPaneOptionsMemory.remember([modelWithEffort], for: kind)
+            RemoteHostOptions.recordRetryForTests(kind, times: 2, last: Date(), isSignedOut: true)
+            AgentPaneSignInMemory.set(kind, needsSignIn: false)
+            XCTAssertTrue(AgentPaneOptionsMemory.last(for: kind).isEmpty, "\(kind) cleared on sign-in")
+            XCTAssertNil(AgentPaneOptionsMemory.effortOption(for: kind, model: "m1"), "\(kind) efforts cleared on sign-in")
+            XCTAssertNil(AgentPaneOptionsMemory.fetchedAt(for: kind), "\(kind) fetchedAt cleared on sign-in")
+            XCTAssertEqual(RemoteHostOptions.retryCount(for: kind), 0, "\(kind) retries reset on sign-in")
+        }
+    }
+
+    func testFetchedAtTTLDetectsStalenessAndSkipsFreshOrSignedOutHarnesses() {
+        defer {
+            AgentPaneSignInMemory.clear()
+            RemoteHostOptions.resetForTests()
+        }
+        AgentPaneSignInMemory.clear()
+        let now = Date()
+        let harnesses: [AgentPaneAgentKind] = [.claude, .codex, .antigravity, .opencode]
+        for kind in harnesses {
+            AgentPaneOptionsMemory.remember(options, for: kind)
+            AgentPaneOptionsMemory.setFetchedAtForTests(now.addingTimeInterval(-60), for: kind)
+        }
+        XCTAssertTrue(RemoteHostOptions.staleKinds(from: harnesses, now: now).isEmpty, "all caches are fresh (< 5 min)")
+
+        // Pre-TTL cache (no fetchedAt) is treated as stale.
+        AgentPaneOptionsMemory.setFetchedAtForTests(nil, for: .claude)
+        // Older than TTL is stale.
+        AgentPaneOptionsMemory.setFetchedAtForTests(now.addingTimeInterval(-(AgentPaneOptionsMemory.defaultStaleAfter + 10)), for: .codex)
+        AgentPaneOptionsMemory.setFetchedAtForTests(now.addingTimeInterval(-(AgentPaneOptionsMemory.defaultStaleAfter + 10)), for: .opencode)
+        // Signed-out harness is skipped even when stale.
+        AgentPaneOptionsMemory.setFetchedAtForTests(now.addingTimeInterval(-(AgentPaneOptionsMemory.defaultStaleAfter + 10)), for: .antigravity)
+        AgentPaneSignInMemory.set(.antigravity, needsSignIn: true)
+
+        XCTAssertEqual(Set(RemoteHostOptions.staleKinds(from: harnesses, now: now)), [.claude, .codex, .opencode])
+
+        // Re-remembering the identical model list still refreshes fetchedAt so TTL stops re-probing.
+        AgentPaneOptionsMemory.remember(options, for: .codex)
+        XCTAssertFalse(AgentPaneOptionsMemory.isStale(for: .codex, now: now))
+
+        // In XCTest (asksInTests == false), silent refresh never spawns background probes.
+        RemoteHostOptions.asksInTests = false
+        RemoteHostOptions.refreshStaleAgents(now: now)
+        XCTAssertTrue(RemoteHostOptions.asking.isEmpty)
+    }
 }

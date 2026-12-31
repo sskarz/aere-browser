@@ -19,6 +19,11 @@ enum AgentPaneOptionsMemory {
 
     static func key(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.lastOptions.\(kind.rawValue)" }
     static func modelEffortsKey(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.modelEfforts.\(kind.rawValue)" }
+    static func fetchedAtKey(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.optionsFetchedAt.\(kind.rawValue)" }
+
+    /// How long cached harness options are treated as fresh before a silent background refresh runs
+    /// (catches external CLI sign-ins without reading any harness auth/config files).
+    static let defaultStaleAfter: TimeInterval = 300
 
     /// A bound on what is kept per agent (an agent listing hundreds of models still fits; anything past it isn't kept).
     static let maxBytes = 64 * 1024
@@ -106,6 +111,11 @@ enum AgentPaneOptionsMemory {
             read[kind] = (data, options)
             didChangeAny = true
         }
+        // Record freshness timestamp even when the live list matches what was cached, so background TTL
+        // refresh doesn't re-probe unnecessarily. Only stamp when the list actually includes models.
+        if options.contains(where: \.isModel) {
+            defaults.set(Date(), forKey: fetchedAtKey(kind))
+        }
         // Record per-model effort option (or its explicit absence) for harnesses that update effort options per active model.
         if let modelOption = options.first(where: \.isModel), !modelOption.currentValue.isEmpty,
            modelOption.choices.first(where: { $0.value == modelOption.currentValue })?.supportedEfforts == nil {
@@ -177,26 +187,70 @@ enum AgentPaneOptionsMemory {
     /// It doesn't hold any more, and nobody knows yet what does.
     static func forgetPay(of kind: AgentPaneAgentKind) { pays[kind] = nil }
 
-    /// Clears both the pay tags and the cached option/model list for `kind` so the next probe fetches live models
-    /// (for example after signing in to or out of OpenCode Go).
+    /// Clears pay tags, cached models, per-model effort cache, and `fetchedAt` for `kind` so the next probe
+    /// fetches live options (works uniformly for every harness: Claude Code, Codex, Antigravity, OpenCode, Copilot).
     static func forget(of kind: AgentPaneAgentKind) {
         forgetPay(of: kind)
         read[kind] = nil
         let defaults = AereSettings.shared.defaults
-        let hadData = defaults.data(forKey: key(kind)) != nil || defaults.data(forKey: modelEffortsKey(kind)) != nil
+        let hadData = defaults.data(forKey: key(kind)) != nil
+            || defaults.data(forKey: modelEffortsKey(kind)) != nil
+            || defaults.object(forKey: fetchedAtKey(kind)) != nil
         defaults.removeObject(forKey: key(kind))
         defaults.removeObject(forKey: modelEffortsKey(kind))
+        defaults.removeObject(forKey: fetchedAtKey(kind))
         if hadData { NotificationCenter.default.post(name: didChange, object: kind.rawValue) }
     }
 
-    /// Ensures the sign-in change observer is registered before the first `remember` call in a launch.
+    /// When `kind`'s cached model list was last fetched live (`nil` for pre-TTL caches or after invalidation).
+    static func fetchedAt(for kind: AgentPaneAgentKind) -> Date? {
+        AereSettings.shared.defaults.object(forKey: fetchedAtKey(kind)) as? Date
+    }
+
+    /// True when `kind` has no cached model list, no recorded `fetchedAt`, or its cache is older than `ttl`.
+    static func isStale(for kind: AgentPaneAgentKind, olderThan ttl: TimeInterval = defaultStaleAfter, now: Date = Date()) -> Bool {
+        guard last(for: kind).contains(where: \.isModel), let fetched = fetchedAt(for: kind) else { return true }
+        return now.timeIntervalSince(fetched) >= ttl
+    }
+
+    /// Sets `fetchedAt` directly (tests).
+    static func setFetchedAtForTests(_ date: Date?, for kind: AgentPaneAgentKind) {
+        let defaults = AereSettings.shared.defaults
+        if let date {
+            defaults.set(date, forKey: fetchedAtKey(kind))
+        } else {
+            defaults.removeObject(forKey: fetchedAtKey(kind))
+        }
+    }
+
+    /// Ensures sign-in change observers are registered before the first `remember` call in a launch.
     static func startFollowingSignIns() { _ = followsSignIns }
 
+    private static var lastSignedOut: Set<AgentPaneAgentKind> = AgentPaneSignInMemory.signedOutInSettings
+
     private static let followsSignIns: Void = {
-        NotificationCenter.default.addObserver(forName: OpenCodePayLook.signInsDidChange, object: nil, queue: .main) { _ in
+        let center = NotificationCenter.default
+        center.addObserver(forName: OpenCodePayLook.signInsDidChange, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 forget(of: .opencode)
                 RemoteHostOptions.resetRetries(for: .opencode)
+                RemoteHostOptions.broadcastOptions()
+            }
+        }
+        // General all-harness invalidation whenever ANY agent transitions signed-in ↔ signed-out.
+        center.addObserver(forName: AgentPaneSignInMemory.didChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                let now = AgentPaneSignInMemory.signedOutInSettings
+                let changed = lastSignedOut.symmetricDifference(now)
+                lastSignedOut = now
+                guard !changed.isEmpty else { return }
+                for kind in changed {
+                    forget(of: kind)
+                    RemoteHostOptions.resetRetries(for: kind)
+                    if !now.contains(kind) {
+                        RemoteHostOptions.signInsChanged(for: kind)
+                    }
+                }
                 RemoteHostOptions.broadcastOptions()
             }
         }
@@ -215,9 +269,11 @@ enum AgentPaneOptionsMemory {
     static func clear() {
         pays = [:]
         read = [:]
+        lastSignedOut = AgentPaneSignInMemory.signedOutInSettings
         for kind in AgentPaneAgentKind.allCases {
             AereSettings.shared.defaults.removeObject(forKey: key(kind))
             AereSettings.shared.defaults.removeObject(forKey: modelEffortsKey(kind))
+            AereSettings.shared.defaults.removeObject(forKey: fetchedAtKey(kind))
         }
     }
 

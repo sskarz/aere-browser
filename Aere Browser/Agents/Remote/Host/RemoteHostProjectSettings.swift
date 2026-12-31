@@ -16,6 +16,7 @@ enum RemoteHostProjectSettings {
     static func look(at id: UUID) async -> RemoteProjectSettings? {
         // (Which agents are ready here is looked up when a device connects, and that may still be under way.)
         if RemoteHostProjects.agents == nil { await RemoteHostProjects.lookForAgents() }
+        RemoteHostOptions.refreshStaleAgents()
         guard RemoteHostChats.isOpen(id), let project = AereProjects.project(id) else { return nil }
         RemoteHostPlugins.glance()
         ProjectAgentItems.tidy(id)

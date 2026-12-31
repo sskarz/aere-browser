@@ -74,6 +74,9 @@ enum RemoteHostOptions {
     private static var tries: [AgentPaneAgentKind: (times: Int, last: Date)] = [:]
     /// Those that said they aren't signed in.
     private static var signedOut: Set<AgentPaneAgentKind> = []
+    /// Last time a silent TTL refresh attempted each harness (prevents repeated background spawns).
+    private static var lastRefreshAttempt: [AgentPaneAgentKind: Date] = [:]
+    static let refreshCooldown: TimeInterval = 60
     /// (Tests) Off there, so that no agent starts that the test didn't start.
     static var asksInTests = false
 
@@ -152,10 +155,60 @@ enum RemoteHostOptions {
         return chat
     }
 
-    /// Clears retry backoff and signed-out tracking for `kind` so the next probe runs immediately.
+    /// Clears retry backoff, refresh cooldown, and signed-out tracking for `kind` so the next probe runs immediately.
     static func resetRetries(for kind: AgentPaneAgentKind) {
         tries[kind] = nil
+        lastRefreshAttempt[kind] = nil
         signedOut.remove(kind)
+    }
+
+    /// Returns the subset of `kinds` eligible for a silent background TTL refresh right now.
+    /// Excludes signed-out agents, agents already being probed, fresh caches, and those inside `refreshCooldown`.
+    static func staleKinds(from kinds: [AgentPaneAgentKind],
+                           olderThan ttl: TimeInterval = AgentPaneOptionsMemory.defaultStaleAfter,
+                           now: Date = Date()) -> [AgentPaneAgentKind] {
+        kinds.filter { kind in
+            guard !asking.contains(kind),
+                  !AgentPaneSignInMemory.signedOutInSettings.contains(kind),
+                  AgentPaneOptionsMemory.isStale(for: kind, olderThan: ttl, now: now) else { return false }
+            if let last = lastRefreshAttempt[kind], now.timeIntervalSince(last) < refreshCooldown { return false }
+            return true
+        }
+    }
+
+    /// Silent, throttled background refresh for ready harnesses whose cached options are stale (catches external
+    /// CLI sign-ins like `claude login`, `codex login`, `agy acp --login`, `opencode auth login` without reading
+    /// any harness config/secret files). Respects `readsSavedKeys` and never spawns processes in XCTest.
+    static func refreshStaleAgents(olderThan ttl: TimeInterval = AgentPaneOptionsMemory.defaultStaleAfter,
+                                   now: Date = Date()) {
+        guard AereSettings.shared.agentsEnabled else { return }
+        guard asksInTests || !AereBuildIdentity.isTestProcess, let profile = RemoteHostProjects.profile else { return }
+        let candidates = ProjectSpaces.availableKinds.map(Array.init) ?? RemoteHostProjects.ready.map(\.kind)
+        let stale = staleKinds(from: candidates, olderThan: ttl, now: now)
+        guard !stale.isEmpty else { return }
+        for kind in stale {
+            lastRefreshAttempt[kind] = now
+            asking.insert(kind)
+            open.insert(kind)
+        }
+        Task {
+            defer {
+                for kind in stale {
+                    asking.remove(kind)
+                    open.remove(kind)
+                }
+                broadcastOptions()
+            }
+            let readsKeys = await AgentPaneLauncher.readsSavedKeys(profileID: profile)
+            let choices = await AgentPaneServices.launcher?.choices() ?? []
+            for kind in stale {
+                guard !(kind == .opencode && readsKeys),
+                      !AgentPaneSignInMemory.signedOutInSettings.contains(kind),
+                      let choice = choices.first(where: { $0.kind == kind && $0.isAvailable }) else { continue }
+                await ask(choice, profile: profile)
+                broadcastOptions()
+            }
+        }
     }
 
     /// Seeds retry state (tests).
@@ -221,6 +274,7 @@ enum RemoteHostOptions {
         open = []
         toAsk = []
         tries = [:]
+        lastRefreshAttempt = [:]
         signedOut = []
         asksInTests = false
     }

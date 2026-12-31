@@ -30,6 +30,8 @@ extension BrowserWindowController {
     func projectModelRows(for project: AereProject) -> [ProjectModelsView.Row] {
         // The Threads menu lists the agents set up here: look once if nobody has yet.
         if ProjectSpaces.availableKinds == nil, ProjectSpaces.availableKindsCheckedAt == nil { lookForAvailableAgents() }
+        // Silently refresh any ready harness whose cached options are stale (catches external CLI sign-ins).
+        RemoteHostOptions.refreshStaleAgents()
         return ProjectModelRole.allCases.compactMap { role in
             ProjectModels.agent(for: role, of: project).map { ProjectModels.row(role, $0, in: project.id) }
         }
