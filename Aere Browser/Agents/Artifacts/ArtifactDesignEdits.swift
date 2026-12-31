@@ -115,8 +115,9 @@ enum ArtifactDesignEdits {
     private static var persons: [UUID: (version: Int, files: [String: Int], count: Int)] = [:]
     /// What each chat has read of those: the count of a file it has seen.
     private static var seen: [String: [String: Int]] = [:]
-    /// Merged character ranges read per `artifact|chat|file`, reset whenever version or person-change revision changes.
-    private static var readRanges: [String: (version: Int, change: Int, total: Int, ranges: [Range<Int>])] = [:]
+    /// Merged character ranges read per `artifact|chat|file`, keyed by version, version digest, exact file SHA-256,
+    /// person-change revision, and character count so same-turn coalesced overwrites never combine across contents.
+    private static var readRanges: [String: (version: Int, versionSHA: String, fileSHA: String, change: Int, total: Int, ranges: [Range<Int>])] = [:]
 
     private static func changedByPerson(_ files: [String], of id: UUID, version: Int) {
         var known = persons[id] ?? (version: 0, files: [:], count: 0)
@@ -147,42 +148,63 @@ enum ArtifactDesignEdits {
         changedByPerson(changed, of: id, version: last.version)
     }
 
-    /// Captures the person-change revision for `file` before a disk read so concurrent edits cannot be falsely marked seen.
-    static func revision(of artifact: AereArtifact, version: Int, file: String) async -> Int? {
+    /// Captures the person-change revision and manifest digest for `file` before a disk read so concurrent edits
+    /// cannot be falsely marked seen.
+    static func revision(of artifact: AereArtifact, version: Int, file: String) async -> (change: Int, versionSHA: String)? {
         guard artifact.kind.isTypedIn, version == AereArtifacts.artifact(artifact.id)?.latestVersion else { return nil }
         await learn(artifact.id)
-        return persons[artifact.id]?.files[file] ?? 0
+        guard let versionSHA = AereArtifacts.version(version, of: artifact.id)?.sha256 else { return nil }
+        return (persons[artifact.id]?.files[file] ?? 0, versionSHA)
     }
 
-    /// Records that `chat` read character slice `offset..<end` of `total` in `file` at `version`.
-    /// Marks `file` seen as soon as the merged slices cover `0..<total` (works for both short reads with small limits
-    /// and multi-page reads of files longer than 60,000 characters), provided the person-change revision didn't advance.
-    static func recordRead(_ artifact: AereArtifact, version: Int, file: String, offset: Int, end: Int, total: Int,
-                           expectedRevision: Int?, by chat: UUID) async {
+    /// Records that `chat` read character slice `offset..<end` of `total` in `file` (digest `fileSHA`) at `version`.
+    /// Marks `file` seen as soon as merged slices of the exact same saved revision cover `0..<total`, revalidating
+    /// revision and version digest after any suspension so stale reads never overwrite newer seen counters.
+    static func recordRead(_ artifact: AereArtifact, version: Int, file: String, fileSHA: String,
+                           offset: Int, end: Int, total: Int,
+                           expectedRevision: (change: Int, versionSHA: String)?, by chat: UUID) async {
         guard artifact.kind.isTypedIn, version == AereArtifacts.artifact(artifact.id)?.latestVersion else { return }
         let (id, storage) = (artifact.id, AereArtifacts.storage)
         await learn(id)
-        guard let known = persons[id] else { return }
+        guard let known = persons[id],
+              version == AereArtifacts.artifact(id)?.latestVersion,
+              let currentVersionSHA = AereArtifacts.version(version, of: id)?.sha256 else { return }
         let currentRevision = known.files[file] ?? 0
-        if let expectedRevision, currentRevision != expectedRevision { return }
+        if let expectedRevision {
+            guard currentRevision == expectedRevision.change, currentVersionSHA == expectedRevision.versionSHA else { return }
+        }
         let clampedStart = max(0, min(offset, total))
         let clampedEnd = max(clampedStart, min(end, total))
         let key = "\(id)|\(chat)|\(file)"
         var merged: [Range<Int>]
-        if let existing = readRanges[key], existing.version == version, existing.change == currentRevision, existing.total == total {
+        if let existing = readRanges[key],
+           existing.version == version,
+           existing.versionSHA == currentVersionSHA,
+           existing.fileSHA == fileSHA,
+           existing.change == currentRevision,
+           existing.total == total {
             merged = mergeRanges(existing.ranges + (clampedStart < clampedEnd ? [clampedStart..<clampedEnd] : []))
         } else {
             merged = clampedStart < clampedEnd ? [clampedStart..<clampedEnd] : []
         }
-        readRanges[key] = (version, currentRevision, total, merged)
+        readRanges[key] = (version, currentVersionSHA, fileSHA, currentRevision, total, merged)
         let isCovered = total == 0 || (merged.count == 1 && merged[0] == 0..<total)
         guard isCovered else { return }
+        let capturedFiles = known.files
         var files = [file]
         if file == ArtifactDesign.file {
             let there = Set(await Task.detached { ArtifactFiles.list(id, version: version, storage: storage).map(\.path) }.value)
-            files += known.files.keys.filter { !there.contains($0) }
+            guard version == AereArtifacts.artifact(id)?.latestVersion,
+                  AereArtifacts.version(version, of: id)?.sha256 == currentVersionSHA else { return }
+            files += capturedFiles.keys.filter { !there.contains($0) }
         }
-        for covered in files { seen["\(id)|\(chat)", default: [:]][covered] = known.files[covered] }
+        let seenKey = "\(id)|\(chat)"
+        for covered in files {
+            guard let rev = capturedFiles[covered], (persons[id]?.files[covered] ?? 0) == rev else { continue }
+            if (seen[seenKey]?[covered] ?? 0) < rev {
+                seen[seenKey, default: [:]][covered] = rev
+            }
+        }
     }
 
     /// Merges overlapping or adjacent integer ranges into sorted disjoint ranges.

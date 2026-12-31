@@ -294,8 +294,11 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
             <!-- <a href="commented.html">ignored</a> -->
             <script>const html = '<a href="in-script.html">ignored</a>';</script>
             <style>.x::after { content: 'href="in-style.html"'; }</style>
+            <textarea><a href="in-textarea.html">ignored</a></textarea>
+            <title><a href="in-title.html">ignored</a></title>
             <div data-href="attr-substring.html">ignored</div>
             <a title="a > b" href="ok.html">ok</a>
+            <a href="a&amp;b.html">encoded-ok</a>
             <A HREF="missing.html">bad</A>
             <a href='single.html?q=1#top'>bad2</a>
             <a href=unquoted.html>bad3</a>
@@ -304,6 +307,7 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
             <a href="//example.com/b.html">proto</a>
             """.utf8),
             "ok.html": Data("<p>ok</p>".utf8),
+            "a&b.html": Data("<p>amp</p>".utf8),
         ]
         XCTAssertEqual(ArtifactFiles.brokenLinks(in: files), [
             "index.html -> missing.html",

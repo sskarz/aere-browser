@@ -398,6 +398,11 @@ nonisolated enum ArtifactFiles {
         text.range(of: #"(?:#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![0-9a-z_-])|\b(?:rgba?|hsla?|oklch|oklab)\s*\()"#, options: .regularExpression) != nil
     }
 
+    /// Hex SHA-256 digest of `data` (used to tie paginated read coverage to exact file bytes).
+    static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
     /// Slices `body` by 0-based character `offset` and `limit` (clamped to `1...ArtifactLimits.readCharacters`).
     static func slice(_ body: String, offset rawOffset: Int? = nil, limit rawLimit: Int? = nil) -> ArtifactTextSlice {
         let total = body.count

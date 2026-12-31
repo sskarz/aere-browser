@@ -201,16 +201,28 @@ enum ArtifactMCPTools {
         return ("a\(number)", nil)
     }
 
-    private static func strictInt(_ value: Any?) -> Int? {
-        guard let value else { return nil }
-        if let int = value as? Int { return int }
+    /// Exact, non-trapping integer conversion that rejects booleans, fractional values, NaN/Inf, and Int overflows
+    /// (including `2^63`, where `Double(Int.max)` rounds up above `Int.max`).
+    nonisolated static func strictInt(_ value: Any?) -> Int? {
+        guard let value, !(value is Bool) else { return nil }
         if let number = value as? NSNumber {
             guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-            let double = number.doubleValue
-            guard double.isFinite, double.rounded(.towardZero) == double,
-                  double >= Double(Int.min), double <= Double(Int.max) else { return nil }
-            return Int(double)
+            let type = String(cString: number.objCType)
+            switch type {
+            case "f", "d":
+                let double = number.doubleValue
+                guard double.isFinite, double.rounded(.towardZero) == double,
+                      double >= -9_223_372_036_854_775_808.0, // -2^63 (exact)
+                      double < 9_223_372_036_854_775_808.0    // < +2^63 (avoids Int.max rounding up!)
+                else { return nil }
+                return Int(exactly: double)
+            case "Q":
+                return Int(exactly: number.uint64Value)
+            default:
+                return Int(exactly: number.int64Value)
+            }
         }
+        if let int = value as? Int { return int }
         return nil
     }
 
@@ -650,11 +662,12 @@ enum ArtifactMCPTools {
             if isImage, let png = ArtifactFiles.scaledPNG(data) { return (files, .picture(png.base64EncodedString())) }
             guard let body = String(data: data, encoding: .utf8) else { return (files, .notText) }
             let sliced = ArtifactFiles.slice(body, offset: rawOffset, limit: rawLimit)
-            return (files, .text(sliced))
+            let digest = ArtifactFiles.sha256(data)
+            return (files, .text(sliced, sha256: digest))
         }.value
         guard let found else { return error("\(artifact.handle) v\(number) has no file \(file).") }
-        if case .text(let sliced) = found {
-            await ArtifactDesignEdits.recordRead(artifact, version: number, file: file,
+        if case .text(let sliced, let digest) = found {
+            await ArtifactDesignEdits.recordRead(artifact, version: number, file: file, fileSHA: digest,
                                                  offset: sliced.offset, end: sliced.end, total: sliced.total,
                                                  expectedRevision: expectedRevision, by: maker.chatKey)
         }
@@ -674,7 +687,7 @@ enum ArtifactMCPTools {
             return ["content": [["type": "text", "text": head + footer], ["type": "image", "data": png, "mimeType": "image/png"]]]
         case .notText:
             return error("\(file) isn't text.")
-        case .text(let sliced):
+        case .text(let sliced, _):
             return text(head + "\n\n" + AgentBridgeFormat.untrusted(sliced.text) + footer)
         }
     }
@@ -714,7 +727,7 @@ enum ArtifactMCPTools {
     /// What `read_artifact` found in the file, made ready off the main thread.
     private nonisolated enum ReadBody: Sendable {
         case picture(String)
-        case text(ArtifactTextSlice)
+        case text(ArtifactTextSlice, sha256: String)
         case notText
     }
 

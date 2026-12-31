@@ -235,9 +235,48 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
                 i += 1
             }
         }
+        func decodeHTMLEntities(_ text: String) -> String {
+            guard text.contains("&") else { return text }
+            var out = ""
+            out.reserveCapacity(text.count)
+            var idx = text.startIndex
+            while idx < text.endIndex {
+                if text[idx] == "&", let semi = text[idx...].firstIndex(of: ";") {
+                    let entity = text[text.index(after: idx)..<semi]
+                    let decoded: String?
+                    switch entity {
+                    case "amp": decoded = "&"
+                    case "lt": decoded = "<"
+                    case "gt": decoded = ">"
+                    case "quot": decoded = "\""
+                    case "apos", "#39": decoded = "'"
+                    default:
+                        if entity.hasPrefix("#x") || entity.hasPrefix("#X"),
+                           let code = UInt32(entity.dropFirst(2), radix: 16),
+                           let scalar = Unicode.Scalar(code) {
+                            decoded = String(scalar)
+                        } else if entity.hasPrefix("#"),
+                                  let code = UInt32(entity.dropFirst()),
+                                  let scalar = Unicode.Scalar(code) {
+                            decoded = String(scalar)
+                        } else {
+                            decoded = nil
+                        }
+                    }
+                    if let decoded {
+                        out.append(decoded)
+                        idx = text.index(after: semi)
+                        continue
+                    }
+                }
+                out.append(text[idx])
+                idx = text.index(after: idx)
+            }
+            return out
+        }
         func recordTarget(_ rawBytes: ArraySlice<UInt8>) {
             guard loose.count < 10 else { return }
-            let raw = String(decoding: rawBytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let raw = decodeHTMLEntities(String(decoding: rawBytes, as: UTF8.self)).trimmingCharacters(in: .whitespacesAndNewlines)
             let stripped = raw.split(whereSeparator: { $0 == "#" || $0 == "?" }).first.map(String.init) ?? ""
             guard !stripped.isEmpty, !stripped.hasPrefix("//"), !stripped.contains(":") else { return }
             let low = stripped.lowercased()
@@ -249,7 +288,7 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
         }
 
         let commentOpen = Array("<!--".utf8), commentClose = Array("-->".utf8)
-        let scriptTag = Array("script".utf8), styleTag = Array("style".utf8)
+        let rawTextTags: [[UInt8]] = [Array("script".utf8), Array("style".utf8), Array("textarea".utf8), Array("title".utf8)]
         while i < n && loose.count < 10 {
             guard bytes[i] == 0x3C else { i += 1; continue } // '<'
             if matchesLiteral(i, commentOpen) {
@@ -310,7 +349,7 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
                     recordTarget(valSlice)
                 }
             }
-            if !isSelfClosing && (tagName == scriptTag || tagName == styleTag) {
+            if !isSelfClosing && rawTextTags.contains(tagName) {
                 skipUntilCloseTag(tagName)
             }
         }

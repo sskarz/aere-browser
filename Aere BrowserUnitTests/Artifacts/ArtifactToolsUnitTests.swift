@@ -359,11 +359,54 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         let unblocked = await run("update_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "note": "overwrite", "content": "<p>Short</p>"])
         XCTAssertFalse(unblocked.isError, unblocked.text)
 
-        // Non-integer pagination parameters are refused cleanly.
-        let badOffset = await run("read_artifact", chat, "chat", ["artifact": "a1", "offset": 1.5])
-        XCTAssertTrue(badOffset.isError, badOffset.text)
-        let boolLimit = await run("read_artifact", chat, "chat", ["artifact": "a1", "limit": true])
-        XCTAssertTrue(boolLimit.isError, boolLimit.text)
+        // Non-integer, boolean, and out-of-range (2^63 / UInt64 overflow) pagination parameters are refused without trapping.
+        for (key, value) in [("offset", 1.5 as Any), ("limit", true as Any), ("offset", NSNumber(value: true)),
+                             ("limit", NSNumber(value: false)), ("offset", NSNumber(value: 9_223_372_036_854_775_808.0)),
+                             ("limit", NSNumber(value: 9_223_372_036_854_775_808.0)),
+                             ("offset", NSNumber(value: UInt64(Int.max) + 1)),
+                             ("limit", NSNumber(value: UInt64(Int.max) + 1))] {
+            let res = await run("read_artifact", chat, "chat", ["artifact": "a1", key: value])
+            XCTAssertTrue(res.isError, "\(key)=\(value): \(res.text)")
+        }
+        XCTAssertEqual(ArtifactMCPTools.strictInt(Int.max), Int.max)
+        XCTAssertEqual(ArtifactMCPTools.strictInt(Int.min), Int.min)
+        XCTAssertEqual(ArtifactMCPTools.strictInt(NSNumber(value: 0)), 0)
+        XCTAssertNil(ArtifactMCPTools.strictInt(NSNumber(value: 9_223_372_036_854_775_808.0)))
+        XCTAssertNil(ArtifactMCPTools.strictInt(NSNumber(value: true)))
+
+        // Same-version coalesced overwrite with equal-length different bytes never combines slices from the old content.
+        let bodyA = "<p>" + String(repeating: "a", count: 65_000) + "</p>"
+        let bodyB = "<p>" + String(repeating: "b", count: 65_000) + "</p>"
+        let currentBoard = try XCTUnwrap(AereArtifacts.artifact(board.id))
+        let vData = try XCTUnwrap(ArtifactFiles.data(board.id, version: currentBoard.latestVersion, file: ArtifactDesign.file, storage: scratch))
+        let vSHA = try XCTUnwrap(AereArtifacts.version(currentBoard.latestVersion, of: board.id)?.sha256)
+        _ = try await ArtifactDesignEdits.save(
+            board.id,
+            ArtifactDesign.Change(design: vData, files: ["phone.html": Data(bodyA.utf8)]),
+            steps: 1, base: vData, known: vSHA, from: NSObject()
+        )
+        let verAfterA = try XCTUnwrap(AereArtifacts.artifact(board.id)?.latestVersion)
+        let shaAfterA = try XCTUnwrap(AereArtifacts.version(verAfterA, of: board.id)?.sha256)
+        // First page of bodyA.
+        _ = await run("read_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "offset": 0, "limit": 60_000])
+        // Coalesce bodyB into the SAME version number (equal length!).
+        var coalescedPayload = try ArtifactFiles.payload(of: board.id, version: verAfterA, entry: ArtifactDesign.file, storage: scratch)
+        coalescedPayload.files["phone.html"] = Data(bodyB.utf8)
+        let replaced = try await AereArtifacts.update(
+            board.id, payload: coalescedPayload,
+            note: "coalesced", title: nil, summary: nil, by: .person(for: currentBoard), into: verAfterA
+        )
+        guard case .saved(_, let coalescedVersion) = replaced else { return XCTFail("expected saved") }
+        XCTAssertEqual(coalescedVersion, verAfterA)
+        XCTAssertNotEqual(AereArtifacts.version(verAfterA, of: board.id)?.sha256, shaAfterA)
+        // Second page of bodyB MUST NOT combine with first page of bodyA.
+        _ = await run("read_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "offset": 60_000, "limit": 60_000])
+        let stillBlockedAfterSwap = await run("update_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "note": "overwrite", "content": "<p>Final</p>"])
+        XCTAssertTrue(stillBlockedAfterSwap.isError, stillBlockedAfterSwap.text)
+        // Reading first page of bodyB now completes coverage and unblocks.
+        _ = await run("read_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "offset": 0, "limit": 60_000])
+        let unblockedAfterSwap = await run("update_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "note": "overwrite", "content": "<p>Final</p>"])
+        XCTAssertFalse(unblockedAfterSwap.isError, unblockedAfterSwap.text)
     }
 
     func testBasedOnForkOverlayPinningCrossProjectAndLineage() async throws {
