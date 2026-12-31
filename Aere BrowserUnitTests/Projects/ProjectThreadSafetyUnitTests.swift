@@ -294,4 +294,75 @@ final class ProjectThreadMergeUnitTests: AereUnitTestCase {
         )
         XCTAssertEqual(AgentPaneController.workplace(ofThread: legacyRecord).mode, .none)
     }
+
+    func testRebuiltNestedGitFolderWorktreePreservesOriginalEntryName() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("workbench-nested-\(UUID().uuidString)", isDirectory: true)
+        let copies = base.appendingPathComponent("copies", isDirectory: true)
+        let repo = base.appendingPathComponent("monorepo", isDirectory: true)
+        let nested = repo.appendingPathComponent("packages/app", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let previousOverride = AgentWorktrees.rootOverride
+        AgentWorktrees.rootOverride = copies
+        defer {
+            AgentWorktrees.rootOverride = previousOverride
+            try? FileManager.default.removeItem(at: base)
+        }
+
+        func runGit(_ args: [String], in dir: URL) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = args
+            process.currentDirectoryURL = dir
+            process.standardOutput = Pipe()
+            process.standardError = Pipe()
+            try process.run()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0, "git \(args.joined(separator: " ")) failed")
+        }
+        try runGit(["init"], in: repo)
+        try runGit(["config", "user.name", "Test"], in: repo)
+        try runGit(["config", "user.email", "test@example.com"], in: repo)
+        try "hello\n".write(to: nested.appendingPathComponent("index.txt"), atomically: true, encoding: .utf8)
+        try runGit(["add", "."], in: repo)
+        try runGit(["commit", "-m", "init"], in: repo)
+
+        let initial = AgentChatWorkplace.workbench([AgentChatWorkplace.Part(folder: nested, ownCopy: true)], project: "Mono")
+        let made = try await AgentWorkbench.make(initial, agent: "Codex")
+        let originalBench = try XCTUnwrap(made.workbench)
+        let originalPart = try XCTUnwrap(made.parts?.first)
+        XCTAssertEqual(originalPart.entryName, "app")
+        XCTAssertEqual(originalPart.entry?.lastPathComponent, "app")
+        XCTAssertEqual(originalPart.subpath, "packages/app")
+        _ = try await AgentWorkbench.remove(made, discardChanges: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: originalBench.path))
+
+        // Persist the stripped layout exactly as ProjectCoordinator.saveNow does (Git root + subpath + entryName).
+        let savedLayout = [
+            AgentChatWorkplace.Part(
+                folder: originalPart.folder.standardizedFileURL,
+                ownCopy: originalPart.ownCopy,
+                entryName: originalPart.entryName ?? originalPart.entry?.lastPathComponent,
+                subpath: originalPart.subpath,
+                copyFellBack: originalPart.copyFellBack
+            ),
+        ]
+        let record = ProjectChatRecord(
+            key: UUID(),
+            projectID: UUID(),
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-nested",
+            cwd: originalBench.path,
+            resolved: true,
+            workbenchLayout: savedLayout,
+            updatedAt: Date()
+        )
+        let place = AgentPaneController.workplace(ofThread: record)
+        let rebuilt = try await AgentWorkbench.make(place, agent: "Codex")
+        let rebuiltPart = try XCTUnwrap(rebuilt.parts?.first)
+        XCTAssertEqual(rebuilt.workbench?.standardizedFileURL, originalBench.standardizedFileURL)
+        XCTAssertEqual(rebuiltPart.entry?.lastPathComponent, "app", "must reuse nested folder entry name, not Git root 'monorepo'")
+        XCTAssertEqual(rebuiltPart.subpath, "packages/app")
+        _ = try? await AgentWorkbench.remove(rebuilt, discardChanges: true)
+    }
 }

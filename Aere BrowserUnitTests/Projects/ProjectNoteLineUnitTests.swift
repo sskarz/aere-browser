@@ -600,4 +600,46 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         chat.restoreWaitingOpenForms([savedForm])
         XCTAssertNil(chat.pendingPermission)
     }
+
+    func testRestoredFormRewindsToScrubbedSecretAndPreservesMixedQueueOrder() {
+        let secretQ = AgentChatQuestion(header: "Token", text: "Enter secret?", options: [], allowsOther: true, isSecret: true)
+        let middleQ = AgentChatQuestion(header: "Env", text: "Which env?", options: [.init(label: "Alpha"), .init(label: "Beta")], allowsOther: true)
+        let finalQ = AgentChatQuestion(header: "Deploy", text: "Ship?", options: [.init(label: "Yes"), .init(label: "No")], allowsOther: false)
+
+        // User answered the secret at index 0 and middle at index 1, advancing to index 2 before quitting.
+        let pastSecretForm = ProjectChatRecord.SavedOpenForm(
+            id: "call-rewind",
+            text: "Deploy steps",
+            questions: [secretQ, middleQ, finalQ],
+            answers: [["should-be-scrubbed"], ["Alpha"], nil],
+            askedIndices: [0, 1],
+            index: 2,
+            entryIndex: nil
+        )
+        let choice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let rewindChat = AgentPaneChat(choice: choice, resume: AgentPaneResume(id: "s-rewind", cwd: nil, title: "Rewind"), isProjectChat: true)
+        rewindChat.restoreWaitingOpenForms([pastSecretForm])
+        XCTAssertEqual(rewindChat.pendingPermission?.form, "asked-call-rewind")
+        XCTAssertEqual(rewindChat.pendingPermission?.question?.text, "Enter secret?",
+                       "must rewind to scrubbed earlier secret step instead of silently skipping it")
+
+        // Mixed queue order: openForm first, standalone ask_person second.
+        let standalone = AgentChatQuestion(header: "Note", text: "Any note?", options: [.init(label: "None")], allowsOther: true)
+        let orderChat = AgentPaneChat(choice: choice, resume: AgentPaneResume(id: "s-order", cwd: nil, title: "Order"), isProjectChat: true)
+        orderChat.restoreWaitingOpenForms([pastSecretForm])
+        XCTAssertTrue(orderChat.askPerson(standalone, persists: false))
+        let state = orderChat.waitingState(in: orderChat.entriesToSave)
+        XCTAssertEqual(state.order, ["f:0", "q:0"])
+
+        let restoredOrder = AgentPaneChat(choice: choice, resume: AgentPaneResume(id: "s-order-2", cwd: nil, title: "Order2"), isProjectChat: true)
+        restoredOrder.restoreWaitingState(questions: state.questions, forms: state.forms, order: state.order)
+        XCTAssertEqual(restoredOrder.permissionQueue.count, 2)
+        XCTAssertEqual(restoredOrder.permissionQueue[0].form, "asked-call-rewind")
+        XCTAssertNil(restoredOrder.permissionQueue[1].form)
+        XCTAssertEqual(restoredOrder.permissionQueue[1].question?.text, "Any note?")
+
+        rewindChat.close()
+        orderChat.close()
+        restoredOrder.close()
+    }
 }

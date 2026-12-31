@@ -37,6 +37,9 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
         var ownCopy: Bool
         /// Its entry in the workbench (a worktree, or a link to `folder`), once made.
         var entry: URL?
+        /// Original entry directory name inside the workbench (preserved so rebuilding a nested-folder worktree reuses
+        /// the same relative path instead of renaming it after the Git root).
+        var entryName: String?
         var branch: String?
         var baseCommit: String?
         /// (PR 3 review) The folder is inside a bigger git project: its copy holds the whole project, and the folder is

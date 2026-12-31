@@ -205,8 +205,10 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var waitingQuestions: [AgentChatQuestion]? = nil
     /// Waiting `openForms` question runs still unanswered when the chat was saved (nil when none or resolved).
     var waitingForms: [SavedOpenForm]? = nil
-    /// Original workbench folder layout (source paths, copy modes, subpaths) so reopening a finished multi-folder
-    /// thread after its workbench is removed never substitutes the project's current folders or copy modes.
+    /// Exact queue order of waiting cards (`"q:<idx>"` for `waitingQuestions`, `"f:<idx>"` for `waitingForms`).
+    var waitingOrder: [String]? = nil
+    /// Original workbench folder layout (source paths, copy modes, subpaths, entry names) so reopening a finished multi-folder
+    /// thread after its workbench is removed never substitutes the project's current folders, copy modes, or entry names.
     var workbenchLayout: [AgentChatWorkplace.Part]? = nil
     var updatedAt: Date
     var entries: [Entry] = []
@@ -1130,6 +1132,7 @@ enum ProjectCoordinator {
         if kept.workplace.mode == .workbench, let parts = kept.workplace.parts, !parts.isEmpty {
             record.workbenchLayout = parts.map {
                 AgentChatWorkplace.Part(folder: $0.folder.standardizedFileURL, ownCopy: $0.ownCopy,
+                                        entryName: $0.entryName ?? $0.entry?.lastPathComponent,
                                         subpath: $0.subpath, copyFellBack: $0.copyFellBack)
             }
         } else {
@@ -1146,10 +1149,16 @@ enum ProjectCoordinator {
         record.earlierSessions = earlier.isEmpty ? nil : Array(earlier.suffix(ProjectChatRecord.maxEarlierSessions))
         let savedEntries = chat.entriesToSave
         record.entries = ProjectChatStore.stored(savedEntries)
-        let waiting = chat.waitingAskPersonQuestions
-        record.waitingQuestions = (!record.resolved && !waiting.isEmpty) ? waiting : nil
-        let forms = chat.waitingOpenForms(in: savedEntries)
-        record.waitingForms = (!record.resolved && !forms.isEmpty) ? forms : nil
+        if record.resolved {
+            record.waitingQuestions = nil
+            record.waitingForms = nil
+            record.waitingOrder = nil
+        } else {
+            let waiting = chat.waitingState(in: savedEntries)
+            record.waitingQuestions = waiting.questions.isEmpty ? nil : waiting.questions
+            record.waitingForms = waiting.forms.isEmpty ? nil : waiting.forms
+            record.waitingOrder = waiting.order.isEmpty ? nil : waiting.order
+        }
         ProjectChatStore.save(record)
     }
 
@@ -1171,6 +1180,7 @@ enum ProjectCoordinator {
         record.resolvedNote = note
         record.waitingQuestions = nil
         record.waitingForms = nil
+        record.waitingOrder = nil
         ProjectChatStore.save(record)
         ThreadStatusLines.forget(chat.projectKey)  // a finished thread isn't still "running the tests"
         ProjectSpaces.changed()
@@ -1198,6 +1208,7 @@ enum ProjectCoordinator {
         record.resolvedNote = note
         record.waitingQuestions = nil
         record.waitingForms = nil
+        record.waitingOrder = nil
         record.settledPulls = Array(Set((record.settledPulls ?? []) + pulls)).sorted()
         ProjectChatStore.save(record)
         ThreadStatusLines.forget(key)

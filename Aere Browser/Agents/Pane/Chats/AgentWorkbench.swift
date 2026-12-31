@@ -55,14 +55,25 @@ nonisolated enum AgentWorkbench {
         do {
             for index in parts.indices {
                 let folder = parts[index].folder
-                // Two folders with the same name: "app", "app-2".
-                var name = AgentWorktrees.slug(folder.lastPathComponent, fallback: "folder")
-                if folder.lastPathComponent.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil {
-                    name = folder.lastPathComponent
+                // Reuse the saved entry name when valid and unused (so a rebuilt nested-folder worktree keeps the exact
+                // same directory name instead of switching to the Git root's name).
+                var name: String
+                if let saved = parts[index].entryName,
+                   !saved.isEmpty,
+                   !saved.hasPrefix("."),
+                   !saved.contains("/"),
+                   saved != "..",
+                   saved.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil {
+                    name = saved
+                } else {
+                    name = AgentWorktrees.slug(folder.lastPathComponent, fallback: "folder")
+                    if folder.lastPathComponent.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil {
+                        name = folder.lastPathComponent
+                    }
+                    // (PR 3 review) Never a hidden name (".git", ".."): the entry must be an ordinary folder name.
+                    while name.hasPrefix(".") { name.removeFirst() }
+                    if name.isEmpty { name = "folder" }
                 }
-                // (PR 3 review) Never a hidden name (".git", ".."): the entry must be an ordinary folder name.
-                while name.hasPrefix(".") { name.removeFirst() }
-                if name.isEmpty { name = "folder" }
                 var unique = name
                 var n = 2
                 while used.contains(unique.lowercased()) {
@@ -70,6 +81,7 @@ nonisolated enum AgentWorkbench {
                     n += 1
                 }
                 used.insert(unique.lowercased())
+                parts[index].entryName = unique
                 let entry = bench.appendingPathComponent(unique, isDirectory: true)
                 if parts[index].ownCopy, case .project(let top) = await AgentWorktrees.kind(of: folder),
                    !(await AgentWorktrees.hasNoCommitsYet(top)) {

@@ -124,6 +124,7 @@ extension AgentPaneController {
                 }
                 let parts = layout.map {
                     AgentChatWorkplace.Part(folder: $0.folder.standardizedFileURL, ownCopy: $0.ownCopy,
+                                            entryName: $0.entryName,
                                             subpath: $0.subpath, copyFellBack: $0.copyFellBack)
                 }
                 var place = AgentChatWorkplace.workbench(parts, project: bench.deletingLastPathComponent().lastPathComponent)
@@ -185,12 +186,7 @@ extension AgentPaneController {
             }
         }
         if !record.resolved {
-            if let waiting = record.waitingQuestions, !waiting.isEmpty {
-                chat.restoreWaitingQuestions(waiting)
-            }
-            if let forms = record.waitingForms, !forms.isEmpty {
-                chat.restoreWaitingOpenForms(forms)
-            }
+            chat.restoreWaitingState(questions: record.waitingQuestions, forms: record.waitingForms, order: record.waitingOrder)
         }
         // (One whose agent never started has only Aere's own lines.)
         if record.entries.contains(where: { $0.type != "notice" }) {

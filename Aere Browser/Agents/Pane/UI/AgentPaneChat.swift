@@ -4144,6 +4144,62 @@ final class AgentPaneChat {
         }
     }
 
+    /// Restores waiting `ask_person` questions and `openForms` in the exact queue order they were saved.
+    func restoreWaitingState(questions: [AgentChatQuestion]?, forms: [ProjectChatRecord.SavedOpenForm]?, order: [String]?) {
+        let qs = questions ?? []
+        let fs = forms ?? []
+        guard let order, !order.isEmpty else {
+            if !qs.isEmpty { restoreWaitingQuestions(qs) }
+            if !fs.isEmpty { restoreWaitingOpenForms(fs) }
+            return
+        }
+        var usedQ = Set<Int>(), usedF = Set<Int>()
+        for token in order {
+            if token.hasPrefix("q:"), let idx = Int(token.dropFirst(2)), qs.indices.contains(idx), usedQ.insert(idx).inserted {
+                _ = askPerson(qs[idx], persists: false)
+            } else if token.hasPrefix("f:"), let idx = Int(token.dropFirst(2)), fs.indices.contains(idx), usedF.insert(idx).inserted {
+                restoreWaitingOpenForms([fs[idx]])
+            }
+        }
+        for idx in qs.indices where !usedQ.contains(idx) { _ = askPerson(qs[idx], persists: false) }
+        for idx in fs.indices where !usedF.contains(idx) { restoreWaitingOpenForms([fs[idx]]) }
+    }
+
+    /// Captures all waiting `ask_person` questions and `openForms` along with their exact `permissionQueue` order.
+    func waitingState(in savedEntries: [AgentPaneEntry]) -> (questions: [AgentChatQuestion], forms: [ProjectChatRecord.SavedOpenForm], order: [String]) {
+        var questions: [AgentChatQuestion] = []
+        var forms: [ProjectChatRecord.SavedOpenForm] = []
+        var order: [String] = []
+        var seenForms = Set<String>()
+        for request in permissionQueue {
+            guard localQuestions.contains(request.id) else { continue }
+            if let formKey = request.form, let open = openForms[formKey] {
+                guard seenForms.insert(formKey).inserted else { continue }
+                var answers = open.run.answers
+                var asked = open.run.askedIndices
+                for idx in open.asked.questions.indices where open.asked.questions[idx].hidesAnswer {
+                    answers[idx] = nil
+                    asked.remove(idx)
+                }
+                let entryIndex = ProjectChatStore.storedEntryIndex(for: open.entry, in: savedEntries)
+                order.append("f:\(forms.count)")
+                forms.append(ProjectChatRecord.SavedOpenForm(
+                    id: open.asked.id,
+                    text: open.asked.text,
+                    questions: open.asked.questions,
+                    answers: answers,
+                    askedIndices: asked.sorted(),
+                    index: open.run.index,
+                    entryIndex: entryIndex
+                ))
+            } else if isAnsweredByMessage(request), let question = request.question, question.change == nil {
+                order.append("q:\(questions.count)")
+                questions.append(question)
+            }
+        }
+        return (questions, forms, order)
+    }
+
     /// Restores waiting `ask_person` questions loaded from disk without triggering another immediate save.
     func restoreWaitingQuestions(_ questions: [AgentChatQuestion]) {
         for question in questions { _ = askPerson(question, persists: false) }
@@ -4476,7 +4532,12 @@ final class AgentPaneChat {
                 answers[idx] = nil
                 askedSet.remove(idx)
             }
-            let run = AgentChatQuestionRun(questions: asked.questions, answers: answers, asked: askedSet, index: saved.index)
+            // If an earlier secret/sensitive step was scrubbed before the saved cursor, rewind to it so the person
+            // re-enters it instead of submitting the form with a silently skipped answer.
+            let clampedIndex = asked.questions.indices.contains(saved.index) ? saved.index : 0
+            let firstScrubbed = asked.questions.indices.first { asked.questions[$0].hidesAnswer && $0 < clampedIndex && !askedSet.contains($0) }
+            let restoredIndex = firstScrubbed ?? clampedIndex
+            let run = AgentChatQuestionRun(questions: asked.questions, answers: answers, asked: askedSet, index: restoredIndex)
                 ?? AgentChatQuestionRun(asked.questions)
             var entryID = -1
             if let entryIndex = saved.entryIndex, entries.indices.contains(entryIndex),

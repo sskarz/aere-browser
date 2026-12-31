@@ -312,6 +312,12 @@ final class TabTitleCenter {
             }
         }
         for (id, entry) in entries where stored[id] == nil {
+            // A crash between persisting an explicit clear in `.lost` and flushing the title JSON leaves the stale
+            // entry on disk: honor the clear so Sync never re-exports the removed name.
+            if lostState.isLost && lostState.cleared.contains(id) {
+                dirtyProfiles.insert(profile)
+                continue
+            }
             // Another profile's tab id in this profile's file (damaged or edited): not ours to apply.
             if let item = workspace?.items[id], item.profileID != profile { continue }
             stored[id] = Stored(profileID: profile, override: TabTitleOverride(title: entry.title, source: entry.source,
