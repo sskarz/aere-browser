@@ -30,7 +30,7 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
     /// `file`: a frame of a design (nil: its canvas). The width is the frame's own; a page's is 1,280.
     init(_ artifact: AereArtifact, _ row: AereArtifactVersion, file: String? = nil, design: ArtifactDesign? = nil) {
         let frame = design?.frames.first { $0.file == file }
-        let isBoard = artifact.kind.isDesign && file == nil
+        let isBoard = artifact.kind.usesCanvas && file == nil
         handler = ArtifactSchemeHandler(artifactID: artifact.id, version: row.version, kind: artifact.kind, entry: row.entry, page: file)
         height = frame?.height.map { CGFloat($0) }
         let size = isBoard ? Self.board : CGSize(width: CGFloat(frame?.width ?? 1_280), height: min(height ?? 900, Self.tallest))
@@ -76,14 +76,14 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
             ArtifactWebView.load(handler.viewURL, in: view)
         }
         guard done else { throw ArtifactRefusal("It didn't load.") }
-        let isPage = handler.page != nil || handler.kind == .page
+        let isPage = handler.page != nil
         for _ in 0..<60 {
             try await Task.sleep(for: .milliseconds(isPage ? 300 : 50))  // (a page gets a moment for its scripts and fonts)
             if isPage { break }
             let ready = try? await view.evaluateJavaScript("document.documentElement.dataset.aereReady ?? ''", in: nil, contentWorld: ArtifactPageWatcher.world)
             if ready as? String == "1" { break }
         }
-        guard !(handler.kind.isDesign && handler.page == nil) else { return }
+        guard !(handler.kind.usesCanvas && handler.page == nil) else { return }
         // (Where scroll bars always show, one would make a tall page narrower than its frame.)
         _ = try? await view.evaluateJavaScript(Self.noBars, in: nil, contentWorld: ArtifactPageWatcher.world)
         if let found = try? await view.evaluateJavaScript(Self.look, in: nil, contentWorld: ArtifactPageWatcher.world) as? [String] {

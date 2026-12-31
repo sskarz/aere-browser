@@ -137,6 +137,9 @@ extension BrowserWindowController {
             guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return }
             if scheme == "mailto" { NSWorkspace.shared.open(url) } else { self?.openRemoteLink(url) }
         }
+        view.onOpenArtifactInTab = { [weak self] machine, project, artifact in
+            self?.openAereAddress(ArtifactAddress.remoteURL(machine: machine, project: project, artifact: artifact))
+        }
         view.onNotice = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .problem) }
         view.onCopied = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .saved) }
         view.onLeave = { [weak self] in self?.leaveRemoteProject() }

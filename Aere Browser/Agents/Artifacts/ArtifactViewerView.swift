@@ -10,6 +10,7 @@
 //  (PR D) `commentButton` and `bottomTray` hold the Comment button and the comments' tray (`ArtifactCommentsController`).
 //
 
+import AereAgentKit
 import AppKit
 
 @MainActor
@@ -28,7 +29,20 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         }
     }
 
+    /// Mode on the unified pan/zoom canvas: Interact (live scripts, default), Edit (scripts paused for hand editing), Comment (pins over live state).
+    enum CanvasMode: String, CaseIterable {
+        case interact, edit, comment
+        var title: String {
+            switch self {
+            case .interact: "Interact"
+            case .edit: "Edit"
+            case .comment: "Comment"
+            }
+        }
+    }
+
     static let barHeight: CGFloat = 44
+    static let pageTabsHeight: CGFloat = 32
 
     let place: Place
     let surface = ArtifactSurfaceView()
@@ -36,14 +50,19 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     /// The version on screen (nil: none: deleted, not here, or still being read).
     private(set) var version: Int?
     /// New versions show as they come (false: the person picked an older one).
-    private(set) var followsLatest = true
+    var followsLatest = true
     /// Shown instead of the artifact ("This artifact was deleted").
     private(set) var message: String?
     /// Only this profile's artifacts show.
     var profileID: UUID?
     private(set) var pageWidth: PageWidth?
-    /// (Designs) The frame that is played, by its file; nil: the canvas.
+    /// (Designs) The frame that is played full-frame, by its file; nil: the pan/zoom canvas.
     var playing: String?
+    /// Active mode on the unified pan/zoom canvas (defaults to live interactive boards).
+    var canvasMode: CanvasMode = .interact
+    /// Optional page tabs defined in `design.json` (`"pages"` / per-frame `"page"`). Shown when count >= 2.
+    var designPages: [String] = []
+    var activeDesignPage: String?
     /// The content on screen: a design's version may be written again.
     private var shownHash: String?
     var isDrawingShown = false
@@ -58,6 +77,28 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     var onClose: (() -> Void)?
     var onOpenInTab: ((UUID) -> Void)?
+    /// Set when showing an artifact that lives on another Mac.
+    var remote: RemoteArtifactStore? {
+        didSet {
+            guard remote !== oldValue else { return }
+            remoteObserver.map(NotificationCenter.default.removeObserver)
+            remoteObserver = remote.map { store in
+                NotificationCenter.default.addObserver(forName: RemoteArtifactStore.changed, object: store, queue: .main) { [weak self] note in
+                    let id = note.userInfo?["artifact"] as? UUID
+                    MainActor.assumeIsolated {
+                        guard let self, id == nil || id == self.artifactID else { return }
+                        self.handleRemoteChanged()
+                    }
+                }
+            }
+        }
+    }
+    var remotePlace: UUID?
+    var isRemote: Bool { remote != nil }
+    var onRemoteOpenLink: ((URL) -> Void)?
+    var onRemoteNotice: ((String, PageNoticeView.Kind) -> Void)?
+    var onRemoteDeleted: (() -> Void)?
+    private var remoteObserver: NSObjectProtocol?
 
     /// Beside the chat: its toolbar lines up with the page's header.
     var topBarHeight = ArtifactViewerView.barHeight { didSet { if topBarHeight != oldValue { relayout() } } }
@@ -78,10 +119,14 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     let openInTabButton = ScribbleIconButton(glyph: .expand, identifier: "aere.artifact.openInTab", label: "Open in tab")
     let shareButton = ScribbleIconButton(glyph: .download, identifier: "aere.artifact.share", label: "Share")
     let moreButton = ScribbleIconButton(glyph: .sliders, identifier: "aere.artifact.more", label: "More")
+    let modeToggle = ArtifactCanvasModeToggle()
+    let pageTabsView = ArtifactPageTabsView()
     let playButton = ScribbleIconButton(glyph: .play, identifier: "aere.artifact.play", label: "Play")
     let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.artifact.close", label: "Close the artifact")
     let messageLabel = ScribbleLabels.title("", size: 17)
+    let messageRetryButton: ScribbleNSButton
     let messageCloseButton: ScribbleNSButton
+    private var messageOffersRetry = false
     /// The address under the pointer.
     private let linkLabel = ScribbleLabels.body("", size: 11)
     private(set) weak var toast: ArtifactUpdatedToast?
@@ -91,6 +136,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     init(place: Place) {
         self.place = place
+        messageRetryButton = .make("Try again", identifier: "aere.artifact.message.retry", target: nil, action: nil)
         messageCloseButton = .make("Close", identifier: "aere.artifact.message.close", target: nil, action: nil)
         super.init(frame: .zero)
         ScribbleLabels.identify(self, "aere.artifact.viewer", label: "Artifact")
@@ -104,6 +150,10 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    isolated deinit {
+        remoteObserver.map(NotificationCenter.default.removeObserver)
+    }
 
     private func build() {
         ScribbleLabels.identify(titleLabel, "aere.artifact.title", label: "Artifact")
@@ -137,14 +187,22 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             button.target = self
             button.action = action
         }
+        messageRetryButton.target = self
+        messageRetryButton.action = #selector(retryRemotePressed)
         messageCloseButton.target = self
         messageCloseButton.action = #selector(closePressed)
+        modeToggle.onSelect = { [weak self] mode in
+            self?.setCanvasMode(mode)
+        }
+        pageTabsView.onSelect = { [weak self] page in
+            self?.selectDesignPage(page)
+        }
         surface.onLink = { [weak self] url in self?.openLink(url) }
         surface.onHoverLink = { [weak self] url in self?.showLink(url) }
         surface.onErrors = { [weak self] list in self?.errors = list }
         wireCanvas()
-        [surface, titleLabel, renameField, versionButton, captionLabel, widthButton, backButton, openInTabButton, shareButton, playButton,
-         moreButton, closeButton, messageLabel, messageCloseButton, linkLabel].forEach(addSubview)
+        [surface, titleLabel, renameField, versionButton, captionLabel, widthButton, backButton, openInTabButton, shareButton, modeToggle, pageTabsView, playButton,
+         moreButton, closeButton, messageLabel, messageRetryButton, messageCloseButton, linkLabel].forEach(addSubview)
         comments = ArtifactCommentsController(viewer: self)
         refreshBar()
     }
@@ -159,24 +217,37 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     /// The artifact on screen (nil: deleted, another profile's, or none).
     var artifact: AereArtifact? {
+        if let remote { return remote.artifactModel(artifactID) }
         guard let artifact = AereArtifacts.artifact(artifactID), profileID == nil || artifact.profileID == profileID else { return nil }
         return artifact
     }
 
     var shownVersion: AereArtifactVersion? {
         guard let artifactID, let version else { return nil }
+        if let remote { return remote.versionModel(version, of: artifactID) }
         return AereArtifacts.version(version, of: artifactID)
+    }
+
+    var allVersions: [AereArtifactVersion] {
+        guard let artifactID else { return [] }
+        if let remote { return remote.versionModels(of: artifactID) }
+        return AereArtifacts.versions(of: artifactID)
     }
 
     // MARK: Showing
 
     /// Shows the artifact; `version` nil (or the latest) follows the latest.
     func show(_ id: UUID, version wanted: Int? = nil) {
-        if id != artifactID {
+        if id != artifactID || remote != nil {
             endRename(commit: false)
             leaveDesign()
             setPageWidth(nil)
+            canvasMode = .interact
+            designPages = []
+            activeDesignPage = nil
         }
+        remote = nil
+        remotePlace = nil
         toast?.removeFromSuperview()
         artifactID = id
         version = nil
@@ -188,15 +259,57 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         refresh()
     }
 
+    /// Shows a remote Mac's artifact in this same viewer (pan/zoom canvas, Edit/Play, versions, comments, export).
+    func showRemote(_ id: UUID, in place: UUID, store: RemoteArtifactStore, version wanted: Int? = nil) {
+        if id != artifactID || remote !== store {
+            endRename(commit: false)
+            leaveDesign()
+            setPageWidth(nil)
+            canvasMode = .interact
+            designPages = []
+            activeDesignPage = nil
+        }
+        remote = store
+        remotePlace = place
+        store.remember(place: place, for: id)
+        toast?.removeFromSuperview()
+        artifactID = id
+        version = nil
+        followsLatest = true
+        if let wanted, let info = store.remoteInfo(id), wanted != info.version, store.versionModel(wanted, of: id) != nil {
+            followsLatest = false
+            present(wanted)
+        }
+        refresh()
+        guard store.remoteInfo(id) == nil || store.isMissing(id) else { return }
+        Task { @MainActor [weak self, weak store] in
+            guard let self, let store else { return }
+            _ = await store.fetchInfo(id, in: place, force: true)
+            guard self.artifactID == id, self.remote === store else { return }
+            self.refresh()
+        }
+    }
+
     /// Shows a line instead of an artifact.
     func showMessage(_ text: String) {
         artifactID = nil
         settle(message: text)
     }
 
+    @objc func retryRemotePressed() {
+        guard let remote, let remotePlace, let artifactID else { return }
+        settle(message: "Loading from \(remote.machineName)\u{2026}", offersRetry: false)
+        Task { @MainActor [weak self, weak remote] in
+            guard let self, let remote else { return }
+            _ = await remote.retry(artifactID, in: remotePlace)
+            guard self.artifactID == artifactID, self.remote === remote else { return }
+            self.refresh()
+        }
+    }
+
     /// A version the person picked in the menu (the latest: following it again).
     func pick(_ number: Int) {
-        guard let artifact, AereArtifacts.version(number, of: artifact.id) != nil else { return }
+        guard let artifact, allVersions.contains(where: { $0.version == number }) else { return }
         toast?.removeFromSuperview()
         followsLatest = number == artifact.latestVersion
         if number != version {
@@ -215,6 +328,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     /// Lets go of the sandboxed view (the viewer closed, or its tab sleeps).
     func close() {
         NotificationCenter.default.removeObserver(self)
+        remoteObserver = nil
         comments.close()
         leaveDesign()
         surface.close()
@@ -226,6 +340,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         guard let artifactID, isTypedIn || playing != nil else { return }
         withdrawPart()
         playing = nil
+        guard !isRemote else { return }
         // (What was changed last still belongs to it.)
         guard let canvas = surface.canvas else { return ArtifactDesignEdits.endSitting(artifactID) }
         canvas.saved { ArtifactDesignEdits.endSitting(artifactID) }
@@ -248,16 +363,21 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         shownHash = shownVersion?.sha256
         errors = []
         showLink(nil)
+        if let remote, let remotePlace, let artifact, let row = remote.versionModel(number, of: artifactID) {
+            surface.showRemote(artifactID, title: artifact.title, kind: artifact.kind, row: row, store: remote, place: remotePlace, keepingScroll: keepingScroll, playing: playing)
+            return
+        }
         surface.show(artifactID, version: number, keepingScroll: keepingScroll, playing: playing)
     }
 
-    private func settle(message text: String?) {
+    private func settle(message text: String?, offersRetry: Bool = false) {
         if version != nil {
             leaveDesign()
             surface.close()
         }
         version = nil
         message = text
+        messageOffersRetry = offersRetry
         errors = []
         toast?.removeFromSuperview()
         endRename(commit: false)
@@ -265,6 +385,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     }
 
     @objc private func artifactsChanged(_ note: Notification) {
+        guard !isRemote else { return }
         if let id = note.object as? UUID, id != artifactID { return }
         if let canvas = surface.canvas, note.userInfo?[AereArtifacts.originKey] as? ArtifactCanvas === canvas, followsLatest, let artifact,
            let row = AereArtifacts.version(artifact.latestVersion, of: artifact.id) {
@@ -276,6 +397,18 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         refresh()
     }
 
+    private func handleRemoteChanged() {
+        guard let remote, let artifactID else { return }
+        if let info = remote.remoteInfo(artifactID), remote.isOwnChange(info.change), followsLatest,
+           let canvas = surface.canvas, let row = remote.versionModel(info.version ?? 1, of: artifactID) {
+            canvas.adopt(row)
+            surface.adopt(row)
+            (version, shownHash) = (row.version, row.sha256)
+        }
+        refresh()
+        tellComments()
+    }
+
     @objc private func projectsChanged() {
         guard artifactID != nil else { return }
         refreshBar()
@@ -284,6 +417,45 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     private func refresh() {
         guard let artifactID else { return }
+        if let remote {
+            if remote.isGone(artifactID) { return settle(message: "This artifact was deleted on \(remote.machineName)", offersRetry: false) }
+            if remote.isMissing(artifactID) {
+                return settle(message: remote.lastProblem[artifactID] ?? "This artifact isn\u{2019}t available on \(remote.machineName).", offersRetry: true)
+            }
+            if !remote.isConnected, remote.remoteInfo(artifactID) == nil {
+                return settle(message: remote.lastProblem[artifactID] ?? "\(remote.machineName) isn\u{2019}t connected.", offersRetry: true)
+            }
+            guard let artifact = remote.artifactModel(artifactID) else {
+                if let problem = remote.lastProblem[artifactID] { return settle(message: problem, offersRetry: true) }
+                return settle(message: "Loading from \(remote.machineName)\u{2026}", offersRetry: false)
+            }
+            guard remote.remoteInfo(artifactID) != nil else {
+                if let problem = remote.lastProblem[artifactID] { return settle(message: problem, offersRetry: true) }
+                return settle(message: "Loading from \(remote.machineName)\u{2026}", offersRetry: false)
+            }
+            message = nil
+            messageOffersRetry = false
+            if let version, !followsLatest, remote.versionModel(version, of: artifactID) == nil { followsLatest = true }
+            if version == nil {
+                followsLatest = true
+                present(artifact.latestVersion)
+            } else if followsLatest, version != artifact.latestVersion {
+                if let canvas = surface.canvas, canvas.isReady {
+                    canvas.whenFree { [weak self, weak canvas] in if let self, surface.canvas === canvas { goOn() } }
+                } else { goOn() }
+            } else if followsLatest, isTypedIn, let row = shownVersion, row.sha256 != shownHash {
+                if let canvas = surface.canvas, canvas.isReady, canvas.served == row.version {
+                    shownHash = row.sha256
+                    surface.adopt(row)
+                    canvas.show(row)
+                } else {
+                    present(row.version, keepingScroll: true)
+                }
+            }
+            refreshBar()
+            refreshCanvas()
+            return
+        }
         guard AereArtifacts.artifact(artifactID) != nil else {
             // Still being read at launch: nothing yet, `changed` follows.
             return settle(message: AereArtifacts.isLoaded ? "This artifact was deleted" : nil)
@@ -338,7 +510,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     private func announceUpdate(_ artifact: AereArtifact, from before: Int) {
         toast?.removeFromSuperview()
-        guard let latest = AereArtifacts.version(artifact.latestVersion, of: artifact.id) else { return }
+        guard let latest = (remote?.versionModel(artifact.latestVersion, of: artifact.id) ?? AereArtifacts.version(artifact.latestVersion, of: artifact.id)) else { return }
         let toast = ArtifactUpdatedToast()
         toast.onUndo = { [weak self, weak toast] in
             toast?.removeFromSuperview()
@@ -369,7 +541,18 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         renameField.isHidden = true
         if let editor = renameField.currentEditor(), window?.firstResponder === editor { window?.makeFirstResponder(self) }
         relayout()
-        if commit, !text.isEmpty, let artifact, text != artifact.title { AereArtifacts.rename(artifact.id, to: text) }
+        if commit, !text.isEmpty, let artifact, text != artifact.title {
+            if let remote, let remotePlace {
+                Task { @MainActor [weak self] in
+                    if let problem = await remote.rename(artifact.id, to: text, in: remotePlace) {
+                        self?.onRemoteNotice?(problem, .problem)
+                    }
+                    self?.refreshBar()
+                }
+            } else {
+                AereArtifacts.rename(artifact.id, to: text)
+            }
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -385,11 +568,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     // MARK: Width
 
-    /// Offered for a page while the viewer is narrower than a desktop page.
-    var offersWidths: Bool {
-        if playing != nil { return version != nil }
-        return artifact?.kind == .page && version != nil && bounds.width > 0 && bounds.width < PageWidth.desktop.rawValue
-    }
+    /// Offered while playing a frame live (Edit mode uses the canvas's own zoom/fit).
+    var offersWidths: Bool { playing != nil && version != nil }
 
     func setPageWidth(_ width: PageWidth?) {
         pageWidth = width
@@ -407,7 +587,12 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             _ = AereAppController.shared.engine.openExternally(url)
             return
         }
-        guard ["http", "https"].contains(scheme), let browser else { return }
+        guard ["http", "https"].contains(scheme) else { return }
+        if isRemote {
+            onRemoteOpenLink?(url)
+            return
+        }
+        guard let browser else { return }
         browser.openTab(url: url)
         browser.focusSelectedContent()
     }
@@ -422,12 +607,22 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     private func popUp(_ menu: (ArtifactViewerView) -> NSMenu?, from view: (ArtifactViewerView) -> NSView) {
         guard let menu = menu(self) else { return }
-        browser?.popUpProjectMenu(menu, from: view(self))
+        if let browser {
+            browser.popUpProjectMenu(menu, from: view(self))
+        } else {
+            let anchor = view(self)
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.maxY + 4), in: anchor)
+        }
     }
 
     @objc private func openInTabPressed() { if let artifactID { onOpenInTab?(artifactID) } }
     @objc private func sharePressed() {
         guard let id = artifactID, let shown = shownVersion else { return }
+        if let remote {
+            let count = remote.remoteInfo(id)?.isAlone == true ? 1 : 2
+            popUp({ $0.shareMenu(fileCount: count) }, from: { $0.shareButton })
+            return
+        }
         let storage = AereArtifacts.storage
         Task { @MainActor [weak self] in
             let files = await Task.detached(priority: .userInitiated) { ArtifactFiles.list(id, version: shown.version, storage: storage).count }.value
@@ -451,6 +646,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             captionLabel.stringValue = caption(artifact)
             widthButton.title = pageWidth?.title ?? "Fit"
             widthButton.setAccessibilityValue(widthButton.title)
+            modeToggle.mode = canvasMode
+            pageTabsView.show(pages: designPages, active: activeDesignPage)
             playButton.glyph = playing == nil ? .play : .easel
             playButton.setAccessibilityLabel(isSlides ? "Present" : playing == nil ? "Play" : "Back to the design")
         } else {
@@ -472,10 +669,11 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     /// "by t1 · 12m" (the version on screen); in a tab, what the page may do.
     private func caption(_ artifact: AereArtifact) -> String {
-        guard place == .besideChat else { return "Artifact · sandboxed, no network" }
+        guard place == .besideChat else { return isRemote ? "On \(remote?.machineName ?? "other Mac") · sandboxed" : "Artifact · sandboxed, no network" }
         guard let shown = shownVersion else { return "" }
-        let by = shown.madeBy == artifact.madeBy ? ArtifactLook.maker(artifact) : "by \(shown.madeBy)"
-        return "\(by) · \(AgentsSideRowView.ago(shown.createdAt))"
+        let by = shown.madeBy == artifact.madeBy ? (isRemote ? "by \(artifact.madeBy)" : ArtifactLook.maker(artifact)) : "by \(shown.madeBy)"
+        let whereText = isRemote ? " · \(remote?.machineName ?? "other Mac")" : ""
+        return "\(by) · \(AgentsSideRowView.ago(shown.createdAt))\(whereText)"
     }
 
     private func swap(_ old: NSView?, _ new: NSView?) {
@@ -517,9 +715,11 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         place(closeButton, shown: beside && !coversChat)
         place(moreButton, shown: showsArtifact)
         place(shareButton, shown: showsArtifact)
-        place(openInTabButton, shown: showsArtifact && beside)
-        place(playButton, shown: showsArtifact && isDesign)
-        if playing != nil { commentButton?.isHidden = true } else if let commentButton {
+        place(openInTabButton, shown: showsArtifact && beside && onOpenInTab != nil)
+        let showsModeToggle = showsArtifact && isCanvas && !isSlides && playing == nil
+        place(modeToggle, shown: showsModeToggle, width: ArtifactCanvasModeToggle.preferredSize.width, height: ArtifactCanvasModeToggle.preferredSize.height)
+        place(playButton, shown: showsArtifact && isSlides)
+        if playing != nil || showsModeToggle { commentButton?.isHidden = true } else if let commentButton {
             comments.button.isCompact = !beside || bounds.width < 560
             let size = commentButton.intrinsicContentSize
             place(commentButton, shown: showsArtifact, width: max(28, size.width), height: max(28, size.height))
@@ -548,6 +748,13 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         captionLabel.isHidden = !showsArtifact || isRenaming || captionX + captionWidth > right
         center(captionLabel, x: captionX, width: captionWidth, height: ceil(captionLabel.fittingSize.height))
 
+        var contentTop = bar
+        let showsPages = showsArtifact && isCanvas && !isSlides && playing == nil && designPages.count >= 2
+        pageTabsView.isHidden = !showsPages
+        if showsPages {
+            pageTabsView.frame = NSRect(x: beside ? 1 : 0, y: contentTop, width: max(0, bounds.width - (beside ? 1 : 0)), height: Self.pageTabsHeight)
+            contentTop += Self.pageTabsHeight
+        }
         var tray: CGFloat = 0
         if let bottomTray, showsArtifact {
             tray = min(max(0, bottomTray.intrinsicContentSize.height), bounds.height * 0.4)
@@ -555,15 +762,24 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         }
         bottomTray?.isHidden = !showsArtifact
         surface.isHidden = !showsArtifact
-        surface.frame = NSRect(x: beside ? 1 : 0, y: bar, width: max(0, bounds.width - (beside ? 1 : 0)), height: max(0, bounds.height - bar - tray))
+        surface.frame = NSRect(x: beside ? 1 : 0, y: contentTop, width: max(0, bounds.width - (beside ? 1 : 0)), height: max(0, bounds.height - contentTop - tray))
         comments.overlay.frame = surface.frame
         comments.overlay.isHidden = !showsArtifact
         let hasMessage = message != nil
         messageLabel.isHidden = !hasMessage
+        messageRetryButton.isHidden = !(hasMessage && messageOffersRetry)
         messageCloseButton.isHidden = !hasMessage
         let middle = bar + (bounds.height - bar) / 2
         messageLabel.frame = NSRect(x: 20, y: middle - 44, width: max(0, bounds.width - 40), height: 26)
-        messageCloseButton.frame = NSRect(x: (bounds.midX - 40).rounded(), y: middle, width: 80, height: 28 + AereTheme.shadowOffset)
+        if hasMessage && messageOffersRetry {
+            let retryWidth: CGFloat = 96, closeWidth: CGFloat = 80, gap: CGFloat = 10
+            let total = retryWidth + gap + closeWidth
+            let startX = (bounds.midX - total / 2).rounded()
+            messageRetryButton.frame = NSRect(x: startX, y: middle, width: retryWidth, height: 28 + AereTheme.shadowOffset)
+            messageCloseButton.frame = NSRect(x: startX + retryWidth + gap, y: middle, width: closeWidth, height: 28 + AereTheme.shadowOffset)
+        } else {
+            messageCloseButton.frame = NSRect(x: (bounds.midX - 40).rounded(), y: middle, width: 80, height: 28 + AereTheme.shadowOffset)
+        }
         if !linkLabel.isHidden {
             let size = linkLabel.fittingSize
             linkLabel.frame = NSRect(x: surface.frame.minX, y: surface.frame.maxY - size.height, width: min(size.width, bounds.width * 0.8), height: size.height)
@@ -644,5 +860,168 @@ final class ArtifactTitleLabel: NSTextField {
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 { onDoubleClick?() }
+    }
+}
+
+/// Clean hand-drawn segmented pill for switching unified HTML/design canvas artifacts between Interact (default live mode), Edit (scripts paused), and Comment (pins over live state).
+final class ArtifactCanvasModeToggle: FlippedDrawnView {
+    static let preferredSize = NSSize(width: 204, height: 26)
+
+    var mode: ArtifactViewerView.CanvasMode = .interact {
+        didSet {
+            guard mode != oldValue else { return }
+            refreshAccessibility()
+            needsDisplay = true
+        }
+    }
+    var isPlaying: Bool {
+        get { mode == .interact }
+        set { mode = newValue ? .interact : .edit }
+    }
+    var onSelect: ((ArtifactViewerView.CanvasMode) -> Void)?
+
+    private let buttons: [(mode: ArtifactViewerView.CanvasMode, button: NSButton)]
+
+    override init(frame frameRect: NSRect) {
+        buttons = ArtifactViewerView.CanvasMode.allCases.map { mode in
+            (mode, NSButton(title: mode.title, target: nil, action: nil))
+        }
+        super.init(frame: NSRect(origin: frameRect.origin, size: Self.preferredSize))
+        ScribbleLabels.identify(self, "aere.artifact.mode", label: "Canvas mode")
+        setAccessibilityRole(.tabGroup)
+        for (index, entry) in buttons.enumerated() {
+            let button = entry.button
+            button.isBordered = false
+            button.setButtonType(.momentaryChange)
+            button.font = AereTheme.nsBodyFont(size: 11.5, weight: .semibold)
+            button.tag = index
+            button.target = self
+            button.action = #selector(segmentPressed(_:))
+            ScribbleLabels.identify(button, "aere.artifact.mode.\(entry.mode.rawValue)", label: entry.mode.title)
+            addSubview(button)
+        }
+        refreshAccessibility()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    @objc private func segmentPressed(_ sender: NSButton) {
+        guard buttons.indices.contains(sender.tag) else { return }
+        let picked = buttons[sender.tag].mode
+        mode = picked
+        onSelect?(picked)
+    }
+
+    private func refreshAccessibility() {
+        for entry in buttons {
+            entry.button.setAccessibilityValue(entry.mode == mode ? "1" : "0")
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let count = CGFloat(buttons.count)
+        let segWidth = (bounds.width - 4) / max(1, count)
+        for (index, entry) in buttons.enumerated() {
+            entry.button.frame = NSRect(x: 2 + CGFloat(index) * segWidth, y: 2, width: segWidth, height: bounds.height - 4)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let pill = CGPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerWidth: 12, cornerHeight: 12, transform: nil)
+        ScribbleFlat.fill(ctx, pill, .card, dark: dark)
+        ScribbleFlat.stroke(ctx, pill, .inkFaint, width: 1.2, dark: dark)
+
+        if let active = buttons.first(where: { $0.mode == mode })?.button {
+            let thumb = CGPath(roundedRect: active.frame.insetBy(dx: 1, dy: 1), cornerWidth: 9.5, cornerHeight: 9.5, transform: nil)
+            ScribbleFlat.fill(ctx, thumb, .ink, dark: dark)
+        }
+
+        for entry in buttons {
+            entry.button.contentTintColor = (entry.mode == mode ? AereTheme.Swatch.onInk : AereTheme.Swatch.inkSecondary).resolved(dark: dark)
+        }
+    }
+}
+
+/// Minimal page tab strip shown directly under the toolbar when a design's `design.json` defines >= 2 `"pages"`.
+final class ArtifactPageTabsView: FlippedDrawnView {
+    private var pages: [String] = []
+    private var active: String?
+    private var buttons: [(page: String, button: NSButton)] = []
+    var onSelect: ((String) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.artifact.pages", label: "Canvas pages")
+        setAccessibilityRole(.tabGroup)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func show(pages: [String], active: String?) {
+        let changedPages = self.pages != pages
+        self.pages = pages
+        self.active = active ?? pages.first
+        if changedPages {
+            buttons.forEach { $0.button.removeFromSuperview() }
+            buttons = pages.enumerated().map { index, name in
+                let button = NSButton(title: name, target: self, action: #selector(tabPressed(_:)))
+                button.isBordered = false
+                button.setButtonType(.momentaryChange)
+                button.font = AereTheme.nsBodyFont(size: 12, weight: .semibold)
+                button.tag = index
+                ScribbleLabels.identify(button, "aere.artifact.page.\(name)", label: name)
+                addSubview(button)
+                return (name, button)
+            }
+        }
+        for entry in buttons {
+            entry.button.setAccessibilityValue(entry.page == self.active ? "1" : "0")
+        }
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    @objc private func tabPressed(_ sender: NSButton) {
+        guard buttons.indices.contains(sender.tag) else { return }
+        let picked = buttons[sender.tag].page
+        guard picked != active else { return }
+        active = picked
+        for entry in buttons {
+            entry.button.setAccessibilityValue(entry.page == picked ? "1" : "0")
+        }
+        needsDisplay = true
+        onSelect?(picked)
+    }
+
+    override func layout() {
+        super.layout()
+        var x: CGFloat = 14
+        for entry in buttons {
+            let width = ceil(entry.button.attributedTitle.size().width) + 20
+            entry.button.frame = NSRect(x: x, y: 4, width: width, height: max(0, bounds.height - 8))
+            x += width + 6
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+        ctx.fill(bounds)
+        ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.fill(NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1))
+        for entry in buttons {
+            let isOn = entry.page == active
+            entry.button.contentTintColor = (isOn ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).resolved(dark: dark)
+            if isOn {
+                let underline = CGRect(x: entry.button.frame.minX + 8, y: bounds.height - 2.5, width: max(12, entry.button.frame.width - 16), height: 2)
+                ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+                ctx.addPath(CGPath(roundedRect: underline, cornerWidth: 1, cornerHeight: 1, transform: nil))
+                ctx.fillPath()
+            }
+        }
     }
 }

@@ -165,6 +165,8 @@ nonisolated public enum ArtifactRules {
     /// The host of Aere's own stylesheet for pages (`aere-artifact://kit/notebook.css`).
     public static let kit = "kit"
     public static let kitFile = "notebook.css"
+    /// Aere's rendered entry page (the unified canvas for designs/slides/pages, or wrapper for docs/diagrams/images).
+    public static let viewFile = ".aere-view.html"
     /// A phone asks for that one by this name. Agents can't store files that begin with a dot.
     public static let kitName = ".aere-kit.css"
     public static let mermaidFile = ".aere-mermaid.js"
@@ -177,6 +179,8 @@ nonisolated public enum ArtifactRules {
     public static func format(ofExport file: String) -> String? { file.hasPrefix(".aere-export.") ? String(file.dropFirst(13)) : nil }
     /// The kinds that are drawn and changed on the canvas (`ArtifactDesign`).
     public static func isDesign(_ kind: String?) -> Bool { kind == "design" || kind == slides }
+    /// The kinds that open on the unified pan/zoom canvas (designs, slides, and legacy single-file pages).
+    public static func usesCanvas(_ kind: String?) -> Bool { isDesign(kind) || kind == "page" }
     public static let slides = "slides"
     /// The sites a page may load libraries and fonts from.
     public static let libraries = ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com", "fonts.gstatic.com"]
@@ -186,6 +190,43 @@ nonisolated public enum ArtifactRules {
         + "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net aere-artifact://kit; "
         + "font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; "
         + "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
+
+    /// For the unified canvas host page and its opaque-origin `srcdoc` interactive boards:
+    /// allows only this artifact version's own origin (plus inline styles/scripts and `data:`/`blob:`)
+    /// with NO external CDNs or network requests.
+    public static func canvasCSP(artifact: UUID, version: Int) -> String {
+        let origin = "\(scheme)://\(host(artifact, version: version))"
+        return "default-src 'none'; "
+            + "script-src 'self' \(origin) 'unsafe-inline'; "
+            + "style-src 'self' \(origin) 'unsafe-inline' aere-artifact://kit; "
+            + "font-src 'self' \(origin) data:; "
+            + "img-src 'self' \(origin) data: blob:; "
+            + "media-src 'self' \(origin) data: blob:; "
+            + "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self' \(origin)"
+    }
+
+    /// Upgrades a canvas `.aere-view.html` wrapper received from an older host whose `<meta>` CSP
+    /// carries `base-uri 'none'` or CDN sources so nested board `<base>` assets work cross-version.
+    /// Only inspects the document head (before `<script` / `<body`), leaving `#aere-state` untouched.
+    public static func upgradingCanvasHTML(_ data: Data, artifact: UUID, version: Int) -> Data {
+        let html = String(decoding: data, as: UTF8.self)
+        let replacement = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(canvasCSP(artifact: artifact, version: version))\">"
+        let lower = html.lowercased()
+        let headEnd = [lower.range(of: "</head>")?.lowerBound, lower.range(of: "<script")?.lowerBound, lower.range(of: "<body")?.lowerBound]
+            .compactMap { $0 }.min() ?? html.endIndex
+        let head = html[..<headEnd]
+        if let meta = head.range(of: #"<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
+            var updated = html
+            updated.replaceSubrange(meta, with: replacement)
+            return Data(updated.utf8)
+        }
+        if let doctype = head.range(of: #"^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
+            var updated = html
+            updated.insert(contentsOf: replacement, at: doctype.upperBound)
+            return Data(updated.utf8)
+        }
+        return Data((replacement + html).utf8)
+    }
 
     /// For a doc, diagram or picture, whose page is all Aere's: no script stands in the page, and nothing comes from anywhere else.
     public static let ownCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' aere-artifact://kit; font-src 'self' data:; "

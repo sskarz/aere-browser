@@ -18,7 +18,7 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
     public static let slide = (width: 1_280.0, height: 720.0)
 
     nonisolated enum Most {
-        static let frames = 40, notes = 100, lines = 400, points = 4_000, dials = 24, options = 12, name = 60, words = 2_000, bytes = 4_000_000
+        static let frames = 40, pages = 24, notes = 100, lines = 400, points = 4_000, dials = 24, options = 12, name = 60, words = 2_000, bytes = 4_000_000
         static let side = 20_000.0, place = 200_000.0
     }
 
@@ -32,10 +32,25 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         public var y: Double
         /// Nil: as tall as its page.
         public var height: Double?
+        /// Optional tab/page this frame belongs to (e.g. "Mac", "iPhone", "Rust").
+        public var page: String?
         /// Its page isn't there yet, and nobody gave it a width: design.json goes on without one, so that the page can still say it.
         public var awaitsWidth = false
         /// Nobody gave it a place, and it stands beside one that awaits its width: design.json goes on without one, so that they don't overlap.
         public var awaitsPlace = false
+
+        public init(id: String, name: String, file: String, width: Double, x: Double, y: Double, height: Double? = nil, page: String? = nil, awaitsWidth: Bool = false, awaitsPlace: Bool = false) {
+            self.id = id
+            self.name = name
+            self.file = file
+            self.width = width
+            self.x = x
+            self.y = y
+            self.height = height
+            self.page = page
+            self.awaitsWidth = awaitsWidth
+            self.awaitsPlace = awaitsPlace
+        }
     }
 
     public struct Note: Equatable, Sendable, Identifiable {
@@ -64,10 +79,29 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
     }
 
     public var isSlides = false
+    /// Optional ordered canvas page tabs (e.g. `["Mac", "iPhone", "Rust"]`). Empty for legacy single-canvas designs.
+    public var pages: [String] = []
     public var frames: [Frame] = []
     public var notes: [Note] = []
     public var lines: [Line] = []
     public var dials: [Dial] = []
+
+    /// True when the design defines at least two page tabs.
+    public var showsPageTabs: Bool { pages.count >= 2 }
+
+    /// Deterministic tab assignment for `frame` when the design has at least two page tabs.
+    /// Unassigned or out-of-range page labels fall back to `pages[0]` so no frame is ever hidden.
+    public func page(of frame: Frame) -> String? {
+        guard showsPageTabs else { return nil }
+        if let assigned = frame.page, pages.contains(assigned) { return assigned }
+        return pages.first
+    }
+
+    /// Frames belonging to `page`, or all frames when the design has fewer than two page tabs or `page` is nil.
+    public func frames(on page: String?) -> [Frame] {
+        guard showsPageTabs, let page else { return frames }
+        return frames.filter { self.page(of: $0) == page }
+    }
 
     public init() {}
 
@@ -98,6 +132,13 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         var taken = Set<String>(), files = Set<String>()
         var right = 0.0
         isSlides = raw["slides"] == .bool(true)
+        var parsedPages: [String] = []
+        if case .array(let rawPages)? = raw["pages"] {
+            for item in rawPages.prefix(Most.pages) {
+                let name = Self.line(item, Most.name)
+                if !name.isEmpty && !parsedPages.contains(name) { parsedPages.append(name) }
+            }
+        }
         for item in Self.items(raw["frames"], Most.frames) {
             guard let file = item["file"]?.text, Self.isFile(file), files.insert(file).inserted else { continue }
             let plain = Self.plainName(file)
@@ -111,8 +152,22 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             let y = Self.whole(Self.number(item["y"], -Most.place, Most.place) ?? 0)
             right = max(right, x + width + Self.gap)
             let name = Self.line(item["name"], Most.name)
-            frames.append(Frame(id: id, name: name.isEmpty ? plain : name, file: file, width: width, x: x, y: y, height: height, awaitsWidth: awaitsWidth,
+            let rawPage = Self.line(item["page"], Most.name)
+            let framePage: String? = rawPage.isEmpty ? nil : rawPage
+            if let framePage, !parsedPages.contains(framePage), parsedPages.count < Most.pages {
+                parsedPages.append(framePage)
+            }
+            frames.append(Frame(id: id, name: name.isEmpty ? plain : name, file: file, width: width, x: x, y: y, height: height, page: framePage, awaitsWidth: awaitsWidth,
                                 awaitsPlace: Self.number(item["x"], -Most.place, Most.place) == nil && frames.contains { $0.awaitsWidth }))
+        }
+        if !isSlides {
+            self.pages = parsedPages
+            if parsedPages.count >= 2, let fallback = parsedPages.first {
+                for index in frames.indices {
+                    if let assigned = frames[index].page, parsedPages.contains(assigned) { continue }
+                    frames[index].page = fallback
+                }
+            }
         }
         if isSlides { lineUp() }
         for item in isSlides ? [] : Self.items(raw["notes"], Most.notes) {
@@ -184,7 +239,8 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             items.isEmpty ? "  \"\(name)\": []" : "  \"\(name)\": [\n" + items.map { "    " + JSON.written($0) }.joined(separator: ",\n") + "\n  ]"
         }
         let parts = fields
-        let written = (isSlides ? ["  \"slides\": true"] : []) + parts.filter { $0.name == "frames" || !$0.items.isEmpty }.map { part($0.name, $0.items) }
+        let pagesLine = pages.isEmpty ? [] : ["  \"pages\": \(JSON.array(pages.map(JSON.string)).written)"]
+        let written = (isSlides ? ["  \"slides\": true"] : []) + pagesLine + parts.filter { $0.name == "frames" || !$0.items.isEmpty }.map { part($0.name, $0.items) }
         return "{\n" + written.joined(separator: ",\n") + "\n}\n"
     }
 
@@ -196,6 +252,7 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             return isSlides ? start : start + (frame.awaitsWidth ? [] : [("width", .number(frame.width))])
                 + (frame.awaitsPlace ? [] : [("x", .number(frame.x))]) + [("y", .number(frame.y))]
                 + (frame.height.map { [("height", .number($0))] } ?? [])
+                + (frame.page.map { [("page", .string($0))] } ?? [])
         }),
         ("notes", notes.map { note in
             [("id", .string(note.id)), ("x", .number(note.x)), ("y", .number(note.y)), ("width", .number(note.width)), ("height", .number(note.height)),
@@ -226,6 +283,23 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         let name = isSlides ? "slide-1.html" : "page.html"
         design.add(name, width: width(of: page) ?? 1_280)
         return [name: page, file: design.data]
+    }
+
+    /// Synthesizes a `design.json` for a legacy `page` artifact that has HTML files but no `design.json` yet,
+    /// placing `entry` as the first frame named "Page" so it opens seamlessly on the unified pan/zoom canvas.
+    public static func files(forPage files: [String: Data], entry: String = "index.html") -> [String: Data] {
+        guard files[file] == nil else { return files }
+        var out = files
+        var design = Self()
+        if let page = out[entry] {
+            design.add(entry, name: "Page", width: width(of: page) ?? 1_280)
+            let rest = out.filter { $0.key != entry && isFile($0.key) }
+            if !rest.isEmpty { design.add(pages: rest) }
+        } else {
+            design.add(pages: out.filter { isFile($0.key) })
+        }
+        if !design.frames.isEmpty { out[file] = design.data }
+        return out
     }
 
     /// A frame for `file`, to the right of the others. False: it has one, there is no room, or it isn't a page.
@@ -324,6 +398,11 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         }
         // (Which of the two they are doesn't change: Aere writes that by the artifact's kind.)
         raw["slides"] = .bool(mine.isSlides)
+        var keptPages: [String] = []
+        for name in theirs.pages + mine.pages where !keptPages.contains(name) && keptPages.count < Most.pages {
+            keptPages.append(name)
+        }
+        if !keptPages.isEmpty { raw["pages"] = .array(keptPages.map(JSON.string)) }
         var result = Self(raw)
         if mine.isSlides { result.sort(base: base, mine: mine, theirs: theirs) }
         return result
@@ -519,7 +598,7 @@ nonisolated private enum JSON: Equatable, Sendable, Decodable {
         "{" + fields.map { "\"\($0.key)\":\($0.value.written)" }.joined(separator: ",") + "}"
     }
 
-    private var written: String {
+    fileprivate var written: String {
         switch self {
         case .null: return "null"
         case .bool(let value): return value ? "true" : "false"

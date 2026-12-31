@@ -165,4 +165,103 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
     func testMermaidIsBundled() {
         XCTAssertGreaterThan(ArtifactRender.mermaidSource?.count ?? 0, 1_000_000)
     }
+
+    func testLegacyPageSynthesizesDesignJSONForCanvas() throws {
+        XCTAssertTrue(ArtifactRules.usesCanvas("design"))
+        XCTAssertTrue(ArtifactRules.usesCanvas("slides"))
+        XCTAssertTrue(ArtifactRules.usesCanvas("page"))
+        XCTAssertFalse(ArtifactRules.usesCanvas("doc"))
+        XCTAssertFalse(ArtifactRules.usesCanvas("diagram"))
+        XCTAssertFalse(ArtifactRules.usesCanvas("image"))
+
+        let phoneHTML = Data("<meta name=\"viewport\" content=\"width=390\"><h1>Hi</h1>".utf8)
+        let wrapped = ArtifactDesign.files(forPage: ["index.html": phoneHTML], entry: "index.html")
+        let design = ArtifactDesign(reading: wrapped[ArtifactDesign.file])
+        XCTAssertEqual(design.frames.count, 1)
+        XCTAssertEqual(design.frames.first?.file, "index.html")
+        XCTAssertEqual(design.frames.first?.name, "Page")
+        XCTAssertEqual(design.frames.first?.width, 390)
+
+        let desktopHTML = Data("<h1>Desktop</h1>".utf8)
+        let desktopWrapped = ArtifactDesign.files(forPage: ["index.html": desktopHTML], entry: "index.html")
+        XCTAssertEqual(ArtifactDesign(reading: desktopWrapped[ArtifactDesign.file]).frames.first?.width, 1_280)
+
+        let customDesign = Data(#"{"frames":[{"id":"hero","name":"Hero","file":"index.html","width":800,"x":10,"y":20}]}"#.utf8)
+        let kept = ArtifactDesign.files(forPage: ["index.html": desktopHTML, ArtifactDesign.file: customDesign], entry: "index.html")
+        XCTAssertEqual(kept[ArtifactDesign.file], customDesign, "existing design.json is preserved untouched")
+        XCTAssertEqual(ArtifactRender.viewURL(UUID(), version: 1, kind: .page, entry: "index.html").path, "/\(ArtifactRender.viewFile)")
+    }
+
+    func testArtifactDesignPagesParsingAndBackwardsCompatibility() {
+        let withPages = Data(#"""
+        {
+          "pages": ["Mac", "iPhone", "Rust", "Mac"],
+          "frames": [
+            {"id": "mac-main", "name": "Main", "file": "mac.html", "width": 1280, "x": 0, "y": 0, "page": "Mac"},
+            {"id": "ios-main", "name": "Phone", "file": "iphone.html", "width": 393, "x": 0, "y": 0, "page": "iPhone"},
+            {"id": "linux-main", "name": "Linux", "file": "linux.html", "width": 1280, "x": 0, "y": 0, "page": "Rust"},
+            {"id": "extra", "name": "Extra", "file": "extra.html", "width": 800, "x": 0, "y": 0, "page": "Web"}
+          ]
+        }
+        """#.utf8)
+        let parsed = ArtifactDesign(reading: withPages)
+        XCTAssertEqual(parsed.pages, ["Mac", "iPhone", "Rust", "Web"])
+        XCTAssertTrue(parsed.showsPageTabs)
+        XCTAssertEqual(parsed.frames(on: "Mac").map(\.id), ["mac-main"])
+        XCTAssertEqual(parsed.frames(on: "iPhone").map(\.id), ["ios-main"])
+        XCTAssertEqual(parsed.frames(on: "Web").map(\.id), ["extra"])
+
+        let roundTripped = ArtifactDesign(reading: parsed.data)
+        XCTAssertEqual(roundTripped.pages, parsed.pages)
+        XCTAssertEqual(roundTripped.frames.map(\.page), ["Mac", "iPhone", "Rust", "Web"])
+
+        // Backwards compatibility: designs without "pages" / "page" show all frames with no tab bar.
+        let legacy = Data(#"{"frames":[{"id":"a","name":"A","file":"a.html","width":1280,"x":0,"y":0},{"id":"b","name":"B","file":"b.html","width":390,"x":1376,"y":0}]}"#.utf8)
+        let legacyDesign = ArtifactDesign(reading: legacy)
+        XCTAssertTrue(legacyDesign.pages.isEmpty)
+        XCTAssertFalse(legacyDesign.showsPageTabs)
+        XCTAssertEqual(legacyDesign.frames(on: nil).map(\.id), ["a", "b"])
+        XCTAssertFalse(String(decoding: legacyDesign.data, as: UTF8.self).contains("\"pages\""))
+    }
+
+    func testNestedLegacyPagePreservesEntryPathForRelativeAssetBase() {
+        let nestedHTML = Data(#"<link rel="stylesheet" href="app.css"><script src="app.js"></script><img src="logo.png">"#.utf8)
+        let files: [String: Data] = [
+            "screens/main.html": nestedHTML,
+            "screens/app.css": Data("body{color:red}".utf8),
+        ]
+        let wrapped = ArtifactDesign.files(forPage: files, entry: "screens/main.html")
+        let design = ArtifactDesign(reading: wrapped[ArtifactDesign.file])
+        XCTAssertEqual(design.frames.count, 1)
+        XCTAssertEqual(design.frames.first?.file, "screens/main.html")
+        XCTAssertEqual(ArtifactRender.viewURL(UUID(), version: 1, kind: .page, entry: "screens/main.html").path, "/\(ArtifactRender.viewFile)")
+    }
+
+    func testCanvasCSPAllowsOnlyOwnArtifactVersionOriginAndBlocksCDNs() {
+        let id = UUID()
+        let csp = ArtifactRules.canvasCSP(artifact: id, version: 3)
+        let origin = "\(ArtifactRules.scheme)://\(ArtifactRules.host(id, version: 3))"
+        XCTAssertTrue(csp.contains("script-src 'self' \(origin) 'unsafe-inline'"), csp)
+        XCTAssertTrue(csp.contains("style-src 'self' \(origin) 'unsafe-inline' aere-artifact://kit"), csp)
+        XCTAssertTrue(csp.contains("connect-src 'none'"), csp)
+        XCTAssertTrue(csp.contains("frame-src 'none'"), csp)
+        XCTAssertTrue(csp.contains("form-action 'none'"), csp)
+        XCTAssertTrue(csp.contains("base-uri 'self' \(origin)"), csp)
+        for forbidden in ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com", "fonts.gstatic.com"] {
+            XCTAssertFalse(csp.contains(forbidden), "canvasCSP must not allow \(forbidden)")
+        }
+    }
+
+    func testUpgradingCanvasHTMLReplacesLegacyMetaCSPWithoutTouchingState() {
+        let id = UUID()
+        let legacy = Data("""
+        <!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; base-uri 'none'"></head>
+        <body><script type="application/json" id="aere-state">{"design":"base-uri 'none'","files":{"screens/a.html":"\\u003cmeta http-equiv=\\"Content-Security-Policy\\" content=\\"base-uri 'none'\\">"}}</script></body></html>
+        """.utf8)
+        let upgraded = String(decoding: ArtifactRules.upgradingCanvasHTML(legacy, artifact: id, version: 2), as: UTF8.self)
+        let expectedOrigin = "\(ArtifactRules.scheme)://\(ArtifactRules.host(id, version: 2))"
+        XCTAssertTrue(upgraded.contains("base-uri 'self' \(expectedOrigin)"), upgraded)
+        XCTAssertFalse(upgraded.contains("https://cdn.jsdelivr.net"), upgraded)
+        XCTAssertTrue(upgraded.contains(#"{"design":"base-uri 'none'"#), "state JSON must remain untouched")
+    }
 }

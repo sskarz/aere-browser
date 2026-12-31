@@ -6,7 +6,9 @@
 //  toast for a new version.
 //
 
+import AereAgentKit
 import AppKit
+import UniformTypeIdentifiers
 
 extension ArtifactViewerView {
     private func newMenu() -> NSMenu {
@@ -15,7 +17,10 @@ extension ArtifactViewerView {
         return menu
     }
 
-    private func notice(_ text: String, _ kind: PageNoticeView.Kind) { browser?.rootView.pageNotice.show(text, kind: kind) }
+    private func notice(_ text: String, _ kind: PageNoticeView.Kind) {
+        if let onRemoteNotice { return onRemoteNotice(text, kind) }
+        browser?.rootView.pageNotice.show(text, kind: kind)
+    }
 
     // MARK: v3 ▾
 
@@ -23,7 +28,7 @@ extension ArtifactViewerView {
     func versionMenu() -> NSMenu? {
         guard let artifact, let version else { return nil }
         let menu = newMenu()
-        for entry in AereArtifacts.versions(of: artifact.id).reversed() {
+        for entry in allVersions.reversed() {
             let number = entry.version
             var parts = ["v\(number)", entry.madeBy]
             if !entry.note.isEmpty { parts.append(entry.note) }
@@ -44,6 +49,18 @@ extension ArtifactViewerView {
     func makeShownLatest() {
         guard let artifact, let version, version != artifact.latestVersion else { return }
         let id = artifact.id
+        if let remote, let remotePlace {
+            Task { @MainActor [weak self] in
+                if let problem = await remote.makeLatest(id, version: version, in: remotePlace) {
+                    self?.notice(problem, .problem)
+                } else {
+                    self?.followsLatest = true
+                    self?.notice("v\(version) is the latest again.", .saved)
+                    self?.refreshBar()
+                }
+            }
+            return
+        }
         Task { @MainActor [weak self] in
             do {
                 switch try await AereArtifacts.makeLatest(id, version: version, by: .person(for: artifact)) {
@@ -82,6 +99,23 @@ extension ArtifactViewerView {
     func shareMenu(fileCount: Int) -> NSMenu? {
         guard let artifact, let shown = shownVersion else { return nil }
         let menu = newMenu()
+        if let remote, let remotePlace {
+            if artifact.kind.isDesign {
+                let exports: [(String, String)] = (artifact.kind == .slides ? [("PowerPoint", "pptx")] : [("PNG", "png")]) + [("PDF", "pdf"), ("ZIP", "zip")]
+                for (title, ext) in exports {
+                    menu.addAction("Save as \(title)…", "aere.menu.artifact.save.\(ext)") { [weak self] in
+                        self?.saveRemote(artifact, shown, file: ArtifactRules.exportFile(ext), ext: ext, title: title, remote: remote, place: remotePlace)
+                    }
+                }
+            } else {
+                let ext = (shown.entry as NSString).pathExtension.lowercased()
+                let title = ["html": "HTML", "htm": "HTML", "md": "Markdown", "mmd": "Mermaid", "svg": "SVG"][ext] ?? "File"
+                menu.addAction("Save as \(title)…", "aere.menu.artifact.save.\(ext)") { [weak self] in
+                    self?.saveRemote(artifact, shown, file: shown.entry, ext: ext, title: title, remote: remote, place: remotePlace)
+                }
+            }
+            return menu
+        }
         menu.addAction(ArtifactExport.copyTitle(artifact, entry: shown.entry), "aere.menu.artifact.copy") { [weak self] in
             Task { @MainActor in
                 let frame = self?.pickedFrame
@@ -99,6 +133,28 @@ extension ArtifactViewerView {
         menu.addItem(.separator())
         menu.addAction("Show in Finder", "aere.menu.artifact.reveal") { ArtifactExport.reveal(artifact, version: shown) }
         return menu
+    }
+
+    private func saveRemote(_ artifact: AereArtifact, _ version: AereArtifactVersion, file: String, ext: String, title: String,
+                            remote: RemoteArtifactStore, place: UUID) {
+        let name = PageOutput.suggestedFilename(title: artifact.title, url: nil, pathExtension: ext)
+        let types = ext.isEmpty ? [] : [UTType(filenameExtension: ext)].compactMap { $0 }
+        let request = SavePanelRequest(purpose: .artifact, suggestedFilename: name, allowedContentTypes: types, directory: nil, title: "Save as \(title)")
+        AereAppController.shared.engine.presentSavePanel(request, for: window) { [weak self] url in
+            guard let url else { return }
+            Task { @MainActor [weak self] in
+                guard let loaded = await remote.fetchFile(artifact.id, version: version.version, file: file, in: place) else {
+                    self?.notice("That file couldn’t be fetched from \(remote.machineName).", .problem)
+                    return
+                }
+                do {
+                    try await Task.detached(priority: .userInitiated) { try loaded.data.write(to: url, options: .atomic) }.value
+                    self?.notice("Saved \(url.lastPathComponent).", .saved)
+                } catch {
+                    self?.notice(error.localizedDescription, .problem)
+                }
+            }
+        }
     }
 
     func save(_ artifact: AereArtifact, _ version: AereArtifactVersion, as format: ArtifactExport.Format) {
@@ -125,7 +181,34 @@ extension ArtifactViewerView {
         var menu = ItemMenu(own: [.action(.init("Duplicate", "aere.menu.artifact.duplicate") { [weak self] in self?.duplicate() })],
                             rename: .init("Rename…", "aere.menu.artifact.rename") { [weak self] in self?.beginRename() },
                             delete: [.init("Delete Artifact", "aere.menu.artifact.delete") { [weak self] in
-                                self?.browser?.deleteArtifact(artifact.id)
+                                guard let self else { return }
+                                if let remote = self.remote, let remotePlace = self.remotePlace {
+                                    let alert = NSAlert()
+                                    alert.messageText = "Delete \u{201C}\(artifact.title)\u{201D}?"
+                                    alert.informativeText = "It and all of its versions are removed from \(remote.machineName)."
+                                    alert.addButton(withTitle: "Delete")
+                                    alert.addButton(withTitle: "Cancel")
+                                    alert.alertStyle = .warning
+                                    let deleteRun = {
+                                        Task { @MainActor [weak self] in
+                                            if let problem = await remote.delete(artifact.id, in: remotePlace) {
+                                                self?.notice(problem, .problem)
+                                            } else {
+                                                self?.onRemoteDeleted?()
+                                                self?.onClose?()
+                                            }
+                                        }
+                                    }
+                                    if let window = self.window {
+                                        alert.beginSheetModal(for: window) { response in
+                                            if response == .alertFirstButtonReturn { MainActor.assumeIsolated { deleteRun() } }
+                                        }
+                                    } else {
+                                        deleteRun()
+                                    }
+                                } else {
+                                    self.browser?.deleteArtifact(artifact.id)
+                                }
                             }])
         let errors = shownErrors
         if !errors.isEmpty {
@@ -148,6 +231,16 @@ extension ArtifactViewerView {
     /// A new artifact with the version on screen as its v1; the viewer shows it.
     func duplicate() {
         guard let artifact, let shown = shownVersion else { return }
+        if let remote, let remotePlace {
+            Task { @MainActor [weak self] in
+                if let problem = await remote.duplicate(artifact.id, in: remotePlace) {
+                    self?.notice(problem, .problem)
+                } else {
+                    self?.notice("Duplicated on \(remote.machineName).", .saved)
+                }
+            }
+            return
+        }
         Task { @MainActor [weak self] in
             do {
                 let copy = try await AereArtifacts.duplicate(artifact, shown)
