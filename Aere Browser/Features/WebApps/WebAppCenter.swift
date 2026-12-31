@@ -16,7 +16,9 @@
 //
 
 import AppKit
+import Darwin
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 import WebKit
 
@@ -90,7 +92,14 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
     private var appTabs: [UUID: UUID] = [:]
     private var pendingLaunches: [UUID] = []
     private var launchRetries = 0
-    private var fileWork: [Task<Void, Never>] = []
+    static let maxStoredIconBytes = 4 * 1024 * 1024
+    static let maxChosenIconBytes = 8 * 1024 * 1024
+
+    private var fileWork: [UUID: Task<Void, Never>] = [:]
+    private var iconWork: [UUID: Task<Void, Never>] = [:]
+    private let iconCache = NSCache<NSUUID, NSImage>()
+    private var iconGenerations: [UUID: Int] = [:]
+    private var iconPickGenerations: [UUID: Int] = [:]
     private let installedControllers = NSHashTable<WKUserContentController>.weakObjects()
     /// Out-of-scope messages per tab in the last few seconds (a page can't flood the browser with tabs).
     private var recentRoutes: [UUID: [Date]] = [:]
@@ -99,6 +108,7 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
 
     override private init() {
         super.init()
+        iconCache.countLimit = 64
         AerePageFeatures.register(self)
     }
 
@@ -125,6 +135,9 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
         removedIDs = []
         appTabs = [:]
         recentRoutes = [:]
+        iconCache.removeAllObjects()
+        iconGenerations = [:]
+        iconPickGenerations = [:]
         // A previous session's windows were closed by its teardown; forget any that weren't.
         for controller in windows.values { controller.closeQuietly() }
         windows = [:]
@@ -161,15 +174,16 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
         }
     }
 
-    /// Waits until the session's apps are loaded and every file write (icons, launchers) has finished. Tests only.
+    /// Waits until the session's apps are loaded and every icon decode and file write (icons, launchers) has finished.
+    /// Concurrent callers observe the same tracked tasks without clearing another caller's wait list.
     func waitUntilIdle(timeout: TimeInterval = 10) async {
         _ = workspace
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            let work = fileWork
-            fileWork = []
-            for task in work { await task.value }
-            if isLoaded && fileWork.isEmpty { return }
+            if isLoaded && iconWork.isEmpty && fileWork.isEmpty { return }
+            let pending = Array(iconWork.values) + Array(fileWork.values)
+            for task in pending { await task.value }
+            if isLoaded && iconWork.isEmpty && fileWork.isEmpty { return }
             try? await Task.sleep(for: .milliseconds(20))
         }
     }
@@ -209,9 +223,101 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
         return storageRoot.appendingPathComponent(relative)
     }
 
-    func iconImage(of app: WebAppRecord) -> NSImage? {
-        guard let url = iconURL(of: app), let data = try? Data(contentsOf: url), data.count < 4 * 1024 * 1024 else { return nil }
-        return NSImage(data: data)
+    /// Returns the cached icon image immediately without any disk I/O or image decoding on the main thread.
+    func cachedIconImage(of app: WebAppRecord) -> NSImage? {
+        iconCache.object(forKey: app.id as NSUUID)
+    }
+
+    /// Reads and decodes `app`'s icon off the main actor (with bounded regular-file read and ImageIO validation),
+    /// caching the result unless the app was changed or removed while loading.
+    func iconImage(of app: WebAppRecord) async -> NSImage? {
+        if let cached = iconCache.object(forKey: app.id as NSUUID) { return cached }
+        guard let url = iconURL(of: app) else { return nil }
+        let generation = iconGenerations[app.id, default: 0]
+        let load = Task.detached(priority: .userInitiated) { () -> NSImage? in
+            Self.readAndDecodeIconImage(at: url)
+        }
+        let image = await load.value
+        guard let image, iconGenerations[app.id, default: 0] == generation, apps[app.id] != nil else { return nil }
+        iconCache.setObject(image, forKey: app.id as NSUUID)
+        return image
+    }
+
+    /// Reads a regular file up to `maxBytes` bytes, rejecting directories, FIFOs, devices, and files larger than
+    /// `maxBytes`. Uses `fstat` on the opened descriptor so a file growing between stat and read cannot over-allocate.
+    nonisolated static func readBoundedRegularFile(at url: URL, maxBytes: Int, allowSymlink: Bool = false) -> Data? {
+        guard url.isFileURL, maxBytes > 0 else { return nil }
+        var flags = O_RDONLY | O_NONBLOCK
+        if !allowSymlink { flags |= O_NOFOLLOW }
+        let fd = Darwin.open(url.path, flags)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_size > 0, info.st_size <= Int64(maxBytes) else { return nil }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        guard let data = try? handle.read(upToCount: maxBytes + 1),
+              !data.isEmpty, data.count <= maxBytes else { return nil }
+        return data
+    }
+
+    /// Decodes an allowed bitmap image (never SVG/PDF) within `maxPixels` per side into a concrete `NSImage` off the
+    /// main thread (unlike lazy `NSImage(data:)`).
+    nonisolated static func decodeDisplayImage(_ data: Data, maxPixels: Int = WebAppFetcher.maxIconSourcePixels) -> NSImage? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, options),
+              let type = CGImageSourceGetType(source) as String?,
+              WebAppFetcher.allowedTypes.contains(type) else { return nil }
+        var bestIndex: Int?
+        var bestSide = 0
+        for index in 0..<min(CGImageSourceGetCount(source), 32) {
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, options) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  width > 0, height > 0, width <= maxPixels, height <= maxPixels else { continue }
+            let side = min(width, height)
+            if side > bestSide {
+                bestSide = side
+                bestIndex = index
+            }
+        }
+        guard let bestIndex else { return nil }
+        let decodeOptions = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        guard let cg = CGImageSourceCreateImageAtIndex(source, bestIndex, decodeOptions) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+    }
+
+    /// Reads and decodes a stored app icon file (call off the main actor).
+    nonisolated static func readAndDecodeIconImage(at url: URL, maxBytes: Int = maxStoredIconBytes,
+                                                   maxPixels: Int = WebAppFetcher.maxIconSourcePixels) -> NSImage? {
+        guard let data = readBoundedRegularFile(at: url, maxBytes: maxBytes, allowSymlink: false) else { return nil }
+        return decodeDisplayImage(data, maxPixels: maxPixels)
+    }
+
+    /// Reads and decodes a user-chosen icon file into a 512 px square PNG (call off the main actor).
+    nonisolated static func readAndDecodeChosenIcon(at url: URL, maxBytes: Int = maxChosenIconBytes) -> Data? {
+        guard let data = readBoundedRegularFile(at: url, maxBytes: maxBytes, allowSymlink: true) else { return nil }
+        return WebAppFetcher.decodeIcon(data)?.png
+    }
+
+    /// Tracks async icon loading/choosing work so `waitUntilIdle()` waits for it to settle.
+    func trackIconWork(_ task: Task<Void, Never>) {
+        let token = UUID()
+        iconWork[token] = Task { [weak self] in
+            await task.value
+            self?.iconWork[token] = nil
+        }
+    }
+
+    /// Starts an async icon-change request for `id`, returning a token so an older slow decode cannot overwrite a newer pick.
+    func beginIconPick(for id: UUID) -> Int {
+        let token = iconPickGenerations[id, default: 0] + 1
+        iconPickGenerations[id] = token
+        return token
+    }
+
+    func isCurrentIconPick(_ token: Int, for id: UUID) -> Bool {
+        iconPickGenerations[id] == token
     }
 
     static func frameKey(_ id: UUID) -> String { "aere.webApps.frame.\(id.uuidString)" }
@@ -405,12 +511,19 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
         return true
     }
 
-    /// A new icon (a square PNG; nil = the initial).
-    func setIcon(_ id: UUID, png: Data?) {
+    /// A new icon (a square PNG; nil = the initial). An optional pre-decoded `image` primes the cache without decoding
+    /// on the main actor.
+    func setIcon(_ id: UUID, png: Data?, image: NSImage? = nil) {
         guard var record = app(id) else { return }
         let data = png ?? Self.initialPNG(for: record.name)
         record.iconPath = data == nil ? nil : "WebApps/\(record.profileID.uuidString)/\(id.uuidString).png"
         apps[id] = record
+        iconGenerations[id, default: 0] += 1
+        if let image {
+            iconCache.setObject(image, forKey: id as NSUUID)
+        } else {
+            iconCache.removeObject(forKey: id as NSUUID)
+        }
         loadedWorkspace?.store?.saveWebApp(record)
         writeFiles(for: record, iconPNG: data, writesIcon: true)
     }
@@ -421,6 +534,8 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
         windows[id]?.closeQuietly()
         windows[id] = nil
         apps[id] = nil
+        iconGenerations[id, default: 0] += 1
+        iconCache.removeObject(forKey: id as NSUUID)
         removedIDs.insert(id)
         loadedWorkspace?.store?.deleteWebApp(id)
         AereSettings.shared.defaults.removeObject(forKey: Self.frameKey(id))
@@ -435,6 +550,8 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
             windows[record.id]?.closeQuietly()
             windows[record.id] = nil
             apps[record.id] = nil
+            iconGenerations[record.id, default: 0] += 1
+            iconCache.removeObject(forKey: record.id as NSUUID)
             removedIDs.insert(record.id)
             AereSettings.shared.defaults.removeObject(forKey: Self.frameKey(record.id))
             deleteFiles(of: record)
@@ -511,7 +628,11 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
     }
 
     private func track(_ task: Task<Void, Never>) {
-        fileWork.append(task)
+        let token = UUID()
+        fileWork[token] = Task { [weak self] in
+            await task.value
+            self?.fileWork[token] = nil
+        }
     }
 
     /// "Show in Finder": the launcher selected in Finder (recorded under tests).
@@ -523,24 +644,28 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    /// The icon picker: an image file (open panel, or the test hook) decoded like a site icon. Nil when cancelled or
-    /// not an image.
-    func chooseIconFile() -> Data? {
-        let url: URL?
+    /// The icon picker: presents the open panel (or test hook) on the main actor, then reads and decodes the chosen
+    /// image off the main actor. Nil when cancelled, unreadable, too large, or not an allowed bitmap image.
+    func chooseIconFile() async -> Data? {
+        guard let url = pickIconFileURL() else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            Self.readAndDecodeChosenIcon(at: url)
+        }.value
+    }
+
+    /// Presents the icon picker and returns the chosen URL without doing any file I/O or decoding on the main actor.
+    func pickIconFileURL() -> URL? {
         if let responder = Self.iconFileResponder {
-            url = responder()
+            return responder()
         } else if options.isUITesting {
-            url = nil
+            return nil
         } else {
             let panel = NSOpenPanel()
             panel.allowedContentTypes = [.png, .jpeg, .gif, .tiff, .bmp, .heic, .icns]
             panel.allowsMultipleSelection = false
             panel.canChooseDirectories = false
-            url = panel.runModal() == .OK ? panel.url : nil
+            return panel.runModal() == .OK ? panel.url : nil
         }
-        guard let url, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 8 * 1024 * 1024,
-              let data = try? Data(contentsOf: url) else { return nil }
-        return WebAppFetcher.decodeIcon(data)?.png
     }
 
     // MARK: Windows

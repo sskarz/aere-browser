@@ -323,6 +323,62 @@ extension ListenToPageE2ETests {
         XCTAssertTrue(back)
         listen.stop()
     }
+
+    /// The tab row's speaker mark follows `speakingTabID` (including background tabs and mute/unmute), clears when
+    /// stopped or closed, and closing the tab stops listening synchronously via `watchClose` with no polling timer.
+    func testQASpeakerMarkFollowsSpeakingTabAndStopsOnCloseWithoutPolling() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let tabA = try await listenFromPageMenu()
+        let tabB = try await openTabAndWait(fixtureURL("/listen/other"))
+
+        func muteButton(_ tab: BrowserTabHandle) -> NSView? {
+            driver.findView(identifier: "aere.tabMuteButton.\(tab.id.uuidString)", in: window)
+        }
+
+        // tabA is in the background while Listen to Page reads it: its speaker mark stays visible, tabB's stays hidden.
+        let shownOnA = await waitUntil(timeout: 2) {
+            guard let button = muteButton(tabA) else { return false }
+            return !button.isHidden && (button.accessibilityValue() as? String) == "playing"
+        }
+        XCTAssertTrue(shownOnA, "Speaking tab row shows the speaker mark even while another tab is selected")
+        XCTAssertTrue(muteButton(tabB)?.isHidden ?? true, "Non-speaking tab row hides the speaker mark")
+        XCTAssertTrue(listen.isWatching)
+
+        // Muting tabA turns the speaker mark to "muted" and pauses listening; unmuting restores "playing".
+        try toggleMute(tabA, in: browser)
+        let mutedMark = await waitUntil(timeout: 2) {
+            self.listen.status == .paused && self.listen.isPausedByMute
+                && (muteButton(tabA)?.accessibilityValue() as? String) == "muted"
+        }
+        XCTAssertTrue(mutedMark)
+        try toggleMute(tabA, in: browser)
+        let playingAgain = await waitUntil(timeout: 2) {
+            self.listen.status == .playing && (muteButton(tabA)?.accessibilityValue() as? String) == "playing"
+        }
+        XCTAssertTrue(playingAgain)
+
+        // Closing the speaking tab stops Listen synchronously (no 0.25 s polling timer).
+        browser.closeTab(id: tabA.id)
+        XCTAssertEqual(listen.status, .idle, "Stops immediately on tab close")
+        XCTAssertNil(listen.speakingTabID)
+        XCTAssertEqual(listen.lastStopReason, .tabClosed)
+        XCTAssertFalse(listen.isWatching, "No lifecycle observers left after tab close")
+        XCTAssertNil(player(in: window))
+
+        // Stopping manually hides the speaker mark on the active tab row.
+        browser.selectTab(id: tabB.id)
+        XCTAssertTrue(ListenToPage.perform(in: browser))
+        let shownOnB = await waitUntil(timeout: 2) {
+            guard let button = muteButton(tabB) else { return false }
+            return !button.isHidden && (button.accessibilityValue() as? String) == "playing"
+        }
+        XCTAssertTrue(shownOnB)
+        listen.stop(.user)
+        let hiddenOnB = await waitUntil(timeout: 2) { muteButton(tabB)?.isHidden == true }
+        XCTAssertTrue(hiddenOnB, "Speaker mark clears when Listen to Page stops")
+        XCTAssertFalse(listen.isWatching)
+    }
 }
 
 /// Hostile page for the QA scenarios.

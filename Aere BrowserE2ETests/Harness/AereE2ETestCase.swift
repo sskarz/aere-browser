@@ -201,6 +201,7 @@ class AereE2ETestCase: XCTestCase {
         controller.teardownTestSession(removeStorage: false)
         guard wasUITesting else { return }
         InMemoryPasswordStore.discard(storageID: storageID)
+        PasswordHealthKey.discard(storageID: storageID)
         if let suite {
             if let keys = CFPreferencesCopyKeyList(suite as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? [String] {
                 for key in keys {

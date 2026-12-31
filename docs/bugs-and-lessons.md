@@ -7395,3 +7395,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A read that was cut doesn't count. The refusal names `edit_artifact`, whose edits fit only what is there now.
 - **Verification:** `testAReadThatWasCutIsntTheWholeDoc`, `testAnAgentsTurnIsOneVersionAndThePersonsChangesAreReadFirst`.
 - **Lesson:** "It was read" and "it was shown whole" are two things wherever an answer has a limit.
+
+### 2580. Concurrent `WebAppCenter.waitUntilIdle()` callers stole each other's pending file tasks (2026-12-30)
+- **Area:** Web apps (`WebAppCenter`)
+- **Symptom:** `WebAppsE2ETests.testQAWindowsSurviveRemovalProfileDeletionAndHandDeletedLaunchers` failed right after `center.rename(app.id, to: "Links Again")` + `await center.waitUntilIdle()` because the old deleted launcher path was still present while the web app window already showed `"Links Again"`.
+- **Root Cause:** `waitUntilIdle()` drained `fileWork` and `iconWork` into local variables (`let work = fileWork; fileWork = []`). Opening Manage Web Apps starts its own `waitUntilIdle()` to call `refreshRevealButtons()`, and once async icon loading kept that waiter alive longer, it drained `rename`'s task before the test's `waitUntilIdle()` ran, causing the test's call to see empty arrays and return immediately.
+- **Files / Symbols:** `WebAppCenter.fileWork`, `iconWork`, `track(_:)`, `trackIconWork(_:)`, `waitUntilIdle(timeout:)`.
+- **Fix / Mitigation:** Store tracked tasks in `[UUID: Task<Void, Never>]` where each task removes its own entry on completion; `waitUntilIdle()` snapshots `Array(iconWork.values) + Array(fileWork.values)` without clearing tasks other callers are still awaiting.
+- **Verification:** `WebAppsE2ETests.testQAWindowsSurviveRemovalProfileDeletionAndHandDeletedLaunchers`, `tools/e2e.sh --premerge`.
+- **Lesson:** A shared `waitUntilIdle()` must observe pending work without consuming it, or two concurrent waiters race and the second returns early.

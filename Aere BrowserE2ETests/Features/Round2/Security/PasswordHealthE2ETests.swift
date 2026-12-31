@@ -205,9 +205,12 @@ final class PasswordHealthE2ETests: AereE2ETestCase {
         try await pwSave("shopper", breached, origin: "https://shop.example")
         let ok = await manager.checkPasswords(profileID: personal)
         XCTAssertTrue(ok)
-        // The marks in the defaults are a hash of the login, never the user name, password or hash.
+        // The marks in the defaults are keyed HMAC-SHA256 marks, never the user name, password, hash, or unsalted SHA-256.
         let marks = AereSettings.shared.passwordCompromisedMarks(profileID: personal)
         XCTAssertEqual(marks.count, 1)
+        XCTAssertTrue(marks.keys.allSatisfy { PasswordManager.isCurrentHealthMark($0) })
+        let legacyShopper = PasswordManager.legacyHealthMark(ofID: PasswordPolicy.key(origin: "https://shop.example", username: "shopper"))
+        XCTAssertNil(marks[legacyShopper])
         XCTAssertFalse(marks.keys.contains { $0.contains("shopper") || $0.contains("shop.example") })
 
         // A second profile: its own (empty) marks, its own check.

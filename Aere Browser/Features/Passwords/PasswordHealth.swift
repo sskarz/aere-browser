@@ -15,10 +15,14 @@
 //  • Weak: `PasswordStrengthRules.isWeak` (shorter than 8, a common password, one character class under 12, one
 //    repeated character, a straight run like "abcdefgh" / "12345678" or a keyboard row). Local, like reused.
 //
-//  What is kept: the compromised flags as non-secret marks in the launch's defaults (`aere.passwords.compromised.<profile>`:
-//  a SHA-256 of "<origin> <user name>" → the login's `modified` time when it was checked), so they survive a relaunch;
-//  a flag whose login changed since is ignored (the marker clears) and that login is re-checked quietly when
-//  checking is on. The last background run is `aere.passwords.lastCompromisedCheck`. Never the password, never its hash.
+//  What is kept: the compromised flags as keyed HMAC-SHA256 marks in the launch's defaults
+//  (`aere.passwords.compromised.<profile>`: `v2.<hex>` HMAC of "<profile>\n<origin> <user name>" under a random 256-bit
+//  key stored in the login keychain → the login's `modified` time when it was checked), so they survive a relaunch
+//  without exposing which logins are saved or compromised to offline guessing against the defaults plist. Legacy
+//  unsalted marks are migrated on first report/edit and removed from defaults. Under tests an in-memory per-storage key
+//  is used and the real Keychain is never touched. A flag whose login changed since is ignored (the marker clears) and
+//  that login is re-checked quietly when checking is on. The last background run is
+//  `aere.passwords.lastCompromisedCheck`. Never the password, never its hash, never the HMAC key.
 //
 //  When: on demand (the Passwords card's "Check Passwords", `aere.passwordsCheckButton`) and at most weekly in the
 //  background (`PasswordHealthScheduler`: on AC power, with `aere.passwords.checkCompromised` on (default), never under the
@@ -28,6 +32,7 @@
 import CryptoKit
 import Foundation
 import os
+import Security
 import AppKit
 
 // MARK: - Issues
@@ -291,6 +296,161 @@ nonisolated struct PasswordHealthReport: Sendable, Equatable {
     }
 }
 
+// MARK: - Keychain HMAC key for health marks
+
+/// Random 256-bit HMAC key used to key `PasswordManager.healthMark` so user defaults cannot be probed offline with
+/// candidate `<origin> <username>` guesses. Stored in the login keychain (`kSecUseDataProtectionKeychain = false`,
+/// matching `KeychainPasswordStore`) under `<keychainServicePrefix>health-mark` / account `hmac-key`.
+/// Never touches the real Keychain under tests (`KeychainPasswordStore.isAllowed`); never logs or prints key bytes.
+nonisolated enum PasswordHealthKey {
+    static let service = AereBuildIdentity.current.keychainServicePrefix + "health-mark"
+    static let account = "hmac-key"
+    static let keyByteCount = 32
+
+    private static let queue = DispatchQueue(label: "com.sanskarthapa.AereBrowser.healthKey", qos: .userInitiated)
+    private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "passwords")
+
+    private struct State: Sendable {
+        var cachedKey: SymmetricKey?
+        var loadAttempted = false
+        /// Test-only: per-storageID in-memory keys so relaunches in the same test host keep their key while isolated
+        /// storageIDs do not share one.
+        var testKeys: [String: SymmetricKey] = [:]
+        var testKeyOverride: SymmetricKey?
+        var testUnavailable = false
+    }
+
+    private static let state = OSAllocatedUnfairLock(initialState: State())
+
+    private static var isTestHost: Bool { AereBuildIdentity.isTestProcess }
+
+    private static var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecUseDataProtectionKeychain as String: false,
+        ]
+    }
+
+    /// Loads the Keychain key off the main actor (once per launch). No-op under tests.
+    static func ensureLoaded() async {
+        guard KeychainPasswordStore.isAllowed else { return }
+        if state.withLock({ $0.cachedKey != nil || $0.loadAttempted }) { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async {
+                _ = loadOrCreateFromKeychain()
+                continuation.resume()
+            }
+        }
+    }
+
+    /// Returns the active HMAC key, or nil if the Keychain cannot be accessed (fail closed: callers never fall back to
+    /// an unsalted hash). Under tests returns an in-memory random key scoped to `AereLaunchOptions.current.storageID`.
+    static func currentKey() -> SymmetricKey? {
+        if !KeychainPasswordStore.isAllowed {
+            let storageID = AereLaunchOptions.current.storageID
+            return state.withLock { s in
+                if s.testUnavailable { return nil }
+                if let override = s.testKeyOverride { return override }
+                if let existing = s.testKeys[storageID] { return existing }
+                let generated = SymmetricKey(size: .bits256)
+                s.testKeys[storageID] = generated
+                return generated
+            }
+        }
+        if let cached = state.withLock({ $0.cachedKey }) { return cached }
+        return queue.sync { loadOrCreateFromKeychain() }
+    }
+
+    private static func loadOrCreateFromKeychain() -> SymmetricKey? {
+        guard KeychainPasswordStore.isAllowed else { return nil }
+        if let cached = state.withLock({ $0.cachedKey }) { return cached }
+
+        var readQuery = query
+        readQuery[kSecMatchLimit as String] = kSecMatchLimitOne
+        readQuery[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(readQuery as CFDictionary, &result)
+        if status == errSecSuccess {
+            guard let data = result as? Data, data.count == keyByteCount else {
+                log.error("Keychain health key has unexpected format")
+                state.withLock { $0.loadAttempted = true }
+                return nil
+            }
+            let key = SymmetricKey(data: data)
+            state.withLock {
+                $0.cachedKey = key
+                $0.loadAttempted = true
+            }
+            return key
+        }
+        guard status == errSecItemNotFound else {
+            log.error("Keychain health key read failed: \(status, privacy: .public)")
+            state.withLock { $0.loadAttempted = true }
+            return nil
+        }
+
+        let created = SymmetricKey(size: .bits256)
+        let keyData = created.withUnsafeBytes { Data($0) }
+        var item = query
+        item[kSecValueData as String] = keyData
+        item[kSecAttrLabel as String] = "\(AereBuildIdentity.current.appName) password health key"
+        item[kSecAttrDescription as String] = "\(AereBuildIdentity.current.appName) password health HMAC key"
+        let addStatus = SecItemAdd(item as CFDictionary, nil)
+        if addStatus == errSecSuccess {
+            state.withLock {
+                $0.cachedKey = created
+                $0.loadAttempted = true
+            }
+            return created
+        }
+        if addStatus == errSecDuplicateItem {
+            // Concurrent first-time creation: re-read once.
+            var retryResult: CFTypeRef?
+            let retryStatus = SecItemCopyMatching(readQuery as CFDictionary, &retryResult)
+            if retryStatus == errSecSuccess, let data = retryResult as? Data, data.count == keyByteCount {
+                let key = SymmetricKey(data: data)
+                state.withLock {
+                    $0.cachedKey = key
+                    $0.loadAttempted = true
+                }
+                return key
+            }
+            log.error("Keychain health key re-read failed: \(retryStatus, privacy: .public)")
+        } else {
+            log.error("Keychain health key save failed: \(addStatus, privacy: .public)")
+        }
+        state.withLock { $0.loadAttempted = true }
+        return nil
+    }
+
+    // MARK: Test seams (no-op outside test processes)
+
+    static func setKeyForTests(_ key: SymmetricKey?) {
+        guard isTestHost else { return }
+        state.withLock { $0.testKeyOverride = key }
+    }
+
+    static func setUnavailableForTests(_ unavailable: Bool) {
+        guard isTestHost else { return }
+        state.withLock { $0.testUnavailable = unavailable }
+    }
+
+    static func discard(storageID: String) {
+        guard isTestHost else { return }
+        _ = state.withLock { $0.testKeys.removeValue(forKey: storageID) }
+    }
+
+    static func resetForTests() {
+        guard isTestHost else { return }
+        state.withLock {
+            $0.testKeyOverride = nil
+            $0.testUnavailable = false
+        }
+    }
+}
+
 // MARK: - The manager's side
 
 /// Per-profile health state held by the `PasswordManager` (memory; compromised flags also as marks in defaults).
@@ -357,22 +517,65 @@ extension AereSettings {
 
 extension PasswordManager {
     static let healthDidChangeNotification = Notification.Name("AerePasswordHealthDidChange")
+    nonisolated static let healthMarkPrefix = "v2."
 
-    /// A non-secret mark for a login: SHA-256 of "<origin> <user name>", hex (the defaults never hold user names).
-    nonisolated static func healthMark(of login: SavedLogin) -> String { healthMark(ofID: login.id) }
+    /// A keyed HMAC-SHA256 mark for a login (scoped to `profileID`), prefixed with `v2.`. Nil when the Keychain key
+    /// cannot be loaded (fail closed: never falls back to an unsalted hash).
+    nonisolated static func healthMark(of login: SavedLogin, profileID: UUID, key: SymmetricKey? = PasswordHealthKey.currentKey()) -> String? {
+        healthMark(ofID: login.id, profileID: profileID, key: key)
+    }
 
-    nonisolated static func healthMark(ofID id: String) -> String {
+    nonisolated static func healthMark(ofID id: String, profileID: UUID, key: SymmetricKey? = PasswordHealthKey.currentKey()) -> String? {
+        guard let key else { return nil }
+        let input = "\(profileID.uuidString.lowercased())\n\(id)"
+        let mac = HMAC<SHA256>.authenticationCode(for: Data(input.utf8), using: key)
+        return healthMarkPrefix + mac.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Previous unsalted mark format (read-only, solely for migrating or cleaning up pre-HMAC entries in defaults).
+    nonisolated static func legacyHealthMark(ofID id: String) -> String {
         SHA256.hash(data: Data(id.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    nonisolated static func isCurrentHealthMark(_ mark: String) -> Bool {
+        mark.hasPrefix(healthMarkPrefix)
+    }
+
+    /// Migrates any legacy unsalted marks matching `logins` to HMAC marks and drops all legacy keys from `marks`.
+    /// Returns `(cleanedMarks, didChange)`. If `key` is nil, leaves `marks` untouched so nothing is lost on transient
+    /// Keychain lock.
+    nonisolated static func migrateLegacyMarks(_ marks: [String: Double], for logins: [SavedLogin], profileID: UUID,
+                                               key: SymmetricKey?) -> ([String: Double], Bool) {
+        let hasLegacy = marks.keys.contains { !isCurrentHealthMark($0) }
+        guard hasLegacy, let key else { return (marks, false) }
+        var cleaned = marks.filter { isCurrentHealthMark($0.key) }
+        for login in logins {
+            let legacy = legacyHealthMark(ofID: login.id)
+            if let timestamp = marks[legacy], abs(timestamp - login.modified.timeIntervalSince1970) < 0.001,
+               let newMark = healthMark(of: login, profileID: profileID, key: key) {
+                cleaned[newMark] = timestamp
+            }
+        }
+        return (cleaned, true)
     }
 
     /// (Managing things) A login got another site or user name and kept its password: what is known about the password goes along.
     func moveHealthMark(from old: String, to new: String, profileID: UUID) {
         guard old != new else { return }
         var marks = AereSettings.shared.passwordCompromisedMarks(profileID: profileID)
-        if let mark = marks.removeValue(forKey: Self.healthMark(ofID: old)) {
-            marks[Self.healthMark(ofID: new)] = mark
-            AereSettings.shared.setPasswordCompromisedMarks(marks, profileID: profileID)
+        var changed = false
+        let key = PasswordHealthKey.currentKey()
+        if let oldMark = Self.healthMark(ofID: old, profileID: profileID, key: key),
+           let newMark = Self.healthMark(ofID: new, profileID: profileID, key: key) {
+            if let timestamp = marks.removeValue(forKey: oldMark) {
+                marks[newMark] = timestamp
+                changed = true
+            } else if let timestamp = marks.removeValue(forKey: Self.legacyHealthMark(ofID: old)) {
+                marks[newMark] = timestamp
+                changed = true
+            }
         }
+        if changed { AereSettings.shared.setPasswordCompromisedMarks(marks, profileID: profileID) }
         if let checked = health.profiles[profileID]?.rechecked.removeValue(forKey: old) { health.profiles[profileID]?.rechecked[new] = checked }
     }
 
@@ -400,20 +603,25 @@ extension PasswordManager {
     /// The card's view of the profile: compromised marks still valid for each login's current password, plus local
     /// reused / weak. Starts a quiet re-check of logins changed since their last check when checking is on.
     func healthReport(profileID: UUID, logins: [SavedLogin]) async -> PasswordHealthReport {
+        await PasswordHealthKey.ensureLoaded()
+        let key = PasswordHealthKey.currentKey()
         let secrets = await secrets(profileID: profileID, logins: logins)
         let local = await Task.detached { () -> (reused: Set<String>, weak: Set<String>) in
             let reused = PasswordStrengthRules.reusedIDs(secrets.map { ($0.login.id, $0.login.origin, $0.password) })
             let weak = Set(secrets.filter { PasswordStrengthRules.isWeak($0.password) }.map(\.login.id))
             return (reused, weak)
         }.value
-        let marks = AereSettings.shared.passwordCompromisedMarks(profileID: profileID)
+        let rawMarks = AereSettings.shared.passwordCompromisedMarks(profileID: profileID)
+        let (marks, migrated) = Self.migrateLegacyMarks(rawMarks, for: logins, profileID: profileID, key: key)
+        if migrated { AereSettings.shared.setPasswordCompromisedMarks(marks, profileID: profileID) }
         var report = PasswordHealthReport()
         var changed: [SavedLogin] = []
         let lastCheck = health.profiles[profileID]?.lastCheck ?? AereSettings.shared.passwordLastCheck(profileID: profileID)
         for login in logins {
             var issues: [PasswordHealthIssue] = []
             let alreadyRechecked = health.profiles[profileID]?.rechecked[login.id] == login.modified
-            if let mark = marks[Self.healthMark(of: login)], abs(mark - login.modified.timeIntervalSince1970) < 0.001 {
+            if let key, let markKey = Self.healthMark(of: login, profileID: profileID, key: key),
+               let mark = marks[markKey], abs(mark - login.modified.timeIntervalSince1970) < 0.001 {
                 issues.append(.compromised)
             } else if let lastCheck, login.modified > lastCheck, !alreadyRechecked {
                 // Saved or changed after the last check (a mark of an older password no longer counts).
@@ -453,11 +661,18 @@ extension PasswordManager {
                 self.record("health recheck failed")
                 return
             }
-            var marks = AereSettings.shared.passwordCompromisedMarks(profileID: profileID)
+            await PasswordHealthKey.ensureLoaded()
+            let key = PasswordHealthKey.currentKey()
+            guard let key else {
+                self.record("health recheck skipped: no key")
+                return
+            }
+            var marks = AereSettings.shared.passwordCompromisedMarks(profileID: profileID).filter { Self.isCurrentHealthMark($0.key) }
             for login in logins {
                 self.health.profiles[profileID, default: .init()].rechecked[login.id] = login.modified
-                let mark = Self.healthMark(of: login)
-                marks[mark] = found.contains(login.id) ? login.modified.timeIntervalSince1970 : nil
+                if let mark = Self.healthMark(of: login, profileID: profileID, key: key) {
+                    marks[mark] = found.contains(login.id) ? login.modified.timeIntervalSince1970 : nil
+                }
             }
             AereSettings.shared.setPasswordCompromisedMarks(marks, profileID: profileID)
             self.record("health rechecked \(logins.count) compromised=\(found.count)")
@@ -510,9 +725,19 @@ extension PasswordManager {
             postHealthChange(profileID)
             return false
         }
-        var marks: [String: Double] = [:]
-        for login in logins where found.contains(login.id) { marks[Self.healthMark(of: login)] = login.modified.timeIntervalSince1970 }
-        AereSettings.shared.setPasswordCompromisedMarks(marks, profileID: profileID)
+        await PasswordHealthKey.ensureLoaded()
+        let key = PasswordHealthKey.currentKey()
+        if let key {
+            var marks: [String: Double] = [:]
+            for login in logins where found.contains(login.id) {
+                if let mark = Self.healthMark(of: login, profileID: profileID, key: key) {
+                    marks[mark] = login.modified.timeIntervalSince1970
+                }
+            }
+            AereSettings.shared.setPasswordCompromisedMarks(marks, profileID: profileID)
+        } else {
+            record("health marks not stored: no key")
+        }
         let now = Date()
         health.profiles[profileID]?.lastCheck = now
         health.profiles[profileID]?.rechecked = [:]

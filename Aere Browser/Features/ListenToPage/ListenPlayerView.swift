@@ -28,6 +28,7 @@ final class ListenPlayerView: NSView {
     private weak var controller: ListenToPage?
     private var binding: ObservationLoop?
     private var frameObserver: NSObjectProtocol?
+    private var cardFrameObserver: NSObjectProtocol?
 
     init(controller: ListenToPage) {
         self.controller = controller
@@ -69,6 +70,8 @@ final class ListenPlayerView: NSView {
         super.viewDidMoveToSuperview()
         if let frameObserver { NotificationCenter.default.removeObserver(frameObserver) }
         frameObserver = nil
+        if let cardFrameObserver { NotificationCenter.default.removeObserver(cardFrameObserver) }
+        cardFrameObserver = nil
         guard let superview else {
             binding?.cancel()
             return
@@ -77,6 +80,13 @@ final class ListenPlayerView: NSView {
         frameObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: superview,
                                                                queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.place() }
+        }
+        if let root = superview as? BrowserRootView {
+            root.container.postsFrameChangedNotifications = true
+            cardFrameObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: root.container,
+                                                                       queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.place() }
+            }
         }
     }
 

@@ -76,7 +76,8 @@ final class WebAppCard: OverlayCardView {
     /// read the app is made as soon as it has been.
     private(set) var addRequested = false
     var onAdd: ((WebAppDraft, String) -> Void)?
-    var onChooseIcon: (() -> Data?)?
+    var onChooseIcon: (() async -> Data?)?
+    private var chooseGeneration = 0
 
     init(draft: WebAppDraft, ready: Bool) {
         self.draft = draft
@@ -124,8 +125,12 @@ final class WebAppCard: OverlayCardView {
         addButton.isEnabled = true
     }
 
-    private func showIcon() {
-        iconView.image = draft.iconPNG.flatMap(NSImage.init(data:))
+    private func showIcon(_ predecoded: NSImage? = nil) {
+        if let predecoded {
+            iconView.image = predecoded
+        } else {
+            iconView.image = draft.iconPNG.flatMap(NSImage.init(data:))
+        }
         iconView.setAccessibilityValue(draft.iconSource.rawValue)
     }
 
@@ -150,11 +155,21 @@ final class WebAppCard: OverlayCardView {
     }
 
     @objc private func chooseClicked() {
-        guard let png = onChooseIcon?() else { return }
-        draft.iconPNG = png
-        draft.iconSource = .chosen
-        iconEdited = true
-        showIcon()
+        guard let onChooseIcon else { return }
+        chooseGeneration += 1
+        let token = chooseGeneration
+        let task = Task { @MainActor [weak self] in
+            guard let png = await onChooseIcon() else { return }
+            let image = await Task.detached(priority: .userInitiated) {
+                WebAppCenter.decodeDisplayImage(png)
+            }.value
+            guard let self, self.chooseGeneration == token else { return }
+            self.draft.iconPNG = png
+            self.draft.iconSource = .chosen
+            self.iconEdited = true
+            self.showIcon(image)
+        }
+        WebAppCenter.shared.trackIconWork(task)
     }
 
     @objc private func addClicked() {
@@ -306,6 +321,10 @@ final class WebAppsCard: OverlayCardView {
 
     func refreshRevealButtons() {
         for row in rows { row.reveal.isEnabled = WebAppCenter.shared.app(row.id)?.launcherPath != nil }
+    }
+
+    func setIcon(_ image: NSImage?, for id: UUID) {
+        rows.first { $0.id == id }?.iconView.image = image
     }
 
     private func button(_ title: String, _ identifier: String, _ action: @escaping () -> Void) -> ScribbleNSButton {

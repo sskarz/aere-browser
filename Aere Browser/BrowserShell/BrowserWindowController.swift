@@ -3449,6 +3449,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M15b) Extensions hear windows.onRemoved.
         AereAppController.shared.contentServices?.extensions.browserWindowWillClose(self)
         PrivateLockController.shared.windowWillClose(self)  // (Apps 2026-12-10)
+        ListenToPage.shared.browserWindowWillClose(self)
         dismissExtensionSidePanel()
         stopFollowingScreenPresence()
         autoPictureInPicture.tearDownAll()
