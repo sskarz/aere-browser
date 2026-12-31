@@ -125,7 +125,8 @@ extension AgentPaneController {
                 let parts = layout.map {
                     AgentChatWorkplace.Part(folder: $0.folder.standardizedFileURL, ownCopy: $0.ownCopy,
                                             entryName: $0.entryName,
-                                            subpath: $0.subpath, copyFellBack: $0.copyFellBack)
+                                            subpath: $0.subpath, copyFellBack: $0.copyFellBack,
+                                            requiresOwnCopy: $0.requiresOwnCopy)
                 }
                 var place = AgentChatWorkplace.workbench(parts, project: bench.deletingLastPathComponent().lastPathComponent)
                 place.remakeWorkbenchAt = bench

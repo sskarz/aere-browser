@@ -200,4 +200,28 @@ final class ArtifactDesignUnitTests: XCTestCase {
         XCTAssertNil(single.page(of: single.frames[0]))
         XCTAssertEqual(single.frames(on: nil).map(\.id), ["a"])
     }
+
+    func testDroppedKeysAreReportedSorted() throws {
+        for one in try list("droppedKeys") {
+            let dropped = ArtifactDesign.droppedKeys(in: try data(one["given"]))
+            XCTAssertEqual(dropped, one["dropped"] as? [String], "\(one["name"] ?? "")")
+        }
+        XCTAssertEqual(ArtifactDesign.droppedKeys(in: nil), [])
+        XCTAssertEqual(ArtifactDesign.droppedKeys(in: Data("{".utf8)), [])
+    }
+
+    func testOverlappingFramesAreDetectedPerPage() throws {
+        for one in try list("overlaps") {
+            let design = ArtifactDesign(reading: try data(one["given"]))
+            let found = design.overlappingFrames()
+            let expected = try XCTUnwrap(one["groups"] as? [[String: Any]])
+            XCTAssertEqual(found.count, expected.count, "\(one["name"] ?? "")")
+            for (actual, exp) in zip(found, expected) {
+                XCTAssertEqual(actual.page, exp["page"] as? String, "\(one["name"] ?? "")")
+                XCTAssertEqual(actual.files, exp["files"] as? [String], "\(one["name"] ?? "")")
+                XCTAssertEqual(actual.x, (exp["x"] as? NSNumber)?.doubleValue, "\(one["name"] ?? "")")
+                XCTAssertEqual(actual.y, (exp["y"] as? NSNumber)?.doubleValue, "\(one["name"] ?? "")")
+            }
+        }
+    }
 }

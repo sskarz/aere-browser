@@ -796,9 +796,14 @@ enum ProjectMCPTools {
         guard let choice = await ProjectSpaces.availableChoice(kind) else {
             return .failure(Refusal(text: "\(kind.rawValue) isn't set up on this Mac. Pick another agent, or ask the person to set it up in Aere."))
         }
-        // "project_folder": right in the folders (every folder of the project, linked); "own_copy": a copy of each git
-        // folder; otherwise each folder's own mode. (Nightly review B5)
-        let (place, notice) = await ProjectSpaces.workplaceSaying(for: project, ownCopy: ownCopy)
+        // "project_folder": right in the folders only when the project doesn't require own copy;
+        // "own_copy": a copy of each git folder; otherwise each folder's own mode.
+        let place: AgentChatWorkplace
+        let notice: String?
+        switch await ProjectSpaces.resolveWorkplace(for: project, ownCopy: ownCopy, allowFolderOverride: false) {
+        case .failure(let refusal): return .failure(Refusal(text: refusal.message))
+        case .success(let resolved): (place, notice) = resolved
+        }
         // (2026-12-18, thread safety) Uncommitted changes in the real folder that the thread's copy won't have.
         let stale = await ProjectThreadSafety.staleStart(for: place)
         // (Review) The call may have been cancelled, the coordinator ended or the project changed while Aere looked.
@@ -891,7 +896,12 @@ enum ProjectMCPTools {
             if afar != nil { thread.appendAereNotice(notice) } else { resolvedOwner?.browser?.rootView.pageNotice.show(notice, kind: .info) }
         }
         if let forward { ProjectForwards.record(forward.forward.key, thread: thread.projectKey) }
-        let warnings = [ProjectThreadSafety.sharedSentence(for: place, in: space, thread: thread), stale?.forAgent,
+        let keptOwnCopy = ownCopy == false && project.folders.contains { $0.mode == .ownCopy }
+            && (place.mode == .ownCopy || (place.mode == .workbench && (place.parts?.contains { $0.ownCopy } ?? false)))
+        let ownCopyWarning = keptOwnCopy
+            ? "This project keeps git folders in their own copy, so the thread got its own copy instead of the project folder."
+            : nil
+        let warnings = [ownCopyWarning, ProjectThreadSafety.sharedSentence(for: place, in: space, thread: thread), stale?.forAgent,
                         AgentRunSlots.shared.isUnderPressure ? shortOnMemory : nil].compactMap { $0 }
         return .success(Started(id: id, agent: choice.displayName, place: where_, chat: thread, forwarded: forward != nil,
                                 warnings: warnings, confirmedModel: confirmedModel, confirmedEffort: confirmedEffort))
@@ -1366,10 +1376,11 @@ enum ProjectMCPTools {
         return text("Asked. The person sees it as a card; their pick comes as your next message, once this turn has ended.")
     }
 
-    private static func readReports(in space: UUID, _ arguments: [String: Any]) -> [String: Any] {
+    static func readReports(in space: UUID, _ arguments: [String: Any]) -> [String: Any] {
         let last = min(ProjectSpaces.maxReports, max(1, (arguments["last"] as? NSNumber)?.intValue ?? 10))
-        let reports = ProjectSpaces.allReports(in: space).suffix(last)
+        let reports = Array(ProjectSpaces.allReports(in: space).suffix(last))
         guard !reports.isEmpty else { return text("No reports yet.") }
+        ProjectInbox.consumeReports(reports, in: space)
         let lines = reports.map { report in
             "- \(report.from) (\(AgentsSideRowView.ago(report.at)) ago\(report.isRead ? ", seen by the person" : "")): \(report.text)"
         }

@@ -32,8 +32,11 @@ nonisolated enum ArtifactSkill {
     - One frame: create_artifact with content. Several: a folder with one .html per frame, and design.json if they shouldn't just stand in a row:
       {"frames": [{"name": "Cart", "file": "cart.html", "width": 390, "x": 0, "y": 0, "height": 844}, {"name": "Pay", "file": "pay.html", "width": 390, "x": 486, "y": 0}]}
       Without height a frame is as tall as its page.
-    - update_artifact with file replaces or adds one frame, edit_artifact with file changes a part of one. All you save in one turn is one version.
-    - read_artifact with picture: true and file shows a frame as it is drawn, and what is wrong on it.
+    - update_artifact with file replaces or adds one frame; edit_artifact with file changes part of a frame, slide or design.json. All saves in one turn coalesce into one version.
+    - create_artifact with based_on ("a13" or "a13@v2", same project) clones the base into v1 server-side; pass a partial folder via path to overlay only changed files, or omit content/path and edit with edit_artifact/update_artifact in the same turn.
+    - Optional per-frame `"covers": ["Duo open", "Duo cover"]` in design.json records which states/surfaces a design frame covers (omitted on slides).
+    - Save responses include factual diagnostics (widths, dropped unrecognized design.json keys, estimated overlaps assuming 800 tall for auto-height frames, broken links, HTML files unused as frames, and a heuristic color-scheme check across scanned files).
+    - read_artifact with picture: true and file shows a frame as it is drawn, and what is wrong on it. Use offset/limit to page through files over 60,000 chars.
     - The person's own changes are versions "by you". A frame they changed can be replaced once you have read it again.
     - Dials are controls for this one design that the person can turn, in design.json beside frames:
       "dials": [{"id": "accent", "name": "Accent", "kind": "color", "value": "#d9482b", "options": ["#d9482b", "#2f6fde"]}, {"id": "round", "name": "Corners", "kind": "range", "value": 12, "min": 0, "max": 32, "step": 2, "unit": "px"}, {"id": "badge", "name": "Show the badge", "kind": "switch", "value": true}, {"id": "tone", "name": "Tone", "kind": "choice", "value": "calm", "options": ["calm", "loud"]}]
@@ -72,10 +75,10 @@ nonisolated enum ArtifactSkill {
 
     ## The tools
 
-    - create_artifact saves version 1. Give content (the text) or path (a file, or a folder with index.html, doc.md or a design's pages, inside your working folder), never both; an image needs path. summary is one sentence on what it is.
+    - create_artifact saves version 1. Give content (the text) or path (a file, or a folder with index.html, doc.md or a design's pages, inside your working folder), never both; an image needs path (unless copying an existing image with based_on alone). Optional based_on ("a13" or "a13@v2", same project) copies an earlier artifact into v1 server-side (and overlays path/content when given). summary is one sentence on what it is.
     - update_artifact replaces the content with a new version and keeps the old one in its history. Use it after the person asks for changes or sends comments. Only a title or summary: no new version.
-    - edit_artifact makes small changes without sending it all again. Each old_text must appear in the latest version exactly once, so include enough around it; all edits become one new version, or none do.
-    - list_artifacts and read_artifact show what there is (in a project, everyone's), its files, versions and notes, and the errors a page gave. A new artifact can be built on an earlier one's files (its structure, look or wording) instead of from nothing.
+    - edit_artifact makes small changes to a design, slides, page, doc or diagram (use file for a frame, slide or design.json) without sending it all again. Each old_text must appear exactly once; all edits become one new version, or none do.
+    - list_artifacts shows what there is (in a project, everyone's) including based_on lineage; read_artifact shows files, versions, errors and notes (use offset and limit for files over 60,000 chars).
     - Limits: content 2 MB; a version 25 MB and 200 files; a file 20 MB (SVG 2 MB); 10 versions a minute. A refusal says what to change.
     - read_artifact with picture: true shows how it looks, and lists what is plainly wrong on it.
     - Only the person deletes artifacts.

@@ -48,6 +48,9 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
         /// (PR 3 review) Its own copy was wanted but couldn't be made (no longer a git project, or no commits yet):
         /// threads work right in the folder, and the chat says so.
         var copyFellBack: Bool?
+        /// True when the project locks this folder to its own copy: materialization must fail instead of
+        /// symlinking the real folder if git fails or HEAD is unborn.
+        var requiresOwnCopy: Bool? = nil
 
         /// Where the agent's files really are (the folder inside the copy, or the folder itself).
         var realFolder: URL? {

@@ -58,6 +58,25 @@ nonisolated enum ArtifactLimits {
     static let statusCharacters = 100
 }
 
+/// Purely factual save-time diagnostics computed statically (<5 ms, no WebKit).
+nonisolated struct ArtifactDiagnostics: Equatable, Sendable {
+    var droppedKeys: [String] = []
+    var overlaps: [ArtifactDesign.FrameOverlap] = []
+    var brokenLinks: [String] = []
+    var unreferencedHTML: [String] = []
+    var missingColorScheme = false
+}
+
+/// A slice of text returned by paginated `read_artifact` using 0-based character offsets.
+nonisolated struct ArtifactTextSlice: Equatable, Sendable {
+    var text: String
+    var offset: Int
+    var end: Int
+    var total: Int
+    var isTruncated: Bool { end < total }
+    var isComplete: Bool { offset == 0 && end == total }
+}
+
 /// The files of one version, ready to write: relative path → bytes.
 nonisolated struct ArtifactPayload: Sendable {
     var files: [String: Data]
@@ -65,6 +84,8 @@ nonisolated struct ArtifactPayload: Sendable {
     var entry: String
     /// A design's pages that nobody gave a width: the agent is told how wide they are.
     var widthless: [String] = []
+    /// Save-time factual diagnostics (dropped keys, overlaps, broken links, unreferenced HTML, color-scheme hint).
+    var diagnostics = ArtifactDiagnostics()
 
     var bytes: Int { files.values.reduce(0) { $0 + $1.count } }
 
@@ -109,7 +130,9 @@ nonisolated enum ArtifactFiles {
         }
         let data = Data(content.utf8)
         switch kind {
-        case .page: return ArtifactPayload(files: ["index.html": data], entry: "index.html")
+        case .page:
+            let files = ["index.html": data]
+            return ArtifactPayload(files: files, entry: "index.html", diagnostics: htmlDiagnostics(files: files))
         case .design, .slides:
             guard content.drop(while: \.isWhitespace).first == "<" else {
                 throw ArtifactRefusal(kind == .slides ? "The content of slides is one slide's HTML page. For several pass path: a folder with a page for each and a design.json."
@@ -217,7 +240,8 @@ nonisolated enum ArtifactFiles {
         switch kind {
         case .page:
             guard ["html", "htm"].contains(ext) else { throw ArtifactRefusal("A page needs an .html file, or a folder with index.html.") }
-            return ArtifactPayload(files: ["index.html": data], entry: "index.html")
+            let files = ["index.html": data]
+            return ArtifactPayload(files: files, entry: "index.html", diagnostics: htmlDiagnostics(files: files))
         case .design, .slides:
             guard ["html", "htm"].contains(ext) else {
                 throw ArtifactRefusal(kind == .slides ? "Slides need an .html file (one slide), or a folder with a page for each and a design.json."
@@ -243,6 +267,7 @@ nonisolated enum ArtifactFiles {
     /// kind, whatever design.json says. `missing`: a frame may wait for its page (the agent draws them one by one).
     static func settled(design files: [String: Data], isSlides: Bool = false, missing: Bool = false) throws -> ArtifactPayload {
         var files = files
+        let droppedKeys = ArtifactDesign.droppedKeys(in: files[ArtifactDesign.file])
         var design = ArtifactDesign(handedOver: files)
         let widthless = isSlides || missing ? [] : ArtifactDesign.widthless(files)
         if design.isSlides != isSlides {
@@ -256,8 +281,271 @@ nonisolated enum ArtifactFiles {
                 : "design.json has no frames Aere can read. It needs {\"frames\": [{\"name\": \"Page\", \"file\": \"page.html\", \"width\": 1280, \"x\": 0, \"y\": 0}]}.")
         }
         if !missing, let gone = design.frames.first(where: { files[$0.file] == nil }) { throw ArtifactRefusal("design.json names \(gone.file), which isn't in the folder.") }
+        let referenced = Set(design.frames.map(\.file))
+        let unreferencedHTML = files.keys.filter { ArtifactDesign.isFile($0) && !referenced.contains($0) }.sorted()
         files[ArtifactDesign.file] = design.data
-        return ArtifactPayload(files: files, entry: ArtifactDesign.file, widthless: widthless)
+        let diag = ArtifactDiagnostics(
+            droppedKeys: droppedKeys,
+            overlaps: design.overlappingFrames(),
+            brokenLinks: brokenLinks(in: files),
+            unreferencedHTML: unreferencedHTML,
+            missingColorScheme: missingColorScheme(in: files, design: design)
+        )
+        return ArtifactPayload(files: files, entry: ArtifactDesign.file, widthless: widthless, diagnostics: diag)
+    }
+
+    /// Non-throwing save-time diagnostics for an existing design/slide draft (used by exact `based_on` forks).
+    static func designDiagnostics(files: [String: Data], isSlides: Bool) -> ArtifactDiagnostics {
+        let droppedKeys = ArtifactDesign.droppedKeys(in: files[ArtifactDesign.file])
+        var design = ArtifactDesign(handedOver: files)
+        if design.isSlides != isSlides {
+            design.isSlides = isSlides
+            design = ArtifactDesign(reading: design.data)
+        }
+        let referenced = Set(design.frames.map(\.file))
+        let unreferencedHTML = files.keys.filter { ArtifactDesign.isFile($0) && !referenced.contains($0) }.sorted()
+        return ArtifactDiagnostics(
+            droppedKeys: droppedKeys,
+            overlaps: design.overlappingFrames(),
+            brokenLinks: brokenLinks(in: files),
+            unreferencedHTML: unreferencedHTML,
+            missingColorScheme: missingColorScheme(in: files, design: design)
+        )
+    }
+
+    /// Static HTML diagnostics for non-design `page` payloads.
+    static func htmlDiagnostics(files: [String: Data], design: ArtifactDesign? = nil) -> ArtifactDiagnostics {
+        ArtifactDiagnostics(
+            brokenLinks: brokenLinks(in: files),
+            missingColorScheme: missingColorScheme(in: files, design: design)
+        )
+    }
+
+    /// Broken intra-design `href`/`data-goes-to` targets across all HTML files in `files`.
+    static func brokenLinks(in files: [String: Data]) -> [String] {
+        var found: [String] = []
+        for file in files.keys.filter({ ArtifactDesign.isFile($0) }).sorted() {
+            for target in ArtifactDrawing.brokenLinkTargets(files, in: file) {
+                let entry = "\(file) -> \(target)"
+                if !found.contains(entry) { found.append(entry) }
+                if found.count >= 20 { return found }
+            }
+        }
+        return found
+    }
+
+    /// True when HTML/CSS files define hardcoded colors without any detected `prefers-color-scheme`,
+    /// `color-scheme: light dark`, theme/appearance attribute, notebook kit CSS, or theme/mode dial.
+    static func missingColorScheme(in files: [String: Data], design: ArtifactDesign? = nil) -> Bool {
+        if let design, design.dials.contains(where: { dial in
+            let hay = (dial.id + " " + dial.name).lowercased()
+            return ["theme", "appearance", "mode", "dark", "light", "scheme"].contains { hay.contains($0) }
+        }) { return false }
+
+        var hasHardcodedColor = false
+        for (path, data) in files {
+            let low = path.lowercased()
+            let isHTML = low.hasSuffix(".html") || low.hasSuffix(".htm")
+            let isCSS = low.hasSuffix(".css")
+            let isJS = low.hasSuffix(".js")
+            guard isHTML || isCSS || isJS else { continue }
+            let text = String(decoding: data.prefix(200_000), as: UTF8.self).lowercased()
+            if text.contains("prefers-color-scheme")
+                || text.contains("aere-artifact://kit/notebook.css")
+                || text.contains("data-theme")
+                || text.contains("data-appearance")
+                || text.contains("data-mode")
+                || text.contains("data-scheme")
+                || text.contains("data-color-scheme")
+                || text.range(of: #"color-scheme\s*:\s*(?:light\s+dark|dark\s+light)"#, options: .regularExpression) != nil {
+                return false
+            }
+            if !hasHardcodedColor {
+                if isCSS {
+                    hasHardcodedColor = containsCSSColor(text)
+                } else if isHTML {
+                    hasHardcodedColor = htmlHasCSSColor(text)
+                }
+            }
+        }
+        return hasHardcodedColor
+    }
+
+    /// One-pass scan of `<style>...</style>` blocks and inline `style="..."` attributes (no backtracking).
+    private static func htmlHasCSSColor(_ lowerHTML: String) -> Bool {
+        var cursor = lowerHTML.startIndex
+        while let openTag = lowerHTML.range(of: "<style", range: cursor..<lowerHTML.endIndex),
+              let contentStart = lowerHTML.range(of: ">", range: openTag.upperBound..<lowerHTML.endIndex) {
+            guard let closeTag = lowerHTML.range(of: "</style", range: contentStart.upperBound..<lowerHTML.endIndex) else { break }
+            if containsCSSColor(String(lowerHTML[contentStart.upperBound..<closeTag.lowerBound])) { return true }
+            cursor = closeTag.upperBound
+        }
+        cursor = lowerHTML.startIndex
+        while let attr = lowerHTML.range(of: "style=", range: cursor..<lowerHTML.endIndex) {
+            let after = attr.upperBound
+            guard after < lowerHTML.endIndex else { break }
+            let quote = lowerHTML[after]
+            guard quote == "\"" || quote == "'" else { cursor = after; continue }
+            let valueStart = lowerHTML.index(after: after)
+            guard let valueEnd = lowerHTML[valueStart...].firstIndex(of: quote) else { break }
+            if containsCSSColor(String(lowerHTML[valueStart..<valueEnd])) { return true }
+            cursor = lowerHTML.index(after: valueEnd)
+        }
+        return false
+    }
+
+    private static func containsCSSColor(_ text: String) -> Bool {
+        text.range(of: #"(?:#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![0-9a-z_-])|\b(?:rgba?|hsla?|oklch|oklab)\s*\()"#, options: .regularExpression) != nil
+    }
+
+    /// Hex SHA-256 digest of `data` (used to tie paginated read coverage to exact file bytes).
+    static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Slices `body` by 0-based character `offset` and `limit` (clamped to `1...ArtifactLimits.readCharacters`).
+    static func slice(_ body: String, offset rawOffset: Int? = nil, limit rawLimit: Int? = nil) -> ArtifactTextSlice {
+        let total = body.count
+        let offset = max(0, min(rawOffset ?? 0, total))
+        let limit = max(1, min(rawLimit ?? ArtifactLimits.readCharacters, ArtifactLimits.readCharacters))
+        let start = body.index(body.startIndex, offsetBy: offset)
+        let count = min(limit, total - offset)
+        let endIndex = body.index(start, offsetBy: count)
+        let end = offset + count
+        var chunk = String(body[start..<endIndex])
+        if end < total {
+            chunk += "\n… chars \(offset)..\(end) of \(total); pass offset: \(end) for more"
+        } else if offset > 0 {
+            chunk += "\n… chars \(offset)..\(end) of \(total) (end)"
+        }
+        return ArtifactTextSlice(text: chunk, offset: offset, end: end, total: total)
+    }
+
+    /// Builds a payload by copying a base version and optionally overlaying files from `path` (folder or single file) or `content`.
+    static func overlayPayload(baseID: UUID, baseVersion: Int, baseEntry: String, kind: ArtifactKind,
+                               content: String?, path rawPath: String?, workingBase: URL?, roots: [URL],
+                               storage: URL) throws -> ArtifactPayload {
+        let base = try payload(of: baseID, version: baseVersion, entry: baseEntry, storage: storage)
+        if content == nil && rawPath == nil {
+            let diag = kind.isDesign ? designDiagnostics(files: base.files, isSlides: kind == .slides)
+                : kind == .page ? htmlDiagnostics(files: base.files) : ArtifactDiagnostics()
+            return ArtifactPayload(files: base.files, entry: base.entry, diagnostics: diag)
+        }
+        var merged = base.files
+        if let content {
+            guard content.utf8.count <= ArtifactLimits.contentCharacters else {
+                throw ArtifactRefusal("content is longer than the 2 MB limit; save it to a file and pass path instead.")
+            }
+            let data = Data(content.utf8)
+            switch kind {
+            case .page:
+                merged["index.html"] = data
+            case .doc:
+                merged["doc.md"] = data
+            case .diagram:
+                let target = looksLikeSVG(content) ? "diagram.svg" : "diagram.mmd"
+                if target == "diagram.svg" {
+                    guard data.count <= ArtifactLimits.svgBytes else { throw ArtifactRefusal("An SVG diagram can be at most 2 MB.") }
+                }
+                merged.removeValue(forKey: target == "diagram.svg" ? "diagram.mmd" : "diagram.svg")
+                merged[target] = data
+                return ArtifactPayload(files: merged, entry: target)
+            case .design, .slides:
+                guard content.drop(while: \.isWhitespace).first == "<" else {
+                    throw ArtifactRefusal(kind == .slides ? "The content of slides is one slide's HTML page. For several pass path: a folder with changed files."
+                        : "A design's content is one frame's HTML page. For several frames pass path: a folder with changed files.")
+                }
+                let baseDesign = ArtifactDesign(handedOver: base.files)
+                guard baseDesign.frames.count == 1, let only = baseDesign.frames.first?.file else {
+                    throw ArtifactRefusal("Base design has \(baseDesign.frames.count) \(kind == .slides ? "slides" : "frames"). Pass path (a folder of changed files), or omit content/path and use edit_artifact/update_artifact with file.")
+                }
+                merged[only] = data
+            case .image:
+                throw ArtifactRefusal("An image needs path (a PNG, JPEG, WebP or GIF file), not content.")
+            }
+        } else if let rawPath {
+            let (resolved, resolvedRoots) = try resolvePath(rawPath, base: workingBase, roots: roots)
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory) else {
+                throw ArtifactRefusal("Nothing at \(rawPath).")
+            }
+            if isDirectory.boolValue {
+                if kind == .diagram || kind == .image {
+                    throw ArtifactRefusal("A \(kind.rawValue) is one file: pass its path, not a folder.")
+                }
+                let overlay = try readFolderFiles(resolved, roots: resolvedRoots)
+                for (rel, data) in overlay { merged[rel] = data }
+            } else {
+                let size = try regularFileSize(resolved)
+                let ext = resolved.pathExtension.lowercased()
+                let limit = ext == "svg" ? ArtifactLimits.svgBytes : ArtifactLimits.fileBytes
+                guard size <= limit else { throw ArtifactRefusal("\(resolved.lastPathComponent) is over the \(ext == "svg" ? "2" : "20") MB limit for one file.") }
+                let data = try read(resolved, limit: limit, roots: resolvedRoots)
+                let fileName = resolved.lastPathComponent
+                switch kind {
+                case .image:
+                    guard let found = imageType(data) else { throw ArtifactRefusal("An image must be a PNG, JPEG, WebP or GIF file.") }
+                    for key in merged.keys where key.hasPrefix("image.") { merged.removeValue(forKey: key) }
+                    let target = "image.\(found)"
+                    merged[target] = data
+                    return ArtifactPayload(files: merged, entry: target)
+                case .diagram:
+                    let target: String
+                    if ext == "svg" { target = "diagram.svg" }
+                    else if ["mmd", "mermaid"].contains(ext) { target = "diagram.mmd" }
+                    else { throw ArtifactRefusal("A diagram needs a Mermaid (.mmd) or .svg file.") }
+                    merged.removeValue(forKey: target == "diagram.svg" ? "diagram.mmd" : "diagram.svg")
+                    merged[target] = data
+                    return ArtifactPayload(files: merged, entry: target)
+                case .doc:
+                    guard ["md", "markdown", "txt"].contains(ext) else { throw ArtifactRefusal("A doc needs a Markdown (.md) file, or a folder with doc.md.") }
+                    merged[merged[fileName] != nil ? fileName : "doc.md"] = data
+                case .page:
+                    guard ["html", "htm"].contains(ext) else { throw ArtifactRefusal("A page needs an .html file, or a folder with index.html.") }
+                    merged[merged[fileName] != nil ? fileName : "index.html"] = data
+                case .design, .slides:
+                    if fileName == ArtifactDesign.file {
+                        merged[ArtifactDesign.file] = data
+                    } else if ["html", "htm"].contains(ext) {
+                        let baseDesign = ArtifactDesign(handedOver: base.files)
+                        if merged[fileName] != nil {
+                            merged[fileName] = data
+                        } else if baseDesign.frames.count == 1, let only = baseDesign.frames.first?.file {
+                            merged[only] = data
+                        } else {
+                            merged[fileName] = data
+                        }
+                    } else {
+                        throw ArtifactRefusal(kind == .slides ? "Slides overlay needs an .html file, design.json, or a folder."
+                            : "A design overlay needs an .html file, design.json, or a folder.")
+                    }
+                }
+            }
+        }
+        if kind.isDesign {
+            return try settled(design: merged, isSlides: kind == .slides)
+        }
+        let diag = kind == .page ? htmlDiagnostics(files: merged) : ArtifactDiagnostics()
+        return ArtifactPayload(files: merged, entry: base.entry, diagnostics: diag)
+    }
+
+    private static func resolvePath(_ raw: String, base: URL?, roots: [URL]) throws -> (URL, [URL]) {
+        let expanded = (raw as NSString).expandingTildeInPath
+        let given: URL
+        if expanded.hasPrefix("/") {
+            given = URL(fileURLWithPath: expanded)
+        } else if let base {
+            given = base.appendingPathComponent(expanded)
+        } else {
+            throw ArtifactRefusal("path must be absolute (this chat has no working folder).")
+        }
+        let resolved = given.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedRoots = roots.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
+        guard resolvedRoots.contains(where: { isInside(resolved, $0) }) else {
+            let shown = roots.first.map { " (\($0.path))" } ?? ""
+            throw ArtifactRefusal("path is outside your working folder\(shown).")
+        }
+        return (resolved, resolvedRoots)
     }
 
     /// A design with one frame, or slides with one.
@@ -286,8 +574,24 @@ nonisolated enum ArtifactFiles {
         case .doc: entry = "doc.md"
         case .diagram, .image: throw ArtifactRefusal("A \(kind.rawValue) is one file: pass its path, not a folder.")
         }
-        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
-                                                          options: [], errorHandler: nil) else {
+        let files = try readFolderFiles(folder, roots: roots)
+        guard kind.isDesign || files[entry] != nil else { throw ArtifactRefusal("No \(entry) in that folder.") }
+        if kind.isDesign { return try settled(design: files, isSlides: kind == .slides) }
+        let diag = kind == .page ? htmlDiagnostics(files: files) : ArtifactDiagnostics()
+        return ArtifactPayload(files: files, entry: entry, diagnostics: diag)
+    }
+
+    private static func readFolderFiles(_ folder: URL, roots: [URL]) throws -> [String: Data] {
+        var enumerationError: Error?
+        guard let walker = FileManager.default.enumerator(
+            at: folder,
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: [],
+            errorHandler: { _, error in
+                enumerationError = error
+                return false
+            }
+        ) else {
             throw ArtifactRefusal("Couldn't read that folder.")
         }
         // First pass: count and size everything, so an oversized folder is refused before anything is read.
@@ -322,7 +626,9 @@ nonisolated enum ArtifactFiles {
                 throw ArtifactRefusal("That folder is over 25 MB, the limit for one version.")
             }
         }
-        guard kind.isDesign || found.contains(where: { $0.relative == entry }) else { throw ArtifactRefusal("No \(entry) in that folder.") }
+        if let enumerationError {
+            throw ArtifactRefusal("Couldn't read inside that folder: \(enumerationError.localizedDescription)")
+        }
         var files: [String: Data] = [:]
         var left = ArtifactLimits.versionBytes
         for item in found {
@@ -332,7 +638,7 @@ nonisolated enum ArtifactFiles {
             guard left >= 0 else { throw ArtifactRefusal("That folder is over 25 MB, the limit for one version.") }
             files[item.relative] = data
         }
-        return kind.isDesign ? try settled(design: files, isSlides: kind == .slides) : ArtifactPayload(files: files, entry: entry)
+        return files
     }
 
     /// Checks the whole payload against the per-version limits.

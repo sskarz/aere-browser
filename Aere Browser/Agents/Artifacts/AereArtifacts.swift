@@ -34,6 +34,9 @@ struct AereArtifact: Equatable, Identifiable, Sendable {
     var thumbnail: Data?
     var createdAt: Date
     var updatedAt: Date
+    /// Optional lineage recorded when created via `create_artifact(based_on: ...)`.
+    var basedOnArtifactID: UUID? = nil
+    var basedOnVersion: Int? = nil
 
     /// "a4".
     var handle: String { "a\(number)" }
@@ -46,7 +49,8 @@ struct AereArtifact: Equatable, Identifiable, Sendable {
     var record: ArtifactRecord {
         ArtifactRecord(id: id, profileID: profileID, projectID: projectID, chatKey: chatKey, number: number, title: title,
                        kind: kind.rawValue, summary: summary, madeBy: madeBy, madeByAgent: madeByAgent,
-                       latestVersion: latestVersion, thumbnail: thumbnail, createdAt: createdAt, updatedAt: updatedAt)
+                       latestVersion: latestVersion, thumbnail: thumbnail, createdAt: createdAt, updatedAt: updatedAt,
+                       basedOnArtifactID: basedOnArtifactID, basedOnVersion: basedOnVersion)
     }
 
     init(record: ArtifactRecord) {
@@ -64,10 +68,13 @@ struct AereArtifact: Equatable, Identifiable, Sendable {
         thumbnail = record.thumbnail
         createdAt = record.createdAt
         updatedAt = record.updatedAt
+        basedOnArtifactID = record.basedOnArtifactID
+        basedOnVersion = record.basedOnVersion
     }
 
     init(id: UUID, profileID: UUID, projectID: UUID?, chatKey: UUID, number: Int, title: String, kind: ArtifactKind,
-         summary: String, madeBy: String, madeByAgent: String, at now: Date) {
+         summary: String, madeBy: String, madeByAgent: String, at now: Date,
+         basedOnArtifactID: UUID? = nil, basedOnVersion: Int? = nil) {
         self.id = id
         self.profileID = profileID
         self.projectID = projectID
@@ -81,6 +88,8 @@ struct AereArtifact: Equatable, Identifiable, Sendable {
         latestVersion = 1
         createdAt = now
         updatedAt = now
+        self.basedOnArtifactID = basedOnArtifactID
+        self.basedOnVersion = basedOnVersion
     }
 }
 
@@ -244,6 +253,14 @@ enum AereArtifacts {
 
     static func version(_ number: Int, of id: UUID) -> AereArtifactVersion? { versions[id]?.first { $0.version == number } }
 
+    /// Concise lineage label for artifacts created with `based_on`, e.g. `"based on a13 v2"`.
+    static func lineage(of artifact: AereArtifact) -> String? {
+        guard let baseID = artifact.basedOnArtifactID else { return nil }
+        let baseHandle = self.artifact(baseID)?.handle ?? "deleted artifact"
+        if let ver = artifact.basedOnVersion { return "based on \(baseHandle) v\(ver)" }
+        return "based on \(baseHandle)"
+    }
+
     /// The bytes all of a profile's kept versions take.
     static func usedBytes(profileID: UUID) -> Int64 {
         let ids = Set(all.values.filter { $0.profileID == profileID }.map(\.id))
@@ -257,9 +274,11 @@ enum AereArtifacts {
 
     /// Saves a new artifact as version 1.
     static func create(title: String, kind: ArtifactKind, summary: String, payload: ArtifactPayload,
-                       by maker: ArtifactMaker, id: UUID = UUID()) async throws -> AereArtifact {
+                       by maker: ArtifactMaker, id: UUID = UUID(),
+                       basedOn: (artifactID: UUID, version: Int)? = nil) async throws -> AereArtifact {
         try ArtifactFiles.check(payload)
         await waitUntilLoaded()
+        if let why = sourceRefusal(basedOn, maker: maker, kind: kind) { throw ArtifactRefusal(why) }
         let scope = scopeKey(maker.projectID, maker.profileID)
         let size = Int64(payload.bytes)
         if all.values.filter({ scopeKey($0.projectID, $0.profileID) == scope }).count + (creating[scope] ?? 0) >= ArtifactLimits.perProject {
@@ -288,7 +307,8 @@ enum AereArtifacts {
         var artifact = AereArtifact(id: id, profileID: maker.profileID, projectID: maker.projectID, chatKey: maker.chatKey,
                                     number: number, title: cleanTitle(title), kind: kind,
                                     summary: clip(summary, ArtifactLimits.summaryCharacters), madeBy: maker.label,
-                                    madeByAgent: maker.agent, at: now)
+                                    madeByAgent: maker.agent, at: now,
+                                    basedOnArtifactID: basedOn?.artifactID, basedOnVersion: basedOn?.version)
         let storage = storage
         setToRemove(id, true)  // until it has its row: should Aere quit now, the files go at the next launch
         let hash: String
@@ -305,6 +325,10 @@ enum AereArtifacts {
             removeFiles(id)
             throw ArtifactRefusal("The \(deletedProfiles.contains(maker.profileID) ? "profile" : "project") was deleted.")
         }
+        if let why = sourceRefusal(basedOn, maker: maker, kind: kind) {
+            removeFiles(id)
+            throw ArtifactRefusal(why)
+        }
         let version = AereArtifactVersion(artifactID: artifact.id, version: 1, madeBy: maker.label, madeByAgent: maker.agent,
                                           note: "", payload: payload, sha256: hash, at: now)
         artifact.updatedAt = Date()
@@ -315,6 +339,20 @@ enum AereArtifacts {
         setToRemove(id, false)
         post(artifact.id)
         return artifact
+    }
+
+    private static func sourceRefusal(_ basedOn: (artifactID: UUID, version: Int)?, maker: ArtifactMaker, kind: ArtifactKind) -> String? {
+        guard let basedOn else { return nil }
+        guard let source = artifact(basedOn.artifactID),
+              source.profileID == maker.profileID,
+              source.projectID == maker.projectID,
+              (maker.projectID != nil || maker.owns(source)) else {
+            return "The source artifact is no longer available."
+        }
+        guard source.kind == kind, version(basedOn.version, of: source.id) != nil else {
+            return "The source artifact version is no longer available."
+        }
+        return nil
     }
 
     static let storageFull = "Aere’s artifact storage is full (2 GB). Ask the person to delete some artifacts."
