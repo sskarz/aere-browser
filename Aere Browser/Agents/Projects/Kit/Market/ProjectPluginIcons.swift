@@ -33,15 +33,21 @@ enum ProjectPluginIcons {
     /// Two points to a pixel for the largest it is drawn (50 points).
     nonisolated static let side = 104
     nonisolated static let maxBytes = 2 * 1_048_576
-    nonisolated static let maxHTMLBytes = 128 * 1024
     nonisolated static let sitePrefix = "site:"
     /// A small file can be a huge picture.
     nonisolated private static let maxPixels = 4096
-    private static let maxKept = 400
+    nonisolated static let maxKept = 400
+    nonisolated static let missingTTL: TimeInterval = 60
+    nonisolated static let maxMissing = 512
+    nonisolated static let maxDiskFiles = 256
+    nonisolated static let maxDiskBytes = 16 * 1_048_576
+    nonisolated static let maxDiskAge: TimeInterval = 30 * 24 * 3600
 
     private static var kept: [String: Icon] = [:]
+    /// Oldest first (LRU order).
+    private static var keptOrder: [String] = []
     private static var loading: Set<String> = []
-    /// Ones that couldn't be read: not asked for again until Aere starts again, or the web is there for another look.
+    /// Ones that couldn't be read, aged out after `missingTTL` and bounded by `maxMissing`.
     private static var missing: [String: Date] = [:]
 
     // MARK: Where one may be
@@ -59,223 +65,171 @@ enum ProjectPluginIcons {
         return isPicture(parts.path) && !parts.path.contains("/..")
     }
 
-    // MARK: Site icons for MCP servers and account connectors
+    // MARK: Approved public icons for MCP connectors and known remote providers
 
-    private nonisolated static let nameSuffixes: Set<String> = ["mcp", "server", "connector", "plugin", "integration"]
-    private nonisolated static let proxySuffixes = ["claude.com", "anthropic.com", "chatgpt.com", "openai.com"]
-    private nonisolated static let multiPartSuffixes: Set<String> = [
-        // Multi-tenant PaaS hosts: keep the app's own subdomain.
-        "workers.dev", "vercel.app", "netlify.app", "fly.dev", "onrender.com", "railway.app",
-        "run.app", "herokuapp.com", "github.io", "pages.dev", "azurewebsites.net", "appspot.com",
-        // Common country-code second-level public suffixes.
-        "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.jp", "ne.jp", "or.jp",
-        "com.br", "co.nz", "co.in", "co.za", "co.kr", "com.mx", "com.sg", "com.hk", "co.il", "com.tw",
-    ]
-    /// Official public HTTPS domains for URL-less account connectors and well-known services (zero bundled assets).
-    private nonisolated static let knownConnectorDomains: [String: String] = [
-        "gmail": "mail.google.com",
-        "google drive": "drive.google.com",
-        "gdrive": "drive.google.com",
-        "google calendar": "calendar.google.com",
-        "gcal": "calendar.google.com",
-        "google docs": "docs.google.com",
-        "gdocs": "docs.google.com",
-        "google sheets": "sheets.google.com",
-        "gsheets": "sheets.google.com",
-        "google slides": "slides.google.com",
-        "gslides": "slides.google.com",
-        "microsoft 365": "www.microsoft365.com",
-        "microsoft365": "www.microsoft365.com",
-        "m365": "www.microsoft365.com",
-        "office 365": "www.microsoft365.com",
-        "office365": "www.microsoft365.com",
-        "outlook": "outlook.live.com",
-        "onedrive": "onedrive.live.com",
-        "sharepoint": "www.microsoft365.com",
-        "microsoft teams": "teams.microsoft.com",
-        "teams": "teams.microsoft.com",
-        "spotify": "open.spotify.com",
-        "uber": "uber.com",
-        "ticktick": "ticktick.com",
-        "tick tick": "ticktick.com",
-        "composio": "composio.dev",
-        "claude docs": "docs.anthropic.com",
-        "anthropic docs": "docs.anthropic.com",
-        "cloudflare": "cloudflare.com",
-        "notion": "www.notion.so",
-        "slack": "slack.com",
-        "linear": "linear.app",
-        "github": "github.com",
-        "gitlab": "gitlab.com",
-        "figma": "www.figma.com",
-        "jira": "www.atlassian.com",
-        "confluence": "www.atlassian.com",
-        "atlassian": "www.atlassian.com",
-        "asana": "asana.com",
-        "airtable": "airtable.com",
-        "dropbox": "www.dropbox.com",
-        "box": "www.box.com",
-        "hubspot": "www.hubspot.com",
-        "salesforce": "www.salesforce.com",
-        "stripe": "stripe.com",
-        "sentry": "sentry.io",
-        "supabase": "supabase.com",
-        "vercel": "vercel.com",
-        "zapier": "zapier.com",
-        "canva": "www.canva.com",
-        "zoom": "zoom.us",
-        "intercom": "www.intercom.com",
-        "zendesk": "www.zendesk.com",
-        "datadog": "www.datadoghq.com",
-        "postman": "www.postman.com",
-        "raycast": "www.raycast.com",
-        "todoist": "todoist.com",
-        "discord": "discord.com",
-        "paypal": "www.paypal.com",
-        "shopify": "www.shopify.com",
-        "miro": "miro.com",
+    private nonisolated struct ApprovedSiteSource: Sendable {
+        /// Fixed, query-free, action-free HTTPS icon URLs (never built from user input, no HTML scraping).
+        let urls: [String]
+        /// Official provider domains whose remote HTTPS MCP endpoints map to this curated entry.
+        let serverHosts: Set<String>
+    }
+
+    private nonisolated static let affixWords: Set<String> = ["mcp", "server", "connector", "plugin", "integration"]
+
+    /// Strictly curated static public-provider allowlist (zero bundled assets, zero arbitrary-host DNS or HTML fetches).
+    private nonisolated static let approvedSiteSources: [String: ApprovedSiteSource] = [
+        "gmail": .init(urls: ["https://mail.google.com/favicon.ico"], serverHosts: ["mail.google.com"]),
+        "google-drive": .init(urls: ["https://drive.google.com/favicon.ico"], serverHosts: ["drive.google.com"]),
+        "google-calendar": .init(urls: ["https://calendar.google.com/favicon.ico"], serverHosts: ["calendar.google.com"]),
+        "google-docs": .init(urls: ["https://docs.google.com/favicon.ico"], serverHosts: ["docs.google.com"]),
+        "google-sheets": .init(urls: ["https://sheets.google.com/favicon.ico"], serverHosts: ["sheets.google.com"]),
+        "google-slides": .init(urls: ["https://slides.google.com/favicon.ico"], serverHosts: ["slides.google.com"]),
+        "microsoft-365": .init(urls: ["https://www.microsoft365.com/favicon.ico"], serverHosts: ["microsoft365.com", "www.microsoft365.com"]),
+        "outlook": .init(urls: ["https://outlook.live.com/favicon.ico"], serverHosts: ["outlook.live.com"]),
+        "onedrive": .init(urls: ["https://onedrive.live.com/favicon.ico"], serverHosts: ["onedrive.live.com"]),
+        "microsoft-teams": .init(urls: ["https://teams.microsoft.com/favicon.ico"], serverHosts: ["teams.microsoft.com"]),
+        "spotify": .init(urls: ["https://open.spotify.com/favicon.ico"], serverHosts: ["open.spotify.com", "spotify.com"]),
+        "uber": .init(urls: ["https://www.uber.com/favicon.ico"], serverHosts: ["uber.com", "www.uber.com"]),
+        "ticktick": .init(urls: ["https://ticktick.com/apple-touch-icon.png", "https://ticktick.com/favicon.ico"], serverHosts: ["ticktick.com"]),
+        "composio": .init(urls: ["https://composio.dev/apple-touch-icon.png", "https://composio.dev/favicon.ico"], serverHosts: ["composio.dev"]),
+        "claude-docs": .init(urls: ["https://docs.anthropic.com/favicon.ico"], serverHosts: ["docs.anthropic.com"]),
+        "cloudflare": .init(urls: ["https://www.cloudflare.com/apple-touch-icon.png", "https://www.cloudflare.com/favicon.ico"], serverHosts: ["cloudflare.com", "www.cloudflare.com"]),
+        "notion": .init(urls: ["https://www.notion.so/favicon.ico"], serverHosts: ["notion.so", "notion.com"]),
+        "slack": .init(urls: ["https://slack.com/favicon.ico"], serverHosts: ["slack.com"]),
+        "linear": .init(urls: ["https://linear.app/apple-touch-icon.png", "https://linear.app/favicon.ico"], serverHosts: ["linear.app"]),
+        "github": .init(urls: ["https://github.com/apple-touch-icon.png", "https://github.com/favicon.ico"], serverHosts: ["github.com"]),
+        "gitlab": .init(urls: ["https://gitlab.com/favicon.ico"], serverHosts: ["gitlab.com"]),
+        "figma": .init(urls: ["https://www.figma.com/favicon.ico"], serverHosts: ["figma.com"]),
+        "atlassian": .init(urls: ["https://www.atlassian.com/favicon.ico"], serverHosts: ["atlassian.com"]),
+        "asana": .init(urls: ["https://asana.com/favicon.ico"], serverHosts: ["asana.com"]),
+        "airtable": .init(urls: ["https://airtable.com/favicon.ico"], serverHosts: ["airtable.com"]),
+        "dropbox": .init(urls: ["https://www.dropbox.com/favicon.ico"], serverHosts: ["dropbox.com"]),
+        "box": .init(urls: ["https://www.box.com/favicon.ico"], serverHosts: ["box.com"]),
+        "hubspot": .init(urls: ["https://www.hubspot.com/favicon.ico"], serverHosts: ["hubspot.com"]),
+        "salesforce": .init(urls: ["https://www.salesforce.com/favicon.ico"], serverHosts: ["salesforce.com"]),
+        "stripe": .init(urls: ["https://stripe.com/favicon.ico"], serverHosts: ["stripe.com"]),
+        "sentry": .init(urls: ["https://sentry.io/favicon.ico"], serverHosts: ["sentry.io", "sentry.dev"]),
+        "supabase": .init(urls: ["https://supabase.com/favicon.ico"], serverHosts: ["supabase.com"]),
+        "vercel": .init(urls: ["https://vercel.com/favicon.ico"], serverHosts: ["vercel.com"]),
+        "zapier": .init(urls: ["https://zapier.com/favicon.ico"], serverHosts: ["zapier.com"]),
+        "canva": .init(urls: ["https://www.canva.com/favicon.ico"], serverHosts: ["canva.com"]),
+        "zoom": .init(urls: ["https://zoom.us/favicon.ico"], serverHosts: ["zoom.us"]),
+        "intercom": .init(urls: ["https://www.intercom.com/favicon.ico"], serverHosts: ["intercom.com"]),
+        "zendesk": .init(urls: ["https://www.zendesk.com/favicon.ico"], serverHosts: ["zendesk.com"]),
+        "datadog": .init(urls: ["https://www.datadoghq.com/favicon.ico"], serverHosts: ["datadoghq.com"]),
+        "postman": .init(urls: ["https://www.postman.com/favicon.ico"], serverHosts: ["postman.com"]),
+        "raycast": .init(urls: ["https://www.raycast.com/favicon.ico"], serverHosts: ["raycast.com"]),
+        "todoist": .init(urls: ["https://todoist.com/favicon.ico"], serverHosts: ["todoist.com"]),
+        "discord": .init(urls: ["https://discord.com/favicon.ico"], serverHosts: ["discord.com"]),
+        "paypal": .init(urls: ["https://www.paypal.com/favicon.ico"], serverHosts: ["paypal.com"]),
+        "shopify": .init(urls: ["https://www.shopify.com/favicon.ico"], serverHosts: ["shopify.com"]),
+        "miro": .init(urls: ["https://miro.com/favicon.ico"], serverHosts: ["miro.com"]),
     ]
 
-    /// Normalizes a plugin/server name by folding case/diacritics, turning punctuation into spaces, and stripping trailing MCP suffixes.
+    private nonisolated static let connectorAliases: [String: String] = [
+        "google drive": "google-drive",
+        "gdrive": "google-drive",
+        "google calendar": "google-calendar",
+        "gcal": "google-calendar",
+        "google docs": "google-docs",
+        "gdocs": "google-docs",
+        "google sheets": "google-sheets",
+        "gsheets": "google-sheets",
+        "google slides": "google-slides",
+        "gslides": "google-slides",
+        "microsoft 365": "microsoft-365",
+        "microsoft365": "microsoft-365",
+        "m365": "microsoft-365",
+        "office 365": "microsoft-365",
+        "office365": "microsoft-365",
+        "sharepoint": "microsoft-365",
+        "microsoft teams": "microsoft-teams",
+        "teams": "microsoft-teams",
+        "tick tick": "ticktick",
+        "claude docs": "claude-docs",
+        "anthropic docs": "claude-docs",
+        "jira": "atlassian",
+        "confluence": "atlassian",
+    ]
+
+    /// Static set of hosts approved for curated icon fetches and redirects (including Google's static icon CDN).
+    private nonisolated static let approvedIconHosts: Set<String> = {
+        var hosts: Set<String> = ["ssl.gstatic.com", "www.gstatic.com"]
+        for source in approvedSiteSources.values {
+            for raw in source.urls {
+                if let host = URLComponents(string: raw)?.host?.lowercased() { hosts.insert(host) }
+            }
+            hosts.formUnion(source.serverHosts.map { $0.lowercased() })
+        }
+        return hosts
+    }()
+
+    /// Normalizes a plugin/server name by folding case/diacritics, turning punctuation into spaces, and stripping trailing/leading MCP affixes.
     nonisolated static func normalizedName(_ name: String) -> String {
         let folded = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
         let cleaned = folded.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
         var words = String(cleaned).split(whereSeparator: \.isWhitespace).map(String.init)
-        while words.count > 1, let last = words.last, nameSuffixes.contains(last) { words.removeLast() }
+        while words.count > 1, let last = words.last, affixWords.contains(last) { words.removeLast() }
+        while words.count > 1, let first = words.first, affixWords.contains(first) { words.removeFirst() }
         return words.joined(separator: " ")
     }
 
-    nonisolated static func isSite(_ logo: String) -> Bool { siteHost(logo) != nil }
+    nonisolated static func isSite(_ logo: String) -> Bool { approvedSiteKey(logo) != nil }
 
-    nonisolated static func siteHost(_ logo: String) -> String? {
+    nonisolated static func approvedSiteKey(_ logo: String) -> String? {
         guard logo.hasPrefix(sitePrefix) else { return nil }
-        let host = String(logo.dropFirst(sitePrefix.count)).lowercased()
-        return isSafeSiteHost(host) ? host : nil
+        let key = String(logo.dropFirst(sitePrefix.count))
+        return approvedSiteSources[key] != nil ? key : nil
     }
 
-    /// Strict public DNS hostname check: ASCII labels only, no IP literals, no localhost/private/intranet names.
-    nonisolated static func isSafeSiteHost(_ rawHost: String) -> Bool {
-        let host = rawHost.lowercased()
-        guard !host.isEmpty, host.count <= 253, host == rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return false }
-        guard host.utf8.allSatisfy({ ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2D || $0 == 0x2E }) else { return false }
-        guard LinkSafety.parseAddress(host) == nil, LinkSafety.refusal(forHost: host) == nil else { return false }
-        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard labels.count >= 2 else { return false }
-        for label in labels {
-            guard (1...63).contains(label.count), !label.hasPrefix("-"), !label.hasSuffix("-") else { return false }
-        }
-        guard let tld = labels.last, tld.count >= 2, tld.utf8.allSatisfy({ $0 >= 0x61 && $0 <= 0x7A }) else { return false }
-        return true
+    nonisolated static func approvedIconURLs(for logo: String) -> [URL] {
+        guard let key = approvedSiteKey(logo), let source = approvedSiteSources[key] else { return [] }
+        return source.urls.compactMap(URL.init(string:)).filter { isApprovedIconURL($0) }
     }
 
-    /// HTTPS only, no userinfo, no explicit port (or optional default 443 on redirects), safe public hostname.
-    nonisolated static func isSafeSiteIconURL(_ url: URL, allowDefaultPort: Bool = false) -> Bool {
+    /// Strict allowlist check for curated icon URLs and redirects: HTTPS only, approved host, no userinfo,
+    /// no explicit port (optional default 443 on redirects), no query or fragment, and no action-like path.
+    nonisolated static func isApprovedIconURL(_ url: URL, allowDefaultPort: Bool = false) -> Bool {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
               parts.scheme?.lowercased() == "https", parts.user == nil, parts.password == nil,
               allowDefaultPort ? (parts.port == nil || parts.port == 443) : (parts.port == nil),
-              let host = parts.host, isSafeSiteHost(host) else { return false }
+              parts.query == nil, parts.fragment == nil,
+              let host = parts.host?.lowercased(), approvedIconHosts.contains(host),
+              !LinkSafety.looksLikeAction(url) else { return false }
         return true
     }
 
-    nonisolated static func registrableDomain(of host: String) -> String {
-        let labels = host.lowercased().split(separator: ".").map(String.init)
-        guard labels.count > 2 else { return labels.joined(separator: ".") }
-        let tail2 = labels.suffix(2).joined(separator: ".")
-        return multiPartSuffixes.contains(tail2) ? labels.suffix(3).joined(separator: ".") : tail2
+    private nonisolated static func canonicalKey(forName name: String) -> String? {
+        let normalized = normalizedName(name)
+        guard !normalized.isEmpty else { return nil }
+        let key = connectorAliases[normalized] ?? normalized
+        return approvedSiteSources[key] != nil ? key : nil
     }
 
-    nonisolated static func isConnectorProxyHost(_ host: String) -> Bool {
-        let lower = host.lowercased()
-        return proxySuffixes.contains { lower == $0 || lower.hasSuffix("." + $0) }
-    }
-
-    nonisolated static func siteLogo(forHost rawHost: String) -> String? {
+    private nonisolated static func canonicalKey(forServerHost rawHost: String) -> String? {
         let host = rawHost.lowercased()
-        return isSafeSiteHost(host) ? sitePrefix + host : nil
-    }
-
-    nonisolated static func siteLogo(forServerURL raw: String) -> String? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let parts = URLComponents(string: text), parts.scheme?.lowercased() == "https",
-              parts.user == nil, parts.password == nil, parts.port == nil,
-              let host = parts.host, isSafeSiteHost(host) else { return nil }
-        return siteLogo(forHost: registrableDomain(of: host))
-    }
-
-    nonisolated static func knownConnectorDomain(for name: String) -> String? {
-        knownConnectorDomains[normalizedName(name)]
+        guard LinkSafety.parseAddress(host) == nil, LinkSafety.refusal(forHost: host) == nil else { return nil }
+        for (key, source) in approvedSiteSources {
+            if source.serverHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return key }
+        }
+        return nil
     }
 
     nonisolated static func siteLogo(forAppName name: String) -> String? {
-        knownConnectorDomain(for: name).flatMap(siteLogo(forHost:))
+        canonicalKey(forName: name).map { sitePrefix + $0 }
     }
 
-    /// Resolves a `site:<domain>` logo for an MCP server: well-known domain for account connectors,
-    /// registrable domain for safe HTTPS server URLs, and well-known domain for URL-less/stdio matches.
-    /// Explicit unsafe URLs (HTTP, IP literals, localhost, private hosts, userinfo, ports) return `nil`.
+    /// Resolves a curated `site:<key>` logo only for verified account connectors or remote HTTPS MCP servers
+    /// on an allowlisted public provider host. Local stdio servers, private/tenant hosts, and unsafe URLs return `nil`
+    /// (monogram fallback, zero DNS or outbound network requests).
     nonisolated static func siteLogo(forServerName name: String, target: String, isRemote: Bool, scope: AgentToolsScope) -> String? {
-        if scope == .account, let known = siteLogo(forAppName: name) { return known }
+        if scope == .account { return siteLogo(forAppName: name) }
+        guard isRemote else { return nil }
         let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return siteLogo(forAppName: name) }
-        if isRemote || trimmed.contains("://") {
-            guard let parts = URLComponents(string: trimmed), parts.scheme?.lowercased() == "https",
-                  parts.user == nil, parts.password == nil, parts.port == nil,
-                  let host = parts.host, isSafeSiteHost(host) else { return nil }
-            if isConnectorProxyHost(host) { return siteLogo(forAppName: name) ?? siteLogo(forHost: registrableDomain(of: host)) }
-            return siteLogo(forHost: registrableDomain(of: host))
-        }
-        return siteLogo(forAppName: name)
-    }
-
-    /// Extracts up to two safe HTTPS `<link rel="icon|apple-touch-icon">` candidates from HTML, reusing `SiteIconCandidates`.
-    nonisolated static func htmlIconCandidates(in html: String, at pageURL: URL, excluding tried: Set<URL> = []) -> [URL] {
-        guard let host = pageURL.host(percentEncoded: false), isSafeSiteHost(host) else { return [] }
-        let origin = "https://\(host.lowercased())"
-        let base = htmlTags("base", in: html, most: 1).first?["href"].flatMap { URL(string: $0, relativeTo: pageURL) } ?? pageURL
-        let declared = Array(htmlTags("link", in: html, most: 200).compactMap { link -> DeclaredIcon? in
-            let rel = link["rel"]?.lowercased() ?? ""
-            guard !Set(rel.split(whereSeparator: \.isWhitespace).map(String.init)).isDisjoint(with: ["icon", "apple-touch-icon", "apple-touch-icon-precomposed"]),
-                  let href = link["href"]?.trimmingCharacters(in: .whitespacesAndNewlines), !href.isEmpty, href.utf8.count <= 2048,
-                  let url = URL(string: href, relativeTo: base)?.absoluteURL else { return nil }
-            return DeclaredIcon(href: url.absoluteString, rel: String(rel.prefix(64)), sizes: String((link["sizes"] ?? "").prefix(64)), type: String((link["type"] ?? "").prefix(64)))
-        }.prefix(16))
-        return Array(SiteIconCandidates.ordered(declared, origin: origin).urls.filter { isSafeSiteIconURL($0) && !tried.contains($0) }.prefix(2))
-    }
-
-    private nonisolated static func htmlTags(_ name: String, in html: String, most: Int) -> [[String: String]] {
-        var found: [[String: String]] = [], rest = html[...]
-        while found.count < most, let start = rest.range(of: "<" + name, options: .caseInsensitive) {
-            rest = rest[start.upperBound...]
-            guard rest.first?.isWhitespace == true else { continue }
-            var quote: Character?
-            let tag = rest.prefix(3000).prefix { letter in
-                if let open = quote { if letter == open { quote = nil } } else if letter == "\"" || letter == "'" { quote = letter } else if letter == ">" { return false }
-                return true
-            }
-            found.append(htmlAttributes(String(tag)))
-        }
-        return found
-    }
-
-    private nonisolated static func htmlAttributes(_ text: String) -> [String: String] {
-        var found: [String: String] = [:], rest = text[...]
-        while true {
-            rest = rest.drop { $0.isWhitespace || $0 == "/" || $0 == "=" }
-            let name = rest.prefix { !$0.isWhitespace && $0 != "=" && $0 != "/" }
-            guard !name.isEmpty else { return found }
-            rest = rest[name.endIndex...].drop(while: \.isWhitespace)
-            guard rest.first == "=" else { continue }
-            rest = rest.dropFirst().drop(while: \.isWhitespace)
-            let value: Substring
-            if let quote = rest.first, quote == "\"" || quote == "'" {
-                value = rest.dropFirst().prefix { $0 != quote }
-                rest = rest[value.endIndex...].dropFirst()
-            } else {
-                value = rest.prefix { !$0.isWhitespace }
-                rest = rest[value.endIndex...]
-            }
-            if found[name.lowercased()] == nil { found[name.lowercased()] = String(value).replacing("&amp;", with: "&") }
-        }
+        guard let parts = URLComponents(string: trimmed), parts.scheme?.lowercased() == "https",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              let host = parts.host, let key = canonicalKey(forServerHost: host) else { return nil }
+        return sitePrefix + key
     }
 
     // MARK: Getting one
@@ -283,30 +237,61 @@ enum ProjectPluginIcons {
     /// The picture, when it is here; else it is on its way (`didLoad`).
     static func icon(_ logo: String?) -> Icon? {
         guard let logo else { return nil }
-        if let icon = kept[logo] { return icon }
+        if let icon = kept[logo] {
+            touchKept(logo)
+            return icon
+        }
         load(logo)
         return nil
     }
 
+    private static func touchKept(_ logo: String) {
+        if keptOrder.last == logo { return }
+        keptOrder.removeAll { $0 == logo }
+        keptOrder.append(logo)
+    }
+
+    private static func storeKept(_ icon: Icon, for logo: String, limit: Int = maxKept) {
+        kept[logo] = icon
+        keptOrder.removeAll { $0 == logo }
+        keptOrder.append(logo)
+        while keptOrder.count > limit {
+            let oldest = keptOrder.removeFirst()
+            kept.removeValue(forKey: oldest)
+        }
+    }
+
+    private static func pruneMissing(now: Date = Date()) {
+        missing = missing.filter { now.timeIntervalSince($0.value) < missingTTL }
+        if missing.count >= maxMissing {
+            let drop = missing.sorted { $0.value < $1.value }.prefix(missing.count - maxMissing + 1).map(\.key)
+            for key in drop { missing.removeValue(forKey: key) }
+        }
+    }
+
     private static func load(_ logo: String) {
-        guard isFile(logo) || isWeb(logo) || isSite(logo), !loading.contains(logo), missing[logo].map({ Date().timeIntervalSince($0) > 60 }) ?? true else { return }
+        pruneMissing()
+        guard isFile(logo) || isWeb(logo) || isSite(logo), !loading.contains(logo), missing[logo] == nil else { return }
         loading.insert(logo)
         Task { @MainActor in
             let icon = await read(logo)
             loading.remove(logo)
-            guard let icon else { return missing[logo] = Date() }
+            guard let icon else {
+                pruneMissing()
+                missing[logo] = Date()
+                return
+            }
             missing[logo] = nil
-            if kept.count >= maxKept { kept = [:] }
-            kept[logo] = icon
+            storeKept(icon, for: logo)
             NotificationCenter.default.post(name: didLoad, object: logo)
         }
     }
 
     private static func read(_ logo: String) async -> Icon? {
-        if let host = siteHost(logo) {
+        if isSite(logo) {
             let file = await AgentToolsFiles.offMain { cacheFile(logo) }
             if let file, let icon = await AgentToolsFiles.offMain({ readCachedSite(from: file) }) { return icon }
-            guard let icon = await fetchSite(host: host) else { return nil }
+            guard let icon = await fetchApprovedSite(logo) else { return nil }
             if let file {
                 await AgentToolsFiles.offMain { writeCachedSite(icon, to: file) }
             }
@@ -325,46 +310,36 @@ enum ProjectPluginIcons {
         return await AgentToolsFiles.offMain {
             guard let icon = made(data) else { return nil }
             if let file {
-                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let dir = file.deletingLastPathComponent()
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 try? data.write(to: file, options: .atomic)
+                pruneDiskCache(in: dir)
             }
             return icon
         }
     }
 
-    private static func fetchSite(host: String) async -> Icon? {
-        guard isSafeSiteHost(host) else { return nil }
+    private static func fetchApprovedSite(_ logo: String) async -> Icon? {
+        let urls = approvedIconURLs(for: logo)
+        guard !urls.isEmpty else { return nil }
         if testFetch == nil {
-            guard !AereLaunchOptions.current.isXCTestHost else { return nil }
-            let isPublic = await AgentToolsFiles.offMain { LinkSafety.resolvesToPublicAddresses(host) }
-            guard isPublic else { return nil }
+            guard !AereLaunchOptions.current.isXCTestHost, AereSettings.shared.agentsEnabled else { return nil }
         }
-        let origin = "https://\(host)"
-        let direct = ["/apple-touch-icon.png", "/favicon.ico"].compactMap { URL(string: origin + $0) }
-        for url in direct {
-            if let icon = await fetchSiteIcon(url) { return icon }
-        }
-        guard let home = URL(string: origin + "/"), let html = await fetchSiteHTML(home) else { return nil }
-        let candidates = htmlIconCandidates(in: html, at: home, excluding: Set(direct))
-        for url in candidates {
-            if testFetch == nil, let candidateHost = url.host(percentEncoded: false), candidateHost.lowercased() != host {
-                let isPublic = await AgentToolsFiles.offMain { LinkSafety.resolvesToPublicAddresses(candidateHost) }
-                guard isPublic else { continue }
-            }
-            if let icon = await fetchSiteIcon(url) { return icon }
+        for url in urls {
+            if let icon = await fetchApprovedSiteIcon(url) { return icon }
         }
         return nil
     }
 
-    private static func fetchSiteIcon(_ url: URL) async -> Icon? {
-        guard isSafeSiteIconURL(url) else { return nil }
+    private static func fetchApprovedSiteIcon(_ url: URL) async -> Icon? {
+        guard isApprovedIconURL(url) else { return nil }
         let data: Data?
         if let testFetch {
             guard let raw = try? await testFetch(url), raw.count <= SiteIconFetch.maxBytes else { return nil }
             data = raw
         } else {
-            guard !AereLaunchOptions.current.isXCTestHost else { return nil }
-            switch await SiteIconFetch.download(url, redirects: SiteIconRedirectGuard()) {
+            guard !AereLaunchOptions.current.isXCTestHost, AereSettings.shared.agentsEnabled else { return nil }
+            switch await SiteIconFetch.download(url, redirects: ApprovedSiteRedirectGuard()) {
             case .success(let raw): data = raw
             case .failure: data = nil
             }
@@ -373,70 +348,63 @@ enum ProjectPluginIcons {
         return await AgentToolsFiles.offMain { madeSiteIcon(data) }
     }
 
-    private static func fetchSiteHTML(_ url: URL) async -> String? {
-        guard isSafeSiteIconURL(url) else { return nil }
-        if let testFetch {
-            guard let raw = try? await testFetch(url), raw.count <= maxHTMLBytes else { return nil }
-            return String(decoding: raw, as: UTF8.self)
-        }
-        guard !AereLaunchOptions.current.isXCTestHost else { return nil }
-        return await downloadHTML(url, redirects: SiteIconRedirectGuard())
-    }
-
-    private nonisolated static func downloadHTML(_ url: URL, redirects: SiteIconRedirectGuard) async -> String? {
-        guard isSafeSiteIconURL(url) else { return nil }
-        var request = URLRequest(url: url)
-        request.httpShouldHandleCookies = false
-        request.setValue("text/html,application/xhtml+xml;q=0.9", forHTTPHeaderField: "Accept")
-        do {
-            let (bytes, response) = try await SiteIconFetch.session.bytes(for: request, delegate: redirects)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let final = http.url, isSafeSiteIconURL(final, allowDefaultPort: true) else {
-                bytes.task.cancel()
-                return nil
-            }
-            let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-            guard type.contains("text/html") || type.contains("application/xhtml") else {
-                bytes.task.cancel()
-                return nil
-            }
-            if http.expectedContentLength > Int64(maxHTMLBytes) {
-                bytes.task.cancel()
-                return nil
-            }
-            var data = Data()
-            data.reserveCapacity(Int(min(max(0, http.expectedContentLength), Int64(maxHTMLBytes))))
-            for try await byte in bytes {
-                data.append(byte)
-                if data.count > maxHTMLBytes {
-                    bytes.task.cancel()
-                    return nil
-                }
-            }
-            return data.isEmpty ? nil : String(decoding: data, as: UTF8.self)
-        } catch {
+    /// Reads a sanitized cached site icon from `file`, dropping expired entries.
+    nonisolated static func readCachedSite(from file: URL, maxAge: TimeInterval = maxDiskAge, now: Date = Date()) -> Icon? {
+        guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .contentModificationDateKey]),
+              values.isRegularFile == true, (values.fileSize ?? .max) <= SiteIconFetch.maxBytes else { return nil }
+        if let modified = values.contentModificationDate, now.timeIntervalSince(modified) > maxAge {
+            try? FileManager.default.removeItem(at: file)
             return nil
         }
+        guard let data = try? Data(contentsOf: file), let icon = madeSiteIcon(data) else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+        return icon
     }
 
-    /// Reads a sanitized cached site icon from `file`.
-    nonisolated static func readCachedSite(from file: URL) -> Icon? {
-        guard let size = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
-              size.isRegularFile == true, (size.fileSize ?? .max) <= SiteIconFetch.maxBytes,
-              let data = try? Data(contentsOf: file) else { return nil }
-        return madeSiteIcon(data)
-    }
-
-    /// Writes a sanitized re-encoded PNG site icon atomically to `file`.
+    /// Writes a sanitized re-encoded PNG site icon atomically to `file` and enforces aggregate cache limits.
     @discardableResult
-    nonisolated static func writeCachedSite(_ icon: Icon, to file: URL) -> Bool {
-        guard let png = pngData(icon.image) else { return false }
+    nonisolated static func writeCachedSite(_ icon: Icon, to file: URL, maxFiles: Int = maxDiskFiles, maxTotalBytes: Int = maxDiskBytes,
+                                            maxAge: TimeInterval = maxDiskAge, now: Date = Date()) -> Bool {
+        guard let png = pngData(icon.image), !SiteIconFetch.isBlank(png) else { return false }
+        let dir = file.deletingLastPathComponent()
         do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try png.write(to: file, options: .atomic)
+            try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+            pruneDiskCache(in: dir, maxFiles: maxFiles, maxTotalBytes: maxTotalBytes, maxAge: maxAge, now: now)
             return true
         } catch {
             return false
+        }
+    }
+
+    /// Deletes expired files and evicts oldest-modified entries until count and total bytes stay within budget.
+    nonisolated static func pruneDiskCache(in directory: URL, maxFiles: Int = maxDiskFiles, maxTotalBytes: Int = maxDiskBytes,
+                                           maxAge: TimeInterval = maxDiskAge, now: Date = Date()) {
+        let manager = FileManager.default
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        guard let items = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return }
+        var kept: [(url: URL, size: Int, date: Date)] = []
+        var total = 0
+        for url in items {
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+            let size = values.fileSize ?? 0
+            let date = values.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(date) > maxAge {
+                try? manager.removeItem(at: url)
+                continue
+            }
+            kept.append((url, size, date))
+            total += size
+        }
+        guard kept.count > maxFiles || total > maxTotalBytes else { return }
+        kept.sort { $0.date < $1.date }
+        var remaining = kept.count
+        for entry in kept {
+            guard remaining > maxFiles || total > maxTotalBytes else { break }
+            try? manager.removeItem(at: entry.url)
+            remaining -= 1
+            total -= entry.size
         }
     }
 
@@ -513,7 +481,8 @@ enum ProjectPluginIcons {
               let context = makeContext(),
               let place = fittedRect(CGSize(width: image.width, height: image.height)) else { return nil }
         context.draw(image, in: place)
-        return finishIcon(context)
+        guard let icon = finishIcon(context), let png = pngData(icon.image), !SiteIconFetch.isBlank(png) else { return nil }
+        return icon
     }
 
     nonisolated private static func makeContext() -> CGContext? {
@@ -534,8 +503,15 @@ enum ProjectPluginIcons {
         guard let image = context.makeImage(), let pixels = context.data else { return nil }
         let bytes = pixels.assumingMemoryBound(to: UInt8.self), row = context.bytesPerRow, middle = side / 2, edge = 2
         func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[y * row + x * 4 + 3] }
-        // (Nothing at all: a drawing this Mac can't read.)
-        guard stride(from: 0, to: side, by: 4).contains(where: { y in stride(from: 0, to: side, by: 4).contains { alpha($0, y) > 0 } }) else { return nil }
+        // Match SiteIconFetch.isBlank threshold (alpha <= 12 is effectively invisible).
+        var hasInk = false
+        for y in 0..<side where !hasInk {
+            for x in 0..<side where alpha(x, y) > 12 {
+                hasInk = true
+                break
+            }
+        }
+        guard hasInk else { return nil }
         defer { withExtendedLifetime(context) {} }
         let edges = [alpha(middle, edge), alpha(middle, side - 1 - edge), alpha(edge, middle), alpha(side - 1 - edge, middle)]
         return Icon(image: image, fillsTile: edges.allSatisfy { $0 > 240 })
@@ -548,16 +524,27 @@ enum ProjectPluginIcons {
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
+    static var keptKeysForTests: [String] { keptOrder }
+    static var missingCountForTests: Int { missing.count }
+    static func storeKeptForTests(_ icon: Icon, for logo: String, limit: Int = maxKept) { storeKept(icon, for: logo, limit: limit) }
+    static func touchKeptForTests(_ logo: String) { if kept[logo] != nil { touchKept(logo) } }
+    static func recordMissingForTests(_ logo: String, at date: Date) {
+        pruneMissing()
+        missing[logo] = date
+    }
+    static func pruneMissingForTests(now: Date = Date()) { pruneMissing(now: now) }
+
     static func resetForTests() {
         kept = [:]
+        keptOrder = []
         loading = []
         missing = [:]
         testFetch = nil
     }
 }
 
-/// Blocks non-HTTPS redirects, credentials, non-default ports, private/loopback hosts, and more than 3 redirects.
-private nonisolated final class SiteIconRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+/// Restricts redirects to approved public icon hosts over HTTPS with no query, fragment, credentials, or action paths.
+nonisolated final class ApprovedSiteRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private static let maxRedirects = 3
     private let lock = NSLock()
     private var count = 0
@@ -569,9 +556,7 @@ private nonisolated final class SiteIconRedirectGuard: NSObject, URLSessionTaskD
             return count
         }
         guard next <= Self.maxRedirects, let url = request.url,
-              ProjectPluginIcons.isSafeSiteIconURL(url, allowDefaultPort: true),
-              let host = url.host(percentEncoded: false),
-              LinkSafety.resolvesToPublicAddresses(host) else {
+              ProjectPluginIcons.isApprovedIconURL(url, allowDefaultPort: true) else {
             return completionHandler(nil)
         }
         var clean = request

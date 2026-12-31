@@ -87,6 +87,15 @@ enum ProjectAgentItems {
         }
     }
 
+    /// Picks the stronger picture when two agents share an item: marketplace logos beat approved site icons, which beat monograms.
+    static func preferredPicture(_ current: ProjectItemPictureView.Face, over incoming: ProjectItemPictureView.Face) -> ProjectItemPictureView.Face {
+        if case .plugin(_, let newLogo?) = incoming,
+           current.logo.map({ ProjectPluginIcons.isSite($0) && !ProjectPluginIcons.isSite(newLogo) }) ?? true {
+            return incoming
+        }
+        return current
+    }
+
     private static var last: (board: ObjectIdentifier, revision: [Int], look: Look)?
 
     /// (Made again only when an agent or the marketplace said something new: a project's page asks at every change in a chat.)
@@ -118,10 +127,7 @@ enum ProjectAgentItems {
                         found.append(.init(group: group, name: words.name, picture: words.picture, owners: [.init(kind: kind, leftOut: part)]))
                         continue
                     }
-                    if case .plugin(_, let newLogo?) = words.picture,
-                       found[index].picture.logo.map({ ProjectPluginIcons.isSite($0) && !ProjectPluginIcons.isSite(newLogo) }) ?? true {
-                        found[index].picture = words.picture
-                    }
+                    found[index].picture = preferredPicture(found[index].picture, over: words.picture)
                     // (An agent may have a plugin and a server of the same name: they go together.)
                     if let owner = found[index].owners.firstIndex(where: { $0.kind == kind }) {
                         let old = found[index].owners[owner].leftOut

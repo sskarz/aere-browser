@@ -1084,12 +1084,18 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         }
         let pool = [
             listing("Cloudflare", logo: "https://www.gstatic.com/antigravity/cloudflare.png"),
+            listing("GitHub", logo: "https://www.gstatic.com/antigravity/github.png"),
+            listing("Linear", logo: "https://www.gstatic.com/antigravity/linear.png"),
+            listing("Notion", logo: "https://www.gstatic.com/antigravity/notion.png"),
             listing("Google Drive", logo: "https://www.gstatic.com/antigravity/drive.png"),
             listing("Exact Match MCP", logo: "https://www.gstatic.com/antigravity/exact-mcp.png"),
             listing("Exact Match", logo: "https://www.gstatic.com/antigravity/exact.png"),
         ]
         XCTAssertEqual(AgentPluginRowWords.namesake("Cloudflare MCP", in: pool), "https://www.gstatic.com/antigravity/cloudflare.png")
         XCTAssertEqual(AgentPluginRowWords.namesake("cloudflare-mcp-server", in: pool), "https://www.gstatic.com/antigravity/cloudflare.png")
+        XCTAssertEqual(AgentPluginRowWords.namesake("github-mcp", in: pool), "https://www.gstatic.com/antigravity/github.png")
+        XCTAssertEqual(AgentPluginRowWords.namesake("mcp-linear", in: pool), "https://www.gstatic.com/antigravity/linear.png")
+        XCTAssertEqual(AgentPluginRowWords.namesake("notion_server", in: pool), "https://www.gstatic.com/antigravity/notion.png")
         XCTAssertEqual(AgentPluginRowWords.namesake("Google Drive Connector", in: pool), "https://www.gstatic.com/antigravity/drive.png")
         XCTAssertNil(AgentPluginRowWords.namesake("Google Docs", in: pool))
         XCTAssertEqual(AgentPluginRowWords.namesake("Exact Match MCP", in: pool), "https://www.gstatic.com/antigravity/exact-mcp.png", "exact beats normalized")
@@ -1109,40 +1115,53 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         let gmail = AgentToolsServer(name: "claude.ai Gmail", target: "https://gmail.mcp.claude.com/mcp", isRemote: true, scope: .account, status: .connected)
         let sheets = AgentToolsServer(name: "claude.ai Google Sheets", target: "", isRemote: true, scope: .account, status: .disabled)
         let cloudflare = AgentToolsServer(name: "Cloudflare MCP", target: "https://mcp.cloudflare.com/mcp", isRemote: true, scope: .everywhere)
-        let acme = AgentToolsServer(name: "Acme Remote", target: "https://mcp.acme-tools.io/sse", isRemote: true, scope: .everywhere)
+        let customRemote = AgentToolsServer(name: "Acme Remote", target: "https://mcp.acme-tools.io/sse", isRemote: true, scope: .everywhere)
         let unsafe = AgentToolsServer(name: "Linear", target: "http://192.168.1.5/mcp", isRemote: true, scope: .everywhere)
         let stdio = AgentToolsServer(name: "Custom Local Tool", target: "node /tmp/local.js", isRemote: false, scope: .everywhere)
+        let knownStdio = AgentToolsServer(name: "TickTick", target: "npx -y ticktick-mcp", isRemote: false, scope: .everywhere)
         let chatApp = AgentExtra(kind: .app, key: "spotify", name: "Spotify", isOn: true)
         let unknownApp = AgentExtra(kind: .app, key: "mystery", name: "Mystery App", isOn: true)
-        let board = board(Agent(.claude, AgentPluginSetup(extras: [chatApp, unknownApp]), list: [gmail, sheets, cloudflare, acme, unsafe, stdio]))
+        let board = board(Agent(.claude, AgentPluginSetup(extras: [chatApp, unknownApp]), list: [gmail, sheets, cloudflare, customRemote, unsafe, stdio, knownStdio]))
 
         XCTAssertEqual(AgentPluginRowWords.look(.server(cloudflare), in: .claude, board).picture, .plugin(name: "Cloudflare MCP", logo: cloudflareLogo))
-        XCTAssertEqual(AgentPluginRowWords.look(.server(gmail), in: .claude, board).picture, .plugin(name: "Gmail", logo: "site:mail.google.com"))
-        XCTAssertEqual(AgentPluginRowWords.look(.server(sheets), in: .claude, board).picture, .plugin(name: "Google Sheets", logo: "site:sheets.google.com"))
-        XCTAssertEqual(AgentPluginRowWords.look(.server(acme), in: .claude, board).picture, .plugin(name: "Acme Remote", logo: "site:acme-tools.io"))
+        XCTAssertEqual(AgentPluginRowWords.look(.server(gmail), in: .claude, board).picture, .plugin(name: "Gmail", logo: "site:gmail"))
+        XCTAssertEqual(AgentPluginRowWords.look(.server(sheets), in: .claude, board).picture, .plugin(name: "Google Sheets", logo: "site:google-sheets"))
+        XCTAssertEqual(AgentPluginRowWords.look(.server(customRemote), in: .claude, board).picture, .plugin(name: "Acme Remote", logo: nil), "custom remote endpoint stays local monogram")
         XCTAssertEqual(AgentPluginRowWords.look(.server(unsafe), in: .claude, board).picture, .plugin(name: "Linear", logo: nil), "unsafe URL gets monogram, not site icon")
         let stdioFace = AgentPluginRowWords.look(.server(stdio), in: .claude, board).picture
         XCTAssertEqual(stdioFace, .plugin(name: "Custom Local Tool", logo: nil), "local stdio falls back to monogram, not plug")
-        XCTAssertEqual(AgentPluginRowWords.look(.extra(chatApp), in: .codex, board).picture, .plugin(name: "Spotify", logo: "site:open.spotify.com"))
+        XCTAssertEqual(AgentPluginRowWords.look(.server(knownStdio), in: .claude, board).picture, .plugin(name: "TickTick", logo: nil), "local stdio never triggers remote icon lookup")
+        XCTAssertEqual(AgentPluginRowWords.look(.extra(chatApp), in: .codex, board).picture, .plugin(name: "Spotify", logo: "site:spotify"))
         XCTAssertEqual(AgentPluginRowWords.look(.extra(unknownApp), in: .codex, board).picture, .plugin(name: "Mystery App", logo: nil))
 
         // Remote/iPhone mapping carries .letter (with key for icons, without key for monogram), never .plug.
         XCTAssertEqual(RemoteHostPlugins.picture(stdioFace), RemoteKitPicture(.letter))
-        XCTAssertEqual(RemoteHostPlugins.picture(.plugin(name: "Gmail", logo: "site:mail.google.com")).drawing, .letter)
-        XCTAssertNotNil(RemoteHostPlugins.picture(.plugin(name: "Gmail", logo: "site:mail.google.com")).key)
+        XCTAssertEqual(RemoteHostPlugins.picture(.plugin(name: "Gmail", logo: "site:gmail")).drawing, .letter)
+        XCTAssertNotNil(RemoteHostPlugins.picture(.plugin(name: "Gmail", logo: "site:gmail")).key)
     }
 
     func testProjectAgentItemsPrefersMarketplaceLogoOverSiteIcon() async throws {
         ProjectMarketplace.shared.resetForTests()
         addTeardownBlock { MainActor.assumeIsolated { ProjectMarketplace.shared.resetForTests() } }
         let marketLogo = "https://www.gstatic.com/antigravity/composio.png"
+        let siteFace: ProjectItemPictureView.Face = .plugin(name: "Composio", logo: "site:composio")
+        let marketFace: ProjectItemPictureView.Face = .plugin(name: "Composio", logo: marketLogo)
+        let monogramFace: ProjectItemPictureView.Face = .plugin(name: "Composio", logo: nil)
+
+        // Verify the first row has no marketplace namesake before testing replacement.
+        XCTAssertNil(AgentPluginRowWords.namesake("Composio", in: []))
+        XCTAssertEqual(ProjectPluginIcons.siteLogo(forServerName: "Composio", target: "https://mcp.composio.dev/sse", isRemote: true, scope: .everywhere), "site:composio")
+        XCTAssertEqual(ProjectAgentItems.preferredPicture(siteFace, over: marketFace), marketFace)
+        XCTAssertEqual(ProjectAgentItems.preferredPicture(marketFace, over: siteFace), marketFace)
+        XCTAssertEqual(ProjectAgentItems.preferredPicture(monogramFace, over: siteFace), siteFace)
+        XCTAssertEqual(ProjectAgentItems.preferredPicture(siteFace, over: monogramFace), siteFace)
+
         ProjectMarketplace.testLists = [
             [ProjectPluginListing(id: "composio", name: "Composio", logo: marketLogo,
                                   offers: [.init(market: .antigravity, source: .init(repo: "a/b"), slug: "composio")])],
         ]
         ProjectMarketplace.shared.load()
 
-        // First agent has a site-only server name, second agent has a marketplace plugin of the same name.
         let claude = Agent(.claude, AgentPluginSetup(), own: ["Composio"],
                            list: [AgentToolsServer(name: "Composio", target: "https://mcp.composio.dev/sse", isRemote: true, scope: .everywhere)])
         let antigravity = Agent(.antigravity, AgentPluginSetup(plugins: [.init(id: "composio")]))
@@ -1151,6 +1170,6 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         for kind in agents.keys { board.load(kind); await board.settled(kind) }
 
         let item = try XCTUnwrap(ProjectAgentItems.look(board).items.first { $0.id == "plugin/composio" })
-        XCTAssertEqual(item.picture, .plugin(name: "Composio", logo: marketLogo))
+        XCTAssertEqual(item.picture, marketFace)
     }
 }
