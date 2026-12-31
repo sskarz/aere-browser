@@ -4609,11 +4609,22 @@ extension AgentPaneE2ETests {
             for child in view.subviews { found.append(contentsOf: collectGlyphIcons(in: child)) }
             return found
         }
+        func collectKitTiles(in view: NSView) -> [RemoteKitTileView] {
+            var found: [RemoteKitTileView] = []
+            if let tile = view as? RemoteKitTileView { found.append(tile) }
+            for child in view.subviews { found.append(contentsOf: collectKitTiles(in: child)) }
+            return found
+        }
         let icons = collectGlyphIcons(in: page.contextView)
-        XCTAssertEqual(icons.count, 6)
+        XCTAssertEqual(icons.count, 5)
         for icon in icons {
             XCTAssertEqual(icon.frame.size, NSSize(width: 20, height: 20))
             XCTAssertFalse(icon.bounds.insetBy(dx: 2, dy: 2).isNull)
+        }
+        let tiles = collectKitTiles(in: page.contextView)
+        XCTAssertEqual(tiles.count, 1)
+        for tile in tiles {
+            XCTAssertEqual(tile.frame.size, NSSize(width: 22, height: 22))
         }
         // Also verify real AppKit caching display of the Context view succeeds cleanly.
         let rep = try XCTUnwrap(page.contextView.bitmapImageRepForCachingDisplay(in: page.contextView.bounds))
