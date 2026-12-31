@@ -29,40 +29,105 @@ nonisolated enum ExtensionManifestNormalizer {
 
     private static let nativeOffscreenSupportCache = OSAllocatedUnfairLock<Bool?>(initialState: nil)
 
+    @MainActor
+    static let sharedOffscreenProbe = NativeOffscreenProbeCoordinator(
+        probe: { await probeNativeOffscreenSupport() },
+        onResolved: { supported in
+            nativeOffscreenSupportCache.withLock { $0 = supported }
+        }
+    )
+
     /// Cached runtime probe result for whether WebKit natively supports `"offscreen"`, if already probed.
     static var cachedNativeOffscreenSupport: Bool? {
         nativeOffscreenSupportCache.withLock { $0 }
     }
 
     /// Synchronous fallback used when callers have not awaited `detectNativeOffscreenSupport()` yet.
-    /// Prefers WebKit's native `offscreen` on macOS 27+ and Aere's shim on older macOS.
+    /// Fails closed to `false` (Aere's shim) until the runtime probe positively confirms JS support.
     static var defaultSupportsNativeOffscreen: Bool {
-        if let cached = cachedNativeOffscreenSupport {
-            return cached
-        }
-        if #available(macOS 27.0, *) {
-            return true
-        }
-        return false
+        cachedNativeOffscreenSupport ?? false
     }
 
-    /// Probes the current WebKit runtime once using public `WKWebExtension(resourceBaseURL:)` APIs
-    /// (no private APIs) to decide whether `"offscreen"` should stay native in `manifest.json` or be
-    /// rewritten to Aere's `_aere_shim.js` fallback.
+    /// Coalesced runtime probe for WebKit's native `offscreen` API inside an isolated,
+    /// non-persistent `WKWebExtensionContext` using only public WebKit APIs.
+    /// Fails closed to `false` (the fallback shim) whenever runtime support cannot be proven.
     @MainActor
     static func detectNativeOffscreenSupport() async -> Bool {
-        if let cached = nativeOffscreenSupportCache.withLock({ $0 }) {
-            return cached
-        }
-        guard let probed = await probeNativeOffscreenSupport() else {
-            return defaultSupportsNativeOffscreen
-        }
-        nativeOffscreenSupportCache.withLock { $0 = probed }
-        return probed
+        await sharedOffscreenProbe.resolve()
     }
 
     @MainActor
-    private static func probeNativeOffscreenSupport() async -> Bool? {
+    final class NativeOffscreenProbeCoordinator {
+        private var cached: Bool?
+        private var activeTask: Task<Bool, Never>?
+        private let probe: @MainActor () async -> Bool
+        private let onResolved: (Bool) -> Void
+
+        init(probe: @escaping @MainActor () async -> Bool,
+             onResolved: @escaping (Bool) -> Void = { _ in }) {
+            self.probe = probe
+            self.onResolved = onResolved
+        }
+
+        func resolve() async -> Bool {
+            if let cached { return cached }
+            if let activeTask { return await activeTask.value }
+            let task = Task { @MainActor in
+                await probe()
+            }
+            activeTask = task
+            let supported = await task.value
+            activeTask = nil
+            cached = supported
+            onResolved(supported)
+            return supported
+        }
+    }
+
+    @MainActor
+    private final class OffscreenProbeNavigationDelegate: NSObject, WKNavigationDelegate {
+        private var continuation: CheckedContinuation<Bool, Never>?
+        private var timeoutTask: Task<Void, Never>?
+
+        func load(_ request: URLRequest, in webView: WKWebView, timeout: Duration) async -> Bool {
+            await withCheckedContinuation { continuation in
+                self.continuation = continuation
+                self.timeoutTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: timeout)
+                    guard !Task.isCancelled else { return }
+                    self?.finish(false)
+                }
+                webView.load(request)
+            }
+        }
+
+        private func finish(_ success: Bool) {
+            timeoutTask?.cancel()
+            timeoutTask = nil
+            guard let continuation else { return }
+            self.continuation = nil
+            continuation.resume(returning: success)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            finish(true)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+            finish(false)
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+            finish(false)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            finish(false)
+        }
+    }
+
+    @MainActor
+    private static func probeNativeOffscreenSupport() async -> Bool {
         let fileManager = FileManager.default
         let tempDir = fileManager.temporaryDirectory
             .appendingPathComponent("aere-offscreen-probe-\(UUID().uuidString)", isDirectory: true)
@@ -73,18 +138,56 @@ nonisolated enum ExtensionManifestNormalizer {
                 "manifest_version": 3,
                 "name": "Aere Offscreen Probe",
                 "version": "1.0",
-                "permissions": [offscreenAPI]
+                "permissions": [offscreenAPI],
+                "options_ui": ["page": "probe.html", "open_in_tab": true]
             ]
             let data = try JSONSerialization.data(withJSONObject: manifest, options: [])
             try data.write(to: tempDir.appendingPathComponent("manifest.json"), options: .atomic)
-            let probe = try await WKWebExtension(resourceBaseURL: tempDir)
-            let recognized = probe.requestedPermissions.contains(WKWebExtension.Permission(rawValue: offscreenAPI))
-            let hasOffscreenError = probe.errors.contains {
-                $0.localizedDescription.localizedCaseInsensitiveContains(offscreenAPI)
+            let html = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>probe</body></html>"
+            try Data(html.utf8).write(to: tempDir.appendingPathComponent("probe.html"), options: .atomic)
+
+            let probeExtension = try await WKWebExtension(resourceBaseURL: tempDir)
+            let configuration = WKWebExtensionController.Configuration.nonPersistent()
+            configuration.defaultWebsiteDataStore = WKWebsiteDataStore.nonPersistent()
+            let controller = WKWebExtensionController(configuration: configuration)
+            let context = WKWebExtensionContext(for: probeExtension)
+            context.uniqueIdentifier = "aere-offscreen-probe-\(UUID().uuidString)"
+            context.setPermissionStatus(.grantedExplicitly, for: WKWebExtension.Permission(rawValue: offscreenAPI))
+
+            try controller.load(context)
+            defer { try? controller.unload(context) }
+
+            guard let probeURL = context.optionsPageURL,
+                  let webViewConfig = context.webViewConfiguration else {
+                return false
             }
-            return recognized && !hasOffscreenError
+            let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1, height: 1), configuration: webViewConfig)
+            let delegate = OffscreenProbeNavigationDelegate()
+            webView.navigationDelegate = delegate
+            defer {
+                webView.stopLoading()
+                webView.navigationDelegate = nil
+            }
+
+            let loaded = await delegate.load(URLRequest(url: probeURL), in: webView, timeout: .seconds(5))
+            guard loaded else { return false }
+
+            let script = """
+            const api = (globalThis.chrome && globalThis.chrome.offscreen)
+              || (globalThis.browser && globalThis.browser.offscreen)
+              || null;
+            return Boolean(
+              api
+              && typeof api === 'object'
+              && typeof api.createDocument === 'function'
+              && typeof api.closeDocument === 'function'
+              && typeof api.hasDocument === 'function'
+            );
+            """
+            let result = try await webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
+            return (result as? Bool) == true
         } catch {
-            return nil
+            return false
         }
     }
 
@@ -428,37 +531,61 @@ nonisolated enum ExtensionManifestNormalizer {
         let apiListJSON = (try? String(data: JSONEncoder().encode(enabledAPIs), encoding: .utf8)) ?? "[]"
         return """
         (function() {
-          if (globalThis.__aereShimInstalled) return;
-          globalThis.__aereShimInstalled = true;
+          try {
+            if (globalThis.__aereShimInstalled) return;
+          } catch (_) {
+            return;
+          }
 
           const SHIM_APP_ID = 'com.aere.internal.shim';
           const ENABLED = new Set(\(apiListJSON));
           const shimSources = Object.create(null);
           const shimErrors = [];
-          globalThis.__aereShimSources = shimSources;
-          globalThis.__aereShimErrors = shimErrors;
+          try { globalThis.__aereShimSources = shimSources; } catch (_) {}
+          try { globalThis.__aereShimErrors = shimErrors; } catch (_) {}
 
-          function recordShimWarning(api, nsLabel, phase, err) {
-            const message = (err && err.message) ? String(err.message) : String(err);
-            shimErrors.push({ api: api, namespace: nsLabel, phase: phase, message: message });
+          function recordShimWarning(api, nsLabel, phase) {
+            shimErrors.push({ api: api, namespace: nsLabel, phase: phase });
             try {
               if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-                console.warn('[aere-shim] Failed to attach ' + nsLabel + '.' + api + ' (' + phase + '): ' + message);
+                console.warn('[aere-shim] attach failed: ' + nsLabel + '.' + api + ' (' + phase + ')');
               }
             } catch (_) {
               // Ignore restricted console implementations.
             }
           }
 
-          function hasCompleteOffscreenAPI(ns) {
-            const candidate = ns && ns.offscreen;
-            return Boolean(
-              candidate
-              && typeof candidate === 'object'
-              && typeof candidate.createDocument === 'function'
-              && typeof candidate.closeDocument === 'function'
-              && typeof candidate.hasDocument === 'function'
-            );
+          function safeGet(obj, key) {
+            try {
+              return { ok: true, value: obj[key] };
+            } catch (_) {
+              return { ok: false, value: undefined };
+            }
+          }
+
+          function readCompleteOffscreenAPI(ns, nsLabel) {
+            const offRead = safeGet(ns, 'offscreen');
+            if (!offRead.ok) {
+              recordShimWarning('offscreen', nsLabel, 'read');
+              return null;
+            }
+            const candidate = offRead.value;
+            if (!candidate || typeof candidate !== 'object') return null;
+            const cRead = safeGet(candidate, 'createDocument');
+            const clRead = safeGet(candidate, 'closeDocument');
+            const hRead = safeGet(candidate, 'hasDocument');
+            if (!cRead.ok || !clRead.ok || !hRead.ok) {
+              recordShimWarning('offscreen', nsLabel, 'method-read');
+              return null;
+            }
+            if (
+              typeof cRead.value === 'function'
+              && typeof clRead.value === 'function'
+              && typeof hRead.value === 'function'
+            ) {
+              return candidate;
+            }
+            return null;
           }
 
           function sendShim(api, method, args, callback) {
@@ -528,24 +655,77 @@ nonisolated enum ExtensionManifestNormalizer {
             return promise;
           }
 
-          function attachAPI(name, impl, options) {
-            const preserveIf = options && options.preserveIf;
-            const allowPerKeyFallback = !(options && options.allowPerKeyFallback === false);
+          function collectNamespaces(apiName) {
             const entries = [];
-            if (globalThis.chrome && typeof globalThis.chrome === 'object') {
-              entries.push({ label: 'chrome', ns: globalThis.chrome });
+            const chromeRead = safeGet(globalThis, 'chrome');
+            if (!chromeRead.ok) {
+              recordShimWarning(apiName, 'chrome', 'namespace-read');
+            } else if (chromeRead.value && typeof chromeRead.value === 'object') {
+              entries.push({ label: 'chrome', ns: chromeRead.value });
             }
-            if (globalThis.browser && typeof globalThis.browser === 'object' && globalThis.browser !== globalThis.chrome) {
-              entries.push({ label: 'browser', ns: globalThis.browser });
+            const browserRead = safeGet(globalThis, 'browser');
+            if (!browserRead.ok) {
+              recordShimWarning(apiName, 'browser', 'namespace-read');
+            } else if (browserRead.value && typeof browserRead.value === 'object') {
+              if (!chromeRead.ok || browserRead.value !== chromeRead.value) {
+                entries.push({ label: 'browser', ns: browserRead.value });
+              }
             }
+            return entries;
+          }
+
+          function defineOrAssign(ns, name, value) {
+            try {
+              Object.defineProperty(ns, name, {
+                value: value,
+                configurable: true,
+                enumerable: true,
+                writable: true
+              });
+            } catch (_) {}
+            const afterDefine = safeGet(ns, name);
+            if (afterDefine.ok && afterDefine.value === value) return true;
+            try {
+              ns[name] = value;
+            } catch (_) {}
+            const afterAssign = safeGet(ns, name);
+            return afterAssign.ok && afterAssign.value === value;
+          }
+
+          function attachAPI(name, impl, options) {
+            const preserveReader = options && options.preserveReader;
+            const allowPerKeyFallback = !(options && options.allowPerKeyFallback === false);
+            const entries = collectNamespaces(name);
             if (entries.length === 0) {
               shimSources[name] = 'unavailable';
-              recordShimWarning(name, 'globalThis', 'namespace-missing', 'No chrome or browser extension namespace available');
+              recordShimWarning(name, 'globalThis', 'namespace-missing');
               return;
             }
-            if (typeof preserveIf === 'function' && entries.some((entry) => preserveIf(entry.ns))) {
-              shimSources[name] = 'native';
-              return;
+
+            if (typeof preserveReader === 'function') {
+              let nativeImpl = null;
+              const nativeMatches = new Map();
+              for (const entry of entries) {
+                const found = preserveReader(entry.ns, entry.label);
+                nativeMatches.set(entry.label, found);
+                if (found && !nativeImpl) {
+                  nativeImpl = found;
+                }
+              }
+              if (nativeImpl) {
+                let aliasFailed = false;
+                for (const entry of entries) {
+                  if (nativeMatches.get(entry.label)) continue;
+                  // Expose the same native implementation on the other distinct global so both
+                  // chrome.* and browser.* share one lifecycle instead of creating a second one.
+                  if (!defineOrAssign(entry.ns, name, nativeImpl)) {
+                    aliasFailed = true;
+                    recordShimWarning(name, entry.label, 'alias');
+                  }
+                }
+                shimSources[name] = aliasFailed ? 'partial' : 'native';
+                return;
+              }
             }
 
             let attachedAny = false;
@@ -554,89 +734,38 @@ nonisolated enum ExtensionManifestNormalizer {
             for (const entry of entries) {
               const ns = entry.ns;
               const nsLabel = entry.label;
-              let defineErr = null;
-              try {
-                Object.defineProperty(ns, name, {
-                  value: impl,
-                  configurable: true,
-                  enumerable: true,
-                  writable: true
-                });
-              } catch (err) {
-                defineErr = err;
-              }
-              if (ns[name] === impl) {
+              if (defineOrAssign(ns, name, impl)) {
                 attachedAny = true;
                 continue;
               }
-              let assignErr = null;
-              try {
-                ns[name] = impl;
-              } catch (err) {
-                assignErr = err;
-              }
-              if (ns[name] === impl) {
-                attachedAny = true;
+              const existingRead = safeGet(ns, name);
+              if (!existingRead.ok) {
+                failedAny = true;
+                recordShimWarning(name, nsLabel, 'read');
                 continue;
               }
-              if (allowPerKeyFallback && ns[name] && typeof ns[name] === 'object') {
-                const target = ns[name];
+              if (allowPerKeyFallback && existingRead.value && typeof existingRead.value === 'object') {
+                const target = existingRead.value;
                 let keyAttached = false;
                 let keyFailed = false;
                 for (const key of Object.keys(impl)) {
-                  let keyDefineErr = null;
-                  try {
-                    Object.defineProperty(target, key, {
-                      value: impl[key],
-                      configurable: true,
-                      enumerable: true,
-                      writable: true
-                    });
-                  } catch (err) {
-                    keyDefineErr = err;
-                  }
-                  if (target[key] === impl[key]) {
-                    keyAttached = true;
-                    continue;
-                  }
-                  let keyAssignErr = null;
-                  try {
-                    target[key] = impl[key];
-                  } catch (err) {
-                    keyAssignErr = err;
-                  }
-                  if (target[key] === impl[key]) {
+                  if (defineOrAssign(target, key, impl[key])) {
                     keyAttached = true;
                   } else {
                     keyFailed = true;
-                    recordShimWarning(
-                      name + '.' + key,
-                      nsLabel,
-                      'property',
-                      keyAssignErr || keyDefineErr || new Error(nsLabel + '.' + name + '.' + key + ' remained unchanged')
-                    );
+                    recordShimWarning(name + '.' + key, nsLabel, 'property');
                   }
                 }
                 if (keyAttached) attachedAny = true;
                 if (keyFailed) {
                   failedAny = true;
                 } else {
-                  recordShimWarning(
-                    name,
-                    nsLabel,
-                    'replace',
-                    assignErr || defineErr || new Error(nsLabel + '.' + name + ' required per-key fallback')
-                  );
+                  recordShimWarning(name, nsLabel, 'fallback');
                 }
                 continue;
               }
               failedAny = true;
-              recordShimWarning(
-                name,
-                nsLabel,
-                'replace',
-                assignErr || defineErr || new Error(nsLabel + '.' + name + ' remained unchanged after assignment')
-              );
+              recordShimWarning(name, nsLabel, 'replace');
             }
 
             if (attachedAny && !failedAny) {
@@ -757,7 +886,7 @@ nonisolated enum ExtensionManifestNormalizer {
                 return sendShim('offscreen', 'hasDocument', [], callback);
               }
             }, {
-              preserveIf: hasCompleteOffscreenAPI,
+              preserveReader: readCompleteOffscreenAPI,
               allowPerKeyFallback: false
             });
           }
@@ -810,6 +939,8 @@ nonisolated enum ExtensionManifestNormalizer {
               onClosed: makeEventEmitter('notifications.onClosed')
             });
           }
+
+          try { globalThis.__aereShimInstalled = true; } catch (_) {}
         })();
         """
     }

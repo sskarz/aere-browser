@@ -408,5 +408,108 @@ final class ExtensionsUnitTests: AereUnitTestCase {
         XCTAssertEqual(lockedCtx.evaluateScript("globalThis.__aereShimSources.sidePanel")?.toString(), "shim")
         XCTAssertGreaterThan(lockedCtx.evaluateScript("globalThis.__aereShimErrors.length")?.toInt32() ?? 0, 0)
         XCTAssertGreaterThan(lockedCtx.evaluateScript("__lockedWarnings.length")?.toInt32() ?? 0, 0)
+
+        // 4) Distinct chrome/browser globals: browser-only native offscreen is aliased onto chrome (no second lifecycle).
+        let browserOnlyCtx = try XCTUnwrap(JSContext())
+        browserOnlyCtx.evaluateScript("""
+        var __bCreate = function() { return 'browser-create'; };
+        var __bClose = function() { return 'browser-close'; };
+        var __bHas = function() { return 'browser-has'; };
+        globalThis.chrome = {};
+        globalThis.browser = {
+          offscreen: { createDocument: __bCreate, closeDocument: __bClose, hasDocument: __bHas }
+        };
+        """)
+        browserOnlyCtx.evaluateScript(shimSource)
+        XCTAssertEqual(browserOnlyCtx.evaluateScript("globalThis.chrome.offscreen === globalThis.browser.offscreen")?.toBool(), true)
+        XCTAssertEqual(browserOnlyCtx.evaluateScript("globalThis.chrome.offscreen.createDocument === __bCreate")?.toBool(), true)
+        XCTAssertEqual(browserOnlyCtx.evaluateScript("globalThis.__aereShimSources.offscreen")?.toString(), "native")
+        XCTAssertEqual(browserOnlyCtx.evaluateScript("globalThis.__aereShimErrors.length")?.toInt32(), 0)
+
+        // 5) Distinct chrome/browser globals: chrome-only native offscreen is aliased onto browser.
+        let chromeOnlyCtx = try XCTUnwrap(JSContext())
+        chromeOnlyCtx.evaluateScript("""
+        var __cCreate = function() { return 'chrome-create'; };
+        var __cClose = function() { return 'chrome-close'; };
+        var __cHas = function() { return 'chrome-has'; };
+        globalThis.chrome = {
+          offscreen: { createDocument: __cCreate, closeDocument: __cClose, hasDocument: __cHas }
+        };
+        globalThis.browser = {};
+        """)
+        chromeOnlyCtx.evaluateScript(shimSource)
+        XCTAssertEqual(chromeOnlyCtx.evaluateScript("globalThis.browser.offscreen === globalThis.chrome.offscreen")?.toBool(), true)
+        XCTAssertEqual(chromeOnlyCtx.evaluateScript("globalThis.browser.offscreen.createDocument === __cCreate")?.toBool(), true)
+        XCTAssertEqual(chromeOnlyCtx.evaluateScript("globalThis.__aereShimSources.offscreen")?.toString(), "native")
+        XCTAssertEqual(chromeOnlyCtx.evaluateScript("globalThis.__aereShimErrors.length")?.toInt32(), 0)
+
+        // 6) Throwing namespace getter must not leak exception text or abort shim initialization.
+        let throwingCtx = try XCTUnwrap(JSContext())
+        throwingCtx.evaluateScript("""
+        var __throwWarnings = [];
+        globalThis.console = { warn: function(msg) { __throwWarnings.push(String(msg)); } };
+        globalThis.chrome = {};
+        globalThis.browser = {};
+        Object.defineProperty(globalThis.chrome, 'offscreen', {
+          configurable: false,
+          enumerable: true,
+          get: function() { throw new Error('SECRET-TOKEN-123'); }
+        });
+        Object.defineProperty(globalThis.chrome, 'sidePanel', {
+          configurable: false,
+          enumerable: true,
+          get: function() { throw new Error('SECRET-PANEL-456'); }
+        });
+        """)
+        throwingCtx.evaluateScript(shimSource)
+        XCTAssertEqual(throwingCtx.evaluateScript("globalThis.__aereShimInstalled")?.toBool(), true)
+        XCTAssertEqual(throwingCtx.evaluateScript("typeof globalThis.browser.offscreen.createDocument")?.toString(), "function")
+        XCTAssertEqual(throwingCtx.evaluateScript("typeof globalThis.browser.sidePanel.open")?.toString(), "function")
+        let errorsJSON = throwingCtx.evaluateScript("JSON.stringify(globalThis.__aereShimErrors)")?.toString() ?? ""
+        let warningsText = throwingCtx.evaluateScript("__throwWarnings.join('\\n')")?.toString() ?? ""
+        XCTAssertFalse(errorsJSON.contains("SECRET-TOKEN-123"))
+        XCTAssertFalse(errorsJSON.contains("SECRET-PANEL-456"))
+        XCTAssertFalse(errorsJSON.contains("message"))
+        XCTAssertFalse(warningsText.contains("SECRET-TOKEN-123"))
+        XCTAssertFalse(warningsText.contains("SECRET-PANEL-456"))
+        XCTAssertTrue(errorsJSON.contains("\"phase\":\"read\""))
+    }
+
+    func testOffscreenProbeCoordinatorFailsClosedAndCoalescesConcurrentProbes() async {
+        // 1) Failing probe resolves to false and caches false (fail closed to fallback shim).
+        var failRuns = 0
+        let failing = ExtensionManifestNormalizer.NativeOffscreenProbeCoordinator(probe: {
+            failRuns += 1
+            return false
+        })
+        let firstFail = await failing.resolve()
+        let secondFail = await failing.resolve()
+        XCTAssertFalse(firstFail)
+        XCTAssertFalse(secondFail)
+        XCTAssertEqual(failRuns, 1)
+
+        // 2) Concurrent callers coalesce onto a single in-flight probe.
+        var concurrentRuns = 0
+        var release: CheckedContinuation<Void, Never>?
+        var started: CheckedContinuation<Void, Never>?
+        let waitStarted = Task { @MainActor in
+            await withCheckedContinuation { started = $0 }
+        }
+        let coordinator = ExtensionManifestNormalizer.NativeOffscreenProbeCoordinator(probe: {
+            concurrentRuns += 1
+            started?.resume()
+            started = nil
+            await withCheckedContinuation { release = $0 }
+            return true
+        })
+        let t1 = Task { @MainActor in await coordinator.resolve() }
+        await waitStarted.value
+        let t2 = Task { @MainActor in await coordinator.resolve() }
+        release?.resume()
+        release = nil
+        let (r1, r2) = await (t1.value, t2.value)
+        XCTAssertTrue(r1)
+        XCTAssertTrue(r2)
+        XCTAssertEqual(concurrentRuns, 1)
     }
 }
