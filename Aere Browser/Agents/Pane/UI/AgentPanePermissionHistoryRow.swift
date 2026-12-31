@@ -62,6 +62,9 @@ final class AgentPanePermissionHistoryRow: AgentPaneRowView {
         return Self.item(for: entry).map { [$0] } ?? []
     }
 
+    /// Decision badges in the expanded audit detail view (tests).
+    var detailBadges: [NSTextField] { detailRows.map(\.badge) }
+
     /// Converts a resolved permission history entry into a `PermissionHistory.Item`, or nil for any other entry (including active pending prompts).
     static func item(for entry: AgentPaneEntry) -> PermissionHistory.Item? {
         switch entry.kind {
@@ -188,16 +191,38 @@ final class AgentPanePermissionHistoryRow: AgentPaneRowView {
         onOpenThread?(thread)
     }
 
+    private struct DetailMetrics {
+        let badgeWidth: CGFloat
+        let badgeHeight: CGFloat
+        let textWidth: CGFloat
+        let textHeight: CGFloat
+        let linkWidth: CGFloat
+        let linkHeight: CGFloat
+        let rowHeight: CGFloat
+    }
+
+    private func detailMetrics(for row: (badge: NSTextField, text: NSTextField, link: AgentPaneLinkButton?), width: CGFloat) -> DetailMetrics {
+        let inner = max(40, width - 24)
+        let badgeWidth = min(inner * 0.42, ceil(row.badge.attributedStringValue.size().width) + 6)
+        let linkWidth = row.link.map { $0.textWidth + 4 } ?? 0
+        let linkSpace = row.link == nil ? 0 : linkWidth + 10
+        let textWidth = max(40, inner - badgeWidth - linkSpace - 10)
+        let minHeight = style.room(16)
+        let badgeHeight = max(minHeight, Self.textHeight(row.badge, width: badgeWidth))
+        let textHeight = max(minHeight, Self.textHeight(row.text, width: textWidth))
+        let linkHeight = row.link == nil ? 0 : minHeight
+        let rowHeight = max(badgeHeight, textHeight, linkHeight)
+        return DetailMetrics(badgeWidth: badgeWidth, badgeHeight: badgeHeight,
+                             textWidth: textWidth, textHeight: textHeight,
+                             linkWidth: linkWidth, linkHeight: linkHeight,
+                             rowHeight: rowHeight)
+    }
+
     private func detailsHeight(forWidth width: CGFloat) -> CGFloat {
         guard isExpanded, !detailRows.isEmpty else { return 0 }
-        let inner = max(40, width - 24)
         var h: CGFloat = 8
         for row in detailRows {
-            let badgeW = min(inner * 0.42, ceil(row.badge.attributedStringValue.size().width) + 6)
-            let linkW = row.link.map { $0.textWidth + 10 } ?? 0
-            let textW = max(40, inner - badgeW - linkW - 10)
-            let rowH = max(style.room(16), Self.textHeight(row.text, width: textW))
-            h += rowH + 6
+            h += detailMetrics(for: row, width: width).rowHeight + 6
         }
         return h + 2
     }
@@ -218,20 +243,15 @@ final class AgentPanePermissionHistoryRow: AgentPaneRowView {
         guard isExpanded, !detailRows.isEmpty else { return }
         let dh = detailsHeight(forWidth: width)
         details.frame = NSRect(x: 0, y: hh + 4, width: width, height: dh)
-        let inner = max(40, width - 24)
         var y: CGFloat = 8
         for row in detailRows {
-            let badgeW = min(inner * 0.42, ceil(row.badge.attributedStringValue.size().width) + 6)
-            let linkW = row.link.map { $0.textWidth + 4 } ?? 0
-            let linkSpace = row.link == nil ? 0 : linkW + 10
-            let textW = max(40, inner - badgeW - linkSpace - 10)
-            let rowH = max(style.room(16), Self.textHeight(row.text, width: textW))
-            row.badge.frame = NSRect(x: 12, y: y, width: badgeW, height: style.room(16))
-            row.text.frame = NSRect(x: 12 + badgeW + 8, y: y, width: textW, height: rowH)
+            let m = detailMetrics(for: row, width: width)
+            row.badge.frame = NSRect(x: 12, y: y, width: m.badgeWidth, height: m.badgeHeight)
+            row.text.frame = NSRect(x: 12 + m.badgeWidth + 8, y: y, width: m.textWidth, height: m.textHeight)
             if let link = row.link {
-                link.frame = NSRect(x: width - 12 - linkW, y: y, width: linkW, height: style.room(16))
+                link.frame = NSRect(x: width - 12 - m.linkWidth, y: y, width: m.linkWidth, height: m.linkHeight)
             }
-            y += rowH + 6
+            y += m.rowHeight + 6
         }
         details.needsDisplay = true
     }

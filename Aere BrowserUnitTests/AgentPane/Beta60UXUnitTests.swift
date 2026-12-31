@@ -288,4 +288,87 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertTrue(visible[1].group[0].detailLine.contains("--confirm"), "expanded audit view must keep full unclipped action")
         XCTAssertEqual(PermissionHistory.summaryLine(for: visible[2].group), "Allowed bash · ls")
     }
+
+    func testDiskLoadRemapsRepliesAcrossMergedFragmentsAndDroppedRows() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("beta60-reply-load-\(UUID().uuidString)", isDirectory: true)
+        ProjectChatStore.folderOverride = folder
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectChatStore.flushNow()
+                ProjectChatStore.resetForTests()
+                ProjectChatStore.folderOverride = nil
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        var record = ProjectChatRecord(key: UUID(), projectID: UUID(), role: .thread, kind: .opencode, updatedAt: Date())
+        record.entries = [
+            .init(type: "user", text: "Question"),                                   // 0
+            .init(type: "agent", text: "off"),                                       // 1 (fragment 1)
+            .init(type: "activity", text: "Thought 1 s"),                            // 2 (dropped by mended)
+            .init(type: "agent", text: "er"),                                        // 3 (fragment 2 -> merges into 1)
+            .init(type: "activity", text: "Thought 1 s"),                            // 4 (dropped by mended)
+            .init(type: "agent", text: " a"),                                        // 5 (fragment 3 -> merges into 1)
+            .init(type: "activity", text: "Thought 1 s"),                            // 6 (dropped by mended)
+            .init(type: "agent", text: " b"),                                        // 7 (fragment 4 -> merges into 1)
+            .init(type: "activity", text: ""),                                       // 8 (dropped by kinds)
+            .init(type: "user", text: "Follow up"),                                  // 9 (later surviving row)
+            .init(type: "user", text: "Quote fragment 2",
+                  replyTo: AgentMessageReply(messageID: 3, speaker: "OpenCode", excerpt: "er")),
+            .init(type: "user", text: "Quote later row",
+                  replyTo: AgentMessageReply(messageID: 9, speaker: "You", excerpt: "Follow up")),
+            .init(type: "user", text: "Quote dropped thought",
+                  replyTo: AgentMessageReply(messageID: 2, speaker: "OpenCode", excerpt: "Thought 1 s")),
+            .init(type: "user", text: "Quote dropped empty activity",
+                  replyTo: AgentMessageReply(messageID: 8, speaker: "OpenCode", excerpt: "Empty")),
+        ]
+        ProjectChatStore.save(record)
+        await ProjectChatStore.flush()
+        ProjectChatStore.loadNow()
+
+        let loaded = try XCTUnwrap(ProjectChatStore.record(record.key))
+        XCTAssertEqual(loaded.entries.count, 8)
+        XCTAssertEqual(loaded.entries[1].text, "offer a b")
+        XCTAssertEqual(loaded.entries[4].replyTo?.messageID, 1, "fragment 2 quote resolves to merged answer")
+        XCTAssertEqual(loaded.entries[5].replyTo?.messageID, 3, "later-row quote tracks shift from dropped thoughts")
+        XCTAssertEqual(loaded.entries[6].replyTo?.messageID, AgentMessageReply.discardedMessageID)
+        XCTAssertEqual(loaded.entries[6].replyTo?.speaker, "OpenCode")
+        XCTAssertEqual(loaded.entries[6].replyTo?.excerpt, "Thought 1 s")
+
+        let restored = ProjectChatStore.kinds(loaded.entries)
+        XCTAssertEqual(restored.count, 7)
+        if case .user(let text, _) = restored[2].kind {
+            XCTAssertEqual(text, "Follow up")
+        } else {
+            XCTFail("expected Follow up at restored index 2")
+        }
+        XCTAssertEqual(restored[3].replyTo?.messageID, 1, "fragment 2 quote still resolves to merged answer after kinds()")
+        XCTAssertEqual(restored[3].replyTo?.isNavigable, true)
+        XCTAssertEqual(restored[4].replyTo?.messageID, 2, "later-row quote remaps past empty activity dropped by kinds()")
+        XCTAssertEqual(restored[4].replyTo?.isNavigable, true)
+        XCTAssertEqual(restored[5].replyTo?.messageID, AgentMessageReply.discardedMessageID)
+        XCTAssertEqual(restored[5].replyTo?.isNavigable, false)
+        XCTAssertEqual(restored[6].replyTo?.messageID, AgentMessageReply.discardedMessageID)
+        XCTAssertEqual(restored[6].replyTo?.isNavigable, false)
+        XCTAssertEqual(restored[6].replyTo?.speaker, "OpenCode")
+        XCTAssertEqual(restored[6].replyTo?.excerpt, "Empty")
+    }
+
+    func testExpandedPermissionHistoryWrapsLongDecisionBadgeWithoutClipping() throws {
+        let card = AgentPaneCard(kind: .permission(thread: UUID(), threadTitle: "t1", requestID: "req-wrap",
+                                                   tool: "git status", toolKind: "execute", offersAlways: true,
+                                                   answer: "Always allowed in this project"))
+        let row = AgentPanePermissionHistoryRow(entry: AgentPaneEntry(id: 1, kind: .card(card)))
+        row.setExpanded(true)
+        let narrowWidth: CGFloat = 220
+        let totalHeight = row.height(forWidth: narrowWidth)
+        row.frame = NSRect(x: 0, y: 0, width: narrowWidth, height: totalHeight)
+        row.layoutSubtreeIfNeeded()
+
+        let badge = try XCTUnwrap(row.detailBadges.first)
+        let neededBadgeHeight = AgentPaneRowView.textHeight(badge, width: badge.frame.width)
+        XCTAssertGreaterThan(neededBadgeHeight, row.style.room(16), "long decision wraps onto multiple lines at narrow width")
+        XCTAssertGreaterThanOrEqual(badge.frame.height, neededBadgeHeight, "decision badge frame must fit full wrapped text")
+        XCTAssertGreaterThanOrEqual(totalHeight, row.style.room(AgentPanePermissionHistoryRow.lineHeight) + 4 + neededBadgeHeight)
+    }
 }
