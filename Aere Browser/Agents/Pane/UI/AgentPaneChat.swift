@@ -499,6 +499,9 @@ final class AgentPaneChat {
     let resumeIsLastChat: Bool
     /// (Project Spaces, step 1) Where the agent works: no folder, the picked folder, or its own copy (made in `start`).
     private(set) var workplace: AgentChatWorkplace
+    /// Saved original workbench layout restored from `ProjectChatRecord.workbenchLayout` so a relaunched thread never
+    /// loses its copy modes or folder set across subsequent saves.
+    var savedWorkbenchLayout: [AgentChatWorkplace.Part]?
     /// The folders the person added beside that, with those taken out again (`folders` are the chat's).
     private(set) var addedFolders: [AgentChatFolder] = []
     /// Those its agent has now, as it was last given them.
@@ -4119,6 +4122,7 @@ final class AgentPaneChat {
             }
             noteFormAnswer(answer, to: question, of: request)
             if isOver, let done = openForms.removeValue(forKey: form), answer != .cancelled { sendOpenAnswers(done) }
+            ProjectCoordinator.persist(self)
             return
         }
         if let question = request.question { noteFormAnswer(answer, to: question, of: request) }
@@ -4423,6 +4427,83 @@ final class AgentPaneChat {
     }
     /// An answer was put above a message still being written: the one after it gets a row of its own.
     private var answeredWhileWriting = false
+
+    /// Snapshot of waiting `openForms` for persistence, scrubbing sensitive (`hidesAnswer`) answers.
+    func waitingOpenForms(in savedEntries: [AgentPaneEntry]) -> [ProjectChatRecord.SavedOpenForm] {
+        let orderedKeys: [String] = permissionQueue.compactMap { request in
+            guard localQuestions.contains(request.id), let form = request.form, openForms[form] != nil else { return nil }
+            return form
+        }
+        var seen = Set<String>()
+        var result: [ProjectChatRecord.SavedOpenForm] = []
+        for key in orderedKeys where seen.insert(key).inserted {
+            guard let open = openForms[key] else { continue }
+            var answers = open.run.answers
+            var asked = open.run.askedIndices
+            for idx in open.asked.questions.indices where open.asked.questions[idx].hidesAnswer {
+                answers[idx] = nil
+                asked.remove(idx)
+            }
+            let entryIndex = ProjectChatStore.storedEntryIndex(for: open.entry, in: savedEntries)
+            result.append(ProjectChatRecord.SavedOpenForm(
+                id: open.asked.id,
+                text: open.asked.text,
+                questions: open.asked.questions,
+                answers: answers,
+                askedIndices: asked.sorted(),
+                index: open.run.index,
+                entryIndex: entryIndex
+            ))
+        }
+        return result
+    }
+
+    /// Restores persisted `openForms` onto `openForms` + `permissionQueue` using the form-specific answer path.
+    func restoreWaitingOpenForms(_ forms: [ProjectChatRecord.SavedOpenForm]) {
+        guard phase != .closed, !hasFailed else { return }
+        for saved in forms {
+            let formKey = "asked-\(saved.id)"
+            guard openForms[formKey] == nil,
+                  !saved.questions.isEmpty,
+                  localQuestions.count - heldBack.count < Self.maxLocalQuestions,
+                  permissionQueue.count < Self.maxQueuedPermissions else { continue }
+            let asked = AgentChatAsked(id: saved.id, questions: saved.questions, text: saved.text)
+            var answers = saved.answers.count == asked.questions.count
+                ? saved.answers
+                : Array(repeating: nil, count: asked.questions.count)
+            var askedSet = Set(saved.askedIndices.filter { asked.questions.indices.contains($0) })
+            for idx in asked.questions.indices where asked.questions[idx].hidesAnswer {
+                answers[idx] = nil
+                askedSet.remove(idx)
+            }
+            let run = AgentChatQuestionRun(questions: asked.questions, answers: answers, asked: askedSet, index: saved.index)
+                ?? AgentChatQuestionRun(asked.questions)
+            var entryID = -1
+            if let entryIndex = saved.entryIndex, entries.indices.contains(entryIndex),
+               case .agent = entries[entryIndex].kind {
+                entries[entryIndex].isOnCard = true
+                entryID = entries[entryIndex].id
+            }
+            let open = OpenForm(form: formKey, asked: asked, run: run, entry: entryID)
+            openForms[formKey] = open
+            for idx in run.askedIndices.sorted() where asked.questions.indices.contains(idx) {
+                let q = asked.questions[idx]
+                guard !q.hidesAnswer else { continue }
+                let words = answers[idx].map { q.shown($0).map { AgentAttentionCaption.singleLine($0, limit: 400) } }
+                formAnswers[formKey, default: [:]][idx] = AgentPaneCard.Answered(
+                    topic: AgentAttentionCaption.withoutMarks(AgentAttentionCaption.singleLine(q.header ?? q.text, limit: 1_200)),
+                    words: words ?? [],
+                    isSkipped: words == nil
+                )
+            }
+            permissionQueue.append(openRequest(open))
+            if permissionQueue.count == 1 { onChange?(.permission) }
+        }
+        if !forms.isEmpty {
+            ProjectCoordinator.permissionsChanged(self)
+            ProjectSpaces.changed()
+        }
+    }
 
     /// Puts the agent's questions on a card. False: they can't wait now (their message is shown as any other).
     private func ask(_ asked: AgentChatAsked) -> Bool {

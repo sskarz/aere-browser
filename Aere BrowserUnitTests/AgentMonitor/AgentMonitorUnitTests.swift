@@ -223,11 +223,18 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
         XCTAssertEqual(AgentMonitorLayout.startOrigin(size: small, outset: 0, in: screen, panes: [high]), corner)
     }
 
-    func testTurnEndedClearsStaleUntilSuccessNeed() {
+    func testTurnEndedClearsStaleUntilSuccessNeed() async throws {
         let model = AgentAttentionModel.shared
         let center = AgentMonitorCenter.shared
         let session = AgentSessionID(rawValue: "stale-need-\(UUID().uuidString)")
+        let wasEnabled = AereSettings.shared.agentsEnabled
+        AereSettings.shared.setAgentsEnabled(true)
+        let handle = try await AgentSessionManager.shared.openSession(for: AgentIdentity(
+            displayName: "Claude Code", clientID: "test.handoff", kind: .pane, version: nil
+        ))
         defer {
+            AgentSessionManager.shared.closeSession(handle.id)
+            AereSettings.shared.setAgentsEnabled(wasEnabled)
             model.resetForTests()
             center.resetForTests()
         }
@@ -242,5 +249,11 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
 
         model.turnEnded(session)
         XCTAssertEqual(center.entry(for: session)?.state, .done)
+
+        // An active hand-off (untilSuccess == false) must STAY Needs you across turnEnded.
+        XCTAssertNotNil(model.needsYou(handle.id, AgentNeedsYou(kind: .handoff, note: "Needs you: sign in")))
+        XCTAssertEqual(center.entry(for: handle.id)?.state.needsUser, true)
+        model.turnEnded(handle.id)
+        XCTAssertEqual(center.entry(for: handle.id)?.state.needsUser, true)
     }
 }

@@ -339,13 +339,14 @@ final class SyncCenter {
         }.map(\.id.uuidString))
     }
 
-    /// Clears lost-name recovery markers once Sync is up to date and iCloud's plan has been applied.
+    /// Clears lost-name recovery markers once Sync is up to date, iCloud's plan has been applied,
+    /// and each recovered profile's title file has been durably written to disk.
     private func finishLostNames() {
         guard isUpToDate, parts.contains(.sidebar) else { return }
         let titles = TabTitleCenter.center(for: workspace)
         let lost = titles.profilesWithLostNames
         guard !lost.isEmpty else { return }
-        titles.lostNamesWereAsked(lost)
+        _ = titles.lostNamesWereAsked(lost)
     }
 
     var macRecord: String { SyncKind.mac.recordName(macID) }

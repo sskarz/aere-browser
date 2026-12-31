@@ -123,6 +123,7 @@ While Aere isn't the active app (`NSApplication.didResignActive`), routine event
 - **What is done so far** isn't told while the person is away: the line on return says how things stand, and the 10 minutes start again.
 - **Not on the iPhone yet:** its own alerts for these two wait until the iPhone's alerts are switched on.
 - **Questions still notify at once**, permissions and decisions alike: "t3 · … needs you". The notification goes away when the question is answered. This uses `AgentAttentionSystem.postNote/removeNote`.
+- **Unanswered questions survive relaunch (lesson 2640):** `ProjectChatRecord.waitingQuestions` keeps open `ask_person` cards, and `ProjectChatRecord.waitingForms` keeps in-progress `openForms` question runs (progress, question indices, and transcript message association, with sensitive `hidesAnswer` values scrubbed) and restores them onto the form-specific answer path for non-resolved chats. Resolved threads clear waiting questions and forms.
 
 ## Tests
 

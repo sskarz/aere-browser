@@ -514,4 +514,90 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         }
         XCTAssertEqual(restoredText, "\(ProjectChatStore.savedStepsPrefix)Stopped")
     }
+
+    func testOpenFormsPersistPartiallyAnsweredScrubSecretsAndRestoreFormPath() throws {
+        let q0 = AgentChatQuestion(header: "Env", text: "Which environment?", options: [.init(label: "Alpha"), .init(label: "Beta")], allowsOther: true)
+        let q1 = AgentChatQuestion(header: "Token", text: "API token?", options: [], allowsOther: true, isSecret: true)
+        let q2 = AgentChatQuestion(header: "Deploy", text: "Start now?", options: [.init(label: "Yes"), .init(label: "No")], allowsOther: false)
+        let savedForm = ProjectChatRecord.SavedOpenForm(
+            id: "call-1",
+            text: "Three quick questions",
+            questions: [q0, q1, q2],
+            answers: [["Alpha"], ["should-never-persist"], nil],
+            askedIndices: [0, 1],
+            index: 1,
+            entryIndex: 0
+        )
+        let record = ProjectChatRecord(
+            key: UUID(),
+            projectID: UUID(),
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-open-form",
+            waitingForms: [savedForm],
+            updatedAt: Date(),
+            entries: [ProjectChatRecord.Entry(type: "agent", text: "Three quick questions")]
+        )
+        let decoded = try JSONDecoder().decode(ProjectChatRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertEqual(decoded.waitingForms?.count, 1)
+
+        // Legacy records without waitingForms still decode cleanly.
+        let legacyRecord = ProjectChatRecord(key: UUID(), projectID: UUID(), role: .thread, kind: .codex, updatedAt: Date())
+        let legacyDecoded = try JSONDecoder().decode(ProjectChatRecord.self, from: JSONEncoder().encode(legacyRecord))
+        XCTAssertNil(legacyDecoded.waitingForms)
+
+        let choice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let chat = AgentPaneChat(choice: choice, resume: AgentPaneResume(id: "s-open-form", cwd: nil, title: "Thread"), isProjectChat: true)
+        chat.restoredEntries = ProjectChatStore.kinds(decoded.entries)
+        chat.showSavedEntries()
+        chat.restoreWaitingOpenForms(decoded.waitingForms ?? [])
+
+        XCTAssertEqual(chat.pendingPermission?.form, "asked-call-1")
+        XCTAssertEqual(chat.pendingPermission?.question?.text, "API token?")
+        XCTAssertTrue(chat.entries[0].isOnCard)
+
+        // Snapshot scrubs the secret question's answer while keeping Q0's progress.
+        let snapshot = chat.waitingOpenForms(in: chat.entriesToSave)
+        XCTAssertEqual(snapshot.count, 1)
+        XCTAssertEqual(snapshot[0].answers, [["Alpha"], nil, nil])
+        XCTAssertEqual(snapshot[0].askedIndices, [0])
+        XCTAssertEqual(snapshot[0].index, 1)
+        XCTAssertEqual(snapshot[0].entryIndex, 0)
+
+        // Answer Q1 (secret) then Q2 through the form-specific path.
+        chat.answerQuestion(requestID: chat.pendingPermission?.id, words: ["my-secret-value"])
+        XCTAssertEqual(chat.pendingPermission?.form, "asked-call-1")
+        XCTAssertEqual(chat.pendingPermission?.question?.text, "Start now?")
+        chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: "choice.0")
+        XCTAssertNil(chat.pendingPermission)
+        XCTAssertTrue(chat.waitingOpenForms(in: chat.entriesToSave).isEmpty)
+
+        // The "You answered" card includes Q0's pre-relaunch answer and never reveals Q1's secret value.
+        let answeredCard = chat.entries.compactMap { entry -> AgentPaneCard? in
+            if case .card(let card) = entry.kind, case .answered = card.kind { return card }
+            return nil
+        }.last
+        guard case .answered(_, let answers)? = answeredCard?.kind else {
+            return XCTFail("expected You answered card")
+        }
+        XCTAssertEqual(answers.first?.words, ["Alpha"])
+        XCTAssertFalse(answers.flatMap(\.words).contains("my-secret-value"))
+
+        // Resolved threads clear waiting questions/forms.
+        let resolvedKey = UUID()
+        let savedWaiting = ProjectChatRecord(
+            key: resolvedKey, projectID: UUID(), role: .thread, kind: .codex,
+            waitingQuestions: [q0], waitingForms: [savedForm], updatedAt: Date()
+        )
+        ProjectChatStore.save(savedWaiting)
+        ProjectCoordinator.resolve(record: resolvedKey, note: "Done")
+        XCTAssertNil(ProjectChatStore.record(resolvedKey)?.waitingQuestions)
+        XCTAssertNil(ProjectChatStore.record(resolvedKey)?.waitingForms)
+        ProjectChatStore.remove(resolvedKey)
+
+        // Closed chats ignore restoreWaitingOpenForms.
+        chat.close()
+        chat.restoreWaitingOpenForms([savedForm])
+        XCTAssertNil(chat.pendingPermission)
+    }
 }

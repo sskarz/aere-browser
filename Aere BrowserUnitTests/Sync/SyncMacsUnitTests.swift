@@ -168,7 +168,7 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
     func testTabTitleLostMarkerPersistsAcrossWriteAndClears() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("tab-title-lost-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let profile = UUID(), tab = UUID()
+        let profile = UUID(), orphanLost = UUID(), orphanUnreadable = UUID(), tab = UUID(), clearedTab = UUID()
 
         try FileManager.default.createDirectory(at: TabTitleFile.folder(root: root), withIntermediateDirectories: true)
         try Data("{ corrupt".utf8).write(to: TabTitleFile.url(root: root, profile: profile))
@@ -177,14 +177,99 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertTrue(first.isUnreadable)
         XCTAssertTrue(TabTitleFile.hasLostNames(root: root, profile: profile))
 
-        // Overwriting the JSON with a valid file while Sync is off must NOT erase the lost-names marker.
-        TabTitleFile.write(root: root, profile: profile, entries: [tab: .init(title: "Renamed", source: "", named: true)])
+        // Persist an explicit clear inside the lost marker and confirm reloading an unreadable file preserves it.
+        TabTitleFile.markLostNames(root: root, profile: profile, cleared: [clearedTab])
+        let reloadUnreadable = TabTitleFile.load(root: root, profile: profile)
+        XCTAssertTrue(reloadUnreadable.isUnreadable)
+        XCTAssertEqual(TabTitleFile.loadLostState(root: root, profile: profile).cleared, [clearedTab])
+
+        // Overwriting the JSON with a valid file while Sync is off must NOT erase the lost-names marker or clears.
+        XCTAssertTrue(TabTitleFile.write(root: root, profile: profile, entries: [tab: .init(title: "Renamed", source: "", named: true)]))
         let second = TabTitleFile.load(root: root, profile: profile)
         XCTAssertFalse(second.isUnreadable)
         XCTAssertTrue(TabTitleFile.hasLostNames(root: root, profile: profile))
+        XCTAssertEqual(TabTitleFile.loadLostState(root: root, profile: profile).cleared, [clearedTab])
+
+        // Orphan discovery must include marker-only and backup-only profile remnants.
+        TabTitleFile.markLostNames(root: root, profile: orphanLost)
+        try Data("bad".utf8).write(to: TabTitleFile.folder(root: root).appendingPathComponent("\(orphanUnreadable.uuidString.lowercased()).unreadable"))
+        let found = Set(TabTitleFile.profilesWithFiles(root: root))
+        XCTAssertTrue(found.isSuperset(of: [profile, orphanLost, orphanUnreadable]))
+
+        // Writing through a symlinked folder must refuse and return false.
+        let linkRoot = FileManager.default.temporaryDirectory.appendingPathComponent("tab-title-link-\(UUID().uuidString)", isDirectory: true)
+        let realTarget = FileManager.default.temporaryDirectory.appendingPathComponent("tab-title-target-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: linkRoot)
+            try? FileManager.default.removeItem(at: realTarget)
+        }
+        try FileManager.default.createDirectory(at: linkRoot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: realTarget, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: TabTitleFile.folder(root: linkRoot), withDestinationURL: realTarget)
+        XCTAssertFalse(TabTitleFile.write(root: linkRoot, profile: profile, entries: [tab: .init(title: "Blocked", source: "", named: true)]))
 
         TabTitleFile.clearLostNames(root: root, profile: profile)
         XCTAssertFalse(TabTitleFile.hasLostNames(root: root, profile: profile))
+    }
+
+    func testClearingTabNameDuringRecoverySurvivesRelaunchAndPublishes() async throws {
+        let (a, b) = try await pair()
+        let bread = a.pin("bread"), coffee = a.pin("coffee")
+        TabTitleCenter.center(for: a.workspace).setName("Sourdough", of: bread)
+        TabTitleCenter.center(for: a.workspace).setName("Espresso", of: coffee)
+        rounds()
+        let thereBread = try XCTUnwrap(b.item("bread"))
+        let thereCoffee = try XCTUnwrap(b.item("coffee"))
+        let root = try XCTUnwrap(TabTitleCenter.center(for: b.workspace).storageRoot)
+
+        // Turn Sync off on B, corrupt title file, relaunch, then explicitly clear Coffee (already nil locally!).
+        await b.center.turnOff()
+        try await b.relaunch { _ in
+            TabTitleIO.queue.sync {}
+            try Data("{ not names".utf8).write(to: TabTitleFile.url(root: root, profile: thereBread.profileID))
+        }
+        XCTAssertTrue(TabTitleCenter.center(for: b.workspace).profilesWithLostNames.contains(thereBread.profileID))
+        XCTAssertNil(TabTitleCenter.center(for: b.workspace).name(of: thereCoffee.id))
+        TabTitleCenter.center(for: b.workspace).setName(nil, of: thereCoffee.id)
+        XCTAssertTrue(TabTitleCenter.center(for: b.workspace).clearedNamesWhileLost.contains(thereCoffee.id))
+        TabTitleCenter.center(for: b.workspace).flush()
+
+        // Relaunch again while Sync is still off: the explicit clear must persist in <profile>.lost.
+        try await b.relaunch()
+        XCTAssertTrue(TabTitleCenter.center(for: b.workspace).profilesWithLostNames.contains(thereBread.profileID))
+        XCTAssertTrue(TabTitleCenter.center(for: b.workspace).clearedNamesWhileLost.contains(thereCoffee.id))
+
+        // Reconnecting restores Bread from iCloud while publishing B's explicit clear of Coffee.
+        try await b.turnOn()
+        rounds()
+        XCTAssertEqual(TabTitleCenter.center(for: b.workspace).name(of: thereBread.id), "Sourdough")
+        XCTAssertEqual(TabTitleCenter.center(for: a.workspace).name(of: bread), "Sourdough")
+        XCTAssertNil(TabTitleCenter.center(for: b.workspace).name(of: thereCoffee.id))
+        XCTAssertNil(TabTitleCenter.center(for: a.workspace).name(of: coffee))
+        XCTAssertFalse(TabTitleCenter.center(for: b.workspace).profilesWithLostNames.contains(thereBread.profileID))
+        XCTAssertFalse(TabTitleFile.hasLostNames(root: root, profile: thereBread.profileID))
+    }
+
+    func testLostNameMarkerStaysWhenTitleFileWriteFails() async throws {
+        let (a, _) = try await pair()
+        let bread = a.pin("bread")
+        let titles = TabTitleCenter.center(for: a.workspace)
+        let profile = try XCTUnwrap(a.item("bread")).profileID
+        let root = try XCTUnwrap(titles.storageRoot)
+        let file = TabTitleFile.url(root: root, profile: profile)
+        titles.markLostNames(in: profile)
+        titles.setName("Sourdough", of: bread)
+        TabTitleIO.queue.sync {}
+
+        // Replace the profile's JSON file path with a directory so writing the recovered JSON fails.
+        try? FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        let failed = titles.lostNamesWereAsked([profile])
+        XCTAssertEqual(failed, [profile])
+        XCTAssertTrue(titles.profilesWithLostNames.contains(profile))
+        XCTAssertTrue(TabTitleFile.hasLostNames(root: root, profile: profile))
     }
 
     func testADamagedFileOfNamesWhileSyncIsOffIsRestoredOnReconnect() async throws {

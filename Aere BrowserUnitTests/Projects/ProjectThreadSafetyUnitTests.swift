@@ -201,13 +201,15 @@ final class ProjectThreadMergeUnitTests: AereUnitTestCase {
                            + "commit, and report when it merges cleanly.")
     }
 
-    func testWorkplaceOfFinishedMultiFolderThreadMarksWorkbenchRemake() throws {
+    func testWorkplaceOfFinishedMultiFolderThreadMarksWorkbenchRemake() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("workbench-reopen-\(UUID().uuidString)", isDirectory: true)
         let copies = base.appendingPathComponent("copies", isDirectory: true)
         let folderA = base.appendingPathComponent("alpha", isDirectory: true)
         let folderB = base.appendingPathComponent("beta", isDirectory: true)
+        let folderC = base.appendingPathComponent("gamma", isDirectory: true)
         try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderC, withIntermediateDirectories: true)
         let previousOverride = AgentWorktrees.rootOverride
         AgentWorktrees.rootOverride = copies
         defer {
@@ -218,33 +220,78 @@ final class ProjectThreadMergeUnitTests: AereUnitTestCase {
         let removedBench = AgentWorkbench.root
             .appendingPathComponent("multi-proj", isDirectory: true)
             .appendingPathComponent("codex-abcd", isDirectory: true)
-        let project = AereProject(
+        let savedLayout = [
+            AgentChatWorkplace.Part(folder: folderA, ownCopy: true),
+            AgentChatWorkplace.Part(folder: folderB, ownCopy: false),
+        ]
+        // Even if the project later adds folderC and flips folderA to in-place, the thread must keep its saved layout.
+        let mutatedProject = AereProject(
             profileID: UUID(),
             name: "Multi Proj",
             icon: .stamp(.star, .ink),
             folders: [
-                AereProject.Folder(path: folderA.path, mode: .ownCopy, isGit: true),
+                AereProject.Folder(path: folderA.path, mode: .inPlace, isGit: true),
                 AereProject.Folder(path: folderB.path, mode: .inPlace, isGit: false),
+                AereProject.Folder(path: folderC.path, mode: .inPlace, isGit: false),
             ],
             coordinator: .codex
         )
         let record = ProjectChatRecord(
             key: UUID(),
-            projectID: project.id,
+            projectID: mutatedProject.id,
             role: .thread,
             kind: .codex,
             sessionID: "s-multi",
             cwd: removedBench.path,
             resolved: true,
             realFolders: [folderA, folderB],
+            workbenchLayout: savedLayout,
             updatedAt: Date()
         )
 
-        let place = AgentPaneController.workplace(ofThread: record, project: project)
+        let place = AgentPaneController.workplace(ofThread: record)
         XCTAssertEqual(place.mode, .workbench)
         XCTAssertEqual(place.remakeWorkbenchAt?.standardizedFileURL, removedBench.standardizedFileURL)
         XCTAssertTrue(place.needsWorkbench)
         XCTAssertEqual(place.parts?.map(\.folder.standardizedFileURL), [folderA.standardizedFileURL, folderB.standardizedFileURL])
         XCTAssertEqual(place.parts?.map(\.ownCopy), [true, false])
+
+        // Actually recreate a saved link-only workbench at the exact original path.
+        let linkOnlyRecord = ProjectChatRecord(
+            key: UUID(),
+            projectID: mutatedProject.id,
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-links",
+            cwd: removedBench.path,
+            resolved: true,
+            realFolders: [folderA, folderB],
+            workbenchLayout: [
+                AgentChatWorkplace.Part(folder: folderA, ownCopy: false),
+                AgentChatWorkplace.Part(folder: folderB, ownCopy: false),
+            ],
+            updatedAt: Date()
+        )
+        let linkPlace = AgentPaneController.workplace(ofThread: linkOnlyRecord)
+        let recreated = try await AgentWorkbench.make(linkPlace, agent: "Codex")
+        XCTAssertEqual(recreated.workbench?.standardizedFileURL, removedBench.standardizedFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: removedBench.path))
+        XCTAssertEqual(recreated.parts?.count, 2)
+        _ = try await AgentWorkbench.remove(recreated, discardChanges: true)
+
+        // Legacy records without workbenchLayout return .none explicitly instead of guessing from project.folders.
+        let legacyRecord = ProjectChatRecord(
+            key: UUID(),
+            projectID: mutatedProject.id,
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-legacy",
+            cwd: removedBench.path,
+            resolved: true,
+            realFolders: [folderA, folderB],
+            workbenchLayout: nil,
+            updatedAt: Date()
+        )
+        XCTAssertEqual(AgentPaneController.workplace(ofThread: legacyRecord).mode, .none)
     }
 }

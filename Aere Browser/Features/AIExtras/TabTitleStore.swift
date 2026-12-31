@@ -35,23 +35,42 @@ nonisolated enum TabTitleFile {
         folder(root: root).appendingPathComponent("\(profile.uuidString.lowercased()).json", isDirectory: false)
     }
 
+    /// Persisted recovery state for a profile whose title file couldn't be read, including tabs whose names the
+    /// person explicitly cleared while Sync was off or still catching up.
+    struct LostState: Codable, Equatable, Sendable {
+        var cleared: [String] = []
+    }
+
     static func lostMarkerURL(root: URL, profile: UUID) -> URL {
         folder(root: root).appendingPathComponent("\(profile.uuidString.lowercased()).lost", isDirectory: false)
     }
 
-    /// Whether a previous load saw an unreadable title file and Sync hasn't finished restoring it yet.
+    /// Whether a previous load saw an unreadable title file and Sync hasn't durably recovered it yet.
     static func hasLostNames(root: URL, profile: UUID) -> Bool {
         FileManager.default.fileExists(atPath: lostMarkerURL(root: root, profile: profile).path)
     }
 
-    static func markLostNames(root: URL, profile: UUID) {
+    /// Loads the persisted lost-name recovery state for `profile` (legacy empty marker files decode with no clears).
+    static func loadLostState(root: URL, profile: UUID) -> (isLost: Bool, cleared: Set<UUID>) {
+        let marker = lostMarkerURL(root: root, profile: profile)
+        guard FileManager.default.fileExists(atPath: marker.path) else { return (false, []) }
+        guard let data = try? Data(contentsOf: marker), !data.isEmpty,
+              let state = try? JSONDecoder().decode(LostState.self, from: data) else {
+            return (true, [])
+        }
+        return (true, Set(state.cleared.compactMap(UUID.init(uuidString:))))
+    }
+
+    static func markLostNames(root: URL, profile: UUID, cleared: Set<UUID> = []) {
         let marker = lostMarkerURL(root: root, profile: profile)
         let manager = FileManager.default
         if let attributes = try? manager.attributesOfItem(atPath: folder(root: root).path),
            (attributes[.type] as? FileAttributeType) == .typeSymbolicLink { return }
         try? manager.createDirectory(at: folder(root: root), withIntermediateDirectories: true,
                                      attributes: [.posixPermissions: 0o700])
-        try? Data().write(to: marker, options: .atomic)
+        let state = LostState(cleared: cleared.map { $0.uuidString.lowercased() }.sorted())
+        let data = (try? JSONEncoder().encode(state)) ?? Data()
+        try? data.write(to: marker, options: .atomic)
         try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: marker.path)
     }
 
@@ -69,7 +88,8 @@ nonisolated enum TabTitleFile {
         guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return ([:], false) }
         let copy = file.deletingPathExtension().appendingPathExtension("unreadable")
         if !FileManager.default.fileExists(atPath: copy.path) { try? FileManager.default.copyItem(at: file, to: copy) }
-        markLostNames(root: root, profile: profile)
+        let existing = loadLostState(root: root, profile: profile)
+        markLostNames(root: root, profile: profile, cleared: existing.cleared)
         return ([:], true)
     }
 
@@ -114,37 +134,49 @@ nonisolated enum TabTitleFile {
         }
     }
 
-    /// Writes `entries` (an empty set removes the file).
-    static func write(root: URL, profile: UUID, entries: [UUID: Entry]) {
+    /// Writes `entries` (an empty set removes the file). Returns true only when the on-disk state matches `entries`.
+    @discardableResult
+    static func write(root: URL, profile: UUID, entries: [UUID: Entry]) -> Bool {
         let file = url(root: root, profile: profile)
         let manager = FileManager.default
         guard !entries.isEmpty else {
-            try? manager.removeItem(at: file)
-            return
+            guard manager.fileExists(atPath: file.path) else { return true }
+            do {
+                try manager.removeItem(at: file)
+                return true
+            } catch {
+                return false
+            }
         }
         // A folder that is a link (planted by something else) is never written through.
         if let attributes = try? manager.attributesOfItem(atPath: folder(root: root).path),
-           (attributes[.type] as? FileAttributeType) == .typeSymbolicLink { return }
+           (attributes[.type] as? FileAttributeType) == .typeSymbolicLink { return false }
         do {
             try manager.createDirectory(at: folder(root: root), withIntermediateDirectories: true,
                                         attributes: [.posixPermissions: 0o700])
             var document = Document()
             for (id, entry) in entries.prefix(maxEntries) { document.titles[id.uuidString.lowercased()] = entry }
             let data = try JSONEncoder().encode(document)
-            guard data.count <= maxFileBytes else { return }
+            guard data.count <= maxFileBytes else { return false }
             try data.write(to: file, options: .atomic)
             try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            return true
         } catch {
-            // A title that doesn't persist is shown for this launch only; nothing to tell the user.
+            // A title that doesn't persist is shown for this launch only; callers keep recovery markers intact.
+            return false
         }
     }
 
-    /// Profile ids that have a file.
+    /// Profile ids that have a title file or a recovery/backup marker file.
     static func profilesWithFiles(root: URL) -> [UUID] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder(root: root).path)) ?? []
-        return names.compactMap { name in
-            name.hasSuffix(".json") ? UUID(uuidString: String(name.dropLast(5))) : nil
+        var ids = Set<UUID>()
+        for name in names {
+            for ext in [".json", ".unreadable", ".lost"] where name.hasSuffix(ext) {
+                if let id = UUID(uuidString: String(name.dropLast(ext.count))) { ids.insert(id) }
+            }
         }
+        return Array(ids)
     }
 
     static func remove(root: URL, profile: UUID) {
