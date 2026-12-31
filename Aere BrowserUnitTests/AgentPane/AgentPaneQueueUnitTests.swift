@@ -1370,7 +1370,7 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
 
         let beforeCancels = chat.cancelCount
         var phaseChanges = 0
-        chat.onChange = { change in if change == .phase { phaseChanges += 1 } }
+        chat.onChange = { change in if case .phase = change { phaseChanges += 1 } }
         chat.cancel()
 
         XCTAssertEqual(chat.cancelCount, beforeCancels + 1)
