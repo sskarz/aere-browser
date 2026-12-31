@@ -67,6 +67,21 @@ final class RemoteMachines {
     private var loaded: [RemoteMachine]?
     /// Macs that were set up again: the entry that went, and the one in its place. What shows the old one goes on with the new.
     private(set) var successors: [UUID: UUID] = [:]
+
+    /// Every replaced machine ID whose successor chain leads to `id` (closest predecessor first, cycle-safe).
+    func predecessors(of id: UUID) -> [UUID] {
+        var found: [UUID] = []
+        var frontier = [id]
+        var seen: Set<UUID> = [id]
+        while !frontier.isEmpty {
+            let current = frontier.removeFirst()
+            for (old, next) in successors where next == current && seen.insert(old).inserted {
+                found.append(old)
+                frontier.append(old)
+            }
+        }
+        return found
+    }
     /// (Tests) Instead of `ssh`.
     static var pipeOverride: ((RemoteMachine) -> any RemotePipe)?
     /// (Tests) This app is both Macs, with one key.

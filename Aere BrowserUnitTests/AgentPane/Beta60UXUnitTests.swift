@@ -204,6 +204,30 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertTrue(sameResult.shouldFocus)
     }
 
+    func testRemoteMachinePredecessorsFollowsReplacementChainsAndIsolatesOtherHosts() {
+        RemoteMachines.shared.resetForTests()
+        defer { RemoteMachines.shared.resetForTests() }
+
+        var first = RemoteMachine(name: "Mini", address: "mini.local")
+        first.host = "host-1"
+        RemoteMachines.shared.add(first, link: nil)
+
+        var second = RemoteMachine(name: "Mini", address: "mini.local")
+        second.host = "host-1"
+        RemoteMachines.shared.add(second, link: nil)
+
+        var third = RemoteMachine(name: "Mini", address: "mini.local")
+        third.host = "host-1"
+        RemoteMachines.shared.add(third, link: nil)
+
+        var other = RemoteMachine(name: "Air", address: "air.local")
+        other.host = "host-2"
+        RemoteMachines.shared.add(other, link: nil)
+
+        XCTAssertEqual(RemoteMachines.shared.predecessors(of: third.id), [second.id, first.id])
+        XCTAssertEqual(RemoteMachines.shared.predecessors(of: other.id), [])
+    }
+
     func testRemoteQueueRowsDisablesEditWhenPreviewIsClipped() {
         let clipped = String(repeating: "a", count: RemoteWire.maxToolCharacters) + RemoteWire.clippedSuffix
         var state = RemoteChatState(title: "Test", agent: "claude", agentName: "Claude Code", status: "working", turnSeconds: 5,

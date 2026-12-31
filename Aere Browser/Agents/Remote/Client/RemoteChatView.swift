@@ -291,7 +291,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                     replyDrafts[oldKey] = composerCard.replyTo
                 }
                 composerCard.textView.string = place.map(takeDraft) ?? ""
-                composerCard.replyTo = place.flatMap { replyDrafts.removeValue(forKey: draftKey(for: $0)) }
+                composerCard.replyTo = place.flatMap(takeReplyDraft)
                 composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
                 sending = []
                 waitingItems = [:]
@@ -329,11 +329,22 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     }
 
     /// What was typed for `place` before; it is in the box from now on. A coordinator goes by its project until that Mac has said
-    /// which chat it is.
+    /// which chat it is. Also looks under predecessor machine IDs when the same Mac was set up again.
+    private func draftKeys(for place: Place) -> [String] {
+        let machines = [place.machine] + RemoteMachines.shared.predecessors(of: place.machine)
+        return machines.flatMap { machine in
+            var keys = [Self.draftKey(machine: machine, id: place.chat ?? place.project)]
+            if place.isCoordinator, place.chat != nil { keys.append(Self.draftKey(machine: machine, id: place.project)) }
+            return keys
+        }
+    }
+
     private func takeDraft(for place: Place) -> String {
-        var keys = [draftKey(for: place)]
-        if place.isCoordinator, place.chat != nil { keys.append(Self.draftKey(machine: place.machine, id: place.project)) }
-        return keys.compactMap { drafts.removeValue(forKey: $0) }.filter { !$0.isEmpty }.joined(separator: "\n")
+        draftKeys(for: place).compactMap { drafts.removeValue(forKey: $0) }.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private func takeReplyDraft(for place: Place) -> AgentMessageReply? {
+        draftKeys(for: place).compactMap { replyDrafts.removeValue(forKey: $0) }.first
     }
 
     override func viewDidMoveToWindow() {

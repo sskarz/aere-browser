@@ -1108,7 +1108,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(box.isNewCoordinatorBox, "nobody wrote in it")
         _ = await waitUntil(timeout: 5) { !pane.showsEmpty && pane.transcript.awayRows.count == 1 }
         XCTAssertFalse(pane.showsEmpty)
-        XCTAssertEqual(pane.transcript.awayRows.map(\.title), ["New · you were away 20 min"])
+        XCTAssertEqual(pane.transcript.awayRows.map(\.title), ["1 update while away · 20 min"])
         XCTAssertEqual(pane.composer.placeholder, "What should we work on in away-box-site?")
 
         // The box starts again, as when another agent is picked: the line is there again.
@@ -1179,12 +1179,28 @@ extension AgentPaneE2ETests {
         controller.openProjectPage(space.id)
         _ = await waitUntil(timeout: 5) { controller.agentPaneController.view?.transcript.awayRows.isEmpty == false }
         let row = try XCTUnwrap(controller.agentPaneController.view?.transcript.awayRows.last)
+        XCTAssertEqual(row.title, "3 updates while away · 10 min")
         XCTAssertFalse(row.isExpanded)
+        XCTAssertEqual(row.pill.accessibilityValue() as? String, "collapsed")
         XCTAssertTrue(row.pill.accessibilityPerformPress())
+        XCTAssertTrue(row.isExpanded)
+        XCTAssertEqual(row.pill.accessibilityValue() as? String, "expanded")
+        row.layoutSubtreeIfNeeded()
+        let labels = row.threadLinks.map { $0.accessibilityLabel() ?? "" }
+        XCTAssertEqual(labels.count, 3)
+        if labels.count >= 3 {
+            XCTAssertTrue(labels[0].contains("Reported") && labels[0].contains("redrawing the toolbar icons"), labels[0])
+            XCTAssertTrue(labels[1].contains("Paused") && labels[1].contains("Tidy the footer"), labels[1])
+            XCTAssertTrue(labels[2].contains("Working") && labels[2].contains("fixing the export button"), labels[2])
+        }
+        // Pressing again collapses cleanly, then re-expand to test opening the reported thread.
+        XCTAssertTrue(row.pill.accessibilityPerformPress())
+        XCTAssertFalse(row.isExpanded)
+        XCTAssertEqual(row.pill.accessibilityValue() as? String, "collapsed")
+        XCTAssertTrue(row.pill.accessibilityPerformPress())
+        XCTAssertTrue(row.isExpanded)
         row.layoutSubtreeIfNeeded()
         let firstLink = try XCTUnwrap(row.threadLinks.first)
-        let firstLabel = firstLink.accessibilityLabel() ?? ""
-        XCTAssertTrue(firstLabel.contains("Reported back after redrawing the toolbar icons."), firstLabel)
         XCTAssertTrue(firstLink.accessibilityPerformPress())
         _ = await waitUntil(timeout: 5) { controller.agentPaneController.panelThread === done }
         XCTAssertTrue(controller.agentPaneController.panelThread === done)
