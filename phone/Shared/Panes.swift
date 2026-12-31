@@ -51,16 +51,28 @@ nonisolated struct ClockCorner: Equatable {
     /// From the corner of the screen.
     let size: CGSize
     let isLeading: Bool
+    /// Top offset of the reserved status corner region (0 when flush with the top edge).
+    let minY: CGFloat
+    var centerY: CGFloat { (minY + size.height) / 2 }
+
+    init(size: CGSize, isLeading: Bool, minY: CGFloat = 0) {
+        self.size = size
+        self.isLeading = isLeading
+        self.minY = minY
+    }
 }
 
 /// The row beside that corner, which is free for a page or a list. `taken`: how much of its width the corner has, none in a pane that is beside it.
 struct TopRow: Equatable {
     let height: CGFloat
+    let minY: CGFloat
     let taken: CGFloat
     let isLeading: Bool
+    var centerY: CGFloat { (minY + height) / 2 }
 
     init(corner: ClockCorner, isInPane: Bool) {
         height = corner.size.height
+        minY = corner.minY
         taken = isInPane ? corner.size.width : 0
         isLeading = corner.isLeading
     }
@@ -79,7 +91,7 @@ nonisolated private extension GeometryProxy {
         let all = frames.reduce(first) { $0.union($1) }, isLeading = all.minX < 4
         // In the middle, as on other iPhones: that is no corner. Nor is the clock's whole row: while an iPhone turns, iOS still names it as it was upright, on a screen that is wide already.
         guard isLeading || all.maxX > size.width - 4, max(all.width, all.height) < min(size.width, size.height) / 2 else { return nil }
-        return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading)
+        return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading, minY: all.minY)
     }
 
     /// Only the camera in it, with a little room around. An open iPhone Duo names none.
