@@ -218,6 +218,7 @@ const Page = (() => {
       this.frameId = '';
       this.bridgeToken = '';
       this.lastScale = 1;
+      this.onReload = null;
       this.isInteractive = false;
     }
 
@@ -253,53 +254,74 @@ const Page = (() => {
         + `const comp=window.getComputedStyle.bind(window);`
         + `const prevent=Event.prototype.preventDefault,stop=Event.prototype.stopPropagation;`
         + `const closest=Element.prototype.closest;`
-        + `const hypot=Math.hypot,now=Date.now,isFin=Number.isFinite,min=Math.min,max=Math.max,abs=Math.abs;`
+        + `const hypot=Math.hypot,now=Date.now,isFin=Number.isFinite,min=Math.min,max=Math.max;`
         + `const send=(m)=>{m.__aereCanvas=1;m.token=T;try{post(m,'*')}catch{}};`
-        + `const CTRL='button,a,label,summary,[role="button"],[role="tab"],[role="menuitem"],[role="switch"],[role="checkbox"],[role="radio"],[role="option"],[onclick],[data-act],[data-top-act]';`
-        + `const FIELD='input,textarea,select,[contenteditable=""],[contenteditable="true"],[role="slider"]';`
-        + `const hit=(n,sel)=>{const el=n&&n.nodeType===1?n:n&&n.parentElement;if(!el)return null;try{return closest.call(el,sel)}catch{return null}};`
-        + `const ov=(v)=>v==='auto'||v==='scroll'||v==='overlay';`
-        + `const axis=(el,d,x)=>{if(!d)return false;const s=comp(el);if(!ov(x?s.overflowX:s.overflowY))return false;const m=x?el.scrollWidth-el.clientWidth:el.scrollHeight-el.clientHeight;if(m<=1)return false;const p=x?el.scrollLeft:el.scrollTop;return d>0?p<m-1:p>1};`
-        + `const canScroll=(target,dx,dy)=>{`
-        + `for(let el=target&&target.nodeType===1?target:target&&target.parentElement;el&&el!==document;el=el.parentElement){if(axis(el,dx,true)||axis(el,dy,false))return true}`
-        + `const sc=document.scrollingElement;if(sc){if(dx&&sc.scrollWidth-sc.clientWidth>1&&(dx>0?sc.scrollLeft<sc.scrollWidth-sc.clientWidth-1:sc.scrollLeft>1))return true;if(dy&&sc.scrollHeight-sc.clientHeight>1&&(dy>0?sc.scrollTop<sc.scrollHeight-sc.clientHeight-1:sc.scrollTop>1))return true}`
-        + `return false};`
-        + `const pts=(l)=>{const o=[];for(let i=0;i<l.length&&i<8;i++)o.push({id:l[i].identifier,x:l[i].clientX,y:l[i].clientY});return o};`
-        + `let single=null,pinching=false,suppressUntil=0,gScale=1,mid=null;`
-        + `add('message',(e)=>{const d=e.data;if(e.source===P&&d&&typeof d==='object'&&d.__aereCanvasHost===1&&d.token===T&&d.type==='scale'&&isFin(d.scale))S=min(4,max(0.03,d.scale))});`
-        + `add('click',(e)=>{if(now()<suppressUntil){prevent.call(e);stop.call(e)}},true);`
-        + `add('wheel',(e)=>{if(!e.isTrusted)return;const u=e.deltaMode===1?16:e.deltaMode===2?window.innerHeight:1;const dx=e.shiftKey&&!e.deltaX?e.deltaY:e.deltaX,dy=e.shiftKey&&!e.deltaX?0:e.deltaY;if(!e.ctrlKey&&!e.metaKey&&canScroll(e.target,dx*u,dy*u))return;if(e.cancelable)prevent.call(e);send({type:'wheel',clientX:e.clientX,clientY:e.clientY,deltaX:e.deltaX,deltaY:e.deltaY,deltaMode:e.deltaMode,ctrlKey:!!e.ctrlKey,metaKey:!!e.metaKey,shiftKey:!!e.shiftKey})},{capture:true,passive:false});`
-        + `add('touchstart',(e)=>{if(!e.isTrusted)return;if(e.touches.length>=2){pinching=true;single=null;suppressUntil=now()+800;if(e.cancelable)prevent.call(e);send({type:'touch',phase:'start',touches:pts(e.touches)});return}`
-        + `suppressUntil=0;const t=e.touches[0];if(!t)return;const isField=!!hit(e.target,FIELD);single={id:t.identifier,sx:t.clientX,sy:t.clientY,lx:t.clientX,ly:t.clientY,target:e.target,isCtrl:!!hit(e.target,CTRL),isField,pan:false,scroll:false};if(!isField)send({type:'touch',phase:'track',touches:pts(e.touches)})},{capture:true,passive:false});`
-        + `add('touchmove',(e)=>{if(!e.isTrusted)return;if(e.touches.length>=2||pinching){pinching=true;single=null;suppressUntil=now()+800;if(e.cancelable)prevent.call(e);send({type:'touch',phase:'move',touches:pts(e.touches)});return}`
-        + `if(!single||single.isField||single.scroll)return;const t=e.touches[0];if(!t||t.identifier!==single.id)return;`
-        + `if(!single.pan){const dist=hypot((t.clientX-single.sx)*S,(t.clientY-single.sy)*S),slop=single.isCtrl?12:10;if(dist<slop)return;`
-        + `if(canScroll(single.target,-(t.clientX-single.lx),-(t.clientY-single.ly))){single.scroll=true;send({type:'touch',phase:'cancel',changed:[{id:single.id,x:t.clientX,y:t.clientY}],touches:[]});return}`
-        + `single.pan=true;suppressUntil=now()+800;if(e.cancelable)prevent.call(e);send({type:'touch',phase:'panstart',id:single.id,x:single.sx,y:single.sy})}`
-        + `single.lx=t.clientX;single.ly=t.clientY;suppressUntil=now()+800;if(e.cancelable)prevent.call(e);send({type:'touch',phase:'move',touches:pts(e.touches)})},{capture:true,passive:false});`
-        + `const endTouch=(phase)=>(e)=>{if(!e.isTrusted)return;const had=pinching||!!(single&&single.pan);send({type:'touch',phase,changed:pts(e.changedTouches),touches:pts(e.touches)});if(!e.touches.length){if(had)suppressUntil=now()+120;single=null;pinching=false}else if(pinching){suppressUntil=now()+800}};`
+        + `const CTRL='button,a[href],label,summary,[role="button"],[role="tab"],[role="menuitem"],[role="switch"],[role="checkbox"],[role="radio"],[role="option"],[onclick],[data-act],[data-top-act]';`
+        + `const SLIDER='[role="slider"]';`
+        + `const NON_TEXT_INPUT={range:1,checkbox:1,radio:1,button:1,submit:1,reset:1,color:1,file:1,image:1};`
+        + `const pathOf=(e)=>{try{const p=e.composedPath&&e.composedPath();if(p&&p.length)return p}catch{}const a=[];for(let n=e.target;n;n=n.parentNode)a.push(n);return a};`
+        + `const isEditable=(e)=>{for(const n of pathOf(e)){if(!n||n.nodeType!==1)continue;const tag=n.localName;if(tag==='textarea'||tag==='select')return true;if(tag==='input'&&!NON_TEXT_INPUT[(n.type||'').toLowerCase()])return true;if(n.isContentEditable)return true}return false};`
+        + `const isFieldOrSlider=(e)=>{for(const n of pathOf(e)){if(!n||n.nodeType!==1)continue;const tag=n.localName;if(tag==='input'||tag==='textarea'||tag==='select'||n.isContentEditable)return true;try{if(n.matches&&n.matches(SLIDER))return true}catch{}}return false};`
+        + `const isCtrlEvent=(e)=>{for(const n of pathOf(e)){if(!n||n.nodeType!==1)continue;try{if(closest.call(n,CTRL))return true}catch{}}return false};`
+        + `const isScrollOv=(v)=>v==='auto'||v==='scroll'||v==='overlay';`
+        + `const docOv=(isX)=>{const hs=comp(document.documentElement),hv=isX?hs.overflowX:hs.overflowY;if(hv!=='visible')return hv;if(document.body){const bs=comp(document.body),bv=isX?bs.overflowX:bs.overflowY;if(bv!=='visible')return bv}return 'auto'};`
+        + `const canAxis=(el,d,isX,ov)=>{if(!d||!isScrollOv(ov))return false;const s=comp(el);const m=isX?el.scrollWidth-el.clientWidth:el.scrollHeight-el.clientHeight;if(m<=1)return false;const p=isX?el.scrollLeft:el.scrollTop;if(isX&&s.direction==='rtl'){return d>0?p<-1:p>-m+1}return d>0?p<m-1:p>1};`
+        + `const canScroll=(path,dx,dy)=>{const sc=document.scrollingElement;for(const n of path){if(!n||n.nodeType!==1)continue;if(n===sc){if(canAxis(n,dx,true,docOv(true))||canAxis(n,dy,false,docOv(false)))return true;continue}if(n===document.documentElement||n===document.body)continue;const s=comp(n);if(canAxis(n,dx,true,s.overflowX)||canAxis(n,dy,false,s.overflowY))return true}return false};`
+        + `const ptOf=(t)=>{const o={id:t.identifier,x:t.clientX,y:t.clientY};if(isFin(t.screenX)&&isFin(t.screenY)){o.sx=t.screenX;o.sy=t.screenY}return o};`
+        + `const pts=(l)=>{const o=[];for(let i=0;i<l.length&&i<8;i++)o.push(ptOf(l[i]));return o};`
+        + `let single=null,pinching=false,hostPinch=false,suppress=null,gScale=1,spaceHeld=false,dragMode=null,dragId=null,dragEl=null;`
+        + `const endDrag=(phase)=>{if(!dragMode)return;const mode=dragMode,el=dragEl,id=dragId;dragMode=null;dragEl=null;dragId=null;try{if(el&&el.releasePointerCapture&&id!==null)el.releasePointerCapture(id)}catch{}send({type:mode,phase})};`
+        + `add('message',(e)=>{const d=e.data;if(e.source!==P||!d||typeof d!=='object'||d.__aereCanvasHost!==1||d.token!==T)return;if(d.type==='scale'&&isFin(d.scale))S=min(4,max(0.03,d.scale));else if(d.type==='pinch'){hostPinch=!!d.active;if(hostPinch&&single){single.consumed=true;single.pan=false;single.scroll=false}}});`
+        + `add('click',(e)=>{if(!suppress)return;if(now()>=suppress.until){suppress=null;return}if(!e.isTrusted||e.detail<=0)return;const t=suppress.target;if(t){const hit=t===e.target||(t.contains&&t.contains(e.target))||(e.target&&e.target.contains&&e.target.contains(t));if(!hit)return}suppress=null;prevent.call(e);stop.call(e)},true);`
+        + `add('wheel',(e)=>{if(!e.isTrusted)return;const u=e.deltaMode===1?16:e.deltaMode===2?window.innerHeight:1;const dx=e.shiftKey&&!e.deltaX?e.deltaY:e.deltaX,dy=e.shiftKey&&!e.deltaX?0:e.deltaY;if(!e.ctrlKey&&!e.metaKey&&canScroll(pathOf(e),dx*u,dy*u))return;if(e.cancelable)prevent.call(e);send({type:'wheel',clientX:e.clientX,clientY:e.clientY,deltaX:e.deltaX,deltaY:e.deltaY,deltaMode:e.deltaMode,pageHeight:window.innerHeight,ctrlKey:!!e.ctrlKey,metaKey:!!e.metaKey,shiftKey:!!e.shiftKey})},{capture:true,passive:false});`
+        + `add('touchstart',(e)=>{if(!e.isTrusted)return;if(e.touches.length>=2){pinching=true;single=null;suppress=null;if(e.cancelable)prevent.call(e);send({type:'touch',phase:'start',touches:pts(e.touches)});return}`
+        + `suppress=null;const t=e.touches[0];if(!t)return;const isField=isFieldOrSlider(e),isCtrl=isCtrlEvent(e);single={id:t.identifier,cx:t.clientX,cy:t.clientY,lx:t.clientX,ly:t.clientY,sx:isFin(t.screenX)?t.screenX:null,sy:isFin(t.screenY)?t.screenY:null,target:e.target,path:pathOf(e),isCtrl,isField,pan:false,scroll:false,consumed:hostPinch};send({type:'touch',phase:'track',touches:pts(e.touches)})},{capture:true,passive:false});`
+        + `add('touchmove',(e)=>{if(!e.isTrusted)return;if(e.touches.length>=2||pinching){pinching=true;single=null;if(e.cancelable)prevent.call(e);send({type:'touch',phase:'move',touches:pts(e.touches)});return}`
+        + `if(!single)return;const t=e.touches[0];if(!t||t.identifier!==single.id)return;`
+        + `if(hostPinch){single.consumed=true;if(e.cancelable)prevent.call(e);send({type:'touch',phase:'move',touches:pts(e.touches)});return}`
+        + `if(single.isField||single.scroll){send({type:'touch',phase:'trackmove',touches:pts(e.touches)});return}`
+        + `if(!single.pan){const dist=(single.sx!==null&&single.sy!==null&&isFin(t.screenX)&&isFin(t.screenY))?hypot(t.screenX-single.sx,t.screenY-single.sy):hypot((t.clientX-single.cx)*S,(t.clientY-single.cy)*S);const slop=single.isCtrl?12:10;if(dist<slop){send({type:'touch',phase:'trackmove',touches:pts(e.touches)});return}`
+        + `if(canScroll(single.path,-(t.clientX-single.lx),-(t.clientY-single.ly))){single.scroll=true;send({type:'touch',phase:'trackmove',touches:pts(e.touches)});return}`
+        + `single.pan=true;single.consumed=true;if(e.cancelable)prevent.call(e);const ps={type:'touch',phase:'panstart',id:t.identifier,x:single.cx,y:single.cy,touches:pts(e.touches)};if(single.sx!==null&&single.sy!==null){ps.sx=single.sx;ps.sy=single.sy}send(ps)}`
+        + `single.lx=t.clientX;single.ly=t.clientY;if(e.cancelable)prevent.call(e);send({type:'touch',phase:'move',touches:pts(e.touches)})},{capture:true,passive:false});`
+        + `const endTouch=(phase)=>(e)=>{if(!e.isTrusted)return;const had=pinching||hostPinch||!!(single&&single.consumed);const target=pinching||hostPinch?null:(single?single.target:null);send({type:'touch',phase,changed:pts(e.changedTouches),touches:pts(e.touches)});if(!e.touches.length){if(had)suppress={until:now()+150,target};single=null;pinching=false;hostPinch=false}};`
         + `add('touchend',endTouch('end'),{capture:true,passive:true});`
         + `add('touchcancel',endTouch('cancel'),{capture:true,passive:true});`
         + `add('gesturestart',(e)=>{if(!e.isTrusted)return;if(e.cancelable)prevent.call(e);gScale=1;send({type:'gesture',phase:'start',factor:1,clientX:e.clientX,clientY:e.clientY})},{capture:true,passive:false});`
         + `add('gesturechange',(e)=>{if(!e.isTrusted)return;if(e.cancelable)prevent.call(e);const s=isFin(e.scale)&&e.scale>0?e.scale:1,f=s/(gScale||1);gScale=s;send({type:'gesture',phase:'change',factor:f,clientX:e.clientX,clientY:e.clientY})},{capture:true,passive:false});`
         + `add('gestureend',(e)=>{if(!e.isTrusted)return;if(e.cancelable)prevent.call(e);gScale=1;send({type:'gesture',phase:'end',factor:1,clientX:e.clientX,clientY:e.clientY})},{capture:true,passive:false});`
-        + `add('pointerdown',(e)=>{if(!e.isTrusted||e.button!==1)return;if(e.cancelable)prevent.call(e);mid=e.pointerId;send({type:'middle',phase:'down',x:e.clientX,y:e.clientY})},{capture:true,passive:false});`
-        + `add('pointermove',(e)=>{if(mid===null||e.pointerId!==mid)return;if(e.cancelable)prevent.call(e);send({type:'middle',phase:'move',x:e.clientX,y:e.clientY})},{capture:true,passive:false});`
-        + `const endMid=(e)=>{if(mid===null||e.pointerId!==mid)return;mid=null;send({type:'middle',phase:'up'})};`
-        + `add('pointerup',endMid,true);add('pointercancel',endMid,true);`
-        + `add('keydown',(e)=>{if(!e.isTrusted||e.isComposing)return;if((e.metaKey||e.ctrlKey)&&!e.altKey&&(e.key==='='||e.key==='+'||e.key==='-'||e.key==='0')){if(e.cancelable)prevent.call(e);send({type:'key',action:'zoom',key:e.key});return}if(e.key===' '&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!hit(e.target,CTRL+','+FIELD)){if(e.cancelable)prevent.call(e);send({type:'key',action:'space',down:true})}},{capture:true,passive:false});`
-        + `add('keyup',(e)=>{if(e.key===' ')send({type:'key',action:'space',down:false})},true);`
-        + `add('pagehide',()=>send({type:'reset'}));`
+        + `add('pointerdown',(e)=>{if(!e.isTrusted)return;const mode=e.button===1?'middle':(e.button===0&&spaceHeld?'spacedrag':null);if(!mode)return;if(e.cancelable)prevent.call(e);dragMode=mode;dragId=e.pointerId;dragEl=e.target&&e.target.nodeType===1?e.target:null;try{if(dragEl&&dragEl.setPointerCapture)dragEl.setPointerCapture(e.pointerId)}catch{}const m={type:mode,phase:'down',x:e.clientX,y:e.clientY};if(isFin(e.screenX)&&isFin(e.screenY)){m.sx=e.screenX;m.sy=e.screenY}send(m)},{capture:true,passive:false});`
+        + `add('pointermove',(e)=>{if(!e.isTrusted||!dragMode||e.pointerId!==dragId)return;const mask=dragMode==='middle'?4:1;if((e.buttons&mask)===0){endDrag('up');return}if(e.cancelable)prevent.call(e);const m={type:dragMode,phase:'move',x:e.clientX,y:e.clientY};if(isFin(e.screenX)&&isFin(e.screenY)){m.sx=e.screenX;m.sy=e.screenY}send(m)},{capture:true,passive:false});`
+        + `const onPtrEnd=(e)=>{if(!dragMode||e.pointerId!==dragId)return;endDrag('up')};`
+        + `add('pointerup',onPtrEnd,true);add('pointercancel',onPtrEnd,true);add('lostpointercapture',onPtrEnd,true);`
+        + `add('keydown',(e)=>{if(!e.isTrusted||e.isComposing)return;if((e.metaKey||e.ctrlKey)&&!e.altKey&&(e.key==='='||e.key==='+'||e.key==='-'||e.key==='0')){if(isEditable(e))return;if(e.cancelable)prevent.call(e);send({type:'key',action:'zoom',key:e.key});return}if(e.key===' '&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!isFieldOrSlider(e)&&!isCtrlEvent(e)){if(e.cancelable)prevent.call(e);if(!spaceHeld){spaceHeld=true;send({type:'key',action:'space',down:true})}}},{capture:true,passive:false});`
+        + `add('keyup',(e)=>{if(e.key===' '&&spaceHeld){spaceHeld=false;send({type:'key',action:'space',down:false})}},true);`
+        + `add('blur',()=>{if(dragMode)endDrag('up');if(spaceHeld){spaceHeld=false;send({type:'key',action:'space',down:false})}});`
+        + `add('pagehide',()=>{if(dragMode)endDrag('up');spaceHeld=false;single=null;pinching=false;hostPinch=false;suppress=null;send({type:'reset'})});`
         + `})()</script>`;
     }
 
+    clearBridge() {
+      this.bridgeToken = '';
+      this.frameId = '';
+    }
+
+    postHost(message) {
+      if (!this.isInteractive || !this.bridgeToken) return;
+      try {
+        this.view?.contentWindow?.postMessage({ __aereCanvasHost: 1, token: this.bridgeToken, ...message }, '*');
+      } catch {}
+    }
+
+    setPinch(active) {
+      this.postHost({ type: 'pinch', active: !!active });
+    }
+
     setScale(scale) {
-      if (!this.isInteractive || !this.bridgeToken || !Number.isFinite(scale)) return;
+      if (!Number.isFinite(scale)) return;
       const clamped = Math.min(4, Math.max(0.03, scale));
       this.lastScale = clamped;
-      try {
-        this.view?.contentWindow?.postMessage({ __aereCanvasHost: 1, token: this.bridgeToken, type: 'scale', scale: clamped }, '*');
-      } catch {}
+      this.postHost({ type: 'scale', scale: clamped });
     }
 
     get doc() {
@@ -352,8 +374,8 @@ const Page = (() => {
 
     /// Draws `html` in `place`. The page before stays on top until this one stands, so nothing blinks.
     /// `interactive`: runs live JS in an opaque-origin `sandbox="allow-scripts"` iframe (strictly NO `allow-same-origin`).
-    show(html, place, { width, height, ready, failed, interactive = false, file = '', frameId = '', scale = 1 }) {
-      const before = this.view, wasInteractive = this.isInteractive, wasFile = this.file, wasSource = this.source, wasFrameId = this.frameId, wasToken = this.bridgeToken;
+    show(html, place, { width, height, ready, failed, interactive = false, file = '', frameId = '', scale = 1, onReload = null }) {
+      const before = this.view, wasInteractive = this.isInteractive, wasFile = this.file, wasSource = this.source, wasFrameId = this.frameId, wasToken = this.bridgeToken, wasOnReload = this.onReload;
       const view = document.createElement('iframe');
       view.setAttribute('sandbox', interactive ? 'allow-scripts' : 'allow-same-origin');
       view.setAttribute('tabindex', interactive ? '0' : '-1');
@@ -368,6 +390,7 @@ const Page = (() => {
       this.frameId = frameId;
       this.bridgeToken = interactive ? Page.makeToken() : '';
       this.lastScale = Number.isFinite(scale) ? Math.min(4, Math.max(0.03, scale)) : 1;
+      this.onReload = onReload;
       this.isInteractive = interactive;
       let isDone = false;
       const done = () => {
@@ -389,16 +412,22 @@ const Page = (() => {
           this.file = wasFile;
           this.frameId = wasFrameId;
           this.bridgeToken = wasToken;
+          this.onReload = wasOnReload;
           this.isInteractive = wasInteractive;
         }
         failed?.();
       };
       if (interactive) {
+        let loadedOnce = false;
         view.addEventListener('load', () => {
           view.dataset.aereLoaded = '1';
-          if (this.view === view) this.setScale(this.lastScale);
+          if (this.view === view) {
+            if (loadedOnce) this.onReload?.();
+            loadedOnce = true;
+            this.setScale(this.lastScale);
+          }
           soon(done);
-        }, { once: true });
+        });
         setTimeout(done, 800);
         view.srcdoc = Page.wrapInteractive(html, this.dials, file, { token: this.bridgeToken, scale: this.lastScale });
         return;

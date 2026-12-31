@@ -7,21 +7,97 @@
   const it = canvas, { root, over } = it;
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const command = (event) => isMac ? event.metaKey : event.ctrlKey;
-  let drag = null, isSpace = false, lastTap = null;
+  let drag = null, isSpace = false, lastTap = null, spaceFrame = null, gestureActive = false;
   const fingers = new Map();
+  const pinchedFrames = new Set();
+  const MAX_FRAME_CONTACTS = 8, MAX_TOTAL_CONTACTS = 16;
   it.guides = [];
+
+  // MARK: Contact & drag state machine
+
+  const setDrag = (next) => {
+    drag = next;
+    if (!next || next.kind !== 'pan' || next.fromFrame || !next.isMoving) root.classList.remove('panning');
+  };
+  const hostPoint = (x, y) => ({ x, y, sx: x, sy: y, anchorX: x, anchorY: y, anchorSX: x, anchorSY: y, frameId: null });
+  const frameContactCount = (frameId) => {
+    let n = 0;
+    for (const c of fingers.values()) if (c.frameId === frameId) n++;
+    return n;
+  };
+  const firstFrameContact = (frameId) => {
+    for (const c of fingers.values()) if (c.frameId === frameId) return c;
+    return null;
+  };
+  const notifyPinchFrames = () => {
+    const active = new Set();
+    if (drag?.kind === 'pinch') for (const c of fingers.values()) if (c.frameId !== null) active.add(c.frameId);
+    for (const frameId of [...pinchedFrames]) {
+      if (!active.has(frameId)) {
+        pinchedFrames.delete(frameId);
+        it.pages.get(frameId)?.page?.setPinch?.(false);
+      }
+    }
+    for (const frameId of active) {
+      if (!pinchedFrames.has(frameId)) {
+        pinchedFrames.add(frameId);
+        it.pages.get(frameId)?.page?.setPinch?.(true);
+      }
+    }
+  };
+  const updatePinch = () => {
+    if (drag?.kind !== 'pinch' || !drag.pair) return;
+    const a = fingers.get(drag.pair[0]), b = fingers.get(drag.pair[1]);
+    if (!a || !b) return;
+    const gap = Math.hypot(a.x - b.x, a.y - b.y), box = root.getBoundingClientRect();
+    const zoom = Math.min(4, Math.max(0.03, drag.from[2] * gap / drag.gap)), by = zoom / drag.from[2];
+    const [px, py] = [drag.mid[0] - box.left, drag.mid[1] - box.top], [nx, ny] = [(a.x + b.x) / 2 - box.left, (a.y + b.y) / 2 - box.top];
+    return it.setView(nx - (px - drag.from[0]) * by, ny - (py - drag.from[1]) * by, zoom);
+  };
+  const syncPinch = () => {
+    if (fingers.size < 2) {
+      if (drag?.kind === 'pinch') setDrag(null);
+      notifyPinchFrames();
+      return;
+    }
+    const keys = [...fingers.keys()];
+    const hasPair = drag?.kind === 'pinch' && drag.pair && fingers.has(drag.pair[0]) && fingers.has(drag.pair[1]);
+    if (!hasPair) {
+      if (drag?.kind === 'move' && it.step) it.cancel();
+      const [k1, k2] = [keys[0], keys[1]];
+      const a = fingers.get(k1), b = fingers.get(k2);
+      setDrag({ kind: 'pinch', pair: [k1, k2], far: 0, isMoving: true, gap: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid: [(a.x + b.x) / 2, (a.y + b.y) / 2], from: [it.x, it.y, it.zoom] });
+      notifyPinchFrames();
+      return;
+    }
+    notifyPinchFrames();
+    updatePinch();
+  };
+  const clearFrameFingers = (frameId) => {
+    const prefix = `f:${frameId}:`;
+    let removed = false;
+    for (const [key, contact] of [...fingers]) {
+      if (contact.frameId === frameId) { fingers.delete(key); removed = true; }
+    }
+    if (pinchedFrames.delete(frameId)) it.pages.get(frameId)?.page?.setPinch?.(false);
+    if (drag && typeof drag.id === 'string' && drag.id.startsWith(prefix)) setDrag(null);
+    else if (removed && drag?.kind === 'pinch') syncPinch();
+  };
+  it.releaseFrame = (frameId) => {
+    clearFrameFingers(frameId);
+    if (spaceFrame === frameId) { spaceFrame = null; isSpace = false; root.classList.remove('space'); }
+  };
 
   // MARK: Pointer
 
-  const start = (event, more) => { drag = { x: event.clientX, y: event.clientY, id: event.pointerId, far: event.pointerType === 'touch' ? 8 : 3, ...more }; };
+  const start = (event, more) => { setDrag({ x: event.clientX, y: event.clientY, id: event.pointerId, far: event.pointerType === 'touch' ? 8 : 3, ...more }); };
   const pan = (event) => start(event, { kind: 'pan', from: [it.x, it.y], isMoving: true });
 
   root.addEventListener('pointerdown', (event) => {
     if (event.target.closest('.ui, button')) return;
-    fingers.set(event.pointerId, [event.clientX, event.clientY]);
+    if (fingers.size < MAX_TOTAL_CONTACTS) fingers.set(event.pointerId, hostPoint(event.clientX, event.clientY));
     root.setPointerCapture?.(event.pointerId);
-    if (fingers.size === 2) return pinch();
-    if (fingers.size > 2) return;
+    if (fingers.size >= 2) return syncPinch();
     if (it.closeMenu?.()) { event.preventDefault(); return; }
     const { clientX: x, clientY: y } = event;
     if (event.target.closest('.typing textarea')) { fingers.delete(event.pointerId); root.releasePointerCapture?.(event.pointerId); return; }
@@ -66,35 +142,9 @@
     start(event, { kind: hit.kind === 'line' ? 'none' : 'move', hit, holds: holds && !isPicked, tap: false });
   });
 
-  const pinch = () => {
-    if (drag?.kind === 'move' && it.step) it.cancel();
-    const [a, b] = [...fingers.values()];
-    drag = { kind: 'pinch', far: 0, isMoving: true, gap: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], from: [it.x, it.y, it.zoom] };
-  };
-  const updatePinch = () => {
-    if (fingers.size < 2) return;
-    const [a, b] = [...fingers.values()], gap = Math.hypot(a[0] - b[0], a[1] - b[1]), box = root.getBoundingClientRect();
-    const zoom = Math.min(4, Math.max(0.03, drag.from[2] * gap / drag.gap)), by = zoom / drag.from[2];
-    const [px, py] = [drag.mid[0] - box.left, drag.mid[1] - box.top], [nx, ny] = [(a[0] + b[0]) / 2 - box.left, (a[1] + b[1]) / 2 - box.top];
-    return it.setView(nx - (px - drag.from[0]) * by, ny - (py - drag.from[1]) * by, zoom);
-  };
-  const hasFrameFinger = () => { for (const key of fingers.keys()) if (typeof key === 'string') return true; return false; };
-  const clearFrameFingers = (frameId) => {
-    const prefix = `f:${frameId}:`;
-    let touched = false;
-    for (const key of [...fingers.keys()]) if (typeof key === 'string' && key.startsWith(prefix)) { fingers.delete(key); touched = true; }
-    if (drag && typeof drag.id === 'string' && drag.id.startsWith(prefix)) { drag = null; root.classList.remove('panning'); }
-    else if (touched && drag?.kind === 'pinch' && fingers.size < 2) drag = null;
-  };
-  it.releaseFrame = (frameId) => {
-    clearFrameFingers(frameId);
-    if (spaceFrame === frameId) { spaceFrame = null; isSpace = false; root.classList.remove('space'); }
-  };
-  let spaceFrame = null;
-
   root.addEventListener('pointermove', (event) => {
     const { clientX: x, clientY: y } = event;
-    if (fingers.has(event.pointerId)) fingers.set(event.pointerId, [x, y]);
+    if (fingers.has(event.pointerId)) fingers.set(event.pointerId, hostPoint(x, y));
     if (!drag) {
       if (event.pointerType === 'touch' || event.buttons) return;
       const isOver = it.tool === 'select' && !event.target.closest('.ui, [data-handle]') && it.canEdit && !it.typing ? it.hit(x, y, event.target) : null;
@@ -123,13 +173,15 @@
 
   const finish = (event, isCancelled) => {
     fingers.delete(event.pointerId);
-    root.classList.remove('panning');
     const done = drag;
-    if (!done || (done.kind !== 'pinch' && done.id !== event.pointerId)) return;
-    drag = null;
+    if (done?.kind === 'pinch') {
+      syncPinch();
+      return;
+    }
+    if (!done || done.id !== event.pointerId) return;
+    setDrag(null);
     it.guides = [];
     it.rubber = null;
-    if (done.kind === 'pinch') { if (!hasFrameFinger()) fingers.clear(); return; }
     if (isCancelled) { if (it.step) it.cancel(); sketch(null); return it.draw(); }
     if (done.kind === 'pen') {
       sketch(null);
@@ -284,9 +336,12 @@
 
   // MARK: Wheel and pinch
 
-  const handleWheel = (deltaX, deltaY, deltaMode, ctrlKey, metaKey, shiftKey, clientX, clientY) => {
-    const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? root.clientHeight : 1;
-    if (ctrlKey || metaKey) return it.zoomAt(Math.exp(-deltaY * unit * (ctrlKey ? 0.01 : 0.002)), clientX, clientY);
+  const handleWheel = (deltaX, deltaY, deltaMode, ctrlKey, metaKey, shiftKey, clientX, clientY, pageHeight = root.clientHeight) => {
+    const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? pageHeight : 1;
+    if (ctrlKey || metaKey) {
+      if (gestureActive && ctrlKey) return;
+      return it.zoomAt(Math.exp(-deltaY * unit * (ctrlKey ? 0.01 : 0.002)), clientX, clientY);
+    }
     const [dx, dy] = shiftKey && !deltaX ? [deltaY, 0] : [deltaX, deltaY];
     // (A slide that is all in sight stays put.)
     if (it.design.isSlides && it.isFitted) return;
@@ -295,53 +350,99 @@
   root.addEventListener('wheel', (event) => {
     if (event.target.closest('.ui')) return;
     event.preventDefault();
-    handleWheel(event.deltaX, event.deltaY, event.deltaMode, event.ctrlKey, event.metaKey, event.shiftKey, event.clientX, event.clientY);
+    handleWheel(event.deltaX, event.deltaY, event.deltaMode, event.ctrlKey, event.metaKey, event.shiftKey, event.clientX, event.clientY, root.clientHeight);
   }, { passive: false });
   // (A Mac's trackpad in WebKit.)
   let scale = 1;
-  root.addEventListener('gesturestart', (event) => { event.preventDefault(); scale = 1; });
+  root.addEventListener('gesturestart', (event) => { event.preventDefault(); gestureActive = true; scale = 1; });
   root.addEventListener('gesturechange', (event) => { event.preventDefault(); if (fingers.size) return; it.zoomAt(event.scale / scale, event.clientX, event.clientY); scale = event.scale; });
-  root.addEventListener('gestureend', (event) => event.preventDefault());
+  root.addEventListener('gestureend', (event) => { event.preventDefault(); gestureActive = false; });
 
   // MARK: Messages from opaque-origin interactive iframes (pinch/pan/wheel/shortcuts)
 
   const clampNum = (value, low, high) => typeof value === 'number' && Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : null;
+  const TOUCH_PHASES = new Set(['track', 'trackmove', 'start', 'panstart', 'move', 'end', 'cancel']);
   const frameForMessage = (event) => {
     if (event.origin !== 'null' || !event.source) return null;
     const data = event.data;
     if (!data || typeof data !== 'object' || data.__aereCanvas !== 1 || typeof data.token !== 'string') return null;
     for (const [id, part] of it.pages) {
-      if (part.page.isInteractive && part.page.view?.isConnected && part.page.view.contentWindow === event.source && part.page.bridgeToken === data.token) {
-        return { id, part };
-      }
+      if (!part.page.isInteractive || !part.page.view?.isConnected) continue;
+      if (part.page.view.contentWindow !== event.source || part.page.bridgeToken !== data.token) continue;
+      const frame = it.frame(id);
+      if (!frame || part.el.classList.contains('away') || it.isAwayFrame?.(frame)) return null;
+      return { id, part, frame };
     }
     return null;
   };
-  const mapPoint = (part, lx, ly) => {
+  /// Maps a point in iframe-local CSS coordinates using the logical canvas transform (no rAF DOM lag).
+  const logicalFramePoint = (frame, lx, ly) => {
     const x = clampNum(lx, -100000, 100000), y = clampNum(ly, -100000, 100000);
-    const iframe = part.page.view;
-    if (x === null || y === null || !iframe || !iframe.isConnected) return null;
-    const r = iframe.getBoundingClientRect();
-    const sx = iframe.offsetWidth ? r.width / iframe.offsetWidth : it.zoom;
-    const sy = iframe.offsetHeight ? r.height / iframe.offsetHeight : it.zoom;
-    return [r.left + x * sx, r.top + y * sy];
+    if (x === null || y === null) return null;
+    const b = root.getBoundingClientRect();
+    return [b.left + it.x + (frame.x + x) * it.zoom, b.top + it.y + (frame.y + y) * it.zoom];
+  };
+  const upsertFrameContact = (frameId, frame, t) => {
+    const tid = clampNum(t?.id, -1e9, 1e9);
+    if (tid === null || !Number.isInteger(tid)) return null;
+    const key = `f:${frameId}:${tid}`;
+    const sx = clampNum(t?.sx, -100000, 100000), sy = clampNum(t?.sy, -100000, 100000);
+    const existing = fingers.get(key);
+    if (existing) {
+      if (sx !== null && sy !== null && existing.anchorSX !== null && existing.anchorSY !== null) {
+        existing.x = existing.anchorX + (sx - existing.anchorSX);
+        existing.y = existing.anchorY + (sy - existing.anchorSY);
+        existing.sx = sx;
+        existing.sy = sy;
+      } else {
+        const p = logicalFramePoint(frame, t?.x, t?.y);
+        if (!p) return null;
+        [existing.x, existing.y] = p;
+      }
+      return key;
+    }
+    if (frameContactCount(frameId) >= MAX_FRAME_CONTACTS || fingers.size >= MAX_TOTAL_CONTACTS) return null;
+    let anchor = null;
+    if (sx !== null && sy !== null) {
+      const sibling = firstFrameContact(frameId);
+      if (sibling && sibling.sx !== null && sibling.sy !== null) {
+        anchor = [sibling.x + (sx - sibling.sx), sibling.y + (sy - sibling.sy)];
+      }
+    }
+    if (!anchor) anchor = logicalFramePoint(frame, t?.x, t?.y);
+    if (!anchor) return null;
+    fingers.set(key, { x: anchor[0], y: anchor[1], sx, sy, anchorX: anchor[0], anchorY: anchor[1], anchorSX: sx, anchorSY: sy, frameId });
+    return key;
+  };
+  const reconcileFrameContacts = (frameId, frame, list) => {
+    const keep = new Set();
+    for (const t of list) {
+      const key = upsertFrameContact(frameId, frame, t);
+      if (key) keep.add(key);
+    }
+    for (const [key, contact] of [...fingers]) {
+      if (contact.frameId === frameId && !keep.has(key)) fingers.delete(key);
+    }
   };
   addEventListener('message', (event) => {
     if (it.mode !== 'interact') return;
     const found = frameForMessage(event);
     if (!found) return;
-    const { id, part } = found, msg = event.data, prefix = `f:${id}:`;
+    const { id, frame } = found, msg = event.data, prefix = `f:${id}:`;
     if (msg.type === 'reset') return it.releaseFrame(id);
     if (msg.type === 'wheel') {
-      const p = mapPoint(part, msg.clientX, msg.clientY);
+      const p = logicalFramePoint(frame, msg.clientX, msg.clientY);
       const dx = clampNum(msg.deltaX, -10000, 10000), dy = clampNum(msg.deltaY, -10000, 10000);
       const mode = msg.deltaMode === 1 || msg.deltaMode === 2 ? msg.deltaMode : 0;
+      const pageHeight = clampNum(msg.pageHeight, 1, 100000) ?? root.clientHeight;
       if (!p || dx === null || dy === null) return;
-      return handleWheel(dx, dy, mode, !!msg.ctrlKey, !!msg.metaKey, !!msg.shiftKey, p[0], p[1]);
+      return handleWheel(dx, dy, mode, !!msg.ctrlKey, !!msg.metaKey, !!msg.shiftKey, p[0], p[1], pageHeight);
     }
     if (msg.type === 'gesture') {
+      if (msg.phase === 'start') { gestureActive = true; return; }
+      if (msg.phase === 'end') { gestureActive = false; return; }
       if (fingers.size || msg.phase !== 'change') return;
-      const p = mapPoint(part, msg.clientX, msg.clientY);
+      const p = logicalFramePoint(frame, msg.clientX, msg.clientY);
       const factor = clampNum(msg.factor, 0.2, 5);
       if (!p || factor === null) return;
       return it.zoomAt(factor, p[0], p[1]);
@@ -360,60 +461,61 @@
       }
       return;
     }
-    if (msg.type === 'middle') {
-      const key = `${prefix}mid`;
+    if (msg.type === 'middle' || msg.type === 'spacedrag') {
+      const key = `${prefix}${msg.type}`;
       if (msg.phase === 'down') {
-        const p = mapPoint(part, msg.x, msg.y);
+        const p = logicalFramePoint(frame, msg.x, msg.y);
+        const sx = clampNum(msg.sx, -100000, 100000), sy = clampNum(msg.sy, -100000, 100000);
         if (!p) return;
-        drag = { kind: 'pan', id: key, x: p[0], y: p[1], from: [it.x, it.y], isMoving: true, fromFrame: true };
-      } else if (msg.phase === 'move' && drag?.id === key) {
-        const p = mapPoint(part, msg.x, msg.y);
+        setDrag({ kind: 'pan', id: key, x: p[0], y: p[1], anchorX: p[0], anchorY: p[1], anchorSX: sx, anchorSY: sy, from: [it.x, it.y], isMoving: true, fromFrame: true });
+      } else if (msg.phase === 'move' && drag?.kind === 'pan' && drag.id === key) {
+        const sx = clampNum(msg.sx, -100000, 100000), sy = clampNum(msg.sy, -100000, 100000);
+        const p = (sx !== null && sy !== null && drag.anchorSX !== null && drag.anchorSY !== null)
+          ? [drag.anchorX + (sx - drag.anchorSX), drag.anchorY + (sy - drag.anchorSY)]
+          : logicalFramePoint(frame, msg.x, msg.y);
         if (p) it.setView(drag.from[0] + (p[0] - drag.x), drag.from[1] + (p[1] - drag.y), it.zoom);
       } else if (msg.phase === 'up' && drag?.id === key) {
-        drag = null;
+        setDrag(null);
       }
       return;
     }
     if (msg.type === 'touch') {
-      const list = Array.isArray(msg.touches) ? msg.touches.slice(0, 8) : [];
-      const changed = Array.isArray(msg.changed) ? msg.changed.slice(0, 8) : [];
-      if (msg.phase === 'track' || msg.phase === 'start') {
-        for (const t of list) {
-          const tid = clampNum(t?.id, -1e9, 1e9), p = mapPoint(part, t?.x, t?.y);
-          if (tid !== null && p) fingers.set(prefix + tid, p);
-        }
-        if (fingers.size >= 2) pinch();
+      if (!TOUCH_PHASES.has(msg.phase)) return;
+      const list = Array.isArray(msg.touches) ? msg.touches.slice(0, MAX_FRAME_CONTACTS) : [];
+      const changed = Array.isArray(msg.changed) ? msg.changed.slice(0, MAX_FRAME_CONTACTS) : [];
+      if (msg.phase === 'track' || msg.phase === 'trackmove' || msg.phase === 'start') {
+        reconcileFrameContacts(id, frame, list);
+        if (fingers.size >= 2 || drag?.kind === 'pinch') syncPinch();
         return;
       }
       if (msg.phase === 'panstart') {
-        if (fingers.size >= 2) return;
-        const tid = clampNum(msg.id, -1e9, 1e9), p = mapPoint(part, msg.x, msg.y);
-        if (tid === null || !p) return;
-        drag = { kind: 'pan', id: prefix + tid, x: p[0], y: p[1], from: [it.x, it.y], isMoving: true, fromFrame: true };
-        fingers.set(prefix + tid, p);
+        if (!list.length) return;
+        const key = upsertFrameContact(id, frame, { id: msg.id, x: msg.x, y: msg.y, sx: msg.sx, sy: msg.sy });
+        reconcileFrameContacts(id, frame, list);
+        if (fingers.size >= 2) return syncPinch();
+        if (!key) return;
+        const c = fingers.get(key);
+        setDrag({ kind: 'pan', id: key, x: c.anchorX, y: c.anchorY, from: [it.x, it.y], isMoving: true, fromFrame: true });
         return;
       }
       if (msg.phase === 'move') {
-        for (const t of list) {
-          const tid = clampNum(t?.id, -1e9, 1e9), p = mapPoint(part, t?.x, t?.y);
-          if (tid !== null && p) fingers.set(prefix + tid, p);
-        }
-        if (drag?.kind === 'pinch') return updatePinch();
-        if (fingers.size >= 2) return pinch();
+        reconcileFrameContacts(id, frame, list);
+        if (fingers.size >= 2 || drag?.kind === 'pinch') return syncPinch();
         if (drag?.kind === 'pan' && drag.fromFrame && fingers.has(drag.id)) {
-          const [x, y] = fingers.get(drag.id);
-          it.setView(drag.from[0] + (x - drag.x), drag.from[1] + (y - drag.y), it.zoom);
+          const c = fingers.get(drag.id);
+          it.setView(drag.from[0] + (c.x - drag.x), drag.from[1] + (c.y - drag.y), it.zoom);
         }
         return;
       }
       if (msg.phase === 'end' || msg.phase === 'cancel') {
         for (const t of changed) {
           const tid = clampNum(t?.id, -1e9, 1e9);
-          if (tid !== null) fingers.delete(prefix + tid);
+          if (tid !== null && Number.isInteger(tid)) fingers.delete(prefix + tid);
         }
-        if (!list.length) clearFrameFingers(id);
-        else if (drag?.kind === 'pinch' && fingers.size < 2) drag = null;
-        else if (drag?.fromFrame && !fingers.has(drag.id)) drag = null;
+        if (list.length) reconcileFrameContacts(id, frame, list);
+        else clearFrameFingers(id);
+        if (fingers.size >= 2 || drag?.kind === 'pinch') syncPinch();
+        else if (drag?.fromFrame && !fingers.has(drag.id)) setDrag(null);
       }
     }
   });
@@ -468,7 +570,16 @@
     });
   });
   document.addEventListener('keyup', (event) => { if (event.key === ' ') { spaceFrame = null; isSpace = false; root.classList.remove('space'); } });
-  addEventListener('blur', () => { spaceFrame = null; isSpace = false; root.classList.remove('space'); it.flush(); });
+  addEventListener('blur', () => {
+    spaceFrame = null;
+    isSpace = false;
+    gestureActive = false;
+    root.classList.remove('space');
+    for (const [key, contact] of [...fingers]) if (contact.frameId !== null) fingers.delete(key);
+    for (const frameId of [...pinchedFrames]) { pinchedFrames.delete(frameId); it.pages.get(frameId)?.page?.setPinch?.(false); }
+    if (drag?.kind === 'pinch' || drag?.fromFrame) setDrag(null);
+    it.flush();
+  });
   addEventListener('pagehide', () => { it.finish(); it.flush(); });
 
   const paste = () => {

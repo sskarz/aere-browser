@@ -1107,7 +1107,14 @@ test('interactive iframe keeps sandbox isolation and forwards wheel zoom and pan
   // Parent rejects spoofed bridge messages with invalid token.
   const viewBefore = await lab.js(() => ({ x: canvas.x, y: canvas.y, zoom: canvas.zoom }));
   await lab.js(() => {
-    window.dispatchEvent(new MessageEvent('message', { origin: 'null', data: { __aereCanvas: 1, token: 'wrong', type: 'wheel', clientX: 10, clientY: 10, deltaX: 500, deltaY: 500, ctrlKey: true } }));
+    const win = document.querySelector('.art iframe').contentWindow;
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token: 'wrong', type: 'wheel', clientX: 10, clientY: 10, deltaX: 500, deltaY: 500, ctrlKey: true } }));
+    const realToken = [...canvas.pages.values()][0].page.bridgeToken;
+    // Valid token from a wrong window (parent itself) must also be rejected.
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: window, data: { __aereCanvas: 1, token: realToken, type: 'wheel', clientX: 10, clientY: 10, deltaX: 500, deltaY: 500, ctrlKey: true } }));
+    // Non-finite payloads with real source & token must be rejected.
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token: realToken, type: 'wheel', clientX: NaN, clientY: Infinity, deltaX: 50, deltaY: 50, ctrlKey: true } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token: realToken, type: 'gesture', phase: 'change', factor: Infinity, clientX: 10, clientY: 10 } }));
   });
   await lab.settle();
   assert.deepEqual(await lab.js(() => ({ x: canvas.x, y: canvas.y, zoom: canvas.zoom })), viewBefore);
@@ -1131,7 +1138,7 @@ test('interactive iframe on phone supports button taps with wobble, pinch-zoom, 
   await touch('touchStart', btnMid);
   await touch('touchMove', [btnMid[0] + 4, btnMid[1] + 2]);
   await touch('touchEnd');
-  await lab.page.waitForTimeout(120);
+  await lab.page.waitForFunction(() => window.__testCounts.length === 1);
   assert.deepEqual(await lab.js(() => window.__testCounts), [1], 'tap with slight wobble must click button');
 
   // 2-finger pinch starting right on top of the button zooms the canvas and does NOT fire a click.
@@ -1144,19 +1151,38 @@ test('interactive iframe on phone supports button taps with wobble, pinch-zoom, 
     await touch('touchMove', [f1[0] - i * 8, f1[1]], [f2[0] + i * 8, f2[1]]);
   }
   await touch('touchEnd');
-  await lab.page.waitForTimeout(150);
   await lab.settle();
   const zoomAfterPinch = await lab.js(() => canvas.zoom);
   assert.ok(zoomAfterPinch > zoomBefore * 1.15, `expected pinch over iframe to zoom in, got ${zoomAfterPinch} vs ${zoomBefore}`);
   assert.deepEqual(await lab.js(() => window.__testCounts), [1], 'pinch starting on button must not trigger a button click');
 
+  // Programmatic click right after pinch MUST NOT be suppressed by touch click guard.
+  await lab.page.frameLocator('.art iframe').locator('#btn').evaluate((el) => el.click());
+  await lab.page.waitForFunction(() => window.__testCounts.length === 2);
+  assert.deepEqual(await lab.js(() => window.__testCounts), [1, 2], 'programmatic click must not be suppressed');
+
   // Fast follow-up tap after pinch works immediately.
   const btnBox2 = await lab.page.frameLocator('.art iframe').locator('#btn').boundingBox();
   await lab.page.touchscreen.tap(btnBox2.x + btnBox2.width / 2, btnBox2.y + btnBox2.height / 2);
-  await lab.page.waitForTimeout(120);
-  assert.deepEqual(await lab.js(() => window.__testCounts), [1, 2], 'follow-up tap after pinch must click button');
+  await lab.page.waitForFunction(() => window.__testCounts.length === 3);
+  assert.deepEqual(await lab.js(() => window.__testCounts), [1, 2, 3], 'follow-up tap after pinch must click button');
 
-  // Cross-boundary pinch: finger 1 inside iframe, finger 2 on blank canvas below frame.
+  // 2-finger translation with little scale change pans the canvas smoothly.
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const ibT = await lab.page.locator('.art iframe').boundingBox();
+  const xBefore2Pan = await lab.js(() => canvas.x), zoomBefore2Pan = await lab.js(() => canvas.zoom);
+  const t1 = [ibT.x + ibT.width * 0.3, ibT.y + ibT.height * 0.4];
+  const t2 = [ibT.x + ibT.width * 0.7, ibT.y + ibT.height * 0.4];
+  await touch('touchStart', t1);
+  await touch('touchStart', t1, t2);
+  for (let i = 1; i <= 5; i++) await touch('touchMove', [t1[0] + i * 10, t1[1]], [t2[0] + i * 10, t2[1]]);
+  await touch('touchEnd');
+  await lab.settle();
+  near(await lab.js(() => canvas.x), xBefore2Pan + 50, 12, '2-finger translation x');
+  near(await lab.js(() => canvas.zoom), zoomBefore2Pan, 0.05, '2-finger translation keeps zoom');
+
+  // Cross-boundary pinch: finger 1 inside iframe moves while outside finger stays STATIONARY.
   await lab.js(() => aereCanvas.fit());
   await lab.settle();
   const iframeBox2 = await lab.page.locator('.art iframe').boundingBox();
@@ -1167,24 +1193,117 @@ test('interactive iframe on phone supports button taps with wobble, pinch-zoom, 
   await touch('touchStart', insidePt);
   await touch('touchStart', insidePt, outsidePt);
   for (let i = 1; i <= 5; i++) {
-    await touch('touchMove', [insidePt[0], insidePt[1] - i * 8], [outsidePt[0], outsidePt[1] + i * 8]);
+    await touch('touchMove', [insidePt[0], insidePt[1] - i * 12], outsidePt);
   }
   await touch('touchEnd');
-  await lab.page.waitForTimeout(120);
   await lab.settle();
-  assert.ok(await lab.js(() => canvas.zoom) > zoomBeforeCross * 1.1, 'cross-boundary pinch must zoom canvas');
+  assert.ok(await lab.js(() => canvas.zoom) > zoomBeforeCross * 1.15, 'cross-boundary pinch must follow iframe finger movement');
 
-  // 1-finger pan starting on non-scrollable space inside iframe pans the canvas cleanly.
+  // Reverse contact order: canvas finger first, then iframe finger moves.
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const ibR = await lab.page.locator('.art iframe').boundingBox();
+  const zoomBeforeRev = await lab.js(() => canvas.zoom);
+  const outR = [200, Math.min(710, ibR.y + ibR.height + 60)];
+  const inR = [ibR.x + ibR.width * 0.5, ibR.y + ibR.height * 0.5];
+  await touch('touchStart', outR);
+  await touch('touchStart', outR, inR);
+  for (let i = 1; i <= 5; i++) {
+    await touch('touchMove', outR, [inR[0], inR[1] - i * 12]);
+  }
+  await touch('touchEnd');
+  await lab.settle();
+  assert.ok(await lab.js(() => canvas.zoom) > zoomBeforeRev * 1.15, 'reverse-order cross-boundary pinch must zoom');
+  assert.equal(await lab.js(() => document.querySelector('.cv').classList.contains('panning')), false, 'panning class must clear after pinch');
+
+  // 1-finger pan starting on non-scrollable space inside iframe tracks delta accurately without feedback drift.
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
   const iframeBox3 = await lab.page.locator('.art iframe').boundingBox();
   const panStart = [iframeBox3.x + iframeBox3.width * 0.8, iframeBox3.y + iframeBox3.height * 0.15];
   const xBeforePan = await lab.js(() => canvas.x);
   await touch('touchStart', panStart);
   for (let i = 1; i <= 6; i++) await touch('touchMove', [panStart[0] + i * 12, panStart[1]]);
   await touch('touchEnd');
-  await lab.page.waitForTimeout(120);
   await lab.settle();
-  assert.ok(await lab.js(() => canvas.x) > xBeforePan + 35, '1-finger drag over non-scrollable iframe space must pan canvas');
+  near(await lab.js(() => canvas.x), xBeforePan + 72, 16, '1-finger pan tracks screen delta coherently');
 }, { phone: true, state: { files: { 'board.html': interactiveHTML }, design: interactiveDesign, mode: 'interact' } });
+
+test('interactive iframe protects editable keys, handles RTL/root overflow, and releases state on disappear/away', async (lab) => {
+  const richHTML = `<!doctype html><html><head><meta charset="utf-8"><style>
+    html, body { margin: 0; height: 100%; overflow: hidden; }
+    .tall-wrap { height: 1200px; padding: 20px; }
+    #rtl { direction: rtl; width: 200px; overflow-x: auto; white-space: nowrap; }
+    #rtl span { display: inline-block; width: 600px; height: 30px; }
+  </style></head><body><div class="tall-wrap">
+    <input id="inp" value="hello">
+    <div id="ce" contenteditable="plaintext-only">edit</div>
+    <div id="rtl"><span>RTL content</span></div>
+  </div></body></html>`;
+  await lab.js(([html, design]) => aereCanvas.load({ files: { 'board.html': html }, design, mode: 'interact' }), [richHTML, interactiveDesign]);
+  await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
+  await lab.settle();
+
+  // Root overflow:hidden must NOT swallow wheel pan even with tall child content.
+  const yBefore = await lab.js(() => canvas.y);
+  const box = await lab.page.locator('.art iframe').boundingBox();
+  await lab.page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.5);
+  await lab.page.mouse.wheel(0, 60);
+  await lab.settle();
+  assert.ok(await lab.js(() => canvas.y) < yBefore - 20, 'wheel must pan canvas when root overflow is hidden');
+
+  // RTL horizontal container routes negative wheel to inner scroll instead of canvas pan.
+  const rtlBox = await lab.page.frameLocator('.art iframe').locator('#rtl').boundingBox();
+  const xBeforeRtl = await lab.js(() => canvas.x);
+  await lab.page.mouse.move(rtlBox.x + rtlBox.width / 2, rtlBox.y + 15);
+  await lab.page.mouse.wheel(-80, 0);
+  await lab.settle();
+  const rtlScroll = await lab.page.frameLocator('.art iframe').locator('#rtl').evaluate((el) => el.scrollLeft);
+  assert.ok(rtlScroll < 0, `expected RTL container to scroll left (negative offset), got ${rtlScroll}`);
+  near(await lab.js(() => canvas.x), xBeforeRtl, 2, 'canvas must not pan while RTL container scrolls');
+
+  // Focused contenteditable="plaintext-only" keeps Space and Ctrl/Cmd zoom keys.
+  const zoomBeforeKey = await lab.js(() => canvas.zoom);
+  await lab.page.frameLocator('.art iframe').locator('#ce').focus();
+  await lab.page.keyboard.press('Space');
+  await lab.page.keyboard.press('Control+0');
+  await lab.settle();
+  assert.equal(await lab.js(() => document.querySelector('.cv').classList.contains('space')), false);
+  near(await lab.js(() => canvas.zoom), zoomBeforeKey, 0.001);
+
+  // Removing a frame's file releases host Space and contact state immediately.
+  await lab.js(() => {
+    const w = document.querySelector('.art iframe').contentWindow;
+    const t = canvas.pages.get('board').page.bridgeToken;
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: w, data: { __aereCanvas: 1, token: t, type: 'key', action: 'space', down: true } }));
+  });
+  assert.equal(await lab.js(() => document.querySelector('.cv').classList.contains('space')), true);
+  await lab.js((design) => aereCanvas.load({ files: {}, design, mode: 'interact' }), interactiveDesign);
+  await lab.settle();
+  assert.equal(await lab.js(() => document.querySelector('.cv').classList.contains('space')), false, 'missing file must release host space state');
+
+  // Away/hidden frame messages are rejected.
+  const multiDesign = JSON.stringify({
+    pages: ['A', 'B'],
+    frames: [
+      { id: 'a', name: 'A', file: 'a.html', width: 600, height: 500, x: 0, y: 0, page: 'A' },
+      { id: 'b', name: 'B', file: 'b.html', width: 600, height: 500, x: 0, y: 0, page: 'B' },
+    ],
+  });
+  await lab.js(([html, design]) => aereCanvas.load({ files: { 'a.html': html, 'b.html': html }, design, mode: 'interact' }), [interactiveHTML, multiDesign]);
+  await lab.settle();
+  await lab.js(() => aereCanvas.setPage('B'));
+  await lab.settle();
+  await lab.js(() => aereCanvas.setPage('A'));
+  await lab.settle();
+  const viewOnA = await lab.js(() => ({ x: canvas.x, y: canvas.y, zoom: canvas.zoom }));
+  await lab.js(() => {
+    const partB = canvas.pages.get('b');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partB.page.view.contentWindow, data: { __aereCanvas: 1, token: partB.page.bridgeToken, type: 'wheel', clientX: 20, clientY: 20, deltaX: 300, deltaY: 300, ctrlKey: true } }));
+  });
+  await lab.settle();
+  assert.deepEqual(await lab.js(() => ({ x: canvas.x, y: canvas.y, zoom: canvas.zoom })), viewOnA, 'away frame messages must be ignored');
+}, { plain: true, state: { files: { 'board.html': interactiveHTML }, design: interactiveDesign, mode: 'interact' } });
 
 // MARK: Running them
 
