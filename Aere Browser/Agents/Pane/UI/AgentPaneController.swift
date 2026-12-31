@@ -570,9 +570,13 @@ final class AgentPaneController {
             if isInTab, !browser.isShowingAgentChat { browser.showAgentChatTab() }
             return true
         }
-        // (2026-12-22) Beside a page the pane is the person's own chats: a project's chat left in it by the Agents side gives
-        // way to the plain chat they used last, or a new one (`show` still brings a particular chat up).
-        if !asDesk, chat?.projectSpaceID != nil, currentProjectSpaceID == nil {
+        // (2026-12-22) Beside a page the pane is the person's own chats: a project's chat left in it by the Agents side
+        // (or another profile's chat) gives way to the plain chat they used last, or a new one (`show` still brings a particular chat up).
+        if !asDesk, currentProjectSpaceID == nil,
+           let current = chat, current.projectSpaceID != nil || !belongsToCurrentProfile(current) {
+            if Self.shouldRestartEmptyBox(current, forProfile: browser.currentSpace.profileID), !newChatBoxHasDraft {
+                closeChat(current, ask: false, reselect: false)
+            }
             chat = newChatBoxHasDraft ? nil : lastUsedChat { $0.projectSpaceID == nil }
         }
         let pane = view ?? makeView()
@@ -721,15 +725,40 @@ final class AgentPaneController {
         if view != nil, pickerProjectSpaceID != nil { refreshWorkplace() }
     }
 
+    static func belongsToProfile(_ chat: AgentPaneChat, activeProfile: UUID?) -> Bool {
+        guard let activeProfile else { return true }
+        let chatProfile = chat.profileID ?? chat.projectSpaceID.flatMap(AereProjects.project)?.profileID ?? activeProfile
+        return chatProfile == activeProfile
+    }
+
+    private func belongsToCurrentProfile(_ chat: AgentPaneChat) -> Bool {
+        Self.belongsToProfile(chat, activeProfile: browser?.currentSpace.profileID)
+    }
+
+    static func shouldRestartEmptyBox(_ chat: AgentPaneChat, forProfile activeProfile: UUID?) -> Bool {
+        guard let activeProfile, chat.isNewChat, chat.projectSpaceID == nil else { return false }
+        return chat.profileID != activeProfile
+    }
+
+    static func giveBackTarget(before: AgentPaneChat?, in chats: [AgentPaneChat],
+                               activeProfile: UUID?) -> AgentPaneChat? {
+        chats.first(where: { $0 === before && belongsToProfile($0, activeProfile: activeProfile) })
+            ?? chats.last(where: { $0.projectSpaceID == nil && belongsToProfile($0, activeProfile: activeProfile) })
+    }
+
+    static func settleTargetAfterDelete(in chats: [AgentPaneChat], activeProfile: UUID?) -> AgentPaneChat? {
+        chats.last(where: { $0.projectSpaceID == nil && belongsToProfile($0, activeProfile: activeProfile) })
+    }
+
     /// (2026-12-16, review) The pane is the person's again after the desk: a project's chat that came on screen there gives
-    /// way to the chat they had (or, if that one ended, their newest plain chat).
+    /// way to the chat they had (or, if that one ended, their newest plain chat of the active profile).
     private func giveBackChat() {
         let before = chatBeforeDesk, swapped = deskSwappedChat && before != nil
         chatBeforeDesk = nil
         deskSwappedChat = false
         guard chat == nil || chat?.projectSpaceID != nil || swapped else { return }
         if swapped, let box = chat, box !== before, box.isNewChat { closeChat(box, ask: false, reselect: false) }
-        if let back = chats.first(where: { $0 === before }) ?? chats.last(where: { $0.projectSpaceID == nil }) {
+        if let back = Self.giveBackTarget(before: before, in: chats, activeProfile: browser?.currentSpace.profileID) {
             let home = swapped && back === before ? spaceBeforeDesk : back.usedInSpace
             if back !== chat { select(back) }
             back.usedInSpace = home  // (it came back by itself)
@@ -743,7 +772,11 @@ final class AgentPaneController {
     func settleAfterDelete() {
         guard isOpen, chat == nil, let browser, !browser.isClosingWindow else { return }
         if isDesk { return browser.showOpenProjectOnAgentsSide() }
-        if let plain = chats.last(where: { $0.projectSpaceID == nil }) { selectByItself(plain) } else { putAway(animated: false) }
+        if let plain = Self.settleTargetAfterDelete(in: chats, activeProfile: browser.currentSpace.profileID) {
+            selectByItself(plain)
+        } else {
+            putAway(animated: false)
+        }
     }
 
     /// (2026-12-16, review) The open project's coordinator is in another window: this window's page never starts an agent
@@ -792,11 +825,16 @@ final class AgentPaneController {
         dismissView(animated: animated)
     }
 
+    static func lastUsedChat(in chats: [AgentPaneChat], activeProfile: UUID?,
+                             where fits: (AgentPaneChat) -> Bool = { _ in true }) -> AgentPaneChat? {
+        let fitting = chats.filter { belongsToProfile($0, activeProfile: activeProfile) && fits($0) }
+        return fitting.filter { !$0.isOnlyRead }.max { $0.lastUsedAt < $1.lastUsedAt } ?? fitting.last
+    }
+
     /// The chat used last, not the one added last: the phone can have opened another one since. One that was only read
     /// comes after those.
     private func lastUsedChat(where fits: (AgentPaneChat) -> Bool = { _ in true }) -> AgentPaneChat? {
-        let fitting = chats.filter(fits)
-        return fitting.filter { !$0.isOnlyRead }.max { $0.lastUsedAt < $1.lastUsedAt } ?? fitting.last
+        Self.lastUsedChat(in: chats, activeProfile: browser?.currentSpace.profileID, where: fits)
     }
 
     /// Opens the pane on the agent picker for a new chat (a project's +): the saved last chat isn't reopened by itself,
@@ -1454,7 +1492,11 @@ final class AgentPaneController {
             let space = browser?.currentSpace.id
             pendingStarts += 1
             Task { [weak self] in
-                var (place, notice) = await ProjectSpaces.workplaceSaying(for: current, ownCopy: picked.map { $0.mode != .sameFolder })
+                var (place, notice) = await ProjectSpaces.workplaceSaying(
+                    for: current,
+                    ownCopy: picked.map { $0.mode != .sameFolder },
+                    allowFolderOverride: picked?.mode == .sameFolder
+                )
                 if let picked, picked.mode == .sameFolder, let pickedFolder = picked.folder {
                     place = .sameFolder(pickedFolder)
                     notice = nil
@@ -1658,6 +1700,12 @@ final class AgentPaneController {
     /// a message is sent to it.
     func select(_ chat: AgentPaneChat?) {
         if let chat, !chats.contains(where: { $0 === chat }) { return }
+        if let chat, !chat.startedByCoordinator,
+           Self.shouldRestartEmptyBox(chat, forProfile: browser?.currentSpace.profileID) {
+            self.chat = chat
+            restartNewChatAsSet()
+            return
+        }
         let changed = chat !== self.chat || chatOnItsWay != nil
         chatOnItsWay = nil  // what was picked since goes first
         self.chat = chat
@@ -1852,18 +1900,28 @@ final class AgentPaneController {
         ProjectSpaces.changed()
     }
 
-    /// (2026-12-16) The chat shown once `closed` (at `index`) is gone: one of its own kind, so ending a plain chat never
-    /// brings up a project's coordinator. A project's last chat beside a page gives way to any other. On the Agents side a
-    /// plain chat gives way only to one of the same Space.
-    private func nextChat(after closed: AgentPaneChat, at index: Int) -> AgentPaneChat? {
-        let space = isDesk && closed.projectSpaceID == nil ? browser?.currentSpaceID : nil
+    static func nextChat(after closed: AgentPaneChat, at index: Int, in chats: [AgentPaneChat],
+                         space: UUID?, activeProfile: UUID?) -> AgentPaneChat? {
         func isRelated(_ chat: AgentPaneChat) -> Bool {
             chat.projectSpaceID == closed.projectSpaceID && (space == nil || chat.usedInSpace == space)
+                && belongsToProfile(chat, activeProfile: activeProfile)
         }
         let related = chats.filter(isRelated)
         let place = chats.prefix(index).filter(isRelated).count
         if !related.isEmpty { return related[min(place, related.count - 1)] }
-        return closed.projectSpaceID == nil || chats.isEmpty ? nil : chats[min(index, chats.count - 1)]
+        guard closed.projectSpaceID != nil else { return nil }
+        let sameProfile = chats.filter { belongsToProfile($0, activeProfile: activeProfile) }
+        guard !sameProfile.isEmpty else { return nil }
+        let fallbackPlace = chats.prefix(index).filter { belongsToProfile($0, activeProfile: activeProfile) }.count
+        return sameProfile[min(fallbackPlace, sameProfile.count - 1)]
+    }
+
+    /// (2026-12-16) The chat shown once `closed` (at `index`) is gone: one of its own kind, so ending a plain chat never
+    /// brings up a project's coordinator. A project's last chat beside a page gives way to any other of the same profile.
+    /// On the Agents side a plain chat gives way only to one of the same Space.
+    private func nextChat(after closed: AgentPaneChat, at index: Int) -> AgentPaneChat? {
+        let space = isDesk && closed.projectSpaceID == nil ? browser?.currentSpaceID : nil
+        return Self.nextChat(after: closed, at: index, in: chats, space: space, activeProfile: browser?.currentSpace.profileID)
     }
 
     /// Ends every chat of this window (the window closes, the pane closes, Agents are switched off).
@@ -2252,7 +2310,7 @@ final class AgentPaneController {
             } else {
                 restartNewChat()
             }
-        } else if isOtherProfile, let chat, chat.isNewChat, chat.projectSpaceID == nil, chat.profileID != profile {
+        } else if let chat, Self.shouldRestartEmptyBox(chat, forProfile: profile) {
             // (2026-12-25) For another profile's too, as it was set: it would go on with that one's sign-ins and memory.
             restartNewChatAsSet()
         }
@@ -4065,7 +4123,7 @@ final class AgentPaneController {
         var items: [AgentPaneRecentItem] = []
         let project = currentProjectSpaceID
         for open in chats.sorted(by: { $0.lastUsedAt > $1.lastUsedAt }) where open !== chat && open.projectSpaceID == project && !open.isNewChat {
-            guard project != nil || (open.profileID ?? profile) == profile else { continue }
+            guard project != nil || Self.belongsToProfile(open, activeProfile: profile) else { continue }
             var state = status(of: open).line
             if open.hasUnseenFinish { state = "Ready to review ✓" }
             items.append(AgentPaneRecentItem(kind: open.choice.kind, title: chatName(of: open), state: state,
@@ -4773,6 +4831,22 @@ final class AgentPaneController {
     /// (Fix: endless "Asking…") Never a spinner with nothing behind it: a chat that is resting wakes first, one that is
     /// still starting is waited for, a load that gets no answer in `historyTimeout` says so, and every failure offers
     /// Try again.
+    static func belongsToHistoryProfile(
+        sessionID: String,
+        kind: AgentPaneAgentKind,
+        activeProfile: UUID?,
+        savedProfiles: [String: UUID],
+        projectProfiles: [String: UUID],
+        liveProfiles: [String: UUID] = [:]
+    ) -> Bool {
+        guard let activeProfile else { return true }
+        let knownProfile = liveProfiles[sessionID]
+            ?? projectProfiles[sessionID]
+            ?? savedProfiles[sessionID]
+            ?? AgentChatProfiles.profile(of: sessionID, kind: kind)
+        return knownProfile == nil || knownProfile == activeProfile
+    }
+
     private func historyMenuItems() -> [AgentPaneMenuItem] {
         historyRows = [:]
         let agent = chat?.choice.displayName ?? "The agent"
@@ -4789,16 +4863,35 @@ final class AgentPaneController {
         }
         // (Managing things) What was deleted in Aere stays away, also from an agent that keeps its own copy and goes on
         // listing it; a name the person gave a chat wins over the agent's title for it.
+        // Filter out sessions known to belong to another profile (sessions created outside Aere stay visible).
         let kind = chat?.choice.kind
-        let sessions = page.sessions.filter { session in kind.map { !ProjectDeletion.isHidden(session: session.id, kind: $0) } ?? true }
-        if sessions.isEmpty, page.nextCursor == nil { items.append(.note("No earlier chats yet.")) }
-        let current = chat?.agentSessionID
+        let activeProfile = chat?.profileID ?? browser?.currentSpace.profileID
         // (Looked up once: the list can be long, and the menu is made again with every change.)
-        let saved = kind.map { Dictionary(AgentPaneChat.savedRecords(of: $0).map { ($0.sessionID, $0) }, uniquingKeysWith: { first, _ in first }) }
+        let savedRecords = kind.map { AgentPaneChat.savedRecords(of: $0) } ?? []
+        let saved = kind == nil ? nil : Dictionary(savedRecords.map { ($0.sessionID, $0) }, uniquingKeysWith: { first, _ in first })
+        let savedProfiles = Dictionary(savedRecords.compactMap { record in record.profileID.map { (record.sessionID, $0) } },
+                                       uniquingKeysWith: { first, _ in first })
+        var projectProfiles: [String: UUID] = [:]
         let ofProjects = Dictionary(ProjectChatStore.records.values.compactMap { record -> (String, String)? in
-            guard record.kind == kind, let id = record.sessionID, let title = record.title else { return nil }
+            guard record.kind == kind, let id = record.sessionID else { return nil }
+            if let profile = AereProjects.project(record.projectID)?.profileID { projectProfiles[id] = profile }
+            guard let title = record.title else { return nil }
             return (id, title)
         }, uniquingKeysWith: { first, _ in first })
+        let liveProfiles = Dictionary(ProjectSpaces.allChats.compactMap { open -> (String, UUID)? in
+            guard open.choice.kind == kind, let id = open.agentSessionID,
+                  let profile = open.profileID ?? open.projectSpaceID.flatMap(AereProjects.project)?.profileID else { return nil }
+            return (id, profile)
+        }, uniquingKeysWith: { first, _ in first })
+        let sessions = page.sessions.filter { session in
+            guard let kind else { return true }
+            guard !ProjectDeletion.isHidden(session: session.id, kind: kind) else { return false }
+            return Self.belongsToHistoryProfile(sessionID: session.id, kind: kind, activeProfile: activeProfile,
+                                                savedProfiles: savedProfiles, projectProfiles: projectProfiles,
+                                                liveProfiles: liveProfiles)
+        }
+        if sessions.isEmpty, page.nextCursor == nil { items.append(.note("No earlier chats yet.")) }
+        let current = chat?.agentSessionID
         for (index, session) in sessions.enumerated() {
             let id = "aere.agentPane.history.\(index)"
             historyRows[id] = session

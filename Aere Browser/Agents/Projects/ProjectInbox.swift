@@ -84,6 +84,8 @@ enum ProjectInbox {
     /// (#2346) The last "While you were away" card kept per project since Aere started: after a relaunch it is old news.
     private static var newestAway: [UUID: UUID] = [:]
     private static var notes: [UUID: [String]] = [:]
+    /// Maps a report's id to the exact pending note line appended for it in this launch.
+    private static var reportNoteLines: [UUID: [UUID: String]] = [:]
     private static var notesSincePerson: [UUID: Int] = [:]
     /// The threads the notes since then were about.
     private static var heardOf: [UUID: Set<UUID>] = [:]
@@ -320,7 +322,8 @@ enum ProjectInbox {
 
     /// One short line about `thread` for the coordinator agent (sent with others that land close together).
     /// `isBranch`: what a check of its branch found; only the newest of a thread's counts. `isProblem`: it failed or is stuck.
-    static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String, isBranch: Bool = false, isProblem: Bool = false) {
+    static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String, isBranch: Bool = false, isProblem: Bool = false,
+                                reportID: UUID? = nil) {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
         let waits = thread.needsAnswer
         let line = noteLine(thread: ProjectCoordinator.threadLabel(thread), agent: thread.choice.displayName, what: what,
@@ -333,6 +336,7 @@ enum ProjectInbox {
         }
         list.append(line)
         notes[project] = shortened(list)
+        if let reportID { reportNoteLines[project, default: [:]][reportID] = line }
         let now = Date()
         if heldSince[project] == nil { heldSince[project] = now }
         if heldFrom[project]?[thread.projectKey] == nil { heldFrom[project, default: [:]][thread.projectKey] = now }
@@ -561,6 +565,7 @@ enum ProjectInbox {
         guard tell(coordinator, lines, in: project) else { return false }
         let waited = heldSince[project].map { Date().timeIntervalSince($0) } ?? 0
         notes[project] = held.isEmpty ? nil : held
+        pruneReportNoteLines(in: project)
         let about = heardThemselves[project] ?? []
         noNotesWait(project)
         if goesWithTheLast {
@@ -675,6 +680,127 @@ enum ProjectInbox {
         guard owedSince[project] != nil else { return }
         owedSince[project] = Date()
         checkOwed(project, after: .seconds(tellAfter))
+    }
+
+    /// Removes waiting inbox note lines for reports the coordinator has already read with `read_reports`,
+    /// so it doesn't get woken up with a duplicate follow-up turn.
+    @discardableResult
+    static func consumeReports(_ read: [ProjectSpaces.Report], in project: UUID) -> Int {
+        guard !read.isEmpty, var list = notes[project], !list.isEmpty else { return 0 }
+        let threadLabels = knownThreadLabels(in: project)
+        var removed = 0
+        for report in read.reversed() {
+            let matchIndex: Int?
+            if let exactLine = reportNoteLines[project]?.removeValue(forKey: report.id) {
+                matchIndex = list.lastIndex(of: exactLine)
+            } else {
+                matchIndex = list.lastIndex { isReportLine($0, matching: report, threadLabels: threadLabels) }
+            }
+            if let matchIndex {
+                list.remove(at: matchIndex)
+                removed += 1
+            }
+        }
+        guard removed > 0 else { return 0 }
+        if !list.contains(where: { !$0.hasPrefix("- (older") }) {
+            notes[project] = nil
+            reportNoteLines[project] = nil
+            deliveries.removeValue(forKey: project)?.cancel()
+            deadlines[project] = nil
+            noNotesWait(project)
+        } else {
+            notes[project] = list
+            pruneReportNoteLines(in: project)
+            if !list.contains(where: { $0.contains(" is stuck.") || $0.contains(" failed.") }) {
+                hasProblem.remove(project)
+            }
+            if !hasProblem.contains(project),
+               !list.contains(where: { $0.contains(" It is waiting for the person to answer a question.") }) {
+                urgent[project] = nil
+            }
+        }
+        saveSoon(project)
+        return removed
+    }
+
+    private static func pruneReportNoteLines(in project: UUID) {
+        guard let list = notes[project], !list.isEmpty else {
+            reportNoteLines[project] = nil
+            return
+        }
+        guard let tracked = reportNoteLines[project] else { return }
+        let remaining = Set(list)
+        let kept = tracked.filter { remaining.contains($0.value) }
+        reportNoteLines[project] = kept.isEmpty ? nil : kept
+    }
+
+    private struct ThreadNoteLabel {
+        var id: String?
+        var title: String
+        var agent: String
+    }
+
+    private static func knownThreadLabels(in project: UUID) -> [UUID: ThreadNoteLabel] {
+        var labels: [UUID: ThreadNoteLabel] = [:]
+        for record in ProjectChatStore.records.values where record.projectID == project && record.role == .thread {
+            let agent = AereAgent(kind: record.kind).displayName
+            let title = record.title ?? agent
+            labels[record.key] = ThreadNoteLabel(id: record.number.map { "t\($0)" }, title: title, agent: agent)
+        }
+        for chat in ProjectSpaces.allChats where chat.projectSpaceID == project && !chat.isCoordinator {
+            labels[chat.projectKey] = ThreadNoteLabel(
+                id: ProjectSpaces.threadID(of: chat),
+                title: ProjectSpaces.title(of: chat),
+                agent: chat.choice.displayName
+            )
+        }
+        return labels
+    }
+
+    private static func isReportLine(_ line: String, matching report: ProjectSpaces.Report,
+                                     threadLabels: [UUID: ThreadNoteLabel]) -> Bool {
+        guard line.hasPrefix("- ") else { return false }
+        let originSuffixes = [
+            ProjectThreadOrigin.person.noteSuffix,
+            ProjectThreadOrigin.plan.noteSuffix,
+            ProjectThreadOrigin.handOff.noteSuffix,
+        ]
+        var body = line
+        for suffix in originSuffixes where !suffix.isEmpty && body.hasSuffix(suffix) {
+            body = String(body.dropLast(suffix.count))
+            break
+        }
+        let outcome = " Outcome: " + AgentAttentionCaption.singleLine(report.text, limit: noteCharacters)
+        guard body.hasSuffix(outcome) else { return false }
+        let head = String(body.dropLast(outcome.count))
+        let verbSuffixes = [
+            " reported. It is waiting for the person to answer a question.",
+            " is stuck. It is waiting for the person to answer a question.",
+            " reported.",
+            " is stuck.",
+        ]
+        guard let verb = verbSuffixes.first(where: { head.hasSuffix($0) }) else { return false }
+        let prefix = String(head.dropLast(verb.count))
+        let reportTitle: String
+        let reportAgent: String
+        if let separator = report.from.range(of: " · ", options: .backwards) {
+            reportTitle = String(report.from[..<separator.lowerBound])
+            reportAgent = String(report.from[separator.upperBound...])
+        } else {
+            reportTitle = report.from
+            reportAgent = ""
+        }
+        if let key = report.chatKey, let known = threadLabels[key] {
+            if let id = known.id {
+                return prefix.hasPrefix("- \(id) · ")
+                    && (prefix.hasSuffix(" (\(known.agent))") || (!reportAgent.isEmpty && prefix.hasSuffix(" (\(reportAgent))")))
+            }
+            return prefix == "- \(known.title) (\(known.agent))"
+                || (!reportAgent.isEmpty && prefix == "- \(reportTitle) (\(reportAgent))")
+        }
+        guard !reportAgent.isEmpty else { return false }
+        return prefix == "- \(reportTitle) (\(reportAgent))"
+            || (prefix.hasPrefix("- ") && prefix.hasSuffix(" · \(reportTitle) (\(reportAgent))"))
     }
 
     private static func noNotesWait(_ project: UUID) {
@@ -935,6 +1061,7 @@ enum ProjectInbox {
         if let label, let lines = notes[project] {
             let left = lines.filter { !isLine($0, about: label) }
             notes[project] = left.contains { !$0.hasPrefix("- (older") } ? left : nil
+            pruneReportNoteLines(in: project)
             if notes[project] == nil { noNotesWait(project) }
         }
         saveSoon(project)
@@ -946,6 +1073,7 @@ enum ProjectInbox {
         kept[project] = nil
         newestAway[project] = nil
         notes[project] = nil
+        reportNoteLines[project] = nil
         rounds[project] = nil
         owedSince[project] = nil
         telling.remove(project)
@@ -964,6 +1092,7 @@ enum ProjectInbox {
         kept = [:]
         newestAway = [:]
         notes = [:]
+        reportNoteLines = [:]
         heldSince = [:]
         heldFrom = [:]
         heardThemselves = [:]

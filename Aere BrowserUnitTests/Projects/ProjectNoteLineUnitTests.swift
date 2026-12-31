@@ -473,4 +473,65 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
             XCTAssertEqual(ProjectNoteFlightView.ease(ProjectNoteFlightView.moment(share)), share, accuracy: 0.001)
         }
     }
+
+    func testReadReportsConsumesMatchingInboxNotes() throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("aere-inbox-\(UUID().uuidString)", isDirectory: true)
+        let prevFolder = ProjectInbox.folderOverride
+        ProjectInbox.folderOverride = temp
+        ProjectSpaces.resetForTests()
+        let project = AereProjects.create(name: "Reports", icon: .stamp(.star, .ink), folders: [],
+                                          coordinator: nil, profileID: UUID())
+        let restartedProject = AereProjects.create(name: "Restarted", icon: .stamp(.star, .ink), folders: [],
+                                                   coordinator: nil, profileID: UUID())
+        defer {
+            ProjectSpaces.resetForTests()
+            ProjectInbox.flushNow()
+            ProjectInbox.folderOverride = prevFolder
+            if AereProjects.project(project.id) != nil { AereProjects.delete(project.id) }
+            if AereProjects.project(restartedProject.id) != nil { AereProjects.delete(restartedProject.id) }
+            try? FileManager.default.removeItem(at: temp)
+        }
+
+        let codex = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let t1 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        t1.projectSpaceID = project.id
+        t1.projectThreadNumber = 1
+        t1.rename("First")
+        let t2 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        t2.projectSpaceID = project.id
+        t2.projectThreadNumber = 2
+        t2.rename("Second")
+
+        ProjectSpaces.addReport(from: t1, text: "First report done.")
+        ProjectSpaces.addReport(from: t2, text: "Stuck waiting on API.", isStuck: true)
+        ProjectInbox.tellCoordinator(about: t2, what: "failed", text: "Process exited")
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: project.id).count, 3)
+
+        // Reading only the newest report removes only that report's pending notice.
+        let one = ProjectMCPTools.readReports(in: project.id, ["last": 1])
+        let oneText = ((one["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        XCTAssertTrue(oneText.contains("Stuck waiting on API."), oneText)
+        let afterOne = ProjectInbox.waitingNotes(in: project.id)
+        XCTAssertEqual(afterOne.count, 2, "\(afterOne)")
+        XCTAssertTrue(afterOne.contains { $0.contains("First report done.") })
+        XCTAssertTrue(afterOne.contains { $0.contains("failed. Outcome: Process exited") })
+
+        // Reading all reports clears the remaining report notice while keeping non-report notices.
+        _ = ProjectMCPTools.readReports(in: project.id, ["last": 10])
+        let afterAll = ProjectInbox.waitingNotes(in: project.id)
+        XCTAssertEqual(afterAll.count, 1, "\(afterAll)")
+        XCTAssertTrue(afterAll[0].contains("failed. Outcome: Process exited"), afterAll[0])
+
+        // Fallback matching after a relaunch (no in-memory reportNoteLines entry).
+        let t3 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        t3.projectSpaceID = restartedProject.id
+        t3.projectThreadNumber = 3
+        t3.rename("Restored")
+        let restored = ProjectSpaces.Report(chatKey: t3.projectKey, from: "Restored · Codex", text: "Restored summary.", at: Date())
+        ProjectSpaces.restoreReports([restored], in: restartedProject.id)
+        ProjectInbox.tellCoordinator(about: t3, what: "reported", text: "Restored summary.", reportID: nil)
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: restartedProject.id).count, 1)
+        _ = ProjectMCPTools.readReports(in: restartedProject.id, ["last": 1])
+        XCTAssertTrue(ProjectInbox.waitingNotes(in: restartedProject.id).isEmpty)
+    }
 }

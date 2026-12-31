@@ -1033,12 +1033,12 @@ enum ProjectCoordinator {
 
     /// A thread reported: a report card in the coordinator chat, and a short note for the coordinator agent. `isStuck`: it can't go
     /// on without help, which nobody should wait to hear.
-    static func reported(_ thread: AgentPaneChat, text: String, isStuck: Bool = false) {
+    static func reported(_ thread: AgentPaneChat, text: String, isStuck: Bool = false, reportID: UUID? = nil) {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
         let from = threadLabel(thread)
         ProjectInbox.post(AgentPaneCard(kind: isStuck ? .ended(thread: thread.projectKey, from: from, text: text, how: ProjectNoteLine.stuck)
                                             : .report(thread: thread.projectKey, from: from, text: text)), in: project)
-        ProjectInbox.tellCoordinator(about: thread, what: isStuck ? "is stuck" : "reported", text: text, isProblem: isStuck)
+        ProjectInbox.tellCoordinator(about: thread, what: isStuck ? "is stuck" : "reported", text: text, isProblem: isStuck, reportID: reportID)
         thread.appendCard(AgentPaneCard(kind: .reportedBack(at: Date())))
         ProjectInbox.noteAway(project, isStuck ? .failed : .reported, thread: thread, words: text)
     }

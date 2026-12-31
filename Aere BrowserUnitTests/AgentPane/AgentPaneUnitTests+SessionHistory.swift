@@ -172,4 +172,92 @@ extension AgentPaneUnitTests {
         await client.close()
         XCTAssertNil(AgentChatSessionParsing.cursor("3", after: []))
     }
+
+    func testProfileFilteringHelpersKeepProfilesSeparate() {
+        let profileA = UUID()
+        let profileB = UUID()
+        let space1 = UUID()
+        let projectA = AereProjects.create(name: "A", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: profileA)
+        let projectB = AereProjects.create(name: "B", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: profileB)
+        AgentChatProfiles.clear()
+        defer {
+            AgentChatProfiles.clear()
+            if AereProjects.project(projectA.id) != nil { AereProjects.delete(projectA.id) }
+            if AereProjects.project(projectB.id) != nil { AereProjects.delete(projectB.id) }
+        }
+
+        let codex = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let folder = FileManager.default.temporaryDirectory
+        func makeChat(profile: UUID?, project: UUID? = nil, resumeID: String? = nil, usedAt: Date = Date(), space: UUID? = nil) -> AgentPaneChat {
+            let chat = AgentPaneChat(choice: codex, resume: resumeID.map { AgentPaneResume(id: $0, cwd: nil, title: nil) },
+                                     workplace: .sameFolder(folder), isProjectChat: project != nil)
+            chat.profileID = profile
+            chat.projectSpaceID = project
+            chat.usedBefore = usedAt
+            chat.usedInSpace = space
+            return chat
+        }
+
+        let now = Date()
+        let plainA = makeChat(profile: profileA, resumeID: "pa", usedAt: now.addingTimeInterval(-10), space: space1)
+        let plainBNewer = makeChat(profile: profileB, resumeID: "pb", usedAt: now, space: space1)
+        let plainNil = makeChat(profile: nil, resumeID: "pn", usedAt: now.addingTimeInterval(-20), space: space1)
+        let projAChat = makeChat(profile: nil, project: projectA.id, resumeID: "pja", usedAt: now.addingTimeInterval(-5))
+        let projBChat = makeChat(profile: nil, project: projectB.id, resumeID: "pjb", usedAt: now.addingTimeInterval(5))
+        let emptyA = makeChat(profile: profileA)
+        let emptyB = makeChat(profile: profileB)
+        let emptyNil = makeChat(profile: nil)
+
+        // belongsToProfile
+        XCTAssertTrue(AgentPaneController.belongsToProfile(plainA, activeProfile: profileA))
+        XCTAssertFalse(AgentPaneController.belongsToProfile(plainBNewer, activeProfile: profileA))
+        XCTAssertTrue(AgentPaneController.belongsToProfile(plainNil, activeProfile: profileA))
+        XCTAssertTrue(AgentPaneController.belongsToProfile(projAChat, activeProfile: profileA))
+        XCTAssertFalse(AgentPaneController.belongsToProfile(projBChat, activeProfile: profileA))
+
+        // History filtering
+        AgentChatProfiles.set(profileB, of: "s-fact-b", kind: .codex)
+        XCTAssertTrue(AgentPaneController.belongsToHistoryProfile(
+            sessionID: "s-external", kind: .codex, activeProfile: profileA, savedProfiles: [:], projectProfiles: [:]
+        ), "CLI sessions created outside Aere stay visible")
+        XCTAssertTrue(AgentPaneController.belongsToHistoryProfile(
+            sessionID: "s-a", kind: .codex, activeProfile: profileA, savedProfiles: ["s-a": profileA], projectProfiles: [:]
+        ))
+        XCTAssertFalse(AgentPaneController.belongsToHistoryProfile(
+            sessionID: "s-saved-b", kind: .codex, activeProfile: profileA, savedProfiles: ["s-saved-b": profileB], projectProfiles: [:]
+        ))
+        XCTAssertFalse(AgentPaneController.belongsToHistoryProfile(
+            sessionID: "s-proj-b", kind: .codex, activeProfile: profileA, savedProfiles: [:], projectProfiles: ["s-proj-b": profileB]
+        ))
+        XCTAssertFalse(AgentPaneController.belongsToHistoryProfile(
+            sessionID: "s-live-b", kind: .codex, activeProfile: profileA, savedProfiles: [:], projectProfiles: [:], liveProfiles: ["s-live-b": profileB]
+        ))
+        XCTAssertFalse(AgentPaneController.belongsToHistoryProfile(
+            sessionID: "s-fact-b", kind: .codex, activeProfile: profileA, savedProfiles: [:], projectProfiles: [:]
+        ))
+
+        // lastUsedChat
+        XCTAssertTrue(AgentPaneController.lastUsedChat(in: [plainA, plainBNewer], activeProfile: profileA) === plainA)
+        XCTAssertNil(AgentPaneController.lastUsedChat(in: [plainBNewer], activeProfile: profileA))
+
+        // nextChat (related & project fallback)
+        XCTAssertNil(AgentPaneController.nextChat(after: plainA, at: 0, in: [plainBNewer], space: space1, activeProfile: profileA))
+        XCTAssertTrue(AgentPaneController.nextChat(after: projAChat, at: 0, in: [projBChat, plainA], space: nil, activeProfile: profileA) === plainA)
+        XCTAssertNil(AgentPaneController.nextChat(after: projAChat, at: 0, in: [projBChat], space: nil, activeProfile: profileA))
+
+        // giveBackTarget
+        XCTAssertTrue(AgentPaneController.giveBackTarget(before: plainBNewer, in: [plainBNewer, plainA], activeProfile: profileA) === plainA)
+        XCTAssertNil(AgentPaneController.giveBackTarget(before: plainBNewer, in: [plainBNewer], activeProfile: profileA))
+
+        // settleTargetAfterDelete
+        XCTAssertTrue(AgentPaneController.settleTargetAfterDelete(in: [plainA, plainBNewer], activeProfile: profileA) === plainA)
+        XCTAssertNil(AgentPaneController.settleTargetAfterDelete(in: [plainBNewer], activeProfile: profileA))
+
+        // shouldRestartEmptyBox
+        XCTAssertTrue(AgentPaneController.shouldRestartEmptyBox(emptyA, forProfile: profileB))
+        XCTAssertTrue(AgentPaneController.shouldRestartEmptyBox(emptyNil, forProfile: profileB))
+        XCTAssertFalse(AgentPaneController.shouldRestartEmptyBox(emptyB, forProfile: profileB))
+        XCTAssertFalse(AgentPaneController.shouldRestartEmptyBox(plainA, forProfile: profileB))
+        XCTAssertFalse(AgentPaneController.shouldRestartEmptyBox(makeChat(profile: profileA, project: projectA.id), forProfile: profileB))
+    }
 }

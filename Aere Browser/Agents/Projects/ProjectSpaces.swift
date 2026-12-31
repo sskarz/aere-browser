@@ -226,7 +226,14 @@ enum ProjectSpaces {
 
     /// (Agents redesign PR 3) Where a new thread of `project` works: its scratch folder (no folders), its one folder's
     /// own copy or the folder itself (`ownCopy` nil: the folder's mode), or a workbench holding all its folders.
-    static func workplaceSaying(for project: AereProject, ownCopy: Bool? = nil) async -> (place: AgentChatWorkplace, notice: String?) {
+    /// `allowFolderOverride`: false by default so callers such as `start_thread` cannot downgrade a folder configured
+    /// as `.ownCopy` to `.inPlace`; only an explicit choice by the person in the UI sets it to true.
+    static func workplaceSaying(for project: AereProject, ownCopy: Bool? = nil,
+                                allowFolderOverride: Bool = false) async -> (place: AgentChatWorkplace, notice: String?) {
+        func wantsOwnCopy(for folder: AereProject.Folder) -> Bool {
+            if folder.mode == .ownCopy && !allowFolderOverride { return true }
+            return ownCopy ?? (folder.mode == .ownCopy)
+        }
         switch project.folders.count {
         case 0:
             // (2026-12-18, thread safety) Each thread its own scratch folder, inside the project's (the coordinator's).
@@ -237,17 +244,17 @@ enum ProjectSpaces {
             guard AgentWorkplaceMemory.isFolder(folder.path) else {
                 return (.none, "\(folder.name) isn't there any more, so this thread has no folder. Change it in the project's Folders….")
             }
-            return await workplaceSaying(for: folder.url, ownCopy: ownCopy ?? (folder.mode == .ownCopy))
+            return await workplaceSaying(for: folder.url, ownCopy: wantsOwnCopy(for: folder))
         default:
             let present = project.folders.filter { AgentWorkplaceMemory.isFolder($0.path) }
             let missing = project.folders.count - present.count
             let notice = missing == 0 ? nil : missing == 1 ? "One of the project's folders isn't there any more, so this thread works without it."
                 : "\(missing) of the project's folders aren't there any more, so this thread works without them."
             if present.count == 1 {
-                return (await workplaceSaying(for: present[0].url, ownCopy: ownCopy ?? (present[0].mode == .ownCopy)).place, notice)
+                return (await workplaceSaying(for: present[0].url, ownCopy: wantsOwnCopy(for: present[0])).place, notice)
             }
             if present.isEmpty { return (.none, notice) }
-            let parts = present.map { AgentChatWorkplace.Part(folder: $0.url.standardizedFileURL, ownCopy: (ownCopy ?? ($0.mode == .ownCopy)) && $0.isGit) }
+            let parts = present.map { AgentChatWorkplace.Part(folder: $0.url.standardizedFileURL, ownCopy: wantsOwnCopy(for: $0) && $0.isGit) }
             return (.workbench(parts, project: project.name), notice)
         }
     }
@@ -359,11 +366,12 @@ enum ProjectSpaces {
         var list = reports[space] ?? []
         // (2026-12-16) Its card shows in the coordinator chat: with that chat on screen, the person has seen it.
         let seen = coordinator(in: space)?.isOnScreen() ?? false
-        list.append(Report(chatKey: chat.projectKey, from: "\(title(of: chat)) · \(chat.choice.displayName)", text: clean, at: Date(),
-                           isRead: seen))
+        let report = Report(chatKey: chat.projectKey, from: "\(title(of: chat)) · \(chat.choice.displayName)", text: clean, at: Date(),
+                            isRead: seen)
+        list.append(report)
         reports[space] = shortened(list)
         chat.reportedThisTurn = true
-        ProjectCoordinator.reported(chat, text: clean, isStuck: isStuck)
+        ProjectCoordinator.reported(chat, text: clean, isStuck: isStuck, reportID: report.id)
         ProjectInbox.saveSoon(space)
         changed()
     }
