@@ -1071,7 +1071,8 @@ test('interactive iframe keeps sandbox isolation and forwards wheel zoom and pan
   assert.equal(sandbox, 'allow-scripts', 'interactive iframe must never grant allow-same-origin');
 
   const rect = await lab.page.locator('.art iframe').boundingBox();
-  const padPt = [rect.x + rect.width * 0.75, rect.y + rect.height * 0.2];
+  // Inside .pad header band above #scroller (so wheel pan hits non-scrollable board area).
+  const padPt = [rect.x + rect.width * 0.75, rect.y + rect.height * 0.08];
   const worldBefore = await lab.js(([x, y]) => canvas.toWorld(x, y), padPt);
   const zoomBefore = await lab.js(() => canvas.zoom);
 

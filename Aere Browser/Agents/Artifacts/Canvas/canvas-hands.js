@@ -21,6 +21,7 @@
     if (!next || next.kind !== 'pan' || next.fromFrame || !next.isMoving) root.classList.remove('panning');
   };
   const hostPoint = (x, y) => ({ x, y, sx: x, sy: y, anchorX: x, anchorY: y, anchorSX: x, anchorSY: y, frameId: null });
+  const rootTouchPoint = (x, y) => ({ x, y, sx: x, sy: y, anchorX: x, anchorY: y, anchorSX: x, anchorSY: y, frameId: null, isRootTouch: true });
   const frameContactCount = (frameId) => {
     let n = 0;
     for (const c of fingers.values()) if (c.frameId === frameId) n++;
@@ -55,17 +56,20 @@
     const [px, py] = [drag.mid[0] - box.left, drag.mid[1] - box.top], [nx, ny] = [(a.x + b.x) / 2 - box.left, (a.y + b.y) / 2 - box.top];
     return it.setView(nx - (px - drag.from[0]) * by, ny - (py - drag.from[1]) * by, zoom);
   };
-  const syncPinch = () => {
+  const syncPinch = (preferredPair = null) => {
     if (fingers.size < 2) {
       if (drag?.kind === 'pinch') setDrag(null);
       notifyPinchFrames();
       return;
     }
     const keys = [...fingers.keys()];
-    const hasPair = drag?.kind === 'pinch' && drag.pair && fingers.has(drag.pair[0]) && fingers.has(drag.pair[1]);
+    const hasPreferred = preferredPair && preferredPair.length === 2 && fingers.has(preferredPair[0]) && fingers.has(preferredPair[1]);
+    const hasPair = hasPreferred
+      ? (drag?.kind === 'pinch' && drag.pair && drag.pair[0] === preferredPair[0] && drag.pair[1] === preferredPair[1])
+      : (drag?.kind === 'pinch' && drag.pair && fingers.has(drag.pair[0]) && fingers.has(drag.pair[1]));
     if (!hasPair) {
       if (drag?.kind === 'move' && it.step) it.cancel();
-      const [k1, k2] = [keys[0], keys[1]];
+      const [k1, k2] = hasPreferred ? preferredPair : [keys[0], keys[1]];
       const a = fingers.get(k1), b = fingers.get(k2);
       setDrag({ kind: 'pinch', pair: [k1, k2], far: 0, isMoving: true, gap: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid: [(a.x + b.x) / 2, (a.y + b.y) / 2], from: [it.x, it.y, it.zoom] });
       notifyPinchFrames();
@@ -208,6 +212,42 @@
   };
   root.addEventListener('pointerup', (event) => finish(event, false));
   root.addEventListener('pointercancel', (event) => finish(event, true));
+
+  // When finger 1 lands on the blank canvas and finger 2 lands on an interactive <iframe>, browsers deliver
+  // finger 2's TouchEvents to the parent document (targeting the <iframe> element) without a second pointerdown.
+  const syncRootTouches = (event) => {
+    if (event.target.closest?.('.ui')) return;
+    if (event.touches.length < 2) return;
+    if (event.cancelable) event.preventDefault();
+    for (const [key] of [...fingers]) if (typeof key === 'number') fingers.delete(key);
+    const liveKeys = [];
+    for (let i = 0; i < event.touches.length && i < MAX_TOTAL_CONTACTS; i++) {
+      const t = event.touches[i];
+      const key = `t:${t.identifier}`;
+      fingers.set(key, rootTouchPoint(t.clientX, t.clientY));
+      liveKeys.push(key);
+    }
+    syncPinch(liveKeys.slice(0, 2));
+  };
+  const endRootTouches = (event) => {
+    let changed = false;
+    for (let i = 0; i < event.changedTouches.length; i++) {
+      if (fingers.delete(`t:${event.changedTouches[i].identifier}`)) changed = true;
+    }
+    if (!event.touches.length) {
+      for (const [key, contact] of [...fingers]) if (contact.isRootTouch) { fingers.delete(key); changed = true; }
+      if (event.target?.tagName === 'IFRAME') {
+        for (const [id, part] of it.pages) {
+          if (part.page.view === event.target) { clearFrameFingers(id); changed = true; break; }
+        }
+      }
+    }
+    if (changed && drag?.kind === 'pinch') syncPinch();
+  };
+  root.addEventListener('touchstart', syncRootTouches, { passive: false });
+  root.addEventListener('touchmove', syncRootTouches, { passive: false });
+  root.addEventListener('touchend', endRootTouches, { passive: true });
+  root.addEventListener('touchcancel', endRootTouches, { passive: true });
 
   /// Pressed twice: words are typed over, a note too, and a group opens to the thing pressed.
   const twice = (x, y, hit) => {
@@ -570,7 +610,7 @@
     isSpace = false;
     gestureOwner = null;
     root.classList.remove('space');
-    for (const [key, contact] of [...fingers]) if (contact.frameId !== null) fingers.delete(key);
+    for (const [key, contact] of [...fingers]) if (contact.frameId !== null || contact.isRootTouch) fingers.delete(key);
     for (const frameId of [...pinchedFrames]) { pinchedFrames.delete(frameId); it.pages.get(frameId)?.page?.setPinch?.(false); }
     if (drag?.kind === 'pinch' || drag?.fromFrame) setDrag(null);
     it.flush();
