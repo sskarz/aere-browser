@@ -107,27 +107,27 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     init(request: AgentChatPermissionRequest, agentName: String, cwd: String? = nil, alwaysInProject: String? = nil) {
         self.request = request
         alwaysInProjectLabel = alwaysInProject
-        planView = request.question == nil ? request.toolCall.plan.map {
-            AgentPaneApprovalPlanView(plan: $0, rest: AgentPanePlanText.rest(request.toolCall))
-        } : nil
-        super.init(frame: .zero)
-        // (Question card) `AgentPaneQuestionCard` draws a question.
-        guard request.question == nil else { return }
-        if request.isHeld {
-            showHeld(agentName: agentName, cwd: cwd)
-            return
-        }
-        if let machine = request.machine {
-            showMachine(machine)
-            return
-        }
-        // Enforce independent byte limits on title, detail, input, and plan BEFORE any legacy parsing.
+        // Enforce independent byte limits on title, detail, input, and plan BEFORE any legacy parsing or plan view creation.
         let limits = PermissionDetailFormatter.Limits.default
         let titleTooLarge = request.toolCall.title.utf8.count > limits.maxInputBytes
         let detailTooLarge = (request.toolCall.detail ?? "").utf8.count > limits.maxInputBytes
         let inputTooLarge = (request.toolCall.input ?? "").utf8.count > limits.maxInputBytes
         let planTooLarge = (request.toolCall.plan ?? "").utf8.count > limits.maxInputBytes
         let anySourceTooLarge = titleTooLarge || detailTooLarge || inputTooLarge || planTooLarge
+        planView = (request.question == nil && !request.isHeld && request.machine == nil && !anySourceTooLarge)
+            ? request.toolCall.plan.map { AgentPaneApprovalPlanView(plan: $0, rest: AgentPanePlanText.rest(request.toolCall)) }
+            : nil
+        super.init(frame: .zero)
+        // (Question card) `AgentPaneQuestionCard` draws a question.
+        guard request.question == nil else { return }
+        if request.isHeld {
+            showHeld(agentName: agentName, cwd: cwd, anySourceTooLarge: anySourceTooLarge, limits: limits)
+            return
+        }
+        if let machine = request.machine {
+            showMachine(machine)
+            return
+        }
 
         if !anySourceTooLarge, let grantLines = AgentPanePermissionText.permissionGrantLines(request.toolCall) {
             showPermissionGrant(agentName: agentName, lines: grantLines)
@@ -143,7 +143,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             maxOutputScalars: 4_000,
             maxInputBytes: limits.maxInputBytes
         )
-        let sourceDetail = planView != nil ? "" : (request.toolCall.input ?? request.toolCall.detail ?? "")
+        let sourceDetail = planView != nil ? "" : (request.toolCall.input ?? request.toolCall.detail ?? request.toolCall.plan ?? "")
         let boundedDetail = PermissionDetailFormatter.sanitizeBounded(
             sourceDetail,
             preserveNewlines: true,
@@ -174,7 +174,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         // (Play-test) What doesn't fit ends in "…", so it shows that there is more (the scrollable Original inspector has all of it).
         [titleLabel, detailLabel].forEach { $0.cell?.truncatesLastVisibleLine = true }
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
-        if planView == nil, let rich = AgentPanePermissionText.richDetail(for: request.toolCall, cwd: cwd, limits: limits) {
+        if planView == nil, let rich = AgentPanePermissionText.richDetail(for: request.toolCall, cwd: cwd, limits: limits, compactDetail: shown.detail) {
             isDisplayIncomplete = anySourceTooLarge || rich.isIncomplete || boundedTitle.wasTruncated || boundedDetail.wasTruncated
             detailIsProse = false
             let renderedText = NSMutableAttributedString(attributedString: rich.attributed)
@@ -225,7 +225,12 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             addButtons()
             return
         }
-        isDisplayIncomplete = (planView == nil && (anySourceTooLarge || boundedDetail.wasTruncated || boundedTitle.wasTruncated))
+        isDisplayIncomplete = anySourceTooLarge || boundedDetail.wasTruncated || boundedTitle.wasTruncated
+        if isDisplayIncomplete && !detailLabel.stringValue.contains("can’t be allowed here") {
+            let notice = "There is more to it than Aere can show, so it can’t be allowed here."
+            detailLabel.stringValue = detailLabel.stringValue.isEmpty ? notice : detailLabel.stringValue + "\n" + notice
+            detailLabel.isHidden = false
+        }
         detailLabel.toolTip = boundedDetail.text.isEmpty ? shown.detail : boundedDetail.text
         [titleLabel, detailLabel].forEach(addSubview)
         if let planView { addSubview(planView) }
@@ -233,8 +238,42 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     }
 
     /// (2026-12-27) What the agent's own reviewer refused (`AgentChatHeld`): what it was, all of it, and the reviewer's reason.
-    private func showHeld(agentName: String, cwd: String?) {
+    private func showHeld(agentName: String, cwd: String?, anySourceTooLarge: Bool, limits: PermissionDetailFormatter.Limits) {
         let call = request.toolCall, title = "\(agentName) held this back"
+        let boundedTitle = PermissionDetailFormatter.sanitizeBounded(
+            call.title,
+            preserveNewlines: false,
+            maxOutputScalars: 4_000,
+            maxInputBytes: limits.maxInputBytes
+        )
+        if anySourceTooLarge {
+            let boundedSource = PermissionDetailFormatter.sanitizeBounded(
+                call.input ?? call.detail ?? call.plan ?? "",
+                preserveNewlines: true,
+                maxOutputScalars: limits.maxOutputChars,
+                maxInputBytes: limits.maxInputBytes
+            )
+            isDisplayIncomplete = true
+            ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
+            setAccessibilityValue(boundedTitle.text)
+            titleLabel.stringValue = title
+            titleLabel.font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
+            titleLabel.textColor = AereTheme.Swatch.ink.nsColor
+            let words = NSMutableAttributedString(string: boundedSource.text, attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: AereTheme.Swatch.ink.nsColor,
+            ])
+            words.append(NSAttributedString(string: (words.length > 0 ? "\n" : "") + "There is more to it than Aere can show, so it can’t be allowed here.", attributes: [
+                .font: AereTheme.nsBodyFont(size: 13), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+            ]))
+            detailLabel.attributedStringValue = words
+            detailLabel.maximumNumberOfLines = Self.mostLines
+            detailLabel.cell?.truncatesLastVisibleLine = true
+            heldWords = words
+            detailLabel.toolTip = boundedSource.text
+            [titleLabel, detailLabel].forEach(addSubview)
+            addButtons()
+            return
+        }
         // (Without a reason `detail` is what it would send.)
         let what = AgentPanePermissionText.held(call, cwd: cwd), why = AgentPanePermissionText.strictJSONObject(call.detail ?? "") == nil ? call.detail : nil
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
@@ -1164,7 +1203,8 @@ enum AgentPanePermissionText {
     static func richDetail(
         for call: AgentChatToolCall,
         cwd: String? = nil,
-        limits: PermissionDetailFormatter.Limits = .default
+        limits: PermissionDetailFormatter.Limits = .default,
+        compactDetail: String? = nil
     ) -> (attributed: NSAttributedString, tooltip: String, isIncomplete: Bool)? {
         let formatted = PermissionDetailFormatter.formatToolCall(
             title: call.title,
@@ -1180,6 +1220,9 @@ enum AgentPanePermissionText {
         let isIncomplete = !formatted.isComplete || !renderedAggregate.isComplete
         let rawSource = call.input ?? call.detail ?? call.title
         let boundedRaw = PermissionDetailFormatter.sanitizeBounded(rawSource, preserveNewlines: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
+        let hasDistinctInput = call.input != nil && call.input != call.detail
+        let compactWasClipped = compactDetail.map { $0.count >= 240 || $0.hasSuffix("…") } ?? false
+        let rawHasEdgeWhitespace = rawSource.trimmingCharacters(in: .whitespacesAndNewlines) != rawSource
         let shouldShowRich: Bool
         switch formatted.kind {
         case .aereMCP, .mcpEnvelope:
@@ -1187,21 +1230,41 @@ enum AgentPanePermissionText {
         case .shell:
             if let shell = formatted.shell {
                 let rawShellText = shell.renderedText()
+                let compactOmitsShell = compactDetail.map { !$0.contains(rawShellText) } ?? false
                 shouldShowRich = isIncomplete || shell.isUncertain || shell.lines.count > 1 || !formatted.fields.isEmpty || !formatted.warnings.isEmpty
                     || rawSource.contains("\\") || rawShellText != rawSource
+                    || rawHasEdgeWhitespace || hasDistinctInput || compactWasClipped || compactOmitsShell
                     || (shell.lines.first?.text.count ?? 0) > 60
             } else {
                 shouldShowRich = isIncomplete
             }
         case .json:
+            let compactOmitsField = compactDetail.map { compact in
+                formatted.fields.contains { field in
+                    field.value.contains("\n")
+                        || !compact.contains(field.value)
+                        || (field.rawKey.map { !compact.contains($0) } ?? false)
+                }
+            } ?? false
             shouldShowRich = isIncomplete
                 || formatted.fields.contains(where: \.isMultiline)
                 || formatted.fields.count > 2
                 || rawSource.contains("\\")
                 || boundedRaw.text != rawSource
+                || rawHasEdgeWhitespace || hasDistinctInput || compactWasClipped || compactOmitsField
+                || rawSource.utf8.count > 200
                 || !formatted.warnings.isEmpty
         case .empty, .plain:
-            shouldShowRich = isIncomplete || rawSource.contains("\\") || boundedRaw.text != rawSource || !formatted.warnings.isEmpty
+            let compactOmitsField = compactDetail.map { compact in
+                formatted.fields.contains { field in
+                    field.value.contains("\n") || !compact.contains(field.value)
+                }
+            } ?? false
+            shouldShowRich = isIncomplete
+                || rawSource.contains("\\")
+                || boundedRaw.text != rawSource
+                || rawHasEdgeWhitespace || hasDistinctInput || compactWasClipped || compactOmitsField
+                || !formatted.warnings.isEmpty
         }
         guard shouldShowRich else { return nil }
         let attributed = attributedDetail(formatted)

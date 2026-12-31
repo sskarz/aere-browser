@@ -92,4 +92,86 @@ final class PermissionFormattingMacUnitTests: AereUnitTestCase {
         XCTAssertFalse(card.buttons.contains { $0.option.kind.hasPrefix("allow") }, "display-clipped payload must withhold Allow")
         XCTAssertTrue(card.buttons.contains { $0.option.kind == "reject_once" })
     }
+
+    func testOversizedPlanAndHeldCardsBoundBeforeLegacyParsingAndWithholdAllow() {
+        let oversized = String(repeating: "p", count: PermissionDetailFormatter.Limits.default.maxInputBytes + 32)
+        var planCall = AgentChatToolCall(
+            id: "plan-ov",
+            title: "Approve Plan",
+            kind: "switch_mode",
+            status: .pending,
+            detail: #"{"note":""# + oversized + #""}"#
+        )
+        planCall.plan = "# Plan\n\n1. Safe step"
+        let planCard = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "pp1", toolCall: planCall, options: options), agentName: "Claude Code")
+        planCard.frame = planCard.frame(over: NSRect(x: 0, y: 0, width: 420, height: 480))
+        planCard.layoutSubtreeIfNeeded()
+        XCTAssertNil(planCard.planView, "oversized plan detail must skip unbounded plan view creation")
+        XCTAssertFalse(planCard.buttons.contains { $0.option.kind.hasPrefix("allow") })
+        XCTAssertTrue(planCard.buttons.contains { $0.option.kind == "reject_once" })
+        XCTAssertTrue(planCard.detailDisplayedText.contains("can’t be allowed here"), planCard.detailDisplayedText)
+
+        var bigPlanOnly = AgentChatToolCall(id: "plan-ov2", title: "Approve Plan", kind: "switch_mode", status: .pending, detail: "{}")
+        bigPlanOnly.plan = oversized
+        let bigPlanCard = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "pp2", toolCall: bigPlanOnly, options: options), agentName: "Claude Code")
+        bigPlanCard.frame = bigPlanCard.frame(over: NSRect(x: 0, y: 0, width: 420, height: 480))
+        bigPlanCard.layoutSubtreeIfNeeded()
+        XCTAssertNil(bigPlanCard.planView)
+        XCTAssertFalse(bigPlanCard.buttons.contains { $0.option.kind.hasPrefix("allow") })
+        XCTAssertTrue(bigPlanCard.buttons.contains { $0.option.kind == "reject_once" })
+
+        var bigTitlePlan = AgentChatToolCall(id: "plan-ov3", title: String(repeating: "t", count: 5_000), kind: "switch_mode", status: .pending, detail: "{}")
+        bigTitlePlan.plan = "# Small plan"
+        let bigTitlePlanCard = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "pp3", toolCall: bigTitlePlan, options: options), agentName: "Claude Code")
+        bigTitlePlanCard.frame = bigTitlePlanCard.frame(over: NSRect(x: 0, y: 0, width: 420, height: 480))
+        bigTitlePlanCard.layoutSubtreeIfNeeded()
+        XCTAssertFalse(bigTitlePlanCard.buttons.contains { $0.option.kind.hasPrefix("allow") }, "truncated plan title must withhold Allow even when planView exists")
+        XCTAssertTrue(bigTitlePlanCard.buttons.contains { $0.option.kind == "reject_once" })
+
+        let heldCall = AgentChatToolCall(
+            id: "held-ov",
+            title: "Run command",
+            kind: "execute",
+            status: .pending,
+            detail: String(repeating: " ", count: PermissionDetailFormatter.Limits.default.maxInputBytes + 32) + "{}"
+        )
+        var heldRequest = AgentChatPermissionRequest(id: "ph1", toolCall: heldCall, options: options)
+        heldRequest.isHeld = true
+        let heldCard = AgentPanePermissionCard(
+            request: heldRequest,
+            agentName: "Codex"
+        )
+        heldCard.frame = heldCard.frame(over: NSRect(x: 0, y: 0, width: 420, height: 480))
+        heldCard.layoutSubtreeIfNeeded()
+        XCTAssertFalse(heldCard.buttons.contains { $0.option.kind.hasPrefix("allow") })
+        XCTAssertTrue(heldCard.buttons.contains { $0.option.kind == "reject_once" })
+        XCTAssertTrue(heldCard.detailDisplayedText.contains("can’t be allowed here"), heldCard.detailDisplayedText)
+    }
+
+    func testLongSingleFieldJSONAndTrailingWhitespacePathUseScrollableInspector() {
+        let longNote = String(repeating: "x", count: 320)
+        let jsonDetail = #"{"note":""# + longNote + #""}"#
+        let jsonCall = AgentChatToolCall(id: "lf1", title: "SaveNote", kind: "other", status: .pending, detail: jsonDetail)
+        let jsonCard = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "pj1", toolCall: jsonCall, options: options), agentName: "Codex")
+        jsonCard.frame = jsonCard.frame(over: NSRect(x: 0, y: 0, width: 420, height: 480))
+        jsonCard.layoutSubtreeIfNeeded()
+        XCTAssertEqual(jsonCard.detailMaximumNumberOfLines, 0, "long single-field JSON must use scrollable view instead of 240-char compact summary")
+        XCTAssertTrue(jsonCard.detailDisplayedText.contains(longNote), jsonCard.detailDisplayedText)
+        let jsonToggle = jsonCard.rawToggleButton
+        XCTAssertNotNil(jsonToggle)
+        jsonCard.toggleOriginalPressed()
+        XCTAssertEqual(jsonCard.detailDisplayedText, jsonDetail)
+
+        let pathDetail = "/tmp/file.txt "
+        let pathCall = AgentChatToolCall(id: "tp1", title: "Read file", kind: "read", status: .pending, detail: pathDetail)
+        let pathCard = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "pp-ws", toolCall: pathCall, options: options), agentName: "Codex")
+        pathCard.frame = pathCard.frame(over: NSRect(x: 0, y: 0, width: 420, height: 480))
+        pathCard.layoutSubtreeIfNeeded()
+        XCTAssertEqual(pathCard.detailMaximumNumberOfLines, 0, "plain path with trailing whitespace must use scrollable inspector")
+        XCTAssertTrue(pathCard.detailDisplayedText.hasSuffix(pathDetail), "trailing whitespace must be preserved: \(String(reflecting: pathCard.detailDisplayedText))")
+        let pathToggle = pathCard.rawToggleButton
+        XCTAssertNotNil(pathToggle)
+        pathCard.toggleOriginalPressed()
+        XCTAssertEqual(pathCard.detailDisplayedText, pathDetail)
+    }
 }

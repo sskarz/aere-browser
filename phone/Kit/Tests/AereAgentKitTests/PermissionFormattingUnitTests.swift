@@ -337,6 +337,13 @@ final class PermissionFormattingUnitTests: XCTestCase {
         let shellDetail = PermissionDetailFormatter.formatToolCall(title: "Run", kind: "execute", detail: "echo hi \\\n")
         XCTAssertEqual(shellDetail.shell?.lines.map(\.text), ["echo hi \\", ""])
 
+        // Whitespace-only shell source must be preserved instead of replaced by the title.
+        let whitespaceShell = PermissionDetailFormatter.formatToolCall(title: "Run command", kind: "execute", detail: "   \t\n")
+        XCTAssertEqual(whitespaceShell.kind, .shell)
+        XCTAssertEqual(whitespaceShell.shell?.lines.map(\.text), ["   ⟨U+0009⟩", ""])
+        let absentShell = PermissionDetailFormatter.formatToolCall(title: "Run command", kind: "execute", detail: nil)
+        XCTAssertEqual(absentShell.shell?.lines.map(\.text), ["Run command"])
+
         // formatJSON checks maxInputBytes before trimming/scanning.
         let tinyLimits = PermissionDetailFormatter.Limits(maxInputBytes: 32, maxOutputChars: 64)
         let padded = String(repeating: " ", count: 64) + "{}"

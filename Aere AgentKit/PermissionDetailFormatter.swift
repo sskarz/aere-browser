@@ -644,8 +644,9 @@ nonisolated public enum PermissionDetailFormatter {
                 return formatParsedJSON(parsed, kind: .json, limits: limits)
             }
             // Preserve exact untrimmed source whitespace/newlines/tabs for non-JSON shell commands.
-            let commandText = raw.isEmpty ? title : sourceRaw
-            if commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && commandText.isEmpty {
+            // Fall back to title only when the original source itself is absent/empty.
+            let commandText = sourceRaw.isEmpty ? title : sourceRaw
+            if commandText.isEmpty {
                 return FormattedDetail(kind: .empty)
             }
             let shell = formatShell(commandText, limits: limits)
