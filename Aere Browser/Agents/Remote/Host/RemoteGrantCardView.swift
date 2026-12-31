@@ -192,9 +192,11 @@ final class RemoteGrantPicker: FlippedDrawnView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let ring = NSRect(x: start, y: 0, width: bounds.width - start, height: bounds.height)
-        ctx.addPath(ScribblePen.roughRoundedRect(ring.insetBy(dx: 1, dy: 1), radius: 9, seed: AereTheme.seed(for: "aere.remoteGrant.\(kind.rawValue)"), wobble: 0.4, outline: true).cgPath)
+        let faceRect = ring.insetBy(dx: 1, dy: 1)
+        guard ScribblePen.isFiniteRect(faceRect), faceRect.width > 1, faceRect.height > 1,
+              let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.addPath(ScribblePen.roughRoundedRect(faceRect, radius: 9, seed: AereTheme.seed(for: "aere.remoteGrant.\(kind.rawValue)"), wobble: 0.4, outline: true).cgPath)
         ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
         ctx.setLineWidth(AereTheme.hairline)
         ctx.strokePath()

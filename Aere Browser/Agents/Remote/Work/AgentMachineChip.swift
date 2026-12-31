@@ -96,9 +96,10 @@ final class AgentMachineChip: FlippedDrawnView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let faceRect = bounds.insetBy(dx: 1, dy: 1)
+        guard ScribblePen.isFiniteRect(faceRect), let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let face = CGPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), cornerWidth: 11, cornerHeight: 11, transform: nil)
+        let face = CGPath(roundedRect: faceRect, cornerWidth: 11, cornerHeight: 11, transform: nil)
         ScribbleFlat.fill(ctx, face, isHovered ? .hover : .card, dark: dark)
         ScribbleFlat.stroke(ctx, face, .inkFaint, width: 1.3, dark: dark)
     }

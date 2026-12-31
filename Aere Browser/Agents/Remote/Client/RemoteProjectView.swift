@@ -963,9 +963,10 @@ final class RemoteMachineChip: FlippedDrawnView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard bounds.width > 30, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let faceRect = bounds.insetBy(dx: 1, dy: 1)
+        guard bounds.width > 30, ScribblePen.isFiniteRect(faceRect), let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let face = CGPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), cornerWidth: 12, cornerHeight: 12, transform: nil)
+        let face = CGPath(roundedRect: faceRect, cornerWidth: 12, cornerHeight: 12, transform: nil)
         ScribbleFlat.fill(ctx, face, .card, dark: dark)
         ScribbleFlat.stroke(ctx, face, .inkFaint, width: 1.3, dark: dark)
     }

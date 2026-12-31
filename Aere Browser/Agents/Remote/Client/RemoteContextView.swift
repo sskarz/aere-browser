@@ -390,7 +390,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextViewDelegate {
     private func kitIcon(_ picture: RemoteKitPicture?, link: RemoteMachineLink) -> NSView? {
         guard let picture else { return nil }
         if let key = picture.key, let found = link.kitPictures[key] {
-            let imageView = NSImageView(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
+            let imageView = RemoteKitImageView(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
             imageView.image = found.image
             imageView.imageScaling = .scaleProportionallyUpOrDown
             return imageView
@@ -508,7 +508,8 @@ private final class RemoteInstructionsBlock: FlippedDrawnView, SettingsMeasured 
 
     override func layout() {
         super.layout()
-        scroll.frame = bounds.insetBy(dx: 4, dy: 4)
+        let frame = bounds.insetBy(dx: 4, dy: 4)
+        scroll.frame = frame.isNull || frame.isEmpty ? .zero : frame
         textView.frame.size.width = scroll.contentSize.width
     }
 }
@@ -546,17 +547,23 @@ private final class RemoteSwitchToggle: ScribbleToggle {
     @objc private func flipped() { onToggle(isOn) }
 }
 
-private final class RemoteGlyphIconView: FlippedDrawnView {
+private final class RemoteKitImageView: NSImageView {
+    override var intrinsicContentSize: NSSize { NSSize(width: 22, height: 22) }
+}
+
+final class RemoteGlyphIconView: FlippedDrawnView {
     private let glyph: ScribbleGlyph
     init(_ glyph: ScribbleGlyph) {
         self.glyph = glyph
         super.init(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    override var intrinsicContentSize: NSSize { NSSize(width: 20, height: 20) }
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let inset = bounds.insetBy(dx: 2, dy: 2)
+        guard ScribblePen.isFiniteRect(inset), let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ctx.addPath(glyph.path(in: bounds.insetBy(dx: 2, dy: 2), seed: AereTheme.seed(for: glyph.rawValue)))
+        ctx.addPath(glyph.path(in: inset, seed: AereTheme.seed(for: glyph.rawValue)))
         ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
         ctx.setLineWidth(1.4)
         ctx.setLineCap(.round)

@@ -145,9 +145,10 @@ final class RemotePlaceTile: FlippedDrawnView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let faceRect = bounds.insetBy(dx: 1, dy: 1)
+        guard ScribblePen.isFiniteRect(faceRect), let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let face = CGPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), cornerWidth: 10, cornerHeight: 10, transform: nil)
+        let face = CGPath(roundedRect: faceRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
         if isChosen || isHovering { ScribbleFlat.fill(ctx, face, .rowPicked, dark: dark) }
         ScribbleFlat.stroke(ctx, face, isChosen ? .ink : .inkFaint, width: isChosen ? AereTheme.line : 1.2, dark: dark)
     }

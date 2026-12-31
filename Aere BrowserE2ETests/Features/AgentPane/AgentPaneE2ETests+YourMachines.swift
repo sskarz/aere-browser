@@ -4219,4 +4219,62 @@ extension AgentPaneE2ETests {
         let previewBytes = try Data(contentsOf: previewURL)
         XCTAssertEqual(previewBytes, png, "downloaded Quick Look preview bytes match host PNG")
     }
+
+    /// (Issue #523) Opening a remote project's Context tab in a real Dev app window lays out and draws leading
+    /// `RemoteGlyphIconView` icons at 20 × 20 instead of collapsing to invalid bounds and trapping in `ScribblePen`.
+    func testRemoteContextTabOpensAndDrawsIconsWithoutCrashing() async throws {
+        let (_, controller, window, space, _, _) = try await machinesRig(hasCodex: true)
+        let (machine, link) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id)
+        window.setContentSize(NSSize(width: 1200, height: 760))
+        window.layoutIfNeeded()
+
+        let page = controller.remotePage
+        // Press the real Context tab in the remote project header and let the initial host fetch settle.
+        XCTAssertTrue(page.contextTab.accessibilityPerformPress())
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        XCTAssertEqual(page.panelTab, .context)
+        XCTAssertFalse(page.contextView.isHidden)
+        _ = await waitUntil(timeout: 5) { link.projectSettings[space] != nil }
+
+        // Seed representative parts + agentItems covering every RemoteKitPicture.Drawing case and post settingsDidChange.
+        let settings = RemoteProjectSettings(
+            instructions: "Keep fixes minimal.",
+            most: 4_000,
+            models: [],
+            folders: [RemoteProjectSettings.Folder(path: "/Users/test/aere", name: "aere", line: "~/aere", ownCopy: true)],
+            parts: [
+                RemoteProjectSettings.Part(id: "skill.1", kind: "skill", name: "Reader Skill", line: "Skill", picture: RemoteKitPicture(.skill)),
+                RemoteProjectSettings.Part(id: "cmd.1", kind: "command", name: "Terminal Tool", line: "Command", picture: RemoteKitPicture(.command)),
+                RemoteProjectSettings.Part(id: "helper.1", kind: "helper", name: "Helper Agent", line: "Helper", picture: RemoteKitPicture(.helper)),
+                RemoteProjectSettings.Part(id: "plug.1", kind: "tool", name: "Plug Tool", line: "Tool", picture: RemoteKitPicture(.plug)),
+                RemoteProjectSettings.Part(id: "letter.1", kind: "tool", name: "Letter Tool", line: "Tool", picture: RemoteKitPicture(.letter)),
+            ],
+            allowed: [],
+            agentItems: [
+                RemoteProjectSettings.AgentItem(id: "agent.skill", group: .skill, name: "Shared Skill", picture: RemoteKitPicture(.skill), agents: ["claude"]),
+            ]
+        )
+        link.seedProjectSettingsForTesting(project: space, name: "Aere", settings: settings)
+        NotificationCenter.default.post(name: RemoteMachineLink.settingsDidChange, object: link, userInfo: ["project": space])
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+
+        func collectGlyphIcons(in view: NSView) -> [RemoteGlyphIconView] {
+            var found: [RemoteGlyphIconView] = []
+            if let icon = view as? RemoteGlyphIconView { found.append(icon) }
+            for child in view.subviews { found.append(contentsOf: collectGlyphIcons(in: child)) }
+            return found
+        }
+        let icons = collectGlyphIcons(in: page.contextView)
+        XCTAssertEqual(icons.count, 6)
+        for icon in icons {
+            XCTAssertEqual(icon.frame.size, NSSize(width: 20, height: 20))
+            XCTAssertFalse(icon.bounds.insetBy(dx: 2, dy: 2).isNull)
+        }
+        // Also verify real AppKit caching display of the Context view succeeds cleanly.
+        let rep = try XCTUnwrap(page.contextView.bitmapImageRepForCachingDisplay(in: page.contextView.bounds))
+        page.contextView.cacheDisplay(in: page.contextView.bounds, to: rep)
+    }
 }
