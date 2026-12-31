@@ -60,6 +60,7 @@ private struct NeedCard: View {
     var isNo = false
     @State private var picked: String?
     @State private var problem: String?
+    @State private var clamp = AgentQuestionText.ClampState()
     /// What came up under a finger isn't answered by it.
     @State private var isReady = false
     /// It stays on the card while that is ticked and goes.
@@ -68,6 +69,19 @@ private struct NeedCard: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var newest: RemoteAsk? { link.chats[need.id]?.state.ask }
+    private var linkedArtifact: AgentQuestionArtifact? {
+        guard let question = ask?.question else { return nil }
+        let fallbackID = AgentQuestionReferences.sameTurnArtifactID(in: link.chats[need.id]?.entries ?? [])
+        return AgentQuestionReferences.linkedArtifact(for: question, in: link.artifacts(of: need.projectID), fallbackID: fallbackID)
+    }
+    private var threadFooterTitle: String? {
+        guard need.isQuestion, ask?.question != nil else { return nil }
+        let parts = [need.thread.label, need.thread.title].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+    private var compactQuestionText: String {
+        AgentQuestionText.compact(ask?.question?.text ?? (need.thread.line.isEmpty ? need.thread.title : need.thread.line))
+    }
 
     /// Few and short, and nothing else to say about them.
     private var choices: [(id: String, choice: AgentChatQuestion.Choice)] {
@@ -90,13 +104,38 @@ private struct NeedCard: View {
                             if let since = need.thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.small).soft() }.opacity(isTicked ? 0 : 1) }
                         }
                     }
-                    title.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                    if ask?.question == nil {
+                        title.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.pressRow)
             .accessibilityHint(need.isQuestion ? "Shows exactly what it asks" : "Opens its chat")
+            if ask?.question != nil {
+                ClampedQuestionText(
+                    text: compactQuestionText,
+                    font: .headline,
+                    toggleFont: .caption.weight(.bold),
+                    resetID: ask?.id,
+                    onTextTap: { app.open(need) },
+                    clamp: $clamp
+                )
+                .padding(.top, 9)
+            }
+            if let linkedArtifact {
+                QuestionArtifactChip(artifact: linkedArtifact) {
+                    app.open(artifact: linkedArtifact.id, in: need.id, of: need.projectID, on: need.mac)
+                }
+                .padding(.top, 10)
+            }
             answers.padding(.top, 13)
+            if let threadFooterTitle {
+                QuestionThreadFooter(threadTitle: threadFooterTitle) {
+                    app.show([need.project.map { app.page(of: need.thread.id, in: $0, on: need.mac) } ?? .chat(mac: need.mac, project: need.projectID, need.thread.id)])
+                }
+                .padding(.top, 10)
+            }
             if let problem { Text(problem).font(.subheadline).foregroundStyle(Color.signal).padding(.top, 10) }
         }
         .padding(EdgeInsets(top: 13, leading: 14, bottom: 14, trailing: 14))
@@ -120,6 +159,7 @@ private struct NeedCard: View {
             if let newest { ask = newest }
         }
         .animation(.fade, value: ask?.id)
+        .onChange(of: ask?.id) { clamp = AgentQuestionText.ClampState() }
         .task(id: ask?.id) {
             isReady = false
             try? await Task.sleep(for: .milliseconds(500))
@@ -138,8 +178,10 @@ private struct NeedCard: View {
                 }
             }
         } else {
-            // What can be answered here is here to its last word.
-            Text(verbatim: ask?.question?.text ?? (need.thread.line.isEmpty ? need.thread.title : need.thread.line)).font(.headline).lineLimit(!choices.isEmpty ? nil : textSize.isAccessibilitySize ? 6 : 4).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: compactQuestionText)
+                .font(.headline)
+                .lineLimit(ask?.question != nil ? clamp.lineLimit : (textSize.isAccessibilitySize ? 6 : 4))
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

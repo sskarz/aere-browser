@@ -29,6 +29,7 @@ struct TerminalPage: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.clockStrip) private var strip
 
     init(link: PhoneLink, page: Page) {
         self.page = page
@@ -77,9 +78,9 @@ struct TerminalPage: View {
             // (What runs there isn't for the app switcher's picture either, nor for whoever holds a locked phone.)
             TopLine(title: front == nil || phase != .active ? "Terminal" : terminals.selected.flatMap { titles[$0] } ?? "Terminal", mark: .pen(.terminal), menu: obstacle == nil ? AnyView(menu(shown, titles)) : nil)
         }
-        .background { Self.paper.ignoresSafeArea(edges: app.fillsPage ? .all : .vertical) }
+        .background { Self.paper.ignoresSafeArea(edges: app.fillsPage ? .all : [.vertical, .trailing]) }
         .environment(\.colorScheme, .dark)
-        .background { ClockInk(style: door.isThere && app.fillsPage ? .lightContent : nil, hasStrip: true).accessibilityHidden(true) }
+        .background { ClockInk(style: door.isThere && (app.fillsPage || (app.isTerminalInPanel && strip == .trailing)) ? .lightContent : nil, hasStrip: true).accessibilityHidden(true) }
         .background {
             Color.clear.alert("End \(ending?.name ?? "")?", isPresented: Binding { ending != nil } set: { if !$0 { ending = nil } }, presenting: ending) { terminal in
                 Button("End", role: .destructive) { terminals.close(terminal.id) }

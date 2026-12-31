@@ -72,7 +72,7 @@ struct Shell: View {
                     // To the edge of the screen, below iOS's strip too: pushed aside, away from that edge, iOS would take the strip's width off it a second time,
                     // and all of it be laid out anew on the way.
                     .frame(width: plan.page.width + (isWide ? 0 : space.safeAreaInsets.trailing))
-                    .background(Color.paper.ignoresSafeArea())
+                    .background((app.isDarkPage ? TerminalPage.paper : Color.paper).ignoresSafeArea())
                     .overlay(alignment: .leading) { if !isWide { edge.opacity(min(1, shift * 8)) } }
                     .overlay {
                         Color.black.opacity(0.3 * out).ignoresSafeArea().allowsHitTesting(app.isSideOut).onTapGesture { app.toggleSide() }.accessibilityHidden(true)
@@ -85,7 +85,8 @@ struct Shell: View {
                     PanelPages(threads: panel[0])
                         .environment(\.rowButtons, buttons(ofPanel: true, on: plan.panel.width, lead, acts))
                         .frame(width: plan.panel.width)
-                        .background(Color.paper.ignoresSafeArea())
+                        .background((app.isTerminalInPanel ? TerminalPage.paper : Color.paper).ignoresSafeArea(edges: app.isTerminalInPanel ? [.vertical, .trailing] : .all))
+                        .animation(.fade, value: app.isTerminalInPanel)
                         .overlay(alignment: .leading) { edge }
                         .offset(x: plan.panel.x)
                         .transition(isCalm ? .opacity : .offset(x: plan.panel.width + 110))
@@ -94,6 +95,18 @@ struct Shell: View {
             }
             // All of it: beside each other none of them is as wide, and the buttons would be measured from the page's edge.
             .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
+            .background {
+                if app.isDarkPage {
+                    TerminalPage.paper.ignoresSafeArea()
+                } else if app.isTerminalInPanel, strip == .trailing {
+                    ZStack(alignment: .trailing) {
+                        Color.paper
+                        TerminalPage.paper.frame(width: max(0, space.size.width - plan.panel.x) + space.safeAreaInsets.trailing)
+                    }
+                    .ignoresSafeArea()
+                }
+            }
+            .animation(.fade, value: app.isTerminalInPanel)
             .overlay { if !app.hasOwnMarks { ShellMarks(plan: plan, out: out, hasTabs: hasTabs, hasNames: hasNames, lead: lead, acts: acts).transition(.opacity) } }
             // Until a bar on it is as low as it is without: a finger may pull it down slowly. With a real keyboard only iOS's small bar is there,
             // which stays. (Never at rest: some iPhones keep more room at the bottom than that.)
@@ -379,7 +392,7 @@ private struct ShellMarks: View {
                         .modifier(InRow())
                         .offset(x: app.hasSide ? plan.side - 46 - 14 : 14)
                 }
-                if let strip { if let bar { inStrip(strip, bar, space).offset(x: shift) } } else {
+                if let strip { if let bar { inStrip(strip, bar, space).offset(x: shift).environment(\.colorScheme, app.isDarkPage || (app.isTerminalInPanel && strip == .trailing) ? .dark : scheme) } } else {
                     HStack(spacing: 0) {
                         Pill(acts: lead.map { [$0] } ?? [])
                         // A press beside a card closes it, here too: iOS's own bar would keep it.

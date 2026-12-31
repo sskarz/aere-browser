@@ -26,26 +26,33 @@ extension EnvironmentValues {
     @Entry var rowButtons = RowButtons()
 }
 
-/// A row at the very top: beside the clock where there is room for that, else right below it.
+/// A row at the very top: aligned beside the clock corner on an open vertical Duo with comfortable top clearance, or below the top safe area elsewhere.
 struct AtTop: ViewModifier {
-    static let height: CGFloat = 52
+    static let height: CGFloat = PhoneTopBarLayout.barHeight
     /// It lies over the page, which starts at the top itself.
     var isOver = false
     /// Never beside the clock.
     var isBelow = false
     @Environment(\.topRow) private var row
     @Environment(\.clockStrip) private var strip
+    @Environment(\.clockRoom) private var clockRoom
 
     func body(content: Content) -> some View {
-        // Beside iOS's strip it is at the top already.
-        let up = strip != nil || isBelow ? 0 : row.map { ($0.height + Self.height) / 2 } ?? 0
+        let placement = PhoneTopBarLayout.placement(
+            safeTop: clockRoom,
+            rowHeight: row?.height,
+            rowCenterY: row?.centerY,
+            hasStrip: strip != nil,
+            isBelow: isBelow
+        )
+        let up = placement.up
         content
             // As iOS's own title bars: it stays one line, and the page below has the room.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .frame(height: Self.height)
             .frame(height: isOver ? 0 : Self.height, alignment: .top)
             // (A view can't give away more height than it has.)
-            .padding(.top, strip != nil ? 6 : -min(up, isOver ? 0 : Self.height))
+            .padding(.top, placement.topPadding > 0 ? placement.topPadding : -min(up, isOver ? 0 : Self.height))
             .offset(y: isOver ? -up : -max(0, up - Self.height))
     }
 }

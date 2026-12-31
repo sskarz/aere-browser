@@ -101,10 +101,25 @@ struct AskScreen: View {
                 if let change = shown.question?.change {
                     ChangeAskView(change: change, isOff: isOff, phase: phase, fits: fits, yes: approve, no: { answer(AgentChatQuestion.skipID, nil, as: AgentChatQuestion.skipID) })
                 } else if let question = shown.question {
+                    let fallbackID = AgentQuestionReferences.sameTurnArtifactID(in: link.chats[chat]?.entries ?? [])
+                    let linked = AgentQuestionReferences.linkedArtifact(for: question, in: link.artifacts(of: project), fallbackID: fallbackID)
                     QuestionView(question: question, options: shown.options, isOff: isOff, phase: phase, fits: fits,
+                                 linkedArtifact: linked, threadTitle: questionThreadTitle,
                                  kept: link.answer(to: shown, in: chat), keep: { link.setAnswer(.init(picked: $0, words: $1), to: shown, in: chat) },
                                  answer: { option, words in answer(option, words, as: option == AgentChatQuestion.skipID ? AgentChatQuestion.skipID : "send") },
-                                 move: { back in send(as: back ? "back" : "keep", isGiven: !back) { .move(id: $0, chat: chat, request: shown.id, back: back) } })
+                                 move: { back in send(as: back ? "back" : "keep", isGiven: !back) { .move(id: $0, chat: chat, request: shown.id, back: back) } },
+                                 openArtifact: { id in
+                                     close()
+                                     app.open(artifact: id, in: chat, of: project, on: link.id)
+                                 },
+                                 viewThread: {
+                                     close()
+                                     if let proj = link.project(project) {
+                                         app.show([app.page(of: chat, in: proj, on: link.id)])
+                                     } else {
+                                         app.show([.chat(mac: link.id, project: project, chat)])
+                                     }
+                                 })
                 } else {
                     PermissionView(ask: PhoneAsk(shown, takesLasting: link.takesFreeModes), agent: agent, place: PhoneText.place(of: link.chats[chat]?.state, line: link.project(project)?.folderLine, on: link.name), isOff: isOff, phase: phase, fits: fits,
                                    allow: { option in allow(option) }, deny: { option in answer(option.id, nil, as: option.id) })
@@ -123,6 +138,13 @@ struct AskScreen: View {
     }
 
     private var agent: String { link.chats[chat]?.state.agentName ?? "The agent" }
+
+    private var questionThreadTitle: String? {
+        if let proj = link.project(project), proj.coordinator?.id == chat { return nil }
+        guard let thread = link.thread(chat) else { return nil }
+        let parts = [thread.label, thread.title].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 
     private func allow(_ option: RemoteAsk.Option) {
         // What comes after a plan may be a mode in which the agent never asks, and anything else may be allowed for good.
@@ -322,23 +344,33 @@ private struct QuestionView: View {
     let isOff: Bool
     let phase: AskScreen.Phase
     let fits: AskFits
+    /// Option A linked artifact detected from the question (nil if none).
+    var linkedArtifact: AgentQuestionArtifact?
+    /// Origin thread title for the quiet bottom footer bar (nil outside a thread).
+    var threadTitle: String?
     /// What was picked and written before, on this page or before it was left.
     let kept: PhoneLink.Answer?
     let keep: (Set<Int>, String) -> Void
     /// An option's id, or words.
     let answer: (String?, [String]?) -> Void
     let move: (_ back: Bool) -> Void
+    var openArtifact: ((UUID) -> Void)?
+    var viewThread: (() -> Void)?
     @State private var picked: Set<Int> = []
     @State private var words = ""
+    @State private var clamp = AgentQuestionText.ClampState()
     @FocusState private var isWriting: Bool
     /// Around the number of a choice.
     @ScaledMetric(relativeTo: .footnote) private var markSide = 28.0
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     private var hasAnswer: Bool { !picked.isEmpty || !ownWords.isEmpty }
     private var ownWords: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// One thing is the answer: the choice, while there is one. What was written stays, and counts again without it.
     private var wordsCount: Bool { question.multiSelect || picked.isEmpty }
+    private var isCompactHeight: Bool { verticalSize == .compact }
+    private var displayText: String { AgentQuestionText.compact(question.text) }
     private var typed: Binding<String> {
         Binding { words } set: { new in
             guard new != words else { return }
@@ -351,8 +383,18 @@ private struct QuestionView: View {
         WritingPage {
             VStack(alignment: .leading, spacing: 13) {
                 if let position = question.position { Text("\(position.index + 1) of \(position.count)").font(.small).soft().accessibilityLabel("Question \(position.index + 1) of \(position.count)") }
-                Text(verbatim: question.text).font(question.text.count < 90 ? .display : .title3.bold()).fontDesign(question.text.count < 90 ? .serif : .rounded).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                ClampedQuestionText(
+                    text: displayText,
+                    font: displayText.count < 90 ? .display : .title3.bold(),
+                    fontDesign: displayText.count < 90 ? .serif : .rounded,
+                    toggleFont: .subheadline.weight(.bold),
+                    resetID: question.text,
+                    clamp: $clamp
+                )
                 if let source = question.source { Label("\(source) asks this, not the agent itself", systemImage: "exclamationmark.bubble").font(.subheadline).foregroundStyle(Color.signal) }
+                if let linkedArtifact, let openArtifact {
+                    QuestionArtifactChip(artifact: linkedArtifact, isCompact: isCompactHeight) { openArtifact(linkedArtifact.id) }
+                }
                 ForEach(Array(question.options.enumerated()), id: \.offset) { index, choice in choiceRow(index, choice) }
                 if question.allowsOther {
                     VStack(alignment: .leading, spacing: 6) {
@@ -360,6 +402,10 @@ private struct QuestionView: View {
                             .opacity(wordsCount || ownWords.isEmpty ? 1 : 0.7)
                     }
                     .padding(.top, 4)
+                }
+                if isCompactHeight, let threadTitle, let viewThread {
+                    QuestionThreadFooter(threadTitle: threadTitle, action: viewThread)
+                        .padding(.top, 4)
                 }
             }
             .padding(.horizontal, 20)
@@ -370,15 +416,23 @@ private struct QuestionView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            AskBar {
-                Button(action: send) { AskButton(key: "send", words: "Send Answer", phase: phase) }.buttonStyle(.inkPrimary).keyboardShortcut(isWriting ? nil : .defaultAction).disabled(!hasAnswer)
-                HStack(spacing: 10) {
-                    if question.canGoBack { Button { move(true) } label: { AskButton(key: "back", words: "Back", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word).accessibilityLabel("Previous Question") }
-                    if question.wasAnswered { Button { move(false) } label: { AskButton(key: "keep", words: "Keep My Answer", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word) }
-                    else if options.contains(where: { $0.id == AgentChatQuestion.skipID }) { Button { answer(AgentChatQuestion.skipID, nil) } label: { AskButton(key: AgentChatQuestion.skipID, words: "Skip", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word) }
+            VStack(spacing: 0) {
+                AskBar {
+                    Button(action: send) { AskButton(key: "send", words: "Send Answer", phase: phase) }.buttonStyle(.inkPrimary).keyboardShortcut(isWriting ? nil : .defaultAction).disabled(!hasAnswer)
+                    HStack(spacing: 10) {
+                        if question.canGoBack { Button { move(true) } label: { AskButton(key: "back", words: "Back", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word).accessibilityLabel("Previous Question") }
+                        if question.wasAnswered { Button { move(false) } label: { AskButton(key: "keep", words: "Keep My Answer", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word) }
+                        else if options.contains(where: { $0.id == AgentChatQuestion.skipID }) { Button { answer(AgentChatQuestion.skipID, nil) } label: { AskButton(key: AgentChatQuestion.skipID, words: "Skip", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word) }
+                    }
+                }
+                .disabled(isOff)
+                if !isCompactHeight, let threadTitle, let viewThread {
+                    QuestionThreadFooter(threadTitle: threadTitle, action: viewThread)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 10)
+                        .background(Color.card)
                 }
             }
-            .disabled(isOff)
             .measured { fits.buttons = $0 }
         }
         .onAppear {
@@ -467,4 +521,174 @@ struct AskBar<Content: View>: View {
             }
     }
     private static var fade: CGFloat { 22 }
+}
+
+/// Renders question text clamped to 2 lines when it actually overflows at the current width and Dynamic Type size,
+/// exposing a `More…` / `Less` toggle only when measured overflow exists (never relying on a character-count guess).
+struct ClampedQuestionText: View {
+    let text: String
+    let font: Font
+    var fontDesign: Font.Design?
+    var toggleFont: Font = .subheadline.weight(.bold)
+    var resetID: String?
+    var onTextTap: (() -> Void)?
+    @Binding var clamp: AgentQuestionText.ClampState
+    @State private var fullHeight: CGFloat = 0
+    @State private var clampedHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    private var overflows: Bool {
+        AgentQuestionText.overflowsTwoLines(fullHeight: Double(fullHeight), clampedHeight: Double(clampedHeight))
+    }
+
+    var body: some View {
+        let base = Text(verbatim: text)
+            .font(font)
+            .fontDesign(fontDesign)
+            .fixedSize(horizontal: false, vertical: true)
+
+        VStack(alignment: .leading, spacing: 4) {
+            Group {
+                if let onTextTap {
+                    base
+                        .lineLimit(clamp.isExpanded ? nil : AgentQuestionText.clampedLines)
+                        .contentShape(.rect)
+                        .onTapGesture(perform: onTextTap)
+                } else {
+                    base
+                        .lineLimit(clamp.isExpanded ? nil : AgentQuestionText.clampedLines)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(alignment: .topLeading) {
+                base
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                    .hidden()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .background(alignment: .topLeading) {
+                base
+                    .lineLimit(AgentQuestionText.clampedLines)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { clampedHeight = $0 }
+                    .hidden()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityAddTraits(.isHeader)
+
+            if overflows {
+                Button(clamp.toggleTitle) {
+                    withAnimation(isCalm ? .fade : .easeInOut(duration: 0.18)) { clamp.toggle() }
+                }
+                .font(toggleFont)
+                .foregroundStyle(Color.signal)
+                .buttonStyle(.press)
+                .accessibilityLabel(clamp.toggleAccessibilityLabel)
+            }
+        }
+        .onChange(of: resetID) { clamp = AgentQuestionText.ClampState() }
+        .onChange(of: text) { clamp = AgentQuestionText.ClampState() }
+    }
+}
+
+/// Option A compact inline artifact chip (`a4` v4) shared by `AskScreen` and `NeedsScreen`.
+struct QuestionArtifactChip: View {
+    let artifact: AgentQuestionArtifact
+    var isCompact = false
+    let open: () -> Void
+
+    private var icon: PenIcon {
+        switch artifact.kind.lowercased() {
+        case "image": .picture
+        case "design", "slides": .grid
+        case "doc": .note
+        default: .file
+        }
+    }
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: isCompact ? 8 : 10) {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.paper)
+                    .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.line, lineWidth: 1) }
+                    .overlay { PenMark(icon, side: isCompact ? 13 : 16).foregroundStyle(Color.ink) }
+                    .frame(width: isCompact ? 28 : 42, height: isCompact ? 24 : 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: artifact.chipTitle)
+                        .font(.system(isCompact ? .caption : .subheadline, design: .rounded, weight: .bold))
+                        .foregroundStyle(Color.ink)
+                        .lineLimit(1)
+                    if !isCompact {
+                        Text(verbatim: artifact.metaLine)
+                            .font(.caption.weight(.semibold))
+                            .soft()
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Open ↗")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(Color.card)
+                    .padding(.horizontal, isCompact ? 8 : 10)
+                    .frame(height: isCompact ? 24 : 28)
+                    .background(Color.ink, in: .rect(cornerRadius: 8, style: .continuous))
+            }
+            .padding(.horizontal, isCompact ? 8 : 10)
+            .padding(.vertical, isCompact ? 5 : 8)
+            .background {
+                RoundedRectangle(cornerRadius: isCompact ? 10 : 13, style: .continuous)
+                    .fill(Color.ink.opacity(0.05))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: isCompact ? 10 : 13, style: .continuous)
+                            .strokeBorder(Color.ink, lineWidth: 1.5)
+                    }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.pressRow)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(artifact.spokenLabel)
+        .accessibilityHint("Opens the artifact")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Quiet hairline bottom footer bar on question cards (`From <thread title>    View thread ↗`).
+struct QuestionThreadFooter: View {
+    let threadTitle: String
+    let action: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(Color.line)
+                .frame(height: 1)
+            HStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    Text("From ").soft()
+                    Text(verbatim: threadTitle).fontWeight(.bold).foregroundStyle(Color.ink)
+                }
+                .font(.caption)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: action) {
+                    HStack(spacing: 3) {
+                        Text("View thread").foregroundStyle(Color.ink)
+                        Text("↗").foregroundStyle(Color.signal)
+                    }
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .padding(.vertical, 6)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.press)
+                .accessibilityLabel("View thread \(threadTitle)")
+            }
+            .padding(.top, 4)
+        }
+    }
 }

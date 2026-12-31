@@ -8,9 +8,9 @@
 //  - **ACP form elicitation** (`elicitation/create`, mode `form`). Claude Code's adapter sends its AskUserQuestion tool
 //    this way once the client advertises `elicitation.form` (without it, the adapter turns AskUserQuestion off).
 //    Fields are `question_<n>` (a `oneOf` single choice, or an `array` of `anyOf` for several) with an optional
-//    `question_<n>_custom` text field ("Other"). Other forms work too: a choice field, a yes/no field, a text or number
-//    field each become one question. The answer is `{action: accept, content: {...}}`, `decline` (every question
-//    skipped) or `cancel`.
+//    `question_<n>_custom` text field ("Other"). Antigravity's `ask_question` sends `q<n>` with an optional
+//    `q<n>_other` text field. Other forms work too: a choice field, a yes/no field, a text or number field each become
+//    one question. The answer is `{action: accept, content: {...}}`, `decline` (every question skipped) or `cancel`.
 //  - **Codex `item/tool/requestUserInput`** (`request_user_input`): `questions[{id, header, question, isOther, isSecret,
 //    options[{label, description}]}]`, answered `{answers: {<id>: {answers: [String]}}}`. Codex's questions outside Plan
 //    mode come another way: `AgentChatAsked`.
@@ -25,7 +25,7 @@ nonisolated public enum AgentChatQuestionForms {
     public struct Field: Sendable, Equatable {
         public enum Kind: Sendable, Equatable { case choice, choices, text, number, integer, boolean }
         public var key: String
-        /// The companion "Other" field the person's own words go to (Claude Code's `question_<n>_custom`).
+        /// The companion "Other" field the person's own words go to (Claude Code's `question_<n>_custom`, Antigravity's `q<n>_other`).
         public var otherKey: String?
         public var kind: Kind
         public var question: AgentChatQuestion
@@ -45,15 +45,43 @@ nonisolated public enum AgentChatQuestionForms {
               let properties = schema["properties"] as? [String: Any], !properties.isEmpty else { return nil }
         let required = Set(schema["required"] as? [String] ?? [])
         let keys = properties.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        let customs = Set(keys.filter { key in key.hasSuffix("_custom") && properties[String(key.dropLast(7))] != nil })
+        // Pair choice/choices fields with optional `<key>_custom` (Claude Code, OpenCode) or `<key>_other`
+        // (Antigravity's `ask_question`) plain-string fields into a single `allowsOther` question.
+        func isPlainString(_ prop: [String: Any]) -> Bool {
+            (prop["type"] as? String) == "string"
+                && Self.choices(prop).isEmpty
+                && (prop["format"] as? String) != "password"
+                && (prop["writeOnly"] as? Bool) != true
+        }
+        func isChoice(_ prop: [String: Any]) -> Bool {
+            switch prop["type"] as? String {
+            case "string": !Self.choices(prop).isEmpty
+            case "array": !Self.choices(prop["items"] as? [String: Any] ?? [:]).isEmpty
+            default: false
+            }
+        }
+        var pairedOther: [String: String] = [:]
+        var consumedOther: Set<String> = []
+        for key in keys {
+            guard let prop = properties[key] as? [String: Any], isChoice(prop) else { continue }
+            for suffix in ["_custom", "_other"] {
+                let candidate = key + suffix
+                guard !required.contains(candidate),
+                      let otherProp = properties[candidate] as? [String: Any],
+                      isPlainString(otherProp) else { continue }
+                pairedOther[key] = candidate
+                consumedOther.insert(candidate)
+                break
+            }
+        }
         var fields: [Field] = []
-        for key in keys where !customs.contains(key) {
+        for key in keys where !consumedOther.contains(key) {
             guard let property = properties[key] as? [String: Any] else { continue }
-            let otherKey = customs.contains(key + "_custom") ? key + "_custom" : nil
+            let otherKey = pairedOther[key]
             let title = property["title"] as? String
             let description = property["description"] as? String
             // A lone field's question is the form's message; several fields each carry their own.
-            let text = [description, keys.count - customs.count == 1 ? message : nil, title, message]
+            let text = [description, keys.count - consumedOther.count == 1 ? message : nil, title, message]
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? "The agent asks"
             let header = title == text ? nil : title
             let type = property["type"] as? String

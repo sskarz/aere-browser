@@ -403,6 +403,19 @@ extension AgentPaneController {
             guard let id = artifact.artifact else { return }
             if action == "openTab" { browser?.openArtifactTab(id) } else { browser?.openArtifact(id) }
         case .question(let thread, _, let request, _, _):
+            // (a4 v4 Option A) Open an artifact linked on the question card directly, revalidating scope at click time.
+            if action.hasPrefix("openArtifact."), let id = UUID(uuidString: String(action.dropFirst("openArtifact.".count))) {
+                let originProjectID = chat?.projectSpaceID
+                let originProfileID = chat?.profileID ?? originProjectID.flatMap(AereProjects.project)?.profileID ?? browser?.currentSpace.profileID
+                guard let artifact = AereArtifacts.artifact(id),
+                      artifact.projectID == originProjectID,
+                      originProfileID == nil || artifact.profileID == originProfileID else {
+                    browser?.rootView.pageNotice.show("That artifact isn\u{2019}t available here any more.", kind: .info)
+                    return
+                }
+                browser?.openArtifact(artifact.id)
+                return
+            }
             // (Decision cards) A choice or Skip answers it; anything else opens the thread.
             guard action.hasPrefix("choice.") || action == AgentChatQuestion.skipID else { return openThread(thread) }
             if !ProjectCoordinator.answerQuestion(thread: thread, requestID: request, optionID: action) {

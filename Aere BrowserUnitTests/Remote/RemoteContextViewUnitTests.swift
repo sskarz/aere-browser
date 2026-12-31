@@ -29,6 +29,13 @@ final class RemoteContextViewUnitTests: AereUnitTestCase {
         return found
     }
 
+    private func collectKitTiles(in view: NSView) -> [RemoteKitTileView] {
+        var found: [RemoteKitTileView] = []
+        if let tile = view as? RemoteKitTileView { found.append(tile) }
+        for child in view.subviews { found.append(contentsOf: collectKitTiles(in: child)) }
+        return found
+    }
+
     func testRemoteGlyphIconViewReportsIntrinsicSizeAndDrawsSafelyAtTinyBounds() throws {
         for glyph: ScribbleGlyph in [.reader, .terminal, .agent, .plug] {
             let icon = RemoteGlyphIconView(glyph)
@@ -67,11 +74,18 @@ final class RemoteContextViewUnitTests: AereUnitTestCase {
         view.layoutSubtreeIfNeeded()
 
         let icons = collectGlyphIcons(in: view)
-        XCTAssertEqual(icons.count, 6, "Expected 5 part icons + 1 agent item icon")
+        XCTAssertEqual(icons.count, 5, "Expected 4 glyph part icons + 1 agent item glyph icon")
         for icon in icons {
             XCTAssertEqual(icon.frame.size, NSSize(width: 20, height: 20))
             XCTAssertFalse(icon.bounds.insetBy(dx: 2, dy: 2).isNull)
             try render(icon, size: icon.frame.size)
+        }
+
+        let tiles = collectKitTiles(in: view)
+        XCTAssertEqual(tiles.count, 1, "Expected .letter part to render as a monogram tile")
+        for tile in tiles {
+            XCTAssertEqual(tile.frame.size, NSSize(width: 22, height: 22))
+            try render(tile, size: tile.frame.size)
         }
 
         // Also render the entire context view subtree via bitmap cache without crashing.
