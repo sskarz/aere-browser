@@ -20,12 +20,23 @@ final class AgentPaneCardRow: AgentPaneRowView {
     var onAction: ((AgentPaneCard, String) -> Void)?
     /// (2026-12-14) A question answered in the person's own words (its field and Send).
     var onWords: ((AgentPaneCard, [String]) -> Void)?
+    /// Supplies project/chat artifacts so `Needs you` question cards automatically link `a2` references.
+    var questionArtifacts: (() -> [AgentQuestionArtifact])? {
+        didSet {
+            if isQuestionCard { apply() }
+        }
+    }
     /// (Question card) A waiting question's row for the person's own answer (its field `aere.card.<entry id>.otherField`,
     /// its Send `.other`), when it takes one.
     private var ownAnswer: AgentQuestionOwnAnswer?
     var otherField: NSTextField? { ownAnswer?.field }
     private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), swatch: .inkSecondary, selectable: false)
     private let body = AgentPaneRowView.label("", font: AgentPaneStyle.side.bodyFont, selectable: true)
+    private var moreButton: AgentQuestionMoreButton?
+    private var artifactRow: AgentQuestionArtifactRow?
+    private var threadFooter: AgentQuestionThreadFooter?
+    private var clampState = AgentQuestionText.ClampState()
+    private var isQuestionCard = false
     private(set) var buttons: [ScribbleNSButton] = []
     /// A plan's rows: logo, title, task, and its Start button (or "Started t3").
     private var planRows: [(logo: AgentBrandLogoView, title: NSTextField, task: NSTextField)] = []
@@ -62,6 +73,9 @@ final class AgentPaneCardRow: AgentPaneRowView {
             else { AereTheme.nsBodyFont(size: style.tableSize) }
         for case let choice as AgentQuestionChoiceButton in buttons { choice.scale = style.scale }
         ownAnswer?.scale = style.scale
+        moreButton?.scale = style.scale
+        artifactRow?.scale = style.scale
+        threadFooter?.scale = style.scale
         for row in planRows {
             row.title.font = AereTheme.nsBodyFont(size: style.tableSize, weight: .semibold)
             row.task.font = AereTheme.nsBodyFont(size: style.noteSize)
@@ -89,6 +103,16 @@ final class AgentPaneCardRow: AgentPaneRowView {
         planRows = []
         ownAnswer?.removeFromSuperview()
         ownAnswer = nil
+        moreButton?.removeFromSuperview()
+        moreButton = nil
+        artifactRow?.removeFromSuperview()
+        artifactRow = nil
+        threadFooter?.removeFromSuperview()
+        threadFooter = nil
+        clampState = AgentQuestionText.ClampState()
+        isQuestionCard = false
+        body.maximumNumberOfLines = 0
+        body.lineBreakMode = .byWordWrapping
         isNeedsYou = false
         var value = ""
         func add(_ title: String, _ action: String, primary: Bool = false) {
@@ -133,15 +157,33 @@ final class AgentPaneCardRow: AgentPaneRowView {
             value = answer == nil ? "waiting" : answer!
         case .question(_, let thread, _, let question, let answer):
             // (Decision cards) The thread's own question: one press answers it when one choice does.
+            isQuestionCard = true
             isNeedsYou = answer == nil
             heading.stringValue = "\(answer ?? "Needs you") · \(thread)"
             // (Review R3-4 / SEC-B2) An MCP server's form says it is the server asking, not the thread's agent.
             var text = question.source.map { "\(AgentAttentionCaption.singleLine($0, limit: 60)) (an MCP server) asks: " } ?? ""
             text += question.header.map { "\($0): " } ?? ""
-            text += question.text
+            text += AgentQuestionText.compact(question.text)
             if let position = question.position { text += " (\(position.index + 1) of \(position.count))" }
             if question.multiSelect { text += "\nPick any of: " + question.options.map(\.shownLabel).joined(separator: ", ") }
             body.stringValue = text
+            body.lineBreakMode = .byTruncatingTail
+            let more = AgentQuestionMoreButton(frame: .zero)
+            more.target = self
+            more.action = #selector(morePressed)
+            ScribbleLabels.identify(more, "aere.card.\(entry.id).more", label: clampState.toggleAccessibilityLabel)
+            more.isHidden = true
+            addSubview(more)
+            moreButton = more
+            if let linked = AgentQuestionReferences.linkedArtifact(for: question, in: questionArtifacts?() ?? []) {
+                let chip = AgentQuestionArtifactRow(artifact: linked, identifier: "aere.card.\(entry.id).artifact")
+                chip.onOpen = { [weak self] id in
+                    guard let self, let card = self.card else { return }
+                    self.onAction?(card, "openArtifact.\(id.uuidString)")
+                }
+                addSubview(chip)
+                artifactRow = chip
+            }
             // (A change of the project is only said yes to where all of it shows: in its thread.)
             let oneChoice = !question.multiSelect && !question.isSecret && !question.options.isEmpty && question.change == nil
             // (2026-12-14) The person's own words, here too (the thread's card had the field, this one didn't).
@@ -169,11 +211,30 @@ final class AgentPaneCardRow: AgentPaneRowView {
                     ScribbleLabels.identify(skip, "aere.card.\(entry.id).skip", label: "Skip")
                     skip.refusesFirstResponder = true
                     addRow(skip, "skip")
-                } else if !ownWords {
-                    add(question.change == nil ? "Answer in thread" : "View thread", "view", primary: true)
                 }
             }
-            if answer != nil || oneChoice || ownWords { add("View thread", "view") }
+            let needsThreadOnlyAction = answer == nil && !oneChoice && !ownWords
+            if !thread.isEmpty {
+                let actionTitle = needsThreadOnlyAction
+                    ? (question.change == nil ? "Answer in thread ↗" : "View thread ↗")
+                    : "View thread ↗"
+                let footer = AgentQuestionThreadFooter(
+                    threadTitle: thread,
+                    identifier: "aere.card.\(entry.id).view",
+                    actionTitle: actionTitle,
+                    isPrimary: needsThreadOnlyAction
+                )
+                footer.onViewThread = { [weak self] in
+                    guard let self, let card = self.card else { return }
+                    self.onAction?(card, "view")
+                }
+                addSubview(footer)
+                threadFooter = footer
+            } else if needsThreadOnlyAction {
+                add(question.change == nil ? "Answer in thread" : "View thread", "view", primary: true)
+            } else if answer != nil || oneChoice || ownWords {
+                add("View thread", "view")
+            }
             value = answer == nil ? "waiting" : answer!
         case .plan(let items):
             heading.stringValue = "Plan · \(items.count) thread\(items.count == 1 ? "" : "s")"
@@ -240,6 +301,34 @@ final class AgentPaneCardRow: AgentPaneRowView {
         }
         needsLayout = true
         needsDisplay = true
+        onHeightChange?()
+    }
+
+    /// Re-evaluates only the linked artifact chip (e.g. when a remote host pushes its artifact list after the row mounted).
+    func refreshQuestionArtifact() {
+        guard isQuestionCard, let card, case .question(_, _, _, let question, _) = card.kind else { return }
+        let linked = AgentQuestionReferences.linkedArtifact(for: question, in: questionArtifacts?() ?? [])
+        if linked == artifactRow?.artifact { return }
+        artifactRow?.removeFromSuperview()
+        artifactRow = nil
+        if let linked {
+            let chip = AgentQuestionArtifactRow(artifact: linked, identifier: "aere.card.\(entry.id).artifact")
+            chip.scale = style.scale
+            chip.onOpen = { [weak self] id in
+                guard let self, let card = self.card else { return }
+                self.onAction?(card, "openArtifact.\(id.uuidString)")
+            }
+            addSubview(chip)
+            artifactRow = chip
+        }
+        needsLayout = true
+        onHeightChange?()
+    }
+
+    @objc private func morePressed() {
+        clampState.toggle()
+        moreButton?.apply(clampState)
+        needsLayout = true
         onHeightChange?()
     }
 
@@ -348,7 +437,10 @@ final class AgentPaneCardRow: AgentPaneRowView {
 
     /// The button for `action` (tests).
     func button(for action: String) -> ScribbleNSButton? {
-        actions.firstIndex(of: action).map { buttons[$0] }
+        if let index = actions.firstIndex(of: action) { return buttons[index] }
+        if action == "view" { return threadFooter?.viewButton }
+        if action == "more" { return moreButton }
+        return nil
     }
 
     // MARK: Layout
@@ -370,9 +462,36 @@ final class AgentPaneCardRow: AgentPaneRowView {
         var y: CGFloat = 12
         if place { heading.frame = NSRect(x: Self.pad, y: y, width: inner, height: style.room(17)) }
         y += style.room(21)
-        let bh = Self.textHeight(body, width: inner)
-        if place { body.frame = NSRect(x: Self.pad, y: y, width: inner, height: bh) }
-        y += bh + 8
+        let bh: CGFloat
+        if isQuestionCard {
+            let font = body.font ?? AereTheme.nsTitleFont(size: style.sized(15), weight: .bold)
+            let measured = AgentQuestionTextMeasure.measure(body.stringValue, font: font, width: inner, isExpanded: clampState.isExpanded)
+            bh = measured.height
+            if place {
+                body.maximumNumberOfLines = measured.lineLimit
+                body.cell?.truncatesLastVisibleLine = measured.lineLimit > 0
+                body.frame = NSRect(x: Self.pad, y: y, width: inner, height: bh)
+                moreButton?.isHidden = !measured.isTruncated
+                moreButton?.apply(clampState)
+            }
+            y += bh
+            if measured.isTruncated, let moreButton {
+                let moreSize = moreButton.intrinsicContentSize
+                if place { moreButton.frame = NSRect(x: Self.pad, y: y + 2, width: min(inner, moreSize.width), height: moreSize.height) }
+                y += moreSize.height + 6
+            } else {
+                y += 8
+            }
+            if let artifactRow {
+                let chipHeight = artifactRow.preferredHeight
+                if place { artifactRow.frame = NSRect(x: Self.pad, y: y, width: inner, height: chipHeight) }
+                y += chipHeight + 8
+            }
+        } else {
+            bh = Self.textHeight(body, width: inner)
+            if place { body.frame = NSRect(x: Self.pad, y: y, width: inner, height: bh) }
+            y += bh + 8
+        }
         var planButtons = 0
         let titleHeight = style.room(20)
         for (index, row) in planRows.enumerated() {
@@ -415,6 +534,12 @@ final class AgentPaneCardRow: AgentPaneRowView {
             x += w + 6
         }
         if buttons.count > placed { y = rowTop + Self.buttonHeight + 4 }
+        if let threadFooter {
+            let footerHeight = threadFooter.preferredHeight
+            y += 4
+            if place { threadFooter.frame = NSRect(x: Self.pad, y: y, width: inner, height: footerHeight) }
+            y += footerHeight
+        }
         return y + 12
     }
 
