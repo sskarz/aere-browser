@@ -425,6 +425,8 @@ extension AgentPaneUnitTests {
                 send({"id": mid, "result": {"userAgent": "fake"}})
             elif method == "initialized":
                 pass
+            elif method == "account/read":
+                send({"id": mid, "result": {"account": {"type": "chatgpt"}}})
             elif method == "thread/start":
                 send({"id": mid, "result": {"thread": {"id": "thr-1"}}})
                 send({"method": "turn/started", "params": {"threadId": "thr-1", "turn": {"id": "goal-1"}}})

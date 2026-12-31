@@ -460,8 +460,8 @@ extension AgentPaneE2ETests {
         controller.openProjectThread(ObjectIdentifier(chat))
         _ = await waitUntil(timeout: 3) { controller.isShowingAgentChat }
 
-        // Start a turn that pauses on permission so we can expand the column mid-turn, then finish normally.
-        try await paneSend("[ask] continue", controller: controller, window: window)
+        // Start a turn on the shown thread that pauses on permission so we can expand the column mid-turn, then finish normally.
+        XCTAssertTrue(chat.send("[ask] continue", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 3) { chat.pendingPermission != nil && chat.isBusy }
         let desk = try XCTUnwrap(controller.rootView.container.hostedEasel as? ProjectDeskView)
         window.layoutIfNeeded()
@@ -471,7 +471,8 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(desk.showsColumn, "column expands when user clicks the compact chip")
 
         chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: "allow")
-        _ = await paneWaitTurn(controller)
+        let finished = await waitUntil(timeout: 5) { !chat.isBusy && chat.phase == .ready }
+        XCTAssertTrue(finished)
         let autoCollapsed = await waitUntil(timeout: 3) { !desk.showsColumn && desk.showsPagesChip }
         XCTAssertTrue(autoCollapsed, "normal turn completion must auto-collapse the column back to the compact chip")
 
