@@ -1311,10 +1311,9 @@ enum ProjectLoopFuse {
     static var maxDeliveriesInBurst = 20
     static var burstWindow: TimeInterval = 180
 
-    /// Separate deliveries from newly started autonomous threads allowed inside `freshAutonomousWindow` before tripping.
-    /// Catches serial "spawn a fresh thread for every note" loops below the burst rate while allowing parallel batches.
-    static var maxFreshAutonomousDeliveries = 10
-    static var freshAutonomousWindow: TimeInterval = 900
+    /// Maximum causal depth of threads spawned serially one after another without the person writing.
+    /// Parallel siblings started in the same turn share the same depth and never advance this counter.
+    static var maxCausalThreadDepth = 10
 
     enum Reason: Equatable, Hashable, Sendable {
         case rapidThreadBounce(label: String, count: Int, windowSeconds: Int)
@@ -1322,7 +1321,7 @@ enum ProjectLoopFuse {
         case repeatedOutcome(label: String, count: Int)
         case repeatedMessages(count: Int)
         case burstFlood(count: Int, windowSeconds: Int)
-        case freshThreadLoop(count: Int, windowSeconds: Int)
+        case freshThreadLoop(depth: Int)
 
         var shortTitle: String {
             switch self {
@@ -1348,9 +1347,8 @@ enum ProjectLoopFuse {
             case .burstFlood(let count, let windowSeconds):
                 let mins = max(1, Int((Double(windowSeconds) / 60).rounded()))
                 return "Paused automatic thread updates: \(count) updates arrived in \(mins) minute\(mins == 1 ? "" : "s") (rapid flood). Write to resume."
-            case .freshThreadLoop(let count, let windowSeconds):
-                let mins = max(1, Int((Double(windowSeconds) / 60).rounded()))
-                return "Paused automatic thread updates: \(count) new threads reported back in \(mins) minute\(mins == 1 ? "" : "s") without you writing. Write to resume."
+            case .freshThreadLoop(let depth):
+                return "Paused automatic thread updates: \(depth) new threads spawned one after another without you writing. Write to resume."
             }
         }
 
@@ -1369,9 +1367,8 @@ enum ProjectLoopFuse {
             case .burstFlood(let count, let windowSeconds):
                 let mins = max(1, Int((Double(windowSeconds) / 60).rounded()))
                 return "Paused: \(count) updates arrived in \(mins) minute\(mins == 1 ? "" : "s") without the person writing. Use report to tell them where things stand."
-            case .freshThreadLoop(let count, let windowSeconds):
-                let mins = max(1, Int((Double(windowSeconds) / 60).rounded()))
-                return "Paused: \(count) new threads reported back in \(mins) minute\(mins == 1 ? "" : "s") without the person writing. Use report to tell them where things stand."
+            case .freshThreadLoop(let depth):
+                return "Paused: \(depth) new threads spawned one after another without the person writing. Use report to tell them where things stand."
             }
         }
     }
@@ -1399,8 +1396,7 @@ enum ProjectLoopFuse {
         maxRepeatedOutcomes = 6
         maxDeliveriesInBurst = 20
         burstWindow = 180
-        maxFreshAutonomousDeliveries = 10
-        freshAutonomousWindow = 900
+        maxCausalThreadDepth = 10
     }
 }
 

@@ -98,6 +98,13 @@ enum ProjectInbox {
         var reason: ProjectLoopFuse.Reason
     }
 
+    private struct LoopAlertHandle {
+        var id: UUID
+        var noteID: String
+        var pair: Set<UUID>?
+        var task: Task<Void, Never>
+    }
+
     /// Maximum inactive thread history entries retained per project fuse state.
     static var maxTrackedThreads = 200
     /// Delay before retrying a failed iPhone loop-fuse alert while the trip is still active.
@@ -107,9 +114,10 @@ enum ProjectInbox {
     struct ProjectFuseState {
         var tripped: ProjectLoopFuse.Reason?
         var deliveries: [Date] = []
-        var freshAutonomousDeliveries: [Date] = []
-        var autonomousThreads: Set<UUID> = []
-        var countedAutonomousThreads: Set<UUID> = []
+        /// Causal spawn depth of each autonomously started thread (parallel siblings share one depth).
+        var threadDepth: [UUID: Int] = [:]
+        /// Highest causal depth delivered in the most recent batch (parent depth for newly spawned threads).
+        var lastDeliveredDepth = 0
         var threadUpdates: [UUID: [Date]] = [:]
         var threadStreaks: [UUID: (normalized: String, count: Int)] = [:]
         var threadLastSeen: [UUID: Date] = [:]
@@ -117,7 +125,6 @@ enum ProjectInbox {
 
         mutating func prune(in project: UUID, now: Date) {
             deliveries.removeAll { now.timeIntervalSince($0) >= ProjectLoopFuse.burstWindow }
-            freshAutonomousDeliveries.removeAll { now.timeIntervalSince($0) >= ProjectLoopFuse.freshAutonomousWindow }
             for (key, stamps) in threadUpdates {
                 let kept = stamps.filter { now.timeIntervalSince($0) < ProjectLoopFuse.pairWindow }
                 if kept.isEmpty { threadUpdates.removeValue(forKey: key) } else { threadUpdates[key] = kept }
@@ -133,8 +140,7 @@ enum ProjectInbox {
                 threadLastSeen.removeValue(forKey: key)
                 threadUpdates.removeValue(forKey: key)
                 threadStreaks.removeValue(forKey: key)
-                autonomousThreads.remove(key)
-                countedAutonomousThreads.remove(key)
+                threadDepth.removeValue(forKey: key)
             }
         }
     }
@@ -148,8 +154,8 @@ enum ProjectInbox {
     private static var fuseState: [UUID: ProjectFuseState] = [:]
     private static var saidFuseTripped: Set<UUID> = []
     private static var saidMessageFuseTripped: [UUID: Set<MessageTripKey>] = [:]
-    private static var loopNoteIDs: [UUID: Set<String>] = [:]
-    private static var loopAlertTasks: [UUID: [Task<Void, Never>]] = [:]
+    private static var loopNoteIDs: [UUID: [String: Set<UUID>?]] = [:]
+    private static var loopAlertTasks: [UUID: [LoopAlertHandle]] = [:]
     private static var fuseGeneration: [UUID: UInt64] = [:]
     private(set) static var lastLoopPhoneDelivered: [UUID: Bool] = [:]
     private static var deliveries: [UUID: Task<Void, Never>] = [:]
@@ -531,9 +537,11 @@ enum ProjectInbox {
     static func trippedFuse(in project: UUID) -> ProjectLoopFuse.Reason? { fuseState[project]?.tripped }
 
     /// Records a thread started by the coordinator while answering a note or another thread (not the person's message).
-    static func noteAutonomousThreadStarted(_ threadKey: UUID, in project: UUID) {
+    /// Parallel siblings spawned in the same turn share `parentDepth + 1`; only a true serial chain advances depth.
+    static func noteAutonomousThreadStarted(_ threadKey: UUID, causedBy parentKey: UUID? = nil, in project: UUID) {
         var state = fuseState[project] ?? ProjectFuseState()
-        state.autonomousThreads.insert(threadKey)
+        let parentDepth = parentKey.flatMap { state.threadDepth[$0] } ?? state.lastDeliveredDepth
+        state.threadDepth[threadKey] = parentDepth + 1
         state.threadLastSeen[threadKey] = Date()
         state.prune(in: project, now: Date())
         fuseState[project] = state
@@ -542,7 +550,12 @@ enum ProjectInbox {
     /// Test inspection for bounded fuse maps.
     static func trackedFuseCountsForTests(in project: UUID) -> (threadUpdates: Int, threadStreaks: Int, threadLastSeen: Int, autonomous: Int) {
         let state = fuseState[project]
-        return (state?.threadUpdates.count ?? 0, state?.threadStreaks.count ?? 0, state?.threadLastSeen.count ?? 0, state?.autonomousThreads.count ?? 0)
+        return (state?.threadUpdates.count ?? 0, state?.threadStreaks.count ?? 0, state?.threadLastSeen.count ?? 0, state?.threadDepth.count ?? 0)
+    }
+
+    /// Test inspection for alert deduplication records, active Mac note IDs, and in-flight phone alert tasks.
+    static func trackedAlertCountsForTests(in project: UUID) -> (tripKeys: Int, noteIDs: Int, tasks: Int) {
+        (saidMessageFuseTripped[project]?.count ?? 0, loopNoteIDs[project]?.count ?? 0, loopAlertTasks[project]?.count ?? 0)
     }
 
     /// Notes waiting for the project's coordinator (tests).
@@ -686,17 +699,21 @@ enum ProjectInbox {
         }
         state.deliveries.append(now)
 
-        var sawFreshAutonomousThread = false
+        var maxDepthInBatch = 0
+        let previousDepth = state.lastDeliveredDepth
 
-        // 2. Per-thread rapid bounce, per-thread & cross-thread repeated outcome, and fresh autonomous thread checks.
+        // 2. Per-thread rapid bounce, repeated outcome, and causal fresh-thread depth checks.
         for entry in liveEntries where entry.isFromThread {
             guard let key = entry.threadKey else { continue }
             let label = threadLabel(for: key, fallbackLine: entry.text)
             let stamp = entry.at ?? now
-            let isAutonomous = state.autonomousThreads.contains(key)
+            let depth = state.threadDepth[key] ?? 0
+            maxDepthInBatch = max(maxDepthInBatch, depth)
             state.threadLastSeen[key] = max(state.threadLastSeen[key] ?? stamp, stamp)
-            if isAutonomous, state.countedAutonomousThreads.insert(key).inserted {
-                sawFreshAutonomousThread = true
+
+            if depth >= ProjectLoopFuse.maxCausalThreadDepth {
+                let reason = ProjectLoopFuse.Reason.freshThreadLoop(depth: depth)
+                return commitTrip(reason, in: project, now: now)
             }
 
             if now.timeIntervalSince(stamp) < ProjectLoopFuse.pairWindow {
@@ -722,8 +739,9 @@ enum ProjectInbox {
             }
             state.threadStreaks[key] = (normalized, streakCount)
 
-            // Cross-thread identical outcome detection for problem updates and autonomously spawned threads.
-            if entry.isProblem || isAutonomous {
+            // Cross-thread identical outcome detection only for real failures (`isProblem`) or a deeper
+            // causal successor repeating its predecessor's outcome (never parallel siblings finishing together).
+            if entry.isProblem || depth > previousDepth {
                 let projectStreak: Int
                 if let current = state.projectOutcomeStreak, current.normalized == normalized {
                     projectStreak = current.count + 1
@@ -735,21 +753,12 @@ enum ProjectInbox {
                     return commitTrip(reason, in: project, now: now)
                 }
                 state.projectOutcomeStreak = (normalized, projectStreak)
-            } else {
+            } else if depth == 0 {
                 state.projectOutcomeStreak = nil
             }
         }
 
-        // 3. Causal fresh-thread churn check: serial deliveries from newly started autonomous threads below the burst rate.
-        if sawFreshAutonomousThread {
-            let freshCount = state.freshAutonomousDeliveries.count + 1
-            if freshCount >= ProjectLoopFuse.maxFreshAutonomousDeliveries {
-                let reason = ProjectLoopFuse.Reason.freshThreadLoop(count: freshCount, windowSeconds: Int(ProjectLoopFuse.freshAutonomousWindow))
-                return commitTrip(reason, in: project, now: now)
-            }
-            state.freshAutonomousDeliveries.append(now)
-        }
-
+        state.lastDeliveredDepth = maxDepthInBatch
         state.prune(in: project, now: now)
         return .allow(state)
     }
@@ -822,8 +831,12 @@ enum ProjectInbox {
     private static func isTripStillActive(_ project: UUID, generation: UInt64, isInbox: Bool, messageKey: MessageTripKey?) -> Bool {
         guard (fuseGeneration[project] ?? 0) == generation, !ProjectSpaces.isMuted(project) else { return false }
         if isInbox { return fuseState[project]?.tripped != nil }
-        guard let messageKey else { return false }
-        return saidMessageFuseTripped[project]?.contains(messageKey) == true
+        guard let messageKey, saidMessageFuseTripped[project]?.contains(messageKey) == true else { return false }
+        if let pair = messageKey.pair, pair.count == 2 {
+            let members = Array(pair)
+            guard ProjectMessageGuard.trippedPairReason(between: members[0], and: members[1], in: project) != nil else { return false }
+        }
+        return true
     }
 
     private static func notifyFuseTripped(_ reason: ProjectLoopFuse.Reason, in project: UUID, coordinator: AgentPaneChat?,
@@ -834,14 +847,21 @@ enum ProjectInbox {
         let body = AgentAttentionCaption.singleLine(reason.explanation, limit: 160)
         let targetKey = coordinator?.projectKey ?? project
         let noteID = "aere.project.stuck.\(targetKey.uuidString)|\(suffix)"
-        loopNoteIDs[project, default: []].insert(noteID)
+        loopNoteIDs[project, default: [:]][noteID] = messageKey?.pair
         AgentAttentionSignals.system.postNote(identifier: noteID, title: title, body: body)
 
         guard let targetChat = phoneAlertTarget(in: project, preferred: coordinator),
               RemoteHostAlerts.shared.canForwardAlerts else { return }
         let generation = fuseGeneration[project] ?? 0
         let retryDelay = phoneRetryDelay
+        let taskID = UUID()
         let task = Task { @MainActor in
+            defer {
+                if var handles = loopAlertTasks[project] {
+                    handles.removeAll { $0.id == taskID }
+                    loopAlertTasks[project] = handles.isEmpty ? nil : handles
+                }
+            }
             let stillValid: @MainActor () -> Bool = { isTripStillActive(project, generation: generation, isInbox: isInbox, messageKey: messageKey) }
             guard stillValid() else { return }
             let sent = await RemoteHostAlerts.shared.sendPersonNotification(for: targetChat, title: title, message: body, stillValid: stillValid)
@@ -861,7 +881,7 @@ enum ProjectInbox {
                 liveCoordinator(in: project)?.say("Couldn't forward the loop alert to your iPhone.")
             }
         }
-        loopAlertTasks[project, default: []].append(task)
+        loopAlertTasks[project, default: []].append(LoopAlertHandle(id: taskID, noteID: noteID, pair: messageKey?.pair, task: task))
     }
 
     // MARK: What the person still has to hear
@@ -1085,11 +1105,11 @@ enum ProjectInbox {
         saidFuseTripped.remove(project)
         saidMessageFuseTripped.removeValue(forKey: project)
         lastLoopPhoneDelivered.removeValue(forKey: project)
-        if let tasks = loopAlertTasks.removeValue(forKey: project) {
-            tasks.forEach { $0.cancel() }
+        if let handles = loopAlertTasks.removeValue(forKey: project) {
+            handles.forEach { $0.task.cancel() }
         }
-        if let ids = loopNoteIDs.removeValue(forKey: project) {
-            ids.forEach(AgentAttentionSignals.system.removeNote)
+        if let notes = loopNoteIDs.removeValue(forKey: project) {
+            notes.keys.forEach(AgentAttentionSignals.system.removeNote)
         }
         // Mark any already-queued backlog as acknowledged so delivering it after the person's reply never re-trips immediately.
         if var entries = noteEntries[project], !entries.isEmpty {
@@ -1350,9 +1370,27 @@ enum ProjectInbox {
             state.threadUpdates.removeValue(forKey: key)
             state.threadStreaks.removeValue(forKey: key)
             state.threadLastSeen.removeValue(forKey: key)
-            state.autonomousThreads.remove(key)
-            state.countedAutonomousThreads.remove(key)
+            state.threadDepth.removeValue(forKey: key)
             fuseState[project] = state
+        }
+        if var seen = saidMessageFuseTripped[project] {
+            seen = seen.filter { $0.pair?.contains(key) != true }
+            saidMessageFuseTripped[project] = seen.isEmpty ? nil : seen
+        }
+        if var notes = loopNoteIDs[project] {
+            let removed = notes.filter { $0.value?.contains(key) == true }.map(\.key)
+            for id in removed {
+                notes.removeValue(forKey: id)
+                AgentAttentionSignals.system.removeNote(identifier: id)
+            }
+            loopNoteIDs[project] = notes.isEmpty ? nil : notes
+        }
+        if var handles = loopAlertTasks[project] {
+            let (cancelled, kept) = handles.reduce(into: ([LoopAlertHandle](), [LoopAlertHandle]())) { acc, handle in
+                if handle.pair?.contains(key) == true { acc.0.append(handle) } else { acc.1.append(handle) }
+            }
+            cancelled.forEach { $0.task.cancel() }
+            loopAlertTasks[project] = kept.isEmpty ? nil : kept
         }
         ProjectMessageGuard.forget(thread: key, in: project)
         saveSoon(project)
@@ -1404,7 +1442,7 @@ enum ProjectInbox {
         fuseState = [:]
         saidFuseTripped = []
         saidMessageFuseTripped = [:]
-        loopAlertTasks.values.flatMap { $0 }.forEach { $0.cancel() }
+        loopAlertTasks.values.flatMap { $0 }.forEach { $0.task.cancel() }
         loopAlertTasks = [:]
         loopNoteIDs = [:]
         fuseGeneration = [:]

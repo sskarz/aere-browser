@@ -937,7 +937,7 @@ extension AgentPaneE2ETests {
         try await startOne(1)
         func loopNotices() -> Int {
             coordinator.entries.count {
-                if case .notice(let text, _) = $0.kind { text.contains("new threads reported back") } else { false }
+                if case .notice(let text, _) = $0.kind { text.contains("new threads spawned one after another") } else { false }
             }
         }
         while rounds < 15, ProjectInbox.deliverNotes(space.id) {

@@ -886,7 +886,10 @@ enum ProjectMCPTools {
         if let title { thread.rename(title) }
         if let coordinator, let from = coordinator.newestMessage?.from,
            from == AgentPaneChat.aereNoteSource || from.hasPrefix("thread ") {
-            ProjectInbox.noteAutonomousThreadStarted(thread.projectKey, in: space)
+            let parentKey: UUID? = if from.hasPrefix("thread ") {
+                ProjectSpaces.thread(String(from.dropFirst("thread ".count)), in: space)?.projectKey
+            } else { nil }
+            ProjectInbox.noteAutonomousThreadStarted(thread.projectKey, causedBy: parentKey, in: space)
         }
         AgentPaneLog.notice("thread \(id) started (\(kind.rawValue), by \(coordinator == nil ? "the person" : "the coordinator"))")
         let where_ = place.mode == .ownCopy ? "its own copy of the project"
