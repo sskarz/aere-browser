@@ -3207,6 +3207,40 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(rig.launcher.clients.count, before, "sign-out during async prep cancels probe launch")
     }
 
+    func testUsageProbeHeldBehindModelProbeSkipsAfterExplicitSignOut() async throws {
+        let (rig, _, _, _, _, _) = try await machinesRig()
+        rig.launcher.choiceList = [.init(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])]
+        rig.launcher.optionsByKind[.claude] = FakePaneChatClient.sampleOptions
+        rig.launcher.holdsStart = true
+        AgentPaneOptionsMemory.clear()
+        RemoteHostOptions.asksInTests = true
+        RemoteHostUsage.asksInTests = true
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            RemoteHostOptions.resetForTests()
+            RemoteHostUsage.resetForTests()
+        }
+
+        let before = rig.launcher.clients.count
+        _ = try await allowedPhone()
+        _ = await waitUntil(timeout: 5) {
+            rig.launcher.clients.count == before + 1 && RemoteHostOptions.open.contains(.claude)
+        }
+        let modelProbe = rig.launcher.clients.last!
+
+        // Enqueue a usage probe while the model probe is open, then explicitly sign out during the wait.
+        let usageTask = Task { await RemoteHostUsage.askAgents() }
+        try? await Task.sleep(for: .milliseconds(100))
+        RemoteHostOptions.markExplicitSignOut(.claude, true)
+
+        // Release the model probe: the queued usage probe must NOT launch a second unseen chat.
+        rig.launcher.holdsStart = false
+        modelProbe.releaseStart()
+        await usageTask.value
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(rig.launcher.clients.count, before + 1, "queued usage probe skipped after explicit sign-out")
+    }
+
     /// (Media in chats) A phone gets what the chat names and nothing else, and a website is asked only after a press.
     func testThePhoneGetsTheChatsPicturesAndNothingElse() async throws {
         let (_, _, _, _, coordinator, _) = try await machinesRig()

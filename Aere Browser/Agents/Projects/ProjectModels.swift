@@ -287,10 +287,21 @@ enum ProjectModels {
         role == .thread ? threadAgent(of: project) : agent(of: project)
     }
 
+    /// The Mac's automatic Coordinator agent (independent of any explicit override):
+    /// the last-used agent when it is available in `readyKinds`, else the first ready agent.
+    static func automaticCoordinator(readyKinds: [AgentPaneAgentKind]) -> AgentPaneAgentKind? {
+        if let last = AgentPaneLastAgent.load(), readyKinds.contains(last) { return last }
+        return readyKinds.first
+    }
+
     /// The coordinator's agent.
     static func agent(of project: AereProject) -> AgentPaneAgentKind? {
-        ProjectSpaces.coordinator(in: project.id)?.choice.kind ?? project.coordinator ?? defaultAgent(for: .coordinator) ?? AgentPaneLastAgent.load()
-            ?? AgentPaneAgentKind.allCases.first { ProjectSpaces.availableKinds?.contains($0) ?? false }
+        if let live = ProjectSpaces.coordinator(in: project.id)?.choice.kind { return live }
+        if let picked = project.coordinator { return picked }
+        if let explicit = defaultAgent(for: .coordinator) { return explicit }
+        guard let available = ProjectSpaces.availableKinds else { return AgentPaneLastAgent.load() }
+        let ready = AgentPaneAgentKind.allCases.filter { available.contains($0) }
+        return automaticCoordinator(readyKinds: ready)
     }
 
     /// The agent refused `value`: the setting goes back to what it was, unless it was changed again meanwhile.

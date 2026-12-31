@@ -263,4 +263,33 @@ final class ProjectModelsUnitTests: AereUnitTestCase {
         let customRow = ProjectModels.row(.coordinator, .opencode, in: project)
         XCTAssertEqual(customRow.effortTitle, "High")
     }
+
+    func testAutomaticCoordinatorFiltersUnavailableLastUsedAndOptimisticClearUsesAutomatic() {
+        let previousKinds = ProjectSpaces.availableKinds
+        let previousLast = AgentPaneLastAgent.load()
+        defer {
+            ProjectSpaces.availableKinds = previousKinds
+            if let previousLast { AgentPaneLastAgent.save(previousLast) } else { AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey) }
+            ProjectModels.resetForTests()
+        }
+        AgentPaneLastAgent.save(.opencode)
+        ProjectSpaces.availableKinds = [.claude, .codex]
+        let project = AereProject(id: UUID(), profileID: UUID(), name: "Auto test", icon: .stamp(.star, .ink), folders: [], coordinator: nil)
+        XCTAssertEqual(ProjectModels.automaticCoordinator(readyKinds: [.claude, .codex]), .claude)
+        XCTAssertEqual(ProjectModels.agent(of: project), .claude, "unavailable last-used harness falls back to first ready")
+
+        // Automatic value stays independent of explicit override so optimistic clear resolves to automatic immediately.
+        ProjectModels.setDefaultAgent(.codex, for: .coordinator)
+        let defaults = RemoteAgentSettings.ProjectDefaults(
+            coordinatorAgent: ProjectModels.defaultAgent(for: .coordinator)?.rawValue,
+            threadAgent: nil,
+            resolvedCoordinatorAgent: ProjectModels.automaticCoordinator(readyKinds: [.claude, .codex])?.rawValue,
+            models: [:]
+        )
+        let settings = RemoteAgentSettings(agents: [], answersProjects: false, projectDefaults: defaults)
+        XCTAssertEqual(settings.projectDefaults?.resolvedAgent(for: "coordinator", fallback: "antigravity"), "codex")
+        let cleared = settings.with(.defaultAgent(role: "coordinator", agent: nil))
+        XCTAssertEqual(cleared.projectDefaults?.resolvedAgent(for: "coordinator", fallback: "antigravity"), "claude")
+        XCTAssertEqual(cleared.projectDefaults?.resolvedAgent(for: "thread", fallback: "antigravity"), "claude")
+    }
 }
