@@ -321,8 +321,10 @@ final class RemoteSettingsView: SettingsFormView {
                 let options = ScribbleMenuButton.flat(identifier: "aere.settings.machines.options.\(index)", title: "Options")
                 let id = machine.id
                 options.menuProvider = { [weak self, weak options] in self?.menu(id, at: options) ?? NSMenu() }
-                return SettingsRowView(rowID: "aere.settings.machines.machine.\(index)", label: machine.name, notes: [SettingsText.note("")], controls: [options],
-                                       leading: RemoteMachineIconView(machine.shownKind))
+                let row = SettingsRowView(rowID: "aere.settings.machines.machine.\(index)", label: machine.name, notes: [SettingsText.note("")], controls: [options],
+                                          leading: RemoteMachineIconView(machine.shownKind))
+                SettingsText.singleLine(row.label)
+                return row
             }
             machinesGroup.setBlocks(machineRows)
         }
@@ -537,8 +539,10 @@ final class RemoteSettingsView: SettingsFormView {
                     picker.onPick = { choice in RemoteHostGrants.shared.set(choice(RemoteHostGrants.shared.grants(of: device.id)), for: device.id) }
                     return picker
                 }
-                return SettingsRowView(rowID: id, label: device.name, notes: [SettingsText.note("")], controls: pickers,
-                                       leading: RemoteMachineIconView(device.isPhone ? .phone : RemoteMachineKind(named: device.name)))
+                let row = SettingsRowView(rowID: id, label: device.name, notes: [SettingsText.note("")], controls: pickers,
+                                          leading: RemoteMachineIconView(device.isPhone ? .phone : RemoteMachineKind(named: device.name)))
+                SettingsText.singleLine(row.label)
+                return row
             }
             grantsGroup.setBlocks(grantRows + [systemRow, asksRow])
         }
@@ -602,10 +606,12 @@ final class RemoteSettingsView: SettingsFormView {
             }
             for (index, machine) in list.enumerated() {
                 let id = machine.id
-                rows.append(workSet.row(SettingsRowSpec(
+                let row = workSet.row(SettingsRowSpec(
                     label: machine.name, control: .menu(identifier: "aere.settings.machines.agents.\(index)", choices: Self.workRules, selected: {
                         RemoteMachines.shared.machine(id).map { AgentMachineWork.shared.rule(for: $0).rawValue } ?? RemoteWorkRule.ask.rawValue
-                    }, set: { choice in Self.picked(choice).map { AgentMachineWork.shared.set($0, for: id) } }))))
+                    }, set: { choice in Self.picked(choice).map { AgentMachineWork.shared.set($0, for: id) } })))
+                SettingsText.singleLine(row.label)
+                rows.append(row)
             }
             workGroup.setBlocks(rows)
         }
@@ -631,8 +637,10 @@ final class RemoteSettingsView: SettingsFormView {
             deviceRows = list.enumerated().map { index, device in
                 let button = ScribbleNSButton.flat("Remove\u{2026}", identifier: "aere.settings.machines.remove.\(index)", target: self, action: #selector(removePressed(_:)))
                 button.setAccessibilityLabel("Remove \(device.name)\u{2026}")
-                return SettingsRowView(rowID: "aere.settings.machines.device.\(index)", label: device.name, notes: [SettingsText.note("")], controls: [button],
-                                       leading: RemoteMachineIconView(device.isPhone ? .phone : RemoteMachineKind(named: device.name)))
+                let row = SettingsRowView(rowID: "aere.settings.machines.device.\(index)", label: device.name, notes: [SettingsText.note("")], controls: [button],
+                                          leading: RemoteMachineIconView(device.isPhone ? .phone : RemoteMachineKind(named: device.name)))
+                SettingsText.singleLine(row.label)
+                return row
             }
             devicesGroup.setBlocks(deviceRows)
         }

@@ -37,6 +37,9 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
         var ownCopy: Bool
         /// Its entry in the workbench (a worktree, or a link to `folder`), once made.
         var entry: URL?
+        /// Original entry directory name inside the workbench (preserved so rebuilding a nested-folder worktree reuses
+        /// the same relative path instead of renaming it after the Git root).
+        var entryName: String?
         var branch: String?
         var baseCommit: String?
         /// (PR 3 review) The folder is inside a bigger git project: its copy holds the whole project, and the folder is
@@ -69,6 +72,9 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
     /// (Playtest) `.ownCopy` of a reopened chat whose copy was removed: the copy is made again at this path (the agent
     /// keeps the session under the folder it ran in, so it reopens only there).
     var remakeCopyAt: URL?
+    /// `.workbench` of a reopened multi-folder thread whose workbench was removed: made again at this path so the
+    /// agent reopens the session under its original working folder.
+    var remakeWorkbenchAt: URL?
     /// (PR 2 review) `.ownCopy` not made yet: the branch its copy starts from (nil: the project's HEAD).
     var copyStartPoint: String?
     /// `.workbench`: its folders, and the workbench itself once made (under the copies folder).

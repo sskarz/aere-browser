@@ -236,6 +236,8 @@ public final class PhoneLink: Identifiable {
     public private(set) var setsUpProjects = false
     /// That Mac lets designs be changed and commented on from here.
     public private(set) var changesDesigns = false
+    /// That Mac lets artifacts be pinned and unpinned (`RemoteArtifactEdit.pin`).
+    public private(set) var pinsArtifacts = false
     /// How those whose settings were asked for are set up, as that Mac said last.
     public private(set) var setups: [UUID: RemoteProjectSettings] = [:]
     /// Done here to a project, and not in that Mac's list yet, by project.
@@ -953,6 +955,7 @@ public final class PhoneLink: Identifiable {
             changesProjects = new.changesProjects ?? false
             setsUpProjects = new.setsUpProjects ?? false
             if changesDesigns != (new.changesDesigns == true) { changesDesigns = new.changesDesigns == true }
+            if pinsArtifacts != (new.pinsArtifacts == true) { pinsArtifacts = new.pinsArtifacts == true }
             // (Said when it changed.)
             mac.archived = setsUpProjects ? new.archived ?? mac.archived : nil
             if setups.keys.contains(where: { id in !mac.projects.contains { $0.id == id } }) { setups = setups.filter { id, _ in mac.projects.contains { $0.id == id } } }
@@ -1246,24 +1249,31 @@ public final class PhoneLink: Identifiable {
 
     /// That Mac says what its agents made.
     public var listsArtifacts: Bool { mac.artifacts != nil }
-    /// All that was made in a project, or in the chats outside projects (`RemoteWire.noProject`), the newest change first.
+    /// All that was made in a project, or in the chats outside projects (`RemoteWire.noProject`), pinned first then newest change first.
     public func artifacts(of project: UUID) -> [RemoteArtifactItem] {
         let all = mac.artifacts?[project.uuidString] ?? []
-        guard !artifactEdits.isEmpty else { return all }
-        return all.compactMap { item in
+        let resolved: [RemoteArtifactItem] = artifactEdits.isEmpty ? all : all.compactMap { item in
             var item = item
             for edit in artifactEdits where edit.artifact == item.id {
                 switch edit.what {
                 case .rename(let title): item.title = title
                 case .delete: return nil
+                case .pin(let isPinned): item.pinned = isPinned ? true : nil
                 case .makeLatest, .duplicate, .design: break
                 }
             }
             return item
         }
+        return resolved.sorted { a, b in
+            if a.isPinned != b.isPinned { return a.isPinned }
+            return a.changed != b.changed ? a.changed > b.changed : a.number > b.number
+        }
     }
     /// Shown at once. Returns why that Mac didn't do it, and it is as before then.
     public func edit(artifact: UUID, of project: UUID, _ edit: RemoteArtifactEdit) async -> String? {
+        if case .pin = edit, !pinsArtifacts {
+            return "Update Aere on \(name) to pin artifacts."
+        }
         var what = edit
         if case .rename(let words) = edit {
             let name = RemoteNames.oneLine(words, limit: 80)

@@ -64,6 +64,7 @@ final class RemoteMachineLink {
         var takesFreeModes = false
         var takesFolders = false
         var changesDesigns = false
+        var pinsArtifacts = false
 
         init() {}
         init(_ projects: RemoteProjects) {
@@ -87,6 +88,7 @@ final class RemoteMachineLink {
             takesFreeModes = projects.takesFreeModes ?? false
             takesFolders = projects.takesFolders ?? false
             changesDesigns = projects.changesDesigns ?? false
+            pinsArtifacts = projects.pinsArtifacts ?? false
         }
     }
 

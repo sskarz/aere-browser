@@ -25,9 +25,11 @@ extension BrowserWindowController {
 
     /// Nil once the artifact is gone.
     func artifactItemMenu(_ id: UUID, rename: @escaping () -> Void) -> ItemMenu? {
-        guard AereArtifacts.artifact(id) != nil else { return nil }
+        guard let artifact = AereArtifacts.artifact(id) else { return nil }
+        let pinned = artifact.pinned
         return ItemMenu(open: [.init("Open", "aere.menu.artifact.open") { [weak self] in self?.openArtifact(id) },
                                .init("Open in Tab", "aere.menu.artifact.openInTab") { [weak self] in self?.openArtifactTab(id) }],
+                        own: [.action(.init(pinned ? "Unpin" : "Pin", "aere.menu.artifact.pin") { AereArtifacts.setPinned(id, !pinned) })],
                         rename: .init("Rename…", "aere.menu.artifact.rename", rename),
                         delete: [.init("Delete Artifact", "aere.menu.artifact.delete") { [weak self] in self?.deleteArtifact(id) }])
     }

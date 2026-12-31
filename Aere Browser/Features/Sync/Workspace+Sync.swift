@@ -48,7 +48,7 @@ extension Workspace {
             if item.kind == .tab {
                 guard item.dataProfileID == nil, let url = item.url.flatMap({ SharedSpaceText.address($0.absoluteString) }) else { return false }
                 fields["url"] = url.absoluteString
-                if titles.loadedProfiles.contains(item.profileID) { fields["name"] = titles.name(of: item.id) }
+                if titles.shouldSyncName(of: item.id, profile: item.profileID) { fields["name"] = titles.name(of: item.id) }
             }
             result.append(SyncEntity(kind: .item, id: item.id.uuidString, fields: fields, list: list))
             return true

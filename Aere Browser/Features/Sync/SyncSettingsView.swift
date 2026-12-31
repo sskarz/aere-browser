@@ -125,7 +125,9 @@ final class SyncSettingsView: SettingsFormView {
                     button.setAccessibilityLabel("Remove \(mac.name)…")
                     controls = [button]
                 }
-                return SettingsRowView(rowID: "aere.settings.sync.mac.\(index)", label: mac.name, notes: [note], controls: controls)
+                let row = SettingsRowView(rowID: "aere.settings.sync.mac.\(index)", label: mac.name, notes: [note], controls: controls)
+                SettingsText.singleLine(row.label)
+                return row
             }
             macsGroup.setBlocks(macRows)
         }

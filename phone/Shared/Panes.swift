@@ -47,18 +47,24 @@ nonisolated enum Panes {
 }
 
 /// An open iPhone Duo that stands upright has the clock and the battery in one corner, not in a row from side to side. (Its camera is under the display.)
+/// Keeps `minY` and `maxY` distinct from `size.height` so fractional origins and tight status glyph frames stay exact.
 nonisolated struct ClockCorner: Equatable {
-    /// From the corner of the screen.
+    /// From the corner of the screen (`height` is the corner depth from the top edge for flush callers like `PageScreen`).
     let size: CGSize
     let isLeading: Bool
-    /// Top offset of the reserved status corner region (0 when flush with the top edge).
+    /// Top and bottom edges of the reserved region in screen coordinates.
     let minY: CGFloat
-    var centerY: CGFloat { (minY + size.height) / 2 }
+    let maxY: CGFloat
+    /// Exact measured center Y of an isolated side-edge camera cutout (`duoCamera`); `nil` for corner status regions.
+    let measuredCenterY: CGFloat?
+    var centerY: CGFloat { measuredCenterY ?? ((minY + maxY) / 2) }
 
-    init(size: CGSize, isLeading: Bool, minY: CGFloat = 0) {
+    init(size: CGSize, isLeading: Bool, minY: CGFloat = 0, maxY: CGFloat? = nil, measuredCenterY: CGFloat? = nil) {
         self.size = size
         self.isLeading = isLeading
         self.minY = minY
+        self.maxY = maxY ?? size.height
+        self.measuredCenterY = measuredCenterY
     }
 }
 
@@ -66,13 +72,15 @@ nonisolated struct ClockCorner: Equatable {
 struct TopRow: Equatable {
     let height: CGFloat
     let minY: CGFloat
+    let maxY: CGFloat
     let taken: CGFloat
     let isLeading: Bool
-    var centerY: CGFloat { (minY + height) / 2 }
+    var centerY: CGFloat { (minY + maxY) / 2 }
 
     init(corner: ClockCorner, isInPane: Bool) {
         height = corner.size.height
         minY = corner.minY
+        maxY = corner.maxY
         taken = isInPane ? corner.size.width : 0
         isLeading = corner.isLeading
     }
@@ -82,23 +90,58 @@ struct TopRow: Equatable {
 }
 
 nonisolated private extension GeometryProxy {
-    /// For a view as large as the screen.
+    /// For a view as large as the screen. Mirrors `PhoneTopBarLayout.cornerRegion(from:in:)` (kept local so `Aere Browser` does not link `AerePhoneKit`).
+    /// Prefers flush top-corner regions (`minY < 4`), falling back to tight status glyph clusters (`minY >= 4 && maxY < 120`, width >= 60 pt)
+    /// while ignoring the centered Dynamic Island and isolated side camera holes (`duoCamera`).
     var clockCorner: ClockCorner? {
         guard #available(iOS 27.1, *) else { return nil }
-        // (The camera is a second one inside the first.)
-        let frames = reservedRegions(kind: .occlusion).map(\.frame).filter { $0.minY < 4 }
-        guard let first = frames.first else { return nil }
-        let all = frames.reduce(first) { $0.union($1) }, isLeading = all.minX < 4
-        // In the middle, as on other iPhones: that is no corner. Nor is the clock's whole row: while an iPhone turns, iOS still names it as it was upright, on a screen that is wide already.
-        guard isLeading || all.maxX > size.width - 4, max(all.width, all.height) < min(size.width, size.height) / 2 else { return nil }
-        return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading, minY: all.minY)
+        let occlusion = reservedRegions(kind: .occlusion).map(\.frame)
+        let flush = occlusion.filter { $0.minY < 4 }
+        if let first = flush.first {
+            // (The camera is a second one inside the first.)
+            let all = flush.reduce(first) { $0.union($1) }, isLeading = all.minX < 4
+            // In the middle, as on other iPhones: that is no corner. Nor is the clock's whole row: while an iPhone turns, iOS still names it as it was upright, on a screen that is wide already.
+            if isLeading || all.maxX > size.width - 4, max(all.width, all.height) < min(size.width, size.height) / 2 {
+                return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading, minY: all.minY, maxY: all.maxY)
+            }
+        }
+        let upper = occlusion.filter { $0.minY >= 4 && $0.maxY < 120 }
+        let half = size.width / 2
+        for isLeading in [true, false] {
+            let side = upper.filter { isLeading ? $0.midX < half : $0.midX >= half }
+            guard let first = side.first else { continue }
+            let all = side.reduce(first) { $0.union($1) }
+            let nearEdge = isLeading ? all.minX < 36 : all.maxX > size.width - 36
+            guard nearEdge, all.width >= 60, max(all.width, all.height) < min(size.width, size.height) / 2 else { continue }
+            return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading, minY: all.minY, maxY: all.maxY)
+        }
+        return nil
     }
 
-    /// Only the camera in it, with a little room around. An open iPhone Duo names none.
+    /// Only the isolated side camera cutout in it, with a little room around. Mirrors `PhoneTopBarLayout.sideCamera(from:in:)`.
+    /// Preserves the exact unpadded `hole.midY` in `measuredCenterY` so side-strip top bars can lock to the real camera baseline,
+    /// and excludes any rect belonging to an identified status corner cluster.
     var duoCamera: ClockCorner? {
-        guard #available(iOS 27.1, *), let hole = reservedRegions(kind: .occlusion).map(\.frame).first(where: { $0.minY >= 4 && $0.maxY < 100 && ($0.maxX < 100 || $0.minX > size.width - 100) }) else { return nil }
+        guard #available(iOS 27.1, *) else { return nil }
+        let statusRect = clockCorner.map { status in
+            CGRect(
+                x: status.isLeading ? 0 : size.width - status.size.width,
+                y: status.minY,
+                width: status.size.width,
+                height: max(0, status.maxY - status.minY)
+            )
+        }
+        guard let hole = reservedRegions(kind: .occlusion).map(\.frame).first(where: {
+                  $0.minY >= 4 && $0.maxY < 100 && $0.width < 60 && $0.height < 60 && ($0.maxX < 100 || $0.minX > size.width - 100) && statusRect?.intersects($0) != true
+              }) else { return nil }
         let isLeading = hole.midX < size.width / 2
-        return ClockCorner(size: CGSize(width: (isLeading ? hole.maxX : size.width - hole.minX) + 8, height: hole.maxY + 8), isLeading: isLeading)
+        return ClockCorner(
+            size: CGSize(width: (isLeading ? hole.maxX : size.width - hole.minX) + 8, height: hole.maxY + 8),
+            isLeading: isLeading,
+            minY: hole.minY,
+            maxY: hole.maxY,
+            measuredCenterY: hole.midY
+        )
     }
 }
 

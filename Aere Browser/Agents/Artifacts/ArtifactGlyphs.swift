@@ -87,5 +87,6 @@ enum ArtifactLook {
     /// What VoiceOver reads: "Artifact a4, Pricing page, page, version 3, by t3".
     static func spoken(_ artifact: AereArtifact) -> String {
         "Artifact \(artifact.handle), \(artifact.title), \(artifact.kind.rawValue), version \(artifact.latestVersion), \(maker(artifact))"
+            + (artifact.pinned ? ", pinned" : "")
     }
 }
