@@ -203,10 +203,10 @@ final class AwayCatchUpPillButton: ScribbleDrawnButton {
         needsDisplay = true
     }
 
-    private var font: NSFont { AereTheme.nsBodyFont(size: 12 * scale, weight: .semibold) }
+    private var pillFont: NSFont { AereTheme.nsBodyFont(size: 12 * scale, weight: .semibold) }
     var preferredHeight: CGFloat { (28 * scale).rounded() }
     var preferredWidth: CGFloat {
-        let textW = ceil((pillText as NSString).size(withAttributes: [.font: font]).width)
+        let textW = ceil((pillText as NSString).size(withAttributes: [.font: pillFont]).width)
         let dotW: CGFloat = needsAttention ? 12 : 0
         return 14 + dotW + textW + 18 + 12
     }
@@ -240,13 +240,13 @@ final class AwayCatchUpPillButton: ScribbleDrawnButton {
             x += 12
         }
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
+            .font: pillFont,
             .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
         ]
         let size = (pillText as NSString).size(withAttributes: attrs)
         let chevron = isExpanded ? "\u{25BE}" : "\u{25B8}"
         let chevAttrs: [NSAttributedString.Key: Any] = [
-            .font: font,
+            .font: pillFont,
             .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
         ]
         let chevSize = (chevron as NSString).size(withAttributes: chevAttrs)
@@ -261,10 +261,18 @@ final class AwayCatchUpPillButton: ScribbleDrawnButton {
     }
 }
 
+/// Transparent overlay button that still responds reliably to VoiceOver presses.
+private final class BulletButton: NSButton {
+    override func accessibilityPerformPress() -> Bool {
+        sendAction(action, to: target)
+        return true
+    }
+}
+
 /// One clickable bullet row in the expanded catch-up breakdown.
 private final class AwayBulletRowView: FlippedDrawnView {
     let bullet: AwaySummary.Bullet
-    let button = NSButton(title: "", target: nil, action: nil)
+    let button = BulletButton(title: "", target: nil, action: nil)
     private let textLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), selectable: false)
     private let scale: CGFloat
     var onPress: (() -> Void)?
@@ -296,6 +304,8 @@ private final class AwayBulletRowView: FlippedDrawnView {
         button.action = #selector(pressed)
         button.refusesFirstResponder = true
         ScribbleLabels.identify(button, identifier, label: bullet.accessibilityLine)
+        button.setAccessibilityElement(true)
+        button.setAccessibilityRole(.button)
         [textLabel, button].forEach(addSubview)
     }
 

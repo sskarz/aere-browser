@@ -143,176 +143,7 @@ struct ChatView: View {
         // The box below stays with what is written there when the list is made anew.
         ZStack {
             ScrollViewReader { page in
-                ScrollView {
-                    // Not a lazy one: that guesses how tall what it hasn't drawn is, so after a very long answer the chat opened on an empty
-                    // page. What comes at once is little (`PhoneLink.firstEntries`).
-                    VStack(alignment: .leading, spacing: 15) {
-                        if let chat {
-                            if let there { all(of: there, chat) }
-                            else if link.gone.contains(chat) { NoticeView(text: link.archived.contains { $0.id == project } ? link.goneText(of: project) : "This chat isn\u{2019}t on \(link.name) any more.") }
-                            // (Not for one that starts with a message here: that Mac has nothing of it yet.)
-                            else if link.trouble == nil, link.start(of: chat) == nil { LoopMark(side: 34).frame(maxWidth: .infinity).padding(.top, 60) }
-                        } else if outgoing.isEmpty {
-                            Text("What should it do?").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.top, 70)
-                        }
-                        if there == nil, let chat, let earlier = link.earlier(of: chat) { PickUpLine(before: earlier.agentName, now: agentName(of: chat)) }
-                        // The agent that goes on in a project's chat, until its Mac says that line. (22 is what `Row` has above it.)
-                        let next = chat.flatMap(link.nextAgent(in:))
-                        if let next, let there { PickUpLine(before: there.state.agentName, now: name(of: next.agent), isNew: true).padding(.top, 7) }
-                        if !outgoing.isEmpty { VStack(spacing: 8) { ForEach(outgoing) { OutgoingView(link: link, message: $0).environment(\.chatRow, $0.id) } }.padding(.top, next == nil ? spaceToMessage : 0) }
-                        if let signsIn { SignInCard(link: link, agent: signsIn, chat: chat).id("sign in \(signsIn)").transition(.opacity) }
-                        if let line = UpdateLine(link) { line.transition(.opacity) }
-                        // At the end: a chat opens at its newest line, and what is above that isn't on screen.
-                        if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
-                    }
-                    .padding(.bottom, work == nil ? tail : there?.state.ask == nil ? room : 0)
-                    // (Also as the page is made anew: the turn can end while another page is over this one.)
-                    .onChange(of: work == nil, initial: true) { if work == nil { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { tail = 0 } } }
-                    .motion(value: UpdateLine(link) == nil)
-                    .motion(value: signsIn)
-                    .modifier(OnThePage())
-                    .background { ScrollFinder { seen.scroll = $0 } }
-                    .putsKeyboardAway()
-                    .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
-                    .id(Self.all)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
-                        seen.newest = new.maxY
-                        // While it only scrolls nothing came, or it isn't laid out yet.
-                        if seen.first != nil, new.height == old.height { return }
-                        // Asked here: `onChange` of the messages comes only after this.
-                        let first = entries.first?.id, was = seen.first
-                        seen.first = first
-                        guard let was, let first, first < was, new.height > old.height else { return }
-                        place = Place(y: max(0, seen.top - old.minY) + new.height - old.height, number: place.number + 1)
-                    }
-                }
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
-                    seen.top = new.minY
-                    // The newest line was to be seen, and the box rose over it. (iOS keeps the end in sight only of a chat longer than the page.)
-                    if old.width == new.width, new.maxY < old.maxY, seen.newest > new.maxY, seen.newest <= old.maxY + 1 || seen.follows > .now && !seen.isFar && !seen.isUnderFinger {
-                        seen.follows = .now + 1
-                        rises += 1
-                    }
-                }
-                // (The room at the bottom is left out: for a moment it is wrong while the keyboard comes and goes.)
-                .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { was, now in
-                    let before = abs(was.contentSize.height - now.contentSize.height) < 1 ? now : was
-                    // (Here `containerSize` is without the insets: measured, 0 at the very end, with the keyboard too.)
-                    let beforeGap = before.contentSize.height - before.contentOffset.y - before.contentInsets.top - before.containerSize.height
-                    (seen.isAtEnd, seen.isClose) = (beforeGap < 1, beforeGap < 60)
-                    seen.gap = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height
-                    // When words come, iOS may say where the page goes and leave it where it is, most of all under a finger. From then on it doesn't
-                    // hold the end any more. (So by the place it really has.)
-                    let y = (seen.scroll?.contentOffset.y ?? now.contentOffset.y) + min(seen.gap, 0), hasSameRoom = was.containerSize == now.containerSize && was.contentInsets == now.contentInsets
-                    if seen.gap < 4, seen.keepsEnd || !seen.isUnderFinger || !hasSameRoom || y >= seen.lowest - 4 { (seen.lowest, seen.keepsEnd) = (y, true) }
-                    else if unfolds != nil || hasSameRoom && y < seen.lowest - 4 { seen.keepsEnd = false }
-                    else { seen.lowest = hasSameRoom ? max(seen.lowest, y) : y }
-                    if seen.keepsEnd, seen.gap >= 4, !seen.returns {
-                        seen.returns = true
-                        Task {
-                            // (What moves already may get there by itself.)
-                            try? await Task.sleep(for: .milliseconds(150))
-                            for _ in 0..<3 {
-                                while seen.isUnderFinger { try? await Task.sleep(for: .milliseconds(50)) }
-                                guard seen.keepsEnd, seen.gap >= 4 else { break }
-                                rises += 1
-                                try? await Task.sleep(for: .milliseconds(450))
-                            }
-                            seen.returns = false
-                        }
-                    }
-                    seen.isFar = seen.gap > 260
-                    if was.contentSize.height != now.contentSize.height, seen.last != entries.last || seen.going != outgoing.count {
-                        (seen.last, seen.going, seen.came) = (entries.last, outgoing.count, .now)
-                    }
-                    if seen.isUnderFinger { seen.follows = .distantPast } else if was.contentSize.height > 1, was.containerSize.width > 1 {
-                        if was.containerSize.width != now.containerSize.width {
-                            // The phone was turned at the end: there it stays, also once all is laid out.
-                            if was.contentSize.height - was.contentOffset.y - was.contentInsets.top - was.containerSize.height < 60 {
-                                Task {
-                                    rises += 1
-                                    try? await Task.sleep(for: .milliseconds(400))
-                                    if seen.gap > 1, !seen.isUnderFinger { rises += 1 }
-                                }
-                            }
-                        } else if was.contentSize.height <= was.containerSize.height + 1, now.contentSize.height > was.contentSize.height, now.contentSize.height > now.containerSize.height + 1 {
-                            // iOS keeps the end of a chat that is longer than the page. This one only now got longer. (Not by steps that were opened.)
-                            Task { if unfolds == nil, seen.came.timeIntervalSinceNow > -1 { rises += 1 } }
-                        }
-                    }
-                    // Once iOS is done: a chat that opens is at its top for a moment, and the button stayed.
-                    if isAway != seen.isFar { Task { if isAway != seen.isFar { isAway = seen.isFar } } }
-                    // (Not to and fro with each line that comes.)
-                    if seen.gap < 4 ? !isAtEnd : seen.gap > 14 && isAtEnd { Task { if seen.gap < 4 { isAtEnd = true } else if seen.gap > 14 { isAtEnd = false } } }
-                }
-                .defaultScrollAnchor(.bottom)
-                .defaultScrollAnchor(unfolds == nil ? .bottom : .top, for: .sizeChanges)
-                .defaultScrollAnchor(.top, for: .alignment)
-                // (What came without making the page higher.)
-                .onChange(of: entries.last) { (seen.last, seen.came) = (entries.last, .now) }
-                // Earlier ones came: what was at the top stays there.
-                .onChange(of: jumps) { (seen.keepsEnd, seen.lowest) = (true, -.infinity); withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
-                .onChange(of: rises) { withAnimation(Feel.panel.moving(isCalm) ?? .fade) { page.scrollTo(Self.all, anchor: .bottom) } }
-                // Files make the box higher, and iOS's own page to pick them on was over this one: what is known of the end may be from before it.
-                .onChange(of: app.picksFrom) { if app.picksFrom != nil { seen.wasNear = app.picksFor == box && seen.gap < 60 } }
-                .onChange(of: app.hasFiles(in: box)) { _, hasFiles in
-                    guard hasFiles else { return }
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(80))
-                        let follows = seen.wasNear ?? (seen.gap < 150)
-                        seen.wasNear = nil
-                        guard follows, !seen.isUnderFinger else { return }
-                        seen.follows = .now + 1
-                        rises += 1
-                    }
-                }
-                .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
-                .onChange(of: jumpRequest?.nonce) {
-                    guard let target = jumpRequest?.id else { return }
-                    seen.keepsEnd = false
-                    withAnimation(isCalm ? nil : Feel.quiet.animation) {
-                        page.scrollTo(Row.ID.entry(target), anchor: .center)
-                    }
-                    highlightTask?.cancel()
-                    highlightedEntryID = target
-                    highlightTask = Task {
-                        try? await Task.sleep(for: .milliseconds(1100))
-                        guard !Task.isCancelled else { return }
-                        if highlightedEntryID == target { highlightedEntryID = nil }
-                    }
-                }
-                .onChange(of: unfolds) {
-                    guard let now = unfolds else { return }
-                    Task {
-                        // What opened under the box comes up, no further than it has to. (Once it is laid out.)
-                        try? await Task.sleep(for: .milliseconds(30))
-                        if now.shows, !seen.isUnderFinger, let row = now.row.base as? Row.ID {
-                            let room = seen.scroll.map { $0.bounds.height - $0.adjustedContentInset.top - $0.adjustedContentInset.bottom } ?? 0
-                            withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { page.scrollTo(row, anchor: seen.rows[now.row, default: 0] > room ? .top : nil) }
-                        }
-                        try? await Task.sleep(for: .milliseconds(450))
-                        if unfolds == now { unfolds = nil }
-                    }
-                }
-                // A question comes in below: to it, unless the person reads further up.
-                .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.keepsEnd || seen.isClose { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
-                // The line broke: said at the end, which the box and the keyboard may cover.
-                .onChange(of: link.troubleText) { if link.troubleText != nil, seen.keepsEnd || seen.isClose { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
-                // It didn't get there: what can be done about it stands below it.
-                .onChange(of: outgoing.last?.problem != nil) { if outgoing.last?.problem != nil, seen.keepsEnd || seen.isClose { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
-                // Sent from further up: to the new message.
-                .onChange(of: outgoing.map(\.id)) { old, new in
-                    if let last = new.last, !old.contains(last) { (seen.keepsEnd, seen.lowest) = (true, -.infinity); withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
-                }
-                // Another agent picked it up here: iOS may keep the place from before the new line and message.
-                .onChange(of: chat) {
-                    guard let chat, app.picksUp == chat else { return }
-                    Task {
-                        rises += 1
-                        try? await Task.sleep(for: .milliseconds(400))
-                        if seen.gap > 1, !seen.isUnderFinger { rises += 1 }
-                    }
-                }
+                chatScrollView(page: page)
             }
             // A new one once its messages are there: the one that showed the wait ends up below them, on an empty page. (A chat that was asleep comes
             // without them first, and stayed at its top.)
@@ -323,13 +154,7 @@ struct ChatView: View {
         .onChange(of: before?.entries, initial: true) { kept = before.flatMap { before in chat.map { ($0, before) } } }
         .scrollDismissesKeyboard(.interactively)
         .overlay { SetupVeil(isDark: setup != nil, isOn: setup != nil) { Keyboard.putAway(); setup = nil } }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            Group {
-                if let closed = shown?.state.closed { InkBar { Text(closed).font(.subheadline).soft().padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) }.standsAtBottom() }
-                else { WriteBox(link: link, box: box, chat: chat, placeholder: placeholder, hasRoomAbove: isAtEnd, setup: $setup, replyTo: $replyTo, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { send($0) } }
-            }
-            .overlay(alignment: .top) { if setup == nil { jump.transition(.opacity) } }
-        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .onPaper()
         .environment(\.mediaHeights, heights)
         .environment(\.unfolding, unfolding)
@@ -369,6 +194,195 @@ struct ChatView: View {
         }
         .watching(chat, on: link)
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
+    }
+
+    private func chatScrollView(page: ScrollViewProxy) -> some View {
+        rawScrollView
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
+                seen.top = new.minY
+                if old.width == new.width, new.maxY < old.maxY, seen.newest > new.maxY, seen.newest <= old.maxY + 1 || seen.follows > .now && !seen.isFar && !seen.isUnderFinger {
+                    seen.follows = .now + 1
+                    rises += 1
+                }
+            }
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { was, now in
+                handleScrollGeometry(was: was, now: now)
+            }
+            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(unfolds == nil ? .bottom : .top, for: .sizeChanges)
+            .defaultScrollAnchor(.top, for: .alignment)
+            .onChange(of: entries.last) { (seen.last, seen.came) = (entries.last, .now) }
+            .onChange(of: jumps) { (seen.keepsEnd, seen.lowest) = (true, -.infinity); withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
+            .onChange(of: rises) { withAnimation(Feel.panel.moving(isCalm) ?? .fade) { page.scrollTo(Self.all, anchor: .bottom) } }
+            .onChange(of: app.picksFrom) { if app.picksFrom != nil { seen.wasNear = app.picksFor == box && seen.gap < 60 } }
+            .onChange(of: app.hasFiles(in: box)) { _, hasFiles in handleHasFiles(hasFiles) }
+            .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
+            .onChange(of: jumpRequest?.nonce) { handleJump(with: page) }
+            .onChange(of: unfolds) { handleUnfolds(with: page) }
+            .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.keepsEnd || seen.isClose { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
+            .onChange(of: link.troubleText) { if link.troubleText != nil, seen.keepsEnd || seen.isClose { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
+            .onChange(of: outgoing.last?.problem != nil) { if outgoing.last?.problem != nil, seen.keepsEnd || seen.isClose { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
+            .onChange(of: outgoing.map(\.id)) { old, new in
+                if let last = new.last, !old.contains(last) { (seen.keepsEnd, seen.lowest) = (true, -.infinity); withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
+            }
+            .onChange(of: chat) { handleChatPickedUp() }
+    }
+
+    private var rawScrollView: some View {
+        ScrollView {
+            // Not a lazy one: that guesses how tall what it hasn't drawn is, so after a very long answer the chat opened on an empty
+            // page. What comes at once is little (`PhoneLink.firstEntries`).
+            VStack(alignment: .leading, spacing: 15) {
+                if let chat {
+                    if let there { all(of: there, chat) }
+                    else if link.gone.contains(chat) { NoticeView(text: link.archived.contains { $0.id == project } ? link.goneText(of: project) : "This chat isn\u{2019}t on \(link.name) any more.") }
+                    // (Not for one that starts with a message here: that Mac has nothing of it yet.)
+                    else if link.trouble == nil, link.start(of: chat) == nil { LoopMark(side: 34).frame(maxWidth: .infinity).padding(.top, 60) }
+                } else if outgoing.isEmpty {
+                    Text("What should it do?").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.top, 70)
+                }
+                if there == nil, let chat, let earlier = link.earlier(of: chat) { PickUpLine(before: earlier.agentName, now: agentName(of: chat)) }
+                // The agent that goes on in a project's chat, until its Mac says that line. (22 is what `Row` has above it.)
+                let next = chat.flatMap(link.nextAgent(in:))
+                if let next, let there { PickUpLine(before: there.state.agentName, now: name(of: next.agent), isNew: true).padding(.top, 7) }
+                if !outgoing.isEmpty { VStack(spacing: 8) { ForEach(outgoing) { OutgoingView(link: link, message: $0).environment(\.chatRow, $0.id) } }.padding(.top, next == nil ? spaceToMessage : 0) }
+                if let signsIn { SignInCard(link: link, agent: signsIn, chat: chat).id("sign in \(signsIn)").transition(.opacity) }
+                if let line = UpdateLine(link) { line.transition(.opacity) }
+                // At the end: a chat opens at its newest line, and what is above that isn't on screen.
+                if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
+            }
+            .padding(.bottom, work == nil ? tail : there?.state.ask == nil ? room : 0)
+            // (Also as the page is made anew: the turn can end while another page is over this one.)
+            .onChange(of: work == nil, initial: true) { if work == nil { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { tail = 0 } } }
+            .motion(value: UpdateLine(link) == nil)
+            .motion(value: signsIn)
+            .modifier(OnThePage())
+            .background { ScrollFinder { seen.scroll = $0 } }
+            .putsKeyboardAway()
+            .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
+            .id(Self.all)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
+                seen.newest = new.maxY
+                // While it only scrolls nothing came, or it isn't laid out yet.
+                if seen.first != nil, new.height == old.height { return }
+                // Asked here: `onChange` of the messages comes only after this.
+                let first = entries.first?.id, was = seen.first
+                seen.first = first
+                guard let was, let first, first < was, new.height > old.height else { return }
+                place = Place(y: max(0, seen.top - old.minY) + new.height - old.height, number: place.number + 1)
+            }
+        }
+    }
+
+    private func handleScrollGeometry(was: ScrollGeometry, now: ScrollGeometry) {
+        let before = abs(was.contentSize.height - now.contentSize.height) < 1 ? now : was
+        let beforeGap = before.contentSize.height - before.contentOffset.y - before.contentInsets.top - before.containerSize.height
+        (seen.isAtEnd, seen.isClose) = (beforeGap < 1, beforeGap < 60)
+        seen.gap = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height
+        let y = (seen.scroll?.contentOffset.y ?? now.contentOffset.y) + min(seen.gap, 0), hasSameRoom = was.containerSize == now.containerSize && was.contentInsets == now.contentInsets
+        if seen.gap < 4, seen.keepsEnd || !seen.isUnderFinger || !hasSameRoom || y >= seen.lowest - 4 { (seen.lowest, seen.keepsEnd) = (y, true) }
+        else if unfolds != nil || hasSameRoom && y < seen.lowest - 4 { seen.keepsEnd = false }
+        else { seen.lowest = hasSameRoom ? max(seen.lowest, y) : y }
+        if seen.keepsEnd, seen.gap >= 4, !seen.returns {
+            seen.returns = true
+            Task {
+                try? await Task.sleep(for: .milliseconds(150))
+                for _ in 0..<3 {
+                    while seen.isUnderFinger { try? await Task.sleep(for: .milliseconds(50)) }
+                    guard seen.keepsEnd, seen.gap >= 4 else { break }
+                    rises += 1
+                    try? await Task.sleep(for: .milliseconds(450))
+                }
+                seen.returns = false
+            }
+        }
+        seen.isFar = seen.gap > 260
+        if was.contentSize.height != now.contentSize.height, seen.last != entries.last || seen.going != outgoing.count {
+            (seen.last, seen.going, seen.came) = (entries.last, outgoing.count, .now)
+        }
+        if seen.isUnderFinger { seen.follows = .distantPast } else if was.contentSize.height > 1, was.containerSize.width > 1 {
+            if was.containerSize.width != now.containerSize.width {
+                if was.contentSize.height - was.contentOffset.y - was.contentInsets.top - was.containerSize.height < 60 {
+                    Task {
+                        rises += 1
+                        try? await Task.sleep(for: .milliseconds(400))
+                        if seen.gap > 1, !seen.isUnderFinger { rises += 1 }
+                    }
+                }
+            } else if was.contentSize.height <= was.containerSize.height + 1, now.contentSize.height > was.contentSize.height, now.contentSize.height > now.containerSize.height + 1 {
+                Task { if unfolds == nil, seen.came.timeIntervalSinceNow > -1 { rises += 1 } }
+            }
+        }
+        if isAway != seen.isFar { Task { if isAway != seen.isFar { isAway = seen.isFar } } }
+        if seen.gap < 4 ? !isAtEnd : seen.gap > 14 && isAtEnd { Task { if seen.gap < 4 { isAtEnd = true } else if seen.gap > 14 { isAtEnd = false } } }
+    }
+
+    private func handleHasFiles(_ hasFiles: Bool) {
+        guard hasFiles else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(80))
+            let follows = seen.wasNear ?? (seen.gap < 150)
+            seen.wasNear = nil
+            guard follows, !seen.isUnderFinger else { return }
+            seen.follows = .now + 1
+            rises += 1
+        }
+    }
+
+    private func handleUnfolds(with page: ScrollViewProxy) {
+        guard let now = unfolds else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(30))
+            if now.shows, !seen.isUnderFinger, let row = now.row.base as? Row.ID {
+                let room = seen.scroll.map { $0.bounds.height - $0.adjustedContentInset.top - $0.adjustedContentInset.bottom } ?? 0
+                withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { page.scrollTo(row, anchor: seen.rows[now.row, default: 0] > room ? .top : nil) }
+            }
+            try? await Task.sleep(for: .milliseconds(450))
+            if unfolds == now { unfolds = nil }
+        }
+    }
+
+    private func handleChatPickedUp() {
+        guard let chat, app.picksUp == chat else { return }
+        Task {
+            rises += 1
+            try? await Task.sleep(for: .milliseconds(400))
+            if seen.gap > 1, !seen.isUnderFinger { rises += 1 }
+        }
+    }
+
+    private func handleJump(with page: ScrollViewProxy) {
+        guard let target = jumpRequest?.id else { return }
+        seen.keepsEnd = false
+        withAnimation(isCalm ? nil : Feel.quiet.animation) {
+            page.scrollTo(Row.ID.entry(target), anchor: .center)
+        }
+        highlightTask?.cancel()
+        highlightedEntryID = target
+        highlightTask = Task {
+            try? await Task.sleep(for: .milliseconds(1100))
+            guard !Task.isCancelled else { return }
+            if highlightedEntryID == target { highlightedEntryID = nil }
+        }
+    }
+
+    @ViewBuilder private var bottomBar: some View {
+        Group {
+            if let closed = shown?.state.closed {
+                InkBar {
+                    Text(closed).font(.subheadline).soft()
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.standsAtBottom()
+            } else {
+                let draftBinding = Binding<String>(
+                    get: { link.draft(project: project, chat: chat) },
+                    set: { link.setDraft($0, project: project, chat: chat) }
+                )
+                WriteBox(link: link, box: box, chat: chat, placeholder: placeholder, hasRoomAbove: isAtEnd, setup: $setup, replyTo: $replyTo, draft: draftBinding) { send($0) }
+            }
+        }
+        .overlay(alignment: .top) { if setup == nil { jump.transition(.opacity) } }
     }
 
     private func send(_ text: String) {

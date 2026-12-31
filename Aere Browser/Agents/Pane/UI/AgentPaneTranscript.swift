@@ -64,7 +64,7 @@ class AgentPaneRowView: FlippedView {
         overlay.frame = bounds.insetBy(dx: -4, dy: -2)
         overlay.opacity = 1
         layer.addSublayer(overlay)
-        if AereMotion.reduceMotion {
+        if AereTheme.reduceMotion {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
                 overlay.removeFromSuperlayer()
             }
@@ -2601,7 +2601,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         let desired = target.frame.insetBy(dx: 0, dy: -24)
         let maxY = max(0, document.frame.height - contentSize.height)
         let centeredY = min(maxY, max(0, desired.midY - contentSize.height / 2))
-        if AereMotion.reduceMotion {
+        if AereTheme.reduceMotion {
             contentView.scroll(to: NSPoint(x: 0, y: centeredY))
             reflectScrolledClipView(contentView)
         } else {

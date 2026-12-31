@@ -993,7 +993,15 @@ final class AgentPaneController {
             pane.composerDidChange()
             self.focusComposer()
         }
-        pane.transcript.onOpenThread = { [weak self] thread in self?.openThread(thread) }
+        pane.transcript.onOpenThread = { [weak self] threadKey in
+            guard let self else { return }
+            if let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == threadKey && $0.phase != .closed }) {
+                self.browser?.openProjectThread(ObjectIdentifier(thread))
+            } else if let project = self.chat?.projectSpaceID,
+                      ProjectDeletion.shownRecords(in: project).contains(where: { $0.key == threadKey }) {
+                self.browser?.openThreadsPanelRow(.saved(threadKey))
+            }
+        }
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
         pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
