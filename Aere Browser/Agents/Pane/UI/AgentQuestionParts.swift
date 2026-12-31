@@ -469,7 +469,7 @@ final class AgentQuestionMoreButton: ScribbleNSButton {
             needsDisplay = true
         }
     }
-    private var font: NSFont { AereTheme.nsBodyFont(size: 12 * scale, weight: .semibold) }
+    private var textFont: NSFont { AereTheme.nsBodyFont(size: 12 * scale, weight: .semibold) }
     var preferredHeight: CGFloat { ceil((18 * scale).rounded()) }
 
     override init(frame frameRect: NSRect) {
@@ -488,14 +488,14 @@ final class AgentQuestionMoreButton: ScribbleNSButton {
     }
 
     override var intrinsicContentSize: NSSize {
-        let size = (title as NSString).size(withAttributes: [.font: font])
+        let size = (title as NSString).size(withAttributes: [.font: textFont])
         return NSSize(width: ceil(size.width) + 4, height: preferredHeight)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let color = AereTheme.Swatch.accent.resolved(dark: dark)
-        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        var attributes: [NSAttributedString.Key: Any] = [.font: textFont, .foregroundColor: color]
         if isHovering || isHighlighted || showsKeyboardFocus {
             attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
             attributes[.underlineColor] = color
@@ -509,7 +509,7 @@ final class AgentQuestionMoreButton: ScribbleNSButton {
 /// Primary-ink pill button (`Open ↗`) inside `AgentQuestionArtifactRow`.
 final class AgentQuestionOpenButton: ScribbleNSButton {
     var scale: CGFloat = 1 { didSet { if scale != oldValue { needsDisplay = true } } }
-    private var font: NSFont { AereTheme.nsBodyFont(size: 11.5 * scale, weight: .bold) }
+    private var textFont: NSFont { AereTheme.nsBodyFont(size: 11.5 * scale, weight: .bold) }
     var preferredHeight: CGFloat { (26 * scale).rounded() }
 
     override init(frame frameRect: NSRect) {
@@ -521,7 +521,7 @@ final class AgentQuestionOpenButton: ScribbleNSButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var intrinsicContentSize: NSSize {
-        let size = (title as NSString).size(withAttributes: [.font: font])
+        let size = (title as NSString).size(withAttributes: [.font: textFont])
         return NSSize(width: ceil(size.width) + 20, height: preferredHeight)
     }
 
@@ -534,7 +534,7 @@ final class AgentQuestionOpenButton: ScribbleNSButton {
         ctx.setFillColor(fill.cgColor(dark: dark))
         ctx.fillPath()
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
+            .font: textFont,
             .foregroundColor: AereTheme.Swatch.onInk.resolved(dark: dark),
         ]
         let size = (title as NSString).size(withAttributes: attributes)
@@ -726,7 +726,7 @@ final class AgentQuestionArtifactRow: FlippedDrawnView {
 /// Right-aligned `View thread ↗` link button for `AgentQuestionThreadFooter`.
 final class AgentQuestionViewThreadButton: ScribbleNSButton {
     var scale: CGFloat = 1 { didSet { if scale != oldValue { needsDisplay = true } } }
-    private var font: NSFont { AereTheme.nsBodyFont(size: 11.5 * scale, weight: .semibold) }
+    private var textFont: NSFont { AereTheme.nsBodyFont(size: 11.5 * scale, weight: .semibold) }
     var preferredHeight: CGFloat { (22 * scale).rounded() }
 
     override init(frame frameRect: NSRect) {
@@ -738,14 +738,14 @@ final class AgentQuestionViewThreadButton: ScribbleNSButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var intrinsicContentSize: NSSize {
-        let size = (title as NSString).size(withAttributes: [.font: font])
+        let size = (title as NSString).size(withAttributes: [.font: textFont])
         return NSSize(width: ceil(size.width) + 6, height: preferredHeight)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let text = NSMutableAttributedString(string: title, attributes: [
-            .font: font,
+            .font: textFont,
             .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
         ])
         let arrowRange = (title as NSString).range(of: "↗")
