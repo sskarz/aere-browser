@@ -8,6 +8,7 @@
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const command = (event) => isMac ? event.metaKey : event.ctrlKey;
   let drag = null, isSpace = false, lastTap = null, spaceFrame = null, gestureOwner = null;
+  const ROOT_GESTURE = Symbol('root');
   const fingers = new Map();
   const pinchedFrames = new Set();
   const MAX_FRAME_CONTACTS = 8, MAX_TOTAL_CONTACTS = 16;
@@ -336,7 +337,7 @@
 
   // MARK: Wheel and pinch
 
-  const handleWheel = (deltaX, deltaY, deltaMode, ctrlKey, metaKey, shiftKey, clientX, clientY, pageHeight = root.clientHeight, source = 'root') => {
+  const handleWheel = (deltaX, deltaY, deltaMode, ctrlKey, metaKey, shiftKey, clientX, clientY, pageHeight = root.clientHeight, source = ROOT_GESTURE) => {
     const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? pageHeight : 1;
     if (ctrlKey || metaKey) {
       if (gestureOwner === source && ctrlKey) return;
@@ -350,13 +351,13 @@
   root.addEventListener('wheel', (event) => {
     if (event.target.closest('.ui')) return;
     event.preventDefault();
-    handleWheel(event.deltaX, event.deltaY, event.deltaMode, event.ctrlKey, event.metaKey, event.shiftKey, event.clientX, event.clientY, root.clientHeight, 'root');
+    handleWheel(event.deltaX, event.deltaY, event.deltaMode, event.ctrlKey, event.metaKey, event.shiftKey, event.clientX, event.clientY, root.clientHeight, ROOT_GESTURE);
   }, { passive: false });
   // (A Mac's trackpad in WebKit.)
   let scale = 1;
-  root.addEventListener('gesturestart', (event) => { event.preventDefault(); gestureOwner = 'root'; scale = 1; });
-  root.addEventListener('gesturechange', (event) => { event.preventDefault(); if (fingers.size || gestureOwner !== 'root') return; it.zoomAt(event.scale / scale, event.clientX, event.clientY); scale = event.scale; });
-  root.addEventListener('gestureend', (event) => { event.preventDefault(); if (gestureOwner === 'root') gestureOwner = null; });
+  root.addEventListener('gesturestart', (event) => { event.preventDefault(); gestureOwner = ROOT_GESTURE; scale = 1; });
+  root.addEventListener('gesturechange', (event) => { event.preventDefault(); if (fingers.size || gestureOwner !== ROOT_GESTURE) return; it.zoomAt(event.scale / scale, event.clientX, event.clientY); scale = event.scale; });
+  root.addEventListener('gestureend', (event) => { event.preventDefault(); if (gestureOwner === ROOT_GESTURE) gestureOwner = null; });
 
   // MARK: Messages from opaque-origin interactive iframes (pinch/pan/wheel/shortcuts)
 

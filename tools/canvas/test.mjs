@@ -1379,6 +1379,43 @@ test('interactive iframe protects editable keys, handles RTL/root overflow, and 
   });
   near(await lab.js(() => canvas.x), xBeforeScreen + 40, 2, 'screen-space pan ignores reverse local coordinate drift');
 
+  // A frame literally named 'root' must NOT collide with the canvas root's gesture sentinel.
+  const rootNameDesign = JSON.stringify({
+    frames: [{ id: 'root', name: 'Root', file: 'root.html', width: 600, height: 500, x: 0, y: 0 }],
+  });
+  await lab.js(([html, design]) => aereCanvas.load({ files: { 'root.html': html }, design, mode: 'interact' }), [interactiveHTML, rootNameDesign]);
+  await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
+  await lab.settle();
+  await lab.js(() => {
+    const partR = canvas.pages.get('root');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partR.page.view.contentWindow, data: { __aereCanvas: 1, token: partR.page.bridgeToken, type: 'gesture', phase: 'start', factor: 1, clientX: 10, clientY: 10 } }));
+  });
+  const zoomRootFrameOwned = await lab.js(() => canvas.zoom);
+  // Frame 'root' owns gesture: frame 'root' ctrl-wheel suppressed, canvas root ctrl-wheel NOT suppressed, root gesturechange ignored.
+  await lab.js(() => {
+    const partR = canvas.pages.get('root');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partR.page.view.contentWindow, data: { __aereCanvas: 1, token: partR.page.bridgeToken, type: 'wheel', clientX: 10, clientY: 10, deltaX: 0, deltaY: -60, ctrlKey: true } }));
+  });
+  assert.equal(await lab.js(() => canvas.zoom), zoomRootFrameOwned, "frame 'root' ctrl-wheel suppressed while frame 'root' owns gesture");
+  await lab.js(() => {
+    const ev = new Event('gesturechange', { cancelable: true });
+    Object.defineProperties(ev, { scale: { value: 2 }, clientX: { value: 10 }, clientY: { value: 10 } });
+    canvas.root.dispatchEvent(ev);
+  });
+  assert.equal(await lab.js(() => canvas.zoom), zoomRootFrameOwned, "canvas root gesturechange ignored while frame 'root' owns gesture");
+  // Root gestureend must NOT clear frame 'root' ownership.
+  await lab.js(() => {
+    canvas.root.dispatchEvent(new Event('gestureend', { cancelable: true }));
+    const partR = canvas.pages.get('root');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partR.page.view.contentWindow, data: { __aereCanvas: 1, token: partR.page.bridgeToken, type: 'wheel', clientX: 10, clientY: 10, deltaX: 0, deltaY: -60, ctrlKey: true } }));
+  });
+  assert.equal(await lab.js(() => canvas.zoom), zoomRootFrameOwned, "canvas root gestureend must not clear frame 'root' ownership");
+  await lab.js(() => {
+    canvas.root.dispatchEvent(new WheelEvent('wheel', { deltaY: -60, ctrlKey: true, clientX: 10, clientY: 10, cancelable: true }));
+  });
+  assert.ok(await lab.js(() => canvas.zoom) > zoomRootFrameOwned, "canvas root ctrl-wheel must not be suppressed by frame 'root'");
+  await lab.js(() => canvas.releaseFrame('root'));
+
   // Focused input of ANY type (e.g. checkbox) keeps Ctrl/Cmd zoom shortcuts (start non-fitted so Control+0 would differ).
   await lab.js((design) => aereCanvas.load({ files: { 'board.html': '<!doctype html><body><input id="chk" type="checkbox"></body>' }, design, mode: 'interact' }), interactiveDesign);
   await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
