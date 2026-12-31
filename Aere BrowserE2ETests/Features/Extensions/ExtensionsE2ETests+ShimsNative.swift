@@ -373,6 +373,12 @@ extension ExtensionsE2ETests {
                 });
                 return true;
               }
+              if (msg && msg.from === 'offscreen-ack') {
+                api.storage.local.set({ swReply: msg.reply || 'none' }).then(() => {
+                  sendResponse({ ok: true });
+                });
+                return true;
+              }
             });
             """,
             "offscreen.html": """
@@ -383,7 +389,10 @@ extension ExtensionsE2ETests {
             const api = globalThis.chrome || globalThis.browser;
             (async () => {
               const resp = await api.runtime.sendMessage({ from: 'offscreen', payload: 'hello-42' });
-              await api.storage.local.set({ swReply: resp && resp.reply ? resp.reply : 'none' });
+              await api.runtime.sendMessage({
+                from: 'offscreen-ack',
+                reply: resp && resp.reply ? resp.reply : 'none'
+              });
             })();
             """,
             "control.html": """
@@ -427,9 +436,12 @@ extension ExtensionsE2ETests {
         const activeImpl = shimSource || (shimInstalled ? 'unknown' : 'native');
 
         const hasBefore = await new Promise((resolve) => api.offscreen.hasDocument(resolve));
+        // WebKit 27.3 native chrome.offscreen exposes createDocument/closeDocument/hasDocument without offscreen.Reason;
+        // fall back to the spec string value when Reason is absent (the shim exposes Reason.DOM_PARSER).
+        const reasonValue = (api.offscreen.Reason && api.offscreen.Reason.DOM_PARSER) || 'DOM_PARSER';
         await api.offscreen.createDocument({
           url: 'offscreen.html',
-          reasons: [api.offscreen.Reason.DOM_PARSER],
+          reasons: [reasonValue],
           justification: 'Parse DOM offscreen'
         });
         const hasDuring = await api.offscreen.hasDocument();
