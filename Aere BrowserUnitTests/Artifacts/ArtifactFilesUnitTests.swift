@@ -299,6 +299,8 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
             <div data-href="attr-substring.html">ignored</div>
             <a title="a > b" href="ok.html">ok</a>
             <a href="a&amp;b.html">encoded-ok</a>
+            <a href="a&#000000000000038;b.html">zero-pad-dec-ok</a>
+            <a href="a&#x00000000000026;b.html">zero-pad-hex-ok</a>
             <A HREF="missing.html">bad</A>
             <a href='single.html?q=1#top'>bad2</a>
             <a href=unquoted.html>bad3</a>
@@ -318,12 +320,13 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
         // Cap of 10 distinct targets per file is enforced during scanning.
         let many = (1...15).map { "<a href=\"m\($0).html\">\($0)</a>" }.joined()
         XCTAssertEqual(ArtifactDrawing.brokenLinkTargets(["p.html": Data(many.utf8)], in: "p.html").count, 10)
-        // Long attributes with many ampersands and absent/invalid terminators stay linear-time.
+        // Long attributes with many ampersands, non-terminated numeric entities, and invalid terminators stay linear-time.
         let amps = String(repeating: "&", count: 50_000)
-        let ampPage = Data("<a href=\"\(amps)x.html\">bad</a><a href=\"&notarealentity;\(amps).html\">bad2</a>".utf8)
+        let zeros = "&#" + String(repeating: "0", count: 50_000)
+        let ampPage = Data("<a href=\"\(amps)x.html\">bad</a><a href=\"&notarealentity;\(amps).html\">bad2</a><a href=\"\(zeros)x.html\">bad3</a>".utf8)
         let started = Date()
         let ampTargets = ArtifactDrawing.brokenLinkTargets(["p.html": ampPage], in: "p.html")
-        XCTAssertEqual(ampTargets.count, 2)
+        XCTAssertEqual(ampTargets.count, 3)
         XCTAssertLessThan(Date().timeIntervalSince(started), 2)
         // Multi-scalar graphemes slice cleanly on grapheme boundaries.
         let emoji = "👨‍👩‍👧‍👦abc"

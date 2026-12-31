@@ -240,46 +240,73 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
             var out = ""
             out.reserveCapacity(text.count)
             var idx = text.startIndex
-            let maxEntitySpan = 12 // longest supported entity is `&#1114111;` / `&#x10ffff;` (10 chars)
+            let maxNamedSpan = 8 // longest named entity decoded here is `quot` / `apos` (4 chars)
             while idx < text.endIndex {
                 if text[idx] == "&" {
-                    var scan = text.index(after: idx)
-                    var steps = 0
-                    var semi: String.Index?
-                    while scan < text.endIndex && steps < maxEntitySpan {
-                        let ch = text[scan]
-                        if ch == ";" { semi = scan; break }
-                        if ch == "&" || ch.isWhitespace { break }
-                        scan = text.index(after: scan)
-                        steps += 1
-                    }
-                    if let semi {
-                        let entity = text[text.index(after: idx)..<semi]
-                        let decoded: String?
-                        switch entity {
-                        case "amp": decoded = "&"
-                        case "lt": decoded = "<"
-                        case "gt": decoded = ">"
-                        case "quot": decoded = "\""
-                        case "apos", "#39": decoded = "'"
-                        default:
-                            if entity.hasPrefix("#x") || entity.hasPrefix("#X"),
-                               let code = UInt32(entity.dropFirst(2), radix: 16),
-                               let scalar = Unicode.Scalar(code) {
-                                decoded = String(scalar)
-                            } else if entity.hasPrefix("#"),
-                                      let code = UInt32(entity.dropFirst()),
-                                      let scalar = Unicode.Scalar(code) {
-                                decoded = String(scalar)
-                            } else {
-                                decoded = nil
-                            }
+                    let afterAmp = text.index(after: idx)
+                    if afterAmp < text.endIndex && text[afterAmp] == "#" {
+                        var scan = text.index(after: afterAmp)
+                        var isHex = false
+                        if scan < text.endIndex && (text[scan] == "x" || text[scan] == "X") {
+                            isHex = true
+                            scan = text.index(after: scan)
                         }
-                        if let decoded {
-                            out.append(decoded)
-                            idx = text.index(after: semi)
+                        let base: UInt32 = isHex ? 16 : 10
+                        var code: UInt32 = 0
+                        var digits = 0
+                        var overflow = false
+                        while scan < text.endIndex {
+                            guard let digit = text[scan].hexDigitValue, UInt32(digit) < base else { break }
+                            digits += 1
+                            if !overflow {
+                                let next = code &* base &+ UInt32(digit)
+                                if code > 0x10FFFF / base || next > 0x10FFFF {
+                                    overflow = true
+                                } else {
+                                    code = next
+                                }
+                            }
+                            scan = text.index(after: scan)
+                        }
+                        if digits > 0 && !overflow && scan < text.endIndex && text[scan] == ";",
+                           let scalar = Unicode.Scalar(code) {
+                            out.append(Character(scalar))
+                            idx = text.index(after: scan)
                             continue
                         }
+                        // Preserve literal candidate and jump straight past scanned non-'&' chars (strictly O(n)).
+                        out.append(contentsOf: text[idx..<scan])
+                        idx = scan
+                        continue
+                    } else {
+                        var scan = afterAmp
+                        var steps = 0
+                        var semi: String.Index?
+                        while scan < text.endIndex && steps < maxNamedSpan {
+                            let ch = text[scan]
+                            if ch == ";" { semi = scan; break }
+                            if ch == "&" || ch.isWhitespace { break }
+                            scan = text.index(after: scan)
+                            steps += 1
+                        }
+                        if let semi {
+                            let decoded: String? = switch text[afterAmp..<semi] {
+                            case "amp": "&"
+                            case "lt": "<"
+                            case "gt": ">"
+                            case "quot": "\""
+                            case "apos": "'"
+                            default: nil
+                            }
+                            if let decoded {
+                                out.append(decoded)
+                                idx = text.index(after: semi)
+                                continue
+                            }
+                        }
+                        out.append(contentsOf: text[idx..<scan])
+                        idx = scan
+                        continue
                     }
                 }
                 out.append(text[idx])
