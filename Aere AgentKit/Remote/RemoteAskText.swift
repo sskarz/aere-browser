@@ -56,15 +56,34 @@ nonisolated public enum RemoteAskText {
     /// tap opens, where it can be allowed. Only `chat`, its name, may be an agent's words: it stands in quotes.
     /// `what`: "run a command", in Aere's words. Nil: whatever `kind` is. `isHeld`: the agent went on without it (`AgentChatHeld`).
     public static func notice(agent: String, kind: String, what: String? = nil, isHeld: Bool = false, chat: String) -> (title: String, line: String) {
-        let what = what ?? self.what(kind), name = quoted(chat)
-        return (isHeld ? "\(agent) held a step back" : "\(agent) needs your approval", "It \(isHeld ? "wanted" : "wants") to \(what)\(name.isEmpty ? "" : " in " + name).")
+        let built = noticeWithTruncation(agent: agent, kind: kind, what: what, isHeld: isHeld, chat: chat)
+        return (built.title, built.line)
+    }
+
+    /// Same wording as `notice`, plus an explicit `isTruncated` flag covering every shortening step (including quoted chat names).
+    public static func noticeWithTruncation(agent: String, kind: String, what: String? = nil, isHeld: Bool = false, chat: String) -> (title: String, line: String, isTruncated: Bool) {
+        let what = what ?? self.what(kind), quotedChat = quotedWithTruncation(chat)
+        return (
+            isHeld ? "\(agent) held a step back" : "\(agent) needs your approval",
+            "It \(isHeld ? "wanted" : "wants") to \(what)\(quotedChat.text.isEmpty ? "" : " in " + quotedChat.text).",
+            quotedChat.isTruncated
+        )
     }
 
     /// What an agent wrote, a chat's name say, in quotes that it can't close itself. Empty: there is nothing.
     public static func quoted(_ text: String, limit: Int = 60) -> String {
+        quotedWithTruncation(text, limit: limit).text
+    }
+
+    /// Same as `quoted`, also reporting whether `text` was shortened to fit `limit`.
+    public static func quotedWithTruncation(_ text: String, limit: Int = 60) -> (text: String, isTruncated: Bool) {
+        let shown = visible(text)
+        let full = AgentStepWords.oneLine(shown, limit: nil)
+        let shortened = AgentStepWords.oneLine(shown, limit: limit)
+        let isTruncated = shortened != full
         // (By scalar: a mark with an accent on it is another character.)
-        let name = String(String.UnicodeScalarView(AgentStepWords.oneLine(visible(text), limit: limit).unicodeScalars.map { quotes.contains($0) ? "'" : $0 }))
-        return name.isEmpty ? "" : "\u{201C}\(name)\u{201D}"
+        let name = String(String.UnicodeScalarView(shortened.unicodeScalars.map { quotes.contains($0) ? "'" : $0 }))
+        return (name.isEmpty ? "" : "\u{201C}\(name)\u{201D}", isTruncated)
     }
     private static let quotes: Set<Unicode.Scalar> = ["\"", "\u{201C}", "\u{201D}", "\u{201E}", "\u{201F}", "\u{275D}", "\u{275E}", "\u{2760}", "\u{301D}", "\u{301E}", "\u{301F}", "\u{FF02}"]
 

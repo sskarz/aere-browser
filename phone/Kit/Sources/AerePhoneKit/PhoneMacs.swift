@@ -303,13 +303,11 @@ public final class PhoneMacs {
         public init() {}
     }
 
-    /// Returns the single safe `allow_once` option for a live `RemoteAsk` when the notification did NOT omit material approval context,
-    /// or `nil` when the prompt requires in-app review.
-    /// Rejects shell commands (`execute`), file/network/delete actions (`edit`, `delete`, `move`, `read`, `search`, `fetch`),
-    /// non-empty inputs/details/changes/paths (including Codex permission grants), plans, held steps, remote machines, questions, truncated prompts,
-    /// `allow_always`, and ambiguous multiple `allow_once` options.
-    public static func quickAllowOption(for ask: RemoteAsk) -> RemoteAsk.Option? {
-        guard ask.question == nil,
+    /// Returns the single safe `allow_once` option for a live `RemoteAsk` when its kind is in the explicit positive allowlist
+    /// (`RemoteAlert.quickAllowToolKinds`, currently empty so unknown/`other`/title-only actions default to foreground review).
+    public static func quickAllowOption(for ask: RemoteAsk, allowedKinds: Set<String> = RemoteAlert.quickAllowToolKinds) -> RemoteAsk.Option? {
+        guard allowedKinds.contains(ask.tool.kind.lowercased()),
+              ask.question == nil,
               ask.machine == nil,
               ask.isHeld != true,
               ask.tool.plan == nil,
@@ -318,9 +316,6 @@ public final class PhoneMacs {
               ask.tool.paths?.isEmpty != false else {
             return nil
         }
-        let kind = ask.tool.kind.lowercased()
-        let omittedKinds: Set<String> = ["execute", "edit", "delete", "move", "read", "search", "fetch"]
-        guard !omittedKinds.contains(kind) else { return nil }
         let input = (ask.tool.input ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = (ask.tool.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let emptyValues: Set<String> = ["", "{}", "[]", "null", "\"\""]
@@ -334,14 +329,15 @@ public final class PhoneMacs {
 
     /// Sends a single-use `allow_once` answer for an explicitly eligible permission alert after verifying the live request,
     /// matching project ID, and honoring the owner-confirmation setting.
-    /// Defaults to requiring owner confirmation and failing closed (`confirmOwner = { _ in .no }`).
+    /// Defaults to requiring owner confirmation and failing closed (`confirmOwner = { _ in .no }`) against `RemoteAlert.quickAllowToolKinds`.
     public func allowOnce(
         _ opened: PhoneAlert,
         within seconds: Double,
         requiresOwnerConfirmation: Bool = true,
         isForeground: Bool = true,
         confirmOwner: @escaping @MainActor (String) async -> OwnerCheck = { _ in .no },
-        sendState: QuickAllowSendState? = nil
+        sendState: QuickAllowSendState? = nil,
+        allowedKinds: Set<String> = RemoteAlert.quickAllowToolKinds
     ) async -> QuickAllowOutcome {
         readAgain()
         guard PhoneAlertNote.allowsQuickAllow(opened.alert) else {
@@ -385,7 +381,7 @@ public final class PhoneMacs {
         guard liveAsk.id == askID else {
             return .needsReview("The request changed. Open Aere Agents to review it.")
         }
-        guard let option = Self.quickAllowOption(for: liveAsk) else {
+        guard let option = Self.quickAllowOption(for: liveAsk, allowedKinds: allowedKinds) else {
             return .needsReview("Open Aere Agents to review this request.")
         }
 
@@ -405,7 +401,7 @@ public final class PhoneMacs {
                   freshChat.project == expectedProject,
                   let freshAsk = freshChat.state.ask,
                   freshAsk.id == askID,
-                  let freshOption = Self.quickAllowOption(for: freshAsk),
+                  let freshOption = Self.quickAllowOption(for: freshAsk, allowedKinds: allowedKinds),
                   freshOption.id == option.id else {
                 return .needsReview("The request changed. Open Aere Agents to review it.")
             }

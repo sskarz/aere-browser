@@ -56,9 +56,14 @@ final class PhonePolishTests: XCTestCase {
         )
     }
 
-    /// Context-free non-action approval eligible for `Allow Once` (no command, diff, path, input, or detail omitted from notification).
-    private func makeContextFreeAsk(
+    private static let testAllowedKind = "explicit_safe_test_kind"
+    private static let testAllowedKinds: Set<String> = [testAllowedKind]
+
+    /// Explicitly typed test fixture for exercising the allowOnce pipeline with a test-only allowlist.
+    /// Production `RemoteAlert.quickAllowToolKinds` is intentionally empty so unknown/`other`/title-only actions require in-app review.
+    private func makeAllowlistedAsk(
         id: String = "perm-1",
+        kind: String = testAllowedKind,
         title: String = "Confirm step",
         options: [RemoteAsk.Option] = [
             .init(id: "always", name: "Always allow", kind: "allow_always"),
@@ -66,8 +71,16 @@ final class PhonePolishTests: XCTestCase {
             .init(id: "no", name: "Don\u{2019}t allow", kind: "reject_once"),
         ]
     ) -> RemoteAsk {
-        let tool = RemoteTool(id: "tool-1", title: title, kind: "other", status: "pending")
+        let tool = RemoteTool(id: "tool-1", title: title, kind: kind, status: "pending")
         return RemoteAsk(id: id, tool: tool, options: options)
+    }
+
+    /// Generic title-only `other` request — must NEVER be quick-approved under the default positive allowlist.
+    private func makeTitleOnlyOtherAsk(
+        id: String = "perm-1",
+        title: String = "Confirm step"
+    ) -> RemoteAsk {
+        makeAllowlistedAsk(id: id, kind: "other", title: title)
     }
 
     private func makeExecuteAsk(
@@ -174,89 +187,130 @@ final class PhonePolishTests: XCTestCase {
         }
     }
 
-    @MainActor func testQuickAllowOptionRequiresContextFreeApprovalAndRejectsCommandsAndRiskyAsks() {
-        let contextFree = makeContextFreeAsk()
-        XCTAssertEqual(PhoneMacs.quickAllowOption(for: contextFree)?.id, "once")
+    func testNoticeAndQuotedReportTruncationForLongChatNames() {
+        let short = RemoteAskText.quotedWithTruncation("Site")
+        XCTAssertFalse(short.isTruncated)
+        XCTAssertEqual(short.text, "\u{201C}Site\u{201D}")
 
-        // Shell commands and any kind whose notification omits material approval context must be reviewed in-app.
+        let exact = RemoteAskText.quotedWithTruncation(String(repeating: "a", count: 60))
+        XCTAssertFalse(exact.isTruncated)
+
+        let longName = String(repeating: "a", count: 61)
+        let longQuoted = RemoteAskText.quotedWithTruncation(longName)
+        XCTAssertTrue(longQuoted.isTruncated)
+        XCTAssertTrue(longQuoted.text.contains("\u{2026}"))
+
+        let shortNotice = RemoteAskText.noticeWithTruncation(agent: "Claude Code", kind: "other", chat: "Site")
+        XCTAssertFalse(shortNotice.isTruncated)
+
+        let longNotice = RemoteAskText.noticeWithTruncation(agent: "Claude Code", kind: "other", chat: longName)
+        XCTAssertTrue(longNotice.isTruncated)
+        XCTAssertTrue(longNotice.line.contains("\u{2026}"))
+
+        // A long chat name must disqualify quick-allow even if the final line stays under RemoteAlert.maxLineCharacters.
+        XCTAssertLessThan(longNotice.line.count, RemoteAlert.maxLineCharacters)
+    }
+
+    @MainActor func testQuickAllowOptionUsesPositiveAllowlistAndRejectsUnknownTitleOnlyAsks() async throws {
+        // Production allowlist is intentionally empty: generic `other`, unknown, and title-only requests must go to in-app review.
+        XCTAssertTrue(RemoteAlert.quickAllowToolKinds.isEmpty)
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: makeTitleOnlyOtherAsk(title: "Confirm step")))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: makeAllowlistedAsk(kind: "unknown_future_kind", title: "Delete prod DB")))
         XCTAssertNil(PhoneMacs.quickAllowOption(for: makeExecuteAsk()))
+
+        // End-to-end check with default allowlist: unknown title-only action returns needsReview with zero answers sent.
+        let mac = FakeMac()
+        mac[\.chats] = [chat: makeChat(with: makeAllowlistedAsk(kind: "unknown_future_kind", title: "Confirm step"))]
+        let macs = try makeMacs(mac)
+        let unknownOutcome = await macs.allowOnce(makeAlert(mac), within: 5, requiresOwnerConfirmation: false)
+        guard case .needsReview = unknownOutcome else { return XCTFail("Expected needsReview for unknown title-only ask, got \(unknownOutcome)") }
+        XCTAssertTrue(sentAnswers(in: mac).isEmpty)
+
+        // With an explicit positive allowlist, only the allowlisted kind (with no omitted context) qualifies.
+        let allowed = makeAllowlistedAsk()
+        XCTAssertEqual(PhoneMacs.quickAllowOption(for: allowed, allowedKinds: Self.testAllowedKinds)?.id, "once")
+
+        // Unlisted kinds (`other`, unknown, commands, file/network actions) are rejected even when testAllowedKinds is non-empty.
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: makeTitleOnlyOtherAsk(), allowedKinds: Self.testAllowedKinds))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: makeAllowlistedAsk(kind: "unknown_future_kind"), allowedKinds: Self.testAllowedKinds))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: makeExecuteAsk(), allowedKinds: Self.testAllowedKinds))
         for kind in ["execute", "edit", "delete", "move", "read", "search", "fetch"] {
-            var ask = makeContextFreeAsk()
+            var ask = makeAllowlistedAsk()
             ask.tool.kind = kind
-            XCTAssertNil(PhoneMacs.quickAllowOption(for: ask), "Expected nil for kind: \(kind)")
+            XCTAssertNil(PhoneMacs.quickAllowOption(for: ask, allowedKinds: Self.testAllowedKinds), "Expected nil for kind: \(kind)")
         }
 
         // Any non-empty input, detail, changes, or paths omits context from notification.
-        var withInput = makeContextFreeAsk()
+        var withInput = makeAllowlistedAsk()
         withInput.tool.input = #"{"target":"prod"}"#
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: withInput))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: withInput, allowedKinds: Self.testAllowedKinds))
 
-        var withDetail = makeContextFreeAsk()
+        var withDetail = makeAllowlistedAsk()
         withDetail.tool.detail = "Deletes cached data"
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: withDetail))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: withDetail, allowedKinds: Self.testAllowedKinds))
 
-        var withPaths = makeContextFreeAsk()
+        var withPaths = makeAllowlistedAsk()
         withPaths.tool.paths = ["/etc/hosts"]
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: withPaths))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: withPaths, allowedKinds: Self.testAllowedKinds))
 
-        var withChanges = makeContextFreeAsk()
+        var withChanges = makeAllowlistedAsk()
         withChanges.tool.changes = [.init(path: "a.swift", old: "1", new: "2")]
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: withChanges))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: withChanges, allowedKinds: Self.testAllowedKinds))
 
         // Only allow_always -> never pick it.
-        let alwaysOnly = makeContextFreeAsk(options: [
+        let alwaysOnly = makeAllowlistedAsk(options: [
             .init(id: "always", name: "Always allow", kind: "allow_always"),
             .init(id: "no", name: "Don\u{2019}t allow", kind: "reject_once"),
         ])
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: alwaysOnly))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: alwaysOnly, allowedKinds: Self.testAllowedKinds))
 
         // Ambiguous multiple allow_once options -> require in-app review.
-        let ambiguous = makeContextFreeAsk(options: [
+        let ambiguous = makeAllowlistedAsk(options: [
             .init(id: "once-a", name: "Allow once", kind: "allow_once"),
             .init(id: "once-b", name: "Allow in chat", kind: "allow_once"),
         ])
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: ambiguous))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: ambiguous, allowedKinds: Self.testAllowedKinds))
 
         // Mislabelled allow_once containing "always" -> require in-app review.
-        let trickyName = makeContextFreeAsk(options: [
+        let trickyName = makeAllowlistedAsk(options: [
             .init(id: "once", name: "Always allow in folder", kind: "allow_once"),
         ])
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: trickyName))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: trickyName, allowedKinds: Self.testAllowedKinds))
 
         // Plan, held back, remote machine, cut, and question -> nil.
-        var planAsk = makeContextFreeAsk()
+        var planAsk = makeAllowlistedAsk()
         planAsk.tool.plan = "# Plan\n1. Step"
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: planAsk))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: planAsk, allowedKinds: Self.testAllowedKinds))
 
-        var heldAsk = makeContextFreeAsk()
+        var heldAsk = makeAllowlistedAsk()
         heldAsk.isHeld = true
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: heldAsk))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: heldAsk, allowedKinds: Self.testAllowedKinds))
 
-        var machineAsk = makeContextFreeAsk()
+        var machineAsk = makeAllowlistedAsk()
         machineAsk.machine = "Mac Studio"
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: machineAsk))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: machineAsk, allowedKinds: Self.testAllowedKinds))
 
-        var cutAsk = makeContextFreeAsk()
+        var cutAsk = makeAllowlistedAsk()
         cutAsk.tool.isCut = true
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: cutAsk))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: cutAsk, allowedKinds: Self.testAllowedKinds))
 
-        var questionAsk = makeContextFreeAsk()
+        var questionAsk = makeAllowlistedAsk()
         questionAsk.question = AgentChatQuestion(text: "Which?", options: [.init(label: "A", detail: nil)], allowsOther: false)
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: questionAsk))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: questionAsk, allowedKinds: Self.testAllowedKinds))
 
         // Codex permission grants (valid and with unknown key) -> nil.
         var grantTool = RemoteTool(id: "g-1", title: "Permissions", kind: "other", status: "pending")
         grantTool.input = #"{"fileSystem":{"write":["/tmp"]}}"#
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: RemoteAsk(id: "g-1", tool: grantTool, options: [.init(id: "once", name: "Allow", kind: "allow_once")])))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: RemoteAsk(id: "g-1", tool: grantTool, options: [.init(id: "once", name: "Allow", kind: "allow_once")]), allowedKinds: Self.testAllowedKinds))
 
         var unknownGrantTool = grantTool
         unknownGrantTool.input = #"{"network":{"enabled":true},"futureField":1}"#
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: RemoteAsk(id: "g-2", tool: unknownGrantTool, options: [.init(id: "once", name: "Allow", kind: "allow_once")])))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: RemoteAsk(id: "g-2", tool: unknownGrantTool, options: [.init(id: "once", name: "Allow", kind: "allow_once")]), allowedKinds: Self.testAllowedKinds))
     }
 
     @MainActor func testAllowOnceOwnerConfirmationDefaultOptOutAndCancel() async throws {
         let mac = FakeMac()
-        mac[\.chats] = [chat: makeChat(with: makeContextFreeAsk())]
+        mac[\.chats] = [chat: makeChat(with: makeAllowlistedAsk())]
         let macs = try makeMacs(mac)
 
         // Enabled confirmation in background refuses without waking the Mac or sending anything.
@@ -265,14 +319,15 @@ final class PhonePolishTests: XCTestCase {
             within: 5,
             requiresOwnerConfirmation: true,
             isForeground: false,
-            confirmOwner: { _ in XCTFail("Should not prompt in background"); return .yes }
+            confirmOwner: { _ in XCTFail("Should not prompt in background"); return .yes },
+            allowedKinds: Self.testAllowedKinds
         )
         guard case .needsReview = bgOutcome else { return XCTFail("Expected needsReview, got \(bgOutcome)") }
         XCTAssertEqual(mac.connections, 0)
         XCTAssertTrue(sentAnswers(in: mac).isEmpty)
 
         // Default requires owner confirmation and fails closed with zero answers sent.
-        let defaultOutcome = await macs.allowOnce(makeAlert(mac), within: 5)
+        let defaultOutcome = await macs.allowOnce(makeAlert(mac), within: 5, allowedKinds: Self.testAllowedKinds)
         guard case .needsReview = defaultOutcome else { return XCTFail("Expected needsReview, got \(defaultOutcome)") }
         XCTAssertTrue(sentAnswers(in: mac).isEmpty)
 
@@ -282,7 +337,8 @@ final class PhonePolishTests: XCTestCase {
             within: 5,
             requiresOwnerConfirmation: true,
             isForeground: true,
-            confirmOwner: { _ in .no }
+            confirmOwner: { _ in .no },
+            allowedKinds: Self.testAllowedKinds
         )
         guard case .needsReview = cancelled else { return XCTFail("Expected needsReview, got \(cancelled)") }
         XCTAssertTrue(sentAnswers(in: mac).isEmpty)
@@ -293,7 +349,8 @@ final class PhonePolishTests: XCTestCase {
             within: 5,
             requiresOwnerConfirmation: true,
             isForeground: true,
-            confirmOwner: { _ in .noPasscode }
+            confirmOwner: { _ in .noPasscode },
+            allowedKinds: Self.testAllowedKinds
         )
         guard case .needsReview = noPasscode else { return XCTFail("Expected needsReview, got \(noPasscode)") }
         XCTAssertTrue(sentAnswers(in: mac).isEmpty)
@@ -310,7 +367,8 @@ final class PhonePolishTests: XCTestCase {
                 sawConfirm = true
                 XCTAssertTrue(self.sentAnswers(in: mac).isEmpty, "No answer may reach the Mac before confirmation succeeds")
                 return .yes
-            }
+            },
+            allowedKinds: Self.testAllowedKinds
         )
         XCTAssertTrue(sawConfirm)
         XCTAssertEqual(confirmed, .allowed)
@@ -328,7 +386,8 @@ final class PhonePolishTests: XCTestCase {
             within: 5,
             requiresOwnerConfirmation: false,
             isForeground: false,
-            confirmOwner: { _ in optOutCalledConfirm = true; return .no }
+            confirmOwner: { _ in optOutCalledConfirm = true; return .no },
+            allowedKinds: Self.testAllowedKinds
         )
         XCTAssertFalse(optOutCalledConfirm)
         XCTAssertEqual(optedOut, .allowed)
@@ -337,7 +396,7 @@ final class PhonePolishTests: XCTestCase {
 
     @MainActor func testAllowOnceFailsClosedForWrongProjectChangedGoneUnreachableAndWrongKey() async throws {
         let mac = FakeMac()
-        mac[\.chats] = [chat: makeChat(project: project, with: makeContextFreeAsk())]
+        mac[\.chats] = [chat: makeChat(project: project, with: makeAllowlistedAsk())]
         let macs = try makeMacs(mac)
 
         // Legacy/ineligible/truncated alerts blocked without waking the link.
@@ -346,7 +405,7 @@ final class PhonePolishTests: XCTestCase {
             makeAlert(mac, quickAllow: false, isTruncated: false),
             makeAlert(mac, quickAllow: true, isTruncated: true),
         ] {
-            guard case .needsReview = await macs.allowOnce(badAlert, within: 0.3, requiresOwnerConfirmation: false) else {
+            guard case .needsReview = await macs.allowOnce(badAlert, within: 0.3, requiresOwnerConfirmation: false, allowedKinds: Self.testAllowedKinds) else {
                 return XCTFail("Expected needsReview for ineligible alert")
             }
         }
@@ -354,40 +413,40 @@ final class PhonePolishTests: XCTestCase {
 
         // Wrong key (spoofed Mac).
         let stranger = PhoneAlert(makeAlert(mac).alert, key: "wrong", id: "x")
-        guard case .failed = await macs.allowOnce(stranger, within: 0.3, requiresOwnerConfirmation: false) else {
+        guard case .failed = await macs.allowOnce(stranger, within: 0.3, requiresOwnerConfirmation: false, allowedKinds: Self.testAllowedKinds) else {
             return XCTFail("Expected failed for wrong key")
         }
 
         // Unreachable Mac.
         mac[\.reachable] = false
-        guard case .failed = await macs.allowOnce(makeAlert(mac), within: 0.3, requiresOwnerConfirmation: false) else {
+        guard case .failed = await macs.allowOnce(makeAlert(mac), within: 0.3, requiresOwnerConfirmation: false, allowedKinds: Self.testAllowedKinds) else {
             return XCTFail("Expected failed when unreachable")
         }
         mac[\.reachable] = true
 
         // Wrong project ID (notification project != watched chat's project) -> needsReview, zero answers sent.
-        guard case .needsReview = await macs.allowOnce(makeAlert(mac, project: otherProject), within: 5, requiresOwnerConfirmation: false) else {
+        guard case .needsReview = await macs.allowOnce(makeAlert(mac, project: otherProject), within: 5, requiresOwnerConfirmation: false, allowedKinds: Self.testAllowedKinds) else {
             return XCTFail("Expected needsReview for mismatched project ID")
         }
         XCTAssertTrue(sentAnswers(in: mac).isEmpty)
 
         // Request ID changed on host -> needsReview, zero answers sent.
-        mac[\.chats] = [chat: makeChat(with: makeContextFreeAsk(id: "perm-2"))]
-        guard case .needsReview = await macs.allowOnce(makeAlert(mac, ask: "perm-1"), within: 5, requiresOwnerConfirmation: false) else {
+        mac[\.chats] = [chat: makeChat(with: makeAllowlistedAsk(id: "perm-2"))]
+        guard case .needsReview = await macs.allowOnce(makeAlert(mac, ask: "perm-1"), within: 5, requiresOwnerConfirmation: false, allowedKinds: Self.testAllowedKinds) else {
             return XCTFail("Expected needsReview when request changed")
         }
         XCTAssertTrue(sentAnswers(in: mac).isEmpty)
 
         // Live shell command -> needsReview, zero answers sent.
         mac[\.chats] = [chat: makeChat(with: makeExecuteAsk(id: "perm-1"))]
-        guard case .needsReview = await macs.allowOnce(makeAlert(mac, ask: "perm-1"), within: 5, requiresOwnerConfirmation: false) else {
+        guard case .needsReview = await macs.allowOnce(makeAlert(mac, ask: "perm-1"), within: 5, requiresOwnerConfirmation: false, allowedKinds: Self.testAllowedKinds) else {
             return XCTFail("Expected needsReview for live execute command")
         }
         XCTAssertTrue(sentAnswers(in: mac).isEmpty)
 
         // Request already gone -> failed, zero answers sent.
         mac[\.chats] = [chat: makeChat(with: nil)]
-        guard case .failed = await macs.allowOnce(makeAlert(mac, ask: "perm-1"), within: 5, requiresOwnerConfirmation: false) else {
+        guard case .failed = await macs.allowOnce(makeAlert(mac, ask: "perm-1"), within: 5, requiresOwnerConfirmation: false, allowedKinds: Self.testAllowedKinds) else {
             return XCTFail("Expected failed when request is gone")
         }
         XCTAssertTrue(sentAnswers(in: mac).isEmpty)
@@ -395,7 +454,7 @@ final class PhonePolishTests: XCTestCase {
 
     @MainActor func testAllowOnceExpiryBeforeSendVsAwaitingAck() async throws {
         let mac = FakeMac()
-        mac[\.chats] = [chat: makeChat(with: makeContextFreeAsk())]
+        mac[\.chats] = [chat: makeChat(with: makeAllowlistedAsk())]
         let macs = try makeMacs(mac)
 
         // Expiry BEFORE send (pre-cancelled task): confirmed unsent (.failed), didStartSending == false, zero answers sent.
@@ -405,7 +464,8 @@ final class PhonePolishTests: XCTestCase {
                 makeAlert(mac),
                 within: 5,
                 requiresOwnerConfirmation: false,
-                sendState: beforeSend
+                sendState: beforeSend,
+                allowedKinds: Self.testAllowedKinds
             )
         }
         cancelledTask.cancel()
@@ -422,7 +482,8 @@ final class PhonePolishTests: XCTestCase {
                 makeAlert(mac),
                 within: 5,
                 requiresOwnerConfirmation: false,
-                sendState: awaitingAck
+                sendState: awaitingAck,
+                allowedKinds: Self.testAllowedKinds
             )
         }
         let deadline = Date().addingTimeInterval(3)

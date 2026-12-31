@@ -170,13 +170,14 @@ final class RemoteHostAlerts {
 
     static func alert(_ chat: AgentPaneChat) -> RemoteAlert? {
         guard let request = chat.pendingPermission else { return nil }
-        let words = words(request, in: chat)
+        let words = wordsWithTruncation(request, in: chat)
         let title = AgentAttentionCaption.singleLine(words.title, limit: RemoteAlert.maxTitleCharacters)
         let line = AgentAttentionCaption.singleLine(words.line, limit: RemoteAlert.maxLineCharacters)
         let rawTitle = words.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let rawLine = words.line.trimmingCharacters(in: .whitespacesAndNewlines)
         let call = request.toolCall
-        let isTruncated = title.count < rawTitle.count
+        let isTruncated = words.isTruncated
+            || title.count < rawTitle.count
             || line.count < rawLine.count
             || call.isInputCut
             || call.areChangesCut
@@ -195,12 +196,13 @@ final class RemoteHostAlerts {
         )
     }
 
-    /// Only context-free non-action approvals may opt into lock-screen/long-press `Allow Once`.
-    /// Commands, edits, deletes, moves, reads, searches, fetches, plans, held steps, remote machines, questions,
-    /// and any request carrying input/detail/diffs/paths omit material context from the notification and require in-app review.
+    /// Positive allowlist check: only explicitly typed operations in `RemoteAlert.quickAllowToolKinds`
+    /// whose lock-screen notification carries all material approval context may opt into `Allow Once`.
+    /// Unknown, generic (`other`), and title-only actions always require foreground review.
     static func isContextFreeForQuickAllow(_ request: AgentChatPermissionRequest) -> Bool {
         let call = request.toolCall
-        guard request.question == nil,
+        guard RemoteAlert.quickAllowToolKinds.contains(call.kind.lowercased()),
+              request.question == nil,
               request.machine == nil,
               !request.isHeld,
               call.plan == nil,
@@ -211,8 +213,6 @@ final class RemoteHostAlerts {
               call.paths.isEmpty else {
             return false
         }
-        let omittedKinds: Set<String> = ["execute", "edit", "delete", "move", "read", "search", "fetch"]
-        guard !omittedKinds.contains(call.kind.lowercased()) else { return false }
         let input = (call.input ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = (call.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let emptyValues: Set<String> = ["", "{}", "[]", "null", "\"\""]
@@ -224,12 +224,27 @@ final class RemoteHostAlerts {
 
     /// This Mac's own notifications say the same (`ProjectInbox.questionWaiting`).
     static func words(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> (title: String, line: String) {
+        let built = wordsWithTruncation(request, in: chat)
+        return (built.title, built.line)
+    }
+
+    /// Same as `words`, also reporting whether any shortening step (including quoted chat names) truncated text.
+    static func wordsWithTruncation(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> (title: String, line: String, isTruncated: Bool) {
         let agent = chat.choice.displayName, name = ProjectSpaces.title(of: chat), call = request.toolCall
         // An MCP server's question already says who asks in its title.
-        if let question = request.question { return ("\(agent) has a question", RemoteAskText.quoted(question.source == nil ? question.text : call.title, limit: 200)) }
-        if let machine = request.machine { return ("\(agent) wants to work on \(RemoteAskText.visible(machine))", name.isEmpty ? "Open it to answer." : "In \(RemoteAskText.quoted(name)).") }
-        if call.plan != nil { return ("\(agent) has a plan for you", name.isEmpty ? "Open it to read it." : "Read it in \(RemoteAskText.quoted(name)).") }
-        return RemoteAskText.notice(agent: agent, kind: call.kind, what: AgentPanePermissionText.aereAsk(call), isHeld: request.isHeld, chat: name)
+        if let question = request.question {
+            let quoted = RemoteAskText.quotedWithTruncation(question.source == nil ? question.text : call.title, limit: 200)
+            return ("\(agent) has a question", quoted.text, quoted.isTruncated)
+        }
+        if let machine = request.machine {
+            let quoted = RemoteAskText.quotedWithTruncation(name)
+            return ("\(agent) wants to work on \(RemoteAskText.visible(machine))", quoted.text.isEmpty ? "Open it to answer." : "In \(quoted.text).", quoted.isTruncated)
+        }
+        if call.plan != nil {
+            let quoted = RemoteAskText.quotedWithTruncation(name)
+            return ("\(agent) has a plan for you", quoted.text.isEmpty ? "Open it to read it." : "Read it in \(quoted.text).", quoted.isTruncated)
+        }
+        return RemoteAskText.noticeWithTruncation(agent: agent, kind: call.kind, what: AgentPanePermissionText.aereAsk(call), isHeld: request.isHeld, chat: name)
     }
 
     static var isScreenLocked: Bool {

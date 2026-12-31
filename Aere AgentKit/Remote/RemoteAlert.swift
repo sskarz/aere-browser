@@ -59,6 +59,10 @@ nonisolated public struct RemoteAlert: Codable, Equatable, Sendable {
 
     public static let maxTitleCharacters = 80
     public static let maxLineCharacters = 240
+    /// Explicitly typed tool kinds whose lock-screen notification carries all material approval context.
+    /// Intentionally empty today: every current agent permission (including `other` and unknown title-only actions) omits
+    /// material context from the notification summary and must be reviewed in the app.
+    public static let quickAllowToolKinds: Set<String> = []
 }
 
 /// One alert as it is carried: sealed for each phone it is for, under the name of that phone's key. All in one, because iCloud
