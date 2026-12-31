@@ -5127,6 +5127,10 @@ final class AgentPaneChat {
         var heldEffortDisplay: AgentChatConfigOption?
         if switchesModel {
             let targetModelValue = modelOptionID.flatMap { id in wanted.first { $0.0 == id }?.1 }
+            let cachedEffort = targetModelValue.flatMap { AgentPaneOptionsMemory.effortOption(for: choice.kind, model: $0) }
+                ?? AgentPaneOptionsMemory.last(for: choice.kind).first(where: \.isEffort)
+                ?? knownEfforts.first
+                ?? options.first(where: \.isEffort)
             if projectSpaceID == nil {
                 explicitStandaloneEffortValue = pendingPicks.first { effortOptionIDs.contains($0.key) }?.value
                 rememberedStandaloneEffortFallback = effortOptionIDs.lazy.compactMap {
@@ -5145,11 +5149,11 @@ final class AgentPaneChat {
                         deferredEffortValues[effortID] = value
                     }
                 }
+                if let cachedEffort, let targetModelValue,
+                   let configured = projectEffort(in: [cachedEffort], forModel: targetModelValue) {
+                    deferredEffortValues[configured.id] = deferredEffortValues[configured.id] ?? configured.value
+                }
             }
-            let cachedEffort = targetModelValue.flatMap { AgentPaneOptionsMemory.effortOption(for: choice.kind, model: $0) }
-                ?? AgentPaneOptionsMemory.last(for: choice.kind).first(where: \.isEffort)
-                ?? knownEfforts.first
-                ?? options.first(where: \.isEffort)
             if var display = cachedEffort,
                let desired = deferredEffortValues[display.id]
                    ?? explicitStandaloneEffortValue
