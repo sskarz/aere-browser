@@ -223,17 +223,23 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
         XCTAssertEqual(AgentMonitorLayout.startOrigin(size: small, outset: 0, in: screen, panes: [high]), corner)
     }
 
-    func testTurnEndedClearsStaleUntilSuccessNeed() async throws {
+    func testTurnEndedClearsStaleUntilSuccessNeed() {
         let model = AgentAttentionModel.shared
         let center = AgentMonitorCenter.shared
         let session = AgentSessionID(rawValue: "stale-need-\(UUID().uuidString)")
         let wasEnabled = AereSettings.shared.agentsEnabled
         AereSettings.shared.setAgentsEnabled(true)
-        let handle = try await AgentSessionManager.shared.openSession(for: AgentIdentity(
-            displayName: "Claude Code", clientID: "test.handoff", kind: .pane, version: nil
-        ))
+        let handoffSession = AgentSession(
+            id: AgentSessionID(rawValue: "active-handoff-\(UUID().uuidString)"),
+            agent: AgentIdentity(displayName: "Claude Code", clientID: "test.handoff", kind: .pane, version: nil),
+            colorHex: "#2F6FDE",
+            profileID: UUID(),
+            usesSignedInSessions: false,
+            manager: AgentSessionManager.shared
+        )
+        AgentSessionManager.shared.registerForTests(handoffSession)
         defer {
-            AgentSessionManager.shared.closeSession(handle.id)
+            AgentSessionManager.shared.closeSession(handoffSession.id)
             AereSettings.shared.setAgentsEnabled(wasEnabled)
             model.resetForTests()
             center.resetForTests()
@@ -251,9 +257,9 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
         XCTAssertEqual(center.entry(for: session)?.state, .done)
 
         // An active hand-off (untilSuccess == false) must STAY Needs you across turnEnded.
-        XCTAssertNotNil(model.needsYou(handle.id, AgentNeedsYou(kind: .handoff, note: "Needs you: sign in")))
-        XCTAssertEqual(center.entry(for: handle.id)?.state.needsUser, true)
-        model.turnEnded(handle.id)
-        XCTAssertEqual(center.entry(for: handle.id)?.state.needsUser, true)
+        XCTAssertNotNil(model.needsYou(handoffSession.id, AgentNeedsYou(kind: .handoff, note: "Needs you: sign in")))
+        XCTAssertEqual(center.entry(for: handoffSession.id)?.state.needsUser, true)
+        model.turnEnded(handoffSession.id)
+        XCTAssertEqual(center.entry(for: handoffSession.id)?.state.needsUser, true)
     }
 }
