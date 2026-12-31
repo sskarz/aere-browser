@@ -240,33 +240,46 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
             var out = ""
             out.reserveCapacity(text.count)
             var idx = text.startIndex
+            let maxEntitySpan = 12 // longest supported entity is `&#1114111;` / `&#x10ffff;` (10 chars)
             while idx < text.endIndex {
-                if text[idx] == "&", let semi = text[idx...].firstIndex(of: ";") {
-                    let entity = text[text.index(after: idx)..<semi]
-                    let decoded: String?
-                    switch entity {
-                    case "amp": decoded = "&"
-                    case "lt": decoded = "<"
-                    case "gt": decoded = ">"
-                    case "quot": decoded = "\""
-                    case "apos", "#39": decoded = "'"
-                    default:
-                        if entity.hasPrefix("#x") || entity.hasPrefix("#X"),
-                           let code = UInt32(entity.dropFirst(2), radix: 16),
-                           let scalar = Unicode.Scalar(code) {
-                            decoded = String(scalar)
-                        } else if entity.hasPrefix("#"),
-                                  let code = UInt32(entity.dropFirst()),
-                                  let scalar = Unicode.Scalar(code) {
-                            decoded = String(scalar)
-                        } else {
-                            decoded = nil
-                        }
+                if text[idx] == "&" {
+                    var scan = text.index(after: idx)
+                    var steps = 0
+                    var semi: String.Index?
+                    while scan < text.endIndex && steps < maxEntitySpan {
+                        let ch = text[scan]
+                        if ch == ";" { semi = scan; break }
+                        if ch == "&" || ch.isWhitespace { break }
+                        scan = text.index(after: scan)
+                        steps += 1
                     }
-                    if let decoded {
-                        out.append(decoded)
-                        idx = text.index(after: semi)
-                        continue
+                    if let semi {
+                        let entity = text[text.index(after: idx)..<semi]
+                        let decoded: String?
+                        switch entity {
+                        case "amp": decoded = "&"
+                        case "lt": decoded = "<"
+                        case "gt": decoded = ">"
+                        case "quot": decoded = "\""
+                        case "apos", "#39": decoded = "'"
+                        default:
+                            if entity.hasPrefix("#x") || entity.hasPrefix("#X"),
+                               let code = UInt32(entity.dropFirst(2), radix: 16),
+                               let scalar = Unicode.Scalar(code) {
+                                decoded = String(scalar)
+                            } else if entity.hasPrefix("#"),
+                                      let code = UInt32(entity.dropFirst()),
+                                      let scalar = Unicode.Scalar(code) {
+                                decoded = String(scalar)
+                            } else {
+                                decoded = nil
+                            }
+                        }
+                        if let decoded {
+                            out.append(decoded)
+                            idx = text.index(after: semi)
+                            continue
+                        }
                     }
                 }
                 out.append(text[idx])

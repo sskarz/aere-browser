@@ -318,6 +318,13 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
         // Cap of 10 distinct targets per file is enforced during scanning.
         let many = (1...15).map { "<a href=\"m\($0).html\">\($0)</a>" }.joined()
         XCTAssertEqual(ArtifactDrawing.brokenLinkTargets(["p.html": Data(many.utf8)], in: "p.html").count, 10)
+        // Long attributes with many ampersands and absent/invalid terminators stay linear-time.
+        let amps = String(repeating: "&", count: 50_000)
+        let ampPage = Data("<a href=\"\(amps)x.html\">bad</a><a href=\"&notarealentity;\(amps).html\">bad2</a>".utf8)
+        let started = Date()
+        let ampTargets = ArtifactDrawing.brokenLinkTargets(["p.html": ampPage], in: "p.html")
+        XCTAssertEqual(ampTargets.count, 2)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
         // Multi-scalar graphemes slice cleanly on grapheme boundaries.
         let emoji = "👨‍👩‍👧‍👦abc"
         let emojiSlice = ArtifactFiles.slice(emoji, offset: 0, limit: 2)
