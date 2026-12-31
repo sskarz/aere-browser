@@ -244,7 +244,7 @@ extension AgentPaneE2ETests {
         let tab = try await projectAgentTab(chat)
         _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.model?.threads.count == 1 }
 
-        // Opening the thread (from the threads panel): its chat fills the window, its page sits in the column beside it.
+        // Opening the thread (from the threads panel): its chat fills the window; pages start collapsed behind a compact chip.
         panes.putAway(animated: false)
         controller.openProjectThread(ObjectIdentifier(chat))
         _ = await waitUntil(timeout: 3) { controller.isShowingAgentChat }
@@ -253,7 +253,17 @@ extension AgentPaneE2ETests {
         let desk = try XCTUnwrap(controller.rootView.container.hostedEasel as? ProjectDeskView)
         XCTAssertEqual(desk.tabs.map(\.id), [tab.id])
         window.layoutIfNeeded()
+        XCTAssertFalse(desk.showsColumn, "a single opened page must not permanently hijack a right-hand column")
+        XCTAssertTrue(desk.column.isHidden)
+        XCTAssertTrue(desk.showsPagesChip)
+        let toggle = try XCTUnwrap(driver.findView(identifier: "aere.project.deskTabsToggle", in: window))
+        XCTAssertFalse(toggle.isHidden)
+        paneClick(toggle, in: window)
+        window.layoutIfNeeded()
+        XCTAssertTrue(desk.showsColumn)
         let deskTab = try XCTUnwrap(driver.findView(identifier: "aere.project.deskTab.\(tab.id.uuidString)", in: window))
+        let closeButton = try XCTUnwrap(driver.findView(identifier: "aere.project.tabClose.\(tab.id.uuidString)", in: window))
+        XCTAssertFalse(closeButton.isHidden, "desk rows expose a close button so users can dismiss agent-opened pages")
         await paneSnapshot(window, "project-flip-desk-light")
         await paneSnapshot(window, "project-flip-desk-dark")
 

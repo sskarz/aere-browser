@@ -915,34 +915,68 @@ final class ProjectTabRowView: FlippedDrawnView {
     private var hovering = false {
         didSet {
             guard hovering != oldValue else { return }
-            closeButton.isHidden = !closes || !(hovering || tab.isSelected)
+            updateCloseVisibility()
+            needsDisplay = true
+        }
+    }
+    private var isFocused = false {
+        didSet {
+            guard isFocused != oldValue else { return }
+            updateCloseVisibility()
             needsDisplay = true
         }
     }
     private var trackingArea: NSTrackingArea?
 
-    /// `closes` false: no × (the desk's "Pages it opened" column only shows the pages).
+    /// `closes` false: no × (when a row only displays a page).
     private let closes: Bool
+    /// `showsCloseAlways`: keep × visible without waiting for hover (used in the desk's "Pages it opened" list).
+    private let showsCloseAlways: Bool
 
-    init(tab: ProjectSectionModel.Tab, identifier: String? = nil, closes: Bool = true) {
+    private func updateCloseVisibility() {
+        closeButton.isHidden = !closes || !(showsCloseAlways || hovering || isFocused || tab.isSelected)
+    }
+
+    init(tab: ProjectSectionModel.Tab, identifier: String? = nil, closes: Bool = true, showsCloseAlways: Bool = false) {
         self.tab = tab
         self.closes = closes
+        self.showsCloseAlways = showsCloseAlways
         closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.project.tabClose.\(tab.id.uuidString)", label: "Close Tab")
         super.init(frame: NSRect(x: 0, y: 0, width: 200, height: ProjectSectionView.tabHeight))
         titleLabel.stringValue = tab.title
         closeButton.lineWidth = 1.3
         closeButton.target = self
         closeButton.action = #selector(closePressed)
-        closeButton.isHidden = !closes || !tab.isSelected
+        updateCloseVisibility()
         [titleLabel, closeButton].forEach(addSubview)
         ScribbleLabels.identify(self, identifier ?? "aere.project.tab.\(tab.id.uuidString)", label: tab.title)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityValue(tab.isSelected ? "selected" : "")
+        if closes {
+            setAccessibilityCustomActions([
+                NSAccessibilityCustomAction(name: "Close Tab") { [weak self] in
+                    self?.onClose?()
+                    return true
+                }
+            ])
+        }
         toolTip = tab.title
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var acceptsFirstResponder: Bool { closes }
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { isFocused = true }
+        return ok
+    }
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { isFocused = false }
+        return ok
+    }
 
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

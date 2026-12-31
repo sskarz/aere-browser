@@ -333,4 +333,73 @@ extension AgentPaneUnitTests {
         XCTAssertFalse(text.localizedCaseInsensitiveContains("not offered when"))
         XCTAssertTrue(text.contains("propose_threads"))
     }
+
+    /// (Pages it opened) Desk pages start collapsed behind a compact chip, expand on demand with a visible close button on every row,
+    /// and collapse immediately when hidden or when the last page is closed.
+    func testDeskPagesColumnStartsCollapsedAllowsCloseAndCollapsesWhenEmpty() {
+        let desk = ProjectDeskView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        let chat = NSView(frame: .zero)
+        desk.host(chat)
+        XCTAssertFalse(desk.showsColumn)
+        XCTAssertFalse(desk.showsPagesChip)
+        desk.layoutSubtreeIfNeeded()
+        XCTAssertTrue(desk.column.isHidden)
+        XCTAssertTrue(desk.pagesToggle.isHidden)
+
+        let tabID = UUID()
+        let tab = ProjectSectionModel.Tab(id: tabID, title: "x.com", isSelected: false)
+        var closedIDs: [UUID] = []
+        desk.onCloseTab = { closedIDs.append($0) }
+        desk.apply(tabs: [tab])
+        desk.layoutSubtreeIfNeeded()
+
+        XCTAssertFalse(desk.showsColumn, "must not permanently open a side column when an agent opens a page")
+        XCTAssertTrue(desk.column.isHidden)
+        XCTAssertTrue(desk.showsPagesChip)
+        XCTAssertFalse(desk.pagesToggle.isHidden)
+        XCTAssertEqual(desk.pagesToggle.title, "1 page")
+        XCTAssertEqual(chat.frame.width, desk.bounds.width, accuracy: 0.5, "chat keeps full width while collapsed")
+
+        // Expanding shows the column with a visible close button on the row.
+        desk.setColumnExpanded(true, animated: false, byUser: true)
+        desk.layoutSubtreeIfNeeded()
+        XCTAssertTrue(desk.showsColumn)
+        XCTAssertTrue(desk.columnUserOpened)
+        XCTAssertFalse(desk.column.isHidden)
+        XCTAssertTrue(desk.pagesToggle.isHidden)
+        XCTAssertEqual(desk.tabRows.count, 1)
+        let tabRow = desk.tabRows[0]
+        XCTAssertFalse(tabRow.closeButton.isHidden, "desk page row must always allow closing")
+        tabRow.closeButton.performClick(nil)
+        XCTAssertEqual(closedIDs, [tabID])
+
+        // Hide button collapses back to the compact chip while pages remain.
+        desk.collapseButton.performClick(nil)
+        desk.layoutSubtreeIfNeeded()
+        XCTAssertFalse(desk.showsColumn)
+        XCTAssertFalse(desk.columnUserOpened)
+        XCTAssertTrue(desk.column.isHidden)
+        XCTAssertFalse(desk.pagesToggle.isHidden)
+
+        // Closing the last page collapses the column and hides the chip immediately.
+        desk.setColumnExpanded(true, animated: false, byUser: true)
+        desk.apply(tabs: [])
+        desk.layoutSubtreeIfNeeded()
+        XCTAssertFalse(desk.showsColumn)
+        XCTAssertFalse(desk.showsPagesChip)
+        XCTAssertTrue(desk.column.isHidden)
+        XCTAssertTrue(desk.pagesToggle.isHidden)
+    }
+
+    func testTabRowCustomAccessibilityActionClosesTab() {
+        let tab = ProjectSectionModel.Tab(id: UUID(), title: "docs.example", isSelected: false)
+        let row = ProjectTabRowView(tab: tab, closes: true, showsCloseAlways: false)
+        var closed = false
+        row.onClose = { closed = true }
+        XCTAssertTrue(row.closeButton.isHidden, "non-desk unselected row waits for hover or focus")
+        let action = row.accessibilityCustomActions()?.first { $0.name == "Close Tab" }
+        XCTAssertNotNil(action)
+        XCTAssertEqual(action?.handler?(), true)
+        XCTAssertTrue(closed)
+    }
 }

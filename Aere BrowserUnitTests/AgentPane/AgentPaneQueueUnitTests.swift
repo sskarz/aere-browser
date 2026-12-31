@@ -73,7 +73,12 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         var answers: [AgentChatPermissionAnswer] { lock.withLock { said } }
         /// The test ends the turn that was cancelled.
         var holdsCancel = false
-        func cancel() async { if !holdsCancel { end(.success(.cancelled)) } }
+        private var cancelCalls = 0
+        var cancels: Int { lock.withLock { cancelCalls } }
+        func cancel() async {
+            lock.withLock { cancelCalls += 1 }
+            if !holdsCancel { end(.success(.cancelled)) }
+        }
         func close() async { end(.failure(AgentChatError.closed)) }
         var prompts: [String] { lock.withLock { sent } }
         var steers: [String] { lock.withLock { steered } }
@@ -1349,5 +1354,61 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         chat.setAside()
         XCTAssertFalse(chat.acceptsQueuedMessage)
         XCTAssertFalse(chat.queue("deleted", delivery: .afterTurn))
+    }
+
+    /// Pressing Stop while idle/ready with background tasks or an agent-initiated turn clears background tracking and cancels the client.
+    func testStopWhileReadyWithBackgroundWorkClearsStateAndCancelsClient() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .none, agent: agent)
+        agent.say(.background(tasks: 1, inTurn: true))
+        let sawBackground = await until { chat.backgroundTasks == 1 }
+        XCTAssertTrue(sawBackground)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        XCTAssertTrue(chat.worksInBackground)
+
+        let beforeCancels = chat.cancelCount
+        var phaseChanges = 0
+        chat.onChange = { change in if change == .phase { phaseChanges += 1 } }
+        chat.cancel()
+
+        XCTAssertEqual(chat.cancelCount, beforeCancels + 1)
+        XCTAssertEqual(chat.backgroundTasks, 0)
+        XCTAssertFalse(chat.worksInBackground)
+        XCTAssertGreaterThanOrEqual(phaseChanges, 1)
+        let forwarded = await until { agent.cancels >= 1 }
+        XCTAssertTrue(forwarded, "Stop while ready with active background work must forward cancel to the client")
+    }
+
+    /// Pressing Stop while idle clears any active monitor entry for the chat's session.
+    func testStopWhileIdleStillClearsActiveBrowserAttentionState() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .none, agent: agent)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+
+        let sessionID = AgentSessionID.make()
+        chat.setSessionIDForTests(sessionID)
+        AgentMonitorCenter.shared.upsert(AgentMonitorEntry(
+            sessionID: sessionID,
+            agentName: "Claude Code",
+            colorHex: "#D94F3D",
+            tabID: nil,
+            caption: "Reading x.com",
+            state: .working,
+            isPaused: false,
+            startedAt: Date()
+        ))
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                chat.setSessionIDForTests(nil)
+                AgentAttentionModel.shared.stopped(sessionID)
+            }
+        }
+        XCTAssertNotNil(AgentMonitorCenter.shared.entry(for: sessionID))
+        chat.cancel()
+        XCTAssertNil(AgentMonitorCenter.shared.entry(for: sessionID), "Stop must clear active browser attention state even when idle")
     }
 }

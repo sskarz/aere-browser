@@ -495,6 +495,17 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         endTask()
         for uuid in tabIDs { setPaused(true, tabID: uuid, byPerson: true) }  // (Lend a tab, review 3) the person's Stop
         cancelInflight(tab: nil, with: .stoppedByUser)
+        setIdle(true)
+    }
+
+    /// Stops active browser work and clears the active-page indicator when the user presses Stop on a chat turn,
+    /// without permanently locking tabs the person did not manually take over.
+    func stopTurn() {
+        guard !isClosed else { return }
+        AgentAttentionModel.shared.stopped(id)
+        endTask()
+        cancelInflight(tab: nil, with: .stoppedByUser)
+        setIdle(true)
     }
 
     // MARK: AgentSessionHandle

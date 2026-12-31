@@ -311,18 +311,37 @@ final class ProjectAnswerCard: FlippedDrawnView {
 
 // MARK: - The desk (Agents side)
 
-/// (Flip side) A thread's chat filling the page card, with the pages its agent opened in a column on the right
-/// ("Pages it opened"). A click on one shows that page; the thread's row brings the chat back.
+/// (Flip side) A thread's chat filling the page card, with the pages its agent opened tucked behind a compact toggle chip
+/// (`pagesToggle`) so a single background read never steals 220 pt of permanent screen space. Clicking the chip expands the
+/// "Pages it opened" column where each page can be viewed or closed (`×`), and collapsing or closing the last tab hides it immediately.
 final class ProjectDeskView: FlippedDrawnView {
     var onSelectTab: ((UUID) -> Void)?
+    var onCloseTab: ((UUID) -> Void)?
     private(set) weak var chatView: NSView?
     private(set) var tabs: [ProjectSectionModel.Tab] = []
     let column = ProjectPagesColumnView(frame: .zero)
     private let heading = ProjectSectionView.smallCaps("PAGES IT OPENED")
+    let collapseButton = ScribbleIconButton(glyph: .close, identifier: "aere.project.deskTabsCollapse", label: "Hide pages")
+    let pagesToggle = ProjectPagesToggleChip(frame: .zero)
     /// Whose pages the column lists: "t2" for the thread open in the panel (nil: the chat's).
     var columnOwner: String? {
-        didSet { if columnOwner != oldValue { heading.stringValue = "PAGES \(columnOwner?.uppercased() ?? "IT") OPENED" } }
+        didSet {
+            guard columnOwner != oldValue else { return }
+            let who = columnOwner?.uppercased() ?? "IT"
+            heading.stringValue = "PAGES \(who) OPENED"
+            updatePagesToggle()
+        }
     }
+    /// The chat whose pages the desk tracks (used to reset expansion state when switching chats).
+    var columnChatKey: UUID?
+    /// Tracks whether the active chat was working on the previous refresh (so idle transitions can auto-collapse).
+    var lastOwnerWasWorking = false
+    /// Tracks `cancelCount` on the active chat so pressing Stop collapses the column smoothly.
+    var lastCancelCount: Int?
+    /// Whether the user explicitly expanded the column (vs auto-shown).
+    private(set) var columnUserOpened = false
+    /// Whether the "Pages it opened" column is currently expanded. Defaults to false (compact chip only).
+    private(set) var isColumnExpanded = false
     private(set) var tabRows: [ProjectTabRowView] = []
     /// (Agent experience PR A) A project's page: the 56 pt header across the chat, and the right panel (Threads,
     /// Context) whose tab row shares the header's band (design.md "The project page").
@@ -387,7 +406,7 @@ final class ProjectDeskView: FlippedDrawnView {
     /// Under this window width (or where both don't fit) the viewer covers the chat.
     static let fullViewerWindowWidth: CGFloat = 760
 
-    static let columnWidth: CGFloat = 220
+    static let columnWidth: CGFloat = 208
     /// Under this window width the panel overlays the chat instead of sitting beside it.
     static let narrowWindowWidth: CGFloat = 1_100
     /// Over the chat, the panel leaves this much of it to be seen: in a small window it looked as if the chat was gone. It gets
@@ -400,14 +419,45 @@ final class ProjectDeskView: FlippedDrawnView {
         ScribbleLabels.identify(self, "aere.project.desk", label: "Thread")
         autoresizingMask = [.width, .height]
         ScribbleLabels.identify(column, "aere.project.deskTabs", label: "Pages it opened")
+        collapseButton.lineWidth = 1.3
+        collapseButton.toolTip = "Hide pages"
+        collapseButton.target = self
+        collapseButton.action = #selector(collapsePagesPressed)
         column.addSubview(heading)
-        addSubview(column)
-        [header, archivedStrip, terminal, threadsPanel].forEach(addSubview)
+        column.addSubview(collapseButton)
+        pagesToggle.onPress = { [weak self] in self?.setColumnExpanded(true, animated: true, byUser: true) }
+        [header, archivedStrip, terminal, column, pagesToggle, threadsPanel].forEach(addSubview)
         terminal.onHeight = { [weak self] in self?.needsLayout = true }
+        updatePagesToggle()
         refreshVisibility()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    @objc private func collapsePagesPressed() {
+        setColumnExpanded(false, animated: true, byUser: false)
+    }
+
+    private func updatePagesToggle() {
+        let count = tabs.count
+        let who = columnOwner ?? "it"
+        pagesToggle.apply(count: count, tip: "Pages \(who) opened")
+    }
+
+    /// Expands or collapses the "Pages it opened" column. Collapsing leaves the compact toggle chip while tabs remain.
+    func setColumnExpanded(_ expanded: Bool, animated: Bool = false, byUser: Bool = false) {
+        let target = expanded && !tabs.isEmpty
+        columnUserOpened = target ? byUser : false
+        guard target != isColumnExpanded else {
+            refreshVisibility()
+            return
+        }
+        let apply = {
+            self.isColumnExpanded = target
+            self.refreshVisibility()
+        }
+        if animated { settling(apply) } else { apply() }
+    }
 
     /// Puts the chat (the pane's view) in the desk.
     func host(_ chat: NSView) {
@@ -423,21 +473,25 @@ final class ProjectDeskView: FlippedDrawnView {
     func apply(tabs: [ProjectSectionModel.Tab]) {
         guard tabs != self.tabs else { return }
         self.tabs = tabs
+        if tabs.isEmpty {
+            isColumnExpanded = false
+            columnUserOpened = false
+        }
         tabRows.forEach { $0.removeFromSuperview() }
         tabRows = tabs.map { tab in
-            let row = ProjectTabRowView(tab: tab, identifier: "aere.project.deskTab.\(tab.id.uuidString)", closes: false)
+            let row = ProjectTabRowView(tab: tab, identifier: "aere.project.deskTab.\(tab.id.uuidString)", closes: true, showsCloseAlways: true)
             let id = tab.id
             row.onSelect = { [weak self] in self?.onSelectTab?(id) }
+            row.onClose = { [weak self] in self?.onCloseTab?(id) }
             column.addSubview(row)
             return row
         }
-        needsLayout = true
-        // (Play-test 2026-12-14) The column's paper is drawn by the desk: without a redraw the page card under it showed
-        // through ("…the web." and the start page's New Tab button) when the first page arrived.
-        needsDisplay = true
+        updatePagesToggle()
+        refreshVisibility()
     }
 
-    var showsColumn: Bool { !tabs.isEmpty }
+    var showsColumn: Bool { !tabs.isEmpty && isColumnExpanded }
+    var showsPagesChip: Bool { !tabs.isEmpty && !isColumnExpanded }
 
     /// The window is narrow: the panel overlays the chat from the right.
     var isNarrow: Bool { (windowWidthOverride ?? window?.frame.width ?? bounds.width) < Self.narrowWindowWidth }
@@ -491,6 +545,8 @@ final class ProjectDeskView: FlippedDrawnView {
         archivedStrip.isHidden = !(showsThreads && isArchived) || showsOnlyPanel
         chatView?.isHidden = showsOnlyPanel
         viewer?.isHidden = showsOnlyPanel
+        column.isHidden = !showsColumn || viewer != nil || showsOnlyPanel
+        pagesToggle.isHidden = !showsPagesChip || viewer != nil || showsOnlyPanel
         needsLayout = true
         needsDisplay = true
     }
@@ -543,15 +599,24 @@ final class ProjectDeskView: FlippedDrawnView {
         terminal.frame = NSRect(x: 0, y: bottom, width: room, height: below)
         let columnWidth = showsColumn && viewer == nil ? min(Self.columnWidth, room * 0.35) : 0
         column.isHidden = columnWidth == 0 || showsOnlyPanel
+        let showChip = showsPagesChip && viewer == nil && !showsOnlyPanel
+        pagesToggle.isHidden = !showChip
         if let chatView, chatView.superview === self {
             chatView.frame = NSRect(x: 0, y: top, width: room - columnWidth, height: max(0, bottom - top))
             (chatView as? AgentPaneView)?.coveredTrailing = threadsPanel.isOverlay ? max(0, chatView.frame.maxX - threadsPanel.frame.minX) : 0
         }
+        if showChip {
+            let chipSize = pagesToggle.preferredSize
+            let overlayCover = threadsPanel.isOverlay ? max(0, room - threadsPanel.frame.minX) : 0
+            let chipTop = top + (showsThreads ? 10 : AgentPaneView.tabHeaderHeight + 10)
+            let chipX = max(12, room - overlayCover - chipSize.width - 14)
+            pagesToggle.frame = NSRect(x: chipX, y: chipTop, width: chipSize.width, height: chipSize.height)
+        }
         guard columnWidth > 0 else { return }
         column.frame = NSRect(x: room - columnWidth, y: top, width: columnWidth, height: max(0, bottom - top))
-        var y: CGFloat = 16
-        heading.frame = NSRect(x: 12, y: y, width: columnWidth - 24, height: 14)
-        y += 20
+        collapseButton.frame = NSRect(x: columnWidth - 28, y: 11, width: 22, height: 22)
+        heading.frame = NSRect(x: 12, y: 16, width: max(0, collapseButton.frame.minX - 16), height: 14)
+        var y: CGFloat = 38
         for row in tabRows {
             row.frame = NSRect(x: 6, y: y, width: columnWidth - 14, height: ProjectSectionView.tabHeight + 4)
             y += ProjectSectionView.tabHeight + 6
@@ -571,6 +636,100 @@ final class ProjectDeskView: FlippedDrawnView {
         ctx.move(to: CGPoint(x: 0, y: header.frame.maxY - 0.5))
         ctx.addLine(to: CGPoint(x: bounds.width, y: header.frame.maxY - 0.5))
         ctx.strokePath()
+    }
+}
+
+/// Compact toggle chip shown when the agent has opened pages and the "Pages it opened" column is collapsed.
+final class ProjectPagesToggleChip: ScribbleDrawnButton {
+    var onPress: (() -> Void)?
+    private var count = 0
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private var trackingArea: NSTrackingArea?
+    private let seed = AereTheme.seed(for: "aere.project.deskTabsToggle")
+
+    static let height: CGFloat = 28
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        isBordered = false
+        title = ""
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        refusesFirstResponder = true
+        target = self
+        action = #selector(pressed)
+        ScribbleLabels.identify(self, "aere.project.deskTabsToggle", label: "Pages it opened")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    @objc private func pressed() { onPress?() }
+
+    private var labelText: String { count == 1 ? "1 page" : "\(count) pages" }
+
+    func apply(count: Int, tip: String) {
+        self.count = count
+        title = labelText
+        toolTip = tip
+        setAccessibilityLabel(tip)
+        setAccessibilityValue(labelText)
+        needsDisplay = true
+    }
+
+    var preferredSize: NSSize {
+        let attributes: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold)]
+        let textWidth = ceil((labelText as NSString).size(withAttributes: attributes).width)
+        return NSSize(width: 10 + 14 + 5 + textWidth + 10 + AereTheme.compactShadowOffset, height: Self.height + AereTheme.compactShadowOffset)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let off = AereTheme.compactShadowOffset
+        let lift: CGFloat = isHighlighted ? 1 : (isHovering ? -0.5 : 0)
+        let face = CGRect(x: 1 + lift, y: 1 + lift, width: bounds.width - off - 2, height: bounds.height - off - 2)
+        let shadow = ScribblePen.roughRoundedRect(face.offsetBy(dx: off, dy: off), radius: 12, seed: seed, wobble: 0.4, outline: false).cgPath
+        ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark), cell: AereTheme.checkerCell)
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 12, seed: seed, wobble: 0.4, outline: false).cgPath)
+        ctx.setFillColor((isHovering ? AereTheme.Swatch.card : AereTheme.Swatch.paper).cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 12, seed: seed, wobble: 0.4, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1.2)
+        ctx.strokePath()
+
+        let glyphRect = CGRect(x: face.minX + 8, y: face.midY - 7, width: 14, height: 14)
+        ctx.addPath(ScribbleGlyph.agent.path(in: glyphRect, seed: seed))
+        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+        ctx.setLineWidth(1.25)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+        ctx.addPath(ScribbleGlyph.agentTip(in: glyphRect))
+        ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.fillPath()
+
+        let text = NSAttributedString(string: labelText, attributes: [
+            .font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold),
+            .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
+        ])
+        let size = text.size()
+        text.draw(at: CGPoint(x: glyphRect.maxX + 5, y: face.midY - size.height / 2))
     }
 }
 

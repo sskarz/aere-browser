@@ -3782,8 +3782,9 @@ final class AgentPaneChat {
         AgentPaneLastChat.save(last)
     }
 
-    /// Esc / Stop: cancels the turn (and answers a waiting permission question `.cancelled`).
+    /// Esc / Stop: cancels the active turn, background work, stale running indicator, and any active browser session.
     func cancel() {
+        stopBrowserSessions()
         if phase == .waiting {
             // Not started yet: it leaves the line.
             cancelCount += 1
@@ -3801,14 +3802,84 @@ final class AgentPaneChat {
                 onChange?(.phase)
             }
             settleMessage(arrived: false)
+            ProjectSpaces.changed()
             return
         }
-        guard phase == .running, let client else { return }
+        if phase == .running {
+            cancelCount += 1
+            stopAskedThisTurn = true
+            takeBackAllowed()
+            guard let client else {
+                // No live client attached: clear stuck running state so Stop never becomes a no-op.
+                cancelAllPermissions(nil)
+                finishActivity()
+                settleTurnTools(failed: true)
+                appendEntry(.notice(text: Self.stoppedLine, isProblem: false))
+                settleMessage(arrived: false)
+                endTurn(outcome: .stopped)
+                onChange?(.phase)
+                ProjectSpaces.changed()
+                return
+            }
+            cancelAllPermissions(client)
+            Task { await client.cancel() }
+            onChange?(.phase)
+            ProjectSpaces.changed()
+            return
+        }
+        // Idle/ready/resting with background work, an unsolicited agent turn, or a stale turnStartedAt:
+        // cancel active background tracking and clear stale indicators so Stop always resolves them.
+        let hadBackground = backgroundHold != .none || holdBeforeMessage != .none || backgroundTasks > 0 || agentInTurn
+        let hadStaleTurn = turnStartedAt != nil
+        guard hadBackground || hadStaleTurn else {
+            ProjectSpaces.changed()
+            return
+        }
         cancelCount += 1
-        stopAskedThisTurn = true
-        takeBackAllowed()
-        cancelAllPermissions(client)
-        Task { await client.cancel() }
+        let wasWaitingHold = backgroundHold != .none
+        endBackgroundHold()
+        holdBeforeMessage = .none
+        backgroundTasks = 0
+        agentInTurn = false
+        lastWordsAt = nil
+        turnStartedAt = nil
+        if let client {
+            cancelAllPermissions(client)
+            Task { await client.cancel() }
+        }
+        finishActivity()
+        settleTurnTools(failed: true)
+        if wasWaitingHold {
+            tellAboutBackground(.stopped)
+        } else {
+            onChange?(.phase)
+        }
+        ProjectSpaces.changed()
+    }
+
+    /// Stops this chat's own browser automation session (without permanently locking tabs behind `.pausedByUser`)
+    /// and fully stops any child CLI sessions started under its agent process.
+    func stopBrowserSessions() {
+        var childIDs: Set<AgentSessionID> = []
+        if let pid = agentProcessIdentifier {
+            for entry in AgentMonitorCenter.shared.entries where AgentSessionCallers.session(entry.sessionID, wasStartedUnder: pid) {
+                if entry.sessionID != openSessionID { childIDs.insert(entry.sessionID) }
+            }
+        }
+        if let id = openSessionID {
+            if let session = AgentSessionManager.shared.sessions[id] {
+                session.stopTurn()
+            } else {
+                AgentAttentionModel.shared.stopped(id)
+            }
+        }
+        for id in childIDs {
+            if let session = AgentSessionManager.shared.sessions[id] {
+                session.stop()
+            } else {
+                AgentAttentionModel.shared.stopped(id)
+            }
+        }
     }
 
     /// Answers every waiting question `.cancelled` (Esc, a turn's end) and takes the card away.
@@ -7410,4 +7481,7 @@ final class AgentPaneChat {
 
     /// The session's id while it is open (the pane's Watch tab and audit rows use it).
     var openSessionID: AgentSessionID? { sessionID }
+
+    /// Tests: attach a session id without opening a live WKWebView session.
+    func setSessionIDForTests(_ id: AgentSessionID?) { sessionID = id }
 }
