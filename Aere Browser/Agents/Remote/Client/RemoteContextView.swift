@@ -334,7 +334,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
         }
         guard !isFetching else { return }
         isFetching = true
-        if settings == nil { rebuild() }
+        rebuild()
         link.fetchProjectSettings(projectID) { [weak self] fetched in
             guard let self, self.projectID == projectID else { return }
             self.isFetching = false
@@ -792,7 +792,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
 // MARK: - Project Settings card (matches `ProjectSettingsCard`)
 
 @MainActor
-final class RemoteProjectSettingsCard: ProjectPanelCard, NSTextFieldDelegate {
+final class RemoteProjectSettingsCard: ProjectPanelCard {
     private let projectID: UUID
     private weak var link: RemoteMachineLink?
     private(set) var section: ProjectSettingsCard.Section

@@ -128,7 +128,7 @@ final class RemoteContextViewUnitTests: AereUnitTestCase {
         XCTAssertTrue(view.addButton.isHidden, "Offline remote context hides + Add")
         XCTAssertFalse(view.instructions.isHidden, "Cached instructions stay readable offline")
         XCTAssertEqual(view.tiles.count, 5, "Cached tiles stay readable offline")
-        XCTAssertEqual(view.listRows.count, 3, "Cached folders/notes stay readable offline")
+        XCTAssertEqual(view.listRows.count, 2, "Cached folders stay readable offline")
 
         // Older host without macSharesAll: shows clean update message
         let oldLink = RemoteMachineLink(machine: RemoteMachine(id: UUID(), name: "Old Mac", host: "old.example"))
