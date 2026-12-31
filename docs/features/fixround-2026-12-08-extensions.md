@@ -48,7 +48,7 @@ a new one at each load, and the extension's pages lose their storage at every la
 
 - It is drawn in Aere's look and follows the install: Add to Aere, Adding…, Installed in Aere, Try Again (the reason is its tooltip). Open
   pages hear of installs and removals at once, through functions in the script's own world, which the page can't call (#1087). Each store
-  install reports only its own error, never the shared `lastError` banner from another install (#2590).
+  install reports only its own error, never the shared `lastError` banner from another install (#2600).
 - It is dark only when the page itself is dark (#1088).
 - **A page can't press it.** Only real clicks count (`isTrusted`), the id is read from the address at that moment, never from the button, and
   `handleStoreScriptMessage` accepts only an id that is in the path of the page's address (#942).
@@ -59,7 +59,7 @@ a new one at each load, and the extension's pages lose their storage at every la
 ## Updates
 
 - The files are replaced in place. The record, its folder, its address and its storage stay. Never to an older or equal version.
-- Update checks are tracked per profile (`ExtensionUpdater.ProfileCheckCoordinator`, #2590): concurrent checks for the same profile coalesce,
+- Update checks are tracked per profile (`ExtensionUpdater.ProfileCheckCoordinator`, #2600): concurrent checks for the same profile coalesce,
   while another profile runs its own check and gets its own result. `checkForUpdatesAll()` reuses any profile check already in flight.
 - **Which records may be updated goes by where they came from, not by what their id looks like** (`ExtensionUpdater.isUpdatable`, #949):
   - `cws`: from the Chrome Web Store, or the https address the manifest names. The .crx must be signed for the same id.

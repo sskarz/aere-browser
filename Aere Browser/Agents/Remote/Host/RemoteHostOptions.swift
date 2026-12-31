@@ -16,9 +16,24 @@ enum RemoteHostOptions {
         let agent = kind, permission = AgentPanePermissionDefault.option(in: options)?.id
         let usual = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.predicted(for: kind, mustAsk: true))?.currentValue
         return options.compactMap { option in
-            guard !option.isBoolean, !option.choices.isEmpty else { return nil }
-            let kind = option.isModel ? "model" : option.id == permission ? "mode" : option.category
-            guard let kind, ["model", "mode", "thought_level"].contains(kind), kind != "mode" || option.id == permission else { return nil }
+            guard option.isBoolean || !option.choices.isEmpty else { return nil }
+            let line = option.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }
+            if option.isBoolean {
+                let value = option.currentValue == "true" ? "true" : "false"
+                let choices = [RemoteOption.Choice(value: "false", name: "Off"), RemoteOption.Choice(value: "true", name: "On")]
+                return RemoteOption(id: option.id, name: option.name, kind: "option", value: value, choices: choices, isBoolean: true, line: line)
+            }
+            let rawCategory = option.category?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let kind: String
+            if option.isModel {
+                kind = "model"
+            } else if option.id == permission {
+                kind = "mode"
+            } else if let rawCategory, !rawCategory.isEmpty, rawCategory != "mode" {
+                kind = rawCategory
+            } else {
+                kind = "option"
+            }
             var choices = option.grouped.prefix(RemoteOption.maxChoices).map { choice in
                 RemoteOption.Choice(value: choice.value, name: choice.name, line: choice.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }, group: choice.group,
                                     onlyThere: kind != "mode" || AgentPanePermissionDefault.mayBePickedFromAfar(choice, usual: usual) ? nil : true, pay: choice.pay)
@@ -28,7 +43,7 @@ enum RemoteHostOptions {
                 choices.insert(RemoteOption.Choice(value: option.currentValue, name: option.currentName, onlyThere: kind == "mode" ? true : nil, pay: option.currentPay), at: 0)
             }
             let here = saysUsual && kind == "mode" ? usualOnlyHere(of: agent, in: option) : nil
-            return RemoteOption(id: option.id, name: option.name, kind: kind, value: option.currentValue, choices: choices, usual: here)
+            return RemoteOption(id: option.id, name: option.name, kind: kind, value: option.currentValue, choices: choices, usual: here, line: line)
         }
     }
 
@@ -64,7 +79,7 @@ enum RemoteHostOptions {
     /// Aere knows what an agent offers from its last chat here. One that never had a chat on this Mac left the phone with nothing to pick, so it
     /// is started once for its list, two at a time, and closed again with nothing said.
     static func askAgents() async {
-        guard asksInTests || !AereBuildIdentity.isTestProcess, let profile = RemoteHostProjects.profile, isAPhoneHere else { return }
+        guard asksInTests || !AereBuildIdentity.isTestProcess, let profile = RemoteHostProjects.profile, isDeviceHere else { return }
         // Reading a saved key puts macOS' Touch ID question on this Mac's screen, where nobody may be. OpenCode's list without it would be
         // another one, so that is left to its first chat.
         let readsKeys = await AgentPaneLauncher.readsSavedKeys(profileID: profile)
@@ -79,7 +94,7 @@ enum RemoteHostOptions {
         await second.value
     }
 
-    private static var isAPhoneHere: Bool { RemoteHost.shared.connections.contains(where: \.isPhone) }
+    private static var isDeviceHere: Bool { !RemoteHost.shared.connections.isEmpty }
 
     /// A list without models is one that came incomplete (Codex' just after the Mac woke). Three tries an hour: some agent may have none
     /// to list, and this Mac may have been without internet.
@@ -92,7 +107,7 @@ enum RemoteHostOptions {
         while !toAsk.isEmpty {
             let choice = toAsk.removeFirst()
             // Nobody waits for it any more, or somebody opened a chat with it meanwhile.
-            if isAPhoneHere, shouldAsk(choice.kind) { await ask(choice, profile: profile) }
+            if isDeviceHere, shouldAsk(choice.kind) { await ask(choice, profile: profile) }
             asking.remove(choice.kind)
             open.remove(choice.kind)
             RemoteHost.shared.projectsChanged()

@@ -17,6 +17,7 @@
 import AereAgentKit
 import AppKit
 import Foundation
+import Quartz
 
 /// One transcript row.
 class AgentPaneRowView: FlippedView {
@@ -172,10 +173,17 @@ final class AgentPaneUserRow: AgentPaneRowView {
         context.stringValue = [fromLine, names.map { "with \($0)" }].compactMap { $0 }.joined(separator: " · ")
         context.isHidden = context.stringValue.isEmpty
         context.setAccessibilityIdentifier(entry.from == nil ? nil : "aere.agentPane.messageFrom.\(entry.id)")
-        if files.map(\.attachment) != entry.attachments {
+        let wantsFiles = entry.attachments
+        let filesChanged = files.map(\.attachment) != wantsFiles
+            || zip(files, wantsFiles).contains { ($0.attachment.thumbnail == nil) != ($1.thumbnail == nil) }
+        if filesChanged {
             files.forEach { $0.removeFromSuperview() }
-            files = entry.attachments.enumerated().map { index, file in
+            let transcript = enclosingScrollView as? AgentPaneTranscriptView
+            files = wantsFiles.enumerated().map { index, file in
                 let chip = AgentPaneFileChip(attachment: file, identifier: "aere.agentPane.sentFile.\(entry.id).\(index)", removable: false)
+                if file.isRemote {
+                    chip.onPreview = { [weak transcript] attachment, view in transcript?.onPreviewFile?(attachment, view) }
+                }
                 addSubview(chip)
                 return chip
             }
@@ -324,13 +332,34 @@ final class AgentPaneRelayRow: AgentPaneRowView {
 }
 
 /// A file in the composer (removable, `×`) or on a sent message: a thumbnail for an image, else a page glyph, the
-/// name and its size.
-final class AgentPaneFileChip: FlippedDrawnView {
-    let attachment: AgentPaneAttachment
+/// name and its size. Clicking an image or local file opens it in Quick Look (`onPreview` handles remote attachments).
+final class AgentPaneFileChip: FlippedDrawnView, @preconcurrency QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    var attachment: AgentPaneAttachment {
+        didSet {
+            if (oldValue.thumbnail == nil) != (attachment.thumbnail == nil) || oldValue.thumbnail !== attachment.thumbnail {
+                let showsLabels = !attachment.isImage || attachment.thumbnail == nil
+                name.isHidden = !showsLabels
+                detail.isHidden = !showsLabels
+                if showsLabels, name.superview == nil { [name, detail].forEach(addSubview) }
+                needsLayout = true
+                needsDisplay = true
+                superview?.needsLayout = true
+            }
+        }
+    }
     let removeButton = NSButton(title: "", target: nil, action: nil)
     private let name = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold), selectable: false)
     private let detail = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5), swatch: .inkSecondary, selectable: false)
     var onRemove: ((UUID) -> Void)?
+    /// Called instead of opening the local file directly (used for attachments hosted on another Mac).
+    var onPreview: ((AgentPaneAttachment, AgentPaneFileChip) -> Void)? {
+        didSet {
+            setAccessibilityRole(isPreviewable ? .button : .group)
+            setAccessibilityHelp(isPreviewable ? "Preview" : nil)
+        }
+    }
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private var trackingArea: NSTrackingArea?
     static let height: CGFloat = 40
     /// How big the chat round it is drawn.
     var style = AgentPaneStyle.side {
@@ -371,9 +400,134 @@ final class AgentPaneFileChip: FlippedDrawnView {
             ScribbleLabels.identify(removeButton, identifier + ".remove", label: "Remove \(attachment.chipTitle)")
             addSubview(removeButton)
         }
+        if isPreviewable {
+            setAccessibilityRole(.button)
+            setAccessibilityHelp("Preview")
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private var hasLocalFile: Bool {
+        !attachment.isRemote && FileManager.default.fileExists(atPath: attachment.fileURL.path)
+    }
+
+    var isPreviewable: Bool {
+        !attachment.isPastedText && (onPreview != nil || hasLocalFile)
+    }
+
+    func preview() {
+        guard isPreviewable else { return }
+        if let onPreview {
+            onPreview(attachment, self)
+            return
+        }
+        guard hasLocalFile, window != nil, let panel = QLPreviewPanel.shared() else { return }
+        window?.makeFirstResponder(self)
+        if panel.isVisible, panel.dataSource === self {
+            panel.orderOut(nil)
+        } else {
+            panel.reloadData()
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    override var acceptsFirstResponder: Bool { hasLocalFile && !attachment.isPastedText }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func accessibilityPerformPress() -> Bool {
+        guard isPreviewable else { return false }
+        preview()
+        return true
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if isPreviewable { addCursorRect(bounds, cursor: .pointingHand) }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { if isPreviewable { isHovering = true } }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+    override func mouseDown(with event: NSEvent) { if !isPreviewable { super.mouseDown(with: event) } }
+    override func mouseUp(with event: NSEvent) {
+        if isPreviewable, bounds.contains(convert(event.locationInWindow, from: nil)) {
+            preview()
+        } else {
+            super.mouseUp(with: event)
+        }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard isPreviewable else { return nil }
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Quick Look", action: #selector(quickLookMenu), keyEquivalent: "").target = self
+        if attachment.isImage, hasLocalFile {
+            menu.addItem(withTitle: "Copy", action: #selector(copyImageMenu), keyEquivalent: "").target = self
+        }
+        if hasLocalFile {
+            menu.addItem(withTitle: "Save As\u{2026}", action: #selector(saveAsMenu), keyEquivalent: "").target = self
+        }
+        return menu
+    }
+
+    @objc private func quickLookMenu() { preview() }
+    @objc private func copyImageMenu() {
+        guard let image = NSImage(contentsOf: attachment.fileURL) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([image])
+    }
+    @objc private func saveAsMenu() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = attachment.name
+        let save: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let dest = panel.url, let self else { return }
+            let fm = FileManager.default
+            let temp = dest.deletingLastPathComponent().appendingPathComponent(".aere-save-\(UUID().uuidString)-\(dest.lastPathComponent)")
+            defer { try? fm.removeItem(at: temp) }
+            do {
+                try fm.copyItem(at: self.attachment.fileURL, to: temp)
+                if fm.fileExists(atPath: dest.path) {
+                    _ = try fm.replaceItemAt(dest, withItemAt: temp)
+                } else {
+                    try fm.moveItem(at: temp, to: dest)
+                }
+            } catch {
+                // Keep the original destination untouched on failure.
+            }
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: save) } else { save(panel.runModal()) }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        guard newWindow == nil, QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.dataSource === self else { return }
+        endPreviewPanelControl(panel)
+        panel.orderOut(nil)
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { hasLocalFile && !attachment.isPastedText }
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = nil
+        panel.delegate = nil
+    }
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { hasLocalFile ? 1 : 0 }
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        AgentPaneQuickLookItem(attachment.fileURL, title: attachment.name)
+    }
+    func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!) -> NSRect {
+        window.map { $0.convertToScreen(convert(bounds, to: nil)) } ?? .zero
+    }
 
     var preferredWidth: CGFloat {
         if attachment.isImage, attachment.thumbnail != nil { return style.room(54) }
@@ -421,6 +575,12 @@ final class AgentPaneFileChip: FlippedDrawnView {
                                width: size.width * scale, height: size.height * scale)
             thumbnail.draw(in: drawn, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             ctx.restoreGState()
+            if isHovering {
+                ctx.addPath(path)
+                ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+                ctx.setLineWidth(1.6)
+                ctx.strokePath()
+            }
         } else {
             ctx.addPath(path)
             ctx.setFillColor(AereTheme.Swatch.field.cgColor(dark: dark))
@@ -1378,6 +1538,8 @@ final class AgentPaneTranscriptView: NSScrollView {
     let working = AgentPaneWorkingView(frame: .zero)
     /// Opens a link from an answer (the controller opens it in a new tab).
     var onOpenLink: ((URL) -> Void)?
+    /// Opens a remote attachment chip (`attachment.isRemote`) from another Mac.
+    var onPreviewFile: ((AgentPaneAttachment, AgentPaneFileChip) -> Void)?
     /// (2026-12-16) Where the shown chat works: its answers draw threads and pull requests as live links. Set it with
     /// `setLinkContext` (before a reload, the rows about to go aren't drawn again).
     private(set) var linkContext: AgentPaneLinkContext?

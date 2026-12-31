@@ -141,6 +141,9 @@ extension BrowserWindowController {
         view.onCopied = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .saved) }
         view.onLeave = { [weak self] in self?.leaveRemoteProject() }
         view.onHelp = { [weak self] help, machine in self?.helpMachine(machine, help) }
+        view.onContinue = { [weak self] machine, chat, agent in
+            self?.openRemote(.init(machine: machine, project: RemoteWire.noProject, thread: UUID(), isNew: true, goesOnFrom: chat, initialAgent: agent))
+        }
         view.onThread = { [weak self] in
             guard let self, let shown = self.remote.view?.shown else { return }
             self.remote.open = shown

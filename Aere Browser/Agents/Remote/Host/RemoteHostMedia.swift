@@ -42,7 +42,7 @@ final class RemoteHostMedia {
         case .saved, .asleep:
             if let desk = savedDesks[chat] { return desk }
             if savedDesks.count >= 8 {
-                let watched = RemoteHost.shared.watchedOnPhones
+                let watched = RemoteHost.shared.watchedChats
                 savedDesks = savedDesks.filter { watched.contains($0.key) }
             }
             let desk = AgentPaneMediaDesk.ofSaved(chat)

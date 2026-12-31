@@ -358,19 +358,26 @@ nonisolated public struct RemoteOption: Codable, Equatable, Sendable, Identifiab
     }
     public var id: String
     public var name: String
-    /// "model", "mode" or "thought_level".
+    /// "model", "mode", "thought_level", another harness category (e.g. "model_config"), or "option".
     public var kind: String
-    /// The choice it is on.
+    /// The choice it is on (for a boolean option, "true" or "false").
     public var value: String
     public var choices: [Choice]
     /// Of the next chat's mode: the one that new chats begun at that Mac start in, where that is `Choice.onlyThere` and so isn't `value`.
     public var usual: String?
+    /// True for a boolean toggle option (`value` is "true" or "false"). Nil on older hosts.
+    public var isBoolean: Bool?
+    /// Short description of the option itself (used for boolean toggles). Nil on older hosts.
+    public var line: String?
 
     /// Some agents list hundreds of models.
     public static let maxChoices = 300
 
-    public init(id: String, name: String, kind: String, value: String, choices: [Choice], usual: String? = nil) {
+    public init(id: String, name: String, kind: String, value: String, choices: [Choice], usual: String? = nil,
+                isBoolean: Bool? = nil, line: String? = nil) {
         self.usual = usual
+        self.isBoolean = isBoolean
+        self.line = line
         self.id = id
         self.name = name
         self.kind = kind
@@ -379,7 +386,10 @@ nonisolated public struct RemoteOption: Codable, Equatable, Sendable, Identifiab
     }
 
     public var choice: Choice? { choices.first { $0.value == value } }
-    public func takes(_ value: String) -> Bool { choices.contains { $0.value == value } }
+    public func takes(_ value: String) -> Bool {
+        if isBoolean == true { return value == "true" || value == "false" }
+        return choices.contains { $0.value == value }
+    }
 }
 
 nonisolated public struct RemoteOptions: Codable, Equatable, Sendable {
@@ -645,11 +655,15 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var signIns: [RemoteSignInOffer]?
     /// The agents whose plugins and skills a phone can see and change (`RemoteRequest.plugins`), whether they are on that Mac or not.
     public var pluginAgents: [RemoteAgent]?
+    /// This host also answers desktop Macs for options, commands, usage, project settings, notes, artifacts, media and files
+    /// (earlier Mac hosts answered only phones for these).
+    public var macSharesAll: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
                 keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
                 showsArtifacts: Bool? = nil, listsArtifacts: Bool? = nil, setsUpProjects: Bool? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil,
-                switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, takesFolders: Bool? = nil, changesDesigns: Bool? = nil, pluginAgents: [RemoteAgent]? = nil) {
+                switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, takesFolders: Bool? = nil, changesDesigns: Bool? = nil, pluginAgents: [RemoteAgent]? = nil, macSharesAll: Bool? = nil) {
+        self.macSharesAll = macSharesAll
         self.takesFolders = takesFolders
         self.changesDesigns = changesDesigns
         self.takesFreeModes = takesFreeModes
