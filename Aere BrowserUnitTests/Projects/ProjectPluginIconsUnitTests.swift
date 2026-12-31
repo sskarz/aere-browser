@@ -96,7 +96,7 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         XCTAssertEqual(when(500 * 86_400), now.addingTimeInterval(-500 * 86_400).formatted(.dateTime.month(.abbreviated).day().year()))
     }
 
-    // MARK: Approved public MCP connector & provider icons
+    // MARK: Marketplace name matching, server provenance, cache hygiene, and blank-raster rejection
 
     func testNormalizedNameStripsMCPSuffixesPrefixesAndPunctuation() {
         XCTAssertEqual(ProjectPluginIcons.normalizedName("Cloudflare MCP"), "cloudflare")
@@ -116,179 +116,83 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProjectPluginIcons.normalizedName("---"), "")
     }
 
-    func testApprovedSiteAllowlistAndRequestSpyBlockCustomLocalAndPrivate() async throws {
-        // Every curated entry resolves to query-free, action-free HTTPS URLs on approved hosts.
-        let expected: [(String, String)] = [
-            ("Gmail", "site:gmail"),
-            ("Google Drive", "site:google-drive"),
-            ("Google Calendar", "site:google-calendar"),
-            ("Google Docs", "site:google-docs"),
-            ("Google Sheets", "site:google-sheets"),
-            ("Google Slides", "site:google-slides"),
-            ("Microsoft 365", "site:microsoft-365"),
-            ("Spotify", "site:spotify"),
-            ("Uber", "site:uber"),
-            ("TickTick", "site:ticktick"),
-            ("Composio", "site:composio"),
-            ("Claude Docs", "site:claude-docs"),
-            ("Cloudflare MCP", "site:cloudflare"),
+    func testServerProvenanceUsesExactApprovedHostsOnly() {
+        // Approved exact public MCP endpoints and account connectors may fetch remote marketplace logos.
+        XCTAssertTrue(ProjectPluginIcons.mayFetchWebLogo(forServerTarget: "", isRemote: true, scope: .account))
+        XCTAssertTrue(ProjectPluginIcons.mayFetchWebLogo(forServerTarget: "https://gmail.mcp.claude.com/mcp", isRemote: true, scope: .account))
+        XCTAssertTrue(ProjectPluginIcons.mayFetchWebLogo(forServerTarget: "https://mcp.cloudflare.com/mcp", isRemote: true, scope: .everywhere))
+        XCTAssertTrue(ProjectPluginIcons.mayFetchWebLogo(forServerTarget: "https://mcp.linear.app/sse", isRemote: true, scope: .everywhere))
+        XCTAssertTrue(ProjectPluginIcons.mayFetchWebLogo(forServerTarget: "https://mcp.composio.dev/sse", isRemote: true, scope: .everywhere))
+
+        // Rejected: wildcard/unverified subdomains, custom hosts, private/loopback/IPs, HTTP, userinfo, ports, and ALL local stdio.
+        let rejected: [(target: String, isRemote: Bool, scope: AgentToolsScope)] = [
+            ("https://tenant.cloudflare.com/mcp", true, .everywhere),
+            ("https://evil.linear.app/sse", true, .everywhere),
+            ("https://my-mcp.workers.dev/sse", true, .everywhere),
+            ("https://mcp.acme-saas.io/sse", true, .everywhere),
+            ("https://mcp.private-tenant.example.com/sse", true, .everywhere),
+            ("https://192.168.1.5/mcp", true, .everywhere),
+            ("https://127.0.0.1/mcp", true, .everywhere),
+            ("https://169.254.169.254/latest/meta-data", true, .everywhere),
+            ("http://mcp.cloudflare.com/mcp", true, .everywhere),
+            ("https://mcp.cloudflare.com:8443/mcp", true, .everywhere),
+            ("https://user:pass@mcp.cloudflare.com/mcp", true, .everywhere),
+            ("https://localhost/mcp", true, .everywhere),
+            ("https://printer.local/mcp", true, .everywhere),
+            ("", true, .everywhere),
+            ("npx -y cloudflare-mcp", false, .everywhere),
+            ("node /tmp/local-gmail.js", false, .everywhere),
         ]
-        for (name, logo) in expected {
-            XCTAssertEqual(ProjectPluginIcons.siteLogo(forServerName: name, target: "", isRemote: true, scope: .account), logo, name)
-            XCTAssertEqual(ProjectPluginIcons.siteLogo(forAppName: name), logo, name)
-            XCTAssertTrue(ProjectPluginIcons.isSite(logo), logo)
-            let urls = ProjectPluginIcons.approvedIconURLs(for: logo)
-            XCTAssertFalse(urls.isEmpty, "expected curated URLs for \(logo)")
-            for url in urls {
-                XCTAssertTrue(ProjectPluginIcons.isApprovedIconURL(url), url.absoluteString)
-            }
+        for entry in rejected {
+            XCTAssertFalse(ProjectPluginIcons.mayFetchWebLogo(forServerTarget: entry.target, isRemote: entry.isRemote, scope: entry.scope),
+                           "\(entry.target) isRemote=\(entry.isRemote) scope=\(entry.scope)")
         }
+        // Unverified site: strings are never accepted as web or file logos.
+        for bogus in ["site:evil.com", "site:cloudflare", "site:gmail", "site:192.168.1.1"] {
+            XCTAssertFalse(ProjectPluginIcons.isWeb(bogus), bogus)
+            XCTAssertFalse(ProjectPluginIcons.isFile(bogus), bogus)
+        }
+    }
 
-        // Approved remote provider endpoints map to the curated key (even behind a claude.com account proxy).
-        XCTAssertEqual(ProjectPluginIcons.siteLogo(forServerName: "Gmail", target: "https://gmail.mcp.claude.com/mcp", isRemote: true, scope: .account), "site:gmail")
-        XCTAssertEqual(ProjectPluginIcons.siteLogo(forServerName: "Cloudflare MCP", target: "https://mcp.cloudflare.com/mcp", isRemote: true, scope: .everywhere), "site:cloudflare")
-        XCTAssertEqual(ProjectPluginIcons.siteLogo(forServerName: "Linear", target: "https://mcp.linear.app/sse", isRemote: true, scope: .everywhere), "site:linear")
-        XCTAssertEqual(ProjectPluginIcons.siteLogo(forServerName: "Composio", target: "https://mcp.composio.dev/sse", isRemote: true, scope: .everywhere), "site:composio")
-
-        // Custom/tenant/private/unsafe remote endpoints and ALL local stdio servers return nil (zero network requests).
-        let rejectedServers: [(name: String, target: String, isRemote: Bool, scope: AgentToolsScope)] = [
-            ("Acme Tool", "https://mcp.acme-saas.io/sse", true, .everywhere),
-            ("Tenant MCP", "https://mcp.private-tenant.example.com/sse", true, .everywhere),
-            ("Worker", "https://my-mcp.workers.dev/sse", true, .everywhere),
-            ("Linear", "https://192.168.1.5/mcp", true, .everywhere),
-            ("Stripe", "http://stripe.com/mcp", true, .everywhere),
-            ("Slack", "https://slack.com:8443/mcp", true, .everywhere),
-            ("Cloudflare", "https://user:pass@cloudflare.com/mcp", true, .everywhere),
-            ("Cloudflare", "https://localhost/mcp", true, .everywhere),
-            ("Cloudflare", "https://printer.local/mcp", true, .everywhere),
-            ("TickTick", "npx -y ticktick-mcp", false, .everywhere),
-            ("Gmail", "node /tmp/local-gmail.js", false, .everywhere),
-            ("My Local Tool", "node /usr/local/bin/tool.js", false, .everywhere),
-            ("Unlisted Account App", "", true, .account),
-            ("Offline Server", "", true, .everywhere),
-        ]
+    func testPermittedLogoBlocksUnapprovedColdWebFetchButAllowsLocalAndCached() async throws {
+        let webLogo = "https://www.gstatic.com/antigravity/cloudflare.png"
+        let localLogo = "/tmp/cloudflare.png"
         var requested: [URL] = []
+        let picture = try png(64)
         ProjectPluginIcons.testFetch = { url in
             requested.append(url)
-            throw URLError(.cannotConnectToHost)
-        }
-        for server in rejectedServers {
-            XCTAssertNil(ProjectPluginIcons.siteLogo(forServerName: server.name, target: server.target, isRemote: server.isRemote, scope: server.scope),
-                         "\(server.name) -> \(server.target)")
-        }
-        // Arbitrary site: strings are rejected before any lookup or fetch.
-        for bogus in ["site:evil.com", "site:tenant.mycompany.com", "site:192.168.1.1", "site:localhost", "site:"] {
-            XCTAssertFalse(ProjectPluginIcons.isSite(bogus), bogus)
-            XCTAssertFalse(ProjectPluginIcons.isWeb(bogus), bogus)
-            XCTAssertNil(ProjectPluginIcons.icon(bogus), bogus)
-        }
-        try await Task.sleep(for: .milliseconds(40))
-        XCTAssertTrue(requested.isEmpty, "unexpected network requests: \(requested)")
-    }
-
-    func testApprovedIconURLAndRedirectGuardRejectQueriesActionsAndUnapprovedHosts() {
-        let valid = [
-            "https://mail.google.com/favicon.ico",
-            "https://ssl.gstatic.com/ui/v1/icons/mail/rfr/gmail.ico",
-            "https://www.cloudflare.com/apple-touch-icon.png",
-        ]
-        for raw in valid {
-            XCTAssertTrue(ProjectPluginIcons.isApprovedIconURL(URL(string: raw)!), raw)
-        }
-        let invalid = [
-            "http://mail.google.com/favicon.ico",
-            "https://evil.com/favicon.ico",
-            "https://mail.google.com/favicon.ico?token=secret",
-            "https://mail.google.com/favicon.ico?v=1",
-            "https://mail.google.com/favicon.ico#frag",
-            "https://user:pass@mail.google.com/favicon.ico",
-            "https://mail.google.com:8443/favicon.ico",
-            "https://mail.google.com/logout",
-            "https://mail.google.com/oauth/callback",
-            "https://127.0.0.1/favicon.ico",
-            "https://169.254.169.254/latest/meta-data",
-        ]
-        for raw in invalid {
-            XCTAssertFalse(ProjectPluginIcons.isApprovedIconURL(URL(string: raw)!, allowDefaultPort: true), raw)
+            return picture
         }
 
-        // Redirect guard allows up to 3 clean approved HTTPS redirects and strips sensitive headers.
-        let guardDelegate = ApprovedSiteRedirectGuard()
-        let response = HTTPURLResponse(url: URL(string: "https://mail.google.com/favicon.ico")!, statusCode: 302, httpVersion: nil, headerFields: nil)!
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.invalidateAndCancel() }
-        func decide(_ raw: String, headers: [String: String] = [:]) -> URLRequest? {
-            var req = URLRequest(url: URL(string: raw)!)
-            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-            let exp = expectation(description: raw)
-            var out: URLRequest?
-            guardDelegate.urlSession(session, task: session.dataTask(with: response.url!), willPerformHTTPRedirection: response, newRequest: req) {
-                out = $0
-                exp.fulfill()
-            }
-            wait(for: [exp], timeout: 1)
-            return out
-        }
+        XCTAssertEqual(ProjectPluginIcons.permittedLogo(localLogo, allowWebFetch: false), localLogo, "local file never needs network")
+        XCTAssertNil(ProjectPluginIcons.permittedLogo(webLogo, allowWebFetch: false), "cold web logo blocked when server is unapproved")
+        XCTAssertNil(ProjectPluginIcons.icon(ProjectPluginIcons.permittedLogo(webLogo, allowWebFetch: false)))
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(requested.isEmpty)
 
-        let cleaned = decide("https://ssl.gstatic.com/icons/gmail.png", headers: ["Cookie": "a=b", "Authorization": "Bearer x", "Referer": "https://secret.example"])
-        XCTAssertNotNil(cleaned)
-        XCTAssertNil(cleaned?.value(forHTTPHeaderField: "Cookie"))
-        XCTAssertNil(cleaned?.value(forHTTPHeaderField: "Authorization"))
-        XCTAssertNil(cleaned?.value(forHTTPHeaderField: "Referer"))
-        XCTAssertEqual(cleaned?.httpShouldHandleCookies, false)
-
-        // Rejected redirect targets: query, unapproved host, and exceeding the 3-redirect cap.
-        XCTAssertNil(decide("https://ssl.gstatic.com/icons/gmail.png?sig=1"))
-        XCTAssertNil(decide("https://evil.example/favicon.ico"))
-        XCTAssertNil(decide("https://www.cloudflare.com/favicon.ico"), "4th redirect must be refused")
-    }
-
-    func testApprovedSiteFetchFallsBackAcrossCuratedURLs() async throws {
-        let logo = "site:ticktick", picture = try png(64)
-        var asked: [String] = []
-        ProjectPluginIcons.testFetch = { url in
-            asked.append(url.absoluteString)
-            if url.absoluteString == "https://ticktick.com/favicon.ico" { return picture }
-            throw URLError(.fileDoesNotExist)
-        }
-        let came = expectation(forNotification: ProjectPluginIcons.didLoad, object: nil) { $0.object as? String == logo }
-        XCTAssertNil(ProjectPluginIcons.icon(logo))
-        XCTAssertNil(ProjectPluginIcons.icon(logo))
+        // Once fetched by an approved caller, the in-memory copy may be reused locally.
+        let allowed = try XCTUnwrap(ProjectPluginIcons.permittedLogo(webLogo, allowWebFetch: true))
+        let came = expectation(forNotification: ProjectPluginIcons.didLoad, object: nil) { $0.object as? String == webLogo }
+        XCTAssertNil(ProjectPluginIcons.icon(allowed))
         await fulfillment(of: [came], timeout: 5)
-        XCTAssertNotNil(ProjectPluginIcons.icon(logo))
-        XCTAssertEqual(asked, [
-            "https://ticktick.com/apple-touch-icon.png",
-            "https://ticktick.com/favicon.ico",
-        ])
+        XCTAssertEqual(requested.map(\.absoluteString), [webLogo])
+        XCTAssertEqual(ProjectPluginIcons.permittedLogo(webLogo, allowWebFetch: false), webLogo)
     }
 
-    func testSiteIconDecodingRejectsSVGAndTransparentRasters() throws {
-        let full = try XCTUnwrap(ProjectPluginIcons.madeSiteIcon(try png(128)))
-        XCTAssertEqual(full.image.width, ProjectPluginIcons.side)
-        XCTAssertTrue(full.fillsTile)
-        let inset = try XCTUnwrap(ProjectPluginIcons.madeSiteIcon(try png(128, inset: 32)))
-        XCTAssertFalse(inset.fillsTile)
-
-        // Fully transparent and faint (alpha <= 12) rasters are rejected so the monogram shows instead.
+    func testBlankAndTransparentRastersAreRejected() throws {
         for alpha in [CGFloat(0), CGFloat(8) / 255.0] {
             let ctx = try XCTUnwrap(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
                                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: alpha))
             ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
             let blankPNG = try XCTUnwrap(NSBitmapImageRep(cgImage: try XCTUnwrap(ctx.makeImage())).representation(using: .png, properties: [:]))
-            XCTAssertNil(ProjectPluginIcons.madeSiteIcon(blankPNG), "alpha=\(alpha) should be rejected")
+            XCTAssertNil(ProjectPluginIcons.made(blankPNG), "alpha=\(alpha) should be rejected")
         }
-
-        // Untrusted site icons never allow SVG, HTML, empty, or oversized payloads.
-        XCTAssertNil(ProjectPluginIcons.madeSiteIcon(svg("<rect width=\"24\" height=\"24\" fill=\"#d00\"/>")))
-        XCTAssertNil(ProjectPluginIcons.madeSiteIcon(Data("<html>404</html>".utf8)))
-        XCTAssertNil(ProjectPluginIcons.madeSiteIcon(Data()))
-        XCTAssertNil(ProjectPluginIcons.madeSiteIcon(Data(repeating: 0, count: SiteIconFetch.maxBytes + 1)))
     }
 
     func testCacheHygieneLRUExpiryAndDiskBudget() throws {
-        // Memory LRU evicts only the least recently used entry instead of clearing everything.
-        let icon = try XCTUnwrap(ProjectPluginIcons.madeSiteIcon(try png(64)))
+        let data = try png(64)
+        let icon = try XCTUnwrap(ProjectPluginIcons.made(data))
         ProjectPluginIcons.storeKeptForTests(icon, for: "a", limit: 3)
         ProjectPluginIcons.storeKeptForTests(icon, for: "b", limit: 3)
         ProjectPluginIcons.storeKeptForTests(icon, for: "c", limit: 3)
@@ -304,19 +208,19 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProjectPluginIcons.missingCountForTests, 1)
 
         // Disk cache round-trip, expiry cleanup, count limit, and byte limit.
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("plugin-site-icons-\(UUID().uuidString)", isDirectory: true)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("plugin-icons-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
-        XCTAssertNil(ProjectPluginIcons.cacheFile("site:ticktick"), "default cache is disabled in XCTest")
-        let f1 = try XCTUnwrap(ProjectPluginIcons.cacheFile("site:ticktick", in: dir))
-        let f2 = try XCTUnwrap(ProjectPluginIcons.cacheFile("site:composio", in: dir))
-        let f3 = try XCTUnwrap(ProjectPluginIcons.cacheFile("site:cloudflare", in: dir))
-        XCTAssertTrue(ProjectPluginIcons.writeCachedSite(icon, to: f1, maxFiles: 10, maxTotalBytes: 1_000_000, now: now.addingTimeInterval(-30)))
-        XCTAssertTrue(ProjectPluginIcons.writeCachedSite(icon, to: f2, maxFiles: 10, maxTotalBytes: 1_000_000, now: now.addingTimeInterval(-20)))
-        XCTAssertTrue(ProjectPluginIcons.writeCachedSite(icon, to: f3, maxFiles: 2, maxTotalBytes: 1_000_000, now: now))
+        XCTAssertNil(ProjectPluginIcons.cacheFile("https://www.gstatic.com/antigravity/a.png"), "default cache is disabled in XCTest")
+        let f1 = try XCTUnwrap(ProjectPluginIcons.cacheFile("https://www.gstatic.com/antigravity/1.png", in: dir))
+        let f2 = try XCTUnwrap(ProjectPluginIcons.cacheFile("https://www.gstatic.com/antigravity/2.png", in: dir))
+        let f3 = try XCTUnwrap(ProjectPluginIcons.cacheFile("https://www.gstatic.com/antigravity/3.png", in: dir))
+        XCTAssertTrue(ProjectPluginIcons.writeCachedIcon(data, to: f1, maxFiles: 10, maxTotalBytes: 1_000_000, now: now.addingTimeInterval(-30)))
+        XCTAssertTrue(ProjectPluginIcons.writeCachedIcon(data, to: f2, maxFiles: 10, maxTotalBytes: 1_000_000, now: now.addingTimeInterval(-20)))
+        XCTAssertTrue(ProjectPluginIcons.writeCachedIcon(data, to: f3, maxFiles: 2, maxTotalBytes: 1_000_000, now: now))
         XCTAssertFalse(FileManager.default.fileExists(atPath: f1.path), "oldest file evicted past count budget")
         XCTAssertTrue(FileManager.default.fileExists(atPath: f2.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: f3.path))
-        XCTAssertNotNil(ProjectPluginIcons.readCachedSite(from: f3, now: now))
+        XCTAssertNotNil(ProjectPluginIcons.readCachedIcon(from: f3, now: now))
 
         // Byte budget evicts oldest until total bytes <= budget.
         let f2Size = try XCTUnwrap(f2.resourceValues(forKeys: [.fileSizeKey]).fileSize)
@@ -327,18 +231,12 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         // Expired disk entry is removed on read.
         let expired = try XCTUnwrap(remaining.first)
         try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-(ProjectPluginIcons.maxDiskAge + 10))], ofItemAtPath: expired.path)
-        XCTAssertNil(ProjectPluginIcons.readCachedSite(from: expired, now: now))
+        XCTAssertNil(ProjectPluginIcons.readCachedIcon(from: expired, now: now))
         XCTAssertFalse(FileManager.default.fileExists(atPath: expired.path))
 
-        // Corrupt or SVG cache files are ignored.
-        try svg("<rect width=\"24\" height=\"24\" fill=\"#d00\"/>").write(to: f3, options: .atomic)
-        XCTAssertNil(ProjectPluginIcons.readCachedSite(from: f3, now: now))
-    }
-
-    func testApprovedSiteNeverFetchesInXCTestWithoutTestFetch() async throws {
-        let logo = "site:composio"
-        XCTAssertNil(ProjectPluginIcons.icon(logo))
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertNil(ProjectPluginIcons.icon(logo))
+        // Corrupt cache data is refused on write and ignored on read.
+        XCTAssertFalse(ProjectPluginIcons.writeCachedIcon(Data("<html>404</html>".utf8), to: f3, now: now))
+        try Data("<html>404</html>".utf8).write(to: f3, options: .atomic)
+        XCTAssertNil(ProjectPluginIcons.readCachedIcon(from: f3, now: now))
     }
 }

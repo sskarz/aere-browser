@@ -32,8 +32,8 @@ enum AgentPluginRowWords {
         case .server(let server):
             look.name = ProjectPluginCatalog.title(item.name)
             look.line = server.scope == .account ? "From your Claude account" : "Added by you"
-            let logo = namesake(look.name)
-                ?? ProjectPluginIcons.siteLogo(forServerName: look.name, target: server.target, isRemote: server.isRemote, scope: server.scope)
+            let allowWeb = ProjectPluginIcons.mayFetchWebLogo(forServerTarget: server.target, isRemote: server.isRemote, scope: server.scope)
+            let logo = ProjectPluginIcons.permittedLogo(namesake(look.name), allowWebFetch: allowWeb)
             look.picture = .plugin(name: look.name, logo: logo)
             if case .failed(let why) = server.status, look.isOn == true {
                 look.line = why.map { "Couldn’t connect: \($0)" } ?? "Couldn’t connect"
@@ -47,7 +47,7 @@ enum AgentPluginRowWords {
             look.line = firstSentence(extra.line)
             switch extra.kind {
             case .app:
-                let logo = namesake(extra.name) ?? ProjectPluginIcons.siteLogo(forAppName: extra.name)
+                let logo = ProjectPluginIcons.permittedLogo(namesake(extra.name), allowWebFetch: true)
                 (look.line, look.picture) = ("From ChatGPT", .plugin(name: extra.name, logo: logo))
             case .command: look.picture = .glyph(.terminal)
             case .helper: look.picture = .glyph(.agent)
