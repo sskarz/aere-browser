@@ -364,9 +364,24 @@ final class ProjectThreadSafetyUnitTests: AereUnitTestCase {
         if case .success(let resolved) = reducedAllowed {
             XCTAssertEqual(resolved.place.mode, .sameFolder)
             XCTAssertTrue(resolved.notice?.contains("isn't there any more") == true, resolved.notice ?? "")
-            XCTAssertTrue(resolved.notice?.contains("no saved versions yet") == true, resolved.notice ?? "")
         } else {
             XCTFail("expected success when override is explicitly allowed")
+        }
+        let reducedWithNotice = AereProject(
+            id: UUID(), profileID: project.profileID, name: "ReducedNotice", icon: .stamp(.star, .ink),
+            folders: [
+                .init(path: missing.path, mode: .inPlace, isGit: false),
+                .init(path: emptyRepo.path, mode: .inPlace, isGit: true),
+            ],
+            coordinator: .codex
+        )
+        let reducedUpgraded = await ProjectSpaces.resolveWorkplace(for: reducedWithNotice, ownCopy: true)
+        if case .success(let resolved) = reducedUpgraded {
+            XCTAssertEqual(resolved.place.mode, .sameFolder)
+            XCTAssertTrue(resolved.notice?.contains("isn't there any more") == true, resolved.notice ?? "")
+            XCTAssertTrue(resolved.notice?.contains("no saved versions yet") == true, resolved.notice ?? "")
+        } else {
+            XCTFail("expected combined fallback notice for non-locked reduced workbench")
         }
 
         // Workbench with locked `.ownCopy` folder whose stored `isGit` is false refuses instead of linking it.
