@@ -1077,6 +1077,9 @@ nonisolated public struct RemoteEntry: Codable, Equatable, Sendable, Identifiabl
     public var foldsAnswer: Bool?
     /// Optional reference to an earlier message in the same chat (`a6` Option A).
     public var replyTo: AgentMessageReply?
+    /// Explicit provenance saying whether `text` still carries a leading `Replying to …:\n> …` wire envelope.
+    /// `false` for plain bodies from updated hosts; `nil` only for older hosts that predate this field.
+    public var hasReplyEnvelope: Bool?
     public var activity: RemoteActivity?
     /// One of Aere's cards as JSON; `text` says the same in words for an app that can't draw it.
     public var card: String?
