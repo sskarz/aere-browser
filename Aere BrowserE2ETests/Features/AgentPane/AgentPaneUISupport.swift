@@ -30,6 +30,7 @@ final class FakePaneChatClient: AgentChatClient {
     private(set) var sessionOptions: AgentChatSessionOptions?
     private(set) var prompts: [[AgentChatContent]] = []
     private(set) var answers: [AgentChatPermissionAnswer] = []
+    private(set) var recordedPermissions: [(id: String, answer: AgentChatPermissionAnswer)] = []
     private(set) var cancels = 0
     private var cancelled = false
     private var slowTurnEnds = false
@@ -569,6 +570,7 @@ final class FakePaneChatClient: AgentChatClient {
     }
 
     func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
+        recordedPermissions.append((id: requestID, answer: answer))
         let waiter = permissionWaiter
         permissionWaiter = nil
         waiter?.resume(returning: answer)

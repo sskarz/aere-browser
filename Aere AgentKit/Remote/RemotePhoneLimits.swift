@@ -21,7 +21,7 @@ nonisolated public enum RemotePhoneLimits {
         option.choices.contains { $0.value == value && (isSure || $0.onlyThere != true) }
     }
 
-    /// The same for a button on one of Aere's cards: no rule for a whole project, no tools it didn't have. (What the coordinator's card of a
-    /// waiting thread only names is allowed for good in that thread, where all of it can be read.)
-    public static func mayPress(card action: String?) -> Bool { !["allowAlways", "use"].contains(action) }
+    /// The same for a button on one of Aere's cards: no tools it didn't have (`use`).
+    /// `"allowAlways"` saves a project-scoped rule that `RemoteHostActions` still gates strictly through `ProjectCoordinator.wouldHold`.
+    public static func mayPress(card action: String?) -> Bool { action != "use" }
 }

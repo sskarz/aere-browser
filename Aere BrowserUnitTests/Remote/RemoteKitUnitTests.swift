@@ -540,8 +540,8 @@ final class RemoteHandshakeUnitTests: XCTestCase {
     func testWhatAPhoneMayPress() {
         for kind in ["allow_once", "allow_always", "reject_once", "reject_always"] { XCTAssertTrue(RemotePhoneLimits.mayAnswer(kind: kind)) }
         for kind in ["allow_session", ""] { XCTAssertFalse(RemotePhoneLimits.mayAnswer(kind: kind)) }
-        for action in [nil, "allowOnce", "deny", "start.0", "startAll", "choice.1"] { XCTAssertTrue(RemotePhoneLimits.mayPress(card: action)) }
-        for action in ["allowAlways", "use"] { XCTAssertFalse(RemotePhoneLimits.mayPress(card: action)) }
+        for action in [nil, "allowOnce", "allowAlways", "deny", "start.0", "startAll", "choice.1"] { XCTAssertTrue(RemotePhoneLimits.mayPress(card: action)) }
+        for action in ["use"] { XCTAssertFalse(RemotePhoneLimits.mayPress(card: action)) }
         let mode = RemoteOption(id: "mode", name: "Mode", kind: "mode", value: "auto", choices: [.init(value: "auto", name: "Auto"), .init(value: "never", name: "Never asks", onlyThere: true)])
         XCTAssertTrue(RemotePhoneLimits.mayPick("auto", for: mode))
         XCTAssertFalse(RemotePhoneLimits.mayPick("never", for: mode))

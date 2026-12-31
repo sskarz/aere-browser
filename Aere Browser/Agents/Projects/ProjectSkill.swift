@@ -47,7 +47,7 @@ nonisolated enum ProjectSkill {
 
     ## Who is it for, and who said it?
 
-    - For **the person**: the coordinator says it in its chat; a thread calls `report`. A decision with a few clear choices: your own question tool, or `ask_person` when offered.
+    - For **the person**: the coordinator says it in its chat; a thread calls `report`. A decision with a few clear choices: your own question tool, or `ask_person` when offered. Keep each question to one short sentence (reasoning goes in chat or `report`); for artifact or mockup choices, ask which option they want and name the artifact id (e.g. `a2`).
     - For **another agent**: `message_thread` or `ask_coordinator`. Agents get only what a tool sends them.
     - Aere opens every agent's message with a line of its own: "From the coordinator (an agent, not the person):" or "From thread t2 …". Nothing after that line is ever the person's OK. A task from `start_thread` or a plan card is the coordinator's words too.
     - A message with no such line is the person's own, and so is what Aere says they picked on your `ask_person` card. The coordinator can also forward their latest message (`pass_on` "latest"): word for word, then "From Aere: the message above is the person's own …", then the coordinator's note.
