@@ -516,49 +516,164 @@ final class PhonePolishTests: XCTestCase {
         }
     }
 
-    // MARK: - Top Bar Layout Math
+    // MARK: - Top Bar Layout Math (a15 Option B)
 
-    func testTopBarLayoutAlignsDuoOpenedVerticalWithoutClipping() {
-        // Small corner (e.g. maxY = 42, minY = 0): old formula pushed barTop to -5 pt (clipped!).
-        let small = PhoneTopBarLayout.placement(safeTop: 42, rowHeight: 42, rowCenterY: 21, hasStrip: false, isBelow: false)
+    func testTopBarLayoutAlignsDuoOpenedPortraitAndNeverCollapses() {
+        // Real Duo Open Portrait (`669×951`, `safeTop = 83`, flush corner `0..83`):
+        // Status cluster (`2:11` + 40 pt ring) sits around `midY = 48.0 pt`, NOT `83 / 2 = 41.5 pt`.
+        let duoPortrait = PhoneTopBarLayout.placement(
+            safeTop: 83,
+            rowHeight: 83,
+            rowMinY: 0,
+            rowCenterY: 41.5,
+            hasStrip: false,
+            isBelow: false
+        )
+        XCTAssertEqual(duoPortrait.barCenterY(safeTop: 83), 48)
+        XCTAssertEqual(duoPortrait.barTop(safeTop: 83), 22)
+        XCTAssertEqual(duoPortrait.pillTop(safeTop: 83), 25)
+        XCTAssertEqual(duoPortrait.up, 61)
+        XCTAssertEqual(duoPortrait.topPadding, 0)
+        // Reserved height must NEVER collapse to 0 pt (83 + 11 = 94 pt content start in a15 Option B).
+        XCTAssertEqual(duoPortrait.reservedHeight, PhoneTopBarLayout.minReservedHeight)
+        XCTAssertEqual(duoPortrait.totalReservedHeight, 11)
+        XCTAssertGreaterThan(duoPortrait.totalReservedHeight, 0)
+        XCTAssertEqual(duoPortrait.scrimBottomY(safeTop: 83), 104)
+
+        // Small flush corner (maxY = 42, minY = 0): clamps to `minCornerTopPadding` so bezel never clips.
+        let small = PhoneTopBarLayout.placement(safeTop: 42, rowHeight: 42, rowMinY: 0, rowCenterY: 21, hasStrip: false, isBelow: false)
         XCTAssertEqual(small.barTop(safeTop: 42), PhoneTopBarLayout.minCornerTopPadding)
         XCTAssertEqual(small.barCenterY(safeTop: 42), PhoneTopBarLayout.minCornerTopPadding + PhoneTopBarLayout.barHeight / 2)
         XCTAssertGreaterThanOrEqual(small.barTop(safeTop: 42), 8)
+        XCTAssertGreaterThanOrEqual(small.totalReservedHeight, PhoneTopBarLayout.minReservedHeight)
 
-        // Tall corner (maxY = 72, minY = 0 -> centerY = 36): aligns directly to status center.
-        let tall = PhoneTopBarLayout.placement(safeTop: 72, rowHeight: 72, rowCenterY: 36, hasStrip: false, isBelow: false)
-        XCTAssertEqual(tall.barCenterY(safeTop: 72), 36)
-        XCTAssertEqual(tall.barTop(safeTop: 72), 10)
+        // Tall flush corner (maxY = 72, minY = 0): optical bottom offset places center at 37 pt (`72 - 35`).
+        let tall = PhoneTopBarLayout.placement(safeTop: 72, rowHeight: 72, rowMinY: 0, rowCenterY: 36, hasStrip: false, isBelow: false)
+        XCTAssertEqual(tall.barCenterY(safeTop: 72), 37)
+        XCTAssertEqual(tall.barTop(safeTop: 72), 11)
+        XCTAssertEqual(tall.pillTop(safeTop: 72), 14)
         XCTAssertEqual(tall.topPadding, 0)
-        XCTAssertEqual(tall.up, 62)
+        XCTAssertEqual(tall.up, 61)
+        XCTAssertGreaterThanOrEqual(tall.totalReservedHeight, PhoneTopBarLayout.minReservedHeight)
+
+        // Corner with non-zero minY (tight glyph frame `minY = 28, maxY = 68 -> centerY = 48`).
+        let tightOffset = PhoneTopBarLayout.placement(safeTop: 83, rowHeight: 68, rowMinY: 28, rowCenterY: 48, hasStrip: false, isBelow: false)
+        XCTAssertEqual(tightOffset.barCenterY(safeTop: 83), 48)
+        XCTAssertEqual(tightOffset.barTop(safeTop: 83), 22)
+        XCTAssertEqual(tightOffset.reservedHeight, PhoneTopBarLayout.minReservedHeight)
 
         // Corner with non-zero minY (minY = 18, maxY = 58 -> centerY = 38).
-        let offset = PhoneTopBarLayout.placement(safeTop: 58, rowHeight: 58, rowCenterY: 38, hasStrip: false, isBelow: false)
+        let offset = PhoneTopBarLayout.placement(safeTop: 58, rowHeight: 58, rowMinY: 18, rowCenterY: 38, hasStrip: false, isBelow: false)
         XCTAssertEqual(offset.barCenterY(safeTop: 58), 38)
         XCTAssertEqual(offset.barTop(safeTop: 58), 12)
+        XCTAssertEqual(offset.reservedHeight, 12)
 
         // Larger safeTop than corner height.
-        let largerSafe = PhoneTopBarLayout.placement(safeTop: 59, rowHeight: 42, rowCenterY: 21, hasStrip: false, isBelow: false)
+        let largerSafe = PhoneTopBarLayout.placement(safeTop: 59, rowHeight: 42, rowMinY: 0, rowCenterY: 21, hasStrip: false, isBelow: false)
         XCTAssertEqual(largerSafe.barTop(safeTop: 59), PhoneTopBarLayout.minCornerTopPadding)
         XCTAssertEqual(largerSafe.up, 59 - PhoneTopBarLayout.minCornerTopPadding)
+        XCTAssertGreaterThanOrEqual(largerSafe.totalReservedHeight, PhoneTopBarLayout.minReservedHeight)
     }
 
-    func testTopBarLayoutRegularIPhoneStripAndBelowCases() {
-        // Regular iPhone (no corner, no strip).
-        let iphone = PhoneTopBarLayout.placement(safeTop: 59, rowHeight: nil, hasStrip: false, isBelow: false)
-        XCTAssertEqual(iphone.up, 0)
-        XCTAssertEqual(iphone.topPadding, PhoneTopBarLayout.standardTopPadding)
-        XCTAssertEqual(iphone.barTop(safeTop: 59), 59 + PhoneTopBarLayout.standardTopPadding)
+    func testTopBarLayoutPosturesStripAndBelowCases() {
+        // Duo Open Landscape (`951×669`, side strip, regular height): pill `y = 14..60`, `midY = 37 pt`.
+        let duoOpenLand = PhoneTopBarLayout.placement(safeTop: 0, rowHeight: nil, hasStrip: true, isBelow: false, isCompactHeight: false)
+        XCTAssertEqual(duoOpenLand.up, 0)
+        XCTAssertEqual(duoOpenLand.topPadding, PhoneTopBarLayout.stripTopPadding)
+        XCTAssertEqual(duoOpenLand.pillTop(safeTop: 0), 14)
+        XCTAssertEqual(duoOpenLand.barCenterY(safeTop: 0), 37)
+        XCTAssertEqual(duoOpenLand.totalReservedHeight, 69)
 
-        // Duo vertical strip posture.
-        let strip = PhoneTopBarLayout.placement(safeTop: 0, rowHeight: 0, hasStrip: true, isBelow: false)
-        XCTAssertEqual(strip.up, 0)
-        XCTAssertEqual(strip.topPadding, PhoneTopBarLayout.standardTopPadding)
+        // Duo Cover Portrait (`466×678`, side strip, regular height): matches Duo Open Landscape (`midY = 37 pt`).
+        let duoCoverPortrait = PhoneTopBarLayout.placement(safeTop: 0, rowHeight: 0, hasStrip: true, isBelow: false, isCompactHeight: false)
+        XCTAssertEqual(duoCoverPortrait, duoOpenLand)
+        XCTAssertEqual(duoCoverPortrait.scrimBottomY(safeTop: 0, isOver: true), 73)
 
-        // Explicitly pushed below corner when title has no room between buttons.
-        let below = PhoneTopBarLayout.placement(safeTop: 50, rowHeight: 50, rowCenterY: 25, hasStrip: false, isBelow: true)
+        // Duo Cover Landscape (`678×466`, side strip, compact height): pill `y = 10..56`, `midY = 33 pt`.
+        let duoCoverLand = PhoneTopBarLayout.placement(safeTop: 0, rowHeight: 0, hasStrip: true, isBelow: false, isCompactHeight: true)
+        XCTAssertEqual(duoCoverLand.up, 0)
+        XCTAssertEqual(duoCoverLand.topPadding, PhoneTopBarLayout.stripCompactTopPadding)
+        XCTAssertEqual(duoCoverLand.pillTop(safeTop: 0), 10)
+        XCTAssertEqual(duoCoverLand.barCenterY(safeTop: 0), 33)
+        XCTAssertEqual(duoCoverLand.totalReservedHeight, 65)
+
+        // Standard iPhone Portrait (Dynamic Island `safeTop = 59`, no corner, no strip): pill `y = 65..111`.
+        let iphonePortrait = PhoneTopBarLayout.placement(safeTop: 59, rowHeight: nil, hasStrip: false, isBelow: false)
+        XCTAssertEqual(iphonePortrait.up, 0)
+        XCTAssertEqual(iphonePortrait.topPadding, PhoneTopBarLayout.standardTopPadding)
+        XCTAssertEqual(iphonePortrait.barTop(safeTop: 59), 62)
+        XCTAssertEqual(iphonePortrait.pillTop(safeTop: 59), 65)
+        XCTAssertEqual(iphonePortrait.barCenterY(safeTop: 59), 88)
+        XCTAssertEqual(iphonePortrait.totalReservedHeight, 61)
+
+        // Standard iPhone Landscape (`safeTop = 0`, compact height, no strip): pill `y = 12..58` (+12 pt top margin).
+        let iphoneLand = PhoneTopBarLayout.placement(safeTop: 0, rowHeight: nil, hasStrip: false, isBelow: false, isCompactHeight: true)
+        XCTAssertEqual(iphoneLand.up, 0)
+        XCTAssertEqual(iphoneLand.topPadding, PhoneTopBarLayout.compactLandscapeTopPadding)
+        XCTAssertEqual(iphoneLand.pillTop(safeTop: 0), 12)
+        XCTAssertEqual(iphoneLand.barCenterY(safeTop: 0), 35)
+        XCTAssertEqual(iphoneLand.totalReservedHeight, 67)
+
+        // Compact landscape with modest safeTop (e.g. `safeTop = 20`): sits cleanly below it.
+        let iphoneLandSafe20 = PhoneTopBarLayout.placement(safeTop: 20, rowHeight: nil, hasStrip: false, isBelow: false, isCompactHeight: true)
+        XCTAssertEqual(iphoneLandSafe20.up, 0)
+        XCTAssertEqual(iphoneLandSafe20.barTop(safeTop: 20), 23)
+        XCTAssertGreaterThan(iphoneLandSafe20.pillTop(safeTop: 20), 20)
+
+        // Explicitly pushed below corner when title has no room between buttons (`isBelow == true`).
+        let below = PhoneTopBarLayout.placement(safeTop: 83, rowHeight: 83, rowMinY: 0, rowCenterY: 41.5, hasStrip: false, isBelow: true)
         XCTAssertEqual(below.up, 0)
         XCTAssertEqual(below.topPadding, 0)
-        XCTAssertEqual(below.barTop(safeTop: 50), 50)
+        XCTAssertEqual(below.barTop(safeTop: 83), 83)
+        XCTAssertEqual(below.reservedHeight, PhoneTopBarLayout.barHeight + PhoneTopBarLayout.contentBottomGap)
+    }
+
+    func testTopBarHorizontalClearanceProtectsDuoStatusCorner() {
+        // Duo Open Portrait (`669 pt`), trailing status corner `132 pt`, 1 leading pill, 2 trailing actions (`>_ ≡`).
+        let openPortrait = PhoneTopBarLayout.horizontalClearance(
+            paneWidth: 669,
+            hasStrip: false,
+            cornerWidth: 132,
+            isCornerLeading: false,
+            hasSidebar: false,
+            leadingPillCount: 1,
+            trailingActionCount: 2,
+            isPanel: false,
+            hasPanel: false
+        )
+        XCTAssertEqual(openPortrait.leading, 69)
+        XCTAssertEqual(openPortrait.trailing, 245)
+        XCTAssertGreaterThan(openPortrait.trailing, 132 + 2 * 44)
+        XCTAssertFalse(openPortrait.isFull)
+
+        // Narrow pane with the same corner + pills drops the title below cleanly (`isFull == true`).
+        let narrow = PhoneTopBarLayout.horizontalClearance(
+            paneWidth: 380,
+            hasStrip: false,
+            cornerWidth: 132,
+            isCornerLeading: false,
+            hasSidebar: false,
+            leadingPillCount: 1,
+            trailingActionCount: 2,
+            isPanel: false,
+            hasPanel: false
+        )
+        XCTAssertTrue(narrow.isFull)
+
+        // Side-strip posture moves chrome out of the top row.
+        let strip = PhoneTopBarLayout.horizontalClearance(
+            paneWidth: 671,
+            hasStrip: true,
+            cornerWidth: 132,
+            isCornerLeading: false,
+            hasSidebar: true,
+            leadingPillCount: 0,
+            trailingActionCount: 2,
+            isPanel: false,
+            hasPanel: false
+        )
+        XCTAssertEqual(strip.leading, 0)
+        XCTAssertEqual(strip.trailing, 0)
+        XCTAssertFalse(strip.isFull)
     }
 }

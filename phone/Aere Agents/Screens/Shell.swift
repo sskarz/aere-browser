@@ -162,15 +162,19 @@ struct Shell: View {
 
     /// What `ShellMarks` puts over each of them, and the clock.
     private func buttons(ofPanel: Bool, on width: CGFloat, _ lead: ShellAct?, _ acts: [ShellAct]) -> RowButtons {
-        func row(_ leading: CGFloat, _ trailing: CGFloat) -> RowButtons { RowButtons(leading: leading, trailing: trailing, isFull: strip == nil && corner != nil && width - max(14, leading) - max(14, trailing) < 170) }
-        // (Beside iOS's strip there is no row, only the button of the sidebar.)
-        let hasRow = strip == nil, all = acts.count, clock = hasRow ? corner?.size.width ?? 0 : 0
-        let after = (corner?.isLeading == false ? clock : 0) + (hasRow && all > 0 ? CGFloat(all) * 44 + 2 + 14 : 0)
-        let trailing = after > 0 ? after + 9 : 0
-        if ofPanel { return row(0, trailing) }
-        let count = (app.isWide && !app.hasSide ? 1 : 0) + (hasRow && lead != nil ? 1 : 0)
-        let before = (corner?.isLeading == true && !app.hasSide ? clock : 0) + (count > 0 ? CGFloat(count) * (46 + 9) + 5 : 0)
-        return row(before > 0 ? before + 9 : 0, app.panel == nil ? trailing : 0)
+        let count = (app.isWide && !app.hasSide ? 1 : 0) + (strip == nil && lead != nil ? 1 : 0)
+        let clearance = PhoneTopBarLayout.horizontalClearance(
+            paneWidth: width,
+            hasStrip: strip != nil,
+            cornerWidth: corner?.size.width ?? 0,
+            isCornerLeading: corner?.isLeading == true,
+            hasSidebar: app.hasSide,
+            leadingPillCount: count,
+            trailingActionCount: acts.count,
+            isPanel: ofPanel,
+            hasPanel: app.panel != nil
+        )
+        return RowButtons(leading: clearance.leading, trailing: clearance.trailing, isFull: clearance.isFull)
     }
 
     // MARK: The finger that pulls it out

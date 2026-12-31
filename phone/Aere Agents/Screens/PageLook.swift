@@ -26,7 +26,8 @@ extension EnvironmentValues {
     @Entry var rowButtons = RowButtons()
 }
 
-/// A row at the very top: aligned beside the clock corner on an open vertical Duo with comfortable top clearance, or below the top safe area elsewhere.
+/// A row at the very top: optically center-aligned beside the status cluster on an open vertical Duo (without collapsing reserved height to 0),
+/// locked to the side-strip camera baseline on Duo landscape/cover, and cleanly below the Dynamic Island / bezel edge on standard iPhones.
 struct AtTop: ViewModifier {
     static let height: CGFloat = PhoneTopBarLayout.barHeight
     /// It lies over the page, which starts at the top itself.
@@ -36,24 +37,51 @@ struct AtTop: ViewModifier {
     @Environment(\.topRow) private var row
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockRoom) private var clockRoom
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     func body(content: Content) -> some View {
         let placement = PhoneTopBarLayout.placement(
             safeTop: clockRoom,
             rowHeight: row?.height,
+            rowMinY: row?.minY,
             rowCenterY: row?.centerY,
             hasStrip: strip != nil,
-            isBelow: isBelow
+            isBelow: isBelow,
+            isCompactHeight: verticalSizeClass == .compact
         )
-        let up = placement.up
         content
             // As iOS's own title bars: it stays one line, and the page below has the room.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .frame(height: Self.height)
-            .frame(height: isOver ? 0 : Self.height, alignment: .top)
-            // (A view can't give away more height than it has.)
-            .padding(.top, placement.topPadding > 0 ? placement.topPadding : -min(up, isOver ? 0 : Self.height))
-            .offset(y: isOver ? -up : -max(0, up - Self.height))
+            .frame(height: isOver ? 0 : placement.reservedHeight, alignment: .top)
+            .padding(.top, placement.topPadding)
+            .offset(y: -placement.up)
+    }
+}
+
+extension View {
+    /// Soft paper-tone fade behind top-bar controls so scrolled content dissolves smoothly underneath instead of clashing behind pills.
+    func topBarScrim(
+        paper: Color = .paper,
+        extraBottom: CGFloat = PhoneTopBarLayout.scrimTail,
+        ignoreHorizontal: Bool = true,
+        isVisible: Bool = true
+    ) -> some View {
+        background {
+            LinearGradient(
+                stops: [
+                    .init(color: paper.opacity(0.96), location: 0),
+                    .init(color: paper.opacity(0.9), location: 0.58),
+                    .init(color: paper.opacity(0), location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .padding(.bottom, -extraBottom)
+            .ignoresSafeArea(edges: ignoreHorizontal ? [.top, .horizontal] : .top)
+            .opacity(isVisible ? 1 : 0)
+            .allowsHitTesting(false)
+        }
     }
 }
 
@@ -61,6 +89,8 @@ struct AtTop: ViewModifier {
 struct TopLine: View {
     let title: String
     var mark = PageMark.none
+    /// Background color used for the soft top fade scrim (matches dark terminal paper when provided).
+    var paper: Color = .paper
     /// Of a list: the page's own title is still on screen, and says the same. Nil: the page has none.
     var isAtRest: Bool?
     /// Its name is typed over.
@@ -111,10 +141,11 @@ struct TopLine: View {
         .modifier(AtTop(isOver: isOver, isBelow: isBelow))
         .onChange(of: buttons.isFull, initial: true) { old, new in move(from: old, to: new) }
         // What scrolls away under it fades.
-        .background {
-            LinearGradient(stops: [.init(color: .paper.opacity(0.96), location: 0), .init(color: .paper.opacity(0.9), location: 0.55), .init(color: .paper.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
-                .padding(.bottom, isOver ? -56 : -10).ignoresSafeArea(edges: [.top, .horizontal]).opacity(isAway ? 0 : 1).allowsHitTesting(false)
-        }
+        .topBarScrim(
+            paper: paper,
+            extraBottom: isOver ? AtTop.height + PhoneTopBarLayout.scrimTail : PhoneTopBarLayout.scrimTail,
+            isVisible: !isAway
+        )
     }
 
     private func move(from old: Bool, to new: Bool) {
