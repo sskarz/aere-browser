@@ -778,14 +778,23 @@ enum ProjectInbox {
     }
 
     /// Best-effort problem detection strictly for legacy string-only lines migrated from older files
-    /// (checks the verb header before `" Outcome: "`, never outcome text).
+    /// (scans all `" Outcome: "` boundaries for a real `) failed.` / `) is stuck.` header so a thread
+    /// title containing `" Outcome: "` still classifies accurately).
     private static func isLegacyProblemLine(_ line: String) -> Bool {
         guard line.hasPrefix("- ") else { return false }
-        let head = line.range(of: " Outcome: ").map { line[..<$0.lowerBound] } ?? line[...]
-        return head.hasSuffix(" failed.")
-            || head.hasSuffix(" failed. It is waiting for the person to answer a question.")
-            || head.hasSuffix(" is stuck.")
-            || head.hasSuffix(" is stuck. It is waiting for the person to answer a question.")
+        let problemSuffixes = [
+            ") failed.",
+            ") failed. It is waiting for the person to answer a question.",
+            ") is stuck.",
+            ") is stuck. It is waiting for the person to answer a question.",
+        ]
+        var searchStart = line.startIndex
+        while let range = line.range(of: " Outcome: ", range: searchStart..<line.endIndex) {
+            let head = line[..<range.lowerBound]
+            if problemSuffixes.contains(where: { head.hasSuffix($0) }) { return true }
+            searchStart = range.upperBound
+        }
+        return problemSuffixes.contains(where: { line.hasSuffix($0) })
     }
 
     private static func noNotesWait(_ project: UUID) {
@@ -1005,8 +1014,13 @@ enum ProjectInbox {
                 noteEntries[saved.projectID] = restoredEntries
                 if restoredEntries.contains(where: \.isProblem) { hasProblem.insert(saved.projectID) }
             } else if !saved.notes.isEmpty {
-                let migrated = saved.notes.map { line in
+                var migrated = saved.notes.map { line in
                     NoteEntry(text: line, isProblem: saved.hasProblem == true && isLegacyProblemLine(line))
+                }
+                if saved.hasProblem == true, !migrated.contains(where: \.isProblem) {
+                    for index in migrated.indices where !migrated[index].text.hasPrefix("- (older") {
+                        migrated[index].isProblem = true
+                    }
                 }
                 let restoredEntries = shortenedEntries(migrated)
                 noteEntries[saved.projectID] = restoredEntries

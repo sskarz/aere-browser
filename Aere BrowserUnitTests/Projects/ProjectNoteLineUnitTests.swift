@@ -545,11 +545,12 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         _ = ProjectMCPTools.readReports(in: restartedProject.id, ["last": 1])
         XCTAssertEqual(ProjectInbox.waitingNotes(in: restartedProject.id).count, 1, "legacy string-only line without reportID stays pending")
 
-        // Surviving legacy failure line preserves problem state across consuming another report AND across save/reload.
+        // Surviving legacy failure line preserves problem state across consuming another report AND across save/reload,
+        // including when the thread title itself contains `" Outcome: "`.
         let legacyFailID = UUID()
         let legacyFailSaved = ProjectInbox.Saved(
             projectID: legacyFailID,
-            notes: [ProjectInbox.noteLine(thread: "t9 · Old", agent: "Codex", what: "failed", waits: false, outcome: "Exit 1")],
+            notes: [ProjectInbox.noteLine(thread: "t9 · Build Outcome: macOS", agent: "Codex", what: "failed", waits: false, outcome: "Exit 1")],
             noteEntries: nil,
             reports: [],
             hasProblem: true
