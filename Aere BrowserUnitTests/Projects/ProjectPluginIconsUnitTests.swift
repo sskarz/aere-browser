@@ -251,4 +251,152 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         try Data("<html>404</html>".utf8).write(to: f3, options: .atomic)
         XCTAssertNil(ProjectPluginIcons.readCachedIcon(from: f3, now: now))
     }
+
+    func testAntigravityBundledLogosAreHarvestedWithoutListingBundledPlugins() {
+        let sha = String(repeating: "a", count: 64)
+        let json = Data("""
+        {
+          "extensions": {
+            "com.google.antigravity": {
+              "bundles": [{"name": "workspace", "members": ["gmail", "google-docs", "evil-bundled"]}]
+            }
+          },
+          "plugins": [
+            {
+              "name": "gmail",
+              "displayName": "Gmail",
+              "logo": "https://www.gstatic.com/antigravity/plugins/gmail/logo.svg",
+              "source": {"type": "archive", "url": "https://www.gstatic.com/antigravity/plugins/gmail.zip", "sha256": "\(sha)"}
+            },
+            {
+              "name": "google-docs",
+              "displayName": "Google Docs",
+              "logo": "https://www.gstatic.com/antigravity/plugins/google-docs/logo.png",
+              "source": {"type": "archive", "url": "https://www.gstatic.com/antigravity/plugins/docs.zip", "sha256": "\(sha)"}
+            },
+            {
+              "name": "evil-bundled",
+              "logo": "https://evil.example/logo.png",
+              "source": {"type": "archive", "url": "https://www.gstatic.com/antigravity/plugins/evil.zip", "sha256": "\(sha)"}
+            },
+            {
+              "name": "cloudflare",
+              "logo": "https://www.gstatic.com/antigravity/plugins/cloudflare/logo.svg",
+              "source": {"type": "archive", "url": "https://www.gstatic.com/antigravity/plugins/cf.zip", "sha256": "\(sha)"}
+            }
+          ]
+        }
+        """.utf8)
+
+        let listings = ProjectPluginCatalog.antigravityFile(json)
+        XCTAssertEqual(listings.map(\.id), ["cloudflare"], "bundled entries remain excluded from installable marketplace listings")
+
+        let bundled = ProjectPluginCatalog.antigravityBundledLogos(json)
+        XCTAssertEqual(bundled["gmail"], "https://www.gstatic.com/antigravity/plugins/gmail/logo.svg")
+        XCTAssertEqual(bundled["google docs"], "https://www.gstatic.com/antigravity/plugins/google-docs/logo.png")
+        XCTAssertNil(bundled["evil bundled"], "untrusted bundled logo URLs are rejected")
+    }
+
+    func testAllowlistedFaviconURLsAndRedirectsAreStrictlyPinned() {
+        let beta60 = [
+            "Claude Docs", "Composio", "TickTick", "Uber",
+            "Google Sheets", "Google Slides", "Google Docs",
+            "Microsoft 365", "Spotify", "Google Calendar", "Gmail", "Google Drive",
+        ]
+        for name in beta60 {
+            let logo = ProjectPluginIcons.faviconLogo(forName: name)
+            XCTAssertNotNil(logo, "Missing allowlisted favicon domain for \(name)")
+            XCTAssertTrue(logo.map(ProjectPluginIcons.isFaviconWeb) == true, "\(name) -> \(String(describing: logo))")
+            XCTAssertFalse(logo.map(ProjectPluginIcons.isWeb) == true, "favicon URL stays separate from marketplace isWeb")
+        }
+
+        // Rejected names (bare generic words, unknown custom tools).
+        for rejected in ["aside-browser", "My Custom Gmail", "Docs", "Sheets", "Slides", "Calendar", "Drive", "Private Tool", "---"] {
+            XCTAssertNil(ProjectPluginIcons.faviconLogo(forName: rejected), rejected)
+        }
+
+        // Rejected URLs.
+        let badURLs = [
+            "http://www.google.com/s2/favicons?domain=mail.google.com&sz=128",
+            "https://www.google.com/s2/favicons?domain=evil.example&sz=128",
+            "https://www.google.com/s2/favicons?domain=evil.gmail.com&sz=128",
+            "https://www.google.com/s2/favicons?domain=127.0.0.1&sz=128",
+            "https://www.google.com/s2/favicons?domain=localhost&sz=128",
+            "https://www.google.com:8443/s2/favicons?domain=mail.google.com&sz=128",
+            "https://user:pass@www.google.com/s2/favicons?domain=mail.google.com&sz=128",
+            "https://www.google.com/s2/favicons?domain=mail.google.com&sz=128&extra=1",
+            "https://www.google.com/s2/favicons?domain=mail.google.com&sz=999",
+            "https://www.google.com/s2/favicons?domain=mail.google.com&sz=128#frag",
+            "https://www.google.com/other?domain=mail.google.com&sz=128",
+        ]
+        for bad in badURLs {
+            XCTAssertFalse(ProjectPluginIcons.isFaviconWeb(bad), bad)
+        }
+
+        // Redirect allowlist allows only HTTPS on exact Google favicon hosts with no port/userinfo.
+        XCTAssertTrue(ProjectPluginIcons.isPermittedFaviconRedirect(URL(string: "https://www.google.com/s2/favicons?domain=mail.google.com&sz=128")!))
+        XCTAssertTrue(ProjectPluginIcons.isPermittedFaviconRedirect(URL(string: "https://t1.gstatic.com/faviconV2?url=https://mail.google.com&size=128")!))
+        XCTAssertFalse(ProjectPluginIcons.isPermittedFaviconRedirect(URL(string: "https://evil.example/favicon.png")!))
+        XCTAssertFalse(ProjectPluginIcons.isPermittedFaviconRedirect(URL(string: "https://t1.gstatic.com.evil.example/favicon.png")!))
+        XCTAssertFalse(ProjectPluginIcons.isPermittedFaviconRedirect(URL(string: "http://t1.gstatic.com/favicon.png")!))
+        XCTAssertFalse(ProjectPluginIcons.isPermittedFaviconRedirect(URL(string: "https://t1.gstatic.com:443/favicon.png")!))
+        XCTAssertFalse(ProjectPluginIcons.isPermittedFaviconRedirect(URL(string: "https://127.0.0.1/favicon.png")!))
+    }
+
+    func testConnectorPrecedencePrefersMarketplaceThenBundledThenFaviconAndNeverStdio() async throws {
+        ProjectMarketplace.shared.resetForTests()
+        ProjectPluginIcons.resetForTests()
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectMarketplace.shared.resetForTests()
+                ProjectPluginIcons.resetForTests()
+            }
+        }
+        let marketLogo = "https://www.gstatic.com/antigravity/plugins/spotify/logo.svg"
+        let bundledGmailLogo = "https://www.gstatic.com/antigravity/plugins/gmail/logo.svg"
+        ProjectMarketplace.testLists = [[
+            ProjectPluginListing(id: "spotify-app", name: "Spotify", logo: marketLogo, offers: [.init(market: .antigravity, source: .init(repo: "a/b"))]),
+            ProjectPluginListing(id: "google-slides", name: "Slides Helper", logo: "https://www.gstatic.com/antigravity/plugins/slides/logo.svg", offers: [.init(market: .antigravity, source: .init(repo: "a/b"))]),
+        ]]
+        ProjectMarketplace.testBundledLogos = ["gmail": bundledGmailLogo]
+        ProjectMarketplace.shared.load()
+
+        var requested: [URL] = []
+        ProjectPluginIcons.testFetch = { url in
+            requested.append(url)
+            throw URLError(.notConnectedToInternet)
+        }
+
+        let board = AgentPluginsBoard(plugins: { _ in nil }, tools: { _ in nil })
+        let spotify = AgentToolsServer(name: "claude.ai Spotify", target: "", isRemote: true, scope: .account, status: .connected)
+        let gmail = AgentToolsServer(name: "claude.ai Gmail", target: "", isRemote: true, scope: .account, status: .connected)
+        let slides = AgentToolsServer(name: "claude.ai Google Slides", target: "", isRemote: true, scope: .account, status: .connected)
+        let uber = AgentToolsServer(name: "claude.ai Uber", target: "", isRemote: true, scope: .account, status: .connected)
+        let aside = AgentToolsServer(name: "aside-browser", target: "node /tmp/aside.js", isRemote: false, scope: .everywhere)
+        let customGmail = AgentToolsServer(name: "Gmail", target: "node /tmp/custom-gmail.js", isRemote: false, scope: .everywhere)
+
+        XCTAssertEqual(AgentPluginRowWords.look(.server(spotify), in: .claude, board).picture.logo, marketLogo, "real marketplace logo wins")
+        XCTAssertEqual(AgentPluginRowWords.look(.server(gmail), in: .claude, board).picture.logo, bundledGmailLogo, "Antigravity bundled logo beats favicon")
+        XCTAssertEqual(AgentPluginRowWords.look(.server(slides), in: .claude, board).picture.logo,
+                       "https://www.gstatic.com/antigravity/plugins/slides/logo.svg", "normalized listing slug matches")
+        XCTAssertEqual(AgentPluginRowWords.look(.server(uber), in: .claude, board).picture.logo,
+                       ProjectPluginIcons.faviconLogo(forDomain: "uber.com"), "allowlisted live favicon fallback")
+        XCTAssertNil(AgentPluginRowWords.look(.server(aside), in: .claude, board).picture.logo, "local stdio stays monogram")
+        XCTAssertNil(AgentPluginRowWords.look(.server(customGmail), in: .claude, board).picture.logo, "local stdio Gmail stays monogram")
+
+        // Preferred picture ranking: file > marketplace web > allowlisted favicon > monogram.
+        let fileFace: ProjectItemPictureView.Face = .plugin(name: "Uber", logo: "/tmp/uber.png")
+        let webFace: ProjectItemPictureView.Face = .plugin(name: "Uber", logo: marketLogo)
+        let favFace: ProjectItemPictureView.Face = .plugin(name: "Uber", logo: ProjectPluginIcons.faviconLogo(forDomain: "uber.com"))
+        let monogramFace: ProjectItemPictureView.Face = .plugin(name: "Uber", logo: nil)
+        XCTAssertEqual(ProjectAgentItems.preferredPicture(monogramFace, over: favFace), favFace)
+        XCTAssertEqual(ProjectAgentItems.preferredPicture(favFace, over: webFace), webFace)
+        XCTAssertEqual(ProjectAgentItems.preferredPicture(favFace, over: fileFace), fileFace)
+
+        // Calling icon() on rejected/nil rows triggers zero network fetches.
+        XCTAssertNil(ProjectPluginIcons.icon(AgentPluginRowWords.look(.server(aside), in: .claude, board).picture.logo))
+        XCTAssertNil(ProjectPluginIcons.icon(AgentPluginRowWords.look(.server(customGmail), in: .claude, board).picture.logo))
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(requested.isEmpty, "rejected stdio rows must trigger zero outbound requests, got \(requested)")
+    }
 }

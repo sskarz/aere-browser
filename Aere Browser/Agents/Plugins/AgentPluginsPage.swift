@@ -26,7 +26,12 @@ enum AgentPluginRowWords {
         case .plugin(let plugin):
             look.name = listing?.name ?? plugin.name
             look.line = firstSentence(plugin.summary.isEmpty ? listing?.summary ?? "" : plugin.summary)
-            look.picture = .plugin(name: look.name, logo: listing?.logo)
+            let logo = listing?.logo
+                ?? ProjectPluginIcons.permittedLogo(ProjectMarketplace.shared.bundledLogo(for: look.name), allowWebFetch: true)
+                ?? ProjectPluginIcons.permittedLogo(ProjectMarketplace.shared.bundledLogo(for: plugin.name), allowWebFetch: true)
+                ?? ProjectPluginIcons.faviconLogo(forHomepage: listing?.homepage)
+                ?? ProjectPluginIcons.faviconLogo(forName: look.name)
+            look.picture = .plugin(name: look.name, logo: logo)
             look.opens = true
             if board.hasUpdate(plugin, in: kind) { look.action = .update }
         case .server(let server):
@@ -34,6 +39,9 @@ enum AgentPluginRowWords {
             look.line = server.scope == .account ? "From your Claude account" : "Added by you"
             let allowWeb = ProjectPluginIcons.mayFetchWebLogo(forServerTarget: server.target, isRemote: server.isRemote, scope: server.scope)
             let logo = ProjectPluginIcons.permittedLogo(namesake(look.name), allowWebFetch: allowWeb)
+                ?? (allowWeb ? ProjectPluginIcons.permittedLogo(ProjectMarketplace.shared.bundledLogo(for: look.name), allowWebFetch: true) : nil)
+                ?? (allowWeb ? ProjectPluginIcons.faviconLogo(forServerTarget: server.target, isRemote: server.isRemote) : nil)
+                ?? (allowWeb ? ProjectPluginIcons.faviconLogo(forName: look.name) : nil)
             look.picture = .plugin(name: look.name, logo: logo)
             if case .failed(let why) = server.status, look.isOn == true {
                 look.line = why.map { "Couldn’t connect: \($0)" } ?? "Couldn’t connect"
@@ -48,6 +56,8 @@ enum AgentPluginRowWords {
             switch extra.kind {
             case .app:
                 let logo = ProjectPluginIcons.permittedLogo(namesake(extra.name), allowWebFetch: true)
+                    ?? ProjectPluginIcons.permittedLogo(ProjectMarketplace.shared.bundledLogo(for: extra.name), allowWebFetch: true)
+                    ?? ProjectPluginIcons.faviconLogo(forName: extra.name)
                 (look.line, look.picture) = ("From ChatGPT", .plugin(name: extra.name, logo: logo))
             case .command: look.picture = .glyph(.terminal)
             case .helper: look.picture = .glyph(.agent)
@@ -63,7 +73,7 @@ enum AgentPluginRowWords {
         return look
     }
 
-    /// The marketplaces' picture of a plugin with this name (exact match first, then normalized without MCP/server suffixes).
+    /// The marketplaces' picture of a plugin with this name (exact match first, then normalized name or slug without MCP/server suffixes).
     static func namesake(_ name: String, in listings: [ProjectPluginListing]? = nil) -> String? {
         let pool = (listings ?? ProjectMarketplace.shared.listings).filter { $0.logo != nil }
         if let exact = pool.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })?.logo {
@@ -71,7 +81,9 @@ enum AgentPluginRowWords {
         }
         let key = ProjectPluginIcons.normalizedName(name)
         guard !key.isEmpty else { return nil }
-        return pool.first { ProjectPluginIcons.normalizedName($0.name) == key }?.logo
+        return pool.first {
+            ProjectPluginIcons.normalizedName($0.name) == key || ProjectPluginIcons.normalizedName($0.id) == key
+        }?.logo
     }
 
     /// A skill's description tells the agent when to use it, over many lines: its first sentence tells the person what it is.

@@ -40,6 +40,8 @@ final class ProjectMarketplace {
     static let shared = ProjectMarketplace()
 
     private(set) var listings: [ProjectPluginListing] = []
+    /// Live marketplace logos harvested from bundled entries (e.g. Antigravity's Gmail, Google Docs…) not shown as installable plugins.
+    private(set) var bundledLogos: [String: String] = [:]
     private(set) var isLoading = false
     /// Marketplaces that couldn't be read, with nothing older to show.
     var failed: [ProjectMarket] {
@@ -65,6 +67,8 @@ final class ProjectMarketplace {
 
     /// (Tests) The lists to use instead of asking anyone.
     static var testLists: [[ProjectPluginListing]]?
+    /// (Tests) Bundled logos harvested from non-installable marketplace entries.
+    static var testBundledLogos: [String: String]?
     /// Read again after this long.
     static let keptFor: TimeInterval = 3600
     /// One that couldn't be read, or not all of it.
@@ -81,6 +85,8 @@ final class ProjectMarketplace {
     nonisolated struct Reading: Sendable {
         var list: [ProjectPluginListing]
         var isWhole = true
+        /// Logos from bundled non-installable entries (keyed by `ProjectPluginIcons.normalizedName`).
+        var bundledLogos: [String: String] = [:]
     }
 
     /// (Tests) Others to ask, and another clock.
@@ -88,6 +94,7 @@ final class ProjectMarketplace {
     var now: () -> Date = Date.init
 
     private var lists: [String: [ProjectPluginListing]] = [:]
+    private var bundledLogoMaps: [String: [String: String]] = [:]
     private var readAt: [String: Date] = [:]
     private var failures: [String: (market: ProjectMarket, at: Date)] = [:]
     /// Counts the times the lists were joined: only the newest is shown.
@@ -95,6 +102,13 @@ final class ProjectMarketplace {
     private(set) var task: Task<Void, Never>?
 
     func listing(_ id: String) -> ProjectPluginListing? { listings.first { $0.id == id } }
+
+    /// A live marketplace logo from a bundled non-installable plugin (e.g. Antigravity's Gmail/Google Docs).
+    func bundledLogo(for name: String) -> String? {
+        let key = ProjectPluginIcons.normalizedName(name)
+        guard !key.isEmpty else { return nil }
+        return bundledLogos[key]
+    }
 
     /// The version of `plugin` its own marketplace has now, when that is another one than the project's.
     func update(for plugin: ProjectPlugin) -> ProjectPluginListing.Offer? {
@@ -116,7 +130,7 @@ final class ProjectMarketplace {
          .init(key: "claude-list", market: .directory) { _ in try await claudeList().map { .init(list: $0) } },
          .init(key: "codex", market: .codex) { older in try await codexPublicList(older: older) },
          .init(key: "codex-own", market: .own("codex", "your own Codex marketplaces")) { _ in try await codexList().map { .init(list: $0) } }]
-            + ProjectPluginCatalog.antigravityFiles.map { file in .init(key: file, market: .antigravity) { _ in .init(list: try await antigravityList(file)) } }
+            + ProjectPluginCatalog.antigravityFiles.map { file in .init(key: file, market: .antigravity) { _ in try await antigravityReading(file) } }
             + added.map { repo in .init(key: "github:" + repo, market: .repo(repo)) { _ in .init(list: try await file(of: repo, market: .repo(repo))) } }
     }
 
@@ -151,6 +165,7 @@ final class ProjectMarketplace {
     func load() {
         if let lists = Self.testLists {
             listings = ProjectPluginCatalog.merged(lists)
+            bundledLogos = Self.testBundledLogos ?? [:]
             tell()
             return
         }
@@ -177,6 +192,7 @@ final class ProjectMarketplace {
             guard let reading else { return }
             let isNew = lists[ask.key]?.map(\.offers) != reading.list.map(\.offers)
             lists[ask.key] = reading.list
+            bundledLogoMaps[ask.key] = reading.bundledLogos.isEmpty ? nil : reading.bundledLogos
             if !reading.isWhole { failures[ask.key] = (ask.market, now()) }
             // (The next card has files at least as new as what the list says.)
             if isNew { ProjectPluginArchives.shared.forget() }
@@ -191,10 +207,14 @@ final class ProjectMarketplace {
     private func show() async {
         joins += 1
         let join = joins, all = lists.sorted { $0.key < $1.key }.map(\.value)
+        let mergedBundled = bundledLogoMaps.sorted { $0.key < $1.key }.reduce(into: [String: String]()) { result, entry in
+            for (key, value) in entry.value where result[key] == nil { result[key] = value }
+        }
         let merged = await AgentToolsFiles.offMain { ProjectPluginCatalog.merged(all) }
         // (Another list may have come in meanwhile, and shows both.)
         guard join == joins else { return }
         listings = merged
+        bundledLogos = mergedBundled
         tell()
     }
 
@@ -215,11 +235,16 @@ final class ProjectMarketplace {
         throw last
     }
 
-    nonisolated static func antigravityList(_ file: String) async throws -> [ProjectPluginListing] {
+    nonisolated static func antigravityReading(_ file: String) async throws -> Reading {
         guard let url = URL(string: file) else { throw ProjectPluginArchive.broken }
-        let list = ProjectPluginCatalog.antigravityFile(try await ProjectPluginDownload.get(url, limit: 20 * 1_048_576, tries: 6))
+        let data = try await ProjectPluginDownload.get(url, limit: 20 * 1_048_576, tries: 6)
+        let list = ProjectPluginCatalog.antigravityFile(data)
         guard !list.isEmpty else { throw ProjectPluginArchive.broken }
-        return list
+        return .init(list: list, bundledLogos: ProjectPluginCatalog.antigravityBundledLogos(data))
+    }
+
+    nonisolated static func antigravityList(_ file: String) async throws -> [ProjectPluginListing] {
+        try await antigravityReading(file).list
     }
 
     /// Nil without Claude Code on this Mac.
@@ -354,8 +379,11 @@ final class ProjectMarketplace {
     func resetForTests() {
         task?.cancel()
         Self.testLists = nil
+        Self.testBundledLogos = nil
         listings = []
+        bundledLogos = [:]
         lists = [:]
+        bundledLogoMaps = [:]
         failures = [:]
         isLoading = false
         readAt = [:]

@@ -63,6 +63,207 @@ enum ProjectPluginIcons {
         return isPicture(parts.path) && !parts.path.contains("/..")
     }
 
+    // MARK: Explicit allowlisted public favicons (zero arbitrary domains, zero HTML scraping, zero bundled icons)
+
+    nonisolated static let faviconHost = "www.google.com"
+    nonisolated static let faviconPath = "/s2/favicons"
+    /// Exact redirect hosts permitted when resolving a `www.google.com/s2/favicons` request.
+    nonisolated static let faviconRedirectHosts: Set<String> = [
+        "www.google.com", "t0.gstatic.com", "t1.gstatic.com", "t2.gstatic.com", "t3.gstatic.com", "www.gstatic.com",
+    ]
+    /// Exact public domains permitted for live favicon lookup via Google's public favicon service.
+    /// Never uses wildcards, private hosts, or arbitrary user-supplied domains.
+    nonisolated static let approvedFaviconDomains: Set<String> = [
+        // Beta 60 screenshot connectors
+        "docs.anthropic.com", "claude.ai", "composio.dev", "ticktick.com", "uber.com",
+        "sheets.google.com", "slides.google.com", "docs.google.com", "calendar.google.com",
+        "mail.google.com", "drive.google.com", "microsoft365.com", "open.spotify.com",
+        // Common popular public connectors
+        "cloudflare.com", "context7.com", "github.com", "gitlab.com", "slack.com",
+        "linear.app", "notion.so", "figma.com", "stripe.com", "sentry.io",
+        "supabase.com", "vercel.com", "atlassian.com", "dropbox.com", "asana.com",
+        "airtable.com", "discord.com", "zoom.us", "hubspot.com", "intercom.com",
+        "zapier.com", "box.com", "salesforce.com", "zendesk.com", "datadoghq.com",
+        "postman.com", "raycast.com", "todoist.com", "canva.com", "paypal.com",
+        "shopify.com", "miro.com",
+    ]
+
+    /// Exact normalized connector names -> exact domain in `approvedFaviconDomains`.
+    /// Deliberately excludes bare generic words ("docs", "sheets", "slides", "calendar", "drive", "mail").
+    private nonisolated static let nameToFaviconDomain: [String: String] = [
+        "claude docs": "docs.anthropic.com",
+        "claude doc": "docs.anthropic.com",
+        "anthropic docs": "docs.anthropic.com",
+        "claude": "claude.ai",
+        "anthropic": "claude.ai",
+        "composio": "composio.dev",
+        "ticktick": "ticktick.com",
+        "tick tick": "ticktick.com",
+        "uber": "uber.com",
+        "google sheets": "sheets.google.com",
+        "gsheets": "sheets.google.com",
+        "google slides": "slides.google.com",
+        "gslides": "slides.google.com",
+        "google docs": "docs.google.com",
+        "gdocs": "docs.google.com",
+        "microsoft 365": "microsoft365.com",
+        "microsoft365": "microsoft365.com",
+        "m365": "microsoft365.com",
+        "office 365": "microsoft365.com",
+        "office365": "microsoft365.com",
+        "spotify": "open.spotify.com",
+        "google calendar": "calendar.google.com",
+        "gcal": "calendar.google.com",
+        "gmail": "mail.google.com",
+        "google mail": "mail.google.com",
+        "google drive": "drive.google.com",
+        "gdrive": "drive.google.com",
+        "cloudflare": "cloudflare.com",
+        "context7": "context7.com",
+        "github": "github.com",
+        "gitlab": "gitlab.com",
+        "slack": "slack.com",
+        "linear": "linear.app",
+        "notion": "notion.so",
+        "figma": "figma.com",
+        "stripe": "stripe.com",
+        "sentry": "sentry.io",
+        "supabase": "supabase.com",
+        "vercel": "vercel.com",
+        "atlassian": "atlassian.com",
+        "jira": "atlassian.com",
+        "confluence": "atlassian.com",
+        "dropbox": "dropbox.com",
+        "asana": "asana.com",
+        "airtable": "airtable.com",
+        "discord": "discord.com",
+        "zoom": "zoom.us",
+        "hubspot": "hubspot.com",
+        "intercom": "intercom.com",
+        "zapier": "zapier.com",
+        "box": "box.com",
+        "salesforce": "salesforce.com",
+        "zendesk": "zendesk.com",
+        "datadog": "datadoghq.com",
+        "postman": "postman.com",
+        "raycast": "raycast.com",
+        "todoist": "todoist.com",
+        "canva": "canva.com",
+        "paypal": "paypal.com",
+        "shopify": "shopify.com",
+        "miro": "miro.com",
+    ]
+
+    /// Exact approved public MCP/homepage hostnames -> canonical domain in `approvedFaviconDomains`.
+    private nonisolated static let hostToFaviconDomain: [String: String] = [
+        "gmail.mcp.claude.com": "mail.google.com",
+        "drive.mcp.claude.com": "drive.google.com",
+        "calendar.mcp.claude.com": "calendar.google.com",
+        "docs.mcp.claude.com": "docs.google.com",
+        "sheets.mcp.claude.com": "sheets.google.com",
+        "slides.mcp.claude.com": "slides.google.com",
+        "mcp.cloudflare.com": "cloudflare.com",
+        "docs.mcp.cloudflare.com": "cloudflare.com",
+        "www.cloudflare.com": "cloudflare.com",
+        "mcp.composio.dev": "composio.dev",
+        "mcp.linear.app": "linear.app",
+        "mcp.notion.com": "notion.so",
+        "mcp.notion.so": "notion.so",
+        "www.notion.so": "notion.so",
+        "mcp.slack.com": "slack.com",
+        "mcp.stripe.com": "stripe.com",
+        "mcp.sentry.dev": "sentry.io",
+        "mcp.figma.com": "figma.com",
+        "api.figma.com": "figma.com",
+        "www.figma.com": "figma.com",
+        "mcp.vercel.com": "vercel.com",
+        "mcp.supabase.com": "supabase.com",
+        "mcp.atlassian.com": "atlassian.com",
+        "www.atlassian.com": "atlassian.com",
+        "mcp.ticktick.com": "ticktick.com",
+        "mcp.uber.com": "uber.com",
+        "www.uber.com": "uber.com",
+        "mcp.spotify.com": "open.spotify.com",
+        "mcp.githubcopilot.com": "github.com",
+        "api.githubcopilot.com": "github.com",
+        "www.microsoft365.com": "microsoft365.com",
+        "www.dropbox.com": "dropbox.com",
+        "www.box.com": "box.com",
+        "www.hubspot.com": "hubspot.com",
+        "www.salesforce.com": "salesforce.com",
+        "www.canva.com": "canva.com",
+        "www.intercom.com": "intercom.com",
+        "www.zendesk.com": "zendesk.com",
+        "www.datadoghq.com": "datadoghq.com",
+        "www.postman.com": "postman.com",
+        "www.raycast.com": "raycast.com",
+        "www.paypal.com": "paypal.com",
+        "www.shopify.com": "shopify.com",
+    ]
+
+    /// True ONLY for a pinned HTTPS Google favicon URL targeting an exact domain in `approvedFaviconDomains`.
+    nonisolated static func isFaviconWeb(_ logo: String) -> Bool {
+        guard let parts = URLComponents(string: logo),
+              parts.scheme == "https",
+              parts.host == faviconHost,
+              parts.path == faviconPath,
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.fragment == nil,
+              let items = parts.queryItems, items.count == 2 else { return false }
+        let dict = Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } }, uniquingKeysWith: { _, _ in "" })
+        guard let domain = dict["domain"], let size = dict["sz"],
+              size == "128" || size == "64",
+              domain == domain.lowercased(),
+              approvedFaviconDomains.contains(domain),
+              LinkSafety.parseAddress(domain) == nil, LinkSafety.refusal(forHost: domain) == nil else { return false }
+        return true
+    }
+
+    /// Builds a pinned live favicon URL ONLY for an exact domain in `approvedFaviconDomains`.
+    nonisolated static func faviconLogo(forDomain domain: String) -> String? {
+        let lower = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let canonical = hostToFaviconDomain[lower] ?? lower
+        guard approvedFaviconDomains.contains(canonical),
+              LinkSafety.parseAddress(canonical) == nil, LinkSafety.refusal(forHost: canonical) == nil else { return nil }
+        var parts = URLComponents()
+        parts.scheme = "https"
+        parts.host = faviconHost
+        parts.path = faviconPath
+        parts.queryItems = [
+            URLQueryItem(name: "domain", value: canonical),
+            URLQueryItem(name: "sz", value: "128"),
+        ]
+        return parts.url?.absoluteString
+    }
+
+    /// Builds a pinned live favicon URL for an exact known public connector name, or `nil`.
+    nonisolated static func faviconLogo(forName name: String) -> String? {
+        let key = normalizedName(name)
+        guard let domain = nameToFaviconDomain[key] else { return nil }
+        return faviconLogo(forDomain: domain)
+    }
+
+    /// Builds a pinned live favicon URL for an exact allowlisted HTTPS homepage URL, or `nil`.
+    nonisolated static func faviconLogo(forHomepage url: URL?) -> String? {
+        guard let url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              let host = parts.host?.lowercased() else { return nil }
+        return faviconLogo(forDomain: host)
+    }
+
+    /// Builds a pinned live favicon URL for an exact allowlisted remote HTTPS MCP endpoint URL, or `nil`.
+    nonisolated static func faviconLogo(forServerTarget target: String, isRemote: Bool) -> String? {
+        guard isRemote else { return nil }
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parts = URLComponents(string: trimmed),
+              parts.scheme?.lowercased() == "https",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              let host = parts.host?.lowercased(),
+              approvedServerHosts.contains(host) else { return nil }
+        return faviconLogo(forDomain: host)
+    }
+
     // MARK: Marketplace name matching and server provenance gating
 
     private nonisolated static let affixWords: Set<String> = ["mcp", "server", "connector", "plugin", "integration"]
@@ -182,12 +383,12 @@ enum ProjectPluginIcons {
         return approvedServerHosts.contains(host)
     }
 
-    /// Returns `logo` only if it is a file on this Mac or the caller is allowed to fetch a remote marketplace logo.
+    /// Returns `logo` only if it is a file on this Mac or a permitted marketplace / allowlisted favicon web URL.
     /// Web logos are omitted entirely for disallowed rows so a retained face or remote key can never fetch after LRU/disk eviction.
     static func permittedLogo(_ logo: String?, allowWebFetch: Bool) -> String? {
         guard let logo else { return nil }
         if isFile(logo) { return logo }
-        guard isWeb(logo), allowWebFetch else { return nil }
+        guard isWeb(logo) || isFaviconWeb(logo), allowWebFetch else { return nil }
         return logo
     }
 
@@ -230,7 +431,7 @@ enum ProjectPluginIcons {
 
     private static func load(_ logo: String) {
         pruneMissing()
-        guard isFile(logo) || isWeb(logo), !loading.contains(logo), missing[logo] == nil else { return }
+        guard isFile(logo) || isWeb(logo) || isFaviconWeb(logo), !loading.contains(logo), missing[logo] == nil else { return }
         loading.insert(logo)
         Task { @MainActor in
             let icon = await read(logo)
@@ -247,7 +448,7 @@ enum ProjectPluginIcons {
     }
 
     private static func read(_ logo: String) async -> Icon? {
-        guard isWeb(logo) else {
+        guard isWeb(logo) || isFaviconWeb(logo) else {
             return await AgentToolsFiles.offMain {
                 let url = URL(fileURLWithPath: logo)
                 guard let size = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), size.isRegularFile == true, size.fileSize ?? .max <= maxBytes else { return nil }
@@ -326,10 +527,120 @@ enum ProjectPluginIcons {
         }
     }
 
+    private static let faviconSession: URLSession = {
+        let configuration = URLSessionConfiguration.statelessEphemeral()
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForResource = 15
+        return URLSession(configuration: configuration)
+    }()
+
+    /// True only when a favicon request or redirect hop uses HTTPS on an exact host in `faviconRedirectHosts`,
+    /// with no userinfo, no explicit port, and passing `LinkSafety` and `FilterListManager.isAllowedURL`.
+    nonisolated static func isPermittedFaviconRedirect(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil, url.port == nil,
+              let host = url.host?.lowercased(),
+              faviconRedirectHosts.contains(host),
+              LinkSafety.parseAddress(host) == nil, LinkSafety.refusal(forHost: host) == nil,
+              FilterListManager.isAllowedURL(url, allowLoopbackHTTP: false) else { return false }
+        return true
+    }
+
+    /// Cookie-free, HTTPS-only favicon fetcher enforcing `faviconRedirectHosts`, public IP checks,
+    /// redirect cap, HTTP 200, and byte limit on every single hop.
+    nonisolated private final class PinnedIconFetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let limit: Int
+        private let maxRedirects: Int
+        private let lock = NSLock()
+        private var data = Data()
+        private var redirects = 0
+        private var statusCode = 0
+        private var failure: Error?
+        private var continuation: CheckedContinuation<Data, Error>?
+
+        init(limit: Int, maxRedirects: Int = 3) {
+            self.limit = limit
+            self.maxRedirects = maxRedirects
+        }
+
+        func run(_ request: URLRequest, session: URLSession) async throws -> Data {
+            guard let url = request.url, ProjectPluginIcons.isPermittedFaviconRedirect(url) else { throw URLError(.unsupportedURL) }
+            return try await withCheckedThrowingContinuation { continuation in
+                lock.withLock { self.continuation = continuation }
+                let task = session.dataTask(with: request)
+                task.delegate = self
+                task.resume()
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            let allowed = lock.withLock { () -> Bool in
+                redirects += 1
+                guard redirects <= maxRedirects, let target = request.url, ProjectPluginIcons.isPermittedFaviconRedirect(target) else {
+                    failure = URLError(.badURL)
+                    return false
+                }
+                return true
+            }
+            guard allowed else {
+                completionHandler(nil)
+                task.cancel()
+                return
+            }
+            var hop = request
+            hop.httpShouldHandleCookies = false
+            completionHandler(hop)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            guard let http = response as? HTTPURLResponse, let url = http.url, ProjectPluginIcons.isPermittedFaviconRedirect(url),
+                  http.statusCode == 200, http.expectedContentLength <= Int64(limit) else {
+                lock.withLock { failure = URLError(.badServerResponse) }
+                return completionHandler(.cancel)
+            }
+            lock.withLock { statusCode = http.statusCode }
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+            let over = lock.withLock { () -> Bool in
+                data.append(chunk)
+                if data.count > limit {
+                    failure = URLError(.dataLengthExceedsMaximum)
+                    return true
+                }
+                return false
+            }
+            if over { dataTask.cancel() }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            let outcome: (CheckedContinuation<Data, Error>?, Result<Data, Error>) = lock.withLock {
+                defer { continuation = nil }
+                if let failure { return (continuation, .failure(failure)) }
+                if let error { return (continuation, .failure(error)) }
+                guard statusCode == 200, !data.isEmpty else { return (continuation, .failure(URLError(.badServerResponse))) }
+                return (continuation, .success(data))
+            }
+            outcome.0?.resume(with: outcome.1)
+        }
+    }
+
     private static func fetch(_ url: URL) async throws -> Data {
         if let testFetch { return try await testFetch(url) }
         // (Tests never ask the web, and nothing is fetched while Agents are off.)
         guard !AereLaunchOptions.current.isXCTestHost, AereSettings.shared.agentsEnabled else { throw CancellationError() }
+        if isFaviconWeb(url.absoluteString) {
+            var request = URLRequest(url: url)
+            request.httpShouldHandleCookies = false
+            return try await PinnedIconFetcher(limit: SiteIconFetch.maxBytes, maxRedirects: 3)
+                .run(request, session: faviconSession)
+        }
         return try await ProjectPluginDownload.get(url, limit: maxBytes, staysOnHost: true, tries: 6)
     }
 
@@ -356,7 +667,7 @@ enum ProjectPluginIcons {
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side * 2,
                                         kCGImageSourceCreateThumbnailWithTransform: true]
         if let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0 {
-            guard CGImageSourceGetType(source) as String? == "public.png",
+            guard let type = CGImageSourceGetType(source) as String?, SiteIconFetch.allowedTypes.contains(type),
                   let size = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                   let width = size[kCGImagePropertyPixelWidth] as? Int, let height = size[kCGImagePropertyPixelHeight] as? Int,
                   max(width, height) <= maxPixels,

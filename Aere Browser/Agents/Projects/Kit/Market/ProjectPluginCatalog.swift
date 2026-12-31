@@ -195,6 +195,26 @@ nonisolated enum ProjectPluginCatalog {
         }
     }
 
+    /// Logos from Antigravity's bundled plugins (Gmail, Google Docs, etc.) that are excluded from installable
+    /// marketplace listings because they share Antigravity's own sign-in/runtime, keyed by normalized name.
+    /// Validated strictly with `ProjectPluginIcons.isWeb`.
+    static func antigravityBundledLogos(_ data: Data) -> [String: String] {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
+        let more = (object["extensions"] as? [String: Any])?["com.google.antigravity"] as? [String: Any]
+        let bundled = Set((more?["bundles"] as? [[String: Any]] ?? []).flatMap { $0["members"] as? [String] ?? [] })
+        guard !bundled.isEmpty else { return [:] }
+        var logos: [String: String] = [:]
+        for plugin in object["plugins"] as? [[String: Any]] ?? [] {
+            guard let name = plugin["name"] as? String, bundled.contains(name),
+                  let logo = words(plugin["logo"]), ProjectPluginIcons.isWeb(logo) else { continue }
+            for raw in [name, words(plugin["displayName"]) ?? ""] where !raw.isEmpty {
+                let key = ProjectPluginIcons.normalizedName(raw)
+                if !key.isEmpty, logos[key] == nil { logos[key] = logo }
+            }
+        }
+        return logos
+    }
+
     /// A marketplace file, as Claude Code and Codex write them (`.claude-plugin/marketplace.json`,
     /// `.agents/plugins/marketplace.json`), of the repository `repo`. `ref`: the commit, branch or tag of it that the file is from.
     static func file(_ data: Data, market: ProjectMarket, repo: String, ref: String? = nil) -> [ProjectPluginListing] {
