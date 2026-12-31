@@ -533,10 +533,16 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
                                 profileID: UUID, presenter: BrowserWindowController?) async -> String? {
         guard workspace?.profile(profileID) != nil else { return nil }
         let root = self.root
+        let offscreenSupport = await ExtensionManifestNormalizer.detectNativeOffscreenSupportState()
         let unpacked: ExtensionPackage.Unpacked
         do {
             unpacked = try await Task.detached(priority: .userInitiated) {
-                try ExtensionPackage.install(from: source, into: root, expectedCRXID: expectedCRXID)
+                try ExtensionPackage.install(
+                    from: source,
+                    into: root,
+                    expectedCRXID: expectedCRXID,
+                    offscreenSupport: offscreenSupport
+                )
             }.value
         } catch {
             let message = error.localizedDescription
@@ -632,13 +638,19 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
         let cleanupStaging: @Sendable () async -> Void = {
             await Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: stagingRoot) }.value
         }
+        let offscreenSupport = await ExtensionManifestNormalizer.detectNativeOffscreenSupportState()
         let unpacked: ExtensionPackage.Unpacked
         do {
             unpacked = try await Task.detached(priority: .userInitiated) {
                 try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
                 let archive = stagingRoot.appendingPathComponent("package.\(fileExtension)", isDirectory: false)
                 try packageData.write(to: archive)
-                return try ExtensionPackage.install(from: archive, into: stagingRoot, expectedCRXID: expectedCRXID)
+                return try ExtensionPackage.install(
+                    from: archive,
+                    into: stagingRoot,
+                    expectedCRXID: expectedCRXID,
+                    offscreenSupport: offscreenSupport
+                )
             }.value
         } catch {
             await cleanupStaging()

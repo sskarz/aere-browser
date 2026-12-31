@@ -79,7 +79,16 @@ enum ProjectChanges {
         (try? Data(contentsOf: url(for: project))).flatMap { try? JSONDecoder().decode(File.self, from: $0) } ?? File()
     }
 
+    /// Test hook: when true, saving `changes.json` fails without writing to disk.
+    static var failHistoryWriteForTests = false
+    /// Test hook: invoked right before returning false on an injected `changes.json` save failure.
+    static var onHistoryWriteFailureForTests: (() -> Void)?
+
     private static func write(_ project: UUID, _ change: (inout File) -> Void) -> Bool {
+        if failHistoryWriteForTests {
+            onHistoryWriteFailureForTests?()
+            return false
+        }
         // (The project may have been deleted meanwhile: its folder must not come back.)
         guard AereProjects.project(project) != nil else { return false }
         var file = read(project)
@@ -264,7 +273,14 @@ enum ProjectChanges {
     // MARK: Undo and Put back
 
     /// Keys, sign-ins and skills' own files of what was undone since Aere started: only in memory, so nothing is left behind.
-    private static var kept: [UUID: (tool: ProjectKit.Removed?, keys: ProjectKit.TakenKeys?, skill: ProjectSkills.Removed?)] = [:]
+    private struct Kept {
+        var tool: ProjectKit.Removed?
+        /// Set when Put Back already wrote `tool.id` back into `ProjectKit`, but restoring its keys and rolling back failed.
+        var restoredToolID: UUID?
+        var keys: ProjectKit.TakenKeys?
+        var skill: ProjectSkills.Removed?
+    }
+    private static var kept: [UUID: Kept] = [:]
     /// Being undone or put back just now.
     private static var busy: Set<UUID> = []
 
@@ -277,19 +293,78 @@ enum ProjectChanges {
         }
         guard busy.insert(id).inserted else { return "That is being done just now." }
         defer { busy.remove(id) }
+        let hadKept = kept[id]
         if let problem = isUndone ? await takeBack(record, in: project) : await putBack(record, in: project) { return problem }
         // (What Put back made may have other ids.)
-        var now = isUndone ? record : redone.removeValue(forKey: id) ?? record
+        let applied = isUndone ? record : redone.removeValue(forKey: id) ?? record
+        var now = applied
         now.isUndone = isUndone
         guard write(project, { file in
             if let index = file.records.firstIndex(where: { $0.id == id }) { file.records[index] = now }
-        }) else { return ProjectKit.saveFailure }
+        }) else {
+            // Keep tool/keys, skill, instructions, and models coherent with the unchanged record in `changes.json`.
+            if isUndone {
+                let restored = await restoreAfterFailedUndo(record, in: project)
+                if !restored { return "\(ProjectKit.saveFailure) Undo couldn’t restore everything either." }
+            } else if await takeBack(applied, in: project) == nil, hadKept == nil, applied.undo.lacksKeys == true {
+                kept[id] = nil
+            }
+            return ProjectKit.saveFailure
+        }
         show(now, in: project)
         tellWindows(project)
         if !isUndone, let tool = now.undo.tool.flatMap({ ProjectKit.tool($0, in: project) }), let missing = tool.missingKeys {
             return "\(tool.name) is back, but off: type its \(missing.count == 1 ? "key" : "keys") again in the project’s settings on your Mac."
         }
         return nil
+    }
+
+    private static func restoreAfterFailedUndo(_ record: Record, in project: UUID, restoreInstructions: Bool = true) async -> Bool {
+        var ok = true
+        var remaining = kept[record.id]
+        if let removedTool = remaining?.tool {
+            if ProjectKit.putBack(removedTool, in: project) {
+                remaining?.tool = nil
+                if let keys = remaining?.keys {
+                    let unrestored = await ProjectKit.giveBackKeys(keys, of: removedTool.tool.id, in: project)
+                    if unrestored.keys.isEmpty && unrestored.signIn.isEmpty {
+                        remaining?.keys = nil
+                    } else {
+                        remaining?.keys = unrestored
+                        ok = false
+                    }
+                }
+            } else {
+                ok = false
+            }
+        } else if let keys = remaining?.keys, let toolID = record.undo.tool, ProjectKit.tool(toolID, in: project) != nil {
+            let unrestored = await ProjectKit.giveBackKeys(keys, of: toolID, in: project)
+            if unrestored.keys.isEmpty && unrestored.signIn.isEmpty {
+                remaining?.keys = nil
+            } else {
+                remaining?.keys = unrestored
+                ok = false
+            }
+        }
+        if let removedSkill = remaining?.skill {
+            if ProjectSkills.putBack(removedSkill, in: project) {
+                remaining?.skill = nil
+            } else {
+                ok = false
+            }
+        }
+        if remaining?.tool == nil && remaining?.keys == nil && remaining?.skill == nil {
+            kept[record.id] = nil
+        } else {
+            kept[record.id] = remaining
+        }
+        if restoreInstructions, let wanted = record.change.instructions, !ProjectInstructions.save(wanted.new, in: project) {
+            ok = false
+        }
+        if let models = record.change.models {
+            for model in models { _ = use(model, in: project) }
+        }
+        return ok
     }
 
     private static func changedSince(_ name: String) -> String { "\(name) was changed since. Remove it in the project’s settings." }
@@ -307,18 +382,36 @@ enum ProjectChanges {
             guard let removed = ProjectKit.remove(tool, in: project) else {
                 return ProjectKit.tool(tool, in: project) == nil ? "\(change.added ?? "It") isn’t in the project any more." : ProjectKit.saveFailure
             }
-            kept[record.id] = (removed, await ProjectKit.takeKeys(of: tool, in: project), nil)
+            var saved = kept[record.id] ?? Kept()
+            saved.tool = removed
+            saved.restoredToolID = nil
+            let taken = await ProjectKit.takeKeys(of: tool, in: project)
+            // Keep any previously retained unrestored keys/sign-in if the Keychain didn't have them yet.
+            var mergedKeys = saved.keys ?? .init()
+            mergedKeys.keys.merge(taken.keys) { _, newer in newer }
+            mergedKeys.signIn.merge(taken.signIn) { _, newer in newer }
+            saved.keys = mergedKeys
+            kept[record.id] = saved
         }
         if let skill = record.undo.skill {
             let file = ProjectSkills.folder(for: project).appendingPathComponent(skill, isDirectory: true).appendingPathComponent("SKILL.md")
-            if let now = try? String(contentsOf: file, encoding: .utf8), let made = change.skill, now != self.file(of: made) { return changedSince(made.name) }
+            if let now = try? String(contentsOf: file, encoding: .utf8), let made = change.skill, now != self.file(of: made) {
+                _ = await restoreAfterFailedUndo(record, in: project, restoreInstructions: false)
+                return changedSince(made.name)
+            }
             guard let removed = ProjectSkills.remove(skill, in: project) else {
+                _ = await restoreAfterFailedUndo(record, in: project, restoreInstructions: false)
                 let isThere = ProjectSkills.skills(in: project).contains { $0.id == skill }
                 return isThere ? "Aere couldn’t move that skill to the Trash." : "\(change.added ?? "It") isn’t in the project any more."
             }
-            kept[record.id] = (nil, nil, removed)
+            var saved = kept[record.id] ?? Kept()
+            saved.skill = removed
+            kept[record.id] = saved
         }
-        if let wanted = change.instructions, !ProjectInstructions.save(wanted.old, in: project) { return ProjectKit.saveFailure }
+        if let wanted = change.instructions, !ProjectInstructions.save(wanted.old, in: project) {
+            _ = await restoreAfterFailedUndo(record, in: project, restoreInstructions: false)
+            return ProjectKit.saveFailure
+        }
         for model in record.undo.models ?? [] {
             guard let role = ProjectModelRole(rawValue: model.role), let kind = AgentPaneAgentKind(rawValue: model.agent) else { continue }
             ProjectModels.use(model.value, for: role, kind, in: project)
@@ -344,11 +437,36 @@ enum ProjectChanges {
         // (Kept until it is back: what fails now can be tried again.)
         let had = kept[record.id]
         if let wanted = change.tool {
-            if ProjectKit.tools(in: project).contains(where: { $0.name.localizedCaseInsensitiveCompare(wanted.name) == .orderedSame }) {
+            let resumingToolID = had?.restoredToolID.flatMap { ProjectKit.tool($0, in: project)?.id }
+            if ProjectKit.tools(in: project).contains(where: {
+                $0.id != resumingToolID && $0.name.localizedCaseInsensitiveCompare(wanted.name) == .orderedSame
+            }) {
                 return "This project already has a tool called \(wanted.name)."
             }
-            if let removed = had?.tool, ProjectKit.putBack(removed, in: project) {
-                if let keys = had?.keys { await ProjectKit.giveBackKeys(keys, of: removed.tool.id, in: project) }
+            if let resumingToolID {
+                if let keys = had?.keys {
+                    let unrestored = await ProjectKit.giveBackKeys(keys, of: resumingToolID, in: project)
+                    if !unrestored.keys.isEmpty || !unrestored.signIn.isEmpty {
+                        kept[record.id] = Kept(tool: nil, restoredToolID: resumingToolID, keys: unrestored, skill: had?.skill)
+                        return ProjectKit.keyFailure
+                    }
+                }
+                now.undo.tool = resumingToolID
+            } else if let removed = had?.tool, ProjectKit.putBack(removed, in: project) {
+                if let keys = had?.keys {
+                    let unrestored = await ProjectKit.giveBackKeys(keys, of: removed.tool.id, in: project)
+                    if !unrestored.keys.isEmpty || !unrestored.signIn.isEmpty {
+                        let rolledBack = ProjectKit.remove(removed.tool.id, in: project) != nil
+                        if rolledBack { await ProjectKit.keys.remove(tool: removed.tool.id, project: project) }
+                        kept[record.id] = Kept(
+                            tool: rolledBack ? removed : nil,
+                            restoredToolID: rolledBack ? nil : removed.tool.id,
+                            keys: rolledBack ? keys : unrestored,
+                            skill: had?.skill
+                        )
+                        return ProjectKit.keyFailure
+                    }
+                }
             } else {
                 // Aere was started again since: its keys are gone for good.
                 var tool = ProjectTool(id: UUID(), name: wanted.name, target: wanted.target, keyNames: [])
@@ -403,6 +521,8 @@ enum ProjectChanges {
         busy = []
         redone = [:]
         alone = [:]
+        failHistoryWriteForTests = false
+        onHistoryWriteFailureForTests = nil
     }
 }
 

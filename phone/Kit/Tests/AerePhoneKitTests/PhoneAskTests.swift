@@ -568,5 +568,171 @@ final class PhoneAskTests: XCTestCase {
         let bigPlanAsk = PhoneAsk(RemoteAsk(id: "p-bp", tool: bigPlanTool, options: options))
         XCTAssertTrue(bigPlanAsk.isCut)
         XCTAssertTrue(bigPlanAsk.allow.isEmpty)
+        XCTAssertNil(bigPlanAsk.alwaysInProject)
+    }
+
+    func testAlwaysAllowInProjectFollowsHostEligibilityAndTruncation() {
+        var tool = RemoteTool(id: "cmd-1", title: "swift test", kind: "execute", status: "pending")
+        tool.detail = #"{"command":"swift test"}"#
+        let baseOptions: [RemoteAsk.Option] = [
+            .init(id: "always", name: "Always", kind: "allow_always"),
+            .init(id: "once", name: "Allow", kind: "allow_once"),
+            .init(id: "no", name: "Deny", kind: "reject_once"),
+        ]
+
+        // Older Mac compatibility: omitted (`nil`) offersAlways hides the button even when `takesLasting` is true.
+        let olderMac = PhoneAsk(RemoteAsk(id: "perm-old", tool: tool, options: baseOptions), takesLasting: true)
+        XCTAssertNil(olderMac.alwaysInProject)
+        XCTAssertEqual(olderMac.allowButtons.map(\.id), ["once", "always"])
+        XCTAssertFalse(olderMac.allows(RemoteAsk.alwaysInProjectID))
+
+        // Explicitly ineligible (`false`) hides the button.
+        var ineligible = RemoteAsk(id: "perm-no", tool: tool, options: baseOptions)
+        ineligible.offersAlways = false
+        XCTAssertNil(PhoneAsk(ineligible, takesLasting: true).alwaysInProject)
+        XCTAssertEqual(PhoneAsk(ineligible, takesLasting: true).allowButtons.map(\.id), ["once", "always"])
+
+        // Explicitly eligible (`true`) exposes the synthetic button right after `allow_once` regardless of `takesLasting`.
+        var eligible = RemoteAsk(id: "perm-yes", tool: tool, options: baseOptions)
+        eligible.offersAlways = true
+        let shown = PhoneAsk(eligible, takesLasting: true)
+        let alwaysOption = shown.alwaysInProject
+        XCTAssertEqual(alwaysOption?.id, RemoteAsk.alwaysInProjectID)
+        XCTAssertEqual(alwaysOption?.name, PhoneAsk.alwaysInProjectTitle)
+        XCTAssertEqual(alwaysOption?.kind, PhoneAsk.alwaysInProjectKind)
+        XCTAssertTrue(alwaysOption.map(PhoneAsk.isAlwaysInProject) == true)
+        XCTAssertFalse(PhoneAsk.isAlwaysInProject(.init(id: "always", name: "Always", kind: "allow_always")))
+        XCTAssertEqual(shown.allow.map(\.id), ["once", "always"])
+        XCTAssertEqual(shown.allowButtons.map(\.id), ["once", RemoteAsk.alwaysInProjectID, "always"])
+        XCTAssertTrue(shown.allows(RemoteAsk.alwaysInProjectID))
+        XCTAssertTrue(shown.allows("once"))
+        XCTAssertFalse(shown.allows("no"))
+        XCTAssertEqual(PhoneAsk(eligible, takesLasting: false).allowButtons.map(\.id), ["once", RemoteAsk.alwaysInProjectID])
+
+        // Truncated payload (`tool.isCut == true`) withholds Always allow in this project even if host sent `offersAlways = true`.
+        var cutAsk = eligible
+        cutAsk.tool.isCut = true
+        let cutShown = PhoneAsk(cutAsk, takesLasting: true)
+        XCTAssertTrue(cutShown.isCut)
+        XCTAssertTrue(cutShown.allow.isEmpty)
+        XCTAssertNil(cutShown.alwaysInProject)
+        XCTAssertTrue(cutShown.allowButtons.isEmpty)
+        XCTAssertFalse(cutShown.allows(RemoteAsk.alwaysInProjectID))
+
+        // PR 532 truncation / incomplete detail gating (duplicate command key, truncated MCP JSON, aggregate render overflow, missing input).
+        var dupAsk = eligible
+        dupAsk.tool.detail = #"{"command":"echo ok","command":"rm -rf /tmp/evil"}"#
+        XCTAssertTrue(PhoneAsk(dupAsk, takesLasting: true).isCut)
+        XCTAssertNil(PhoneAsk(dupAsk, takesLasting: true).alwaysInProject)
+
+        var badMCPAsk = eligible
+        badMCPAsk.tool.title = "MCP Tool message_thread"
+        badMCPAsk.tool.detail = #"{"Arguments":"{\"msg\":\"unterminated","ServerName":"aere_chat","ToolName":"message_thread"}"#
+        XCTAssertTrue(PhoneAsk(badMCPAsk, takesLasting: true).isCut)
+        XCTAssertNil(PhoneAsk(badMCPAsk, takesLasting: true).alwaysInProject)
+
+        let overflowFields = (0..<5).map { "\"f\($0)\":\"" + String(repeating: "a", count: 3_500) + "\"" }.joined(separator: ",")
+        var overflowAsk = eligible
+        overflowAsk.tool.kind = "other"
+        overflowAsk.tool.detail = "{\(overflowFields)}"
+        XCTAssertTrue(PhoneAsk(overflowAsk, takesLasting: true).isCut)
+        XCTAssertNil(PhoneAsk(overflowAsk, takesLasting: true).alwaysInProject)
+
+        var missingInputAsk = eligible
+        missingInputAsk.tool.detail = nil
+        XCTAssertTrue(PhoneAsk(missingInputAsk, takesLasting: true).isCut)
+        XCTAssertNil(PhoneAsk(missingInputAsk, takesLasting: true).alwaysInProject)
+
+        // PR 528 safety exclusions also withhold Always allow in this project even if `offersAlways == true`.
+        var heldAsk = eligible
+        heldAsk.isHeld = true
+        XCTAssertNil(PhoneAsk(heldAsk, takesLasting: true).alwaysInProject)
+
+        var machineAsk = eligible
+        machineAsk.machine = "Mac mini"
+        XCTAssertNil(PhoneAsk(machineAsk, takesLasting: true).alwaysInProject)
+
+        var planAsk = eligible
+        planAsk.tool.kind = "switch_mode"
+        planAsk.tool.plan = "# Plan"
+        planAsk.tool.detail = nil
+        let planShown = PhoneAsk(planAsk, takesLasting: true)
+        XCTAssertTrue(planShown.isPlan)
+        XCTAssertFalse(planShown.isCut)
+        XCTAssertNil(planShown.alwaysInProject)
+
+        var embeddedPlanAsk = eligible
+        embeddedPlanAsk.tool.kind = "switch_mode"
+        embeddedPlanAsk.tool.plan = nil
+        embeddedPlanAsk.tool.detail = ##"{"plan":"# Embedded Plan"}"##
+        let embeddedPlanShown = PhoneAsk(embeddedPlanAsk, takesLasting: true)
+        XCTAssertTrue(embeddedPlanShown.isPlan)
+        XCTAssertFalse(embeddedPlanShown.isCut)
+        XCTAssertNil(embeddedPlanShown.alwaysInProject)
+
+        var questionAsk = eligible
+        questionAsk.question = AgentChatQuestion(text: "Pick one", options: [.init(label: "A")])
+        XCTAssertNil(PhoneAsk(questionAsk, takesLasting: true).alwaysInProject)
+
+        var noOnceAsk = eligible
+        noOnceAsk.options = [
+            .init(id: "always", name: "Always", kind: "allow_always"),
+            .init(id: "no", name: "Deny", kind: "reject_once"),
+        ]
+        XCTAssertNil(PhoneAsk(noOnceAsk, takesLasting: true).alwaysInProject)
+
+        // Colliding reserved project-approval ID in allow or deny options is stripped from ALL ordinary options and hides the synthetic button.
+        for kind in ["allow_once", "allow_always", "reject_once", "reject_always"] {
+            var collidingAsk = eligible
+            collidingAsk.options.append(.init(id: RemoteAsk.alwaysInProjectID, name: "Spoof \(kind)", kind: kind))
+            let collidingShown = PhoneAsk(collidingAsk, takesLasting: true)
+            XCTAssertNil(collidingShown.alwaysInProject, "must hide synthetic button for colliding \(kind)")
+            XCTAssertFalse(collidingShown.allow.contains { $0.id == RemoteAsk.alwaysInProjectID }, "must strip colliding \(kind) from allow")
+            XCTAssertFalse(collidingShown.allowButtons.contains { $0.id == RemoteAsk.alwaysInProjectID }, "must strip colliding \(kind) from allowButtons")
+            XCTAssertFalse(collidingShown.denyOptions.contains { $0.id == RemoteAsk.alwaysInProjectID }, "must strip colliding \(kind) from denyOptions")
+            XCTAssertFalse(collidingShown.allows(RemoteAsk.alwaysInProjectID), "must not treat colliding \(kind) as allow")
+            XCTAssertTrue(collidingShown.hasMoreOnTheMac, "must note omitted colliding \(kind) option")
+            XCTAssertEqual(collidingShown.allow.map(\.id), ["once", "always"])
+            XCTAssertEqual(collidingShown.denyOptions.map(\.id), ["no"])
+        }
+    }
+
+    func testAlwaysAllowInProjectSendsExactRemoteActionPayload() async throws {
+        let chatID = UUID()
+        var tool = RemoteTool(id: "cmd-2", title: "swift test", kind: "execute", status: "pending")
+        tool.detail = #"{"command":"swift test"}"#
+        var ask = RemoteAsk(id: "perm-project-42", tool: tool, options: [
+            .init(id: "once", name: "Allow", kind: "allow_once"),
+            .init(id: "no", name: "Deny", kind: "reject_once"),
+        ])
+        ask.offersAlways = true
+
+        let shown = PhoneAsk(ask, takesLasting: true)
+        let option = try XCTUnwrap(shown.alwaysInProject)
+        let request = PhoneAsk.answerRequest(id: "req-1", chat: chatID, ask: ask, optionID: option.id)
+
+        guard case .answer(let reqID, let reqChat, let askID, let sentOption, let words) = request else {
+            return XCTFail("Expected .answer request, got \(request)")
+        }
+        XCTAssertEqual(reqID, "req-1")
+        XCTAssertEqual(reqChat, chatID)
+        XCTAssertEqual(askID, "perm-project-42")
+        XCTAssertEqual(sentOption, RemoteAsk.alwaysInProjectID)
+        XCTAssertEqual(sentOption, "aere.alwaysInProject")
+        XCTAssertNil(words)
+
+        // Round-trips cleanly over RemoteWire JSON coding.
+        let encoded = try JSONEncoder().encode(request)
+        let decoded = try JSONDecoder().decode(RemoteRequest.self, from: encoded)
+        XCTAssertEqual(decoded, request)
+
+        // Older Mac host (omitted `offersAlways`) yields nil option and leaves only Allow Once.
+        let olderDecoded = try JSONDecoder().decode(RemoteAsk.self, from: JSONEncoder().encode(
+            RemoteAsk(id: "perm-old-1", tool: tool, options: ask.options)
+        ))
+        XCTAssertNil(olderDecoded.offersAlways)
+        let olderShown = PhoneAsk(olderDecoded, takesLasting: true)
+        XCTAssertNil(olderShown.alwaysInProject)
+        XCTAssertEqual(olderShown.allowButtons.map(\.id), ["once"])
     }
 }

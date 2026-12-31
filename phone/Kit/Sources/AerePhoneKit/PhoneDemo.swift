@@ -34,6 +34,7 @@ public final class PhoneDemo: @unchecked Sendable {
     /// Threads that were started here, the newest first.
     private var threads: [(id: UUID, project: UUID)] = []
     private var resolved: Set<UUID> = []
+    private var pinned: Set<UUID> = []
     private var muted: Set<UUID> = []
     private var isBroughtIn = false
     private var archived: Set<UUID> = [recipes]
@@ -280,6 +281,7 @@ public final class PhoneDemo: @unchecked Sendable {
                                 group: resolved.contains(id) ? "resolved" : chat.state.ask != nil ? "needsYou" : isWorking ? "working" : rests,
                                 line: line, since: start.addingTimeInterval(-60 * minutes), question: chat.state.ask.map { "\(id.uuidString)|\($0.id)" })
             if id == Self.t3, !isBroughtIn, !isWorking { row.merge = RemoteMerge(into: "main", commits: 2, commit: "2f1c") }
+            if pinned.contains(id) { row.isPinned = true }
             return row
         }
         func project(_ id: UUID, _ name: String, _ icon: String, _ folder: String, _ lead: RemoteThread?, _ threads: [RemoteThread?] = []) -> RemoteProject {
@@ -305,7 +307,7 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true, takesFolders: true, pluginAgents: PhoneDemoPlugins.agents)
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesPins: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true, takesFolders: true, pluginAgents: PhoneDemoPlugins.agents)
     }
 
     // MARK: Another agent
@@ -783,6 +785,9 @@ public final class PhoneDemo: @unchecked Sendable {
             case .reopen:
                 resolved.remove(chat)
                 sayProjects()
+            case .pin(let isPinned):
+                if isPinned { pinned.insert(chat) } else { pinned.remove(chat) }
+                sayProjects()
             case .bringIn:
                 isBroughtIn = true
                 sayProjects()
@@ -1064,6 +1069,7 @@ public final class PhoneDemo: @unchecked Sendable {
             $0.state.status = "working"
             $0.state.turnSeconds = 0
             $0.state.steps = [RemoteStep("Read the message", state: RemoteStep.done), RemoteStep(step, state: RemoteStep.now), RemoteStep("Say what came of it")]
+            $0.state.tasks = $0.state.steps.map(AgentTaskItem.fromRemoteSteps)
             $0.entries.append(Self.activity(($0.entries.last?.id ?? 0) + 1, step, isRunning: true))
         }
         queue.asyncAfter(deadline: .now() + 2.5) { [weak self] in
@@ -1076,6 +1082,7 @@ public final class PhoneDemo: @unchecked Sendable {
                 chat.state.status = "ready"
                 chat.state.turnSeconds = nil
                 chat.state.steps = chat.state.steps?.map { RemoteStep($0.text, state: RemoteStep.done) }
+                chat.state.tasks = chat.state.steps.map(AgentTaskItem.fromRemoteSteps)
             }
             say(text, kind: "agent", in: id)
             sayUsage(of: id)

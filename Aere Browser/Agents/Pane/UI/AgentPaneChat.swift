@@ -78,6 +78,9 @@ struct AgentPaneEntry: Equatable {
     var foldsAnswer = false
     /// (Beta 60, a6 Option A) Optional reference to an earlier message in the same chat.
     var replyTo: AgentMessageReply? = nil
+    /// True only for remote wire entries that may still carry a leading `Replying to …:\n> …` envelope.
+    /// Plain locally typed Mac entries stay `false` so their body is always displayed verbatim.
+    var hasWireEnvelope = false
 }
 
 /// (2026-12-17, forwarded messages) What goes with a message of the person's that the coordinator forwards to a thread:
@@ -699,6 +702,10 @@ final class AgentPaneChat {
             && (phase == .idle || phase == .starting || startsWhenWoken || (phase == .ready && !appliedRememberedOptions))
     }
     private(set) var plan: [AgentChatPlanEntry] = []
+    /// Last normalized task checklist (persists across turns so `✓ 4/4` stays visible until replaced or explicitly cleared).
+    private(set) var tasks: [AgentTaskItem] = []
+    /// Posted when a thread's normalized task checklist changes.
+    static let tasksDidChangeNotification = Notification.Name("aere.agentPane.tasks.didChange")
     /// The permission question on screen (the first one waiting).
     var pendingPermission: AgentChatPermissionRequest? { permissionQueue.first }
     /// Its work isn't done before the person answers. (It went on without what its reviewer held back.)
@@ -1320,7 +1327,8 @@ final class AgentPaneChat {
         personQueue.removeHandedOver(read.map(\.id))
         finishActivity()
         for message in read {
-            let shownText = message.replyTo?.displayText(from: message.text) ?? message.text
+            // Only remote wire messages arrive already enveloped; keep locally typed text verbatim.
+            let shownText = message.isFromAfar ? (message.replyTo?.displayText(from: message.text) ?? message.text) : message.text
             appendEntry(.user(text: shownText, context: message.contextNames))
             entries[entries.count - 1].attachments = message.files
             entries[entries.count - 1].typed = message.typed
@@ -3134,9 +3142,11 @@ final class AgentPaneChat {
         dirty.removeAll()
         needsReload = true
         scheduleFlush()
-        if !plan.isEmpty {
+        if !plan.isEmpty || !tasks.isEmpty {
             plan = []
+            tasks = []
             onChange?(.plan)
+            NotificationCenter.default.post(name: Self.tasksDidChangeNotification, object: projectKey)
         }
     }
 
@@ -3409,7 +3419,9 @@ final class AgentPaneChat {
             }
             opening = [.text(note.text)]
         }
-        let shownText = replyTo?.displayText(from: text) ?? text
+        // Only strip an incoming reply envelope on remote wire messages; local typed text is already separate from `raw`.
+        let isRemoteWire = !fromAfar.isEmpty && ownPart == nil
+        let shownText = isRemoteWire ? (replyTo?.displayText(from: text) ?? text) : text
         appendEntry(.user(text: shownText, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
@@ -5683,6 +5695,11 @@ final class AgentPaneChat {
         case .held(let held): hold(held)
         case .plan(let entries):
             plan = Array(entries.prefix(Self.maxPlanEntries))
+            let normalized = AgentTaskItem.fromPlan(plan)
+            if normalized != tasks {
+                tasks = normalized
+                NotificationCenter.default.post(name: Self.tasksDidChangeNotification, object: projectKey)
+            }
             onChange?(.plan)
         case .permissionRequest(let request):
             guard phase == .running else {

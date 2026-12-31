@@ -62,6 +62,7 @@ enum RemoteHostEdits {
             guard let owner = ProjectSpaces.controller(of: chat) else { return RemoteHostActions.gone }
             owner.resolveThread(chat, note: nil)
         case .reopen: ProjectCoordinator.reopenIfResolved(chat)
+        case .pin(let pinned): ProjectCoordinator.setPinned(chat.projectKey, pinned)
         case .close: return "A thread is resolved or deleted, not closed."
         case .delete: await deleteThread(chat.projectKey)
         case .bringIn(let target, let commit): return await bringIn(chat.projectKey, ProjectThreadMerge.source(of: chat), shown: (target, commit), chat: chat)
@@ -74,6 +75,7 @@ enum RemoteHostEdits {
         case .rename(let name): return rename(name) { ProjectCoordinator.rename(record: key, to: $0) }
         case .resolve: ProjectCoordinator.resolve(record: key, note: nil)
         case .reopen: ProjectCoordinator.reopen(record: key)
+        case .pin(let pinned): ProjectCoordinator.setPinned(key, pinned)
         case .close: return "A thread is resolved or deleted, not closed."
         case .delete: await deleteThread(key)
         case .bringIn(let target, let commit):
@@ -88,7 +90,7 @@ enum RemoteHostEdits {
         guard let owner = ProjectSpaces.controller(of: chat) else { return RemoteHostActions.gone }
         switch edit {
         case .rename(let name): return rename(name) { chat.rename($0) }
-        case .resolve, .reopen, .bringIn: return onlyThreads
+        case .resolve, .reopen, .pin, .bringIn: return onlyThreads
         case .close: AgentChatRemoval.close(chat, in: owner, from: owner.browser, ask: false)
         case .delete:
             AgentChatRemoval.begin(kind: chat.listedKind, sessionID: chat.listedSessionID, title: ProjectSpaces.title(of: chat),
@@ -101,7 +103,7 @@ enum RemoteHostEdits {
     private static func make(_ edit: RemoteChatEdit, asleep chat: AgentPaneLastChat) -> String? {
         switch edit {
         case .rename(let name): return rename(name) { AgentPaneRecentChats.rename(chat, to: $0); ProjectSpaces.changed(); listsChanged() }
-        case .resolve, .reopen, .bringIn: return onlyThreads
+        case .resolve, .reopen, .pin, .bringIn: return onlyThreads
         case .close: AgentChatRemoval.close(chat, from: nil)
         case .delete:
             AgentChatRemoval.begin(kind: chat.kind, sessionID: chat.sessionID, title: ProjectSpaces.recentTitle(chat), profileID: chat.profileID, open: nil, in: nil)

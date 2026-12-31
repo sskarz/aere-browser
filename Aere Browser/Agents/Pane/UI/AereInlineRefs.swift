@@ -46,7 +46,8 @@ nonisolated enum AereInlineRefs {
     private static let pullWords = try! NSRegularExpression(
         pattern: #"(?<![\w#/])(?:PRs?|[Pp]ull [Rr]equest)\s?#?(\d{1,7})\b"#)
     private static let hash = try! NSRegularExpression(pattern: #"(?<![\w#/&])#(\d{1,7})\b(?![-/]\w)"#)
-    private static let threadID = try! NSRegularExpression(pattern: #"(?<![\w#/.@-])t(\d{1,3})\b(?![.\-/@]\w)"#)
+    private static let plainURL = try! NSRegularExpression(pattern: #"(?i)\b(?:https?|ftp|file)://[^\s<>\)\]\"]+"#)
+    private static let threadID = try! NSRegularExpression(pattern: #"(?<![\w#/.@=&?-])t(\d{1,4})\b(?![.\-/@=]\w|/|@)"#)
 
     /// "t3" when the project's thread t3 sent the message ("thread t3").
     static func threadLabel(from: String?) -> String? {
@@ -67,8 +68,20 @@ nonisolated enum AereInlineRefs {
             return nil
         }
         let id = rest.lowercased()
-        guard id.count >= 2, id.count <= 4, id.hasPrefix("t"), Int(id.dropFirst()) != nil else { return nil }
+        guard id.count >= 2, id.count <= 5, id.hasPrefix("t"), Int(id.dropFirst()) != nil else { return nil }
         return id
+    }
+
+    /// Returns the display title for a thread pill: never cryptic bare `"t78"`, always the thread's real title
+    /// when the link text is empty or only repeats the thread id.
+    static func displayTitle(forWords words: String, threadTitle: String, threadID: String) -> String {
+        let trimmedWords = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTitle = threadTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return trimmedWords.isEmpty ? threadID : trimmedWords }
+        if trimmedWords.isEmpty || trimmedWords.caseInsensitiveCompare(threadID) == .orderedSame {
+            return trimmedTitle
+        }
+        return trimmedWords
     }
 
     // MARK: Files
@@ -161,7 +174,14 @@ nonisolated enum AereInlineRefs {
             }
         }
         if threads, text.contains("t") {
-            for match in threadID.matches(in: text, range: all) where free(match.range) {
+            var excluded = IndexSet()
+            if text.contains("://") {
+                for urlMatch in plainURL.matches(in: text, range: all) {
+                    excluded.insert(integersIn: urlMatch.range.location..<(urlMatch.range.location + urlMatch.range.length))
+                }
+            }
+            for match in threadID.matches(in: text, range: all)
+                where free(match.range) && !excluded.intersects(integersIn: match.range.location..<(match.range.location + match.range.length)) {
                 take(Match(range: match.range, found: .thread("t" + ns.substring(with: match.range(at: 1)))))
             }
         }

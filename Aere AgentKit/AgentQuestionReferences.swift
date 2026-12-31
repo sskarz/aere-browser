@@ -128,6 +128,20 @@ nonisolated public enum AgentQuestionReferences {
         return nil
     }
 
+    /// Returns the most recent artifact UUID in the current turn of `entries` by walking backward and stopping at the
+    /// first entry where `startsTurn` is true; entries whose `artifactID` is nil (e.g. refused cards) are skipped.
+    public static func sameTurnArtifactID<C: BidirectionalCollection>(
+        in entries: C,
+        startsTurn: (C.Element) -> Bool,
+        artifactID: (C.Element) -> UUID?
+    ) -> UUID? {
+        for entry in entries.reversed() {
+            if startsTurn(entry) { return nil }
+            if let id = artifactID(entry) { return id }
+        }
+        return nil
+    }
+
     private static func stripIgnoredSpans(_ raw: String) -> String {
         let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let withoutBlocks = stripCodeBlocks(normalized)

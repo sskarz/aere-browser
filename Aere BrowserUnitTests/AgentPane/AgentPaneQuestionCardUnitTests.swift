@@ -190,7 +190,7 @@ final class AgentPaneQuestionCardUnitTests: AereUnitTestCase {
         XCTAssertEqual(row.buttons.count, 0)
     }
 
-    func testRemoteMacSameTurnFallbackSkipsCardAnswersMatchingIPhone() {
+    func testRemoteMacSameTurnFallbackWiresCardAnswersAndRefusedState() {
         let earlierArtifactID = UUID(uuidString: "40000000-0000-0000-0000-000000000001")!
         let currentArtifactID = UUID(uuidString: "40000000-0000-0000-0000-000000000002")!
 
@@ -207,6 +207,7 @@ final class AgentPaneQuestionCardUnitTests: AereUnitTestCase {
         var wireCardAnswer = RemoteEntry(id: 5, kind: "user", text: "Library: Luxon")
         wireCardAnswer.from = RemoteEntry.cardAnswers
         let cardAnswer = RemoteIn.entry(wireCardAnswer)
+        let refusedArtifact = RemoteIn.entry(remoteArtifactEntry(id: 6, artifactID: currentArtifactID, state: "refused"))
 
         XCTAssertTrue(cardAnswer.joinedTurn)
         XCTAssertFalse(AgentPaneChat.startsTurn(cardAnswer))
@@ -220,7 +221,6 @@ final class AgentPaneQuestionCardUnitTests: AereUnitTestCase {
         XCTAssertEqual(AgentQuestionReferences.linkedArtifact(for: implicit, in: [currentArtifact], fallbackID: fallback), currentArtifact)
 
         // Refused card after a new prompt must not fall back across the turn boundary.
-        let refusedArtifact = RemoteIn.entry(remoteArtifactEntry(id: 6, artifactID: currentArtifactID, state: "refused"))
         XCTAssertNil(RemoteChatView.sameTurnArtifactID(in: [oldUser, oldArtifact, prompt, refusedArtifact]))
     }
 }

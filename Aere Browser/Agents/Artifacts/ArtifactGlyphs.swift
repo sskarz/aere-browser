@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import CryptoKit
 
 @MainActor
 enum ArtifactLook {
@@ -58,14 +59,17 @@ enum ArtifactLook {
     /// Thumbnails decoded (tests).
     private(set) static var decodes = 0
 
-    /// Tells one thumbnail from the next without comparing pictures (0: none yet).
+    /// Deterministic positive fingerprint of the thumbnail's full content and version (0: none yet).
     static func thumbnailStamp(_ artifact: AereArtifact) -> Int {
         guard let data = artifact.thumbnail else { return 0 }
-        var hasher = Hasher()
-        hasher.combine(artifact.latestVersion)
-        hasher.combine(data.count)
-        hasher.combine(data.suffix(64))
-        return hasher.finalize() | 1
+        var hasher = SHA256()
+        var version = Int64(artifact.latestVersion).littleEndian
+        withUnsafeBytes(of: &version) { hasher.update(bufferPointer: $0) }
+        hasher.update(data: data)
+        let digest = hasher.finalize()
+        let raw = digest.prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        let positive = Int(raw & UInt64(Int.max))
+        return positive == 0 ? 1 : positive
     }
 
     /// "by t3", "by coordinator", "by t3 (deleted)".

@@ -21,6 +21,7 @@ final class ProjectInstructionsBox: FlippedDrawnView, SettingsMeasured {
     private(set) var before = ""
     /// Saves the words; why it couldn't (nil: saved).
     var save: ((_ text: String, _ before: String) -> String?)?
+    var maxLength = ProjectInstructions.maxLength { didSet { if maxLength != oldValue { showState() } } }
     private(set) var isReadOnly = false
 
     init() {
@@ -80,9 +81,9 @@ final class ProjectInstructionsBox: FlippedDrawnView, SettingsMeasured {
 
     private func showState() {
         let count = bodyBox.text.count
-        countLabel.stringValue = "\(count.formatted()) of \(ProjectInstructions.maxLength.formatted())"
+        countLabel.stringValue = "\(count.formatted()) of \(maxLength.formatted())"
         countLabel.setAccessibilityLabel(countLabel.stringValue)
-        countLabel.textColor = (count > ProjectInstructions.maxLength ? AereTheme.Swatch.warningText : .settingsInkSecondary).nsColor
+        countLabel.textColor = (count > maxLength ? AereTheme.Swatch.warningText : .settingsInkSecondary).nsColor
         guard saveButton.isHidden == isEdited else { return }
         saveButton.isHidden = !isEdited
         if isEdited, window != nil, let run = InkSettle(in: self) {
@@ -91,11 +92,18 @@ final class ProjectInstructionsBox: FlippedDrawnView, SettingsMeasured {
         }
     }
 
+    private func problem(for text: String) -> String? {
+        if maxLength == ProjectInstructions.maxLength { return ProjectInstructions.problem(text) }
+        let extra = text.count - maxLength
+        if extra > 0 { return "That\u{2019}s \(extra) \(extra == 1 ? "character" : "characters") too many." }
+        return text.contains("\0") ? "There is a hidden character in it. Paste it as plain text." : nil
+    }
+
     @objc func saveClicked() {
         guard isEdited else { return }
         // (What is being typed is in the field's editor until it ends.)
         let text = bodyBox.text
-        if let why = ProjectInstructions.problem(text) ?? save?(text, before) { return say(why) }
+        if let why = problem(for: text) ?? save?(text, before) { return say(why) }
     }
 
     /// Saved, or looked at again: these are the project's words now.

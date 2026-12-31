@@ -40,6 +40,8 @@ nonisolated struct ArtifactCard: Equatable, Codable, Sendable {
     var isFromThread = false
     /// Refused because the storage is full: the card has Manage….
     var isStorageFull = false
+    /// Decoded from another Mac's transcript (`RemoteIn.entry`): never consult local `AereArtifacts` for its state.
+    var isRemote: Bool?
 
     /// "Page · v2 · by t3".
     var meta: String {
