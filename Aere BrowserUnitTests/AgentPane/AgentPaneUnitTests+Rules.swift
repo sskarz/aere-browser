@@ -633,15 +633,18 @@ extension AgentPaneUnitTests {
 
     func testNotifyPersonSanitizesCapsRateLimitsAndRespectsMute() async {
         let prevSystem = AgentAttentionSignals.system
+        let prevApproval = ProjectMCPTools.requestNotificationApproval
         let recording = RecordingAgentAttentionSystem()
         AgentAttentionSignals.system = recording
+        ProjectMCPTools.requestNotificationApproval = { _, _, _ in true }
         ProjectMCPTools.NotifyGuard.resetForTests()
         defer {
             AgentAttentionSignals.system = prevSystem
+            ProjectMCPTools.requestNotificationApproval = prevApproval
             ProjectMCPTools.NotifyGuard.resetForTests()
         }
 
-        // Sanitization: strips bidi/format/control/private-use, collapses whitespace, enforces caps.
+        // Sanitization: strips bidi/format/control/private-use, collapses whitespace, enforces grapheme & UTF-8/combining caps.
         XCTAssertEqual(ProjectMCPTools.sanitizeNotificationText("he\u{202E}llo\u{200B}\n\tworld\u{0007}\u{E000}!", limit: 100), "hello world!")
         XCTAssertEqual(ProjectMCPTools.sanitizeNotificationText("\u{202E}\u{200B}\u{0007}\n  ", limit: 100), "")
         let longTitle = ProjectMCPTools.sanitizeNotificationText(String(repeating: "t", count: 140), limit: ProjectMCPTools.maxNotifyTitleCharacters)
@@ -650,6 +653,15 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(longTitle.hasSuffix("…"))
         XCTAssertEqual(longMsg.count, ProjectMCPTools.maxNotifyMessageCharacters)
         XCTAssertTrue(longMsg.hasSuffix("…"))
+        // Finding 6 (P2): combining-character floods and multi-byte UTF-8 payloads are strictly bounded.
+        let zalgo = "a" + String(repeating: "\u{0301}", count: 500)
+        let cleanZalgo = ProjectMCPTools.sanitizeNotificationText(zalgo, limit: 100, maxUTF8Bytes: 400)
+        XCTAssertEqual(cleanZalgo.unicodeScalars.count, 1 + ProjectMCPTools.maxNotifyCombiningScalarsPerCharacter)
+        XCTAssertLessThanOrEqual(cleanZalgo.utf8.count, 400)
+        let emojiFlood = String(repeating: "👨‍👩‍👧‍👦", count: 80)
+        let cleanEmoji = ProjectMCPTools.sanitizeNotificationText(emojiFlood, limit: 100, maxUTF8Bytes: 200)
+        XCTAssertLessThanOrEqual(cleanEmoji.utf8.count, 200)
+        XCTAssertLessThanOrEqual(cleanEmoji.count, 100)
 
         let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])
         let folder = FileManager.default.temporaryDirectory
@@ -705,6 +717,118 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(recording.notes.count, countBeforeMute)
     }
 
+    // Finding 1 (P1): App-side permission gate denies delivery on BOTH macOS and iPhone when rejected.
+    func testNotifyPersonDispatchRequiresAppOwnedApproval() async {
+        @MainActor final class RecordingCarrier: RemoteAlertCarrier {
+            var sent: [(id: String, post: RemoteAlertPost)] = []
+            func account() async -> Result<String, RemoteAlertProblem> { .success("acct") }
+            func send(_ post: RemoteAlertPost, id: String) async -> Bool { sent.append((id, post)); return true }
+            func withdraw(_ ids: [String]) async -> Bool { true }
+            func withdrawAll(startingWith prefix: String) async {}
+        }
+
+        let prevSystem = AgentAttentionSignals.system
+        let prevCarrier = RemoteHostAlerts.shared.carrier
+        let prevSharing = RemoteHost.shared.isSharing
+        let prevDevices = RemoteHost.shared.devices
+        let prevAgents = AereSettings.shared.agentsEnabled
+        let recording = RecordingAgentAttentionSystem()
+        let carrier = RecordingCarrier()
+        AgentAttentionSignals.system = recording
+        RemoteHostAlerts.shared.carrier = carrier
+        RemoteHostAlerts.shared.setIdentityForTests(RemoteIdentity())
+        AereSettings.shared.setAgentsEnabled(true)
+        RemoteHost.shared.setSharing(true)
+        RemoteHost.shared.setDevices([RemoteAllowedDevice(id: "phone-1", name: "iPhone", allowedAt: Date(),
+                                                          kind: RemoteDeviceKind.phone.rawValue, alerts: true)])
+        ProjectMCPTools.NotifyGuard.resetForTests()
+        defer {
+            AgentAttentionSignals.system = prevSystem
+            RemoteHostAlerts.shared.carrier = prevCarrier
+            RemoteHostAlerts.shared.setIdentityForTests(nil)
+            RemoteHost.shared.setSharing(prevSharing)
+            RemoteHost.shared.setDevices(prevDevices)
+            AereSettings.shared.setAgentsEnabled(prevAgents)
+            ProjectMCPTools.NotifyGuard.resetForTests()
+        }
+
+        let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])
+        let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory), isProjectChat: false)
+
+        // Dispatch via the real default `requestNotificationApproval` (chat.askToNotify) and DENY it.
+        let dispatch = Task { @MainActor in
+            await ProjectMCPTools.notifyPerson(from: chat, arguments: ["title": "CI\u{202E}!", "message": "Deploy\ndone"])
+        }
+        let sawCard = await waitUntil(timeout: 2) { chat.pendingPermission != nil }
+        XCTAssertTrue(sawCard)
+        guard let req = chat.pendingPermission else {
+            return XCTFail("expected notify_person permission request card")
+        }
+        XCTAssertEqual(req.toolCall.title, "Send notification: CI!")
+        XCTAssertEqual(req.toolCall.detail, "Deploy done")
+        XCTAssertNil(ProjectCoordinator.rule(for: req, in: chat), "notify_person approval never offers Always allow")
+        chat.answerPermission(requestID: req.id, optionID: "deny")
+
+        let result = await dispatch.value
+        XCTAssertEqual(result["isError"] as? Bool, true)
+        XCTAssertTrue(recording.notes.isEmpty, "denied notification must not post to macOS")
+        XCTAssertTrue(carrier.sent.isEmpty, "denied notification must not forward to iPhone")
+    }
+
+    // Finding 5 (P2): Eligibility revoked while queued prevents iPhone alert send.
+    func testQueuedPhoneNotificationRechecksEligibilityAfterQueueWait() async {
+        @MainActor final class RecordingCarrier: RemoteAlertCarrier {
+            var sent: [(id: String, post: RemoteAlertPost)] = []
+            func account() async -> Result<String, RemoteAlertProblem> { .success("acct") }
+            func send(_ post: RemoteAlertPost, id: String) async -> Bool { sent.append((id, post)); return true }
+            func withdraw(_ ids: [String]) async -> Bool { true }
+            func withdrawAll(startingWith prefix: String) async {}
+        }
+
+        let prevCarrier = RemoteHostAlerts.shared.carrier
+        let prevSharing = RemoteHost.shared.isSharing
+        let prevDevices = RemoteHost.shared.devices
+        let prevAgents = AereSettings.shared.agentsEnabled
+        let carrier = RecordingCarrier()
+        let projectID = UUID()
+        RemoteHostAlerts.shared.carrier = carrier
+        RemoteHostAlerts.shared.setIdentityForTests(RemoteIdentity())
+        AereSettings.shared.setAgentsEnabled(true)
+        RemoteHost.shared.setSharing(true)
+        RemoteHost.shared.setDevices([RemoteAllowedDevice(id: "phone-1", name: "iPhone", allowedAt: Date(),
+                                                          kind: RemoteDeviceKind.phone.rawValue, alerts: true)])
+        defer {
+            RemoteHostAlerts.shared.carrier = prevCarrier
+            RemoteHostAlerts.shared.setIdentityForTests(nil)
+            RemoteHost.shared.setSharing(prevSharing)
+            RemoteHost.shared.setDevices(prevDevices)
+            AereSettings.shared.setAgentsEnabled(prevAgents)
+            ProjectSpaces.setMuted(projectID, false)
+        }
+
+        let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])
+        let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory), isProjectChat: true)
+        chat.projectSpaceID = projectID
+
+        // Hold the alert queue while muting the project and removing phone alert opt-in.
+        var release: CheckedContinuation<Void, Never>?
+        let gate = Task { @MainActor in
+            await withCheckedContinuation { cont in release = cont }
+        }
+        RemoteHostAlerts.shared.enqueueWorkForTests(gate)
+        let sendTask = Task { @MainActor in
+            await RemoteHostAlerts.shared.sendPersonNotification(for: chat, title: "Update", message: "Done", isChatVisible: { true })
+        }
+        _ = await waitUntil(timeout: 2) { release != nil }
+        ProjectSpaces.setMuted(projectID, true)
+        RemoteHost.shared.setAlerts(false, for: "phone-1")
+        release?.resume()
+
+        let delivered = await sendTask.value
+        XCTAssertFalse(delivered)
+        XCTAssertTrue(carrier.sent.isEmpty, "alert must not send when eligibility was revoked while queued")
+    }
+
     // MARK: list_threads(models:) & start_thread(model:, effort:)
 
     func testListThreadsModelsFlagAndDefaultOmission() {
@@ -713,6 +837,8 @@ extension AgentPaneUnitTests {
             ProjectSpaces.availableKinds = prevKinds
             AgentPaneOptionsMemory.clear()
             ProjectModels.resetForTests()
+            RemoteHostOptions.resetForTests()
+            AgentPaneSignInMemory.clear()
         }
         let project = UUID()
         let defaultOut = ProjectMCPTools.listThreads(in: project)
@@ -738,15 +864,31 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(withModels.contains("alpha-1 (Alpha One)"))
         XCTAssertTrue(withModels.contains("efforts: low, max (default: low)"))
         XCTAssertTrue(withModels.contains("alpha-lite (Alpha Lite) · no efforts"))
-        XCTAssertTrue(withModels.contains("opencode (OpenCode): no live models yet"))
+        XCTAssertTrue(withModels.contains("opencode (OpenCode): no fresh live models"))
+
+        // Finding 2 (P1): signed-out and stale harnesses are excluded from fresh live models.
+        RemoteHostOptions.markExplicitSignOut(.codex, true)
+        let signedOutList = ProjectMCPTools.listThreads(in: project, includeModels: true)
+        XCTAssertTrue(signedOutList.contains("codex (Codex): signed out"))
+        XCTAssertFalse(signedOutList.contains("alpha-1"))
+        RemoteHostOptions.markExplicitSignOut(.codex, false)
+        AgentPaneOptionsMemory.setFetchedAtForTests(.distantPast, for: .codex)
+        let staleList = ProjectMCPTools.listThreads(in: project, includeModels: true)
+        XCTAssertTrue(staleList.contains("codex (Codex): no fresh live models"))
+        XCTAssertFalse(staleList.contains("alpha-1"))
     }
 
     func testStartThreadModelAndEffortFailClosedValidation() {
+        let prevKinds = ProjectSpaces.availableKinds
         defer {
+            ProjectSpaces.availableKinds = prevKinds
             AgentPaneOptionsMemory.clear()
             ProjectModels.resetForTests()
+            RemoteHostOptions.resetForTests()
+            AgentPaneSignInMemory.clear()
         }
         let project = UUID()
+        ProjectSpaces.availableKinds = [.codex]
 
         // Default fallback: omitting both model and effort succeeds even with no cached live options.
         switch ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: nil, effort: nil, in: project) {
@@ -759,14 +901,26 @@ extension AgentPaneUnitTests {
 
         // Unobserved harness rejects explicit model fail-closed.
         if case .failure(let why) = ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: "alpha-1", effort: nil, in: project) {
-            XCTAssertTrue(why.text.contains("no live model list"))
+            XCTAssertTrue(why.text.contains("no fresh live model list"))
         } else {
             XCTFail("Expected missing live model list to fail closed")
         }
 
-        // Non-string parameter rejected cleanly.
-        if case .success = ProjectMCPTools.parseOptionalString(123, name: "model") {
-            XCTFail("Expected non-string model to fail")
+        // Finding 4 (P2): absent key succeeds as nil; explicit null, blank, or non-string are rejected; whitespace preserved.
+        if case .success(let omitted) = ProjectMCPTools.parseOptionalString([:], name: "model") {
+            XCTAssertNil(omitted)
+        } else {
+            XCTFail("Expected absent model key to be treated as omission")
+        }
+        for badArgs: [String: Any] in [["model": NSNull()], ["model": ""], ["model": "   "], ["model": 123]] {
+            if case .success = ProjectMCPTools.parseOptionalString(badArgs, name: "model") {
+                XCTFail("Expected explicit bad model \(badArgs) to fail closed")
+            }
+        }
+        if case .success(let padded) = ProjectMCPTools.parseOptionalString(["model": " m-one "], name: "model") {
+            XCTAssertEqual(padded, " m-one ", "exact-ID validation must not trim away mismatching whitespace")
+        } else {
+            XCTFail("Expected non-blank string to be returned verbatim for exact matching")
         }
 
         // Seed synthetic per-model options with disjoint effort sets and a no-effort model.
@@ -784,16 +938,19 @@ extension AgentPaneUnitTests {
         )
         AgentPaneOptionsMemory.remember([modelOpt], for: .codex)
 
-        // Exact valid match succeeds.
+        // Exact valid match succeeds and binds effortTargetModel + expectedGeneration.
         switch ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: "m-two", effort: "e-c", in: project) {
         case .success(let validated):
-            XCTAssertEqual(validated, .init(model: "m-two", effort: "e-c"))
+            XCTAssertEqual(validated.model, "m-two")
+            XCTAssertEqual(validated.effort, "e-c")
+            XCTAssertEqual(validated.effortTargetModel, "m-two")
+            XCTAssertEqual(validated.expectedGeneration, AgentPaneOptionsMemory.generation(for: .codex))
         case .failure(let why):
             XCTFail("Expected exact live match to succeed, got: \(why.text)")
         }
 
-        // Hallucinated / display-name / wrong-case model fails closed with live choices.
-        for bad in ["hallucinated", "Model One", "M-ONE"] {
+        // Hallucinated / display-name / wrong-case / whitespace-padded model fails closed with live choices.
+        for bad in ["hallucinated", "Model One", "M-ONE", " m-one "] {
             if case .failure(let why) = ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: bad, effort: nil, in: project) {
                 XCTAssertTrue(why.text.contains("m-one"), bad)
                 XCTAssertTrue(why.text.contains("m-two"), bad)
@@ -823,6 +980,7 @@ extension AgentPaneUnitTests {
         if case .success(let validated) = ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: nil, effort: "e-b", in: project) {
             XCTAssertNil(validated.model)
             XCTAssertEqual(validated.effort, "e-b")
+            XCTAssertEqual(validated.effortTargetModel, "m-one")
         } else {
             XCTFail("Expected effort valid on project's effective model to succeed")
         }
@@ -832,9 +990,112 @@ extension AgentPaneUnitTests {
             XCTFail("Expected disjoint effort for effective default model to fail closed")
         }
 
+        // Finding 2 (P1): explicit sign-out and stale cache fail closed on validation.
+        RemoteHostOptions.markExplicitSignOut(.codex, true)
+        if case .failure(let why) = ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: "m-one", effort: nil, in: project) {
+            XCTAssertTrue(why.text.contains("signed out"))
+        } else {
+            XCTFail("Expected signed-out harness to fail closed")
+        }
+        RemoteHostOptions.markExplicitSignOut(.codex, false)
+        AgentPaneOptionsMemory.setFetchedAtForTests(.distantPast, for: .codex)
+        if case .failure(let why) = ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: "m-one", effort: nil, in: project) {
+            XCTAssertTrue(why.text.contains("no fresh live model list"))
+        } else {
+            XCTFail("Expected stale model list to fail closed")
+        }
+
         // ProjectSkill concisely documents both capabilities within size cap.
         XCTAssertTrue(ProjectSkill.text.contains("notify_person"))
         XCTAssertTrue(ProjectSkill.text.contains("list_threads(models: true)"))
         XCTAssertLessThanOrEqual(ProjectSkill.text.count, ProjectSkill.maxCharacters)
+    }
+
+    // Finding 3 (P1) & Finding 7 (P2): startup confirmation refuses model/effort refusals and overlapping-ID mismatches,
+    // and ordinary project threads preserve `keeps: true` on user effort-chip changes.
+    func testStartupOverrideConfirmationAndEffortChipIsolation() async {
+        final class StubConfigClient: AgentChatClient, @unchecked Sendable {
+            let (events, continuation) = AsyncStream<AgentChatEvent>.makeStream()
+            let sendsTurnEnded = false
+            var handler: (String, String) -> [AgentChatConfigOption]
+            init(handler: @escaping (String, String) -> [AgentChatConfigOption]) { self.handler = handler }
+            func start() async throws -> AgentChatAgentInfo { .init(name: "stub", version: nil, acceptsImages: false, acceptsEmbeddedContext: false) }
+            func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
+            func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason { .endTurn }
+            func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
+            func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] { handler(id, value) }
+            func cancel() async {}
+            func close() async { continuation.finish() }
+        }
+
+        let modelOpt = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-one", choices: [
+            .init(value: "m-one", name: "One"), .init(value: "m-two", name: "Two"),
+        ])
+        let effortOpt = AgentChatConfigOption(id: "effort", name: "Effort", category: "thought_level", currentValue: "e-shared", choices: [
+            .init(value: "e-shared", name: "Shared"), .init(value: "e-alt", name: "Alt"),
+        ])
+        let choice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let folder = FileManager.default.temporaryDirectory
+        let rememberedEffortKey = AgentPaneChat.rememberedKey(.codex, "effort")
+        let prevRemembered = AereSettings.shared.defaults.string(forKey: rememberedEffortKey)
+        defer {
+            if let prevRemembered { AereSettings.shared.defaults.set(prevRemembered, forKey: rememberedEffortKey) }
+            else { AereSettings.shared.defaults.removeObject(forKey: rememberedEffortKey) }
+            AgentPaneOptionsMemory.clear()
+        }
+
+        // 1. Model refusal -> `.refused` (no silent fallback).
+        let refuseModel = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        refuseModel.projectSpaceID = UUID()
+        refuseModel.startupOverrides = ExplicitStartupOverrides(model: "m-two", effort: nil, effortTargetModel: nil)
+        let modelRefusalClient = StubConfigClient { _, _ in [modelOpt, effortOpt] }
+        refuseModel.becomeReadyForTests(modelRefusalClient)
+        refuseModel.handle(.configOptions([modelOpt, effortOpt]))
+        if case .refused(let why) = await refuseModel.waitForStartupOverrides(timeout: .seconds(2)) {
+            XCTAssertTrue(why.contains("refused"))
+        } else {
+            XCTFail("Expected model refusal to fail startup override confirmation")
+        }
+
+        // 2. Overlapping effort ID across models: effort bound to `m-one` refused when session is on `m-two`.
+        let overlapChat = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        overlapChat.projectSpaceID = UUID()
+        overlapChat.startupOverrides = ExplicitStartupOverrides(model: nil, effort: "e-shared", effortTargetModel: "m-one")
+        let onlyTwo = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-two", choices: [.init(value: "m-two", name: "Two")])
+        overlapChat.becomeReadyForTests(StubConfigClient { _, _ in [onlyTwo, effortOpt] })
+        overlapChat.handle(.configOptions([onlyTwo, effortOpt]))
+        if case .refused = await overlapChat.waitForStartupOverrides(timeout: .seconds(2)) {
+            // Expected: target model m-one was not advertised.
+        } else {
+            XCTFail("Expected overlapping effort ID for wrong model to fail closed")
+        }
+
+        // 3. Effort refusal after model switch -> `.refused`.
+        let refuseEffort = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        refuseEffort.projectSpaceID = UUID()
+        refuseEffort.startupOverrides = ExplicitStartupOverrides(model: "m-two", effort: "e-alt", effortTargetModel: "m-two")
+        let switchedModel = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-two", choices: modelOpt.choices)
+        refuseEffort.becomeReadyForTests(StubConfigClient { id, _ in
+            id == "model" ? [switchedModel, effortOpt] : [switchedModel, effortOpt]
+        })
+        refuseEffort.handle(.configOptions([modelOpt, effortOpt]))
+        if case .refused(let why) = await refuseEffort.waitForStartupOverrides(timeout: .seconds(2)) {
+            XCTAssertTrue(why.contains("refused"))
+        } else {
+            XCTFail("Expected effort refusal to fail startup override confirmation")
+        }
+
+        // 4. Finding 7 (P2): ordinary project thread effort chip preserves `keeps: true`.
+        let ordinary = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        ordinary.projectSpaceID = UUID()
+        let updatedEffort = AgentChatConfigOption(id: "effort", name: "Effort", category: "thought_level", currentValue: "e-alt", choices: effortOpt.choices)
+        ordinary.becomeReadyForTests(StubConfigClient { id, _ in
+            id == "effort" ? [modelOpt, updatedEffort] : [modelOpt, effortOpt]
+        })
+        ordinary.handle(.configOptions([modelOpt, effortOpt]))
+        ordinary.setOption("effort", value: "e-alt")
+        let saved = await waitUntil(timeout: 2) { AereSettings.shared.defaults.string(forKey: rememberedEffortKey) == "e-alt" }
+        XCTAssertTrue(saved, "ordinary project thread effort chip should keep existing keeps: true behavior")
+        XCTAssertNil(ordinary.pickedEffort)
     }
 }

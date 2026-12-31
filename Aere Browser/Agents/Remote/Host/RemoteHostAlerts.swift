@@ -132,13 +132,20 @@ final class RemoteHostAlerts {
     }
 
     /// Forwards an agent's `notify_person` alert to connected iPhone(s) that opted into alerts, with a deep-link back to `chat`.
-    /// Respects sharing, alert opt-in, project mute, and private/archived visibility rules.
+    /// Respects sharing, alert opt-in, project mute, and private/archived visibility rules — rechecked AFTER awaiting the
+    /// queue immediately before constructing and sending the post.
     @discardableResult
-    func sendPersonNotification(for chat: AgentPaneChat, title: String, message: String) async -> Bool {
-        guard isWanted,
-              chat.projectSpaceID.map(ProjectSpaces.isMuted) != true,
-              case .live(let shown) = RemoteHostChats.find(chat.projectKey), shown === chat,
-              let carrier else { return false }
+    func sendPersonNotification(for chat: AgentPaneChat, title: String, message: String,
+                                isChatVisible: (@MainActor () -> Bool)? = nil) async -> Bool {
+        func isEligible() -> Bool {
+            guard isWanted,
+                  chat.phase != .closed,
+                  chat.projectSpaceID.map(ProjectSpaces.isMuted) != true else { return false }
+            if let isChatVisible { return isChatVisible() }
+            guard case .live(let shown) = RemoteHostChats.find(chat.projectKey), shown === chat else { return false }
+            return true
+        }
+        guard isEligible(), carrier != nil else { return false }
         let resolvedIdentity: RemoteIdentity?
         if let cached = identity {
             resolvedIdentity = cached
@@ -147,22 +154,34 @@ final class RemoteHostAlerts {
             if let fetched, self.identity == nil { self.identity = fetched }
             resolvedIdentity = fetched
         }
-        guard let resolvedIdentity, isWanted else { return false }
-        let devices = phones
-        guard !devices.isEmpty else { return false }
-        let alert = RemoteAlert(title: AgentAttentionCaption.singleLine(title, limit: RemoteAlert.maxTitleCharacters),
-                                line: AgentAttentionCaption.singleLine(message, limit: RemoteAlert.maxLineCharacters),
-                                project: chat.projectSpaceID ?? RemoteWire.noProject,
-                                chat: chat.projectKey)
-        let id = RemoteIdentity.alertPrefix(of: resolvedIdentity.id) + UUID().uuidString.lowercased()
-        guard let post = RemoteAlertPost(alert, for: devices.map(resolvedIdentity.alertKey), id: id) else { return false }
+        guard let resolvedIdentity, isEligible() else { return false }
         let before = work
         let sent = Task { @MainActor in
             await before?.value
+            // Recheck live visibility, sharing, mute, and recipient opt-in right before sending.
+            guard isEligible(), let carrier = self.carrier else { return false }
+            let currentDevices = self.phones
+            guard !currentDevices.isEmpty else { return false }
+            let alert = RemoteAlert(title: AgentAttentionCaption.singleLine(title, limit: RemoteAlert.maxTitleCharacters),
+                                    line: AgentAttentionCaption.singleLine(message, limit: RemoteAlert.maxLineCharacters),
+                                    project: chat.projectSpaceID ?? RemoteWire.noProject,
+                                    chat: chat.projectKey)
+            let id = RemoteIdentity.alertPrefix(of: resolvedIdentity.id) + UUID().uuidString.lowercased()
+            guard let post = RemoteAlertPost(alert, for: currentDevices.map(resolvedIdentity.alertKey), id: id) else { return false }
             return await carrier.send(post, id: id)
         }
         work = Task { _ = await sent.value }
         return await sent.value
+    }
+
+    /// (Tests) Seeds cached identity and/or a blocking queue item to verify post-queue rechecks deterministically.
+    func setIdentityForTests(_ identity: RemoteIdentity?) { self.identity = identity }
+    func enqueueWorkForTests(_ work: Task<Void, Never>) {
+        let before = self.work
+        self.work = Task { @MainActor in
+            await before?.value
+            await work.value
+        }
     }
 
     private func send(_ alert: RemoteAlert, id: String, to devices: [String], from identity: RemoteIdentity) {

@@ -46,6 +46,10 @@ enum ProjectMCPTools {
     /// Limits for `notify_person`.
     static let maxNotifyTitleCharacters = 100
     static let maxNotifyMessageCharacters = 500
+    static let maxNotifyTitleUTF8Bytes = 400
+    static let maxNotifyMessageUTF8Bytes = 2_000
+    static let maxNotifyCombiningScalarsPerCharacter = 4
+    static let maxNotifyInputScalars = 16_384
 
     /// (Nightly review) Text with characters that don't show on the plan card (format, control and private-use
     /// characters, e.g. Unicode tag characters) would reach the thread unseen: such a task is refused.
@@ -485,13 +489,58 @@ enum ProjectMCPTools {
         return head + "\n" + AgentBridgeFormat.untrusted(lines.joined(separator: "\n")) + modelsSuffix
     }
 
-    /// Live models and per-model effort choices advertised by installed/ready harnesses (strictly live, zero hardcoding).
-    static func liveModelsSection() -> String {
+    /// Returns the harness's fresh, live model option if and only if `kind` is ready, signed in, and non-stale.
+    static func liveModelOption(for kind: AgentPaneAgentKind,
+                                ttl: TimeInterval = AgentPaneOptionsMemory.defaultStaleAfter,
+                                now: Date = Date()) -> AgentChatConfigOption? {
+        if let available = ProjectSpaces.availableKinds, !available.contains(kind) { return nil }
+        guard !AgentPaneSignInMemory.signedOutInSettings.contains(kind),
+              !RemoteHostOptions.explicitlySignedOut.contains(kind),
+              !AgentPaneOptionsMemory.isStale(for: kind, olderThan: ttl, now: now),
+              let modelOption = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel),
+              !modelOption.choices.isEmpty else { return nil }
+        return modelOption
+    }
+
+    /// Returns the live effort option for an exact, positively identified `modelID` in `modelOption`.
+    /// Never falls back to an unrelated model's base effort option.
+    static func liveEffortOption(for kind: AgentPaneAgentKind, model modelID: String,
+                                 in modelOption: AgentChatConfigOption) -> (option: AgentChatConfigOption?, explicitlyNone: Bool) {
+        guard let choice = modelOption.choices.first(where: { $0.value == modelID }) else {
+            return (nil, false)
+        }
+        if let supported = choice.supportedEfforts {
+            guard !supported.isEmpty else { return (nil, true) }
+            let base = AgentPaneOptionsMemory.last(for: kind).first(where: \.isEffort)
+            let defaultVal = choice.defaultEffort.flatMap { def in supported.contains { $0.value == def } ? def : nil } ?? supported[0].value
+            let opt = AgentChatConfigOption(
+                id: base?.id ?? CodexAppServerClient.effortOptionID,
+                name: base?.name ?? "Reasoning",
+                category: base?.category ?? "thought_level",
+                currentValue: defaultVal,
+                choices: supported.map { .init(value: $0.value, name: $0.name, description: $0.description) }
+            )
+            return (opt, false)
+        }
+        if let recorded = AgentPaneOptionsMemory.observedEffort(for: kind, model: modelID) {
+            guard let opt = recorded, !opt.choices.isEmpty else { return (nil, true) }
+            return (opt, false)
+        }
+        if !modelOption.currentValue.isEmpty, modelID == modelOption.currentValue,
+           let base = AgentPaneOptionsMemory.last(for: kind).first(where: \.isEffort), !base.choices.isEmpty {
+            return (base, false)
+        }
+        return (nil, false)
+    }
+
+    /// Live models and per-model effort choices advertised by installed/ready, signed-in, fresh harnesses (zero hardcoding).
+    static func liveModelsSection(ttl: TimeInterval = AgentPaneOptionsMemory.defaultStaleAfter,
+                                  now: Date = Date()) -> String {
         let kinds: [AgentPaneAgentKind]
         if let available = ProjectSpaces.availableKinds {
             kinds = AgentPaneAgentKind.allCases.filter { available.contains($0) }
         } else {
-            kinds = AgentPaneAgentKind.allCases.filter { AgentPaneOptionsMemory.last(for: $0).contains(where: \.isModel) }
+            kinds = AgentPaneAgentKind.allCases.filter { liveModelOption(for: $0, ttl: ttl, now: now) != nil }
         }
         guard !kinds.isEmpty else {
             return "Live models: none known yet (start an agent once to populate its live model list)."
@@ -499,8 +548,13 @@ enum ProjectMCPTools {
         var lines = ["Live models (pass exact ids to start_thread):"]
         for kind in kinds {
             let name = AereAgent(kind: kind).displayName
-            guard let modelOpt = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel), !modelOpt.choices.isEmpty else {
-                lines.append("- \(kind.rawValue) (\(name)): no live models yet")
+            if AgentPaneSignInMemory.signedOutInSettings.contains(kind)
+                || RemoteHostOptions.explicitlySignedOut.contains(kind) {
+                lines.append("- \(kind.rawValue) (\(name)): signed out")
+                continue
+            }
+            guard let modelOpt = liveModelOption(for: kind, ttl: ttl, now: now) else {
+                lines.append("- \(kind.rawValue) (\(name)): no fresh live models")
                 continue
             }
             lines.append("- \(kind.rawValue) (\(name)):")
@@ -508,8 +562,9 @@ enum ProjectMCPTools {
                 let id = AgentAttentionCaption.singleLine(choice.value, limit: 120)
                 let label = AgentAttentionCaption.singleLine(choice.name, limit: 80)
                 let title = (!label.isEmpty && label != id) ? "\(id) (\(label))" : id
+                let effortInfo = liveEffortOption(for: kind, model: choice.value, in: modelOpt)
                 let effortPart: String
-                if let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: choice.value), !effortOpt.choices.isEmpty {
+                if let effortOpt = effortInfo.option, !effortOpt.choices.isEmpty {
                     let values = effortOpt.choices.map { AgentAttentionCaption.singleLine($0.value, limit: 40) }.joined(separator: ", ")
                     if let def = AgentPaneOptionsMemory.confirmedDefaultEffort(for: kind, model: choice.value),
                        effortOpt.choices.contains(where: { $0.value == def }) {
@@ -517,8 +572,7 @@ enum ProjectMCPTools {
                     } else {
                         effortPart = " · efforts: \(values)"
                     }
-                } else if choice.supportedEfforts?.isEmpty == true
-                    || AgentPaneOptionsMemory.observedEffort(for: kind, model: choice.value) == .some(nil) {
+                } else if effortInfo.explicitlyNone {
                     effortPart = " · no efforts"
                 } else {
                     effortPart = " · efforts unknown"
@@ -565,11 +619,11 @@ enum ProjectMCPTools {
         }
         let requestedModel: String?
         let requestedEffort: String?
-        switch parseOptionalString(arguments["model"], name: "model") {
+        switch parseOptionalString(arguments, name: "model") {
         case .failure(let why): return error(why.text)
         case .success(let value): requestedModel = value
         }
-        switch parseOptionalString(arguments["effort"], name: "effort") {
+        switch parseOptionalString(arguments, name: "effort") {
         case .failure(let why): return error(why.text)
         case .success(let value): requestedEffort = value
         }
@@ -590,7 +644,7 @@ enum ProjectMCPTools {
                     + Self.noteCaveat)
                 : "Your task is its first message."
             let warnings = started.warnings.map { $0 + " " }.joined()
-            let overrides = [validated.model.map { "model: \($0)" }, validated.effort.map { "effort: \($0)" }].compactMap { $0 }
+            let overrides = [started.confirmedModel.map { "model: \($0)" }, started.confirmedEffort.map { "effort: \($0)" }].compactMap { $0 }
             let overrideSuffix = overrides.isEmpty ? "" : " (\(overrides.joined(separator: ", ")))"
             return text("Started thread \(started.id) with \(started.agent)\(overrideSuffix). It works in \(started.place). \(warnings)\(first) "
                         + "Check on it with read_thread or list_threads.")
@@ -600,21 +654,41 @@ enum ProjectMCPTools {
     struct ValidatedModelEffort: Equatable {
         var model: String?
         var effort: String?
+        var effortTargetModel: String? = nil
+        var expectedGeneration: Int? = nil
     }
 
-    static func parseOptionalString(_ raw: Any?, name: String) -> Result<String?, Refusal> {
-        guard let raw, !(raw is NSNull) else { return .success(nil) }
-        guard let value = raw as? String else { return .failure(Refusal(text: "\(name) must be a string.")) }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return .success(trimmed.isEmpty ? nil : trimmed)
+    /// Strict parser for optional string arguments: only an absent key means omission.
+    /// Present `null`, non-strings, empty/blank strings are rejected; non-empty strings are returned untrimmed for exact match.
+    static func parseOptionalString(_ arguments: [String: Any], name: String) -> Result<String?, Refusal> {
+        guard arguments.keys.contains(name) else { return .success(nil) }
+        guard let raw = arguments[name], !(raw is NSNull) else {
+            return .failure(Refusal(text: "\(name) must be a non-empty string (omit it to use the default)."))
+        }
+        guard let value = raw as? String else {
+            return .failure(Refusal(text: "\(name) must be a string (omit it to use the default)."))
+        }
+        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .failure(Refusal(text: "\(name) cannot be empty or blank (omit it to use the default)."))
+        }
+        return .success(value)
     }
 
-    /// Validates optional `model` and `effort` overrides fail-closed against `kind`'s live advertised options.
-    /// Zero hardcoding: exact match on option `value`, and rejects unknown/unsupported/disjoint values with valid live choices.
+    /// Validates optional `model` and `effort` overrides fail-closed against `kind`'s fresh, signed-in live options.
+    /// Zero hardcoding: exact match on option `value`, and rejects signed-out, stale, unknown, or disjoint values.
     static func validateThreadModelAndEffort(kind: AgentPaneAgentKind, model requestedModel: String?,
-                                             effort requestedEffort: String?, in space: UUID) -> Result<ValidatedModelEffort, Refusal> {
+                                             effort requestedEffort: String?, in space: UUID,
+                                             ttl: TimeInterval = AgentPaneOptionsMemory.defaultStaleAfter,
+                                             now: Date = Date()) -> Result<ValidatedModelEffort, Refusal> {
         guard requestedModel != nil || requestedEffort != nil else {
             return .success(.init(model: nil, effort: nil))
+        }
+        if let available = ProjectSpaces.availableKinds, !available.contains(kind) {
+            return .failure(Refusal(text: "\(kind.rawValue) isn't set up on this Mac. Omit model/effort or pick a ready agent."))
+        }
+        if AgentPaneSignInMemory.signedOutInSettings.contains(kind)
+            || RemoteHostOptions.explicitlySignedOut.contains(kind) {
+            return .failure(Refusal(text: "\(kind.rawValue) is signed out. Omit model/effort or sign in first."))
         }
         let maxListed = 25
         func formatted(_ values: [String]) -> String {
@@ -622,25 +696,27 @@ enum ProjectMCPTools {
             if clean.count <= maxListed { return clean.joined(separator: ", ") }
             return clean.prefix(maxListed).joined(separator: ", ") + ", … (\(clean.count) total)"
         }
-        let modelOption = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel)
+        guard let modelOption = liveModelOption(for: kind, ttl: ttl, now: now) else {
+            return .failure(Refusal(text: "\(kind.rawValue) has no fresh live model list. Omit model/effort, or check list_threads(models: true) after \(kind.rawValue) refreshes."))
+        }
         if let requestedModel {
-            guard let modelOption, !modelOption.choices.isEmpty else {
-                return .failure(Refusal(text: "\(kind.rawValue) has no live model list yet. Omit model, or check list_threads(models: true) after \(kind.rawValue) has started once."))
-            }
             guard modelOption.choices.contains(where: { $0.value == requestedModel }) else {
                 let shown = AgentAttentionCaption.singleLine(requestedModel, limit: 80)
                 return .failure(Refusal(text: "\(kind.rawValue) doesn't offer model \"\(shown)\". Valid live models: \(formatted(modelOption.choices.map(\.value))). Omit model or call list_threads(models: true)."))
             }
         }
+        var targetModelForEffort: String? = nil
         if let requestedEffort {
-            let effectiveModel = requestedModel ?? ProjectModels.effectiveModelValue(for: .thread, kind, in: space)
-            let modelLabel = effectiveModel.map { " model \"\(AgentAttentionCaption.singleLine($0, limit: 80))\"" } ?? ""
-            guard let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: effectiveModel),
-                  !effortOpt.choices.isEmpty else {
-                let choice = effectiveModel.flatMap { id in modelOption?.choices.first(where: { $0.value == id }) }
-                let explicitlyNone = choice?.supportedEfforts?.isEmpty == true
-                    || effectiveModel.map { AgentPaneOptionsMemory.observedEffort(for: kind, model: $0) == .some(nil) } == true
-                if explicitlyNone {
+            let resolvedModel = requestedModel ?? ProjectModels.effectiveModelValue(for: .thread, kind, in: space)
+            guard let effectiveModel = resolvedModel,
+                  modelOption.choices.contains(where: { $0.value == effectiveModel }) else {
+                return .failure(Refusal(text: "Cannot validate effort for \(kind.rawValue) without a known current target model. Pass an explicit live model or omit effort."))
+            }
+            targetModelForEffort = effectiveModel
+            let modelLabel = " model \"\(AgentAttentionCaption.singleLine(effectiveModel, limit: 80))\""
+            let effortInfo = liveEffortOption(for: kind, model: effectiveModel, in: modelOption)
+            guard let effortOpt = effortInfo.option, !effortOpt.choices.isEmpty else {
+                if effortInfo.explicitlyNone {
                     return .failure(Refusal(text: "\(kind.rawValue)\(modelLabel) advertises no effort options. Omit effort or check list_threads(models: true)."))
                 }
                 return .failure(Refusal(text: "No live effort options are known for \(kind.rawValue)\(modelLabel) yet. Omit effort or check list_threads(models: true)."))
@@ -650,7 +726,9 @@ enum ProjectMCPTools {
                 return .failure(Refusal(text: "\(kind.rawValue)\(modelLabel) doesn't offer effort \"\(shown)\". Valid live efforts: \(formatted(effortOpt.choices.map(\.value))). Omit effort or call list_threads(models: true)."))
             }
         }
-        return .success(.init(model: requestedModel, effort: requestedEffort))
+        return .success(.init(model: requestedModel, effort: requestedEffort,
+                              effortTargetModel: targetModelForEffort,
+                              expectedGeneration: AgentPaneOptionsMemory.generation(for: kind)))
     }
 
     /// (2026-12-17) `pass_on`: true for "latest", false for "none", nil when not given.
@@ -682,6 +760,9 @@ enum ProjectMCPTools {
         var id: String; var agent: String; var place: String; var chat: AgentPaneChat; var forwarded = false
         /// (2026-12-18, thread safety) What the coordinator should know: a shared folder, a stale start.
         var warnings: [String] = []
+        /// Explicit overrides positively confirmed by the started session.
+        var confirmedModel: String? = nil
+        var confirmedEffort: String? = nil
     }
 
     /// Starts a thread of project `space` with `kind` (out of sight, in the coordinator's window or the window that
@@ -723,15 +804,27 @@ enum ProjectMCPTools {
         // (Review) The task is the coordinator's words, even when the person pressed Start on its plan: it is labelled
         // so, and it doesn't count as the person writing.
         let from: String? = coordinator != nil ? "the coordinator" : fromPlan ? "the coordinator's plan" : nil
-        var start = AgentProjectStart(spaceID: space, startedByCoordinator: coordinator != nil,
-                                      origin: coordinator != nil ? .coordinator : fromPlan ? .plan : .person, firstMessage: afar == nil ? (task, from) : nil, key: key,
-                                      pickedModel: validated.model, pickedEffort: validated.effort)
+        let hasOverrides = validated.model != nil || validated.effort != nil
+        let deferredMessage = hasOverrides ? (afar == nil ? (task, from) : nil) : nil
+        var start = AgentProjectStart(
+            spaceID: space,
+            startedByCoordinator: coordinator != nil,
+            origin: coordinator != nil ? .coordinator : fromPlan ? .plan : .person,
+            firstMessage: hasOverrides ? nil : (afar == nil ? (task, from) : nil),
+            key: key,
+            startupOverrides: hasOverrides ? ExplicitStartupOverrides(
+                model: validated.model,
+                effort: validated.effort,
+                effortTargetModel: validated.effortTargetModel,
+                expectedGeneration: validated.expectedGeneration
+            ) : nil
+        )
         // (2026-12-17) The person's own message, forwarded: their words as theirs, the task as the coordinator's note.
         let forward = forwarding ? coordinator.flatMap { ProjectForwards.refusal(from: $0, to: nil) == nil ? ProjectForwards.forward(from: $0, note: task) : nil } : nil
         if forwarding, forward == nil {
             guard !task.isEmpty else { return .failure(Refusal(text: "The person's message changed while the thread was starting, so it wasn't started.")) }
         }
-        if let forward {
+        if !hasOverrides, let forward {
             start.firstMessage = (forward.text, AgentPaneChat.forwardedSource)
             start.firstForward = forward.forward
         }
@@ -752,6 +845,29 @@ enum ProjectMCPTools {
         guard let thread = started, let id = ProjectSpaces.threadID(of: thread) else {
             return .failure(Refusal(text: "Aere couldn't start another chat in that window."))
         }
+        var confirmedModel: String? = nil
+        var confirmedEffort: String? = nil
+        if hasOverrides {
+            switch await thread.waitForStartupOverrides() {
+            case .refused(let reason):
+                owner.closeChat(thread, ask: false, reselect: false)
+                AereProjects.removeEmptyThreadScratch(place)
+                return .failure(Refusal(text: reason))
+            case .confirmed(let model, let effort):
+                guard !Task.isCancelled, thread.phase != .closed, !thread.hasFailed else {
+                    owner.closeChat(thread, ask: false, reselect: false)
+                    AereProjects.removeEmptyThreadScratch(place)
+                    return .failure(Refusal(text: "The thread stopped before receiving its task."))
+                }
+                confirmedModel = model
+                confirmedEffort = effort
+            }
+            if let forward {
+                _ = thread.deliver(forward.text, from: AgentPaneChat.forwardedSource, forward: forward.forward)
+            } else if let deferredMessage {
+                _ = thread.deliver(deferredMessage.0, from: deferredMessage.1)
+            }
+        }
         // Before its chip is made (that waits for this turn of the main actor); no title: its first message names it.
         if let title { thread.rename(title) }
         if let coordinator { ProjectMessageGuard.threadStarted(thread.projectKey, by: coordinator, in: space) }
@@ -769,7 +885,7 @@ enum ProjectMCPTools {
         let warnings = [ProjectThreadSafety.sharedSentence(for: place, in: space, thread: thread), stale?.forAgent,
                         AgentRunSlots.shared.isUnderPressure ? shortOnMemory : nil].compactMap { $0 }
         return .success(Started(id: id, agent: choice.displayName, place: where_, chat: thread, forwarded: forward != nil,
-                                warnings: warnings))
+                                warnings: warnings, confirmedModel: confirmedModel, confirmedEffort: confirmedEffort))
     }
 
     /// (2026-12-29) How many threads there are is the coordinator's choice, so it hears when the Mac can't take more at the moment.
@@ -1018,53 +1134,156 @@ enum ProjectMCPTools {
         static func resetForTests() { history = [:] }
     }
 
-    /// Strips control, bidi/format, private-use, unassigned, and surrogate characters, collapses spaces, and caps length.
-    static func sanitizeNotificationText(_ raw: String, limit: Int) -> String {
+    /// Strips control, bidi/format, private-use, unassigned, and surrogate characters, bounds combining marks per
+    /// character and UTF-8 bytes, collapses spaces, and caps length.
+    static func sanitizeNotificationText(_ raw: String, limit: Int, maxUTF8Bytes: Int? = nil) -> String {
         guard limit > 0 else { return "" }
+        let byteLimit = max(0, maxUTF8Bytes ?? (limit * 4))
+        guard byteLimit > 0 else { return "" }
         var out = ""
+        var scanned = 0
+        var combiningRun = 0
+        var hasBase = false
+        var wasTruncated = false
         for scalar in raw.unicodeScalars {
+            scanned += 1
+            if scanned > maxNotifyInputScalars {
+                wasTruncated = true
+                break
+            }
             switch scalar.properties.generalCategory {
             case .format, .privateUse, .unassigned, .surrogate:
                 continue
             case .lineSeparator, .paragraphSeparator:
                 out.append(" ")
+                combiningRun = 0
+                hasBase = false
             case .control:
                 if scalar == "\n" || scalar == "\r" || scalar == "\t" {
                     out.append(" ")
+                    combiningRun = 0
+                    hasBase = false
                 }
+            case .nonspacingMark, .enclosingMark:
+                guard hasBase, combiningRun < maxNotifyCombiningScalarsPerCharacter else { continue }
+                combiningRun += 1
+                out.unicodeScalars.append(scalar)
             default:
+                combiningRun = 0
+                hasBase = !scalar.properties.isWhitespace
                 out.unicodeScalars.append(scalar)
             }
+            if out.utf8.count > byteLimit + 16 {
+                wasTruncated = true
+                break
+            }
         }
-        let collapsed = out.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        guard collapsed.count > limit else { return collapsed }
-        return String(collapsed.prefix(limit - 1)) + "…"
+        var collapsed = out.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        guard !collapsed.isEmpty else { return "" }
+        let ellipsis = "…"
+        let needsTruncation = wasTruncated || collapsed.count > limit || collapsed.utf8.count > byteLimit
+        guard needsTruncation else { return collapsed }
+        if collapsed.count > limit - 1 {
+            collapsed = String(collapsed.prefix(max(0, limit - 1)))
+        }
+        let maxBodyBytes = max(0, byteLimit - ellipsis.utf8.count)
+        while !collapsed.isEmpty && collapsed.utf8.count > maxBodyBytes {
+            collapsed.removeLast()
+        }
+        return collapsed + ellipsis
     }
 
-    /// `notify_person`: sends a macOS notification (respecting mute/DND) and forwards to connected iPhone(s) with a deep-link.
-    /// Always requires permission (never listed in `ProjectCoordinator.safeProjectTools`).
-    static func notifyPerson(from chat: AgentPaneChat, arguments: [String: Any], now: Date = Date()) async -> [String: Any] {
+    /// App-owned approval gate for `notify_person`, bound to the originating chat and final sanitized title+message.
+    /// Defaults to enqueueing an explicit local permission card on `chat` (never auto-approved by `safeProjectTools`).
+    static var requestNotificationApproval: @MainActor (AgentPaneChat, String, String) async -> Bool = { chat, title, message in
+        final class State: @unchecked Sendable {
+            private let lock = NSLock()
+            private var resumed = false
+            private var askID: String?
+            var continuation: CheckedContinuation<Bool, Never>?
+            func setAskID(_ id: String) { lock.withLock { askID = id } }
+            func takeAskID() -> String? { lock.withLock { defer { askID = nil }; return askID } }
+            func finish(_ allowed: Bool) {
+                let cont: CheckedContinuation<Bool, Never>? = lock.withLock {
+                    guard !resumed else { return nil }
+                    resumed = true
+                    askID = nil
+                    defer { continuation = nil }
+                    return continuation
+                }
+                cont?.resume(returning: allowed)
+            }
+        }
+        let state = State()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                state.continuation = continuation
+                if Task.isCancelled {
+                    state.finish(false)
+                    return
+                }
+                guard let id = chat.askToNotify(title: title, message: message, done: { kind in
+                    state.finish(kind == "allow_once")
+                }) else {
+                    state.finish(false)
+                    return
+                }
+                state.setAskID(id)
+                if Task.isCancelled {
+                    chat.withdrawNotificationAsk(id)
+                    state.finish(false)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                if let id = state.takeAskID() { chat.withdrawNotificationAsk(id) }
+                state.finish(false)
+            }
+        }
+    }
+
+    /// `notify_person`: requires explicit app-owned approval bound to `chat` and the final sanitized title+message,
+    /// then sends a macOS notification (respecting mute/DND) and forwards to connected iPhone(s) with a deep-link.
+    static func notifyPerson(from chat: AgentPaneChat, arguments: [String: Any], now: Date? = nil) async -> [String: Any] {
         guard let rawMessage = arguments["message"] as? String else {
             return error("notify_person needs message.")
         }
-        let message = sanitizeNotificationText(rawMessage, limit: maxNotifyMessageCharacters)
+        let message = sanitizeNotificationText(rawMessage, limit: maxNotifyMessageCharacters, maxUTF8Bytes: maxNotifyMessageUTF8Bytes)
         guard !message.isEmpty else {
             return error("notify_person needs a non-empty message.")
         }
         let rawTitle = (arguments["title"] as? String) ?? ""
-        let sanitizedTitle = sanitizeNotificationText(rawTitle, limit: maxNotifyTitleCharacters)
-        let fallbackTitle = sanitizeNotificationText(ProjectSpaces.title(of: chat), limit: maxNotifyTitleCharacters)
+        let sanitizedTitle = sanitizeNotificationText(rawTitle, limit: maxNotifyTitleCharacters, maxUTF8Bytes: maxNotifyTitleUTF8Bytes)
+        let fallbackTitle = sanitizeNotificationText(ProjectSpaces.title(of: chat), limit: maxNotifyTitleCharacters, maxUTF8Bytes: maxNotifyTitleUTF8Bytes)
         let title = !sanitizedTitle.isEmpty ? sanitizedTitle : (!fallbackTitle.isEmpty ? fallbackTitle : chat.choice.displayName)
         if let space = chat.projectSpaceID, ProjectSpaces.isMuted(space) {
             return text("Not sent: notifications are muted for this project.")
         }
-        switch NotifyGuard.check(chat: chat.projectKey, now: now) {
+        let checkTime = now ?? Date()
+        switch NotifyGuard.check(chat: chat.projectKey, now: checkTime) {
         case .rateLimited(let why):
             return error("Not sent: \(why)")
         case .ok:
             break
         }
-        NotifyGuard.record(chat: chat.projectKey, now: now)
+        // Require explicit app-owned approval bound to the originating chat and final sanitized title+message.
+        guard await requestNotificationApproval(chat, title, message), !Task.isCancelled else {
+            return error("Notification denied: the person did not approve sending it.")
+        }
+        guard chat.phase != .closed else {
+            return error("Not sent: the chat closed before delivery.")
+        }
+        if let space = chat.projectSpaceID, ProjectSpaces.isMuted(space) {
+            return text("Not sent: notifications are muted for this project.")
+        }
+        let sendTime = now ?? Date()
+        switch NotifyGuard.check(chat: chat.projectKey, now: sendTime) {
+        case .rateLimited(let why):
+            return error("Not sent: \(why)")
+        case .ok:
+            break
+        }
+        NotifyGuard.record(chat: chat.projectKey, now: sendTime)
         let noteID = "aere.notify.\(chat.projectKey.uuidString)|\(UUID().uuidString.lowercased())"
         AgentAttentionSignals.system.postNote(identifier: noteID, title: title, body: message)
         let forwarded = await RemoteHostAlerts.shared.sendPersonNotification(for: chat, title: title, message: message)

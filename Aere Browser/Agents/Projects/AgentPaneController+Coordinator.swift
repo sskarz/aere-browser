@@ -148,6 +148,7 @@ extension AgentPaneController {
         chat.projectThreadNumber = record.number
         chat.pickedModel = record.pickedModel
         chat.pickedEffort = record.pickedEffort
+        chat.pickedEffortModel = record.pickedEffortModel
         chat.startWith(record.folders ?? [])
         // Its mode is kept with the agent's session. Without one, it starts in a mode that asks, whatever new chats start in.
         if record.sessionID == nil { chat.isBegunElsewhere = true }

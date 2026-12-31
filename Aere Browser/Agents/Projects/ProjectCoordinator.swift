@@ -172,6 +172,8 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var pickedModel: String?
     /// Per-thread effort override (from `start_thread` or the thread's own effort chip); nil: the project's default.
     var pickedEffort: String?
+    /// Exact model ID that `pickedEffort` is bound to (prevents applying across models sharing effort IDs).
+    var pickedEffortModel: String?
     /// The branch of its own copy, on its row in Threads while that copy is there.
     var branch: String?
     /// The folders added to it (`AgentPaneChat.addedFolders`).
@@ -1030,6 +1032,7 @@ enum ProjectCoordinator {
         record.isUnseen = !chat.isCoordinator && !record.resolved && chat.hasUnseenFinish ? true : nil
         record.pickedModel = kept.pickedModel
         record.pickedEffort = kept.pickedEffort
+        record.pickedEffortModel = kept.pickedEffortModel
         record.branch = chat.workplace.branch ?? old?.branch
         record.folders = kept.addedFolders.isEmpty ? nil : kept.addedFolders
         record.realFolders = kept.workplace.realFolders.isEmpty ? nil : kept.workplace.realFolders

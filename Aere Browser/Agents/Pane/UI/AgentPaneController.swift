@@ -1514,8 +1514,7 @@ final class AgentPaneController {
             chat.projectSpaceID = project.spaceID
             if let key = project.key { chat.keepGivenKey(key) }
             chat.isCoordinator = project.isCoordinator
-            chat.pickedModel = project.pickedModel
-            chat.pickedEffort = project.pickedEffort
+            chat.startupOverrides = project.startupOverrides
             chat.startedByCoordinator = project.startedByCoordinator
             chat.threadOrigin = project.origin ?? (project.startedByCoordinator ? .coordinator : .person)
             // (PR 2 review) A thread is numbered when its first message goes (`ProjectSpaces.numberIfNeeded`).
@@ -3980,7 +3979,7 @@ final class AgentPaneController {
         endSetAside(failed)
         if failed.projectSpaceID != nil {
             next.setPickedModel(failed.pickedModel)
-            next.setPickedEffort(failed.pickedEffort)
+            next.setPickedEffort(failed.pickedEffort, forModel: failed.pickedEffortModel)
         }
         next.carryPicks(picks)
         if let mode { next.mustStart(in: mode) }
