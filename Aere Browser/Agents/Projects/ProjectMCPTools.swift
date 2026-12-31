@@ -83,11 +83,17 @@ enum ProjectMCPTools {
     static let askTool = "ask_person"
     static let maxAskChoices = 6
 
-    /// Whether `kind`'s own question tool reaches Aere as a card (checked 2026-12-14): Claude Code's AskUserQuestion
-    /// comes as an ACP form once Aere offers forms. Codex's request_user_input does too, but only in its Plan mode, and
-    /// its request_user_input_async (cards too, 2026-12-22) only with models Codex's own list marks for it;
-    /// OpenCode turns its question tool off over ACP; Antigravity and Copilot send none: those get `ask_person`.
-    static func hasOwnQuestionTool(_ kind: AgentPaneAgentKind) -> Bool { kind == .claude }
+    /// Whether `kind`'s own question tool reaches Aere as a card: Claude Code's AskUserQuestion and Antigravity's
+    /// ask_question come as ACP form elicitations once Aere offers forms (`question_<n>` + `question_<n>_custom` for
+    /// Claude, `q<n>` + `q<n>_other` for Antigravity). Codex uses `item/tool/requestUserInput` in Plan mode and
+    /// `request_user_input_async` (`AgentChatAsked`) on supporting models outside Plan mode. OpenCode 2.6.6 implements
+    /// ACP form elicitation (`<key>_custom`) and Copilot sends none; those keep `ask_person` until live-verified.
+    static func hasOwnQuestionTool(_ kind: AgentPaneAgentKind) -> Bool {
+        switch kind {
+        case .claude, .antigravity, .codex: true
+        case .opencode, .copilot: false
+        }
+    }
 
     static func definitions(for id: AgentSessionID?) -> [[String: Any]] {
         let chat = id.flatMap(ProjectSpaces.chat(withSession:)), isCoordinator = chat?.isCoordinator ?? false
@@ -281,7 +287,7 @@ enum ProjectMCPTools {
         case askTool:
             ("Ask the person a question with a few choices: Aere shows it as a card in your chat and in the project's "
                 + "Needs you list, and the person picks one (or writes their own answer, or skips). Use it only for a "
-                + "decision that is the person's to make. It returns at once, and the person's pick comes as your next message, once this turn has ended. "
+                + "decision that is the person's to make. Keep questions to one short sentence; for artifact choices, name the artifact id (e.g. a2). It returns at once, and the person's pick comes as your next message, once this turn has ended. "
                 + "At most \(AgentPaneChat.maxLocalQuestions) waiting at once.",
              ["question": ["type": "string", "description": "One clear question."],
               "options": ["type": "array", "maxItems": maxAskChoices, "items": ["type": "string"],

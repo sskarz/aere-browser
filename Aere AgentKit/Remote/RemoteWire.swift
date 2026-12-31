@@ -1117,6 +1117,9 @@ nonisolated extension RemoteTool: AgentStepSaid {
 
 /// A question that waits on the person: a permission, or the agent's own question.
 nonisolated public struct RemoteAsk: Codable, Equatable, Sendable, Identifiable {
+    /// Option id sent in `.answer` for "Always allow in this project" (matches `AgentPanePermissionCard`).
+    public static let alwaysInProjectID = "aere.alwaysInProject"
+
     public struct Option: Codable, Equatable, Sendable {
         public var id: String
         public var name: String
@@ -1141,6 +1144,8 @@ nonisolated public struct RemoteAsk: Codable, Equatable, Sendable, Identifiable 
     public var isHere: Bool?
     /// That Aere asks whether the chat may work on this machine (`AgentChatPermissionRequest.machine`).
     public var machine: String?
+    /// True when this permission qualifies for "Always allow in this project" (`ProjectCoordinator.wouldHold`).
+    public var offersAlways: Bool?
 
     public init(id: String, tool: RemoteTool, options: [Option], question: AgentChatQuestion? = nil, form: String? = nil) {
         self.form = form

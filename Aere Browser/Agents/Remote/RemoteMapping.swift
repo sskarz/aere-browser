@@ -131,11 +131,12 @@ enum RemoteOut {
         return tool
     }
 
-    static func ask(_ request: AgentChatPermissionRequest, holdsTurn: Bool = true, folder: String? = nil) -> RemoteAsk {
+    static func ask(_ request: AgentChatPermissionRequest, holdsTurn: Bool = true, folder: String? = nil, offersAlways: Bool = false) -> RemoteAsk {
         var ask = RemoteAsk(id: request.id, tool: tool(request.toolCall), options: request.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
                             question: request.question, form: request.form)
         if !holdsTurn { ask.holdsTurn = false }
         if request.isHeld { ask.isHeld = true }
+        if offersAlways { ask.offersAlways = true }
         ask.machine = request.machine
         ask.tool.input = request.toolCall.input
         if RemoteAskText.isHere(ask.tool.input ?? ask.tool.detail, folder: folder) { ask.isHere = true }

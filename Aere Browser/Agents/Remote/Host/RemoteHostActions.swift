@@ -40,6 +40,9 @@ enum RemoteHostActions {
             // An app from before these cards shows a plain question, which doesn't say what the yes is to (`.approve` is the way).
             if waiting.question?.change != nil, option != AgentChatQuestion.skipID { return changeElsewhere }
             if let option {
+                if option == RemoteAsk.alwaysInProjectID {
+                    return answerAlwaysInProject(requestID: request, in: chat, isPhone: isPhone)
+                }
                 guard let picked = waiting.options.first(where: { $0.id == option }) else { return notWaiting }
                 guard !isPhone || waiting.question != nil || RemotePhoneLimits.mayAnswer(kind: picked.kind) else { return RemotePhoneLimits.onlyOnTheMac }
                 chat.answerPermission(requestID: request, optionID: option)
@@ -67,7 +70,7 @@ enum RemoteHostActions {
                 guard action == RemoteCard.undo, project == chat.projectSpaceID else { return nil }
                 return await ProjectChanges.setUndone(true, record, in: project)
             }
-            return press(card, in: chat, action: action, words: words)
+            return press(card, in: chat, action: action, words: words, isPhone: isPhone)
         case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)
         case .project(_, let change): return isPhone ? await RemoteHostProjects.changeFromPhone(change) : await RemoteHostProjects.change(change)
         case .newChat(_, let chat, let folder, let agent, let text, let setup, let ids, let project):
@@ -324,9 +327,22 @@ enum RemoteHostActions {
 
     // MARK: Aere's cards
 
-    private static func press(_ card: AgentPaneCard, in chat: AgentPaneChat, action: String?, words: [String]?) -> String? {
+    /// Checks and applies "Always allow in this project" for `chat`'s waiting permission request.
+    /// Never downgrades a forbidden request to `allow_once`.
+    static func answerAlwaysInProject(requestID: String, in chat: AgentPaneChat, isPhone: Bool) -> String? {
+        guard let waiting = chat.pendingPermission, waiting.id == requestID,
+              waiting.question == nil, waiting.toolCall.plan == nil,
+              chat.projectSpaceID != nil,
+              ProjectCoordinator.wouldHold(waiting, in: chat),
+              ProjectCoordinator.allowInProject(requestID: requestID, in: chat) else {
+            return isPhone ? RemotePhoneLimits.onlyOnTheMac : notWaiting
+        }
+        return nil
+    }
+
+    private static func press(_ card: AgentPaneCard, in chat: AgentPaneChat, action: String?, words: [String]?, isPhone: Bool = false) -> String? {
         switch card.kind {
-        case .permission(let thread, _, let request, _, _, _, nil):
+        case .permission(let thread, _, let request, _, _, let offersAlways, nil):
             let answer: ProjectCoordinator.Answer? = switch action {
             case "allowOnce": .allowOnce
             case "allowAlways": .alwaysInProject
@@ -334,6 +350,19 @@ enum RemoteHostActions {
             default: nil
             }
             guard let answer else { return nil }
+            if answer == .alwaysInProject {
+                guard offersAlways,
+                      case .live(let target) = RemoteHostChats.find(thread),
+                      target.projectSpaceID != nil,
+                      target.projectSpaceID == chat.projectSpaceID else {
+                    return isPhone ? RemotePhoneLimits.onlyOnTheMac
+                        : "That question can't be answered that way from here. Open its thread and answer it there."
+                }
+                if let problem = answerAlwaysInProject(requestID: request, in: target, isPhone: isPhone) {
+                    return isPhone ? problem : "That question can't be answered that way from here. Open its thread and answer it there."
+                }
+                return nil
+            }
             return ProjectCoordinator.answer(answer, thread: thread, requestID: request) ? nil
                 : "That question can't be answered that way from here. Open its thread and answer it there."
         case .question(let thread, _, let request, _, nil):

@@ -535,4 +535,35 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(chatSource.components(separatedBy: "Self.keepWorkingFolder(for: cwd, workplace:").count - 1, 2)
         XCTAssertTrue(tidySource.contains("launcher.mcpServer(for: session.id, of: client, kind: run.kind)"))
     }
+
+    /// Claude, Antigravity, and Codex use native question routing and do not receive a competing `ask_person` tool.
+    /// OpenCode and Copilot retain `ask_person` until live-verified over ACP.
+    func testHasOwnQuestionToolMatchesNativeRouting() {
+        XCTAssertTrue(ProjectMCPTools.hasOwnQuestionTool(.claude))
+        XCTAssertTrue(ProjectMCPTools.hasOwnQuestionTool(.antigravity))
+        XCTAssertTrue(ProjectMCPTools.hasOwnQuestionTool(.codex))
+        XCTAssertFalse(ProjectMCPTools.hasOwnQuestionTool(.opencode))
+        XCTAssertFalse(ProjectMCPTools.hasOwnQuestionTool(.copilot))
+
+        let project = UUID()
+        let folder = FileManager.default.temporaryDirectory
+        for kind in AgentPaneAgentKind.allCases {
+            let choice = AgentPaneAgentChoice(kind: kind, displayName: kind.rawValue, isAvailable: true, unavailableReason: nil, models: [])
+            for isCoordinator in [true, false] {
+                let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+                chat.projectSpaceID = project
+                chat.isCoordinator = isCoordinator
+                let offered = ProjectMCPTools.names(of: chat)
+                let expectsAsk = (kind == .opencode || kind == .copilot)
+                XCTAssertEqual(offered.contains(ProjectMCPTools.askTool), expectsAsk, "\(kind.rawValue) coordinator=\(isCoordinator)")
+            }
+        }
+
+        // Concise question guidance lives in ProjectSkill and ask_person tool description.
+        XCTAssertTrue(ProjectSkill.text.contains("one short sentence"))
+        XCTAssertTrue(ProjectSkill.text.contains("name the artifact id"))
+        let askDescription = ProjectMCPTools.definition(ProjectMCPTools.askTool)["description"] as? String ?? ""
+        XCTAssertTrue(askDescription.contains("one short sentence"))
+        XCTAssertTrue(askDescription.contains("name the artifact id"))
+    }
 }

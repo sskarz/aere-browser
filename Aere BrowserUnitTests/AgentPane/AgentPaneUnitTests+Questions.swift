@@ -322,4 +322,154 @@ extension AgentPaneUnitTests {
         XCTAssertFalse(AgentChatQuestion.hidesText("Fix it.\nThen test.\t👩‍💻"))
         XCTAssertFalse(AgentChatQuestion.hidesText("\u{200F}שלום and co\u{00AD}operate"), "marks and soft hyphens are ordinary text")
     }
+
+    /// Antigravity 1.5.22 `ask_question` sends `qN` select fields paired with optional `qN_other` free-text fields.
+    func testAntigravityElicitationPairsQNOtherAndRoundTrips() throws {
+        let params: [String: Any] = [
+            "mode": "form",
+            "message": "The agent has 2 questions.",
+            "requestedSchema": [
+                "type": "object",
+                "properties": [
+                    "q1": [
+                        "type": "string",
+                        "title": "Which color?",
+                        "oneOf": [["const": "1", "title": "Red"], ["const": "2", "title": "Blue"]],
+                    ],
+                    "q1_other": [
+                        "type": "string",
+                        "title": "Other",
+                        "description": "Optional free-form answer to: Which color?",
+                    ],
+                    "q2": [
+                        "type": "array",
+                        "title": "Which extras?",
+                        "items": ["anyOf": [["const": "1", "title": "Tests"], ["const": "2", "title": "Docs"]]],
+                    ],
+                    "q2_other": [
+                        "type": "string",
+                        "title": "Other",
+                        "description": "Optional free-form answer to: Which extras?",
+                    ],
+                ],
+            ],
+        ]
+        let fields = try XCTUnwrap(AgentChatQuestionForms.fields(fromElicitation: params))
+        XCTAssertEqual(fields.map(\.key), ["q1", "q2"], "qN_other companions must be paired, not asked separately")
+        XCTAssertEqual(fields.map(\.otherKey), ["q1_other", "q2_other"])
+        XCTAssertFalse(fields[0].question.multiSelect)
+        XCTAssertTrue(fields[0].question.allowsOther)
+        XCTAssertEqual(fields[0].question.options.map(\.label), ["Red", "Blue"])
+        XCTAssertEqual(fields[0].question.position?.index, 0)
+        XCTAssertEqual(fields[0].question.position?.count, 2)
+        XCTAssertTrue(fields[1].question.multiSelect)
+        XCTAssertTrue(fields[1].question.allowsOther)
+        XCTAssertEqual(fields[1].question.options.map(\.label), ["Tests", "Docs"])
+        XCTAssertEqual(fields[1].question.position?.index, 1)
+        XCTAssertEqual(fields[1].question.position?.count, 2)
+
+        // Pick option on q1 + options and free-text on q2.
+        let mixed = AgentChatQuestionForms.elicitationResult(fields, answers: [["Red"], ["Tests", "Docs", "custom"]], cancelled: false)
+        XCTAssertEqual(mixed["action"] as? String, "accept")
+        let mixedContent = try XCTUnwrap(mixed["content"] as? [String: Any])
+        XCTAssertEqual(mixedContent["q1"] as? String, "1")
+        XCTAssertNil(mixedContent["q1_other"])
+        XCTAssertEqual(mixedContent["q2"] as? [String], ["1", "2"])
+        XCTAssertEqual(mixedContent["q2_other"] as? String, "custom")
+
+        // Free-text only on single-select q1 routes to q1_other.
+        let customOnly = AgentChatQuestionForms.elicitationResult(fields, answers: [["Purple"], ["Tests"]], cancelled: false)
+        XCTAssertEqual(customOnly["action"] as? String, "accept")
+        let customContent = try XCTUnwrap(customOnly["content"] as? [String: Any])
+        XCTAssertNil(customContent["q1"])
+        XCTAssertEqual(customContent["q1_other"] as? String, "Purple")
+        XCTAssertEqual(customContent["q2"] as? [String], ["1"])
+        XCTAssertNil(customContent["q2_other"])
+
+        // Skip all declines; cancel cancels.
+        XCTAssertEqual(AgentChatQuestionForms.elicitationResult(fields, answers: [nil, nil], cancelled: false)["action"] as? String, "decline")
+        XCTAssertEqual(AgentChatQuestionForms.elicitationResult(fields, answers: [["Red"], nil], cancelled: true)["action"] as? String, "cancel")
+
+        // Required q1_other stays a standalone required text field.
+        let reqOther: [String: Any] = [
+            "mode": "form",
+            "message": "Pick",
+            "requestedSchema": [
+                "type": "object",
+                "required": ["q1_other"],
+                "properties": [
+                    "q1": ["type": "string", "title": "Color", "oneOf": [["const": "1", "title": "Red"]]],
+                    "q1_other": ["type": "string", "title": "Required note"],
+                ],
+            ],
+        ]
+        let reqFields = try XCTUnwrap(AgentChatQuestionForms.fields(fromElicitation: reqOther))
+        XCTAssertEqual(reqFields.map(\.key), ["q1", "q1_other"])
+        XCTAssertNil(reqFields[0].otherKey)
+        XCTAssertTrue(reqFields[1].isRequired)
+
+        // Plain text field does not swallow a sibling `_other` field.
+        let textPair: [String: Any] = [
+            "mode": "form",
+            "message": "Notes",
+            "requestedSchema": [
+                "type": "object",
+                "properties": [
+                    "note": ["type": "string", "title": "Note"],
+                    "note_other": ["type": "string", "title": "Other note"],
+                ],
+            ],
+        ]
+        let textFields = try XCTUnwrap(AgentChatQuestionForms.fields(fromElicitation: textPair))
+        XCTAssertEqual(textFields.map(\.key), ["note", "note_other"])
+
+        // Password or writeOnly `_other` field is never swallowed as a companion.
+        let secretOther: [String: Any] = [
+            "mode": "form",
+            "message": "Auth",
+            "requestedSchema": [
+                "type": "object",
+                "properties": [
+                    "q1": ["type": "string", "title": "Mode", "oneOf": [["const": "1", "title": "Token"]]],
+                    "q1_other": ["type": "string", "title": "Token", "format": "password"],
+                ],
+            ],
+        ]
+        let secretFields = try XCTUnwrap(AgentChatQuestionForms.fields(fromElicitation: secretOther))
+        XCTAssertEqual(secretFields.map(\.key), ["q1", "q1_other"])
+        XCTAssertNil(secretFields[0].otherKey)
+        XCTAssertTrue(secretFields[1].question.isSecret)
+
+        // Lone choice field + companion counts as 1 question when falling back to form message.
+        let lone: [String: Any] = [
+            "mode": "form",
+            "message": "Which fruit?",
+            "requestedSchema": [
+                "type": "object",
+                "properties": [
+                    "q1": ["type": "string", "oneOf": [["const": "a", "title": "Apple"], ["const": "m", "title": "Mango"]]],
+                    "q1_other": ["type": "string", "title": "Other"],
+                ],
+            ],
+        ]
+        let loneFields = try XCTUnwrap(AgentChatQuestionForms.fields(fromElicitation: lone))
+        XCTAssertEqual(loneFields.count, 1)
+        XCTAssertEqual(loneFields[0].question.text, "Which fruit?")
+        XCTAssertEqual(loneFields[0].otherKey, "q1_other")
+        XCTAssertTrue(loneFields[0].question.allowsOther)
+
+        // Hidden characters in q1 still decline the entire form.
+        let hidden: [String: Any] = [
+            "mode": "form",
+            "message": "Pick",
+            "requestedSchema": [
+                "type": "object",
+                "properties": [
+                    "q1": ["type": "string", "title": "Pick\u{202E}one", "oneOf": [["const": "1", "title": "Red"]]],
+                    "q1_other": ["type": "string", "title": "Other"],
+                ],
+            ],
+        ]
+        XCTAssertNil(AgentChatQuestionForms.fields(fromElicitation: hidden))
+    }
 }
