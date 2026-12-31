@@ -42,7 +42,7 @@ final class PhoneSignInTests: XCTestCase {
     }
 
     private func asks(_ mac: FakeMac) -> [RemoteSignInAsk] { mac.requests.compactMap { if case .signIn(_, _, let ask) = $0 { ask } else { nil } } }
-    private func messages(_ mac: FakeMac) -> [String] { mac.requests.compactMap { if case .send(_, _, _, let text, _, _, _) = $0 { text } else { nil } } }
+    private func messages(_ mac: FakeMac) -> [String] { mac.requests.compactMap { if case .send(_, _, _, let text, _, _, _, _) = $0 { text } else { nil } } }
 
     @MainActor func testAMessageWaitsForTheSignInAndThenGoes() async throws {
         let mac = FakeMac(), link = known(mac, offers: [claude])
@@ -655,7 +655,7 @@ final class PhoneSignInTests: XCTestCase {
         XCTAssertEqual(messages(mac), [])
         link.send("Go on", project: project, chat: chat)
         await wait("to its own") { self.messages(mac) == ["Go on"] }
-        XCTAssertTrue(mac.requests.allSatisfy { if case .send(_, _, _, _, _, let to, _) = $0 { to == nil } else { true } })
+        XCTAssertTrue(mac.requests.allSatisfy { if case .send(_, _, _, _, _, let to, _, _) = $0 { to == nil } else { true } })
         link.sleep()
     }
 

@@ -1,0 +1,374 @@
+//
+//  Beta60UXUnitTests.swift
+//  Aere BrowserUnitTests
+//
+//  Unit tests for Beta 60 UX/parity items:
+//  - a5 Phase 1: RemoteChatView.queueRows + AgentPaneQueueView canEdit gating
+//  - a6 Option A: AgentMessageReply metadata, persistence, RemoteOut/RemoteIn round-trip, composer reply bar
+//  - a8 Option A: PermissionHistory Whisper Fold Line grouping & leaving active pending cards untouched
+//
+
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import XCTest
+
+@MainActor
+final class Beta60UXUnitTests: AereUnitTestCase {
+    // MARK: - a5 Phase 1: Remote Mac queued messages
+
+    func testRemoteQueueRowsMapsHeldHandedOverAndSending() {
+        var state = RemoteChatState(title: "Test", agent: "claude", agentName: "Claude Code", status: "working", turnSeconds: 12,
+                                    waiting: ["First held", "Already handed over", "Truncated or local files"])
+        let fileID = UUID()
+        state.held = [
+            RemoteHeld(id: 11, hasMore: nil, files: [fileID]),
+            nil,
+            RemoteHeld(id: 13, hasMore: true, files: nil),
+        ]
+        let built = RemoteChatView.queueRows(for: state, sending: [(UUID(), "Just pressed send")])
+        XCTAssertEqual(built.rows.count, 4)
+
+        XCTAssertEqual(built.rows[0].id, 11)
+        XCTAssertEqual(built.rows[0].tag, "Queued")
+        XCTAssertEqual(built.rows[0].files, 1)
+        XCTAssertTrue(built.rows[0].held)
+        XCTAssertTrue(built.rows[0].canEdit)
+        XCTAssertEqual(built.held[11]?.text, "First held")
+
+        XCTAssertEqual(built.rows[1].tag, "Sent · Claude Code reads it next")
+        XCTAssertFalse(built.rows[1].held)
+        XCTAssertNil(built.held[built.rows[1].id])
+
+        XCTAssertEqual(built.rows[2].id, 13)
+        XCTAssertTrue(built.rows[2].held)
+        XCTAssertFalse(built.rows[2].canEdit, "hasMore hides Edit so truncated/local-only context isn't lost")
+
+        XCTAssertEqual(built.rows[3].tag, "Sending…")
+        XCTAssertFalse(built.rows[3].held)
+    }
+
+    func testRemoteQueueRowsHandlesOlderHostWithoutHeldArray() {
+        let state = RemoteChatState(title: "Old", agent: "codex", agentName: "Codex", status: "working", turnSeconds: 5,
+                                    waiting: ["Waiting message"])
+        let built = RemoteChatView.queueRows(for: state, sending: [])
+        XCTAssertEqual(built.rows.count, 1)
+        XCTAssertEqual(built.rows[0].tag, "Queued")
+        XCTAssertFalse(built.rows[0].held)
+        XCTAssertTrue(built.held.isEmpty)
+    }
+
+    // MARK: - a6 Option A: Reply to Specific Message
+
+    func testReplyMetadataRoundTripsWireAndStore() throws {
+        let reply = AgentMessageReply(messageID: 42, speaker: "Claude Code", excerpt: "First line\n\nSecond line with   spaces")
+        XCTAssertEqual(reply.excerpt, "First line Second line with spaces")
+
+        var localEntry = AgentPaneEntry(id: 43, kind: .user(text: "Sounds good", context: nil))
+        localEntry.replyTo = reply
+
+        let wire = RemoteOut.entry(localEntry)
+        XCTAssertEqual(wire.replyTo, reply)
+        let decodedWire = try JSONDecoder().decode(RemoteEntry.self, from: JSONEncoder().encode(wire))
+        XCTAssertEqual(decodedWire.replyTo, reply)
+        let roundTripped = RemoteIn.entry(decodedWire)
+        XCTAssertEqual(roundTripped.replyTo, reply)
+
+        let targetEntry = AgentPaneEntry(id: 42, kind: .agent(text: "First line\n\nSecond line with   spaces"))
+        let stored = ProjectChatStore.stored([targetEntry, localEntry])
+        let expectedStoredReply = AgentMessageReply(messageID: 0, speaker: reply.speaker, excerpt: reply.excerpt)
+        XCTAssertEqual(stored.count, 2)
+        XCTAssertEqual(stored[1].replyTo, expectedStoredReply)
+        let restored = ProjectChatStore.kinds(stored)
+        XCTAssertEqual(restored[1].replyTo, expectedStoredReply)
+        XCTAssertEqual(ProjectChatStore.stored([localEntry]).first?.replyTo?.messageID, AgentMessageReply.discardedMessageID)
+    }
+
+    func testReplyFormattedMessageIsIdempotentAndStripsForDisplay() {
+        let reply = AgentMessageReply(messageID: 5, speaker: "Codex", excerpt: "Let's keep the helper small")
+        let formatted = reply.formattedMessage("Agreed, let's ship it.")
+        XCTAssertEqual(formatted, "Replying to Codex:\n> Let's keep the helper small\n\nAgreed, let's ship it.")
+        XCTAssertEqual(reply.formattedMessage(formatted), formatted, "must never double-prefix")
+        XCTAssertEqual(reply.displayText(from: formatted), "Agreed, let's ship it.")
+        XCTAssertEqual(reply.displayText(from: "Unrelated text"), "Unrelated text")
+    }
+
+    func testComposerReplyBarChangesHeightAndClears() {
+        let composer = AgentPaneComposerView(frame: NSRect(x: 0, y: 0, width: 480, height: 120))
+        let baseHeight = composer.height(forWidth: 480)
+        XCTAssertTrue(composer.replyBar.isHidden)
+        XCTAssertFalse(composer.hasContent)
+
+        composer.replyTo = AgentMessageReply(messageID: 9, speaker: "You", excerpt: "Check the footer spacing")
+        XCTAssertFalse(composer.replyBar.isHidden)
+        XCTAssertTrue(composer.hasContent)
+        XCTAssertGreaterThan(composer.height(forWidth: 480), baseHeight)
+
+        var cleared = false
+        composer.onClearReply = { cleared = true }
+        composer.replyBar.clearButton.performClick(nil)
+        XCTAssertTrue(cleared)
+    }
+
+    // MARK: - a8 Option A: Whisper Fold Line for resolved permission history
+
+    func testTranscriptFoldsConsecutiveResolvedPermissionsAndKeepsPendingCard() {
+        let thread = UUID()
+        func permEntry(_ id: Int, tool: String, answer: String?) -> AgentPaneEntry {
+            let card = AgentPaneCard(kind: .permission(thread: thread, threadTitle: "t1", requestID: "req-\(id)",
+                                                       tool: tool, toolKind: "execute", offersAlways: false, answer: answer))
+            return AgentPaneEntry(id: id, kind: .card(card))
+        }
+        let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 640, height: 800))
+        transcript.reload([
+            permEntry(1, tool: "git status", answer: "Allowed once"),
+            permEntry(2, tool: "swift test", answer: "Always allowed in this project"),
+            AgentPaneEntry(id: 3, kind: .notice(text: "Allowed once: ls", isProblem: false)),
+            AgentPaneEntry(id: 4, kind: .agent(text: "All checks passed.")),
+            permEntry(5, tool: "rm -rf build", answer: "Denied"),
+            permEntry(6, tool: "git push", answer: nil),
+        ])
+
+        let permRows = transcript.permissionHistoryRows
+        XCTAssertEqual(permRows.count, 4, "3 allowed + 1 denied resolved rows; pending row 6 stays an AgentPaneCardRow")
+        XCTAssertFalse(permRows[0].isFoldedIntoGroup)
+        XCTAssertEqual(permRows[0].group.count, 3)
+        XCTAssertTrue(permRows[1].isFoldedIntoGroup)
+        XCTAssertTrue(permRows[2].isFoldedIntoGroup)
+        XCTAssertEqual(PermissionHistory.summaryLine(for: permRows[0].group), "Allowed 3 actions")
+
+        XCTAssertFalse(permRows[3].isFoldedIntoGroup)
+        XCTAssertEqual(permRows[3].group.count, 1)
+        XCTAssertTrue(PermissionHistory.hasDenial(in: permRows[3].group))
+        XCTAssertEqual(PermissionHistory.summaryLine(for: permRows[3].group), "Denied bash · rm -rf build")
+
+        XCTAssertEqual(transcript.cardRows.count, 1, "active pending permission card must remain untouched")
+    }
+
+    func testPermissionHistoryRowHeightIsWhisperCompactWhenCollapsed() {
+        let entry = AgentPaneEntry(id: 1, kind: .notice(text: "Allowed once: git status", isProblem: false))
+        let row = AgentPanePermissionHistoryRow(entry: entry)
+        XCTAssertFalse(row.isExpanded)
+        let collapsed = row.height(forWidth: 600)
+        XCTAssertEqual(collapsed, AgentPanePermissionHistoryRow.lineHeight)
+        row.setExpanded(true)
+        XCTAssertTrue(row.isExpanded)
+        XCTAssertGreaterThan(row.height(forWidth: 600), collapsed)
+    }
+
+    // MARK: - PR 535 Review Regression Tests
+
+    func testRemoteQueueEditDelayedAckRestoresToOriginDraftWithoutStealingFocus() {
+        let macA = UUID(), macB = UUID(), chatA = UUID(), chatB = UUID(), project = UUID()
+        var drafts: [String: String] = [:]
+
+        // User navigated to chat B on the same Mac before chat A's take-back ack arrived.
+        let awayResult = RemoteChatView.applyTakenBackQueueText(
+            "From chat A",
+            originMachine: macA,
+            originChat: chatA,
+            sameLink: true,
+            currentPlace: RemoteChatView.Place(machine: macA, project: project, chat: chatB, isCoordinator: false),
+            currentText: "Typing in B",
+            drafts: &drafts
+        )
+        XCTAssertNil(awayResult.updatedCurrentText, "must not overwrite visible chat B's composer")
+        XCTAssertFalse(awayResult.shouldFocus, "must not steal focus while viewing chat B")
+        XCTAssertEqual(drafts[RemoteChatView.draftKey(machine: macA, id: chatA)], "From chat A")
+
+        // User switched to a different Mac entirely (same UUID would still be isolated by machine key).
+        let otherMacResult = RemoteChatView.applyTakenBackQueueText(
+            "Earlier from A",
+            originMachine: macA,
+            originChat: chatA,
+            sameLink: false,
+            currentPlace: RemoteChatView.Place(machine: macB, project: project, chat: chatA, isCoordinator: false),
+            currentText: "Mac B draft",
+            drafts: &drafts
+        )
+        XCTAssertNil(otherMacResult.updatedCurrentText)
+        XCTAssertFalse(otherMacResult.shouldFocus)
+        XCTAssertEqual(drafts[RemoteChatView.draftKey(machine: macA, id: chatA)], "Earlier from A\nFrom chat A")
+
+        // Still viewing the exact same machine, chat, and link: prepend directly and focus.
+        let sameResult = RemoteChatView.applyTakenBackQueueText(
+            "Queued line",
+            originMachine: macA,
+            originChat: chatA,
+            sameLink: true,
+            currentPlace: RemoteChatView.Place(machine: macA, project: project, chat: chatA, isCoordinator: false),
+            currentText: "Newer draft",
+            drafts: &drafts
+        )
+        XCTAssertEqual(sameResult.updatedCurrentText, "Queued line\nNewer draft")
+        XCTAssertTrue(sameResult.shouldFocus)
+    }
+
+    func testRemoteQueueRowsDisablesEditWhenPreviewIsClipped() {
+        let clipped = String(repeating: "a", count: RemoteWire.maxToolCharacters) + RemoteWire.clippedSuffix
+        var state = RemoteChatState(title: "Test", agent: "claude", agentName: "Claude Code", status: "working", turnSeconds: 5,
+                                    waiting: [clipped])
+        // Even if an older host left `hasMore == nil`, the clipped suffix must disable Edit.
+        state.held = [RemoteHeld(id: 21, hasMore: nil, files: nil)]
+        let built = RemoteChatView.queueRows(for: state, sending: [])
+        XCTAssertEqual(built.rows.count, 1)
+        XCTAssertTrue(built.rows[0].held)
+        XCTAssertFalse(built.rows[0].canEdit)
+    }
+
+    func testStoredAndRestoredRepliesRemapAfterTrimAndDisableDiscardedTargets() {
+        let eOld = AgentPaneEntry(id: 99, kind: .user(text: "Oldest message", context: nil))
+        let e0 = AgentPaneEntry(id: 100, kind: .user(text: "Very old message", context: nil))
+        let e1 = AgentPaneEntry(id: 101, kind: .agent(text: "Surviving target"))
+        var e2 = AgentPaneEntry(id: 102, kind: .user(text: "Replies to surviving", context: nil))
+        e2.replyTo = AgentMessageReply(messageID: 101, speaker: "Claude Code", excerpt: "Surviving target")
+        var e3 = AgentPaneEntry(id: 103, kind: .user(text: "Replies to trimmed away", context: nil))
+        e3.replyTo = AgentMessageReply(messageID: 100, speaker: "You", excerpt: "Very old message")
+
+        // Limit 4 with 5 entries puts the trimmed notice at index 0, drops eOld/e0, and shifts e1 -> 1, e2 -> 2, e3 -> 3.
+        let stored = ProjectChatStore.stored([eOld, e0, e1, e2, e3], limit: 4)
+        XCTAssertEqual(stored.count, 4)
+        XCTAssertEqual(stored[0].type, "notice")
+        XCTAssertEqual(stored[2].replyTo?.messageID, 1, "surviving target must remap to new stored index")
+        XCTAssertEqual(stored[3].replyTo?.messageID, AgentMessageReply.discardedMessageID, "discarded target must become non-navigable")
+
+        let restored = ProjectChatStore.kinds(stored)
+        XCTAssertEqual(restored[2].replyTo?.isNavigable, true)
+        XCTAssertEqual(restored[3].replyTo?.isNavigable, false)
+
+        let deadChip = AgentPaneQuoteChipView(reply: restored[3].replyTo!, identifier: "aere.test.deadQuote")
+        XCTAssertEqual(deadChip.accessibilityRole(), .group)
+        XCTAssertFalse(deadChip.accessibilityPerformPress())
+    }
+
+    func testQueuedBatchNeverCollapsesDistinctQuotedReplies() {
+        let r1 = AgentMessageReply(messageID: 1, speaker: "Claude Code", excerpt: "First")
+        let r2 = AgentMessageReply(messageID: 2, speaker: "Claude Code", excerpt: "Second")
+        var q = AgentPaneMessageQueue()
+        q.add("plain 1", files: [], delivery: .afterTurn)
+        q.add("plain 2", files: [], delivery: .afterTurn)
+        q.add("reply 1", files: [], delivery: .afterTurn, replyTo: r1)
+        q.add("reply 2", files: [], delivery: .afterTurn, replyTo: r2)
+
+        let b1 = AgentPaneMessageQueue.nextBatch(from: q.items, sendsTogether: true, isResting: false)
+        XCTAssertEqual(b1.map(\.text), ["plain 1", "plain 2"], "contiguous unquoted items batch cleanly")
+
+        let rest1 = Array(q.items.dropFirst(b1.count))
+        let b2 = AgentPaneMessageQueue.nextBatch(from: rest1, sendsTogether: true, isResting: false)
+        XCTAssertEqual(b2.map(\.text), ["reply 1"], "quoted reply delivers standalone")
+        XCTAssertEqual(b2.first?.replyTo, r1)
+
+        let rest2 = Array(rest1.dropFirst(b2.count))
+        let b3 = AgentPaneMessageQueue.nextBatch(from: rest2, sendsTogether: true, isResting: false)
+        XCTAssertEqual(b3.map(\.text), ["reply 2"], "second quoted reply delivers separately with its own quote")
+        XCTAssertEqual(b3.first?.replyTo, r2)
+    }
+
+    func testConsecutiveDenialsStayIndividuallyVisibleAndAuditTextIsUnclipped() {
+        let thread = UUID()
+        let longDenied = "python3 scripts/deploy.py --env staging --flag " + String(repeating: "--extra-option ", count: 14) + "--confirm"
+        func permEntry(_ id: Int, tool: String, answer: String) -> AgentPaneEntry {
+            let card = AgentPaneCard(kind: .permission(thread: thread, threadTitle: "t2", requestID: "req-\(id)",
+                                                       tool: tool, toolKind: "execute", offersAlways: false, answer: answer))
+            return AgentPaneEntry(id: id, kind: .card(card))
+        }
+        let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 640, height: 800))
+        transcript.reload([
+            permEntry(1, tool: "git status", answer: "Allowed once"),
+            permEntry(2, tool: "git diff", answer: "Allowed once"),
+            permEntry(3, tool: longDenied, answer: "Denied"),
+            permEntry(4, tool: "ls", answer: "Allowed once"),
+        ])
+
+        let visible = transcript.permissionHistoryRows.filter { !$0.isFoldedIntoGroup }
+        XCTAssertEqual(visible.count, 3, "approvals fold together while the denial stays individually visible")
+        XCTAssertEqual(PermissionHistory.summaryLine(for: visible[0].group), "Allowed 2 actions")
+        XCTAssertTrue(PermissionHistory.hasDenial(in: visible[1].group))
+        XCTAssertEqual(visible[1].group.count, 1)
+        XCTAssertTrue(visible[1].group[0].detailLine.contains("--confirm"), "expanded audit view must keep full unclipped action")
+        XCTAssertEqual(PermissionHistory.summaryLine(for: visible[2].group), "Allowed bash · ls")
+    }
+
+    func testDiskLoadRemapsRepliesAcrossMergedFragmentsAndDroppedRows() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("beta60-reply-load-\(UUID().uuidString)", isDirectory: true)
+        ProjectChatStore.folderOverride = folder
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectChatStore.flushNow()
+                ProjectChatStore.resetForTests()
+                ProjectChatStore.folderOverride = nil
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        var record = ProjectChatRecord(key: UUID(), projectID: UUID(), role: .thread, kind: .opencode, updatedAt: Date())
+        record.entries = [
+            .init(type: "user", text: "Question"),                                   // 0
+            .init(type: "agent", text: "off"),                                       // 1 (fragment 1)
+            .init(type: "activity", text: "Thought 1 s"),                            // 2 (dropped by mended)
+            .init(type: "agent", text: "er"),                                        // 3 (fragment 2 -> merges into 1)
+            .init(type: "activity", text: "Thought 1 s"),                            // 4 (dropped by mended)
+            .init(type: "agent", text: " a"),                                        // 5 (fragment 3 -> merges into 1)
+            .init(type: "activity", text: "Thought 1 s"),                            // 6 (dropped by mended)
+            .init(type: "agent", text: " b"),                                        // 7 (fragment 4 -> merges into 1)
+            .init(type: "activity", text: ""),                                       // 8 (dropped by kinds)
+            .init(type: "user", text: "Follow up"),                                  // 9 (later surviving row)
+            .init(type: "user", text: "Quote fragment 2",
+                  replyTo: AgentMessageReply(messageID: 3, speaker: "OpenCode", excerpt: "er")),
+            .init(type: "user", text: "Quote later row",
+                  replyTo: AgentMessageReply(messageID: 9, speaker: "You", excerpt: "Follow up")),
+            .init(type: "user", text: "Quote dropped thought",
+                  replyTo: AgentMessageReply(messageID: 2, speaker: "OpenCode", excerpt: "Thought 1 s")),
+            .init(type: "user", text: "Quote dropped empty activity",
+                  replyTo: AgentMessageReply(messageID: 8, speaker: "OpenCode", excerpt: "Empty")),
+        ]
+        ProjectChatStore.save(record)
+        await ProjectChatStore.flush()
+        ProjectChatStore.loadNow()
+
+        let loaded = try XCTUnwrap(ProjectChatStore.record(record.key))
+        XCTAssertEqual(loaded.entries.count, 8)
+        XCTAssertEqual(loaded.entries[1].text, "offer a b")
+        XCTAssertEqual(loaded.entries[4].replyTo?.messageID, 1, "fragment 2 quote resolves to merged answer")
+        XCTAssertEqual(loaded.entries[5].replyTo?.messageID, 3, "later-row quote tracks shift from dropped thoughts")
+        XCTAssertEqual(loaded.entries[6].replyTo?.messageID, AgentMessageReply.discardedMessageID)
+        XCTAssertEqual(loaded.entries[6].replyTo?.speaker, "OpenCode")
+        XCTAssertEqual(loaded.entries[6].replyTo?.excerpt, "Thought 1 s")
+
+        let restored = ProjectChatStore.kinds(loaded.entries)
+        XCTAssertEqual(restored.count, 7)
+        if case .user(let text, _) = restored[2].kind {
+            XCTAssertEqual(text, "Follow up")
+        } else {
+            XCTFail("expected Follow up at restored index 2")
+        }
+        XCTAssertEqual(restored[3].replyTo?.messageID, 1, "fragment 2 quote still resolves to merged answer after kinds()")
+        XCTAssertEqual(restored[3].replyTo?.isNavigable, true)
+        XCTAssertEqual(restored[4].replyTo?.messageID, 2, "later-row quote remaps past empty activity dropped by kinds()")
+        XCTAssertEqual(restored[4].replyTo?.isNavigable, true)
+        XCTAssertEqual(restored[5].replyTo?.messageID, AgentMessageReply.discardedMessageID)
+        XCTAssertEqual(restored[5].replyTo?.isNavigable, false)
+        XCTAssertEqual(restored[6].replyTo?.messageID, AgentMessageReply.discardedMessageID)
+        XCTAssertEqual(restored[6].replyTo?.isNavigable, false)
+        XCTAssertEqual(restored[6].replyTo?.speaker, "OpenCode")
+        XCTAssertEqual(restored[6].replyTo?.excerpt, "Empty")
+    }
+
+    func testExpandedPermissionHistoryWrapsLongDecisionBadgeWithoutClipping() throws {
+        let card = AgentPaneCard(kind: .permission(thread: UUID(), threadTitle: "t1", requestID: "req-wrap",
+                                                   tool: "git status", toolKind: "execute", offersAlways: true,
+                                                   answer: "Always allowed in this project"))
+        let row = AgentPanePermissionHistoryRow(entry: AgentPaneEntry(id: 1, kind: .card(card)))
+        row.setExpanded(true)
+        let narrowWidth: CGFloat = 220
+        let totalHeight = row.height(forWidth: narrowWidth)
+        row.frame = NSRect(x: 0, y: 0, width: narrowWidth, height: totalHeight)
+        row.layoutSubtreeIfNeeded()
+
+        let badge = try XCTUnwrap(row.detailBadges.first)
+        let neededBadgeHeight = AgentPaneRowView.textHeight(badge, width: badge.frame.width)
+        XCTAssertGreaterThan(neededBadgeHeight, row.style.room(16), "long decision wraps onto multiple lines at narrow width")
+        XCTAssertGreaterThanOrEqual(badge.frame.height, neededBadgeHeight, "decision badge frame must fit full wrapped text")
+        XCTAssertGreaterThanOrEqual(totalHeight, row.style.room(AgentPanePermissionHistoryRow.lineHeight) + 4 + neededBadgeHeight)
+    }
+}

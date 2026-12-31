@@ -9,6 +9,7 @@ import AereAgentKit
 import AerePhoneKit
 import Foundation
 import SwiftUI
+import UIKit
 
 struct EntryView: View {
     let entry: RemoteEntry
@@ -20,10 +21,43 @@ struct EntryView: View {
     /// The steps under way: the line at the end of the chat says them.
     var isLive = false
     private let app = AppModel.shared
+    @Environment(\.onReply) private var onReply
+    @Environment(\.highlightedEntryID) private var highlightedEntryID
+    @Environment(\.accessibilityReduceMotion) private var isCalm
 
     private var media: ChatMedia { ChatMedia(link: link, chat: chat) }
+    private var isHighlighted: Bool { highlightedEntryID == entry.id }
+
+    private func makeReply(speaker: String, text: String) -> AgentMessageReply? {
+        let excerpt = AgentMessageReply.clean(text)
+        guard !excerpt.isEmpty else { return nil }
+        return AgentMessageReply(messageID: entry.id, speaker: speaker, excerpt: excerpt)
+    }
+
+    private func replyActs(speaker: String, text: String) -> [HoldAct] {
+        var list: [HoldAct] = []
+        if let onReply, let reply = makeReply(speaker: speaker, text: text) {
+            list.append(HoldAct(name: "Reply", icon: .undo) { onReply(reply) })
+        }
+        return list + app.acts(for: text)
+    }
 
     var body: some View {
+        let content = entryBody
+        content
+            .background {
+                if isHighlighted {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.signal.opacity(0.11))
+                        .padding(.horizontal, -6)
+                        .padding(.vertical, -4)
+                        .transition(.opacity)
+                }
+            }
+            .animation(isCalm ? nil : .easeInOut(duration: 0.25), value: isHighlighted)
+    }
+
+    @ViewBuilder private var entryBody: some View {
         switch entry.kind {
         case "user":
             if let before = PhoneText.agentBefore(entry) {
@@ -31,21 +65,43 @@ struct EntryView: View {
                 PickUpLine(before: before, now: PhoneText.agentAfter(entry, in: shown?.entries ?? [], now: shown?.state.agentName),
                            told: PhoneText.pickUp(entry)?.rows() ?? [], earlier: shown?.state.earlier.map { .chat(mac: link.id, project: RemoteWire.noProject, $0) })
             } else if let from = entry.from, from != PhoneChatRow.forwarded {
+                let speaker = RemoteEntry.senderName(from)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("From \(RemoteEntry.senderName(from))").font(.small).soft()
-                    BlocksView(text: entry.text) { app.acts(for: entry.text) }
+                    Text("From \(speaker)").font(.small).soft()
+                    BlocksView(text: entry.text) { replyActs(speaker: speaker, text: entry.text) }
+                }
+                .swipeToReply(enabled: onReply != nil) {
+                    if let reply = makeReply(speaker: speaker, text: entry.text) { onReply?(reply) }
                 }
             } else {
                 let sent = media.isShown ? entry.media ?? [] : []
                 let note = ([entry.context].compactMap { $0 } + PhoneText.files(of: entry, showsMedia: media.isShown)).joined(separator: ", ")
+                let bodyText = entry.replyTo?.displayText(from: entry.text) ?? entry.text
                 VStack(alignment: .trailing, spacing: 8) {
                     if !sent.isEmpty { MediaView(names: sent.map(PhoneMediaName.init), from: media, isTrailing: true).padding(.leading, 50) }
-                    if sent.isEmpty || !entry.text.isEmpty || !note.isEmpty { Bubble(text: entry.text, note: note) }
+                    if sent.isEmpty || !entry.text.isEmpty || !note.isEmpty {
+                        Bubble(
+                            text: entry.text,
+                            note: note,
+                            replyTo: entry.replyTo,
+                            onReply: onReply.flatMap { callback in
+                                makeReply(speaker: "You", text: bodyText).map { reply in { callback(reply) } }
+                            }
+                        )
+                    }
                     if entry.from != nil { Text("Forwarded by the coordinator").font(.small).soft() }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
-        case "agent": BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false, media: media) { app.acts(for: entry.text) }
+        case "agent":
+            let speaker = link.chats[chat]?.state.agentName ?? "Agent"
+            let streaming = entry.isStreaming ?? false
+            BlocksView(text: entry.text, isStreaming: streaming, media: media) {
+                streaming ? app.acts(for: entry.text) : replyActs(speaker: speaker, text: entry.text)
+            }
+            .swipeToReply(enabled: !streaming && onReply != nil) {
+                if let reply = makeReply(speaker: speaker, text: entry.text) { onReply?(reply) }
+            }
         case "activity": ActivityView(entry: entry, media: media, isLive: isLive)
         case "card":
             if let card = RemoteCard(entry) { CardView(card: card, words: entry.text, link: link, project: project, chat: chat) } else { NoticeView(text: entry.text) }
@@ -62,12 +118,63 @@ extension EnvironmentValues {
     @Entry var openSteps: Binding<Set<Int>> = .constant([])
     /// The color of the project's stamp. Nil: it has none, or this is no project.
     @Entry var stampColor: Color?
+    /// (Beta 60, a6 Option A) Triggered when replying to a specific message.
+    @Entry var onReply: ((AgentMessageReply) -> Void)?
+    /// (Beta 60, a6 Option A) Triggered when tapping a quote chip to scroll & highlight the referenced message.
+    @Entry var onJumpToMessage: ((Int) -> Void)?
+    /// (Beta 60, a6 Option A) Entry ID briefly highlighted after jumping from a quote chip.
+    @Entry var highlightedEntryID: Int?
+}
+
+extension View {
+    /// Subtle horizontal swipe-to-reply gesture that yields to vertical scrolling.
+    fileprivate func swipeToReply(enabled: Bool, action: @escaping () -> Void) -> some View {
+        modifier(SwipeToReply(enabled: enabled, action: action))
+    }
+}
+
+private struct SwipeToReply: ViewModifier {
+    let enabled: Bool
+    let action: () -> Void
+    @State private var offset: CGFloat = 0
+    @State private var fired = false
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: isCalm ? 0 : offset)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24)
+                    .onChanged { value in
+                        guard enabled else { return }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard abs(dx) > abs(dy) * 1.6, dx > 0 else { return }
+                        offset = min(48, dx * 0.65)
+                        if dx >= 56, !fired {
+                            fired = true
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        }
+                    }
+                    .onEnded { _ in
+                        if fired { action() }
+                        fired = false
+                        withAnimation(isCalm ? nil : .spring(response: 0.28, dampingFraction: 0.8)) {
+                            offset = 0
+                        }
+                    }
+            )
+    }
 }
 
 /// What the person wrote, on paper in the project's color as on the Mac. A long one is folded.
 struct Bubble: View {
     let text: String
     var note = ""
+    /// Optional quote chip shown above the bubble (`a6` Option A).
+    var replyTo: AgentMessageReply? = nil
+    /// Triggered by Reply in the hold menu or swipe-to-reply.
+    var onReply: (() -> Void)? = nil
     /// What holding it offers. Nil or empty: what every message does.
     var acts: (() -> [HoldAct])?
     @State private var isOpen = false
@@ -77,6 +184,7 @@ struct Bubble: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.unfolding) private var unfolding
     @Environment(\.chatRow) private var chatRow
+    @Environment(\.onJumpToMessage) private var onJumpToMessage
 
     private func unfold() {
         // Opened it goes on where the button was. Folded its beginning has to come up: the button stood below all of it.
@@ -85,25 +193,63 @@ struct Bubble: View {
     }
 
     var body: some View {
-        let folded = PhoneText.folded(text)
-        VStack(alignment: .leading, spacing: 6) {
-            if !text.isEmpty { Text(verbatim: isOpen ? text : folded?.shown ?? text).lineSpacing(3) }
-            if let folded {
-                Button { unfold() } label: {
-                    Text(isOpen ? "Show less" : folded.hiddenLines > 0 ? "Show \(folded.hiddenLines) more \(folded.hiddenLines == 1 ? "line" : "lines")" : "Show all").frame(minHeight: 44).contentShape(.rect)
+        let safeReply = replyTo?.sanitized()
+        let shownBody = safeReply?.displayText(from: text) ?? text
+        let folded = PhoneText.folded(shownBody)
+        VStack(alignment: .trailing, spacing: 5) {
+            if let safeReply, !safeReply.excerpt.isEmpty {
+                let chip = HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Color.signal)
+                        .frame(width: 2.5, height: 14)
+                    Text(safeReply.speaker.isEmpty ? "Message" : safeReply.speaker)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.ink)
+                        .lineLimit(1)
+                    Text(safeReply.excerpt)
+                        .font(.caption)
+                        .foregroundStyle(Color.inkSoft)
+                        .lineLimit(1)
                 }
-                // (The bubble's own edge is room enough around the words.)
-                .buttonStyle(.press).font(.small).soft().padding(.vertical, -8)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color.ink.opacity(scheme == .dark ? 0.1 : 0.05), in: .rect(cornerRadius: 8, style: .continuous))
+                if safeReply.isNavigable {
+                    Button { onJumpToMessage?(safeReply.messageID) } label: {
+                        chip.contentShape(.rect)
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityLabel("Replying to \(safeReply.speaker): \(safeReply.excerpt)")
+                    .accessibilityHint("Jumps to referenced message")
+                } else {
+                    chip
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Replying to \(safeReply.speaker): \(safeReply.excerpt)")
+                }
             }
-            if !note.isEmpty { Label(note, systemImage: "paperclip").font(.small).soft().lineLimit(2) }
-        }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 11)
-        .foregroundStyle(Color.ink)
-        .background((stamp ?? .ink).opacity(stamp == nil ? (scheme == .dark ? 0.12 : 0.07) : scheme == .dark ? 0.2 : 0.09), in: .rect(cornerRadius: 18, style: .continuous))
-        .holds {
-            let own = acts?() ?? []
-            return own.isEmpty ? app.acts(for: text) : own
+            VStack(alignment: .leading, spacing: 6) {
+                if !shownBody.isEmpty { Text(verbatim: isOpen ? shownBody : folded?.shown ?? shownBody).lineSpacing(3) }
+                if let folded {
+                    Button { unfold() } label: {
+                        Text(isOpen ? "Show less" : folded.hiddenLines > 0 ? "Show \(folded.hiddenLines) more \(folded.hiddenLines == 1 ? "line" : "lines")" : "Show all").frame(minHeight: 44).contentShape(.rect)
+                    }
+                    // (The bubble's own edge is room enough around the words.)
+                    .buttonStyle(.press).font(.small).soft().padding(.vertical, -8)
+                }
+                if !note.isEmpty { Label(note, systemImage: "paperclip").font(.small).soft().lineLimit(2) }
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 11)
+            .foregroundStyle(Color.ink)
+            .background((stamp ?? .ink).opacity(stamp == nil ? (scheme == .dark ? 0.12 : 0.07) : scheme == .dark ? 0.2 : 0.09), in: .rect(cornerRadius: 18, style: .continuous))
+            .holds {
+                let own = acts?() ?? []
+                if !own.isEmpty { return own }
+                var list: [HoldAct] = []
+                if let onReply { list.append(HoldAct(name: "Reply", icon: .undo) { onReply() }) }
+                return list + app.acts(for: shownBody)
+            }
+            .swipeToReply(enabled: onReply != nil) { onReply?() }
         }
         .padding(.leading, 44)
         .frame(maxWidth: .infinity, alignment: .trailing)

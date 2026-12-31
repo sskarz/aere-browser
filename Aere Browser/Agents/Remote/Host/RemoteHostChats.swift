@@ -161,10 +161,18 @@ enum RemoteHostChats {
             return RemoteChat(id: key, project: chat.projectSpaceID ?? RemoteWire.noProject, revision: 1, state: state(of: chat), entries: isComingBack ? [] : chat.entries.map { RemoteOut.entry(said($0, in: chat)) },
                               isCut: chat.droppedEntries > 0).fitted()
         case .saved(let record):
-            let entries = ProjectChatStore.kinds(record.entries).enumerated().map { index, saved in
+            let kinds = ProjectChatStore.kinds(record.entries)
+            let validCount = kinds.count
+            let entries = kinds.enumerated().map { index, saved in
                 var entry = AgentPaneEntry(id: index, kind: saved.kind)
                 entry.from = saved.from
                 entry.foldsAnswer = saved.folds
+                if var reply = saved.replyTo?.sanitized() {
+                    if !(0..<validCount).contains(reply.messageID) {
+                        reply.messageID = AgentMessageReply.discardedMessageID
+                    }
+                    entry.replyTo = reply
+                }
                 return RemoteOut.entry(entry)
             }
             let agentName = AereAgent(kind: record.kind).displayName
@@ -229,8 +237,9 @@ enum RemoteHostChats {
                                     },
                                     asksMore: max(0, chat.permissionQueue.count - 1), closed: closed)
         let held = chat.personQueue.items.map { item in
-            item.state == .held && RemoteHostEdits.changesQueue(of: chat)
-                ? RemoteHeld(id: item.id, hasMore: item.files.isEmpty && item.context.isEmpty ? nil : true, files: item.files.isEmpty ? nil : item.files.map(\.id)) : nil
+            let isLossy = !item.files.isEmpty || !item.context.isEmpty || RemoteWire.inLine(item.text) != item.text
+            return item.state == .held && RemoteHostEdits.changesQueue(of: chat)
+                ? RemoteHeld(id: item.id, hasMore: isLossy ? true : nil, files: item.files.isEmpty ? nil : item.files.map(\.id)) : nil
         }
         if held.contains(where: { $0 != nil }) { state.held = held + Array(repeating: nil, count: waiting.count - held.count) }
         if chat.hasUnseenFinish || chat.turnProblem != nil { state.isUnseen = true }

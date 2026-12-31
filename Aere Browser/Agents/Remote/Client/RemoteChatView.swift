@@ -55,8 +55,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
 
     let transcript = AgentPaneTranscriptView(frame: .zero)
     let composerCard = AgentPaneComposerView(frame: .zero)
-    private let waitingButton = NSButton(frame: .zero)
-    private let waitingLabel = ScribbleLabels.body("", size: 11.5)
+    let queueView = AgentPaneQueueView(frame: .zero)
+    /// Maps held queue row IDs currently shown in `queueView` to their wire `(item, text)` payload.
+    private var waitingItems: [Int: (item: RemoteHeld, text: String)] = [:]
     /// Cue, over the box, as in a chat of this Mac's (not in a thread).
     let cue = CuePerchView()
     private var lastFinish: Date?
@@ -95,8 +96,12 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     private var saidSeen = false
     /// (Tests) Whether a window is the one the person works in.
     static var isInFront: (NSWindow) -> Bool = { NSApp.isActive && $0.isKeyWindow }
-    /// What was typed for each chat that isn't on screen.
-    private var drafts: [UUID: String] = [:]
+    /// What was typed for each chat that isn't on screen, keyed by `(machine, chatOrProject)`.
+    private var drafts: [String: String] = [:]
+    /// Pending reply quotes for chats that aren't currently on screen, keyed by `(machine, chatOrProject)`.
+    private var replyDrafts: [String: AgentMessageReply] = [:]
+    static func draftKey(machine: UUID, id: UUID) -> String { "\(machine.uuidString)|\(id.uuidString)" }
+    private func draftKey(for place: Place) -> String { Self.draftKey(machine: place.machine, id: place.chat ?? place.project) }
     /// Cached small thumbnails for attachments on the other Mac (`aere-file:<uuid>`).
     private var remoteThumbnails: [String: NSImage] = [:]
     private var loadingThumbnails: Set<String> = []
@@ -134,15 +139,24 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         ScribbleLabels.identify(composerCard.textView, prefix + ".composer", label: "Message")
         ScribbleLabels.identify(composerCard.sendButton, prefix + ".send", label: "Send")
         ScribbleLabels.identify(composerCard.stopButton, prefix + ".stop", label: "Stop")
-        ScribbleLabels.identify(waitingLabel, prefix + ".waiting", label: "Waiting messages")
         ScribbleLabels.identify(emptyLabel, prefix + ".empty")
         composerCard.addButton.target = self
         composerCard.addButton.action = #selector(addPressed)
         composerCard.onRemoveFile = { [weak self] id in self?.removePendingFile(id) }
+        composerCard.onClearReply = { [weak self] in
+            self?.composerCard.replyTo = nil
+            self?.needsLayout = true
+        }
         composerCard.textView.delegate = self
         composerCard.textView.onSubmit = { [weak self] in self?.sendPressed() }
         composerCard.textView.onPasteFiles = { [weak self] board in self?.attachFromPasteboard(board) ?? false }
         composerCard.textView.onMenuKey = { [weak self] key in self?.handleCommandMenuKey(key) ?? false }
+        composerCard.textView.onClearReply = { [weak self] in
+            guard let self, self.composerCard.replyTo != nil else { return false }
+            self.composerCard.replyTo = nil
+            self.needsLayout = true
+            return true
+        }
         composerCard.sendButton.target = self
         composerCard.sendButton.action = #selector(sendPressed)
         composerCard.stopButton.target = self
@@ -155,16 +169,20 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         composerCard.permissionButton.action = #selector(permissionsPressed)
         composerCard.optionsButton.target = self
         composerCard.optionsButton.action = #selector(optionsPressed)
-        waitingLabel.lineBreakMode = .byTruncatingTail
-        waitingButton.isBordered = false
-        waitingButton.isTransparent = true
-        waitingButton.title = ""
-        waitingButton.target = self
-        waitingButton.action = #selector(waitingPressed)
-        ScribbleLabels.identify(waitingButton, prefix + ".waitingButton", label: "Manage waiting messages")
+        queueView.isHidden = true
+        queueView.onSendNow = { [weak self] id in self?.sendQueuedNow(id) }
+        queueView.onEdit = { [weak self] id in self?.editQueued(id) }
+        queueView.onRemove = { [weak self] id in self?.removeQueued(id) }
         emptyLabel.alignment = .center
         transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
         transcript.onPreviewFile = { [weak self] attachment, chip in self?.previewRemoteFile(attachment, from: chip) }
+        transcript.onReply = { [weak self] reply in
+            guard let self else { return }
+            self.composerCard.replyTo = reply
+            self.needsLayout = true
+            self.focus()
+        }
+        transcript.onOpenThread = { [weak self] thread in self?.openQuestionThread(thread, in: self?.place?.project) }
         transcript.onCardAction = { [weak self] card, action in self?.pressed(card, action) }
         transcript.onCardWords = { [weak self] card, words in self?.press { id, chat in .card(id: id, chat: chat, card: card.id, action: nil, words: words) } }
         transcript.questionArtifacts = { [weak self] in self?.questionArtifactCandidates() ?? [] }
@@ -177,7 +195,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         cue.standsOver(transcript)
         cue.typedLength = { [weak self] in self?.composerCard.textView.string.count ?? 0 }
         cue.onBump = { [weak self] in (self?.card ?? self?.composerCard)?.bump(by: $0) }
-        [transcript, cue, emptyLabel, waitingLabel, waitingButton, composerCard].forEach(addSubview)
+        [transcript, cue, emptyLabel, composerCard, queueView].forEach(addSubview)
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(zoomChanged), name: AgentChatZoom.didChange, object: nil)
         observers.append(center.addObserver(forName: RemoteMachineLink.chatDidChange, object: nil, queue: .main) { [weak self] note in
@@ -245,8 +263,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         let style = AgentPaneStyle(kind: isThread ? .panel : .page, tint: tint, scale: AgentChatZoom.value)
         transcript.style = style
         composerCard.style = style
+        queueView.style = style
         card?.style = style
-        waitingLabel.font = AereTheme.nsBodyFont(size: style.sized(11.5))
         emptyLabel.font = AereTheme.nsBodyFont(size: style.sized(13))
     }
 
@@ -267,10 +285,17 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         if changed {
             closeMenu()
             if !isSameChat {
-                if let old = self.place { drafts[old.chat ?? old.project] = composerCard.textView.string }
+                if let old = self.place {
+                    let oldKey = draftKey(for: old)
+                    drafts[oldKey] = composerCard.textView.string
+                    replyDrafts[oldKey] = composerCard.replyTo
+                }
                 composerCard.textView.string = place.map(takeDraft) ?? ""
+                composerCard.replyTo = place.flatMap { replyDrafts.removeValue(forKey: draftKey(for: $0)) }
                 composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
                 sending = []
+                waitingItems = [:]
+                queueView.show([])
                 pendingNextAgent = nil
                 pendingPicks = [:]
                 pendingIsSure = false
@@ -306,8 +331,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     /// What was typed for `place` before; it is in the box from now on. A coordinator goes by its project until that Mac has said
     /// which chat it is.
     private func takeDraft(for place: Place) -> String {
-        var keys = [place.chat ?? place.project]
-        if place.isCoordinator, place.chat != nil { keys.append(place.project) }
+        var keys = [draftKey(for: place)]
+        if place.isCoordinator, place.chat != nil { keys.append(Self.draftKey(machine: place.machine, id: place.project)) }
         return keys.compactMap { drafts.removeValue(forKey: $0) }.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
@@ -654,12 +679,17 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         emptyLabel.isHidden = place == nil || shown != nil || !sending.isEmpty
         emptyLabel.stringValue = isGone ? closed ?? "" : place?.isNew == true && isOn ? "Write the first message. The chat starts on \(name) and works there." : place?.chat == nil && isOn ? "Write the first message. This project\u{2019}s coordinator starts on \(name) and works there."
             : isOn ? "Loading\u{2026}" : away.page
-        let waiting = (state?.waiting ?? []).map { "Waits: \($0)" } + sending.map { "Sending: \($0.text)" }
-        let hasHeld = (state?.held ?? []).contains { $0 != nil }
-        waitingLabel.stringValue = waiting.map { AgentAttentionCaption.singleLine($0, limit: 200) }.joined(separator: "\n")
-        waitingLabel.maximumNumberOfLines = max(1, waiting.count)
-        waitingLabel.isHidden = waiting.isEmpty
-        waitingButton.isHidden = waiting.isEmpty || !hasHeld
+        if let state = shown?.state {
+            let built = Self.queueRows(for: state, sending: sending)
+            waitingItems = built.held
+            queueView.show(built.rows)
+        } else {
+            let sendingRows = sending.enumerated().map { offset, item in
+                AgentPaneQueueView.Row(id: -(10_000 + offset), tag: "Sending\u{2026}", text: item.text, files: 0, held: false)
+            }
+            waitingItems = [:]
+            queueView.show(sendingRows)
+        }
         if isRunning, let state {
             if turn == nil || turn?.number != state.turn { turn = (state.turn, Date().addingTimeInterval(-min(max(0, state.turnSeconds ?? 0), 864_000))) }
         } else {
@@ -1316,36 +1346,111 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         pendingFiles = []
     }
 
-    // MARK: Held messages menu
+    // MARK: Queued messages (`AgentPaneQueueView` wired to `RemoteQueueEdit`)
 
-    @objc private func waitingPressed() {
-        guard let state = shown?.state, let held = state.held else { return }
-        let menu = NSMenu()
-        for (index, entry) in zip(state.waiting, held).enumerated() {
-            let (text, item) = entry
-            guard let item else { continue }
-            let preview = AgentAttentionCaption.singleLine(text, limit: 36)
-            let sub = NSMenu()
-            sub.addAction("Send Now", "aere.menu.remote.queue.now.\(index)") { [weak self] in
-                self?.press { id, chat in .queue(id: id, chat: chat, item: item.id, text: text, .sendNow) }
+    /// Builds `AgentPaneQueueView` rows and a lookup table for held items from a remote chat state.
+    static func queueRows(for state: RemoteChatState, sending: [(id: UUID, text: String)]) -> (rows: [AgentPaneQueueView.Row], held: [Int: (item: RemoteHeld, text: String)]) {
+        var rows: [AgentPaneQueueView.Row] = []
+        var heldLookup: [Int: (item: RemoteHeld, text: String)] = [:]
+        for (index, text) in state.waiting.enumerated() {
+            let held: RemoteHeld? = state.held.flatMap { $0.indices.contains(index) ? $0[index] : nil }
+            if let held {
+                let rowID = held.id
+                let isLossy = held.hasMore == true || text.hasSuffix(RemoteWire.clippedSuffix)
+                heldLookup[rowID] = (held, text)
+                rows.append(AgentPaneQueueView.Row(
+                    id: rowID,
+                    tag: "Queued",
+                    text: text,
+                    files: held.files?.count ?? 0,
+                    held: true,
+                    canEdit: !isLossy
+                ))
+            } else {
+                let tag = state.held != nil ? "Sent \u{00B7} \(state.agentName) reads it next" : "Queued"
+                rows.append(AgentPaneQueueView.Row(
+                    id: -(index + 1),
+                    tag: tag,
+                    text: text,
+                    files: 0,
+                    held: false
+                ))
             }
-            sub.addAction("Take Back", "aere.menu.remote.queue.back.\(index)") { [weak self] in
-                self?.press({ id, chat in .queue(id: id, chat: chat, item: item.id, text: text, .takeBack) }) { [weak self] problem in
-                    guard problem == nil, let self else { return }
-                    let now = self.composerCard.textView.string
-                    self.composerCard.textView.string = now.isEmpty ? text : text + "\n" + now
-                    self.composerCard.textView.didChangeText()
-                }
-            }
-            sub.addAction("Remove", "aere.menu.remote.queue.remove.\(index)") { [weak self] in
-                self?.press { id, chat in .queue(id: id, chat: chat, item: item.id, text: text, .remove) }
-            }
-            let row = NSMenuItem(title: preview, action: nil, keyEquivalent: "")
-            row.submenu = sub
-            menu.addItem(row)
         }
-        guard !menu.items.isEmpty else { return }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: waitingLabel.bounds.maxY + 4), in: waitingLabel)
+        for (offset, item) in sending.enumerated() {
+            rows.append(AgentPaneQueueView.Row(
+                id: -(10_000 + offset),
+                tag: "Sending\u{2026}",
+                text: item.text,
+                files: 0,
+                held: false
+            ))
+        }
+        return (rows, heldLookup)
+    }
+
+    private func sendQueuedNow(_ rowID: Int) {
+        guard let entry = waitingItems[rowID] else { return }
+        press { id, chat in .queue(id: id, chat: chat, item: entry.item.id, text: entry.text, .sendNow) }
+    }
+
+    /// Applies a completed queue take-back to either the visible composer (if the originating machine & chat are still shown)
+    /// or the originating chat's offscreen draft without stealing focus from another chat.
+    static func applyTakenBackQueueText(
+        _ text: String,
+        originMachine: UUID,
+        originChat: UUID,
+        sameLink: Bool,
+        currentPlace: Place?,
+        currentText: String,
+        drafts: inout [String: String]
+    ) -> (updatedCurrentText: String?, shouldFocus: Bool) {
+        if sameLink, currentPlace?.machine == originMachine, currentPlace?.chat == originChat {
+            let next = currentText.isEmpty ? text : text + "\n" + currentText
+            return (next, true)
+        }
+        let key = draftKey(machine: originMachine, id: originChat)
+        let existing = drafts[key] ?? ""
+        drafts[key] = existing.isEmpty ? text : text + "\n" + existing
+        return (nil, false)
+    }
+
+    private func editQueued(_ rowID: Int) {
+        guard let entry = waitingItems[rowID], let origin = place, let originChat = origin.chat, let originLink = link else { return }
+        let isLossy = entry.item.hasMore == true || entry.text.hasSuffix(RemoteWire.clippedSuffix)
+        guard !isLossy else {
+            NSSound.beep()
+            return
+        }
+        originLink.press({ id in .queue(id: id, chat: originChat, item: entry.item.id, text: entry.text, .takeBack) }) { [weak self] problem in
+            if let problem {
+                self?.onNotice?(problem)
+                return
+            }
+            guard let self else { return }
+            let result = Self.applyTakenBackQueueText(
+                entry.text,
+                originMachine: origin.machine,
+                originChat: originChat,
+                sameLink: self.link === originLink,
+                currentPlace: self.place,
+                currentText: self.composerCard.textView.string,
+                drafts: &self.drafts
+            )
+            if let updated = result.updatedCurrentText {
+                self.composerCard.textView.string = updated
+                self.composerCard.textView.didChangeText()
+                self.composerCard.needsLayout = true
+            }
+            if result.shouldFocus {
+                self.focus()
+            }
+        }
+    }
+
+    private func removeQueued(_ rowID: Int) {
+        guard let entry = waitingItems[rowID] else { return }
+        press { id, chat in .queue(id: id, chat: chat, item: entry.item.id, text: entry.text, .remove) }
     }
 
     /// While that Mac isn't connected: the words in the message box, and in the place of a chat that was never seen. The line
@@ -1494,7 +1599,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         closeMenu()
         let raw = composerCard.textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let filesToSend = pendingFiles
-        let text = raw.isEmpty && !filesToSend.isEmpty ? RemoteWire.filesOnly(filesToSend.count) : raw
+        let reply = composerCard.replyTo
+        let baseText = raw.isEmpty && !filesToSend.isEmpty ? RemoteWire.filesOnly(filesToSend.count) : raw
+        let text = reply?.formattedMessage(baseText) ?? baseText
         guard !text.isEmpty, isOn, composerCard.sendButton.isEnabled, let place, let link else { return }
         // The chat has to be there before its second message.
         guard !place.isNew || sending.isEmpty else {
@@ -1506,8 +1613,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             return
         }
         let mine = UUID()
-        sending.append((mine, text))
+        sending.append((mine, baseText))
         composerCard.textView.string = ""
+        composerCard.replyTo = nil
         composerCard.textView.didChangeText()
         cue.sent()
 
@@ -1529,7 +1637,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                 if place.isNew, let chat = place.chat {
                     return .newChat(id: $0, chat: chat, folder: folder, agent: agent, text: text, setup: setup, files: fileIDs)
                 }
-                return .send(id: $0, project: place.project, chat: place.chat, text: text, files: fileIDs, next: next, asked: asked)
+                return .send(id: $0, project: place.project, chat: place.chat, text: text, files: fileIDs, next: next, asked: asked, replyTo: reply)
             }) { [weak self] problem in
                 guard let self else {
                     for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
@@ -1553,10 +1661,12 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                     if isHere {
                         let now = self.composerCard.textView.string
                         self.composerCard.textView.string = now.isEmpty ? raw : raw + "\n" + now
+                        if self.composerCard.replyTo == nil { self.composerCard.replyTo = reply }
                         if !filesToSend.isEmpty { self.pendingFiles.insert(contentsOf: filesToSend, at: 0) }
                     } else {
-                        let key = place.chat ?? place.project
+                        let key = self.draftKey(for: place)
                         self.drafts[key] = [raw, self.drafts[key] ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+                        if let reply, self.replyDrafts[key] == nil { self.replyDrafts[key] = reply }
                         for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
                     }
                 }
@@ -1774,25 +1884,23 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             composerCard.frame = NSRect(x: x, y: bottom - height, width: width, height: height)
             bottom -= height + 8
         }
-        if !waitingLabel.isHidden {
-            let height = AgentPaneRowView.textHeight(waitingLabel, width: width - 12)
-            // (Beside Cue.)
-            let left: CGFloat = isThread ? 6 : 96
-            waitingLabel.frame = NSRect(x: x + left, y: bottom - height, width: width - left - 6, height: height)
-            waitingButton.frame = waitingLabel.frame
-            bottom -= height + 6
+        let fieldWidth = width - AereTheme.compactShadowOffset
+        let queueHeight = queueView.height(forWidth: width)
+        queueView.isHidden = queueHeight == 0
+        if queueHeight > 0 {
+            queueView.frame = NSRect(x: x, y: bottom - queueHeight, width: fieldWidth, height: queueHeight)
+            bottom -= queueHeight + 8
         }
         if let card {
             card.frame = card.frame(over: NSRect(x: x, y: 0, width: width, height: bottom))
             bottom = card.frame.minY
         }
-        // The chat goes on behind Cue, down to what he looks over. (What waits has no paper of its own: it ends above that.)
-        let edge = card.map { $0.frame.minY + $0.sheetRect.minY } ?? (composerCard.isHidden || !waitingLabel.isHidden ? nil : composerCard.frame.minY)
+        // The chat goes on behind Cue, down to what he looks over.
+        let edge = card.map { $0.frame.minY + $0.sheetRect.minY } ?? (queueHeight > 0 ? queueView.frame.minY : composerCard.isHidden ? nil : composerCard.frame.minY)
         // (The box of a closed chat is see-through.)
-        let behind = edge == nil || (card == nil && composerCard.isArchivedOff) ? 0 : AgentPaneTranscriptView.behind
+        let behind = edge == nil || (card == nil && queueHeight == 0 && composerCard.isArchivedOff) ? 0 : AgentPaneTranscriptView.behind
         let end = (edge ?? bottom) + behind
-        // (What waits stands beside him.)
-        placeCue(x: x + 54, sides: x...x + (card == nil && !waitingLabel.isHidden ? 96 : width), bottom: &bottom)
+        placeCue(x: x + 54, sides: x...x + max(0, fieldWidth), bottom: &bottom)
         transcript.column = .init(x: x, width: width)
         transcript.place(NSRect(x: 0, y: 0, width: bounds.width, height: max(0, end)), foot: max(0, end - bottom), behind: behind)
         let lines = AgentPaneRowView.textHeight(emptyLabel, width: min(width, 380))

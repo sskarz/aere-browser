@@ -31,7 +31,7 @@ final class PhoneFilesTests: XCTestCase {
     }
 
     private func bytes(_ count: Int) -> Data { Data((0..<count).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 / 251) }) }
-    private func sent(_ mac: FakeMac) -> [(text: String, files: [UUID]?)] { mac.requests.compactMap { if case .send(_, _, _, let text, let files, _, _) = $0 { (text, files) } else { nil } } }
+    private func sent(_ mac: FakeMac) -> [(text: String, files: [UUID]?)] { mac.requests.compactMap { if case .send(_, _, _, let text, let files, _, _, _) = $0 { (text, files) } else { nil } } }
     private func isKept(_ file: PhoneFile, _ link: PhoneLink) -> Bool { FileManager.default.fileExists(atPath: link.files.url(of: file).path) }
 
     @MainActor func testAMessageGoesOnceItsFilesAreThere() async throws {

@@ -89,6 +89,8 @@ public final class PhoneLink: Identifiable {
         public internal(set) var next: RemoteNextAgent?
         /// The question that was on screen as it was sent, "" for none (`RemoteRequest.send`).
         var asked: String?
+        /// Optional reference to an earlier message in the same chat (`a6` Option A).
+        public var replyTo: AgentMessageReply?
         /// Another one may have started that chat before: that the chat is there says nothing about this one.
         var isChanged: Bool?
         /// It is here until its agent is signed in (`PhoneSignIn`), and then goes by itself. Kept with the app closed.
@@ -107,7 +109,7 @@ public final class PhoneLink: Identifiable {
             return (files?.count ?? 0) > RemoteWire.maxSentFiles ? "One message takes \(RemoteWire.maxSentFiles) files." : nil
         }
 
-        private enum CodingKeys: String, CodingKey { case id, project, chat, text, files, problem, startsChat, start, isChanged, waits, refused, next, asked }
+        private enum CodingKeys: String, CodingKey { case id, project, chat, text, files, problem, startsChat, start, isChanged, waits, refused, next, asked, replyTo }
     }
 
     /// What a new chat was given besides its first message.
@@ -1723,11 +1725,13 @@ public final class PhoneLink: Identifiable {
     // MARK: Messages
 
     /// `next`: another agent goes on with this chat of a project from this message on, only where `mayGoOn(from:)`.
-    public func send(_ text: String, files: [PhoneFile] = [], project: UUID, chat: UUID?, next: RemoteNextAgent? = nil) {
-        let text = Self.said(text, with: files)
-        guard !text.isEmpty else { return }
+    /// `replyTo`: optional reference to an earlier message in the same chat (`a6` Option A).
+    public func send(_ text: String, files: [PhoneFile] = [], project: UUID, chat: UUID?, next: RemoteNextAgent? = nil, replyTo: AgentMessageReply? = nil) {
+        let baseText = Self.said(text, with: files)
+        guard !baseText.isEmpty else { return }
+        let formatted = replyTo?.formattedMessage(baseText) ?? baseText
         // (Written behind the one that brings it: it is for that agent too, whatever becomes of the first.)
-        send(Outgoing(id: UUID(), project: project, chat: chat, text: text, files: files.isEmpty ? nil : files, next: next ?? chat.flatMap(nextAgent(in:)), asked: asked(in: chat, of: project)))
+        send(Outgoing(id: UUID(), project: project, chat: chat, text: formatted, files: files.isEmpty ? nil : files, next: next ?? chat.flatMap(nextAgent(in:)), asked: asked(in: chat, of: project), replyTo: replyTo))
     }
 
     /// The question on screen there, "" for none. A chat that was left shows what it had until that Mac has sent it again.
@@ -2033,7 +2037,7 @@ public final class PhoneLink: Identifiable {
         let files = message.files?.map(\.id), chat = chatOf(message), said = Said(message: message.id, text: message.text, seen: Set(chat.flatMap { chats[$0] }?.entries.map(\.id) ?? []), isAgain: message.refused != nil)
         press({ id in
             if message.startsChat == true, let chat = message.chat { return .newChat(id: id, chat: chat, folder: message.start?.folder, agent: message.start?.agent, text: message.text, setup: message.start?.setup, files: files, project: message.start?.project) }
-            return .send(id: id, project: message.project, chat: message.chat, text: message.text, files: files, next: message.next, asked: message.asked)
+            return .send(id: id, project: message.project, chat: message.chat, text: message.text, files: files, next: message.next, asked: message.asked, replyTo: message.replyTo)
         }) { [weak self] problem in
             guard let self else { return }
             given.remove(message.id)
@@ -2316,7 +2320,7 @@ public final class PhoneLink: Identifiable {
     public func sendAgain(_ message: UUID) {
         guard let old = outgoing.first(where: { $0.id == message }), old.problem != nil else { return }
         outgoing.removeAll { $0.id == message }
-        send(Outgoing(id: UUID(), project: old.project, chat: old.chat, text: old.text, files: old.files, startsChat: old.startsChat, start: old.start, next: old.next, asked: old.asked, isChanged: old.isChanged))
+        send(Outgoing(id: UUID(), project: old.project, chat: old.chat, text: old.text, files: old.files, startsChat: old.startsChat, start: old.start, next: old.next, asked: old.asked, replyTo: old.replyTo, isChanged: old.isChanged))
     }
 
     /// Back in the box, to be changed: for one that is too long, or that was meant for something else. Also one whose files are still on

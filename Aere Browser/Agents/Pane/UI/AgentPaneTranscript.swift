@@ -53,6 +53,35 @@ class AgentPaneRowView: FlippedView {
     /// Where in the row something is.
     var wordsRect: NSRect { bounds }
 
+    /// Briefly pulses a soft highlight over this row after jumping from a reply quote chip (respects Reduce Motion).
+    func pulseHighlight() {
+        wantsLayer = true
+        guard let layer else { return }
+        let overlay = CALayer()
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        overlay.backgroundColor = AereTheme.Swatch.accent.resolved(dark: dark).withAlphaComponent(dark ? 0.16 : 0.10).cgColor
+        overlay.cornerRadius = 10
+        overlay.frame = bounds.insetBy(dx: -4, dy: -2)
+        overlay.opacity = 1
+        layer.addSublayer(overlay)
+        if AereTheme.reduceMotion {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                overlay.removeFromSuperlayer()
+            }
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { overlay.removeFromSuperlayer() }
+        let anim = CAKeyframeAnimation(keyPath: "opacity")
+        anim.values = [0.0, 1.0, 1.0, 0.0]
+        anim.keyTimes = [0.0, 0.12, 0.55, 1.0]
+        anim.duration = 1.1
+        anim.isRemovedOnCompletion = true
+        overlay.add(anim, forKey: "aere.replyHighlight")
+        overlay.opacity = 0
+        CATransaction.commit()
+    }
+
     static func label(_ text: String, font: NSFont, swatch: AereTheme.Swatch = .ink, selectable: Bool = true) -> NSTextField {
         let field = NSTextField(wrappingLabelWithString: text)
         field.font = font
@@ -72,11 +101,165 @@ class AgentPaneRowView: FlippedView {
 }
 
 
+/// Compact clickable quote chip shown above a sent user message bubble when it replies to an earlier message (`a6` Option A).
+final class AgentPaneQuoteChipView: FlippedDrawnView {
+    let reply: AgentMessageReply
+    private let textLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
+    var onPress: (() -> Void)?
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private var trackingArea: NSTrackingArea?
+    var style = AgentPaneStyle.side {
+        didSet {
+            guard style.scale != oldValue.scale else { return }
+            applyText()
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+
+    init(reply: AgentMessageReply, identifier: String) {
+        self.reply = reply.sanitized()
+        super.init(frame: .zero)
+        textLabel.maximumNumberOfLines = 1
+        textLabel.lineBreakMode = .byTruncatingTail
+        addSubview(textLabel)
+        let safe = self.reply
+        ScribbleLabels.identify(self, identifier, label: "Replying to \(safe.speaker): \(safe.excerpt)")
+        setAccessibilityElement(true)
+        setAccessibilityRole(safe.isNavigable ? .button : .group)
+        setAccessibilityHelp(safe.isNavigable ? "Jump to referenced message" : nil)
+        applyText()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private func applyText() {
+        let attr = NSMutableAttributedString()
+        let speaker = reply.speaker.isEmpty ? "Message" : reply.speaker
+        attr.append(NSAttributedString(string: speaker + "  ", attributes: [
+            .font: AereTheme.nsBodyFont(size: style.sized(11), weight: .semibold),
+            .foregroundColor: AereTheme.Swatch.ink.nsColor,
+        ]))
+        attr.append(NSAttributedString(string: reply.excerpt, attributes: [
+            .font: AereTheme.nsBodyFont(size: style.sized(11)),
+            .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+        ]))
+        textLabel.attributedStringValue = attr
+    }
+
+    func preferredWidth(maxWidth: CGFloat) -> CGFloat {
+        let natural = ceil(textLabel.attributedStringValue.size().width) + 20
+        return min(maxWidth, max(80, natural))
+    }
+
+    var preferredHeight: CGFloat { style.room(22) }
+
+    override func layout() {
+        super.layout()
+        textLabel.frame = NSRect(x: 11, y: floor((bounds.height - style.room(15)) / 2), width: max(0, bounds.width - 18), height: style.room(15))
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if reply.isNavigable { addCursorRect(bounds, cursor: .pointingHand) }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&trackingArea, active: .activeInActiveApp)
+    }
+
+    override func mouseEntered(with event: NSEvent) { if reply.isNavigable { isHovering = true } }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if reply.isNavigable, bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard reply.isNavigable else { return false }
+        onPress?()
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let radius = min(7, bounds.height / 2)
+        let bg = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        ctx.addPath(bg)
+        ctx.setFillColor((isHovering ? AereTheme.Swatch.hover : AereTheme.Swatch.field).cgColor(dark: dark))
+        ctx.fillPath()
+        let bar = CGRect(x: 4, y: 4.5, width: 2, height: max(4, bounds.height - 9))
+        ctx.addPath(CGPath(roundedRect: bar, cornerWidth: 1, cornerHeight: 1, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.fillPath()
+    }
+}
+
+/// Subtle hover pill button ("Reply") revealed when pointing at a chat message on Mac (`a6` Option A).
+final class AgentPaneReplyHoverButton: ScribbleDrawnButton {
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private var trackingArea: NSTrackingArea?
+
+    init(identifier: String) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 52, height: 20))
+        isBordered = false
+        title = "Reply"
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        refusesFirstResponder = true
+        toolTip = "Reply to this message"
+        ScribbleLabels.identify(self, identifier, label: "Reply")
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    override var isFlipped: Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&trackingArea, active: .activeInActiveApp)
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let path = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 6, cornerHeight: 6, transform: nil)
+        ctx.addPath(path)
+        ctx.setFillColor((isHovering ? AereTheme.Swatch.hover : AereTheme.Swatch.card).cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(path)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.5) ?? AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1)
+        ctx.strokePath()
+        let label = "\u{21A9} Reply" as NSString
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: AereTheme.nsBodyFont(size: 10.5, weight: .medium),
+            .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+        ]
+        let size = label.size(withAttributes: attrs)
+        label.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+    }
+}
+
 /// The person's message: a flat bubble on the right (in a project's chats, in its colour), the files that went with it
 /// above, and the context line under it.
 final class AgentPaneUserRow: AgentPaneRowView {
     private let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13.5))
     private let context = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
+    private var quoteChip: AgentPaneQuoteChipView?
+    private lazy var replyButton = AgentPaneReplyHoverButton(identifier: "aere.agentPane.replyButton.\(entry.id)")
+    private var hoverArea: NSTrackingArea?
+    private var isRowHovered = false {
+        didSet {
+            guard isRowHovered != oldValue else { return }
+            replyButton.isHidden = !isRowHovered || !canReply
+        }
+    }
     private var files: [AgentPaneFileChip] = []
     private var bubbleRect: NSRect = .zero
     /// (2026-12-17) "Show all 87 lines" / "Show less" under a long message (`AgentPastedText.folded`).
@@ -98,8 +281,40 @@ final class AgentPaneUserRow: AgentPaneRowView {
         moreButton.action = #selector(morePressed)
         moreButton.refusesFirstResponder = true
         moreButton.isHidden = true
-        [text, context, moreButton].forEach(addSubview)
+        replyButton.target = self
+        replyButton.action = #selector(replyPressed)
+        [text, context, moreButton, replyButton].forEach(addSubview)
         apply()
+    }
+
+    private var canReply: Bool {
+        guard case .user(let msg, _) = entry.kind else { return false }
+        return !AgentMessageReply.clean(entry.replyTo?.displayText(from: msg) ?? msg).isEmpty
+    }
+
+    @objc private func replyPressed() {
+        guard case .user(let msg, _) = entry.kind else { return }
+        let body = entry.replyTo?.displayText(from: msg) ?? msg
+        let excerpt = AgentMessageReply.clean(body)
+        guard !excerpt.isEmpty else { return }
+        let speaker = entry.from.flatMap { isForwarded ? nil : AgentPaneChat.plainSource($0) } ?? "You"
+        let reply = AgentMessageReply(messageID: entry.id, speaker: speaker, excerpt: excerpt)
+        (enclosingScrollView as? AgentPaneTranscriptView)?.onReply?(reply)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&hoverArea, active: .activeInActiveApp)
+    }
+
+    override func mouseEntered(with event: NSEvent) { isRowHovered = true }
+    override func mouseExited(with event: NSEvent) { isRowHovered = false }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard canReply else { return super.menu(for: event) }
+        let menu = NSMenu()
+        menu.addAction("Reply", "aere.menu.reply") { [weak self] in self?.replyPressed() }
+        return menu
     }
 
     override func restyle() {
@@ -137,7 +352,26 @@ final class AgentPaneUserRow: AgentPaneRowView {
         // (Play-test 2026-12-29) Of one from another project the words alone, and who wrote under them: Aere's line above it is long, and
         // is there for the agent.
         let outsider = entry.from.flatMap(ProjectOutsider.init)
-        let full = outsider == nil ? AgentPaneChat.sentText(message, from: entry.from) : message
+        let rawFull = outsider == nil ? AgentPaneChat.sentText(message, from: entry.from) : message
+        let full = entry.replyTo?.displayText(from: rawFull) ?? rawFull
+        let sanitizedReply = entry.replyTo?.sanitized()
+        if quoteChip?.reply != sanitizedReply {
+            quoteChip?.removeFromSuperview()
+            quoteChip = nil
+            if let reply = sanitizedReply, !reply.excerpt.isEmpty {
+                let chip = AgentPaneQuoteChipView(reply: reply, identifier: "aere.agentPane.quote.\(entry.id)")
+                chip.style = style
+                if reply.isNavigable {
+                    chip.onPress = { [weak self] in
+                        (self?.enclosingScrollView as? AgentPaneTranscriptView)?.scrollToAndHighlight(messageID: reply.messageID)
+                    }
+                }
+                addSubview(chip)
+                quoteChip = chip
+            }
+        } else {
+            quoteChip?.style = style
+        }
         // (2026-12-17) A long message (a pasted terminal output, a log) shows its first lines and "Show all".
         // (Perf) Folded once per text: `apply` runs again on every update and memory change.
         let fold: (shown: String, hiddenLines: Int)?
@@ -219,6 +453,7 @@ final class AgentPaneUserRow: AgentPaneRowView {
     override func height(forWidth width: CGFloat) -> CGFloat {
         let tw = textWidth(width)
         var h = filesHeight(width)
+        if let quoteChip { h += quoteChip.preferredHeight + 5 }
         if !text.stringValue.isEmpty {
             h += 2 * style.bubblePad.height + Self.textHeight(text, width: tw) + (isLong ? moreHeight : 0)
         }
@@ -240,6 +475,12 @@ final class AgentPaneUserRow: AgentPaneRowView {
                                            apply: true)
             y = h + 6
         }
+        if let quoteChip {
+            let qw = quoteChip.preferredWidth(maxWidth: width * style.bubbleFraction)
+            let qh = quoteChip.preferredHeight
+            quoteChip.frame = NSRect(x: isFromAgent ? 0 : width - qw, y: y, width: qw, height: qh)
+            y += qh + 5
+        }
         let tw = textWidth(width)
         let th = Self.textHeight(text, width: tw)
         if !text.stringValue.isEmpty {
@@ -255,6 +496,10 @@ final class AgentPaneUserRow: AgentPaneRowView {
         if !context.isHidden {
             let cw = min(width, ceil(context.attributedStringValue.size().width) + 4)
             context.frame = NSRect(x: isFromAgent ? 2 : width - cw, y: y + contextGap, width: cw, height: contextHeight)
+        }
+        if !bubbleRect.isEmpty {
+            let rx = isFromAgent ? min(width - 52, bubbleRect.maxX + 6) : max(0, bubbleRect.minX - 58)
+            replyButton.frame = NSRect(x: rx, y: bubbleRect.minY + 4, width: 52, height: 20)
         }
         needsDisplay = true
     }
@@ -642,6 +887,14 @@ final class AgentPaneFileChip: FlippedDrawnView, @preconcurrency QLPreviewPanelD
 /// The agent's answer, drawn as Markdown (`AgentPaneMarkdownView`).
 final class AgentPaneAgentRow: AgentPaneRowView {
     let markdown = AgentPaneMarkdownView(frame: .zero)
+    private lazy var replyButton = AgentPaneReplyHoverButton(identifier: "aere.agentPane.replyButton.\(entry.id)")
+    private var hoverArea: NSTrackingArea?
+    private var isRowHovered = false {
+        didSet {
+            guard isRowHovered != oldValue else { return }
+            replyButton.isHidden = !isRowHovered || !canReply
+        }
+    }
     var onOpenLink: ((URL) -> Void)? {
         get { markdown.onOpenLink }
         set { markdown.onOpenLink = newValue }
@@ -653,11 +906,41 @@ final class AgentPaneAgentRow: AgentPaneRowView {
         markdown.style = style
         markdown.mediaDesk = mediaDesk
         addSubview(markdown)
+        replyButton.target = self
+        replyButton.action = #selector(replyPressed)
+        addSubview(replyButton)
         // (2026-12-16) Set before the first drawing (the answer is styled once). A thread's or PR's link drawn again
         // (its state changed) can change the answer's height.
         markdown.linkContext = linkContext
         markdown.onRedrawn = { [weak self] in self?.onHeightChange?() }
         apply()
+    }
+
+    private var canReply: Bool {
+        !entry.isStreaming && !AgentMessageReply.clean(markdown.plainText).isEmpty
+    }
+
+    @objc private func replyPressed() {
+        let excerpt = AgentMessageReply.clean(markdown.plainText)
+        guard !excerpt.isEmpty else { return }
+        let speaker = (enclosingScrollView as? AgentPaneTranscriptView)?.agentName ?? "Agent"
+        let reply = AgentMessageReply(messageID: entry.id, speaker: speaker, excerpt: excerpt)
+        (enclosingScrollView as? AgentPaneTranscriptView)?.onReply?(reply)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&hoverArea, active: .activeInActiveApp)
+    }
+
+    override func mouseEntered(with event: NSEvent) { isRowHovered = true }
+    override func mouseExited(with event: NSEvent) { isRowHovered = false }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard canReply else { return super.menu(for: event) }
+        let menu = NSMenu()
+        menu.addAction("Reply", "aere.menu.reply") { [weak self] in self?.replyPressed() }
+        return menu
     }
 
     override convenience init(entry: AgentPaneEntry) { self.init(entry: entry, linkContext: nil) }
@@ -724,6 +1007,7 @@ final class AgentPaneAgentRow: AgentPaneRowView {
         super.layout()
         guard !isFolded else { return }
         markdown.frame = NSRect(x: 2, y: 0, width: textWidth(bounds.width), height: bounds.height - 2)
+        replyButton.frame = NSRect(x: max(0, bounds.width - 54), y: 2, width: 52, height: 20)
     }
 }
 
@@ -942,7 +1226,11 @@ final class AgentPaneExpansionMemory {
     var foldedAnswers: Set<Int> = []
     /// (2026-12-27) "Codex picks up" lines opened to what it was told.
     var openPickUps: Set<Int> = []
-    func clear() { activities = [:]; openSteps = []; openMessages = []; foldedAnswers = []; openPickUps = [] }
+    /// (Beta 60, a7 Option B) Folded away catch-up pills opened to their bullet breakdown.
+    var openAway: Set<Int> = []
+    /// (Beta 60, a8 Option A) Whisper Fold Lines for resolved permission history opened to their audit rows.
+    var openPermissionHistory: Set<Int> = []
+    func clear() { activities = [:]; openSteps = []; openMessages = []; foldedAnswers = []; openPickUps = []; openAway = []; openPermissionHistory = [] }
 }
 
 /// One step of the trail: a dot on the line while it runs (a red ring) or when it failed (red), the verb, the call's title; a click shows its input, output and file changes.
@@ -1540,6 +1828,10 @@ final class AgentPaneTranscriptView: NSScrollView {
     var onOpenLink: ((URL) -> Void)?
     /// Opens a remote attachment chip (`attachment.isRemote`) from another Mac.
     var onPreviewFile: ((AgentPaneAttachment, AgentPaneFileChip) -> Void)?
+    /// (Beta 60, a6 Option A) User pressed Reply on a message row (hover button or context menu).
+    var onReply: ((AgentMessageReply) -> Void)?
+    /// (Beta 60, a8 Option A) User pressed "View thread" inside an expanded resolved permission audit row.
+    var onOpenThread: ((UUID) -> Void)?
     /// (2026-12-16) Where the shown chat works: its answers draw threads and pull requests as live links. Set it with
     /// `setLinkContext` (before a reload, the rows about to go aren't drawn again).
     private(set) var linkContext: AgentPaneLinkContext?
@@ -1871,7 +2163,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         switch rows[index] {
         case let waiting as AgentPaneWaitingRow: waiting.sharesLine
         case let relay as AgentPaneRelayRow: relay.line == nil
-        case is ProjectNoteLineRow, is AgentPaneActivityRow: true
+        case is ProjectNoteLineRow, is AgentPaneActivityRow, is AgentPanePermissionHistoryRow: true
         case let answer as AgentPaneAgentRow: folded.contains(answer.entry.id)
         default: false
         }
@@ -2049,6 +2341,50 @@ final class AgentPaneTranscriptView: NSScrollView {
         }
         close()
         for (line, steps, answers) in held { line.showSteps(line.steps + steps, line.answers + answers) }
+        // (Beta 60, a8 Option A) Consecutive resolved permission history entries collapse into a single Whisper Fold Line.
+        var permRun: [AgentPanePermissionHistoryRow] = []
+        var permItems: [PermissionHistory.Item] = []
+        func closePermRun() {
+            guard !permRun.isEmpty else { return }
+            defer { permRun = []; permItems = [] }
+            let lead = permRun[0]
+            if lead.isFoldedIntoGroup {
+                lead.isFoldedIntoGroup = false
+            }
+            lead.group = permItems
+            if let leadIndex = rows.firstIndex(where: { $0 === lead }) {
+                heights[leadIndex] = lead.height(forWidth: width)
+            }
+            for other in permRun.dropFirst() {
+                if !other.isFoldedIntoGroup {
+                    other.isFoldedIntoGroup = true
+                }
+                if let otherIndex = rows.firstIndex(where: { $0 === other }) {
+                    heights[otherIndex] = 0
+                }
+            }
+        }
+        for row in rows {
+            switch row {
+            case let perm as AgentPanePermissionHistoryRow:
+                guard let item = AgentPanePermissionHistoryRow.item(for: perm.entry) else {
+                    closePermRun()
+                    continue
+                }
+                if let prev = permItems.last, !PermissionHistory.shouldFold(item, with: prev) {
+                    closePermRun()
+                }
+                permRun.append(perm)
+                permItems.append(item)
+            case let relay as AgentPaneRelayRow where relay.line == nil:
+                continue
+            case let waiting as AgentPaneWaitingRow where waiting.isNothing:
+                continue
+            default:
+                closePermRun()
+            }
+        }
+        closePermRun()
     }
 
     /// The steps the agent is at: the last thing in the chat while the working line shows.
@@ -2071,7 +2407,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         switch row {
         case let waiting as AgentPaneWaitingRow: waiting.part
         case let user as AgentPaneUserRow: user.isFromAgent ? .card : .person
-        case is ProjectNoteLineRow, is AgentPaneActivityRow, is AgentPickUpRow, is AgentProjectChangeRow: .line
+        case is ProjectNoteLineRow, is AgentPaneActivityRow, is AgentPickUpRow, is AgentProjectChangeRow, is AgentPanePermissionHistoryRow: .line
         case is AgentPaneAgentRow: .answer
         case let notice as AgentPaneNoticeRow: notice.isSavedSteps ? .line : .small
         case is AwaySummaryRow, is AgentPaneRelayRow: .divider
@@ -2084,7 +2420,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         guard heights[index] == 0 else { return false }
         let row = rows[index]
         return row is ProjectNoteLineRow || row is AgentPaneRelayRow || row is AgentPaneActivityRow || row is AgentPaneWaitingRow
-            || (row as? AgentPaneAgentRow)?.isPartOfNote == true
+            || (row as? AgentPaneAgentRow)?.isPartOfNote == true || (row as? AgentPanePermissionHistoryRow)?.isFoldedIntoGroup == true
     }
 
     private func sameRow(_ a: AgentPaneEntry, _ b: AgentPaneEntry) -> Bool {
@@ -2106,10 +2442,21 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     private static func sameKind(_ a: AgentPaneEntry.Kind, _ b: AgentPaneEntry.Kind) -> Bool {
         switch (a, b) {
-        case (.user, .user), (.agent, .agent), (.activity, .activity), (.notice, .notice): return true
-        case (.card(let a), .card(let b)): return isArtifact(a) == isArtifact(b) && isAway(a) == isAway(b) && isAnswers(a) == isAnswers(b) && isChange(a) == isChange(b)
+        case (.user, .user), (.agent, .agent), (.activity, .activity): return true
+        case (.notice(let at, let ap), .notice(let bt, let bp)):
+            let aPerm = !ap && PermissionHistory.item(fromNotice: at, id: 0) != nil
+            let bPerm = !bp && PermissionHistory.item(fromNotice: bt, id: 0) != nil
+            return aPerm == bPerm
+        case (.card(let a), .card(let b)):
+            return isArtifact(a) == isArtifact(b) && isAway(a) == isAway(b) && isAnswers(a) == isAnswers(b)
+                && isChange(a) == isChange(b) && isResolvedPermission(a) == isResolvedPermission(b)
         default: return false
         }
+    }
+
+    private static func isResolvedPermission(_ card: AgentPaneCard) -> Bool {
+        if case .permission(_, _, _, _, _, _, let answer) = card.kind { return answer != nil }
+        return false
     }
 
     private static func isArtifact(_ card: AgentPaneCard) -> Bool { if case .artifact = card.kind { true } else { false } }
@@ -2129,6 +2476,10 @@ final class AgentPaneTranscriptView: NSScrollView {
             note.onOpen = { [weak self] card in self?.onCardAction?(card, "open") }
             row = note
         case _ where hides(entry): row = AgentPaneRelayRow(entry: entry)
+        case _ where AgentPanePermissionHistoryRow.isResolvedHistory(entry):
+            let perm = AgentPanePermissionHistoryRow(entry: entry)
+            perm.onOpenThread = { [weak self] thread in self?.onOpenThread?(thread) }
+            row = perm
         case .user: row = AgentPaneUserRow(entry: entry)
         case .agent: row = AgentPaneAgentRow(entry: entry, linkContext: linkContext, mediaDesk: mediaDesk, style: style)
         case .activity: row = AgentPaneActivityRow(entry: entry)
@@ -2176,6 +2527,8 @@ final class AgentPaneTranscriptView: NSScrollView {
         (row as? AgentPaneUserRow)?.memory = expansion
         (row as? AgentPickUpRow)?.memory = expansion
         (row as? AgentPaneAnswersRow)?.memory = expansion
+        (row as? AwaySummaryRow)?.memory = expansion
+        (row as? AgentPanePermissionHistoryRow)?.memory = expansion
         if let agent = row as? AgentPaneAgentRow {
             agent.memory = expansion
             agent.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
@@ -2244,6 +2597,35 @@ final class AgentPaneTranscriptView: NSScrollView {
         heldPlace = nil
         heldBeforeResize = nil
         makeNear(atEnd: true)
+    }
+
+    /// Scrolls smoothly to the transcript entry matching `messageID` and pulses a brief highlight (respecting Reduce Motion).
+    func scrollToAndHighlight(messageID: Int) {
+        guard messageID >= 0, let index = rows.firstIndex(where: { $0.entry.id == messageID }) else { return }
+        if rows[index] is AgentPaneWaitingRow {
+            arranging {
+                make(IndexSet(integer: index))
+                place()
+            }
+        }
+        let target = rows[index]
+        guard !target.isHidden else { return }
+        target.layoutSubtreeIfNeeded()
+        let desired = target.frame.insetBy(dx: 0, dy: -24)
+        let maxY = max(0, document.frame.height - contentSize.height)
+        let centeredY = min(maxY, max(0, desired.midY - contentSize.height / 2))
+        if AereTheme.reduceMotion {
+            contentView.scroll(to: NSPoint(x: 0, y: centeredY))
+            reflectScrolledClipView(contentView)
+        } else {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.28
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                contentView.animator().setBoundsOrigin(NSPoint(x: 0, y: centeredY))
+            }
+            reflectScrolledClipView(contentView)
+        }
+        target.pulseHighlight()
     }
 
     /// (2026-12-14) Whether the end was in view before the last change of size (a permission card or the plan coming
@@ -2427,6 +2809,9 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// The "While you were away" cards' rows (tests).
     var awayRows: [AwaySummaryRow] { rows.compactMap { $0 as? AwaySummaryRow } }
+
+    /// The Whisper Fold Line rows for resolved permission history (tests).
+    var permissionHistoryRows: [AgentPanePermissionHistoryRow] { rows.compactMap { $0 as? AgentPanePermissionHistoryRow } }
 
     /// The activity row of entry `id` (tests).
     func activityRow(_ id: Int) -> AgentPaneActivityRow? {

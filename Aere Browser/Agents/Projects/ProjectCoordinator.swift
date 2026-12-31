@@ -140,6 +140,8 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
         var typed: String?
         /// `AgentPaneEntry.foldsAnswer`.
         var folds: Bool?
+        /// Optional reference to an earlier message in the same chat (`a6` Option A).
+        var replyTo: AgentMessageReply?
     }
 
     /// The chat's `projectKey`.
@@ -368,11 +370,19 @@ enum ProjectChatStore {
         let kept = entries.suffix(limit - head.count).filter { entry in
             if case .notice(let text, _) = entry.kind { !isTrimmedNotice(text) } else { true }
         }
+        // Remap surviving reply target IDs to their new stored indices; mark discarded targets non-navigable.
+        let idMap = Dictionary(uniqueKeysWithValues: kept.enumerated().map { ($0.element.id, head.count + $0.offset) })
         return head + kept.map { entry in
             func clip(_ text: String) -> String { String(text.prefix(ProjectChatRecord.maxEntryCharacters)) }
             switch entry.kind {
-            case .user(let text, _): return .init(type: "user", text: clip(text), from: entry.from, note: entry.note.map(clip),
-                                                  typed: entry.typed.map(clip), folds: entry.foldsAnswer ? true : nil)
+            case .user(let text, _):
+                let remappedReply: AgentMessageReply? = entry.replyTo.map { reply in
+                    var safe = reply.sanitized()
+                    safe.messageID = idMap[safe.messageID] ?? AgentMessageReply.discardedMessageID
+                    return safe
+                }
+                return .init(type: "user", text: clip(text), from: entry.from, note: entry.note.map(clip),
+                             typed: entry.typed.map(clip), folds: entry.foldsAnswer ? true : nil, replyTo: remappedReply)
             case .agent(let text): return .init(type: "agent", text: clip(text))
             case .notice(let text, let problem): return .init(type: "notice", text: clip(text), problem: problem)
             case .activity(let activity): return .init(type: "activity", text: activity.summary)
@@ -393,9 +403,19 @@ enum ProjectChatStore {
             default: isOnlyAThought(entry) ? .thought : .other
             }
         }
-        return AgentChatPieces.joined(rows, most: ProjectChatRecord.maxEntryCharacters).map { pieces in
+        let groups = AgentChatPieces.joined(rows, most: ProjectChatRecord.maxEntryCharacters)
+        var idMap: [Int: Int] = [:]
+        idMap.reserveCapacity(stored.count)
+        for (newIndex, pieces) in groups.enumerated() {
+            for oldIndex in pieces { idMap[oldIndex] = newIndex }
+        }
+        return groups.map { pieces in
             var entry = stored[pieces[0]]
             if pieces.count > 1 { entry.text = pieces.map { stored[$0].text }.joined() }
+            if var reply = entry.replyTo?.sanitized() {
+                reply.messageID = idMap[reply.messageID] ?? AgentMessageReply.discardedMessageID
+                entry.replyTo = reply
+            }
             return entry
         }
     }
@@ -409,16 +429,42 @@ enum ProjectChatStore {
     }
 
     /// Saved entries as transcript rows (a tool trail comes back as its one-line summary).
-    static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool)] {
-        stored.compactMap { entry in
+    static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool, replyTo: AgentMessageReply?)] {
+        typealias RestoredRow = (kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool, replyTo: AgentMessageReply?)
+        var kept: [(oldIndex: Int, row: RestoredRow)] = []
+        kept.reserveCapacity(stored.count)
+        for (oldIndex, entry) in stored.enumerated() {
             switch entry.type {
-            case "user": return (.user(text: entry.text, context: nil), entry.from, entry.note, entry.typed, entry.folds == true)
-            case "agent": return (.agent(text: entry.text), nil, nil, nil, false)
-            case "notice": return (.notice(text: entry.text, isProblem: entry.problem ?? false), nil, nil, nil, false)
-            case "activity": return entry.text.isEmpty ? nil : (.notice(text: "\(savedStepsPrefix)\(entry.text)", isProblem: false), nil, nil, nil, false)
-            case "card": return entry.card.map { (.card($0), nil, nil, nil, false) }
-            default: return nil
+            case "user":
+                kept.append((oldIndex, (.user(text: entry.text, context: nil), entry.from, entry.note, entry.typed, entry.folds == true, entry.replyTo)))
+            case "agent":
+                kept.append((oldIndex, (.agent(text: entry.text), nil, nil, nil, false, nil)))
+            case "notice":
+                kept.append((oldIndex, (.notice(text: entry.text, isProblem: entry.problem ?? false), nil, nil, nil, false, nil)))
+            case "activity":
+                if !entry.text.isEmpty {
+                    kept.append((oldIndex, (.notice(text: "\(savedStepsPrefix)\(entry.text)", isProblem: false), nil, nil, nil, false, nil)))
+                }
+            case "card":
+                if let card = entry.card {
+                    kept.append((oldIndex, (.card(card), nil, nil, nil, false, nil)))
+                }
+            default:
+                break
             }
+        }
+        var idMap: [Int: Int] = [:]
+        idMap.reserveCapacity(kept.count)
+        for (newIndex, item) in kept.enumerated() {
+            idMap[item.oldIndex] = newIndex
+        }
+        return kept.map { item in
+            var row = item.row
+            if var reply = row.replyTo?.sanitized() {
+                reply.messageID = idMap[reply.messageID] ?? AgentMessageReply.discardedMessageID
+                row.replyTo = reply
+            }
+            return row
         }
     }
 }

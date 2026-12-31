@@ -1175,13 +1175,17 @@ extension AgentPaneE2ETests {
                        "an answer that isn't a phrase leaves the title")
         XCTAssertEqual(AwaySummaries.pendingCount, 0)
 
-        // On the page: a phrase opens its thread.
+        // On the page: the catch-up pill starts collapsed and expands to bullet links that open their thread.
         controller.openProjectPage(space.id)
         _ = await waitUntil(timeout: 5) { controller.agentPaneController.view?.transcript.awayRows.isEmpty == false }
         let row = try XCTUnwrap(controller.agentPaneController.view?.transcript.awayRows.last)
+        XCTAssertFalse(row.isExpanded)
+        XCTAssertTrue(row.pill.accessibilityPerformPress())
         row.layoutSubtreeIfNeeded()
-        XCTAssertTrue(row.line.shownText.hasPrefix("Reported back after redrawing the toolbar icons."), row.line.shownText)
-        XCTAssertTrue(try XCTUnwrap(row.line.links.first).accessibilityPerformPress())
+        let firstLink = try XCTUnwrap(row.threadLinks.first)
+        let firstLabel = firstLink.accessibilityLabel() ?? ""
+        XCTAssertTrue(firstLabel.contains("Reported back after redrawing the toolbar icons."), firstLabel)
+        XCTAssertTrue(firstLink.accessibilityPerformPress())
         _ = await waitUntil(timeout: 5) { controller.agentPaneController.panelThread === done }
         XCTAssertTrue(controller.agentPaneController.panelThread === done)
         busy.cancel()

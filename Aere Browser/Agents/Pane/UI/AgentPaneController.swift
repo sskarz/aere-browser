@@ -353,6 +353,7 @@ final class AgentPaneController {
     }
 
     private func fillBox(_ words: String?) {
+        view?.composerCard.replyTo = nil
         guard let composer = view?.composer else { return }
         // ⌘Z never brings one chat's words into another's box (also when both boxes are empty).
         composer.breakUndoCoalescing()
@@ -930,6 +931,16 @@ final class AgentPaneController {
             if kind == .part { self?.dropPart() }
             self?.refreshChips()
         }
+        card.onClearReply = { [weak self] in
+            self?.view?.composerCard.replyTo = nil
+            self?.view?.composerDidChange()
+        }
+        pane.composer.onClearReply = { [weak self] in
+            guard let self, let card = self.view?.composerCard, card.replyTo != nil else { return false }
+            card.replyTo = nil
+            self.view?.composerDidChange()
+            return true
+        }
         pane.composer.onSubmit = { [weak self] in self?.sendFromComposer() }
         // (2026-12-17) Writing while the agent works: each harness's own keys, and the queued rows' buttons.
         pane.composer.onQueueKey = { [weak self] key in self?.queueKeyPressed(key) ?? false }
@@ -976,6 +987,21 @@ final class AgentPaneController {
         pane.recentList.keyed.onEscape = backToTheBox
         pane.recentList.keyed.onLeaveTop = backToTheBox
         pane.transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
+        pane.transcript.onReply = { [weak self] reply in
+            guard let self, let pane = self.view else { return }
+            pane.composerCard.replyTo = reply
+            pane.composerDidChange()
+            self.focusComposer()
+        }
+        pane.transcript.onOpenThread = { [weak self] threadKey in
+            guard let self else { return }
+            if let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == threadKey && $0.phase != .closed }) {
+                self.browser?.openProjectThread(ObjectIdentifier(thread))
+            } else if let project = self.chat?.projectSpaceID,
+                      ProjectDeletion.shownRecords(in: project).contains(where: { $0.key == threadKey }) {
+                self.browser?.openThreadsPanelRow(.saved(threadKey))
+            }
+        }
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
         pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
@@ -1246,8 +1272,15 @@ final class AgentPaneController {
         guard case .history(let record, let why) = pane.opening else { openingRecord = nil; return }
         guard openingRecord != pane.opening else { return }
         openingRecord = pane.opening
-        var rows = ProjectChatStore.kinds(record?.entries ?? []).enumerated().map { index, item in
-            AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from, note: item.note, foldsAnswer: item.folds)
+        let storedKinds = ProjectChatStore.kinds(record?.entries ?? [])
+        let validRange = 0..<storedKinds.count
+        var rows = storedKinds.enumerated().map { index, item in
+            let safeReply: AgentMessageReply? = item.replyTo.map { raw in
+                var safe = raw.sanitized()
+                if !validRange.contains(safe.messageID) { safe.messageID = AgentMessageReply.discardedMessageID }
+                return safe
+            }
+            return AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from, note: item.note, foldsAnswer: item.folds, replyTo: safeReply)
         }
         if let why { rows.append(AgentPaneEntry(id: rows.count, kind: .notice(text: why, isProblem: true))) }
         pane.transcript.mediaDesk = record.map { AgentPaneMediaDesk.ofSaved($0.key) }
@@ -2910,10 +2943,12 @@ final class AgentPaneController {
             let part = chipsOn.contains(.part) ? shownPart : nil
             let gathered = AgentPaneContext.gather(selection: picked, part: part, from: browser,
                                                    embedded: chat.agentInfo?.acceptsEmbeddedContext ?? false)
-            guard chat.queue(text, context: gathered.blocks + note, contextNames: gathered.names, delivery: delivery, answers: asked?.question) else {
+            let reply = pane.composerCard.replyTo
+            guard chat.queue(text, context: gathered.blocks + note, contextNames: gathered.names, delivery: delivery, answers: asked?.question, replyTo: reply) else {
                 NSSound.beep()
                 return
             }
+            pane.composerCard.replyTo = nil
             if let asked { chat.closeQuestion(asked.request.id, saidInMessage: said) }
             queuedMessages += 1
             pane.cue.sent()
@@ -2945,12 +2980,15 @@ final class AgentPaneController {
         // (Review) The box is emptied before the message goes: a wake that fails inside `send` puts the words back in it
         // (`restoreUnsentText`, from the phase change), and that must not be cleared afterwards. Refused: back as it was.
         let typed = pane.composer.string
+        let reply = pane.composerCard.replyTo
         pane.composer.string = ""
+        pane.composerCard.replyTo = nil
         pane.composer.needsDisplay = true
         pane.composerDidChange()
-        guard chat.sendFromPerson(text, context: gathered.blocks + note, contextNames: gathered.names) else {
+        guard chat.sendFromPerson(text, context: gathered.blocks + note, contextNames: gathered.names, replyTo: reply) else {
             if pane.composer.string.isEmpty {
                 pane.composer.string = typed
+                if pane.composerCard.replyTo == nil { pane.composerCard.replyTo = reply }
                 pane.composerDidChange()
             }
             return

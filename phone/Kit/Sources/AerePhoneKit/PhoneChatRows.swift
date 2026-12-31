@@ -229,6 +229,8 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
         case note(PhoneNoteLine, steps: [RemoteEntry])
         /// The first line of a thread that no message of the person's began.
         case startedBy(String)
+        /// One or more consecutive resolved permission history entries folded into a single Whisper Fold Line (`a8` Option A).
+        case permissionHistory([PermissionHistory.Item])
     }
 
     /// The entry's.
@@ -256,7 +258,12 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
         let notes = Dictionary(uniqueKeysWithValues: entries.enumerated().compactMap { index, entry in PhoneNoteLine.of(entry, inCoordinator: inCoordinator).map { (index, $0) } })
         let lines = PhoneNoteLine.lines(notes, in: entries, thread: thread)
         let folded = inCoordinator ? PhoneNoteLine.foldedAnswers(entries) : []
-        var rows: [PhoneChatRow] = [], run: [Int] = []
+        var rows: [PhoneChatRow] = [], run: [Int] = [], permRun: [PermissionHistory.Item] = []
+        func closePermRun() {
+            guard !permRun.isEmpty else { return }
+            rows.append(PhoneChatRow(id: permRun[0].id, kind: .permissionHistory(permRun)))
+            permRun = []
+        }
         /// Steps and lines that follow each other: the first line has the steps of all.
         func close() {
             defer { run = [] }
@@ -272,13 +279,24 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
         // A turn whose answer is folded: the first line of what it is about has its steps, until a card comes, and all it wrote.
         var firstLine: Int?, owner: Int?, ownsSteps = false, passedFolded = false, held: [Int: [RemoteEntry]] = [:]
         for (index, entry) in entries.enumerated() {
+            if let perm = Self.permissionHistoryItem(entry) {
+                close()
+                (firstLine, ownsSteps) = (nil, false)
+                if let prev = permRun.last, !PermissionHistory.shouldFold(perm, with: prev) {
+                    closePermRun()
+                }
+                permRun.append(perm)
+                continue
+            }
             if entry.kind == "user" {
                 owner = inCoordinator && entry.foldsAnswer == true ? (lines[index] == nil ? firstLine : index) : nil
                 ownsSteps = owner != nil
             }
             if let owner, folded.contains(entry.id) || ownsSteps && isSteps(entry) && entry.id != live && !open.contains(entry.id) {
+                closePermRun()
                 held[owner, default: []].append(entry)
             } else if isSteps(entry) || notes[index] != nil {
+                closePermRun()
                 if let line = lines[index] {
                     // (The next note's, after a folded turn.)
                     if passedFolded { close() }
@@ -289,15 +307,18 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
                 if entry.kind == "user", entry.from == RemoteEntry.threadUpdates { (firstLine, passedFolded) = (nil, owner != nil) }
             } else if !inCoordinator, isRelay(entry) {
                 guard index == first else { continue }
+                closePermRun()
                 close()
                 rows.append(PhoneChatRow(id: entry.id, kind: .startedBy(entry.from == "the coordinator's plan" ? "Started from the coordinator\u{2019}s plan" : "Started by the coordinator")))
             } else {
+                closePermRun()
                 close()
                 (firstLine, ownsSteps) = (nil, false)
                 let isUnder = entry.kind == "notice" && entry.isProblem != true && rows.last?.part == .person
                 rows.append(PhoneChatRow(id: entry.id, kind: .entry(entry, isUnder: isUnder)))
             }
         }
+        closePermRun()
         close()
         for index in rows.indices { if case .note(let line, let steps) = rows[index].kind, let own = entries.firstIndex(where: { $0.id == rows[index].id }), let more = held[own] { rows[index].kind = .note(line, steps: steps + more) } }
         // (Folded, the steps under way take no room.)
@@ -312,8 +333,27 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
 
     enum Part { case person, line, answer, small, divider, card }
 
+    /// Converts a resolved permission history entry (never an active pending prompt) into a `PermissionHistory.Item`.
+    public static func permissionHistoryItem(_ entry: RemoteEntry) -> PermissionHistory.Item? {
+        if entry.kind == "card", let card = RemoteCard(entry),
+           case .permission(let thread, let title, let tool, let answer?, let isHeld) = card.kind {
+            return PermissionHistory.item(id: entry.id, thread: thread, threadTitle: title, tool: tool,
+                                          toolKind: isHeld ? "held" : nil, answer: answer)
+        }
+        if entry.kind == "notice", entry.isProblem != true {
+            return PermissionHistory.item(fromNotice: entry.text, id: entry.id)
+        }
+        return nil
+    }
+
     var part: Part {
-        guard case .entry(let entry, _) = kind else { if case .note = kind { return .line } else { return .divider } }
+        guard case .entry(let entry, _) = kind else {
+            switch kind {
+            case .note, .permissionHistory: return .line
+            case .startedBy: return .divider
+            case .entry: return .card
+            }
+        }
         return switch entry.kind {
         case "user": entry.from == nil || entry.from == Self.forwarded ? .person : PhoneText.agentBefore(entry) != nil ? .line : .card
         case "activity": .line

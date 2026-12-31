@@ -199,7 +199,7 @@ final class PhoneUpdateTests: XCTestCase {
         mac[\.update] = RemoteUpdate(running: new)
         mac[\.reachable] = true
         link.wake()
-        await wait("sent") { mac.requests.contains { if case .send(_, _, _, "And the ferns", _, _, _) = $0 { true } else { false } } }
+        await wait("sent") { mac.requests.contains { if case .send(_, _, _, "And the ferns", _, _, _, _) = $0 { true } else { false } } }
     }
 
     @MainActor func testWhatWentWrongIsForgottenOnceItIsOver() async {
