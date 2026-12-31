@@ -71,6 +71,26 @@
     const [a, b] = [...fingers.values()];
     drag = { kind: 'pinch', far: 0, isMoving: true, gap: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], from: [it.x, it.y, it.zoom] };
   };
+  const updatePinch = () => {
+    if (fingers.size < 2) return;
+    const [a, b] = [...fingers.values()], gap = Math.hypot(a[0] - b[0], a[1] - b[1]), box = root.getBoundingClientRect();
+    const zoom = Math.min(4, Math.max(0.03, drag.from[2] * gap / drag.gap)), by = zoom / drag.from[2];
+    const [px, py] = [drag.mid[0] - box.left, drag.mid[1] - box.top], [nx, ny] = [(a[0] + b[0]) / 2 - box.left, (a[1] + b[1]) / 2 - box.top];
+    return it.setView(nx - (px - drag.from[0]) * by, ny - (py - drag.from[1]) * by, zoom);
+  };
+  const hasFrameFinger = () => { for (const key of fingers.keys()) if (typeof key === 'string') return true; return false; };
+  const clearFrameFingers = (frameId) => {
+    const prefix = `f:${frameId}:`;
+    let touched = false;
+    for (const key of [...fingers.keys()]) if (typeof key === 'string' && key.startsWith(prefix)) { fingers.delete(key); touched = true; }
+    if (drag && typeof drag.id === 'string' && drag.id.startsWith(prefix)) { drag = null; root.classList.remove('panning'); }
+    else if (touched && drag?.kind === 'pinch' && fingers.size < 2) drag = null;
+  };
+  it.releaseFrame = (frameId) => {
+    clearFrameFingers(frameId);
+    if (spaceFrame === frameId) { spaceFrame = null; isSpace = false; root.classList.remove('space'); }
+  };
+  let spaceFrame = null;
 
   root.addEventListener('pointermove', (event) => {
     const { clientX: x, clientY: y } = event;
@@ -82,13 +102,7 @@
       if (next?.el !== it.hover?.el) { it.hover = next; it.draw(); }
       return;
     }
-    if (drag.kind === 'pinch') {
-      if (fingers.size < 2) return;
-      const [a, b] = [...fingers.values()], gap = Math.hypot(a[0] - b[0], a[1] - b[1]), box = root.getBoundingClientRect();
-      const zoom = Math.min(4, Math.max(0.03, drag.from[2] * gap / drag.gap)), by = zoom / drag.from[2];
-      const [px, py] = [drag.mid[0] - box.left, drag.mid[1] - box.top], [nx, ny] = [(a[0] + b[0]) / 2 - box.left, (a[1] + b[1]) / 2 - box.top];
-      return it.setView(nx - (px - drag.from[0]) * by, ny - (py - drag.from[1]) * by, zoom);
-    }
+    if (drag.kind === 'pinch') return updatePinch();
     if (event.pointerId !== drag.id) return;
     const dx = x - drag.x, dy = y - drag.y;
     if (!drag.isMoving) {
@@ -115,7 +129,7 @@
     drag = null;
     it.guides = [];
     it.rubber = null;
-    if (done.kind === 'pinch') { fingers.clear(); return; }
+    if (done.kind === 'pinch') { if (!hasFrameFinger()) fingers.clear(); return; }
     if (isCancelled) { if (it.step) it.cancel(); sketch(null); return it.draw(); }
     if (done.kind === 'pen') {
       sketch(null);
@@ -270,21 +284,139 @@
 
   // MARK: Wheel and pinch
 
-  root.addEventListener('wheel', (event) => {
-    if (event.target.closest('.ui')) return;
-    event.preventDefault();
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1;
-    if (event.ctrlKey || event.metaKey) return it.zoomAt(Math.exp(-event.deltaY * unit * (event.ctrlKey ? 0.01 : 0.002)), event.clientX, event.clientY);
-    const [dx, dy] = event.shiftKey && !event.deltaX ? [event.deltaY, 0] : [event.deltaX, event.deltaY];
+  const handleWheel = (deltaX, deltaY, deltaMode, ctrlKey, metaKey, shiftKey, clientX, clientY) => {
+    const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? root.clientHeight : 1;
+    if (ctrlKey || metaKey) return it.zoomAt(Math.exp(-deltaY * unit * (ctrlKey ? 0.01 : 0.002)), clientX, clientY);
+    const [dx, dy] = shiftKey && !deltaX ? [deltaY, 0] : [deltaX, deltaY];
     // (A slide that is all in sight stays put.)
     if (it.design.isSlides && it.isFitted) return;
     it.setView(it.x - dx * unit, it.y - dy * unit, it.zoom);
+  };
+  root.addEventListener('wheel', (event) => {
+    if (event.target.closest('.ui')) return;
+    event.preventDefault();
+    handleWheel(event.deltaX, event.deltaY, event.deltaMode, event.ctrlKey, event.metaKey, event.shiftKey, event.clientX, event.clientY);
   }, { passive: false });
   // (A Mac's trackpad in WebKit.)
   let scale = 1;
   root.addEventListener('gesturestart', (event) => { event.preventDefault(); scale = 1; });
   root.addEventListener('gesturechange', (event) => { event.preventDefault(); if (fingers.size) return; it.zoomAt(event.scale / scale, event.clientX, event.clientY); scale = event.scale; });
   root.addEventListener('gestureend', (event) => event.preventDefault());
+
+  // MARK: Messages from opaque-origin interactive iframes (pinch/pan/wheel/shortcuts)
+
+  const clampNum = (value, low, high) => typeof value === 'number' && Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : null;
+  const frameForMessage = (event) => {
+    if (event.origin !== 'null' || !event.source) return null;
+    const data = event.data;
+    if (!data || typeof data !== 'object' || data.__aereCanvas !== 1 || typeof data.token !== 'string') return null;
+    for (const [id, part] of it.pages) {
+      if (part.page.isInteractive && part.page.view?.isConnected && part.page.view.contentWindow === event.source && part.page.bridgeToken === data.token) {
+        return { id, part };
+      }
+    }
+    return null;
+  };
+  const mapPoint = (part, lx, ly) => {
+    const x = clampNum(lx, -100000, 100000), y = clampNum(ly, -100000, 100000);
+    const iframe = part.page.view;
+    if (x === null || y === null || !iframe || !iframe.isConnected) return null;
+    const r = iframe.getBoundingClientRect();
+    const sx = iframe.offsetWidth ? r.width / iframe.offsetWidth : it.zoom;
+    const sy = iframe.offsetHeight ? r.height / iframe.offsetHeight : it.zoom;
+    return [r.left + x * sx, r.top + y * sy];
+  };
+  addEventListener('message', (event) => {
+    if (it.mode !== 'interact') return;
+    const found = frameForMessage(event);
+    if (!found) return;
+    const { id, part } = found, msg = event.data, prefix = `f:${id}:`;
+    if (msg.type === 'reset') return it.releaseFrame(id);
+    if (msg.type === 'wheel') {
+      const p = mapPoint(part, msg.clientX, msg.clientY);
+      const dx = clampNum(msg.deltaX, -10000, 10000), dy = clampNum(msg.deltaY, -10000, 10000);
+      const mode = msg.deltaMode === 1 || msg.deltaMode === 2 ? msg.deltaMode : 0;
+      if (!p || dx === null || dy === null) return;
+      return handleWheel(dx, dy, mode, !!msg.ctrlKey, !!msg.metaKey, !!msg.shiftKey, p[0], p[1]);
+    }
+    if (msg.type === 'gesture') {
+      if (fingers.size || msg.phase !== 'change') return;
+      const p = mapPoint(part, msg.clientX, msg.clientY);
+      const factor = clampNum(msg.factor, 0.2, 5);
+      if (!p || factor === null) return;
+      return it.zoomAt(factor, p[0], p[1]);
+    }
+    if (msg.type === 'key') {
+      if (msg.action === 'space') {
+        const down = !!msg.down;
+        if (down) { spaceFrame = id; isSpace = true; }
+        else if (spaceFrame === id) { spaceFrame = null; isSpace = false; }
+        return root.classList.toggle('space', isSpace);
+      }
+      if (msg.action === 'zoom') {
+        if (msg.key === '0') return it.fit();
+        if (msg.key === '=' || msg.key === '+') return it.zoomAt(1.25);
+        if (msg.key === '-') return it.zoomAt(0.8);
+      }
+      return;
+    }
+    if (msg.type === 'middle') {
+      const key = `${prefix}mid`;
+      if (msg.phase === 'down') {
+        const p = mapPoint(part, msg.x, msg.y);
+        if (!p) return;
+        drag = { kind: 'pan', id: key, x: p[0], y: p[1], from: [it.x, it.y], isMoving: true, fromFrame: true };
+      } else if (msg.phase === 'move' && drag?.id === key) {
+        const p = mapPoint(part, msg.x, msg.y);
+        if (p) it.setView(drag.from[0] + (p[0] - drag.x), drag.from[1] + (p[1] - drag.y), it.zoom);
+      } else if (msg.phase === 'up' && drag?.id === key) {
+        drag = null;
+      }
+      return;
+    }
+    if (msg.type === 'touch') {
+      const list = Array.isArray(msg.touches) ? msg.touches.slice(0, 8) : [];
+      const changed = Array.isArray(msg.changed) ? msg.changed.slice(0, 8) : [];
+      if (msg.phase === 'track' || msg.phase === 'start') {
+        for (const t of list) {
+          const tid = clampNum(t?.id, -1e9, 1e9), p = mapPoint(part, t?.x, t?.y);
+          if (tid !== null && p) fingers.set(prefix + tid, p);
+        }
+        if (fingers.size >= 2) pinch();
+        return;
+      }
+      if (msg.phase === 'panstart') {
+        if (fingers.size >= 2) return;
+        const tid = clampNum(msg.id, -1e9, 1e9), p = mapPoint(part, msg.x, msg.y);
+        if (tid === null || !p) return;
+        drag = { kind: 'pan', id: prefix + tid, x: p[0], y: p[1], from: [it.x, it.y], isMoving: true, fromFrame: true };
+        fingers.set(prefix + tid, p);
+        return;
+      }
+      if (msg.phase === 'move') {
+        for (const t of list) {
+          const tid = clampNum(t?.id, -1e9, 1e9), p = mapPoint(part, t?.x, t?.y);
+          if (tid !== null && p) fingers.set(prefix + tid, p);
+        }
+        if (drag?.kind === 'pinch') return updatePinch();
+        if (fingers.size >= 2) return pinch();
+        if (drag?.kind === 'pan' && drag.fromFrame && fingers.has(drag.id)) {
+          const [x, y] = fingers.get(drag.id);
+          it.setView(drag.from[0] + (x - drag.x), drag.from[1] + (y - drag.y), it.zoom);
+        }
+        return;
+      }
+      if (msg.phase === 'end' || msg.phase === 'cancel') {
+        for (const t of changed) {
+          const tid = clampNum(t?.id, -1e9, 1e9);
+          if (tid !== null) fingers.delete(prefix + tid);
+        }
+        if (!list.length) clearFrameFingers(id);
+        else if (drag?.kind === 'pinch' && fingers.size < 2) drag = null;
+        else if (drag?.fromFrame && !fingers.has(drag.id)) drag = null;
+      }
+    }
+  });
 
   // MARK: Keys
 
@@ -335,8 +467,8 @@
       else it.change([], () => { pick[pick.kind].x += dx; pick[pick.kind].y += dy; });
     });
   });
-  document.addEventListener('keyup', (event) => { if (event.key === ' ') { isSpace = false; root.classList.remove('space'); } });
-  addEventListener('blur', () => { isSpace = false; root.classList.remove('space'); it.flush(); });
+  document.addEventListener('keyup', (event) => { if (event.key === ' ') { spaceFrame = null; isSpace = false; root.classList.remove('space'); } });
+  addEventListener('blur', () => { spaceFrame = null; isSpace = false; root.classList.remove('space'); it.flush(); });
   addEventListener('pagehide', () => { it.finish(); it.flush(); });
 
   const paste = () => {

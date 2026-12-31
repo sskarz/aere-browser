@@ -76,12 +76,17 @@ const canvas = (() => {
   it.frame = (id) => it.design.frames.find((frame) => frame.id === id) ?? null;
   it.pageOf = (frame) => it.pages.get(frame.id)?.page ?? null;
 
+  let lastSentZoom = null;
   const place = () => {
     world.style.transform = `translate(${it.x}px, ${it.y}px) scale(${it.zoom})`;
     root.style.setProperty('--u', String(1 / it.zoom));
     const dot = 22 * Math.max(0.5, Math.min(1.5, it.zoom < 0.5 ? it.zoom * 2 : it.zoom));
     root.style.backgroundSize = `${dot}px ${dot}px`;
     root.style.backgroundPosition = `${it.x}px ${it.y}px`;
+    if (lastSentZoom === null || Math.abs(it.zoom - lastSentZoom) > 0.002) {
+      lastSentZoom = it.zoom;
+      for (const { page } of it.pages.values()) page.setScale?.(it.zoom);
+    }
   };
 
   it.setView = (x, y, zoom, isTheirs = true) => {
@@ -161,7 +166,10 @@ const canvas = (() => {
     let part = it.pages.get(frame.id);
     // (A slide or a frame on another page tab nobody has looked at yet stays hidden.)
     const isAway = isAwayFrame(frame);
-    if (part) part.el.classList.toggle('away', isAway);
+    if (part) {
+      part.el.classList.toggle('away', isAway);
+      if (isAway) it.releaseFrame?.(frame.id);
+    }
     if (isAway && !part) return;
     if (!part) {
       part = { page: new Page(frame.name), measured: null };
@@ -188,7 +196,8 @@ const canvas = (() => {
       part.shown = text;
       part.isReady = false;
       if (!isAway) clearReady();
-      page.show(text, part.art, { width: frame.width, height, file: frame.file, interactive: wantInteractive && it.mode !== 'comment', ready: () => {
+      it.releaseFrame?.(frame.id);
+      page.show(text, part.art, { width: frame.width, height, file: frame.file, frameId: frame.id, scale: it.zoom, interactive: wantInteractive && it.mode !== 'comment', ready: () => {
         const at = it.frame(frame.id);
         if (!at) return;
         part.isBlank = page.isBlank;
@@ -233,7 +242,7 @@ const canvas = (() => {
     const { frames, notes, lines } = it.design;
     it.keepSlide();
     for (const frame of frames) drawFrame(frame, keeps);
-    for (const [id, part] of it.pages) if (!frames.some((frame) => frame.id === id)) { part.el.remove(); it.pages.delete(id); }
+    for (const [id, part] of it.pages) if (!frames.some((frame) => frame.id === id)) { it.releaseFrame?.(id); part.el.remove(); it.pages.delete(id); }
     for (const note of notes) drawNote(note);
     for (const [id, el] of it.notes) if (!notes.some((note) => note.id === id)) { el.remove(); it.notes.delete(id); }
     svg.replaceChildren(...lines.map((line) => {
@@ -560,6 +569,7 @@ const canvas = (() => {
     it.tool = mode === 'comment' ? 'comment' : 'select';
     root.dataset.tool = it.tool;
     if (mode !== 'comment') it.draft = null;
+    if (was === 'interact' && mode !== 'interact') for (const id of it.pages.keys()) it.releaseFrame?.(id);
     // Switching between Interact and Comment never reloads iframes, keeping live interactive state intact.
     if (was === 'edit' || mode === 'edit') it.show(false);
     send({ mode: it.mode, tool: it.tool });

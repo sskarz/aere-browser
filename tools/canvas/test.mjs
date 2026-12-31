@@ -1028,6 +1028,164 @@ test('slides: what moves stands still in the strip', async (lab) => {
   assert.deepEqual([running, isStill], [2, false], 'the one that is shown moves');
 }, { state: { files: { ...slides, 'start.html': lively }, design: deck } });
 
+// MARK: Interactive mode (opaque-origin sandbox="allow-scripts" iframes)
+
+const interactiveDesign = JSON.stringify({
+  frames: [
+    { id: 'board', name: 'Board', file: 'board.html', width: 900, height: 800, x: 0, y: 0 },
+  ],
+});
+const interactiveHTML = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font: 16px system-ui, sans-serif; }
+  .pad { padding: 40px; }
+  button { padding: 18px 28px; font-size: 20px; }
+  #scroller { margin-top: 24px; height: 180px; overflow-y: auto; border: 1px solid #ccc; }
+  #scroller .tall { height: 700px; padding: 16px; }
+</style></head><body><div class="pad">
+  <button id="btn" type="button">Tap me</button>
+  <span id="count">0</span>
+  <div id="scroller"><div class="tall">Scrollable content</div></div>
+</div><script>
+  let n = 0;
+  document.getElementById('btn').addEventListener('click', () => {
+    n++;
+    document.getElementById('count').textContent = String(n);
+    document.title = 'count:' + n;
+    window.parent.postMessage({ __testCount: n }, '*');
+  });
+  document.getElementById('scroller').addEventListener('scroll', (e) => {
+    window.parent.postMessage({ __testScroll: Math.round(e.target.scrollTop) }, '*');
+  });
+</script></body></html>`;
+
+test('interactive iframe keeps sandbox isolation and forwards wheel zoom and pan', async (lab) => {
+  await lab.js(() => {
+    window.__testMsgs = [];
+    window.addEventListener('message', (e) => { if (e.data?.__testCount !== undefined || e.data?.__testScroll !== undefined) window.__testMsgs.push(e.data); });
+    aereCanvas.setMode('interact');
+  });
+  await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
+  await lab.settle();
+  const sandbox = await lab.js(() => document.querySelector('.art iframe').getAttribute('sandbox'));
+  assert.equal(sandbox, 'allow-scripts', 'interactive iframe must never grant allow-same-origin');
+
+  const rect = await lab.page.locator('.art iframe').boundingBox();
+  const padPt = [rect.x + rect.width * 0.75, rect.y + rect.height * 0.2];
+  const worldBefore = await lab.js(([x, y]) => canvas.toWorld(x, y), padPt);
+  const zoomBefore = await lab.js(() => canvas.zoom);
+
+  // Ctrl+wheel pinch over the iframe zooms around cursor point.
+  await lab.page.mouse.move(...padPt);
+  await lab.page.keyboard.down('Control');
+  await lab.page.mouse.wheel(0, -60);
+  await lab.page.keyboard.up('Control');
+  await lab.page.waitForTimeout(80);
+  await lab.settle();
+  const zoomAfter = await lab.js(() => canvas.zoom);
+  assert.ok(zoomAfter > zoomBefore * 1.2, `expected zoom in over iframe, got ${zoomAfter} vs ${zoomBefore}`);
+  const worldAfter = await lab.js(([x, y]) => canvas.toWorld(x, y), padPt);
+  near(worldAfter[0], worldBefore[0], 3, 'zoom anchor x');
+  near(worldAfter[1], worldBefore[1], 3, 'zoom anchor y');
+
+  // Wheel pan over non-scrollable area pans the canvas.
+  const xBefore = await lab.js(() => canvas.x);
+  await lab.page.mouse.wheel(40, 20);
+  await lab.page.waitForTimeout(80);
+  await lab.settle();
+  assert.ok(await lab.js(() => canvas.x) < xBefore - 20, 'wheel pan over non-scrollable board area should pan canvas');
+
+  // Wheel over inner scrollable element scrolls the inner element instead of hijacking it.
+  const scrollerBox = await lab.page.frameLocator('.art iframe').locator('#scroller').boundingBox();
+  const scrollerPt = [scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + 40];
+  await lab.page.mouse.move(...scrollerPt);
+  await lab.page.mouse.wheel(0, 120);
+  await lab.page.waitForTimeout(120);
+  const scrolled = await lab.js(() => window.__testMsgs.some((m) => (m.__testScroll ?? 0) > 0));
+  assert.ok(scrolled, 'inner scrollable region should scroll natively');
+
+  // Parent rejects spoofed bridge messages with invalid token.
+  const viewBefore = await lab.js(() => ({ x: canvas.x, y: canvas.y, zoom: canvas.zoom }));
+  await lab.js(() => {
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', data: { __aereCanvas: 1, token: 'wrong', type: 'wheel', clientX: 10, clientY: 10, deltaX: 500, deltaY: 500, ctrlKey: true } }));
+  });
+  await lab.settle();
+  assert.deepEqual(await lab.js(() => ({ x: canvas.x, y: canvas.y, zoom: canvas.zoom })), viewBefore);
+}, { plain: true, state: { files: { 'board.html': interactiveHTML }, design: interactiveDesign, mode: 'interact' } });
+
+test('interactive iframe on phone supports button taps with wobble, pinch-zoom, cross-boundary pinch, and 1-finger pan', async (lab) => {
+  await lab.js(() => {
+    window.__testCounts = [];
+    window.addEventListener('message', (e) => { if (e.data?.__testCount !== undefined) window.__testCounts.push(e.data.__testCount); });
+    aereCanvas.setMode('interact');
+  });
+  await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
+  await lab.settle();
+
+  const btnBox = await lab.page.frameLocator('.art iframe').locator('#btn').boundingBox();
+  const btnMid = [btnBox.x + btnBox.width / 2, btnBox.y + btnBox.height / 2];
+  const client = await lab.page.context().newCDPSession(lab.page);
+  const touch = (type, ...points) => client.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+
+  // Tap with realistic 4 px finger wobble at zoomed-out scale MUST click the button.
+  await touch('touchStart', btnMid);
+  await touch('touchMove', [btnMid[0] + 4, btnMid[1] + 2]);
+  await touch('touchEnd');
+  await lab.page.waitForTimeout(120);
+  assert.deepEqual(await lab.js(() => window.__testCounts), [1], 'tap with slight wobble must click button');
+
+  // 2-finger pinch starting right on top of the button zooms the canvas and does NOT fire a click.
+  const iframeBox = await lab.page.locator('.art iframe').boundingBox();
+  const zoomBefore = await lab.js(() => canvas.zoom);
+  const f1 = [btnMid[0], btnMid[1]], f2 = [iframeBox.x + iframeBox.width * 0.75, iframeBox.y + iframeBox.height * 0.35];
+  await touch('touchStart', f1);
+  await touch('touchStart', f1, f2);
+  for (let i = 1; i <= 5; i++) {
+    await touch('touchMove', [f1[0] - i * 8, f1[1]], [f2[0] + i * 8, f2[1]]);
+  }
+  await touch('touchEnd');
+  await lab.page.waitForTimeout(150);
+  await lab.settle();
+  const zoomAfterPinch = await lab.js(() => canvas.zoom);
+  assert.ok(zoomAfterPinch > zoomBefore * 1.15, `expected pinch over iframe to zoom in, got ${zoomAfterPinch} vs ${zoomBefore}`);
+  assert.deepEqual(await lab.js(() => window.__testCounts), [1], 'pinch starting on button must not trigger a button click');
+
+  // Fast follow-up tap after pinch works immediately.
+  const btnBox2 = await lab.page.frameLocator('.art iframe').locator('#btn').boundingBox();
+  await lab.page.touchscreen.tap(btnBox2.x + btnBox2.width / 2, btnBox2.y + btnBox2.height / 2);
+  await lab.page.waitForTimeout(120);
+  assert.deepEqual(await lab.js(() => window.__testCounts), [1, 2], 'follow-up tap after pinch must click button');
+
+  // Cross-boundary pinch: finger 1 inside iframe, finger 2 on blank canvas below frame.
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const iframeBox2 = await lab.page.locator('.art iframe').boundingBox();
+  const zoomBeforeCross = await lab.js(() => canvas.zoom);
+  const insidePt = [iframeBox2.x + iframeBox2.width * 0.5, iframeBox2.y + iframeBox2.height * 0.5];
+  const outsidePt = [200, Math.min(710, iframeBox2.y + iframeBox2.height + 60)];
+  assert.ok(outsidePt[1] > iframeBox2.y + iframeBox2.height + 10, 'outside point must lie on blank canvas below iframe');
+  await touch('touchStart', insidePt);
+  await touch('touchStart', insidePt, outsidePt);
+  for (let i = 1; i <= 5; i++) {
+    await touch('touchMove', [insidePt[0], insidePt[1] - i * 8], [outsidePt[0], outsidePt[1] + i * 8]);
+  }
+  await touch('touchEnd');
+  await lab.page.waitForTimeout(120);
+  await lab.settle();
+  assert.ok(await lab.js(() => canvas.zoom) > zoomBeforeCross * 1.1, 'cross-boundary pinch must zoom canvas');
+
+  // 1-finger pan starting on non-scrollable space inside iframe pans the canvas cleanly.
+  const iframeBox3 = await lab.page.locator('.art iframe').boundingBox();
+  const panStart = [iframeBox3.x + iframeBox3.width * 0.8, iframeBox3.y + iframeBox3.height * 0.15];
+  const xBeforePan = await lab.js(() => canvas.x);
+  await touch('touchStart', panStart);
+  for (let i = 1; i <= 6; i++) await touch('touchMove', [panStart[0] + i * 12, panStart[1]]);
+  await touch('touchEnd');
+  await lab.page.waitForTimeout(120);
+  await lab.settle();
+  assert.ok(await lab.js(() => canvas.x) > xBeforePan + 35, '1-finger drag over non-scrollable iframe space must pan canvas');
+}, { phone: true, state: { files: { 'board.html': interactiveHTML }, design: interactiveDesign, mode: 'interact' } });
+
 // MARK: Running them
 
 const browser = await chromium.launch();

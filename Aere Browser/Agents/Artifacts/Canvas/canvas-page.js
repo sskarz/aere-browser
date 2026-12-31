@@ -215,7 +215,91 @@ const Page = (() => {
       this.source = '';
       this.dials = [];
       this.file = '';
+      this.frameId = '';
+      this.bridgeToken = '';
+      this.lastScale = 1;
       this.isInteractive = false;
+    }
+
+    static makeToken() {
+      try {
+        if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+          const bytes = new Uint32Array(4);
+          crypto.getRandomValues(bytes);
+          return [...bytes].map((n) => n.toString(16).padStart(8, '0')).join('');
+        }
+      } catch {}
+      return Math.random().toString(36).slice(2) + Date.now().toString(36);
+    }
+
+    static get interactiveCSS() {
+      return 'html{-webkit-text-size-adjust:none}'
+        + ':where(button,a,label,summary,[role="button"],[role="tab"],[role="menuitem"],[role="switch"],[role="checkbox"],[role="radio"],[role="option"],[onclick],[data-act],[data-top-act]){touch-action:manipulation;-webkit-tap-highlight-color:transparent}'
+        + ':where(button,[role="button"],[role="tab"]){-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}'
+        + ':where(button,a,[role="button"],[role="tab"]):active{opacity:.78}';
+    }
+
+    /// Runs before untrusted board scripts inside opaque-origin `sandbox="allow-scripts"` iframes (no `allow-same-origin`).
+    /// Forwards pinch/2-finger pan, non-scrollable 1-finger pan, WebKit gestures, wheel zoom/pan, Space-pan, zoom shortcuts,
+    /// and middle-mouse pan to the parent canvas via `postMessage` without exposing parent DOM or blocking native taps.
+    static interactiveBridgeScript(token, scale = 1) {
+      const safeToken = JSON.stringify(String(token));
+      const safeScale = Number.isFinite(scale) ? Math.min(4, Math.max(0.03, scale)) : 1;
+      return `<script>(()=>{`
+        + `const P=window.parent;if(!P||P===window)return;`
+        + `const T=${safeToken};let S=${safeScale};`
+        + `const post=P.postMessage.bind(P);`
+        + `const add=window.addEventListener.bind(window);`
+        + `const comp=window.getComputedStyle.bind(window);`
+        + `const prevent=Event.prototype.preventDefault,stop=Event.prototype.stopPropagation;`
+        + `const closest=Element.prototype.closest;`
+        + `const hypot=Math.hypot,now=Date.now,isFin=Number.isFinite,min=Math.min,max=Math.max,abs=Math.abs;`
+        + `const send=(m)=>{m.__aereCanvas=1;m.token=T;try{post(m,'*')}catch{}};`
+        + `const CTRL='button,a,label,summary,[role="button"],[role="tab"],[role="menuitem"],[role="switch"],[role="checkbox"],[role="radio"],[role="option"],[onclick],[data-act],[data-top-act]';`
+        + `const FIELD='input,textarea,select,[contenteditable=""],[contenteditable="true"],[role="slider"]';`
+        + `const hit=(n,sel)=>{const el=n&&n.nodeType===1?n:n&&n.parentElement;if(!el)return null;try{return closest.call(el,sel)}catch{return null}};`
+        + `const ov=(v)=>v==='auto'||v==='scroll'||v==='overlay';`
+        + `const axis=(el,d,x)=>{if(!d)return false;const s=comp(el);if(!ov(x?s.overflowX:s.overflowY))return false;const m=x?el.scrollWidth-el.clientWidth:el.scrollHeight-el.clientHeight;if(m<=1)return false;const p=x?el.scrollLeft:el.scrollTop;return d>0?p<m-1:p>1};`
+        + `const canScroll=(target,dx,dy)=>{`
+        + `for(let el=target&&target.nodeType===1?target:target&&target.parentElement;el&&el!==document;el=el.parentElement){if(axis(el,dx,true)||axis(el,dy,false))return true}`
+        + `const sc=document.scrollingElement;if(sc){if(dx&&sc.scrollWidth-sc.clientWidth>1&&(dx>0?sc.scrollLeft<sc.scrollWidth-sc.clientWidth-1:sc.scrollLeft>1))return true;if(dy&&sc.scrollHeight-sc.clientHeight>1&&(dy>0?sc.scrollTop<sc.scrollHeight-sc.clientHeight-1:sc.scrollTop>1))return true}`
+        + `return false};`
+        + `const pts=(l)=>{const o=[];for(let i=0;i<l.length&&i<8;i++)o.push({id:l[i].identifier,x:l[i].clientX,y:l[i].clientY});return o};`
+        + `let single=null,pinching=false,suppressUntil=0,gScale=1,mid=null;`
+        + `add('message',(e)=>{const d=e.data;if(e.source===P&&d&&typeof d==='object'&&d.__aereCanvasHost===1&&d.token===T&&d.type==='scale'&&isFin(d.scale))S=min(4,max(0.03,d.scale))});`
+        + `add('click',(e)=>{if(now()<suppressUntil){prevent.call(e);stop.call(e)}},true);`
+        + `add('wheel',(e)=>{if(!e.isTrusted)return;const u=e.deltaMode===1?16:e.deltaMode===2?window.innerHeight:1;const dx=e.shiftKey&&!e.deltaX?e.deltaY:e.deltaX,dy=e.shiftKey&&!e.deltaX?0:e.deltaY;if(!e.ctrlKey&&!e.metaKey&&canScroll(e.target,dx*u,dy*u))return;if(e.cancelable)prevent.call(e);send({type:'wheel',clientX:e.clientX,clientY:e.clientY,deltaX:e.deltaX,deltaY:e.deltaY,deltaMode:e.deltaMode,ctrlKey:!!e.ctrlKey,metaKey:!!e.metaKey,shiftKey:!!e.shiftKey})},{capture:true,passive:false});`
+        + `add('touchstart',(e)=>{if(!e.isTrusted)return;if(e.touches.length>=2){pinching=true;single=null;suppressUntil=now()+800;if(e.cancelable)prevent.call(e);send({type:'touch',phase:'start',touches:pts(e.touches)});return}`
+        + `suppressUntil=0;const t=e.touches[0];if(!t)return;const isField=!!hit(e.target,FIELD);single={id:t.identifier,sx:t.clientX,sy:t.clientY,lx:t.clientX,ly:t.clientY,target:e.target,isCtrl:!!hit(e.target,CTRL),isField,pan:false,scroll:false};if(!isField)send({type:'touch',phase:'track',touches:pts(e.touches)})},{capture:true,passive:false});`
+        + `add('touchmove',(e)=>{if(!e.isTrusted)return;if(e.touches.length>=2||pinching){pinching=true;single=null;suppressUntil=now()+800;if(e.cancelable)prevent.call(e);send({type:'touch',phase:'move',touches:pts(e.touches)});return}`
+        + `if(!single||single.isField||single.scroll)return;const t=e.touches[0];if(!t||t.identifier!==single.id)return;`
+        + `if(!single.pan){const dist=hypot((t.clientX-single.sx)*S,(t.clientY-single.sy)*S),slop=single.isCtrl?12:10;if(dist<slop)return;`
+        + `if(canScroll(single.target,-(t.clientX-single.lx),-(t.clientY-single.ly))){single.scroll=true;send({type:'touch',phase:'cancel',changed:[{id:single.id,x:t.clientX,y:t.clientY}],touches:[]});return}`
+        + `single.pan=true;suppressUntil=now()+800;if(e.cancelable)prevent.call(e);send({type:'touch',phase:'panstart',id:single.id,x:single.sx,y:single.sy})}`
+        + `single.lx=t.clientX;single.ly=t.clientY;suppressUntil=now()+800;if(e.cancelable)prevent.call(e);send({type:'touch',phase:'move',touches:pts(e.touches)})},{capture:true,passive:false});`
+        + `const endTouch=(phase)=>(e)=>{if(!e.isTrusted)return;const had=pinching||!!(single&&single.pan);send({type:'touch',phase,changed:pts(e.changedTouches),touches:pts(e.touches)});if(!e.touches.length){if(had)suppressUntil=now()+120;single=null;pinching=false}else if(pinching){suppressUntil=now()+800}};`
+        + `add('touchend',endTouch('end'),{capture:true,passive:true});`
+        + `add('touchcancel',endTouch('cancel'),{capture:true,passive:true});`
+        + `add('gesturestart',(e)=>{if(!e.isTrusted)return;if(e.cancelable)prevent.call(e);gScale=1;send({type:'gesture',phase:'start',factor:1,clientX:e.clientX,clientY:e.clientY})},{capture:true,passive:false});`
+        + `add('gesturechange',(e)=>{if(!e.isTrusted)return;if(e.cancelable)prevent.call(e);const s=isFin(e.scale)&&e.scale>0?e.scale:1,f=s/(gScale||1);gScale=s;send({type:'gesture',phase:'change',factor:f,clientX:e.clientX,clientY:e.clientY})},{capture:true,passive:false});`
+        + `add('gestureend',(e)=>{if(!e.isTrusted)return;if(e.cancelable)prevent.call(e);gScale=1;send({type:'gesture',phase:'end',factor:1,clientX:e.clientX,clientY:e.clientY})},{capture:true,passive:false});`
+        + `add('pointerdown',(e)=>{if(!e.isTrusted||e.button!==1)return;if(e.cancelable)prevent.call(e);mid=e.pointerId;send({type:'middle',phase:'down',x:e.clientX,y:e.clientY})},{capture:true,passive:false});`
+        + `add('pointermove',(e)=>{if(mid===null||e.pointerId!==mid)return;if(e.cancelable)prevent.call(e);send({type:'middle',phase:'move',x:e.clientX,y:e.clientY})},{capture:true,passive:false});`
+        + `const endMid=(e)=>{if(mid===null||e.pointerId!==mid)return;mid=null;send({type:'middle',phase:'up'})};`
+        + `add('pointerup',endMid,true);add('pointercancel',endMid,true);`
+        + `add('keydown',(e)=>{if(!e.isTrusted||e.isComposing)return;if((e.metaKey||e.ctrlKey)&&!e.altKey&&(e.key==='='||e.key==='+'||e.key==='-'||e.key==='0')){if(e.cancelable)prevent.call(e);send({type:'key',action:'zoom',key:e.key});return}if(e.key===' '&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!hit(e.target,CTRL+','+FIELD)){if(e.cancelable)prevent.call(e);send({type:'key',action:'space',down:true})}},{capture:true,passive:false});`
+        + `add('keyup',(e)=>{if(e.key===' ')send({type:'key',action:'space',down:false})},true);`
+        + `add('pagehide',()=>send({type:'reset'}));`
+        + `})()</script>`;
+    }
+
+    setScale(scale) {
+      if (!this.isInteractive || !this.bridgeToken || !Number.isFinite(scale)) return;
+      const clamped = Math.min(4, Math.max(0.03, scale));
+      this.lastScale = clamped;
+      try {
+        this.view?.contentWindow?.postMessage({ __aereCanvasHost: 1, token: this.bridgeToken, type: 'scale', scale: clamped }, '*');
+      } catch {}
     }
 
     get doc() {
@@ -254,21 +338,22 @@ const Page = (() => {
     }
 
     /// Wraps untrusted board HTML for an opaque-origin `sandbox="allow-scripts"` iframe (NO `allow-same-origin`).
-    static wrapInteractive(html, dials, file = '') {
+    static wrapInteractive(html, dials, file = '', bridge = null) {
       const { origin, href } = Page.baseURL(file);
       const { css, attributes } = Design.dialled(dials ?? []);
       const attrs = Object.entries(attributes).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => ` ${k}="${v}"`).join('');
-      const dialHTML = (attrs ? `<html${attrs}>` : '') + `<style ${own}>noscript{display:none!important}${css}</style>`;
+      const dialHTML = (attrs ? `<html${attrs}>` : '') + `<style ${own}>noscript{display:none!important}${css}${bridge ? Page.interactiveCSS : ''}</style>`;
       const baseTag = href ? `<base href="${href}">` : '';
       const csp = Page.interactiveCSP(origin);
-      const guard = `<meta http-equiv="Content-Security-Policy" content="${csp}">${baseTag}<script>for(const n of['RTCPeerConnection','webkitRTCPeerConnection','WebTransport']){try{delete window[n]}catch{}}</script>${dialHTML}`;
+      const bridgeScript = bridge?.token ? Page.interactiveBridgeScript(bridge.token, bridge.scale) : '';
+      const guard = `<meta http-equiv="Content-Security-Policy" content="${csp}">${baseTag}<script>for(const n of['RTCPeerConnection','webkitRTCPeerConnection','WebTransport']){try{delete window[n]}catch{}}</script>${bridgeScript}${dialHTML}`;
       return Page.insertHead(html, guard);
     }
 
     /// Draws `html` in `place`. The page before stays on top until this one stands, so nothing blinks.
     /// `interactive`: runs live JS in an opaque-origin `sandbox="allow-scripts"` iframe (strictly NO `allow-same-origin`).
-    show(html, place, { width, height, ready, failed, interactive = false, file = '' }) {
-      const before = this.view, wasInteractive = this.isInteractive, wasFile = this.file, wasSource = this.source;
+    show(html, place, { width, height, ready, failed, interactive = false, file = '', frameId = '', scale = 1 }) {
+      const before = this.view, wasInteractive = this.isInteractive, wasFile = this.file, wasSource = this.source, wasFrameId = this.frameId, wasToken = this.bridgeToken;
       const view = document.createElement('iframe');
       view.setAttribute('sandbox', interactive ? 'allow-scripts' : 'allow-same-origin');
       view.setAttribute('tabindex', interactive ? '0' : '-1');
@@ -280,13 +365,19 @@ const Page = (() => {
       this.view = view;
       this.source = html;
       this.file = file;
+      this.frameId = frameId;
+      this.bridgeToken = interactive ? Page.makeToken() : '';
+      this.lastScale = Number.isFinite(scale) ? Math.min(4, Math.max(0.03, scale)) : 1;
       this.isInteractive = interactive;
       let isDone = false;
       const done = () => {
         if (isDone) return;
         isDone = true;
         before?.remove();
-        if (this.view === view) ready?.();
+        if (this.view === view) {
+          if (this.isInteractive) this.setScale(this.lastScale);
+          ready?.();
+        }
       };
       const fail = () => {
         if (isDone) return;
@@ -296,14 +387,20 @@ const Page = (() => {
           this.view = before;
           this.source = wasSource;
           this.file = wasFile;
+          this.frameId = wasFrameId;
+          this.bridgeToken = wasToken;
           this.isInteractive = wasInteractive;
         }
         failed?.();
       };
       if (interactive) {
-        view.addEventListener('load', () => { view.dataset.aereLoaded = '1'; soon(done); }, { once: true });
+        view.addEventListener('load', () => {
+          view.dataset.aereLoaded = '1';
+          if (this.view === view) this.setScale(this.lastScale);
+          soon(done);
+        }, { once: true });
         setTimeout(done, 800);
-        view.srcdoc = Page.wrapInteractive(html, this.dials, file);
+        view.srcdoc = Page.wrapInteractive(html, this.dials, file, { token: this.bridgeToken, scale: this.lastScale });
         return;
       }
       const { href } = Page.baseURL(file);
