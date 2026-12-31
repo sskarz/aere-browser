@@ -349,6 +349,14 @@ final class ProjectNoteLineRow: AgentPaneRowView {
 
     /// What it says; nil: its entry is part of a line above, and the row takes no room.
     var line: ProjectNoteLine? { didSet { if line != oldValue { apply() } } }
+    /// True when this note row is collapsed into an Ink Relay Capsule (`a19` Option A).
+    var isFoldedIntoRelay = false {
+        didSet {
+            guard isFoldedIntoRelay != oldValue else { return }
+            isHidden = line == nil || isFoldedIntoRelay
+            needsLayout = true
+        }
+    }
     var onOpen: ((AgentPaneCard) -> Void)?
     private(set) var links: [ProjectNoteLink] = []
     private var parts: [NSView] = []
@@ -436,7 +444,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
 
     private func apply() {
         parts.forEach { $0.removeFromSuperview() }
-        isHidden = line == nil
+        isHidden = line == nil || isFoldedIntoRelay
         if message == nil { isUnfolded = false }
         words.stringValue = isUnfolded ? message ?? "" : ""
         words.font = font
@@ -469,7 +477,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     }
 
     override func height(forWidth width: CGFloat) -> CGFloat {
-        guard line != nil else { return 0 }
+        guard line != nil, !isFoldedIntoRelay else { return 0 }
         return lineRoom + (isUnfolded ? Self.textHeight(words, width: max(0, width - Self.textX)) + 6 : 0)
     }
 

@@ -1040,6 +1040,15 @@ final class AgentPaneController {
                 self.browser?.openThreadsPanelRow(.saved(threadKey))
             }
         }
+        pane.transcript.threadStatus = { threadKey in
+            guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == threadKey && $0.phase != .closed }) else {
+                return .done
+            }
+            if thread.needsAnswer || thread.pendingPermission != nil { return .needsYou }
+            if thread.isBusy || thread.isWorkingInBackground { return .running }
+            if thread.lastTurnFailed { return .failed }
+            return .done
+        }
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
         pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }

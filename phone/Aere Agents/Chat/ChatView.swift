@@ -44,24 +44,43 @@ struct ChatView: View {
     /// What stands on the page, or the line where another agent took over while the chat was open here (by the chat that went on). That one
     /// stays the same, with its pen, once its Mac says it too.
     private struct Row: Identifiable {
-        enum ID: Hashable { case entry(Int), pickUp(UUID) }
+        enum ID: Hashable { case entry(Int), pickUp(UUID), relay(Int) }
         let id: ID
         /// Nil: its Mac doesn't say that line yet.
         let row: PhoneChatRow?
-        var gap: Double { row?.gap ?? 22 }
+        /// Collapsed coordinator↔thread relay capsule (`a19` Option A).
+        var relay: (run: CoordinatorRelay.Run, steps: [RemoteEntry], gap: Double)?
+        var gap: Double { relay?.gap ?? row?.gap ?? 22 }
         var entry: RemoteEntry? { if case .entry(let entry, _)? = row?.kind { entry } else { nil } }
     }
 
     /// `rows`: as the page has them.
-    private func rows(_ rows: [PhoneChatRow], isBefore: Bool, _ chat: UUID) -> [Row] {
-        var rows = rows.map { Row(id: .entry($0.id), row: $0) }, one = isBefore ? app.wentOn[chat] : chat
-        for index in rows.indices.reversed() {
+    private func rows(_ rows: [PhoneChatRow], isBefore: Bool, _ chat: UUID, in there: RemoteChat) -> [Row] {
+        let display = PhoneChatRow.displayItems(
+            from: rows,
+            inCoordinator: there.state.isCoordinator,
+            threadStatus: { id in
+                let group = link.thread(id)?.group
+                return CoordinatorRelay.ThreadStatus.from(remoteGroup: group)
+            },
+            isCoordinatorActive: there.state.status == "working" && there.state.turnSeconds != nil
+        )
+        var built = display.map { item -> Row in
+            switch item {
+            case .row(let row):
+                return Row(id: .entry(row.id), row: row)
+            case .relay(let id, let run, _, let gap, let steps):
+                return Row(id: .relay(id), row: nil, relay: (run, steps, gap))
+            }
+        }
+        var one = isBefore ? app.wentOn[chat] : chat
+        for index in built.indices.reversed() {
             guard let now = one, let before = app.wentOn[now] else { break }
-            guard let entry = rows[index].entry, PhoneText.agentBefore(entry) != nil else { continue }
-            rows[index] = Row(id: .pickUp(now), row: rows[index].row)
+            guard let entry = built[index].entry, PhoneText.agentBefore(entry) != nil else { continue }
+            built[index] = Row(id: .pickUp(now), row: built[index].row)
             one = before
         }
-        return rows + (isBefore ? [Row(id: .pickUp(chat), row: nil)] : [])
+        return built + (isBefore ? [Row(id: .pickUp(chat), row: nil)] : [])
     }
 
     /// `entries` by the Mac's rules.
@@ -438,7 +457,7 @@ struct ChatView: View {
 
     /// Entry IDs that actually have a rendered `.entry` scroll target in `there`, tagged with `there.id`.
     private func renderedEntries(of there: RemoteChat, _ chat: UUID) -> RenderedEntries {
-        let ids = Set(rows(standing(there), isBefore: there.id != chat, chat).compactMap { built -> Int? in
+        let ids = Set(rows(standing(there), isBefore: there.id != chat, chat, in: there).compactMap { built -> Int? in
             guard case .entry(let id) = built.id, case .entry = built.row?.kind else { return nil }
             return id
         })
@@ -453,7 +472,7 @@ struct ChatView: View {
             Text("Earlier messages are on \(link.name).").font(.small).soft().frame(maxWidth: .infinity)
         }
         // Each keeps its own distance to the one above.
-        let builtRows = rows(standing(there), isBefore: there.id != chat, chat)
+        let builtRows = rows(standing(there), isBefore: there.id != chat, chat, in: there)
         let rendered = RenderedEntries(
             chatID: there.id,
             ids: Set(builtRows.compactMap { built -> Int? in
@@ -465,7 +484,9 @@ struct ChatView: View {
             ForEach(builtRows) { row in
                 Group {
                     if case .pickUp(let next) = row.id { pickUp(row.entry, in: next, of: there) }
-                    else if let row = row.row { self.row(row, in: there) }
+                    else if let relay = row.relay {
+                        RelayCapsuleView(run: relay.run, steps: relay.steps, link: link, project: project, media: ChatMedia(link: link, chat: there.id))
+                    } else if let row = row.row { self.row(row, in: there) }
                 }
                 .padding(.top, row.gap)
                 .environment(\.chatRow, row.id)
