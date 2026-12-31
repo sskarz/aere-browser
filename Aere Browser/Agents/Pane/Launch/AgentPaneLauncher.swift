@@ -718,6 +718,13 @@ final class AgentPaneLauncher: AgentPaneLaunching {
 
     // MARK: MCP
 
+    /// The per-chat MCP server name. Antigravity deduplicates a collision with the global Connect `"aere"` entry by
+    /// appending a random `_<8hex>` suffix on every session/restart (probed on `agy acp` 1.6.5); other harnesses shadow
+    /// or merge by name and keep `"aere"` so their browser tools aren't duplicated and saved approvals stay valid.
+    nonisolated static func mcpServerName(for kind: AgentPaneAgentKind) -> String {
+        kind == .antigravity ? "aere_chat" : "aere"
+    }
+
     func mcpServer(for sessionID: AgentSessionID, of client: (any AgentChatClient)?) throws -> AgentChatMCPServer {
         guard let keys = AgentPaneServices.keys else { throw AgentChatError.launchFailed("Aere's chat keys aren't available.") }
         let helper = AgentBridgePeerRule.embeddedHelperURL

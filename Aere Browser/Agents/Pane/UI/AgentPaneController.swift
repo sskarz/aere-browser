@@ -2602,8 +2602,16 @@ final class AgentPaneController {
             }
             card = asked
         } else {
-            card = AgentPanePermissionCard(request: request, agentName: chat.choice.displayName, cwd: chat.sessionWorkingFolder)
+            let offersAlways = chat.projectSpaceID != nil && ProjectCoordinator.wouldHold(request, in: chat)
+            card = AgentPanePermissionCard(request: request, agentName: chat.choice.displayName, cwd: chat.sessionWorkingFolder,
+                                           alwaysInProject: offersAlways ? "Always allow in this project" : nil)
             card.planView?.markdown.onOpenLink = { [weak self] url in self?.openLink(url) }
+            card.onAlwaysInProject = { [weak self, weak chat] in
+                guard let self, let chat, chat === self.chat else { return }
+                if ProjectCoordinator.allowInProject(requestID: request.id, in: chat) {
+                    self.view?.cue.answered(yes: true)
+                }
+            }
         }
         // (#1739) The answer names its own question: a card that was replaced never answers the next one.
         let requestID = request.id
