@@ -1,6 +1,6 @@
 # Artifacts (agent experience PR C)
 
-2026-12-15. An artifact is a finished thing an agent made for the person to look at and keep: a page, a design, slides, a doc, a diagram or an image (designs, slides and typing in a doc: [designs.md](designs.md)). Aere stores it outside any repo, keeps its versions and lists it per project. Any agent in Aere makes one with Aere's MCP tools. Only the person deletes one. Design: `docs/design/agent-experience/design.md`, mockups 01 and 12–15.
+2026-12-31. An artifact is a finished thing an agent made for the person to look at and keep: one of six `ArtifactKind` cases (`page`, `design`, `slides`, `doc`, `diagram`, `image`; designs, slides and typing in a doc: [designs.md](designs.md)). `design` is the default for HTML mockups, web pages, prototypes, screens, flows and posters; `page` stays for backwards compatibility with existing HTML artifacts and renders on the same unified canvas. Aere stores it outside any repo, keeps its versions and lists it per project. Any agent in Aere makes one with Aere's MCP tools. Only the person deletes one. Design: `docs/design/agent-experience/design.md`, mockups 01 and 12–15.
 
 Aere adds tools, a skill file and UI. It changes nothing about how a harness runs.
 
@@ -22,6 +22,7 @@ Aere adds tools, a skill file and UI. It changes nothing about how a harness run
 | `ArtifactShelfModel.swift`, `ArtifactShelfView.swift`, `ArtifactGridView.swift` | The shelf and the grid |
 | `ArtifactShelfMenu.swift` | The right-click menu of every card and Library row |
 | `BrowserWindowController+Artifacts.swift` | `openArtifact`, `openArtifactTab`, `deleteArtifactAsking` |
+| `Agents/Remote/Client/RemoteArtifactStore.swift` | Remote Mac artifact adapter (`RemoteArtifactStore` and `RemoteArtifactSchemeHandler`) backing the shelf, grid, viewer, canvas and tab for projects on another Mac |
 | `Features/Library/` | Library ▸ Artifacts |
 | `Features/CommandBar/ArtifactCommandRows.swift` | "Open artifact" rows |
 
@@ -61,10 +62,20 @@ An artifact whose title has every typed word (two letters or more), or whose id 
 
 Offered to every Agent pane chat: `create_artifact`, `update_artifact`, `edit_artifact`, `list_artifacts`, `read_artifact`. In a project, any of its agents may change any of its artifacts. A chat outside projects sees only its own and those of the chat it carries on from ([earlier-chat-and-memory.md](earlier-chat-and-memory.md)). Threads also get `update_status`, the line under the thread in the panel. There is no delete tool.
 
+## Unified interactive canvas
+
+`design`, `slides` and legacy `page` artifacts (`ArtifactKind.usesCanvas` / `ArtifactRules.usesCanvas`) all open on the same pan/zoom canvas in `ArtifactViewerView`:
+
+- **Modes (`CanvasMode`, default `.interact`):** **Interact** runs each board's inline HTML/CSS/JS live on the canvas; **Edit** pauses scripts so the person can move, reword, recolour and edit by hand; **Comment** pins comments over the current state.
+- **Page tabs:** `design.json` accepts an optional `"pages": [...]` list and per-frame `"page"` field (for example `["Mac", "iPhone", "Rust"]`). When two or more pages are defined, `ArtifactPageTabsView` shows a 32 pt tab bar directly under the toolbar (`aere.artifact.pages`); without them, all frames appear together with no tab bar.
+
 ## Sandbox
 
 - Each view's `aere-artifact://` handler serves one version of one artifact. Other artifacts, `..`, links and absolute paths are refused. `aere-artifact://kit/notebook.css` is Aere's stylesheet for pages.
-- Every response has a Content-Security-Policy, repeated as a `<meta>` in HTML. Scripts load only from the page, cdn.jsdelivr.net, unpkg.com and cdnjs.cloudflare.com; styles also from fonts.googleapis.com, fonts from fonts.gstatic.com. `connect-src`, `frame-src`, `form-action` and `base-uri` are `'none'`.
+- Every response has a Content-Security-Policy, repeated as a `<meta>` in HTML:
+  - Non-canvas views use `ArtifactRules.csp`: scripts load only from the page, cdn.jsdelivr.net, unpkg.com and cdnjs.cloudflare.com; styles also from fonts.googleapis.com, fonts from fonts.gstatic.com; `connect-src`, `frame-src`, `form-action` and `base-uri` are `'none'`.
+  - Unified canvas wrappers and their opaque-origin `srcdoc` boards use `ArtifactRules.canvasCSP(artifact:version:)`: allows only that artifact version's own origin (plus `'unsafe-inline'`, `data:`, `blob:`, and `aere-artifact://kit` for styles) with no external CDNs, `connect-src 'none'`, `frame-src 'none'`, `form-action 'none'`, and `base-uri 'self' <origin>` so nested board `<base>` assets resolve.
+  - When a canvas `.aere-view.html` wrapper arrives from an older host whose head `<meta>` CSP uses `base-uri 'none'` or CDN sources, `ArtifactRules.upgradingCanvasHTML(_:artifact:version:)` rewrites only the `<head>` CSP tag in place (leaving `#aere-state` untouched).
 - The CSP doesn't cover WebRTC, WebTransport, preconnect and prefetch, so `ArtifactWebView` switches those WebKit features off.
 - Content rules (`ArtifactSchemeHandler.siteRules`) block every site but those CDNs once more, also where neither of the two has a say.
 - Each view has its own non-persistent store. It doesn't navigate, open windows or download, and camera, microphone and location are refused. A link the person clicks opens in a normal tab; a script's own `click()` doesn't.
@@ -84,6 +95,15 @@ A project's artifacts stand above its threads in Aere Agents ([the app](iphone-a
 - **Share:** PDF, and the agent's own file (with the rules in it) when it is the only one.
 - A design has its canvas there too, with comments and Play ([designs.md](designs.md), "On the iPhone").
 - Not on the phone: comments on other artifacts, and showing the files in Finder.
+
+## On another Mac
+
+A Mac viewing another Mac's project uses `RemoteArtifactStore` together with the same `ArtifactShelfView`, `ArtifactGridView`, `ArtifactViewerView`, `ArtifactSurfaceView`, `ArtifactCanvas` and `ArtifactTab` as local artifacts (replacing the former `RemoteArtifactSheet`).
+
+- **Protocol and scheme:** `RemoteArtifactStore` talks over the existing `RemoteMachineLink` protocol (`.artifacts`, `.artifact`, `.artifactEdit`) and `RemoteArtifactSchemeHandler` (in `RemoteArtifactStore.swift`) serves files into WebKit via `store`.
+- **Caching and ordering:** Thumbnails (`NSCache`, 200 items / 24 MB limit) are stripped from persistent metadata structs; fetched files (`NSCache`, 32 MB limit) are validated chunk-by-chunk with `RemoteArtifactSchemeHandler.isValidChunk` and tracked with an `NSCacheDelegate` eviction index. Per-artifact refresh generations ensure late or superseded metadata/thumbnail responses never overwrite a newer refresh or `.gone` state, and clear in-flight markers only for their owning generation.
+- **Older-host compatibility:** When a remote host does not serve `.aere-design.json` for a `.page` artifact, `fetchDesignState` synthesizes the canvas state locally from `index.html`; `resolveCanvasHTML` prefers building the trusted wrapper locally and otherwise falls back to `ArtifactRules.upgradingCanvasHTML`.
+- **Viewer states:** Shows explicit disconnected, missing and retry states (`messageRetryButton`), queues pending artifacts for automatic retry when the link reconnects, and tracks own design change IDs so host echoes do not reload the active canvas.
 
 ## Comments
 
@@ -157,17 +177,18 @@ Drawn offscreen in the same sandbox, always light, 1200 × 750 scaled to a 480 �
 ## Accessibility ids
 
 - Shelf: `aere.artifacts.shelf`, `.heading`, `.all` (`.showAll` while a chip filters), `.previous`, `.next`; cards `aere.artifacts.card.a4`. A card reads "Artifact a4, Pricing page, page, version 3, by t3".
-- Grid: `aere.artifacts.grid.back`, `.summary`, `.kind`, `.madeBy`, `.order`; cards `aere.artifacts.grid.card.a4`. Menu items `aere.menu.artifacts.kind.<all|page|doc|diagram|image>`, `aere.menu.artifacts.madeBy.<anyone|t3>`.
+- Grid: `aere.artifacts.grid.back`, `.summary`, `.kind`, `.madeBy`, `.order`; cards `aere.artifacts.grid.card.a4`. Menu items `aere.menu.artifacts.kind.<all|page|design|slides|doc|diagram|image>`, `aere.menu.artifacts.madeBy.<anyone|t3>`.
 - Thread chip: `aere.threads.chip.artifacts`. Card menu, also on the cards in a chat: `aere.menu.artifact.open`, `.openInTab`, `.duplicate`, `.reveal`, `.rename`, `.delete`.
 - Library: `aere.library.section.artifacts`, `aere.library.header.artifacts.<project id|chats>`, `aere.libraryRow.artifacts.<id>`.
 - Chat cards: `aere.card.<entry id>` (value `making`, `saved`, `updated`, `refused`, `deleted`), `.open`, `.openTab`, `.manage`.
-- Viewer: `aere.artifact.viewer`, `.title`, `.versions`, `.width`, `.back`, `.openInTab`, `.share`, `.more`, `.close`; menus `aere.menu.artifact.…`; toasts `aere.artifactUpdatedToast`, `aere.artifactDeletedToast` (each with `.undo`).
+- Viewer: `aere.artifact.viewer`, `.title`, `.versions`, `.width`, `.back`, `.openInTab`, `.share`, `.more`, `.close`, `.mode`, `.mode.<interact|edit|comment>`, `.pages`, `.page.<name>`; menus `aere.menu.artifact.…`; toasts `aere.artifactUpdatedToast`, `aere.artifactDeletedToast` (each with `.undo`).
 - Command Bar: the usual `aere.commandBarResult.<n>`, with the help text `artifact`.
 
 ## Tests
 
 - Unit: `ArtifactFilesUnitTests` (files, paths, limits), `ArtifactListsUnitTests` (order, search, chip, fold, tick, grid, Library groups, Command Bar rows).
-- Unit: `ArtifactRenderUnitTests` (CSP, escaping), `ArtifactToolsUnitTests` (tools, cards, loading, skill, size of the tool definitions), `ArtifactViewerUnitTests`.
-- E2E: `ArtifactSandboxE2ETests` (a hostile page, with a control that does get through), `ArtifactViewerE2ETests` and `AgentPaneE2ETests+ArtifactViewer` (viewer, tab, relaunch, delete), `AgentPaneE2ETests+ArtifactTools` (a real process calling the tools; a project's thread and coordinator).
+- Unit: `ArtifactRenderUnitTests` (CSP, escaping), `ArtifactToolsUnitTests` (tools, cards, loading, skill, size of the tool definitions), `ArtifactViewerUnitTests`, `ArtifactDesignUnitTests`.
+- Unit (remote Mac): `RemoteArtifactStoreUnitTests` (13 tests: shelf mapping and thumbnail cache, legacy `.page` synthesis, chunk validation and cache reuse, rename/delete/design-change tracking, address round-trip, remote shelf/grid, viewer mode toggle, `design.json` page tabs, disconnected/missing/reconnect-retry states, metadata thumbnail stripping and eviction on `.gone`, legacy wrapper CSP upgrade, `NSCacheDelegate` eviction cleanup, and out-of-order refresh generation handling).
+- E2E: `ArtifactSandboxE2ETests` (a hostile page, with a control that does get through), `ArtifactViewerE2ETests` and `AgentPaneE2ETests+ArtifactViewer` (viewer, tab, relaunch, delete, and `testInteractiveDesignShowsPageTabsAndSwitchesPages`), `AgentPaneE2ETests+ArtifactTools` (a real process calling the tools; a project's thread and coordinator).
 - The iPhone: `PhoneArtifactTests` (phone/Kit), and `testThePhoneOpensWhatAnAgentMade` in `AgentPaneE2ETests+YourMachines` (parts, only what the chat names, changes).
 - E2E: `ArtifactListsE2ETests.swift` (an extension of `AgentPaneE2ETests`): shelf, search, chip, grid and About; Library; Command Bar with Return and ⌥Return.
