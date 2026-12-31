@@ -360,7 +360,7 @@ struct ChatView: View {
         highlightTask?.cancel()
         highlightedEntryID = target
         highlightTask = Task {
-            try? await Task.sleep(for: .milliseconds(1100))
+            try? await Task.sleep(for: .milliseconds(2000))
             guard !Task.isCancelled else { return }
             if highlightedEntryID == target { highlightedEntryID = nil }
         }
@@ -538,9 +538,13 @@ private struct OutgoingView: View {
             let files = message.files ?? [], shown = files.filter(SentPictures.areShown), others = files.filter { !SentPictures.areShown($0) }
             VStack(alignment: .trailing, spacing: 8) {
                 if !shown.isEmpty { SentPictures(files: shown, copies: link.files).padding(.leading, 50) }
-                Bubble(text: message.text, note: others.map(\.name).joined(separator: ", "), acts: {
+                let activeChat = (message.chat ?? link.project(message.project)?.coordinator?.id).flatMap { link.chats[$0] }
+                let targetAvailable = message.replyTo.map { reply in
+                    reply.isNavigable && (activeChat?.entries.contains { $0.id == reply.messageID } ?? false)
+                } ?? false
+                Bubble(text: message.text, note: others.map(\.name).joined(separator: ", "), replyTo: message.replyTo, isTargetAvailable: targetAvailable, acts: {
                     if message.waits == true, message.problem == nil { return app.acts(forWaiting: message, on: link) }
-                    guard let one = link.waiting(as: message), let chat = (message.chat ?? link.project(message.project)?.coordinator?.id).flatMap({ link.chats[$0] }) else { return [] }
+                    guard let one = link.waiting(as: message), let chat = activeChat else { return [] }
                     return app.acts(for: one, in: chat, on: link, as: message.id)
                 })
             }

@@ -131,4 +131,99 @@ final class Beta60UXKitTests: XCTestCase {
         XCTAssertFalse(PermissionHistory.shouldFold(cardItem, with: allowed))
         XCTAssertFalse(PermissionHistory.shouldFold(allowed, with: cardItem))
     }
+
+    // MARK: - a9 Option A · Ink Tether (Markdown Stripping & Fallback Prefix Extraction)
+
+    func testReplyCleanStripsMarkdownNoiseIntoPlainText() {
+        let md = """
+        ### Already shipped & live
+        - **Mac Beta 60** (build `2130`) is live.
+        - *iPhone* _Beta 60_ with ~~old~~ [a9 design](https://example.com/a_(b)) and ![shot](https://example.com/x.png)
+        1. Keep `pages` tabs
+        - [x] Done task
+        > Quoted **note**
+        ```swift
+        let x = 1
+        ```
+        ---
+        Math stays: 2 * 3 * 4 and snake_case_name
+        """
+        let cleaned = AgentMessageReply.clean(md, limit: 320, maxBytes: 640)
+        XCTAssertFalse(cleaned.contains("###"))
+        XCTAssertFalse(cleaned.contains("**"))
+        XCTAssertFalse(cleaned.contains("`"))
+        XCTAssertFalse(cleaned.contains("~~"))
+        XCTAssertFalse(cleaned.contains("https://"))
+        XCTAssertFalse(cleaned.contains("- [x]"))
+        XCTAssertTrue(cleaned.contains("Already shipped & live"))
+        XCTAssertTrue(cleaned.contains("Mac Beta 60 (build 2130) is live."))
+        XCTAssertTrue(cleaned.contains("iPhone Beta 60 with old a9 design and shot"))
+        XCTAssertTrue(cleaned.contains("Keep pages tabs"))
+        XCTAssertTrue(cleaned.contains("Done task"))
+        XCTAssertTrue(cleaned.contains("Quoted note"))
+        XCTAssertTrue(cleaned.contains("let x = 1"))
+        XCTAssertTrue(cleaned.contains("2 * 3 * 4"))
+        XCTAssertTrue(cleaned.contains("snake_case_name"))
+    }
+
+    func testReplyInitCleansExcerptMarkdownWithoutAlteringSpeaker() {
+        let reply = AgentMessageReply(
+            messageID: 12,
+            speaker: "1. Thread",
+            excerpt: "### Here's **where** `everything` stands"
+        )
+        XCTAssertEqual(reply.speaker, "1. Thread")
+        XCTAssertEqual(reply.excerpt, "Here's where everything stands")
+        XCTAssertEqual(AgentMessageReply.clean("###   \n---\n```swift\n```"), "")
+    }
+
+    func testResolveForDisplayStripsPrefixWithAndWithoutMetadata() {
+        let rawWire = "Replying to Antigravity:\n> ### Already shipped **Beta 60**\n\nYes, keep going!"
+
+        // With metadata whose excerpt is already Markdown-stripped (slight drift from raw wire text).
+        let meta = AgentMessageReply(messageID: 9, speaker: "Antigravity", excerpt: "Already shipped Beta 60")
+        let withMeta = AgentMessageReply.resolveForDisplay(text: rawWire, replyTo: meta)
+        XCTAssertEqual(withMeta.reply, meta)
+        XCTAssertEqual(withMeta.reply?.isNavigable, true)
+        XCTAssertEqual(withMeta.body, "Yes, keep going!")
+
+        // Without metadata (older transcript / reload where replyTo is nil): fallback extracts trimmed tether + strips raw prefix.
+        let withoutMeta = AgentMessageReply.resolveForDisplay(text: rawWire, replyTo: nil)
+        XCTAssertEqual(withoutMeta.reply?.speaker, "Antigravity")
+        XCTAssertEqual(withoutMeta.reply?.excerpt, "Already shipped Beta 60")
+        XCTAssertEqual(withoutMeta.reply?.isNavigable, false)
+        XCTAssertEqual(withoutMeta.body, "Yes, keep going!")
+        XCTAssertEqual(AgentMessageReply.displayText(from: rawWire, replyTo: nil), "Yes, keep going!")
+
+        // CRLF + multi-line quote block + empty body.
+        let crlfOnly = "Replying to Claude Code:\r\n> Line **one**\r\n> Line `two`"
+        let parsedCRLF = AgentMessageReply.resolveForDisplay(text: crlfOnly, replyTo: nil)
+        XCTAssertEqual(parsedCRLF.reply?.speaker, "Claude Code")
+        XCTAssertEqual(parsedCRLF.reply?.excerpt, "Line one Line two")
+        XCTAssertEqual(parsedCRLF.body, "")
+
+        // Speakerless header form.
+        let speakerless = "Replying to:\n> Quick check\n\nLooks good."
+        let parsedSpeakerless = AgentMessageReply.resolveForDisplay(text: speakerless, replyTo: nil)
+        XCTAssertEqual(parsedSpeakerless.reply?.speaker, "")
+        XCTAssertEqual(parsedSpeakerless.reply?.excerpt, "Quick check")
+        XCTAssertEqual(parsedSpeakerless.body, "Looks good.")
+    }
+
+    func testResolveForDisplayLeavesOrdinaryUserTextUntouched() {
+        let samples = [
+            "Replying to your email from yesterday, I think we should ship Friday.",
+            "Replying to the list:\n- item 1\n- item 2",
+            "> Quoted markdown line\n\nMy normal reply",
+            "Please summarize this:\nReplying to Alice:\n> hi\n\nthanks",
+            "Replying to Alice:\n> hi\nno blank separator here",
+            "Replying to: no newline",
+            "Just a normal message.",
+        ]
+        for sample in samples {
+            let resolved = AgentMessageReply.resolveForDisplay(text: sample, replyTo: nil)
+            XCTAssertNil(resolved.reply, "Must not invent a tether for ordinary text: \(sample)")
+            XCTAssertEqual(resolved.body, sample, "Must never strip ordinary text: \(sample)")
+        }
+    }
 }

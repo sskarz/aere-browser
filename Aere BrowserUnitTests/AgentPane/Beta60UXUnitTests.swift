@@ -522,4 +522,84 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertEqual(view.composerCard.replyTo, replyA)
         XCTAssertEqual(view.pendingFiles.first, fileC)
     }
+
+    // MARK: - a9 Option A · Ink Tether (Mac local + remote rendering & layout)
+
+    func testUserRowStripsRawPrefixWithoutMetadataAndShowsTrimmedTether() throws {
+        let raw = "Replying to Antigravity:\n> ### Already shipped **Beta 60**\n\nYes to your follow ups!"
+        let row = AgentPaneUserRow(entry: AgentPaneEntry(id: 10, kind: .user(text: raw, context: nil)))
+        XCTAssertEqual(row.shownBubbleText, "Yes to your follow ups!")
+        let tether = try XCTUnwrap(row.quoteChip)
+        XCTAssertEqual(tether.reply.speaker, "Antigravity")
+        XCTAssertEqual(tether.reply.excerpt, "Already shipped Beta 60")
+        XCTAssertFalse(tether.isTargetAvailable)
+        XCTAssertEqual(tether.accessibilityRole(), .group)
+        XCTAssertFalse(tether.accessibilityPerformPress())
+        XCTAssertTrue(tether.accessibilityLabel()?.contains("trimmed") == true)
+
+        // Ordinary text stays untouched with no tether.
+        let ordinary = "Replying to your note from Tuesday — sounds good!"
+        let plainRow = AgentPaneUserRow(entry: AgentPaneEntry(id: 11, kind: .user(text: ordinary, context: nil)))
+        XCTAssertEqual(plainRow.shownBubbleText, ordinary)
+        XCTAssertNil(plainRow.quoteChip)
+    }
+
+    func testTranscriptMarksMissingReplyTargetAsTrimmedAndKeepsLiveTargetNavigable() throws {
+        let target = AgentPaneEntry(id: 1, kind: .agent(text: "Here's where everything stands at 9:52 AM PT"))
+        var liveReplyEntry = AgentPaneEntry(id: 2, kind: .user(text: "Yes, keep going", context: nil))
+        liveReplyEntry.replyTo = AgentMessageReply(messageID: 1, speaker: "Antigravity", excerpt: "Here's where everything stands")
+        var trimmedReplyEntry = AgentPaneEntry(id: 3, kind: .user(text: "Also check docs", context: nil))
+        trimmedReplyEntry.replyTo = AgentMessageReply(messageID: 999, speaker: "Claude Code", excerpt: "Old trimmed message")
+
+        let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 320, height: 600))
+        transcript.reload([target, liveReplyEntry, trimmedReplyEntry])
+
+        let liveRow = try XCTUnwrap(transcript.rows.first { $0.entry.id == 2 } as? AgentPaneUserRow)
+        let liveTether = try XCTUnwrap(liveRow.quoteChip)
+        XCTAssertTrue(liveTether.isTargetAvailable)
+        XCTAssertEqual(liveTether.accessibilityRole(), .button)
+        XCTAssertEqual(liveRow.shownBubbleText, "Yes, keep going")
+
+        let trimmedRow = try XCTUnwrap(transcript.rows.first { $0.entry.id == 3 } as? AgentPaneUserRow)
+        let trimmedTether = try XCTUnwrap(trimmedRow.quoteChip)
+        XCTAssertFalse(trimmedTether.isTargetAvailable)
+        XCTAssertEqual(trimmedTether.accessibilityRole(), .group)
+        XCTAssertFalse(trimmedTether.accessibilityPerformPress())
+        XCTAssertTrue(trimmedTether.accessibilityLabel()?.contains("trimmed") == true)
+    }
+
+    func testRemoteUserEntryWithNilReplyToStripsWirePrefixAndFitsNarrowWidth() throws {
+        let wire = RemoteEntry(
+            id: 42,
+            kind: "user",
+            text: "Replying to Codex:\n> **Refactor** the `parser` helper first\n\nSounds good, go ahead."
+        )
+        let mapped = RemoteIn.entry(wire)
+        XCTAssertNil(mapped.replyTo)
+
+        let narrowWidth: CGFloat = 260
+        let row = AgentPaneUserRow(entry: mapped)
+        let h = row.height(forWidth: narrowWidth)
+        row.frame = NSRect(x: 0, y: 0, width: narrowWidth, height: h)
+        row.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(row.shownBubbleText, "Sounds good, go ahead.")
+        let tether = try XCTUnwrap(row.quoteChip)
+        XCTAssertEqual(tether.reply.excerpt, "Refactor the parser helper first")
+        XCTAssertGreaterThan(tether.frame.width, 0)
+        XCTAssertLessThanOrEqual(tether.frame.maxX, narrowWidth)
+        XCTAssertGreaterThanOrEqual(tether.frame.minX, 0)
+        XCTAssertLessThanOrEqual(tether.frame.maxY, h)
+    }
+
+    func testReplyPulseHighlightWorksWithReduceMotionAndReplacesPreviousLayers() {
+        let row = AgentPaneAgentRow(entry: AgentPaneEntry(id: 5, kind: .agent(text: "Target message")))
+        row.frame = NSRect(x: 0, y: 0, width: 320, height: 60)
+        row.pulseHighlight()
+        row.pulseHighlight()
+        let washCount = row.layer?.sublayers?.filter { $0.name == "aere.replyHighlightWash" }.count ?? 0
+        let edgeCount = row.layer?.sublayers?.filter { $0.name == "aere.replyHighlightEdge" }.count ?? 0
+        XCTAssertEqual(washCount, 1)
+        XCTAssertEqual(edgeCount, 1)
+    }
 }
