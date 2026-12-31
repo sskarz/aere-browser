@@ -261,8 +261,11 @@ enum RemoteHostOptions {
             await RemoteHostProjects.lookForAgents()
             let readsKeys = await AgentPaneLauncher.readsSavedKeys(profileID: profile)
             guard !(kind == .opencode && readsKeys) else { return }
-            guard let choice = RemoteHostProjects.ready.first(where: { $0.kind == kind })
-                    ?? (await AgentPaneServices.launcher?.choices().first(where: { $0.kind == kind && $0.isAvailable })) else { return }
+            var found = RemoteHostProjects.ready.first(where: { $0.kind == kind })
+            if found == nil {
+                found = await AgentPaneServices.launcher?.choices().first(where: { $0.kind == kind && $0.isAvailable })
+            }
+            guard let choice = found else { return }
             guard shouldAsk(kind) else { return }
             broadcastOptions()
             await ask(choice, profile: profile)

@@ -87,6 +87,9 @@ enum AgentPaneOptionsMemory {
         // (Codex says it with its list, or it isn't known.)
         if !paid.isEmpty || !saysPayLater(kind) { pays[kind] = Dictionary(paid, uniquingKeysWith: { first, _ in first }) }
         _ = followsSignIns
+        // Capture the incoming active model & effort BEFORE `asDefaults: false` restores previous defaults.
+        let incomingModel = options.first(where: \.isModel)
+        let incomingEffort = options.first(where: \.isEffort)
         var options = options
         if !asDefaults {
             let before = last(for: kind), mode = AgentPanePermissionDefault.option(in: options)
@@ -108,7 +111,7 @@ enum AgentPaneOptionsMemory {
         var didChangeAny = false
         if defaults.data(forKey: key(kind)) != data {
             defaults.set(data, forKey: key(kind))
-            read[kind] = (data, options)
+            read[kind] = nil
             didChangeAny = true
         }
         // Record freshness timestamp even when the live list matches what was cached, so background TTL
@@ -117,10 +120,9 @@ enum AgentPaneOptionsMemory {
             defaults.set(Date(), forKey: fetchedAtKey(kind))
         }
         // Record per-model effort option (or its explicit absence) for harnesses that update effort options per active model.
-        if let modelOption = options.first(where: \.isModel), !modelOption.currentValue.isEmpty,
-           modelOption.choices.first(where: { $0.value == modelOption.currentValue })?.supportedEfforts == nil {
-            let effort = options.first(where: \.isEffort)
-            if rememberEffort(effort, for: kind, model: modelOption.currentValue) { didChangeAny = true }
+        if let incomingModel, !incomingModel.currentValue.isEmpty,
+           incomingModel.choices.first(where: { $0.value == incomingModel.currentValue })?.supportedEfforts == nil {
+            if rememberEffort(incomingEffort, for: kind, model: incomingModel.currentValue) { didChangeAny = true }
         }
         if didChangeAny {
             NotificationCenter.default.post(name: didChange, object: kind.rawValue)
@@ -230,29 +232,32 @@ enum AgentPaneOptionsMemory {
 
     private static let followsSignIns: Void = {
         let center = NotificationCenter.default
-        center.addObserver(forName: OpenCodePayLook.signInsDidChange, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated {
+        center.addObserver(forName: OpenCodePayLook.signInsDidChange, object: nil, queue: nil) { _ in
+            let work: @MainActor () -> Void = {
                 forget(of: .opencode)
                 RemoteHostOptions.resetRetries(for: .opencode)
                 RemoteHostOptions.broadcastOptions()
             }
+            if Thread.isMainThread { MainActor.assumeIsolated(work) } else { DispatchQueue.main.async { MainActor.assumeIsolated(work) } }
         }
         // General all-harness invalidation whenever ANY agent transitions signed-in ↔ signed-out.
-        center.addObserver(forName: AgentPaneSignInMemory.didChange, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated {
+        center.addObserver(forName: AgentPaneSignInMemory.didChange, object: nil, queue: nil) { _ in
+            let work: @MainActor () -> Void = {
                 let now = AgentPaneSignInMemory.signedOutInSettings
                 let changed = lastSignedOut.symmetricDifference(now)
                 lastSignedOut = now
                 guard !changed.isEmpty else { return }
                 for kind in changed {
-                    forget(of: kind)
-                    RemoteHostOptions.resetRetries(for: kind)
-                    if !now.contains(kind) {
+                    if now.contains(kind) {
+                        forget(of: kind)
+                    } else {
+                        RemoteHostOptions.resetRetries(for: kind)
                         RemoteHostOptions.signInsChanged(for: kind)
                     }
                 }
                 RemoteHostOptions.broadcastOptions()
             }
+            if Thread.isMainThread { MainActor.assumeIsolated(work) } else { DispatchQueue.main.async { MainActor.assumeIsolated(work) } }
         }
     }()
 

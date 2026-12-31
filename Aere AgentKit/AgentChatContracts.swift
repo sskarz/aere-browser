@@ -335,21 +335,6 @@ nonisolated public struct AgentChatAttachment: Sendable, Equatable {
     }
 }
 
-/// Per-model effort/reasoning choice advertised live by a harness (e.g. Codex `supportedReasoningEfforts`
-/// or ACP `thought_level`). Never hardcoded.
-nonisolated public struct AgentModelEffort: Codable, Sendable, Equatable, Identifiable {
-    public var value: String
-    public var name: String
-    public var description: String?
-    public var id: String { value }
-
-    public init(value: String, name: String, description: String? = nil) {
-        self.value = value
-        self.name = name
-        self.description = description
-    }
-}
-
 /// (Chat redesign) One setting the agent offers for its session: the model, the mode (ask / plan / auto), the thinking
 /// level, or anything else it lists. From ACP's session config options (or the older `models` / `modes` fields) and
 /// codex's `model/list`. The pane shows the `model` one as the composer's model pill and the rest in its menu.

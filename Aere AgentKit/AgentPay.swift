@@ -50,3 +50,34 @@ nonisolated public struct AgentPay: Codable, Hashable, Sendable {
         return charged.allSatisfy { $0 == first } ? first : nil
     }
 }
+
+/// Per-model effort/reasoning choice advertised live by a harness (e.g. Codex `supportedReasoningEfforts`
+/// or ACP `thought_level`). Never hardcoded.
+nonisolated public struct AgentModelEffort: Codable, Sendable, Equatable, Identifiable {
+    public var value: String
+    public var name: String
+    public var description: String?
+    public var id: String { value }
+
+    public init(value: String, name: String, description: String? = nil) {
+        self.value = value
+        self.name = name
+        self.description = description
+    }
+}
+
+/// Shared provider-group ordering helpers for model menus on Mac and iPhone (`OpenCode Go` above `Free`).
+nonisolated public enum AgentModelMenuOrdering {
+    public static let openCodeGoID = "opencode-go"
+
+    public static func isGoModel(value: String, group: String? = nil) -> Bool {
+        value.hasPrefix("\(openCodeGoID)/") || group?.localizedCaseInsensitiveCompare("OpenCode Go") == .orderedSame
+    }
+
+    public static func rank(_ title: String?) -> Int {
+        guard let title, !title.isEmpty else { return 3 }
+        if title.localizedCaseInsensitiveCompare("OpenCode Go") == .orderedSame { return 0 }
+        if title.localizedCaseInsensitiveCompare("Free") == .orderedSame { return 1 }
+        return 2
+    }
+}

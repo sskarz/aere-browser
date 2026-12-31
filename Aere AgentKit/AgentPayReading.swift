@@ -154,14 +154,11 @@ nonisolated extension AgentChatConfigOption {
     }
 
     public static func isGoModel(value: String, group: String? = nil) -> Bool {
-        value.hasPrefix("\(OpenCodePay.goID)/") || group?.localizedCaseInsensitiveCompare("OpenCode Go") == .orderedSame
+        AgentModelMenuOrdering.isGoModel(value: value, group: group)
     }
 
     public static func menuGroupRank(_ title: String?) -> Int {
-        guard let title, !title.isEmpty else { return 3 }
-        if title.localizedCaseInsensitiveCompare("OpenCode Go") == .orderedSame { return 0 }
-        if title.localizedCaseInsensitiveCompare("Free") == .orderedSame { return 1 }
-        return 2
+        AgentModelMenuOrdering.rank(title)
     }
 
     /// Cleanly grouped choices for model pickers (Settings ▸ AI Agents, Project ▸ General, and iOS).
@@ -190,57 +187,6 @@ nonisolated extension AgentChatConfigOption {
         let sorted = order.enumerated().sorted { lhs, rhs in
             let leftRank = Self.menuGroupRank(byKey[lhs.element]?.title)
             let rightRank = Self.menuGroupRank(byKey[rhs.element]?.title)
-            return leftRank == rightRank ? lhs.offset < rhs.offset : leftRank < rightRank
-        }
-        return sorted.compactMap { _, key in
-            guard let entry = byKey[key], !entry.choices.isEmpty else { return nil }
-            let isGo = entry.title?.localizedCaseInsensitiveCompare("OpenCode Go") == .orderedSame
-            return MenuGroup(title: entry.title, isGo: isGo, choices: entry.choices)
-        }
-    }
-}
-
-nonisolated public extension RemoteOption {
-    struct MenuGroup: Equatable, Sendable {
-        public var title: String?
-        public var isGo: Bool
-        public var choices: [Choice]
-        public init(title: String?, isGo: Bool, choices: [Choice]) {
-            self.title = title
-            self.isGo = isGo
-            self.choices = choices
-        }
-    }
-
-    static func isGoModel(_ choice: Choice) -> Bool {
-        AgentChatConfigOption.isGoModel(value: choice.value, group: choice.group)
-    }
-
-    /// Groups choices for iOS menus/sheets with **`OpenCode Go`** above **`Free`**.
-    /// `excludingEmpty`: skips the leading `""` "Automatic / default" choice when grouping models under providers.
-    func menuGroups(of choices: [Choice]) -> [MenuGroup] {
-        var order: [String] = []
-        var byKey: [String: (title: String?, choices: [Choice])] = [:]
-        for choice in choices {
-            var title = choice.group?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if title?.isEmpty == true { title = nil }
-            if title == nil {
-                if Self.isGoModel(choice) {
-                    title = "OpenCode Go"
-                } else if choice.pay?.kind == "free" {
-                    title = "Free"
-                }
-            }
-            let key = title?.lowercased() ?? ""
-            if byKey[key] == nil {
-                order.append(key)
-                byKey[key] = (title, [])
-            }
-            byKey[key]?.choices.append(choice)
-        }
-        let sorted = order.enumerated().sorted { lhs, rhs in
-            let leftRank = AgentChatConfigOption.menuGroupRank(byKey[lhs.element]?.title)
-            let rightRank = AgentChatConfigOption.menuGroupRank(byKey[rhs.element]?.title)
             return leftRank == rightRank ? lhs.offset < rhs.offset : leftRank < rightRank
         }
         return sorted.compactMap { _, key in

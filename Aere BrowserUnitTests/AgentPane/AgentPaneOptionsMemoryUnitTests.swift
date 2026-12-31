@@ -1,5 +1,5 @@
 @testable import Aere_Browser
-import AereAgentKit
+@testable import AereAgentKit
 import Foundation
 import XCTest
 
@@ -174,12 +174,12 @@ final class AgentPaneOptionsMemoryUnitTests: XCTestCase {
             XCTAssertNotNil(AgentPaneOptionsMemory.effortOption(for: kind, model: "m1"))
             XCTAssertNotNil(AgentPaneOptionsMemory.fetchedAt(for: kind))
 
-            // Sign out invalidates cache + efforts + pay + fetchedAt + retries.
+            // Sign out invalidates cache + efforts + pay + fetchedAt, while keeping retry backoff so phones don't loop on signed-out agents.
             AgentPaneSignInMemory.set(kind, needsSignIn: true)
             XCTAssertTrue(AgentPaneOptionsMemory.last(for: kind).isEmpty, "\(kind) cleared on sign-out")
             XCTAssertNil(AgentPaneOptionsMemory.effortOption(for: kind, model: "m1"), "\(kind) efforts cleared on sign-out")
             XCTAssertNil(AgentPaneOptionsMemory.fetchedAt(for: kind), "\(kind) fetchedAt cleared on sign-out")
-            XCTAssertEqual(RemoteHostOptions.retryCount(for: kind), 0, "\(kind) retries reset on sign-out")
+            XCTAssertEqual(RemoteHostOptions.retryCount(for: kind), 3, "\(kind) retries kept on sign-out to avoid retry loops")
 
             // Re-seed stale data and sign back in: invalidates again for immediate re-probe.
             AgentPaneOptionsMemory.remember([modelWithEffort], for: kind)
