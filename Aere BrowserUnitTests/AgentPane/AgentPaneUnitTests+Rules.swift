@@ -1227,7 +1227,8 @@ extension AgentPaneUnitTests {
         let settledConfirm = await waitUntil(timeout: 2) { fastConfirmed.startupOverrideOutcome != nil }
         XCTAssertTrue(settledConfirm)
         XCTAssertNil(fastConfirmed.startupOverrides)
-        XCTAssertEqual(await fastConfirmed.waitForStartupOverrides(timeout: .seconds(2)), .confirmed(model: "m-two", effort: nil))
+        let fastConfirmedOutcome = await fastConfirmed.waitForStartupOverrides(timeout: .seconds(2))
+        XCTAssertEqual(fastConfirmedOutcome, .confirmed(model: "m-two", effort: nil))
 
         // 4. Timeout settles `.refused` while configuration is still in flight; late response persists nothing.
         var releaseConfig: CheckedContinuation<Void, Never>?
