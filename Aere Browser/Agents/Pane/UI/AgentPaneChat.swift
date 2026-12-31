@@ -76,6 +76,8 @@ struct AgentPaneEntry: Equatable {
     var joinedTurn = false
     /// (2026-12-29) `RemoteEntry.foldsAnswer`: Aere's note to a coordinator while other threads still work.
     var foldsAnswer = false
+    /// (Beta 60, a6 Option A) Optional reference to an earlier message in the same chat.
+    var replyTo: AgentMessageReply? = nil
 }
 
 /// (2026-12-17, forwarded messages) What goes with a message of the person's that the coordinator forwards to a thread:
@@ -110,10 +112,13 @@ struct AgentPaneAfar: Equatable {
     var files: [AgentPaneAttachment]
     /// The question that was on that device's screen (`RemoteRequest.send`).
     var asked: String?
-    init(_ text: String, files: [AgentPaneAttachment] = [], asked: String? = nil) {
+    /// Optional reference to an earlier message in the same chat (`a6` Option A).
+    var replyTo: AgentMessageReply?
+    init(_ text: String, files: [AgentPaneAttachment] = [], asked: String? = nil, replyTo: AgentMessageReply? = nil) {
         self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         self.files = files
         self.asked = asked
+        self.replyTo = replyTo
     }
 }
 
@@ -737,7 +742,7 @@ final class AgentPaneChat {
     var unsentDraft: String?
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
     /// doesn't know them); shown first in a chat that starts again.
-    var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool)]?
+    var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool, replyTo: AgentMessageReply?)]?
     /// (2026-12-16) The saved rows are in (`showSavedEntries`), before the agent started: nothing it replays is drawn.
     private var showsSavedEntries = false
     private var hadSavedEntries = false
@@ -912,8 +917,8 @@ final class AgentPaneChat {
             return false
         }
         let isTaken = if acceptsQueuedMessage {
-            queue(text, context: context, delivery: text.hasPrefix("/") ? .afterTurn : (queueStyle.delivery(for: .returnKey) ?? .afterTurn), takesFiles: false, afar: files, answers: answers)
-        } else { sendFromPerson(text, context: context, contextNames: nil, takesFiles: false, afar: files) }
+            queue(text, context: context, delivery: text.hasPrefix("/") ? .afterTurn : (queueStyle.delivery(for: .returnKey) ?? .afterTurn), takesFiles: false, afar: files, answers: answers, replyTo: message.replyTo)
+        } else { sendFromPerson(text, context: context, contextNames: nil, takesFiles: false, afar: files, replyTo: message.replyTo) }
         if isTaken { AgentPaneAttachmentStore.discardSetAside(message.files) } else { attachments.discard(files) }
         return isTaken
     }
@@ -1172,7 +1177,8 @@ final class AgentPaneChat {
     /// waits in the box here stays there. `afar`: written on another device, with these files. `answers`: the `ask_person` question it answers.
     @discardableResult
     func queue(_ text: String, context: [AgentChatContent] = [], contextNames: String? = nil,
-               delivery: AgentPaneQueueDelivery, takesFiles: Bool = true, afar: [AgentPaneAttachment]? = nil, answers: AgentChatQuestion? = nil) -> Bool {
+               delivery: AgentPaneQueueDelivery, takesFiles: Bool = true, afar: [AgentPaneAttachment]? = nil, answers: AgentChatQuestion? = nil,
+               replyTo: AgentMessageReply? = nil) -> Bool {
         guard !holdsMessages, !isSetAside else { return false }
         switch phase {
         case .failed, .closed, .ready, .resting: return false
@@ -1187,7 +1193,7 @@ final class AgentPaneChat {
         // Before the agent started, or while the message waits for a slot, nothing runs to steer: after the turn.
         // (Review) Kept as `.intoTurn` it would sit under "Steering" until a step of the next turn ran.
         let way: AgentPaneQueueDelivery = phase == .running && canSteer ? delivery : .afterTurn
-        personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way, typed: typed, isFromAfar: afar != nil, answers: answers)
+        personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way, typed: typed, isFromAfar: afar != nil, answers: answers, replyTo: replyTo)
         hasUnseenFinish = false
         dropHeld(Array(heldBack.keys))
         ProjectMessageGuard.personWrote(to: self)
@@ -1221,7 +1227,8 @@ final class AgentPaneChat {
                     self.steerAnswered(message.id, .noTurnRunning, turn: turn)
                     continue
                 }
-                let content = [AgentChatContent.text(message.text)] + message.files.map { $0.content() } + message.context
+                let deliveredText = message.replyTo?.formattedMessage(message.text) ?? message.text
+                let content = [AgentChatContent.text(deliveredText)] + message.files.map { $0.content() } + message.context
                 let outcome = await client.steer(content)
                 self.steerAnswered(message.id, outcome, turn: turn)
             }
@@ -1383,11 +1390,13 @@ final class AgentPaneChat {
         let names = going.compactMap(\.contextNames).joined(separator: ", ")
         // (Nightly SEC-G3) Pasted words in any of them: what was typed, in the same order (`AgentPaneEntry.typed`).
         let typed = going.contains { $0.typed != nil } ? going.map { $0.typed ?? $0.text }.joined(separator: "\n\n") : nil
+        let replyTo = going.first(where: { $0.replyTo != nil })?.replyTo
         let own = going.filter { !$0.isFromAfar }
         onChange?(.queue)
         if !send(text, context: context, contextNames: names.isEmpty ? nil : names, takesFiles: false, queuedFiles: files,
-                 typed: typed, fromAfar: going.filter(\.isFromAfar).map { AgentPaneAfar($0.text, files: $0.files) },
-                 ownPart: own.isEmpty ? nil : (own.map(\.text).joined(separator: "\n\n"), own.flatMap(\.files))) {
+                 typed: typed, raw: replyTo?.formattedMessage(text), fromAfar: going.filter(\.isFromAfar).map { AgentPaneAfar($0.text, files: $0.files, replyTo: $0.replyTo) },
+                 ownPart: own.isEmpty ? nil : (own.map(\.text).joined(separator: "\n\n"), own.flatMap(\.files)),
+                 replyTo: replyTo) {
             // (Review) Couldn't go: back in the queue, nothing lost.
             for message in going.reversed() { personQueue.putFront(message) }
             onChange?(.queue)
@@ -1459,18 +1468,20 @@ final class AgentPaneChat {
     /// The person sends `text` from the box while the chat is ready. Messages still queued (after a failed turn) go
     /// first, the way the harness sends queued ones.
     @discardableResult
-    func sendFromPerson(_ text: String, context: [AgentChatContent], contextNames: String?, takesFiles: Bool = true, afar: [AgentPaneAttachment]? = nil) -> Bool {
+    func sendFromPerson(_ text: String, context: [AgentChatContent], contextNames: String?, takesFiles: Bool = true, afar: [AgentPaneAttachment]? = nil, replyTo: AgentMessageReply? = nil) -> Bool {
         holdQueueForNextMessage = false
         let refused = refusedSignedOut
         refusedSignedOut = nil
         dropHeld(Array(heldBack.keys))
         guard !personQueue.isEmpty else {
-            return send(text, context: context, contextNames: contextNames, takesFiles: takesFiles, queuedFiles: afar ?? [], fromAfar: afar.map { [AgentPaneAfar(text, files: $0)] } ?? [])
+            return send(text, context: context, contextNames: contextNames, takesFiles: takesFiles, queuedFiles: afar ?? [],
+                        raw: replyTo?.formattedMessage(text), fromAfar: afar.map { [AgentPaneAfar(text, files: $0, replyTo: replyTo)] } ?? [],
+                        replyTo: replyTo)
         }
         let pending = takesFiles ? attachments.takePending() : []
         let inlined = AgentPastedText.inline(text, files: pending)
         guard personQueue.add(inlined.text, files: inlined.files + (afar ?? []), context: context, contextNames: contextNames, delivery: .afterTurn,
-                              typed: inlined.typed, isFromAfar: afar != nil) != nil else {
+                              typed: inlined.typed, isFromAfar: afar != nil, replyTo: replyTo) != nil else {
             attachments.putBack(pending)
             return false
         }
@@ -2667,6 +2678,7 @@ final class AgentPaneChat {
             entries[entries.count - 1].note = item.note
             entries[entries.count - 1].typed = item.typed
             entries[entries.count - 1].foldsAnswer = item.folds
+            entries[entries.count - 1].replyTo = item.replyTo
         }
         if isCoordinator { ProjectDeletion.pendingThreads.keys.forEach(setCardsAside) }
         savedEntryCount = entries.count
@@ -3262,6 +3274,7 @@ final class AgentPaneChat {
     func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil, takesFiles: Bool = true,
               setsTitle: Bool = true, forward: AgentPaneForward? = nil, queuedFiles: [AgentPaneAttachment] = [],
               typed: String? = nil, raw: String? = nil, fromAfar: [AgentPaneAfar] = [], ownPart: (text: String, files: [AgentPaneAttachment])? = nil,
+              replyTo: AgentMessageReply? = nil,
               onSettled: ((Bool) -> Void)? = nil) -> Bool {
         guard !holdsMessages else { return false }
         ProjectSpaces.numberIfNeeded(self)
@@ -3339,10 +3352,12 @@ final class AgentPaneChat {
             }
             opening = [.text(note.text)]
         }
-        appendEntry(.user(text: text, context: contextNames))
+        let shownText = replyTo?.displayText(from: text) ?? text
+        appendEntry(.user(text: shownText, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
         entries[entries.count - 1].typed = typedWords
+        entries[entries.count - 1].replyTo = replyTo
         if isTakingOver, setsTitle {
             noteSentMeanwhile(SentMeanwhile(text: text, from: from, forward: forward, raw: raw, own: fromAfar.isEmpty ? (text, files) : ownPart, afar: fromAfar))
         }

@@ -90,7 +90,8 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// like any other. Only where `RemoteProjects.switchesProjectAgents` is said.
     /// `asked`: the question the person had in front of them as they pressed Send (`RemoteAsk.id`), "" for none: only that one is answered by it.
     /// Nil: from an Aere that doesn't say.
-    case send(id: String, project: UUID, chat: UUID?, text: String, files: [UUID]? = nil, next: RemoteNextAgent? = nil, asked: String? = nil)
+    /// `replyTo`: optional reference to an earlier message in the same chat (`a6` Option A).
+    case send(id: String, project: UUID, chat: UUID?, text: String, files: [UUID]? = nil, next: RemoteNextAgent? = nil, asked: String? = nil, replyTo: AgentMessageReply? = nil)
     case stop(id: String, chat: UUID)
     /// The person's answer to a question on screen: one of its options, or their own words / several choices.
     case answer(id: String, chat: UUID, request: String, option: String?, words: [String]?)
@@ -197,7 +198,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// The press this is, for the ones that do something.
     public var pressID: String? {
         switch self {
-        case .send(let id, _, _, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .approve(let id, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
+        case .send(let id, _, _, _, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .approve(let id, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _, _), .chatFolder(let id, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id), .update(let id, _),
              .changeNote(let id, _), .changeSetting(let id, _), .changePlugin(let id, _, _, _), .artifactEdit(let id, _, _, _), .signIn(let id, _, _), .askGrant(let id, _), .stopWork(let id, _, _): id
         case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .plugins, .settings, .changeKey, .port, .stream, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
@@ -1068,6 +1069,8 @@ nonisolated public struct RemoteEntry: Codable, Equatable, Sendable, Identifiabl
     /// (2026-12-29, one message when the work is done) Aere's note to a coordinator while other threads of the project still work: what
     /// it answers is folded into the note's line, for the person to open. Aere sets it; nothing in the text does.
     public var foldsAnswer: Bool?
+    /// Optional reference to an earlier message in the same chat (`a6` Option A).
+    public var replyTo: AgentMessageReply?
     public var activity: RemoteActivity?
     /// One of Aere's cards as JSON; `text` says the same in words for an app that can't draw it.
     public var card: String?

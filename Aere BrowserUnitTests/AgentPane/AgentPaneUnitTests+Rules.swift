@@ -459,7 +459,7 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(ProjectCoordinator.wouldHold(statusReq, in: thread))
         XCTAssertTrue(ProjectCoordinator.wouldHold(memReq, in: coordinator))
         XCTAssertFalse(ProjectCoordinator.wouldHold(readReq, in: coordinator), "no person message yet")
-        coordinator.restoredEntries = [(kind: .user(text: "read it", context: nil), from: nil, note: nil, typed: nil, folds: false)]
+        coordinator.restoredEntries = [(kind: .user(text: "read it", context: nil), from: nil, note: nil, typed: nil, folds: false, replyTo: nil)]
         coordinator.showSavedEntries(drawn: false)
         XCTAssertTrue(ProjectCoordinator.wouldHold(readReq, in: coordinator), "coordinator and thread share file/command rules")
         XCTAssertNil(ProjectCoordinator.standingAnswer(for: statusReq, in: coordinator))
@@ -471,7 +471,7 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(ProjectCoordinator.standingAnswer(for: statusReq, in: thread), "allow")
         XCTAssertEqual(ProjectCoordinator.standingAnswer(for: memReq, in: coordinator), "allow")
         XCTAssertEqual(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator), "allow")
-        coordinator.restoredEntries = [(kind: .user(text: "note", context: nil), from: "t1", note: nil, typed: nil, folds: false)]
+        coordinator.restoredEntries = [(kind: .user(text: "note", context: nil), from: "t1", note: nil, typed: nil, folds: false, replyTo: nil)]
         coordinator.showSavedEntries(drawn: false)
         XCTAssertNil(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator), "file rule still requires latestMessageIsThePersons")
         ProjectCoordinator.revoke("read", in: project)

@@ -124,11 +124,16 @@ final class AwaySummaryUnitTests: AereUnitTestCase {
         for (answer, why) in refused { XCTAssertNil(AwayPhrase.accept(answer, for: input), why) }
     }
 
-    // MARK: The "New" line
+    // MARK: Folded Away Catch-Up Pill (a7 Option B)
 
-    func testTheLineNamesAsManyThreadsAsFit() throws {
-        let parts = (1...6).map { part(.finished, "tidying up page number \($0)", label: "t\($0)") }
-        let row = AwaySummaryRow(entry: AgentPaneEntry(id: 7, kind: .card(AgentPaneCard(kind: .away(AwaySummary(parts: parts, away: "5 min"))))))
+    func testThePillStartsCollapsedAndExpandsToBulletLinks() throws {
+        let parts = (1...10).map { part(.finished, "tidying up page number \($0)", label: "t\($0)") }
+        let summary = AwaySummary(parts: parts, away: "5 min")
+        XCTAssertEqual(summary.pillTitle, "10 updates while away · 5 min")
+        XCTAssertFalse(summary.needsAttention)
+        XCTAssertEqual(summary.bullets.count, 10)
+
+        let row = AwaySummaryRow(entry: AgentPaneEntry(id: 7, kind: .card(AgentPaneCard(kind: .away(summary)))))
         var pressed: [String] = []
         row.onAction = { _, action in pressed.append(action) }
         func lay(_ width: CGFloat) -> CGFloat {
@@ -138,24 +143,35 @@ final class AwaySummaryUnitTests: AereUnitTestCase {
             return height
         }
 
-        let oneLine = lay(620)
-        XCTAssertEqual(row.title, "New · you were away 5 min")
-        XCTAssertEqual(row.accessibilityValue() as? String, "Finished tidying up page number 1, " + (2...5).map { "tidying up page number \($0)" }
-            .joined(separator: ", ") + " and tidying up page number 6.")
-        let named = row.line.links.count - 1
-        XCTAssertTrue((2...5).contains(named), row.line.shownText)
-        XCTAssertTrue(row.line.shownText.hasSuffix(". +\(6 - named) more"), row.line.shownText)
-        for link in row.line.links {
-            XCTAssertGreaterThan(link.frame.width, 10)
-            XCTAssertLessThanOrEqual(link.frame.maxX, row.line.bounds.maxX + 1)
-        }
-        row.line.links.forEach { XCTAssertTrue($0.accessibilityPerformPress()) }
-        XCTAssertEqual(pressed, parts.prefix(named).map { AwaySummaryRow.threadAction + $0.thread.uuidString } + [AwaySummaryRow.moreAction])
+        XCTAssertFalse(row.isExpanded)
+        XCTAssertEqual(row.title, "10 updates while away · 5 min")
+        let collapsedHeight = lay(620)
+        XCTAssertEqual(collapsedHeight, row.pill.preferredHeight)
+        XCTAssertTrue(row.threadLinks.isEmpty)
 
-        // Narrower: fewer names on the same one line; too narrow for one: it wraps, and nothing is cut off.
-        XCTAssertEqual(lay(330), oneLine)
-        XCTAssertEqual(row.line.shownText, "Finished tidying up page number 1. +5 more")
-        XCTAssertGreaterThan(lay(130), oneLine)
-        XCTAssertEqual(row.line.shownText, "Finished tidying up page number 1. +5 more")
+        row.setExpanded(true)
+        XCTAssertTrue(row.isExpanded)
+        let expandedHeight = lay(620)
+        XCTAssertGreaterThan(expandedHeight, collapsedHeight)
+        XCTAssertEqual(row.threadLinks.count, AwaySummaryRow.maxShownBullets)
+        row.threadLinks.forEach { XCTAssertTrue($0.accessibilityPerformPress()) }
+        XCTAssertEqual(pressed, parts.prefix(AwaySummaryRow.maxShownBullets).map { AwaySummaryRow.threadAction + $0.thread.uuidString })
+
+        row.setExpanded(false)
+        XCTAssertEqual(lay(620), collapsedHeight)
+    }
+
+    func testPillPrioritizesWaitingAndIssues() {
+        let waiting = AwaySummary(parts: [part(.finished, "done"), part(.waiting, "choosing")], away: "40 min")
+        XCTAssertEqual(waiting.pillTitle, "1 waiting · 1 more · 40 min")
+        XCTAssertTrue(waiting.needsAttention)
+
+        let failed = AwaySummary(parts: [part(.failed, "broken"), part(.failed, "errored"), part(.paused, "paused")], away: "2 h")
+        XCTAssertEqual(failed.pillTitle, "2 issues · 1 more · 2 h")
+        XCTAssertTrue(failed.needsAttention)
+
+        let single = AwaySummary(parts: [part(.finished, "done")], away: "1 min")
+        XCTAssertEqual(single.pillTitle, "1 update while away · 1 min")
+        XCTAssertFalse(single.needsAttention)
     }
 }

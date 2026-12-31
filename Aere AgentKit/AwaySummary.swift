@@ -131,6 +131,61 @@ nonisolated public struct AwaySummary: Codable, Equatable, Sendable {
     /// The whole line in words (VoiceOver, tests).
     public var text: String { pieces(showing: parts.count).map(\.string).joined() }
 
+    /// One compact bullet row for the expanded Folded Catch-Up Pill (`a7` Option B).
+    public struct Bullet: Equatable, Sendable, Identifiable {
+        public var thread: UUID
+        public var label: String
+        public var state: State
+        public var stateWord: String
+        public var detail: String
+        public var id: UUID { thread }
+
+        public var accessibilityLine: String {
+            [stateWord, label.isEmpty ? nil : label, detail].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+
+    /// True when any thread needs the person's attention (`.waiting` or `.failed`).
+    public var needsAttention: Bool {
+        parts.contains { $0.state == .waiting || $0.state == .failed }
+    }
+
+    /// Concise label for the collapsed Folded Catch-Up Pill (e.g. `"3 updates while away · 2 h"` or `"1 waiting · 2 more · 40 min"`).
+    public var pillTitle: String {
+        let waiting = parts.filter { $0.state == .waiting }.count
+        let failed = parts.filter { $0.state == .failed }.count
+        let lead: String
+        if waiting > 0 {
+            let rest = parts.count - waiting
+            lead = rest > 0 ? "\(waiting) waiting \u{00B7} \(rest) more" : "\(waiting) waiting"
+        } else if failed > 0 {
+            let rest = parts.count - failed
+            let noun = failed == 1 ? "issue" : "issues"
+            lead = rest > 0 ? "\(failed) \(noun) \u{00B7} \(rest) more" : "\(failed) \(noun)"
+        } else if parts.count == 1 {
+            lead = "1 update while away"
+        } else {
+            lead = "\(parts.count) updates while away"
+        }
+        return away.isEmpty ? lead : "\(lead) \u{00B7} \(away)"
+    }
+
+    /// Scannable bullet breakdown shown when the Folded Catch-Up Pill expands.
+    public var bullets: [Bullet] {
+        parts.map { part in
+            let stateWord: String = switch part.state {
+            case .waiting: "Waiting"
+            case .failed: "Problem"
+            case .finished: "Finished"
+            case .reported: "Reported"
+            case .paused: "Paused"
+            case .working: "Working"
+            }
+            return Bullet(thread: part.thread, label: part.label, state: part.state,
+                          stateWord: stateWord, detail: part.phrase ?? part.title)
+        }
+    }
+
     /// "1 min", "2 h", "3 days".
     public static func duration(_ seconds: TimeInterval) -> String {
         let minutes = max(1, Int(seconds / 60))

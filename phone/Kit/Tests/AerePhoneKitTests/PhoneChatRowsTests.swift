@@ -42,6 +42,7 @@ final class PhoneChatRowsTests: XCTestCase {
             switch row.kind {
             case .entry: "\(row.id)"
             case .startedBy(let words): "\(row.id) \(words)"
+            case .permissionHistory(let items): "\(row.id) [perm: \(PermissionHistory.summaryLine(for: items))]"
             case .note(let line, let steps): "\(row.id) \(line.spoken)" + (steps.isEmpty ? "" : " | " + steps.map { "\($0.id)" }.joined(separator: ","))
             }
         }
@@ -391,5 +392,48 @@ final class PhoneChatRowsTests: XCTestCase {
         XCTAssertEqual(PhoneText.line(tool), "Waiting to run the tests")
         tool.line = "Waiting to\u{202E} run"
         XCTAssertFalse(PhoneText.line(tool).contains("\u{202E}"))
+    }
+
+    // MARK: Permission history whisper fold line (a8 Option A)
+
+    func testResolvedPermissionHistoryFoldsConsecutivelyAndLeavesPendingAlone() {
+        let t1 = Self.ids[1]
+        func perm(_ id: Int, _ tool: String, answer: String?) -> RemoteEntry {
+            if let answer {
+                return card(id, #""permission":{"thread":"\#(t1)","threadTitle":"t1","requestID":"r\#(id)","tool":"\#(tool)","toolKind":"execute","offersAlways":false,"answer":"\#(answer)"}"#)
+            }
+            return card(id, #""permission":{"thread":"\#(t1)","threadTitle":"t1","requestID":"r\#(id)","tool":"\#(tool)","toolKind":"execute","offersAlways":false}"#)
+        }
+        let chat = [
+            perm(1, "git status", answer: "Allowed once"),
+            perm(2, "ls -la", answer: "Always allowed in this project"),
+            RemoteEntry(id: 3, kind: "notice", text: "Allowed once: npm test"),
+            answer(4),
+            perm(5, "rm -rf tmp", answer: "Denied"),
+            perm(6, "git push", answer: nil),
+        ]
+        let built = rows(chat)
+        XCTAssertEqual(read(built), [
+            "1 [perm: Allowed 3 actions]",
+            "4",
+            "5 [perm: Denied rm -rf tmp]",
+            "6",
+        ])
+        XCTAssertEqual(built[0].part, .line)
+        XCTAssertEqual(built[2].part, .line)
+        XCTAssertEqual(built[3].part, .card, "active pending permission cards must stay untouched")
+    }
+
+    func testOutgoingDecodesLegacyAndRoundTripsReplyTo() throws {
+        let id = UUID(), project = UUID()
+        let legacyJSON = #"{"id":"\#(id)","project":"\#(project)","text":"Hello"}"#
+        let legacy = try JSONDecoder().decode(PhoneLink.Outgoing.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(legacy.replyTo)
+
+        let reply = AgentMessageReply(messageID: 3, speaker: "Codex", excerpt: "Check tests")
+        var withReply = legacy
+        withReply.replyTo = reply
+        let roundTripped = try JSONDecoder().decode(PhoneLink.Outgoing.self, from: JSONEncoder().encode(withReply))
+        XCTAssertEqual(roundTripped.replyTo, reply)
     }
 }

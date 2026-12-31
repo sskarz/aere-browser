@@ -53,8 +53,11 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
         case .user: part = entry.from == nil || entry.from == AgentPaneChat.forwardedSource ? .person : .card
         case .agent: part = .answer
         case .activity: part = .line; shares = true
-        case .notice: part = .small
-        case .card(let card): if case .away = card.kind { part = .divider } else { part = .card }
+        case .notice: part = AgentPanePermissionHistoryRow.isResolvedHistory(entry) ? .line : .small
+        case .card(let card):
+            if case .away = card.kind { part = .divider }
+            else if AgentPanePermissionHistoryRow.isResolvedHistory(entry) { part = .line }
+            else { part = .card }
         }
         sharesLine = shares
         super.init(entry: entry)
@@ -77,8 +80,10 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
         case .agent(let text): return lines(text, width: min(width - 4, style.readingWidth)) + 2
         case .activity(let activity):
             return style.room(AgentPaneActivityRow.headerHeight) + (isOpen ? CGFloat(min(activity.tools.count, AgentPaneActivityRow.maxSteps)) * (style.room(22) + 2) : 0)
-        case .notice(let text, _): return lines(text, width: width)
-        case .card: return 110
+        case .notice(let text, _):
+            return AgentPanePermissionHistoryRow.isResolvedHistory(entry) ? style.room(AgentPanePermissionHistoryRow.lineHeight) : lines(text, width: width)
+        case .card:
+            return AgentPanePermissionHistoryRow.isResolvedHistory(entry) ? style.room(AgentPanePermissionHistoryRow.lineHeight) : 110
         }
     }
 

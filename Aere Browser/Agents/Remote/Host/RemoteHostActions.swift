@@ -21,9 +21,9 @@ enum RemoteHostActions {
     /// `isPhone`: held to `RemotePhoneLimits`.
     static func perform(_ request: RemoteRequest, device: String, isPhone: Bool = false) async -> String? {
         switch request {
-        case .send(_, let project, let chat, let text, let ids, let next, let asked):
+        case .send(_, let project, let chat, let text, let ids, let next, let asked, let replyTo):
             guard let files = RemoteHostFiles.shared.files(ids, of: device) else { return RemoteHostFiles.notThere }
-            let problem = await send(AgentPaneAfar(text, files: files, asked: asked), to: chat, in: project, next: next)
+            let problem = await send(AgentPaneAfar(text, files: files, asked: asked, replyTo: replyTo), to: chat, in: project, next: next)
             if problem == nil { RemoteHostFiles.shared.areDone(ids, of: device) }
             return problem
         case .stop(_, let chat):

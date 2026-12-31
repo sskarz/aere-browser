@@ -102,6 +102,11 @@ struct ChatView: View {
     @State private var tail: CGFloat = 0
     /// The entries whose steps are open.
     @State private var openSteps: Set<Int> = []
+    /// (Beta 60, a6 Option A) Referenced message attached to the composer, jump request, and highlighted row.
+    @State private var replyTo: AgentMessageReply?
+    @State private var jumpRequest: (id: Int, nonce: Int)?
+    @State private var highlightedEntryID: Int?
+    @State private var highlightTask: Task<Void, Never>?
     /// Counts the presses that lead there.
     @State private var jumps = 0
     /// Counts the times the box rose over the newest line.
@@ -262,6 +267,20 @@ struct ChatView: View {
                     }
                 }
                 .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
+                .onChange(of: jumpRequest?.nonce) {
+                    guard let target = jumpRequest?.id else { return }
+                    seen.keepsEnd = false
+                    withAnimation(isCalm ? nil : Feel.quiet.animation) {
+                        page.scrollTo(Row.ID.entry(target), anchor: .center)
+                    }
+                    highlightTask?.cancel()
+                    highlightedEntryID = target
+                    highlightTask = Task {
+                        try? await Task.sleep(for: .milliseconds(1100))
+                        guard !Task.isCancelled else { return }
+                        if highlightedEntryID == target { highlightedEntryID = nil }
+                    }
+                }
                 .onChange(of: unfolds) {
                     guard let now = unfolds else { return }
                     Task {
@@ -307,7 +326,7 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Group {
                 if let closed = shown?.state.closed { InkBar { Text(closed).font(.subheadline).soft().padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) }.standsAtBottom() }
-                else { WriteBox(link: link, box: box, chat: chat, placeholder: placeholder, hasRoomAbove: isAtEnd, setup: $setup, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { send($0) } }
+                else { WriteBox(link: link, box: box, chat: chat, placeholder: placeholder, hasRoomAbove: isAtEnd, setup: $setup, replyTo: $replyTo, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { send($0) } }
             }
             .overlay(alignment: .top) { if setup == nil { jump.transition(.opacity) } }
         }
@@ -315,8 +334,20 @@ struct ChatView: View {
         .environment(\.mediaHeights, heights)
         .environment(\.unfolding, unfolding)
         .environment(\.openSteps, $openSteps)
+        .environment(\.onReply) { reply in
+            withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { replyTo = reply }
+        }
+        .environment(\.onJumpToMessage) { messageID in
+            jumpRequest = (messageID, (jumpRequest?.nonce ?? 0) + 1)
+        }
+        .environment(\.highlightedEntryID, highlightedEntryID)
         // (Another chat's entries have the same numbers.)
-        .onChange(of: chat) { openSteps = [] }
+        .onChange(of: chat) {
+            openSteps = []
+            replyTo = nil
+            highlightedEntryID = nil
+            highlightTask?.cancel()
+        }
         .environment(\.stampColor, ProjectMark(stored: link.project(project)?.icon).color)
         .onChange(of: entries.last?.id, initial: true) { if opened == nil || entries.isEmpty { opened = entries.last?.id } }
         .modifier(KnowsRefs(link: link, project: project))
@@ -341,7 +372,9 @@ struct ChatView: View {
     }
 
     private func send(_ text: String) {
-        link.send(text, files: link.draftFiles(project: project, chat: chat), project: project, chat: chat)
+        let reply = replyTo
+        replyTo = nil
+        link.send(text, files: link.draftFiles(project: project, chat: chat), project: project, chat: chat, replyTo: reply)
         withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { link.setDraftFiles([], project: project, chat: chat) }
     }
 
@@ -435,6 +468,7 @@ struct ChatView: View {
         case .entry(let entry, let isUnder): EntryView(entry: entry, link: link, project: project, chat: there.id, isUnder: isUnder, isLive: row.isLive)
         case .note(let line, let steps): NoteLine(line: line, steps: steps, link: link, project: project, media: ChatMedia(link: link, chat: there.id), isNew: opened.map { row.id > $0 } ?? false)
         case .startedBy(let words): BeganLine(text: words)
+        case .permissionHistory(let items): PermissionHistoryLine(items: items, link: link, project: project)
         }
     }
 
@@ -563,6 +597,7 @@ private struct WriteBox: View {
     /// Nothing stands right over it.
     let hasRoomAbove: Bool
     @Binding var setup: Setup?
+    @Binding var replyTo: AgentMessageReply?
     /// Kept by the link: this view comes and goes with the page.
     @Binding var draft: String
     let send: (String) -> Void
@@ -630,6 +665,40 @@ private struct WriteBox: View {
             if !steps.isEmpty, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let activeReply = replyTo {
+                        HStack(spacing: 8) {
+                            RoundedRectangle(cornerRadius: 1.25)
+                                .fill(Color.signal)
+                                .frame(width: 2.5, height: 18)
+                            Text(activeReply.speaker.isEmpty ? "Message" : activeReply.speaker)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.ink)
+                                .lineLimit(1)
+                            Text(activeReply.excerpt)
+                                .font(.caption)
+                                .foregroundStyle(Color.inkSoft)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { replyTo = nil }
+                            } label: {
+                                PenMark(.close, side: 12, weight: 2.6)
+                                    .foregroundStyle(Color.inkSoft)
+                                    .frame(width: 32, height: 32)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.press)
+                            .accessibilityLabel("Cancel reply")
+                        }
+                        .padding(.leading, 14)
+                        .padding(.trailing, 8)
+                        .padding(.top, 8)
+                        .padding(.bottom, 2)
+                        .transition(.opacity)
+                        .closesByEscape {
+                            withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { replyTo = nil }
+                        }
+                    }
                     FileTiles(box: box)
                     TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 3 : 8)).focused($isWriting).accessibilityLabel(placeholder)
                         .realKeys($isWriting, stays: { app.goesOnWriting(in: box, setup: setup) }) { app.press($0, in: box, setup: setup, open: { asks.wrappedValue = $0 }) { if maySend { sendIt() } } }

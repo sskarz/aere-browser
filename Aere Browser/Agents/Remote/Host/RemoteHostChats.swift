@@ -163,6 +163,7 @@ enum RemoteHostChats {
                 var entry = AgentPaneEntry(id: index, kind: saved.kind)
                 entry.from = saved.from
                 entry.foldsAnswer = saved.folds
+                entry.replyTo = saved.replyTo
                 return RemoteOut.entry(entry)
             }
             let agentName = AereAgent(kind: record.kind).displayName

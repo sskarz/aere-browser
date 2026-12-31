@@ -125,6 +125,7 @@ extension RemoteEntry {
             entry.activity = activity
         }
         entry.media = media.map(RemoteMediaName.fitted)
+        entry.replyTo = replyTo?.fitted()
         // A card is JSON: half of one is none. The words in `text` stay.
         if let card, card.utf8.count > RemoteWire.maxTextCharacters { entry.card = nil }
         return entry
@@ -134,6 +135,7 @@ extension RemoteEntry {
     nonisolated public var roughBytes: Int {
         var bytes = 80
         for part in [text, card, context, activity?.thought] { bytes += part?.utf8.count ?? 0 }
+        bytes += replyTo?.roughBytes ?? 0
         for file in files ?? [] { bytes += file.utf8.count + 4 }
         for one in media ?? [] { bytes += one.roughBytes }
         for tool in activity?.tools ?? [] { bytes += tool.roughBytes }

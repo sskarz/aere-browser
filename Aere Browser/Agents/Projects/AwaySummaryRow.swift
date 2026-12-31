@@ -2,13 +2,12 @@
 //  AwaySummaryRow.swift
 //  Aere Browser
 //
-//  (2026-12-22) What is new in a coordinator chat since the person was last here: a red wavy line across the chat, "New · you
-//  were away 2h", and under it one grey line of what the threads did (`AwaySummary`). It is a mark in the chat, not a card:
-//  what came in stands right under it. As many threads as fit on the line are named, the rest are counted ("+5 more"); only a chat too narrow for the first one wraps.
-//  Each thread's words open it (underlined under the pointer), "+5 more" opens the list of threads.
+//  (Beta 60, a7 Option B) Folded Away Catch-Up Pill: replaces the dense away-summary block with a compact centered
+//  pill ("3 updates while away · 2 h ▾") that stays out of the way by default and expands smoothly on click into a
+//  scannable bulleted breakdown of what each thread did while away.
 //
-//  Identifiers: the row `aere.card.<entry id>` (value: the whole line), a thread's words
-//  `aere.card.<entry id>.thread.<n>`, "+5 more" `aere.card.<entry id>.more`.
+//  Identifiers: the row `aere.card.<entry id>`, the pill `aere.card.<entry id>.pill`, bullet thread links
+//  `aere.card.<entry id>.thread.<n>`, and "+N more" `aere.card.<entry id>.more`.
 //
 
 import AereAgentKit
@@ -18,26 +17,40 @@ final class AwaySummaryRow: AgentPaneRowView {
     /// What `onAction` gets for a thread's words: "thread.<its key>", and for "+5 more".
     static let threadAction = "thread."
     static let moreAction = "more"
+    static let maxShownBullets = 8
 
     var onAction: ((AgentPaneCard, String) -> Void)?
-    private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13.5, weight: .semibold), swatch: .accent, selectable: false)
-    let line = AwaySummaryLineView()
-    private var headingHeight: CGFloat { style.room(20) }
-    /// From the heading to the line under it, and to the waves beside it.
-    private static let gap: CGFloat = 10
-    private static let waveGap: CGFloat = 14
-    /// What the red line says (tests).
-    var title: String { heading.stringValue }
+    let pill = AwayCatchUpPillButton(frame: .zero)
+    private let listView = FlippedDrawnView(frame: .zero)
+    private var bulletViews: [AwayBulletRowView] = []
+    private var moreButton: AgentPaneLinkButton?
+    private var summary: AwaySummary?
+    private var localExpanded = false
+
+    weak var memory: AgentPaneExpansionMemory? {
+        didSet { apply(); onHeightChange?() }
+    }
+
+    var isExpanded: Bool {
+        get { memory?.openAway.contains(entry.id) == true || localExpanded }
+        set {
+            localExpanded = newValue
+            if newValue { memory?.openAway.insert(entry.id) }
+            else { memory?.openAway.remove(entry.id) }
+        }
+    }
+
+    /// Concise text shown on the folded pill (tests & accessibility).
+    var title: String { summary?.pillTitle ?? "" }
+    /// Clickable links inside the expanded bullet breakdown (tests).
+    var threadLinks: [NSButton] { bulletViews.map(\.button) }
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
-        heading.maximumNumberOfLines = 1
-        heading.lineBreakMode = .byTruncatingTail
-        [heading, line].forEach(addSubview)
-        line.onOpen = { [weak self] action in
-            guard let self, case .card(let card) = self.entry.kind else { return }
-            self.onAction?(card, action)
-        }
+        pill.target = self
+        pill.action = #selector(pillPressed)
+        listView.isHidden = true
+        [pill, listView].forEach(addSubview)
         apply()
     }
 
@@ -51,254 +64,275 @@ final class AwaySummaryRow: AgentPaneRowView {
 
     override func restyle() {
         super.restyle()
-        heading.font = AereTheme.nsBodyFont(size: style.sized(13.5), weight: .semibold)
-        line.scale = style.scale
+        pill.scale = style.scale
+        apply()
+    }
+
+    func setExpanded(_ expanded: Bool) {
+        guard expanded != isExpanded else { return }
+        isExpanded = expanded
+        apply()
+        onHeightChange?()
+    }
+
+    @objc private func pillPressed() {
+        unfolding(listView) { setExpanded(!isExpanded) }
     }
 
     private func apply() {
         guard case .card(let card) = entry.kind, case .away(let summary) = card.kind else { return }
-        heading.stringValue = "New · you were away \(summary.away)"
-        line.show(summary, identifier: "aere.card.\(entry.id)")
-        ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityValue(summary.text)
+        self.summary = summary
+        pill.scale = style.scale
+        pill.configure(title: summary.pillTitle, needsAttention: summary.needsAttention, isExpanded: isExpanded)
+        ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: summary.pillTitle)
+        ScribbleLabels.identify(pill, "aere.card.\(entry.id).pill", label: summary.pillTitle)
+        pill.setAccessibilityValue(isExpanded ? "expanded" : "collapsed")
+        setAccessibilityElement(false)
+        rebuildBullets(summary)
+        listView.isHidden = !isExpanded
         needsLayout = true
         needsDisplay = true
-        onHeightChange?()
+    }
+
+    private func rebuildBullets(_ summary: AwaySummary) {
+        bulletViews.forEach { $0.removeFromSuperview() }
+        bulletViews = []
+        moreButton?.removeFromSuperview()
+        moreButton = nil
+        guard isExpanded else { return }
+        let bullets = summary.bullets
+        let shown = Array(bullets.prefix(Self.maxShownBullets))
+        for (index, bullet) in shown.enumerated() {
+            let row = AwayBulletRowView(bullet: bullet, scale: style.scale, identifier: "aere.card.\(entry.id).thread.\(index + 1)")
+            row.onPress = { [weak self] in
+                guard let self, case .card(let card) = self.entry.kind else { return }
+                self.onAction?(card, Self.threadAction + bullet.thread.uuidString)
+            }
+            listView.addSubview(row)
+            bulletViews.append(row)
+        }
+        let remaining = bullets.count - shown.count
+        if remaining > 0 {
+            let button = AgentPaneLinkButton(frame: .zero)
+            button.title = "+\(remaining) more"
+            button.textSize = style.sized(12)
+            button.target = self
+            button.action = #selector(morePressed)
+            ScribbleLabels.identify(button, "aere.card.\(entry.id).more", label: "Show \(remaining) more thread\(remaining == 1 ? "" : "s")")
+            listView.addSubview(button)
+            moreButton = button
+        }
+    }
+
+    @objc private func morePressed() {
+        guard case .card(let card) = entry.kind else { return }
+        onAction?(card, Self.moreAction)
+    }
+
+    private func listHeight(forWidth width: CGFloat) -> CGFloat {
+        guard isExpanded, !bulletViews.isEmpty else { return 0 }
+        let inner = max(60, min(width, 520) - 28)
+        var h: CGFloat = 10
+        for row in bulletViews { h += row.height(forWidth: inner) + 6 }
+        if moreButton != nil { h += style.room(20) + 2 }
+        return h + 6
     }
 
     override func height(forWidth width: CGFloat) -> CGFloat {
-        let words = line.fit(width: max(60, width))
-        return headingHeight + (words > 0 ? Self.gap + words : 0)
+        let pillH = pill.preferredHeight
+        guard isExpanded else { return pillH }
+        return pillH + 8 + listHeight(forWidth: width)
     }
 
     override func layout() {
         super.layout()
         let width = max(60, bounds.width)
-        let headingWidth = min(width, ceil(heading.attributedStringValue.size().width) + 6)
-        heading.frame = NSRect(x: floor((width - headingWidth) / 2), y: 1, width: headingWidth, height: headingHeight - 1)
-        line.frame = NSRect(x: 0, y: headingHeight + Self.gap, width: width, height: line.fit(width: width))
+        let pillSize = NSSize(width: min(width, pill.preferredWidth), height: pill.preferredHeight)
+        pill.frame = NSRect(x: floor((width - pillSize.width) / 2), y: 0, width: pillSize.width, height: pillSize.height)
+        guard isExpanded else { return }
+        let cardW = min(width, 520)
+        let cardX = floor((width - cardW) / 2)
+        let lh = listHeight(forWidth: width)
+        listView.frame = NSRect(x: cardX, y: pillSize.height + 8, width: cardW, height: lh)
+        let inner = max(40, cardW - 28)
+        var y: CGFloat = 10
+        for row in bulletViews {
+            let rh = row.height(forWidth: inner)
+            row.frame = NSRect(x: 14, y: y, width: inner, height: rh)
+            y += rh + 6
+        }
+        if let moreButton {
+            let mw = moreButton.textWidth + 4
+            moreButton.frame = NSRect(x: 24, y: y, width: mw, height: style.room(18))
+        }
         needsDisplay = true
     }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isExpanded, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        AgentPaneStyle.drawField(ctx, listView.frame, radius: 12, dark: dark)
+    }
+}
+
+/// Compact rounded pill for the folded away catch-up state.
+final class AwayCatchUpPillButton: ScribbleDrawnButton {
+    var scale: CGFloat = 1 { didSet { if scale != oldValue { needsDisplay = true } } }
+    private var pillText = ""
+    private var needsAttention = false
+    private var isExpanded = false
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private var trackingArea: NSTrackingArea?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        isBordered = false
+        title = ""
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        refusesFirstResponder = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    override var isFlipped: Bool { true }
+
+    func configure(title: String, needsAttention: Bool, isExpanded: Bool) {
+        self.pillText = title
+        self.needsAttention = needsAttention
+        self.isExpanded = isExpanded
+        needsDisplay = true
+    }
+
+    private var font: NSFont { AereTheme.nsBodyFont(size: 12 * scale, weight: .semibold) }
+    var preferredHeight: CGFloat { (28 * scale).rounded() }
+    var preferredWidth: CGFloat {
+        let textW = ceil((pillText as NSString).size(withAttributes: [.font: font]).width)
+        let dotW: CGFloat = needsAttention ? 12 : 0
+        return 14 + dotW + textW + 18 + 12
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&trackingArea, active: .activeInActiveApp)
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ctx.setStrokeColor(AereTheme.Swatch.accent.resolved(dark: dark).withAlphaComponent(0.7).cgColor)
-        ctx.setLineWidth(1.6)
-        ctx.setLineCap(.round)
-        let y = headingHeight / 2
-        drawWave(ctx, from: 1, to: heading.frame.minX - Self.waveGap, y: y)
-        drawWave(ctx, from: heading.frame.maxX + Self.waveGap, to: bounds.width - 1, y: y)
+        let radius = bounds.height / 2
+        let path = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius, cornerHeight: radius, transform: nil)
+        ctx.addPath(path)
+        ctx.setFillColor((isHovering || isExpanded ? AereTheme.Swatch.hover : AereTheme.Swatch.field).cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(path)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: isExpanded ? 0.55 : 0.35) ?? AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1)
         ctx.strokePath()
-    }
 
-    /// A pen line that goes up and down in even waves.
-    private func drawWave(_ ctx: CGContext, from start: CGFloat, to end: CGFloat, y: CGFloat) {
-        guard end - start > 8 else { return }
-        let waves = max(1, ((end - start) / 7).rounded())
-        let half = (end - start) / waves
-        ctx.move(to: CGPoint(x: start, y: y))
-        for wave in 0..<Int(waves) {
-            let x = start + CGFloat(wave) * half
-            ctx.addQuadCurve(to: CGPoint(x: x + half, y: y), control: CGPoint(x: x + half / 2, y: y + (wave.isMultiple(of: 2) ? -4 : 4)))
+        var x: CGFloat = 14
+        if needsAttention {
+            let dot = CGRect(x: x, y: (bounds.height - 6) / 2, width: 6, height: 6)
+            ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.fillEllipse(in: dot)
+            x += 12
         }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
+        ]
+        let size = (pillText as NSString).size(withAttributes: attrs)
+        let chevron = isExpanded ? "\u{25BE}" : "\u{25B8}"
+        let chevAttrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+        ]
+        let chevSize = (chevron as NSString).size(withAttributes: chevAttrs)
+        let room = max(0, bounds.width - x - chevSize.width - 18)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        var drawAttrs = attrs
+        drawAttrs[.paragraphStyle] = paragraph
+        (pillText as NSString).draw(with: NSRect(x: x, y: (bounds.height - size.height) / 2, width: room, height: size.height),
+                                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: drawAttrs)
+        (chevron as NSString).draw(at: NSPoint(x: bounds.width - 12 - chevSize.width, y: (bounds.height - chevSize.height) / 2), withAttributes: chevAttrs)
     }
 }
 
-/// The line itself: text that knows where each thread's words are.
-final class AwaySummaryLineView: FlippedView {
-    /// How big the chat is drawn.
-    var scale: CGFloat = 1 {
-        didSet {
-            guard scale != oldValue else { return }
-            fitted = nil
-            needsDisplay = true
-        }
-    }
-    private var font: NSFont { AereTheme.nsBodyFont(size: 13.5 * scale) }
-    private var boldFont: NSFont { AereTheme.nsBodyFont(size: 13.5 * scale, weight: .semibold) }
-    private static let centred: NSParagraphStyle = {
-        let style = NSMutableParagraphStyle()
-        style.alignment = .center
-        style.lineSpacing = 3
-        return style
-    }()
-
-    var onOpen: ((String) -> Void)?
-    private(set) var links: [AwaySummaryLink] = []
-    /// The line as shown at the current width.
-    var shownText: String { storage.string }
-
-    private var summary: AwaySummary?
-    private var baseID = ""
-    private var fitted: (width: CGFloat, height: CGFloat)?
-    private let storage = NSTextStorage()
-    private let manager = NSLayoutManager()
-    private let container = NSTextContainer()
-
-    init() {
-        super.init(frame: .zero)
-        container.lineFragmentPadding = 0
-        manager.addTextContainer(container)
-        storage.addLayoutManager(manager)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    func show(_ summary: AwaySummary, identifier: String) {
-        guard summary != self.summary || identifier != baseID else { return }
-        self.summary = summary
-        baseID = identifier
-        fitted = nil
-        needsDisplay = true
-    }
-
-    /// Lays the line out for `width` (naming as many threads as fit on one line) and returns its height.
-    func fit(width: CGFloat) -> CGFloat {
-        if let fitted, fitted.width == width { return fitted.height }
-        guard let summary, !summary.parts.isEmpty else { return 0 }
-        var pieces = summary.pieces(showing: 1)
-        // Each part adds words, so the first count that fits, from the most down, is the most that fits.
-        for count in stride(from: min(summary.parts.count, 8), to: 1, by: -1) {
-            let candidate = summary.pieces(showing: count)
-            if ceil(string(candidate).size().width) <= width {
-                pieces = candidate
-                break
-            }
-        }
-        storage.setAttributedString(string(pieces))
-        container.size = NSSize(width: width, height: .greatestFiniteMagnitude)
-        manager.ensureLayout(for: container)
-        let height = ceil(manager.usedRect(for: container).height)
-        fitted = (width, height)
-        placeLinks(pieces)
-        needsDisplay = true
-        return height
-    }
-
-    private func string(_ pieces: [AwaySummary.Piece]) -> NSAttributedString {
-        let font = font, boldFont = boldFont
-        let whole = NSMutableAttributedString()
-        for piece in pieces {
-            let isBold = if case .bold = piece { true } else { false }
-            whole.append(NSAttributedString(string: piece.string, attributes: [.font: isBold ? boldFont : font,
-                                                                              .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
-                                                                              .paragraphStyle: Self.centred]))
-        }
-        return whole
-    }
-
-    /// One link per thread named and one for "+5 more", over their words. The same links stay while only the width changes.
-    private func placeLinks(_ pieces: [AwaySummary.Piece]) {
-        var wanted: [(id: String, action: String, label: String, range: NSRange)] = []
-        var at = 0
-        for piece in pieces {
-            let range = NSRange(location: at, length: (piece.string as NSString).length)
-            at += range.length
-            switch piece {
-            case .part(let part, _):
-                wanted.append(("\(baseID).thread.\(wanted.count + 1)", AwaySummaryRow.threadAction + part.thread.uuidString,
-                               "Open \(part.name)", range))
-            case .more(let count):
-                wanted.append(("\(baseID).more", AwaySummaryRow.moreAction, "Show the \(count) other thread\(count == 1 ? "" : "s")", range))
-            case .bold, .text: break
-            }
-        }
-        if links.map(\.action) != wanted.map(\.action) {
-            links.forEach { $0.removeFromSuperview() }
-            links = wanted.map { item in
-                let link = AwaySummaryLink(action: item.action)
-                link.onPress = { [weak self] in self?.onOpen?(item.action) }
-                addSubview(link)
-                return link
-            }
-        }
-        for (link, item) in zip(links, wanted) {
-            ScribbleLabels.identify(link, item.id, label: item.label)
-            link.identifier = NSUserInterfaceItemIdentifier(item.id)
-            link.toolTip = item.label
-            var rects: [NSRect] = []
-            manager.enumerateEnclosingRects(forGlyphRange: manager.glyphRange(forCharacterRange: item.range, actualCharacterRange: nil),
-                                            withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
-                rects.append(rect)
-            }
-            link.place(rects)
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        manager.drawGlyphs(forGlyphRange: manager.glyphRange(for: container), at: .zero)
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-}
-
-/// Words in the line that open something (they can go on over two lines in a narrow chat).
-final class AwaySummaryLink: FlippedView {
-    let action: String
+/// One clickable bullet row in the expanded catch-up breakdown.
+private final class AwayBulletRowView: FlippedDrawnView {
+    let bullet: AwaySummary.Bullet
+    let button = NSButton(title: "", target: nil, action: nil)
+    private let textLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), selectable: false)
+    private let scale: CGFloat
     var onPress: (() -> Void)?
-    private var rects: [NSRect] = []
-    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private var trackingArea: NSTrackingArea?
 
-    init(action: String) {
-        self.action = action
+    init(bullet: AwaySummary.Bullet, scale: CGFloat, identifier: String) {
+        self.bullet = bullet
+        self.scale = scale
         super.init(frame: .zero)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
+        let attr = NSMutableAttributedString()
+        let boldFont = AereTheme.nsBodyFont(size: 12.5 * scale, weight: .semibold)
+        let bodyFont = AereTheme.nsBodyFont(size: 12.5 * scale)
+        let stateColor: NSColor = bullet.state == .waiting || bullet.state == .failed
+            ? AereTheme.Swatch.accent.nsColor
+            : AereTheme.Swatch.ink.nsColor
+        attr.append(NSAttributedString(string: bullet.stateWord, attributes: [.font: boldFont, .foregroundColor: stateColor]))
+        if !bullet.label.isEmpty {
+            attr.append(NSAttributedString(string: " \u{00B7} \(bullet.label)", attributes: [.font: boldFont, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor]))
+        }
+        attr.append(NSAttributedString(string: " \u{2014} \(bullet.detail)", attributes: [.font: bodyFont, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor]))
+        textLabel.attributedStringValue = attr
+        textLabel.maximumNumberOfLines = 2
+        textLabel.lineBreakMode = .byTruncatingTail
+        button.isBordered = false
+        button.isTransparent = true
+        button.title = ""
+        button.target = self
+        button.action = #selector(pressed)
+        button.refusesFirstResponder = true
+        ScribbleLabels.identify(button, identifier, label: bullet.accessibilityLine)
+        [textLabel, button].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// `lines`: where the words are, in the line view.
-    func place(_ lines: [NSRect]) {
-        let whole = lines.reduce(NSRect.null) { $0.union($1) }
-        frame = whole.isNull ? .zero : whole
-        rects = lines.map { $0.offsetBy(dx: -frame.minX, dy: -frame.minY) }
-        window?.invalidateCursorRects(for: self)
-        needsDisplay = true
+    @objc private func pressed() { onPress?() }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        max((18 * scale).rounded(), AgentPaneRowView.textHeight(textLabel, width: max(40, width - 16)))
     }
 
-    private func covers(_ point: NSPoint) -> Bool { rects.contains { $0.contains(point) } }
-
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        !isHidden && covers(NSPoint(x: point.x - frame.minX, y: point.y - frame.minY)) ? self : nil
+    override func layout() {
+        super.layout()
+        let th = height(forWidth: bounds.width)
+        textLabel.frame = NSRect(x: 14, y: 0, width: max(40, bounds.width - 14), height: th)
+        button.frame = bounds
     }
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) {
-        if covers(convert(event.locationInWindow, from: nil)) { onPress?() }
-    }
-    override func accessibilityPerformPress() -> Bool {
-        onPress?()
-        return true
-    }
-
-    override func resetCursorRects() { rects.forEach { addCursorRect($0, cursor: .pointingHand) } }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect], owner: self))
+        refreshHoverArea(&trackingArea, active: .activeInActiveApp)
     }
 
-    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
-    override func mouseMoved(with event: NSEvent) { hovering = covers(convert(event.locationInWindow, from: nil)) }
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard hovering, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
-        ctx.setLineWidth(1.2)
-        for rect in rects {
-            ctx.move(to: CGPoint(x: rect.minX, y: rect.maxY - 1))
-            ctx.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - 1))
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        if isHovering {
+            ctx.addPath(CGPath(roundedRect: bounds.insetBy(dx: -4, dy: -2), cornerWidth: 6, cornerHeight: 6, transform: nil))
+            ctx.setFillColor(AereTheme.Swatch.hover.cgColor(dark: dark))
+            ctx.fillPath()
         }
-        ctx.strokePath()
+        let dotSwatch: AereTheme.Swatch = bullet.state == .waiting || bullet.state == .failed ? .accent : .inkSecondary
+        let dot = CGRect(x: 2, y: 6, width: 5.5, height: 5.5)
+        ctx.setFillColor(dotSwatch.cgColor(dark: dark))
+        ctx.fillEllipse(in: dot)
     }
 }

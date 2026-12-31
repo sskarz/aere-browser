@@ -52,6 +52,8 @@ final class AgentPaneComposerTextView: NSTextView {
 
     /// (2026-12-17, queueing) A harness's own key for writing while it works (`AgentPaneQueueKey`); true when used.
     var onQueueKey: ((AgentPaneQueueKey) -> Bool)?
+    /// (Beta 60, a6 Option A) Esc clears an attached reply quote bar when no menu is open.
+    var onClearReply: (() -> Bool)?
     /// OpenCode's leader (⌃X) was pressed: the next Return queues.
     private var leaderAt: Date?
 
@@ -109,6 +111,7 @@ final class AgentPaneComposerTextView: NSTextView {
             }
             if let key, onMenuKey(key) { return }
         }
+        if event.keyCode == 53, modifiers.isEmpty, !hasMarkedText(), onClearReply?() == true { return }
         if let onQueueKey, !hasMarkedText() {
             if let leaderAt {
                 self.leaderAt = nil
@@ -543,10 +546,102 @@ final class AgentPaneTokenView: FlippedDrawnView {
     }
 }
 
+/// (Beta 60, a6 Option A) Attached Quote Bar docked inside the composer above the text input when replying to a message.
+final class AgentPaneReplyBarView: FlippedDrawnView {
+    private let speakerLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold), swatch: .ink, selectable: false)
+    private let excerptLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
+    let clearButton = NSButton(title: "", target: nil, action: nil)
+    var onClear: (() -> Void)?
+
+    var style = AgentPaneStyle.side {
+        didSet {
+            guard style.scale != oldValue.scale else { return }
+            speakerLabel.font = AereTheme.nsBodyFont(size: style.sized(11.5), weight: .semibold)
+            excerptLabel.font = AereTheme.nsBodyFont(size: style.sized(11.5))
+            needsLayout = true
+        }
+    }
+
+    var replyTo: AgentMessageReply? {
+        didSet {
+            guard replyTo != oldValue else { return }
+            apply()
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        speakerLabel.maximumNumberOfLines = 1
+        speakerLabel.lineBreakMode = .byTruncatingTail
+        excerptLabel.maximumNumberOfLines = 1
+        excerptLabel.lineBreakMode = .byTruncatingTail
+        clearButton.isBordered = false
+        clearButton.attributedTitle = NSAttributedString(string: "\u{00D7}", attributes: [
+            .font: AereTheme.nsBodyFont(size: 13, weight: .bold),
+            .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+        ])
+        clearButton.target = self
+        clearButton.action = #selector(clearPressed)
+        clearButton.refusesFirstResponder = true
+        clearButton.toolTip = "Cancel reply (Esc)"
+        ScribbleLabels.identify(self, "aere.agentPane.replyBar", label: "Replying to message")
+        ScribbleLabels.identify(clearButton, "aere.agentPane.replyBar.clear", label: "Cancel reply")
+        [speakerLabel, excerptLabel, clearButton].forEach(addSubview)
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    @objc private func clearPressed() { onClear?() }
+
+    private func apply() {
+        guard let replyTo else {
+            isHidden = true
+            speakerLabel.stringValue = ""
+            excerptLabel.stringValue = ""
+            return
+        }
+        isHidden = false
+        speakerLabel.stringValue = replyTo.speaker.isEmpty ? "Message" : replyTo.speaker
+        excerptLabel.stringValue = replyTo.excerpt
+        setAccessibilityValue("\(speakerLabel.stringValue): \(replyTo.excerpt)")
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        replyTo == nil ? 0 : style.room(32)
+    }
+
+    override func layout() {
+        super.layout()
+        guard replyTo != nil else { return }
+        let clearW: CGFloat = 22
+        let left: CGFloat = 10
+        let available = max(20, bounds.width - left - clearW - 6)
+        let speakerW = min(available * 0.4, ceil(speakerLabel.attributedStringValue.size().width) + 4)
+        let midY = floor((bounds.height - style.room(16)) / 2)
+        speakerLabel.frame = NSRect(x: left, y: midY, width: speakerW, height: style.room(16))
+        excerptLabel.frame = NSRect(x: left + speakerW + 6, y: midY, width: max(0, available - speakerW - 6), height: style.room(16))
+        clearButton.frame = NSRect(x: bounds.width - clearW - 2, y: floor((bounds.height - 20) / 2), width: clearW, height: 20)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard replyTo != nil, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        AgentPaneStyle.drawField(ctx, bounds, radius: 8, dark: dark)
+        let bar = CGRect(x: 3, y: 6, width: 2.5, height: max(4, bounds.height - 12))
+        ctx.addPath(CGPath(roundedRect: bar, cornerWidth: 1.25, cornerHeight: 1.25, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.fillPath()
+    }
+}
+
 /// The composer card.
 final class AgentPaneComposerView: FlippedDrawnView {
     let scroll = NSScrollView()
     let textView: AgentPaneComposerTextView
+    let replyBar = AgentPaneReplyBarView(frame: .zero)
     let addButton = AgentPaneRoundButton(glyph: .plus, identifier: "aere.agentPane.add", label: "Add files, images or folders")
     /// (Agents redesign PR 2) The chat's agent.
     let agentButton = AgentPanePillButton(identifier: "aere.agentPane.agentChip", label: "Agent")
@@ -560,9 +655,22 @@ final class AgentPaneComposerView: FlippedDrawnView {
     private(set) var tokens: [AgentPaneTokenView] = []
     private var tokenPart: String?
     /// Something waits in the box: words, files, or a picked selection.
-    var hasContent: Bool { !textView.string.isEmpty || !fileChips.isEmpty || !tokens.isEmpty }
+    var hasContent: Bool { !textView.string.isEmpty || !fileChips.isEmpty || !tokens.isEmpty || replyBar.replyTo != nil }
     var onRemoveFile: ((UUID) -> Void)? { didSet { fileChips.forEach { $0.onRemove = onRemoveFile } } }
     var onRemoveToken: ((AgentPaneChipKind) -> Void)?
+    var replyTo: AgentMessageReply? {
+        get { replyBar.replyTo }
+        set {
+            guard replyBar.replyTo != newValue else { return }
+            replyBar.replyTo = newValue
+            needsLayout = true
+            superview?.needsLayout = true
+        }
+    }
+    var onClearReply: (() -> Void)? {
+        get { replyBar.onClear }
+        set { replyBar.onClear = newValue }
+    }
     var isTurnRunning = false { didSet { if isTurnRunning != oldValue { needsLayout = true } } }
     /// (2026-12-17) While the agent works and the box has something: Send (it queues or steers) shows beside Stop.
     var offersSendWhileRunning = false { didSet { if offersSendWhileRunning != oldValue { needsLayout = true } } }
@@ -586,6 +694,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
         didSet {
             guard !style.isSameSize(as: oldValue) else { return }
             textView.font = style.composerFont
+            replyBar.style = style
             for pill in [agentButton, modelButton, permissionButton, optionsButton] { pill.style = style }
             needsLayout = true
             needsDisplay = true
@@ -669,7 +778,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
         hint.alignment = .right
         hint.maximumNumberOfLines = 1
         ScribbleLabels.identify(hint, "aere.agentPane.chipHint", label: "What goes with the message")
-        [scroll, addButton, agentButton, modelButton, permissionButton, optionsButton, hint, sendButton, stopButton].forEach(addSubview)
+        [replyBar, scroll, addButton, agentButton, modelButton, permissionButton, optionsButton, hint, sendButton, stopButton].forEach(addSubview)
         agentButton.isHidden = true
         modelButton.isHidden = true
         permissionButton.isHidden = true
@@ -726,8 +835,13 @@ final class AgentPaneComposerView: FlippedDrawnView {
 
     private func attachmentsHeight(_ width: CGFloat, apply: Bool) -> CGFloat {
         var y: CGFloat = 0
+        let replyHeight = replyBar.height(forWidth: width)
+        if replyHeight > 0 {
+            if apply { replyBar.frame = NSRect(x: metrics.left, y: metrics.top + y, width: width, height: replyHeight) }
+            y += replyHeight + 6
+        }
         if !fileChips.isEmpty {
-            y += AgentPaneFileChip.flow(fileChips, width: width, alignRight: false, origin: NSPoint(x: metrics.left, y: metrics.top + 4),
+            y += AgentPaneFileChip.flow(fileChips, width: width, alignRight: false, origin: NSPoint(x: metrics.left, y: metrics.top + y + 4),
                                         apply: apply) + 6
         }
         if !tokens.isEmpty {

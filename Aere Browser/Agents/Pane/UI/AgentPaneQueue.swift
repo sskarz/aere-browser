@@ -187,6 +187,8 @@ struct AgentPaneQueuedMessage: Equatable, Identifiable {
     var isFromAfar = false
     /// The `ask_person` question it is the answer to.
     var answers: AgentChatQuestion?
+    /// Optional reference to an earlier message in the same chat (`a6` Option A).
+    var replyTo: AgentMessageReply?
 }
 
 /// The person's queue in one chat: pure state, kept by `AgentPaneChat` (unit tested on its own).
@@ -228,13 +230,15 @@ struct AgentPaneMessageQueue: Equatable {
     /// Adds a message; nil when the queue is full.
     @discardableResult
     mutating func add(_ text: String, files: [AgentPaneAttachment], context: [AgentChatContent] = [], contextNames: String? = nil,
-                      delivery: AgentPaneQueueDelivery, typed: String? = nil, isFromAfar: Bool = false, answers: AgentChatQuestion? = nil) -> AgentPaneQueuedMessage? {
+                      delivery: AgentPaneQueueDelivery, typed: String? = nil, isFromAfar: Bool = false, answers: AgentChatQuestion? = nil,
+                      replyTo: AgentMessageReply? = nil) -> AgentPaneQueuedMessage? {
         guard items.count < Self.maxItems else { return nil }
         var item = AgentPaneQueuedMessage(id: nextID, text: text, files: files, context: context, contextNames: contextNames,
                                           delivery: delivery)
         item.typed = typed
         item.isFromAfar = isFromAfar
         item.answers = answers
+        item.replyTo = replyTo
         nextID += 1
         items.append(item)
         return item
@@ -313,6 +317,8 @@ final class AgentPaneQueueView: FlippedDrawnView {
         var text: String
         var files: Int
         var held: Bool
+        /// False when the message has host-only context/files or was truncated and cannot be taken back into this box.
+        var canEdit = true
     }
 
     private final class QueuedMessageRowView: NSView {
@@ -363,6 +369,7 @@ final class AgentPaneQueueView: FlippedDrawnView {
             text.stringValue = AgentAttentionCaption.singleLine(row.text, limit: 300) + files
             text.setAccessibilityValue(row.text)
             [sendNow, edit, remove].forEach { $0.isHidden = !row.held }
+            if row.held { edit.isHidden = !row.canEdit }
             needsLayout = true
         }
 
@@ -372,7 +379,8 @@ final class AgentPaneQueueView: FlippedDrawnView {
             badge.frame = NSRect(x: 0, y: style.room(6), width: tagWidth, height: style.room(16))
             var right = bounds.width
             if row.held {
-                for button in [remove, edit, sendNow] {
+                let visible: [AgentPaneLinkButton] = row.canEdit ? [remove, edit, sendNow] : [remove, sendNow]
+                for button in visible {
                     let w = button.textWidth + 4
                     right -= w
                     button.frame = NSRect(x: right, y: style.room(4), width: w, height: style.room(20))

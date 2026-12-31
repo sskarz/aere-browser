@@ -21,6 +21,7 @@ enum RemoteOut {
             var out = RemoteEntry(id: entry.id, kind: "user", text: text)
             out.context = context
             out.from = entry.from
+            out.replyTo = entry.replyTo
             if entry.foldsAnswer { out.foldsAnswer = true }
             if !entry.attachments.isEmpty {
                 out.files = entry.attachments.map(\.name)
@@ -199,6 +200,7 @@ enum RemoteIn {
         }
         var entry = AgentPaneEntry(id: remote.id, kind: kind)
         entry.from = remote.from
+        entry.replyTo = remote.replyTo
         entry.joinedTurn = remote.from == RemoteEntry.cardAnswers
         entry.isStreaming = remote.isStreaming ?? false
         entry.isOnCard = remote.isOnCard ?? false

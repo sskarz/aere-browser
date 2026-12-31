@@ -140,6 +140,8 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
         var typed: String?
         /// `AgentPaneEntry.foldsAnswer`.
         var folds: Bool?
+        /// Optional reference to an earlier message in the same chat (`a6` Option A).
+        var replyTo: AgentMessageReply?
     }
 
     /// The chat's `projectKey`.
@@ -364,7 +366,7 @@ enum ProjectChatStore {
             func clip(_ text: String) -> String { String(text.prefix(ProjectChatRecord.maxEntryCharacters)) }
             switch entry.kind {
             case .user(let text, _): return .init(type: "user", text: clip(text), from: entry.from, note: entry.note.map(clip),
-                                                  typed: entry.typed.map(clip), folds: entry.foldsAnswer ? true : nil)
+                                                  typed: entry.typed.map(clip), folds: entry.foldsAnswer ? true : nil, replyTo: entry.replyTo)
             case .agent(let text): return .init(type: "agent", text: clip(text))
             case .notice(let text, let problem): return .init(type: "notice", text: clip(text), problem: problem)
             case .activity(let activity): return .init(type: "activity", text: activity.summary)
@@ -401,14 +403,14 @@ enum ProjectChatStore {
     }
 
     /// Saved entries as transcript rows (a tool trail comes back as its one-line summary).
-    static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool)] {
+    static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?, folds: Bool, replyTo: AgentMessageReply?)] {
         stored.compactMap { entry in
             switch entry.type {
-            case "user": return (.user(text: entry.text, context: nil), entry.from, entry.note, entry.typed, entry.folds == true)
-            case "agent": return (.agent(text: entry.text), nil, nil, nil, false)
-            case "notice": return (.notice(text: entry.text, isProblem: entry.problem ?? false), nil, nil, nil, false)
-            case "activity": return entry.text.isEmpty ? nil : (.notice(text: "\(savedStepsPrefix)\(entry.text)", isProblem: false), nil, nil, nil, false)
-            case "card": return entry.card.map { (.card($0), nil, nil, nil, false) }
+            case "user": return (.user(text: entry.text, context: nil), entry.from, entry.note, entry.typed, entry.folds == true, entry.replyTo)
+            case "agent": return (.agent(text: entry.text), nil, nil, nil, false, nil)
+            case "notice": return (.notice(text: entry.text, isProblem: entry.problem ?? false), nil, nil, nil, false, nil)
+            case "activity": return entry.text.isEmpty ? nil : (.notice(text: "\(savedStepsPrefix)\(entry.text)", isProblem: false), nil, nil, nil, false, nil)
+            case "card": return entry.card.map { (.card($0), nil, nil, nil, false, nil) }
             default: return nil
             }
         }
