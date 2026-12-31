@@ -152,6 +152,24 @@ final class ProjectModelCardsTests: XCTestCase {
             choice: .init(value: "deepseek-r1-distill", name: "DeepSeek R1 (Distill) Flash (recommended)")
         )
         XCTAssertEqual(internalParen, .init(badge: nil, primary: "DeepSeek R1 (Distill) Flash", isGo: false))
+
+        let nestedTrailing = ProjectModelCards.DisplayModel.parse(
+            value: "model-preview",
+            choice: .init(value: "model-preview", name: "Model (preview (fast))")
+        )
+        XCTAssertEqual(nestedTrailing, .init(badge: nil, primary: "Model", isGo: false))
+
+        let attachedParen = ProjectModelCards.DisplayModel.parse(
+            value: "foo-v2",
+            choice: .init(value: "foo-v2", name: "Foo(v2)")
+        )
+        XCTAssertEqual(attachedParen, .init(badge: nil, primary: "Foo(v2)", isGo: false))
+
+        let unbalanced = ProjectModelCards.DisplayModel.parse(
+            value: "weird",
+            choice: .init(value: "weird", name: "Model (a (b)")
+        )
+        XCTAssertEqual(unbalanced, .init(badge: nil, primary: "Model (a (b)", isGo: false))
     }
 
     func testDefaultsStateDetectionAndLegacyHostFallback() {

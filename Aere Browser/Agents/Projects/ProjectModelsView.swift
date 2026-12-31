@@ -84,7 +84,7 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
             super.init(frame: frameRect == .zero ? NSRect(x: 0, y: 0, width: 26, height: 18) : frameRect)
             label.font = .systemFont(ofSize: 10, weight: .bold)
             label.alignment = .center
-            label.textColor = AereTheme.Swatch.web.nsColor
+            label.textColor = AereTheme.Swatch.unread.nsColor
             addSubview(label)
             setAccessibilityElement(true)
             setAccessibilityRole(.staticText)
@@ -99,7 +99,7 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
 
         override func viewDidChangeEffectiveAppearance() {
             super.viewDidChangeEffectiveAppearance()
-            label.textColor = AereTheme.Swatch.web.nsColor
+            label.textColor = AereTheme.Swatch.unread.nsColor
             needsDisplay = true
         }
 
@@ -111,7 +111,7 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
         override func draw(_ dirtyRect: NSRect) {
             let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
             let path = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
-            let accent = AereTheme.Swatch.web.nsColor
+            let accent = AereTheme.Swatch.unread.nsColor
             accent.withAlphaComponent(0.12).setFill()
             path.fill()
             accent.withAlphaComponent(0.32).setStroke()

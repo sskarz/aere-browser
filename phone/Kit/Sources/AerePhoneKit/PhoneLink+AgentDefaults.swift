@@ -93,11 +93,27 @@ nonisolated public struct ProjectModelCards: Equatable, Sendable {
 
         private static func stripParenthetical(_ name: String) -> String {
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.hasSuffix(")"),
-                  let open = trimmed.range(of: " (", options: .backwards),
-                  open.upperBound < trimmed.endIndex else { return trimmed }
-            let head = String(trimmed[..<open.lowerBound]).trimmingCharacters(in: .whitespaces)
-            return head.isEmpty ? trimmed : head
+            guard trimmed.hasSuffix(")") else { return trimmed }
+            var depth = 0
+            var index = trimmed.endIndex
+            while index > trimmed.startIndex {
+                index = trimmed.index(before: index)
+                let ch = trimmed[index]
+                if ch == ")" {
+                    depth += 1
+                } else if ch == "(" {
+                    depth -= 1
+                    if depth == 0 {
+                        // Only strip a balanced trailing group preceded by whitespace.
+                        guard index > trimmed.startIndex else { return trimmed }
+                        let before = trimmed.index(before: index)
+                        guard trimmed[before].isWhitespace else { return trimmed }
+                        let head = String(trimmed[..<before]).trimmingCharacters(in: .whitespaces)
+                        return head.isEmpty ? trimmed : head
+                    }
+                }
+            }
+            return trimmed
         }
     }
 

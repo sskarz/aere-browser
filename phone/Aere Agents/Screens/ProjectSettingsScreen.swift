@@ -35,10 +35,12 @@ struct ProjectSettingsScreen: View {
     }
     /// How many changes are on their way: what that Mac says meanwhile is from before them.
     @State private var going = 0
-    /// In-flight model changes keyed by slot ID (`"<role>.<agent>"`) to suppress stale effort bars & out-of-order replies.
+    /// In-flight model changes keyed by slot ID (`"<role>.<agent>"`) to suppress stale effort bars while saving.
     @State private var pendingModelRequests: [String: Int] = [:]
-    /// Monotonic counter so late settings fetches cannot overwrite a newer model/effort change.
-    @State private var settingsRequestID = 0
+    /// Monotonic counter for independent `look()` reads so they cannot overwrite active writes.
+    @State private var lookGeneration = 0
+    /// Monotonic counter uniquely identifying each model write.
+    @State private var modelWriteID = 0
     @State private var asksForNewChat = false
     /// The folder whose × was pressed.
     @State private var removes: RemoteProjectSettings.Folder?
@@ -152,13 +154,13 @@ struct ProjectSettingsScreen: View {
 
     private func look() async {
         isSilent = false
-        settingsRequestID += 1
-        let myID = settingsRequestID
+        lookGeneration += 1
+        let myLook = lookGeneration
         guard let new = await link.settings(of: project) else {
-            if myID == settingsRequestID { isSilent = settings == nil && !Task.isCancelled }
+            if myLook == lookGeneration, going == 0 { isSilent = settings == nil && !Task.isCancelled }
             return
         }
-        guard !Task.isCancelled, myID == settingsRequestID, pendingModelRequests.isEmpty else { return }
+        guard !Task.isCancelled, myLook == lookGeneration, going == 0, pendingModelRequests.isEmpty else { return }
         take(new)
     }
 
@@ -344,8 +346,7 @@ struct ProjectSettingsScreen: View {
     private func resetModels(of settings: RemoteProjectSettings) {
         openedModel = nil
         openedEffort = nil
-        settingsRequestID += 1
-        let myID = settingsRequestID
+        lookGeneration += 1
         going += 1
         Task {
             var resetProblem: String?
@@ -373,37 +374,42 @@ struct ProjectSettingsScreen: View {
                 }
             }
             if let resetProblem { app.editProblem = resetProblem }
-            let now = await link.settings(of: project)
+            let now = going == 1 ? await link.settings(of: project) : nil
             going -= 1
-            guard myID == settingsRequestID else { return }
-            if let now { self.settings = now }
-            let stillCustom = now.map { ProjectModelCards.from(settings: $0, agents: link.agents ?? []).isCustomized } ?? false
-            customizesModels = resetProblem != nil || stillCustom
+            if going == 0, pendingModelRequests.isEmpty {
+                let reconciled = now ?? link.setups[project]
+                if let reconciled { take(reconciled) }
+                let stillCustom = reconciled.map { ProjectModelCards.from(settings: $0, agents: link.agents ?? []).isCustomized } ?? false
+                customizesModels = resetProblem != nil || stillCustom
+            } else if resetProblem != nil {
+                customizesModels = true
+            }
         }
     }
 
     private func pickEffort(_ value: String, for optionID: String, model: String) {
         guard pendingModelRequests[optionID] == nil,
-              !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        if var effort = settings?.modelEfforts?[optionID], effort.line == model {
+              !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              settings?.modelEfforts?[optionID]?.line == model else { return }
+        if var effort = settings?.modelEfforts?[optionID] {
             effort.value = value
             settings?.modelEfforts?[optionID] = effort
         }
-        settingsRequestID += 1
-        let myID = settingsRequestID
+        lookGeneration += 1
         going += 1
         Task {
             if let problem = await link.pick(effort: value, for: optionID, model: model, in: project) {
                 app.editProblem = problem
             }
-            let now = await link.settings(of: project)
+            let now = going == 1 ? await link.settings(of: project) : nil
             going -= 1
-            guard myID == settingsRequestID, pendingModelRequests.isEmpty else { return }
-            if let now { settings = now }
+            if going == 0, pendingModelRequests.isEmpty, let reconciled = now ?? link.setups[project] {
+                take(reconciled)
+            }
         }
     }
 
-    /// At once, as in the card of a message box. Suppresses the previous model's effort option until refreshed.
+    /// At once, as in the card of a message box. Suppresses the previous model's effort option until reconciled.
     private func pick(_ value: String, for option: RemoteOption) {
         openedModel = nil
         openedEffort = nil
@@ -421,26 +427,29 @@ struct ProjectSettingsScreen: View {
         // (Picked for another agent than the threads have, it makes that one theirs.)
         let used = link.project(project)?.threadAgent
         guard value != option.value || used != nil && option.id.hasPrefix("thread.") && option.id != "thread.\(used ?? "")" else { return }
-        settingsRequestID += 1
-        let myID = settingsRequestID
-        pendingModelRequests[option.id] = myID
+        lookGeneration += 1
+        modelWriteID += 1
+        let myWriteID = modelWriteID
+        pendingModelRequests[option.id] = myWriteID
         going += 1
         show(value, effort: nil)
         Task {
             let problem = await link.pick(model: value, for: option.id, in: project)
             if let problem {
-                if pendingModelRequests[option.id] == myID {
+                if pendingModelRequests[option.id] == myWriteID {
                     show(previousValue, effort: previousEffort)
                 }
                 app.editProblem = problem
             }
-            let now = await link.settings(of: project)
-            going -= 1
-            if pendingModelRequests[option.id] == myID {
+            if pendingModelRequests[option.id] == myWriteID {
                 pendingModelRequests.removeValue(forKey: option.id)
             }
-            guard myID == settingsRequestID, pendingModelRequests.isEmpty else { return }
-            if let now { settings = now }
+            // Reconcile once the last pending write settles (never dropped by an overlapping `look()`).
+            let now = going == 1 && pendingModelRequests.isEmpty ? await link.settings(of: project) : nil
+            going -= 1
+            if going == 0, pendingModelRequests.isEmpty, let reconciled = now ?? link.setups[project] {
+                take(reconciled)
+            }
         }
     }
 }
