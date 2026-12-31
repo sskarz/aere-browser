@@ -408,7 +408,7 @@ enum ProjectMCPTools {
                 }
                 return text("Dropped: you just reported that.")
             case .tooMany(let why): return error("Not reported: \(why). Put it in one report, or wait a minute.")
-            case .stopped: return error("Not reported.")
+            case .stopped, .tripped: return error("Not reported.")
             }
             ProjectSpaces.addReport(from: chat, text: message, isStuck: isStuck)
             let check = ProjectInbox.checkStarted(in: space)

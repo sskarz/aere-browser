@@ -250,7 +250,7 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(AgentPaneChat.isHiddenRelay(try XCTUnwrap(site.entries.first { $0.from == source })), "the person can read it there")
         XCTAssertNil(ProjectNoteLine.lines(site.entries).values.first { $0.kind == .wrote }, "nor is it one of the site's own threads")
         XCTAssertEqual(asked(thread).map(\.name), ["Website"])
-        XCTAssertEqual(ProjectMessageGuard.exchanges(in: space.id), 0, "it counts between the projects, not inside this one")
+        XCTAssertEqual(ProjectMessageGuard.pairBounceCount(between: thread.projectKey, and: site.projectKey, in: space.id), 0, "it counts between the projects, not inside this one")
         XCTAssertEqual(ProjectMessageGuard.exchanges(between: space.id, and: other.id), 1)
 
         // The answer, as Aere's line says. Only that thread hears it.

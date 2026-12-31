@@ -925,9 +925,9 @@ extension AgentPaneE2ETests {
     /// posts a plain-English notice in the coordinator chat, and resumes cleanly once the person writes.
     func testAThreadForEveryNoteDoesNotGoOnForEver() async throws {
         _ = paneRig()
-        ProjectLoopFuse.maxDeliveriesInBurst = 6
         let (controller, _, space, _) = try coordinatorProject("loop-site")
         let coordinator = try await paneCoordinator(controller, space.id, message: "Go")
+        ProjectLoopFuse.maxDeliveriesInBurst = 6
         let mcp = try projectMCP(coordinator)
         func startOne(_ number: Int) async throws {
             let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "title": "Try \(number)", "task": "Try \(number)"])
