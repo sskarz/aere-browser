@@ -47,6 +47,10 @@ struct ThreadScreen: View {
                         tasks: tasks,
                         canEdit: canEdit,
                         canPin: canPin,
+                        machineName: link.name,
+                        isOnline: link.isOn,
+                        hasTerminal: link.hasTerminal,
+                        hasScreen: link.hasScreen,
                         rename: app.naming == Naming(chat: chat, place: .top) ? { app.rename(chat, $0, on: link) } : nil,
                         works: (link, chat),
                         showTasksSheet: $showTasksSheet,
@@ -54,6 +58,8 @@ struct ThreadScreen: View {
                         onCopyID: { if let label = thread?.label { UIPasteboard.general.string = label } },
                         onRename: { app.startNaming(Naming(chat: chat, place: .top), title) },
                         onToggleResolve: { app.edit(chat, isResolved ? .reopen : .resolve, on: link) },
+                        onOpenTerminal: { app.toggleTerminal() },
+                        onOpenScreen: { app.openScreen(of: link.id) },
                         acts: { thread.map { app.acts(for: $0, of: project, on: link, in: .top) } ?? [] }
                     )
                 }

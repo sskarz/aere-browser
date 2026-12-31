@@ -96,7 +96,8 @@ struct ThreadTasksPill: View {
     }
 }
 
-/// Focused `•••` thread overflow menu (`a10` v3): strictly title header, Tasks, Pin, Copy ID, Rename thread, Resolve/Reopen.
+/// Focused `•••` thread overflow menu (`a10` v3 + `a17` v2 Option A machine tools):
+/// title header, Tasks, Pin, Copy ID, Rename thread, Resolve/Reopen, plus Mac Terminal/Screen below a divider.
 struct ThreadOverflowMenuButton: View {
     let title: String
     let threadLabel: String?
@@ -105,74 +106,114 @@ struct ThreadOverflowMenuButton: View {
     let tasks: [AgentTaskItem]
     let canEdit: Bool
     let canPin: Bool
+    let machineName: String
+    let isOnline: Bool
+    let hasTerminal: Bool
+    let hasScreen: Bool
     let onOpenTasks: () -> Void
     let onTogglePin: () -> Void
     let onCopyID: () -> Void
     let onRename: () -> Void
     let onToggleResolve: () -> Void
+    let onOpenTerminal: () -> Void
+    let onOpenScreen: () -> Void
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let progress = AgentTaskItem.progress(in: tasks)
-        Menu {
-            Section(title) {
-                if !tasks.isEmpty {
-                    Button(action: onOpenTasks) {
-                        Label {
-                            Text(verbatim: "Tasks")
-                            Text(verbatim: progress.menuSubtitle)
-                        } icon: {
-                            Image(systemName: "checklist")
+        let sections = PhoneToolsMenuItems.threadSections(
+            title: title,
+            hasTasks: !tasks.isEmpty,
+            canPin: canPin,
+            isPinned: isPinned,
+            hasThreadLabel: threadLabel?.isEmpty == false,
+            canEdit: canEdit,
+            isResolved: isResolved,
+            machineName: machineName,
+            hasTerminal: hasTerminal,
+            hasScreen: hasScreen,
+            isOnline: isOnline
+        )
+        let hasMachineTools = sections.flatMap(\.actions).contains { $0 == .terminal || $0 == .screen }
+        if !sections.isEmpty {
+            Menu {
+                ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
+                    if let header = section.header {
+                        Section(header) {
+                            ForEach(section.actions) { action in
+                                menuButton(for: action, progress: progress)
+                            }
+                        }
+                    } else {
+                        Section {
+                            ForEach(section.actions) { action in
+                                menuButton(for: action, progress: progress)
+                            }
                         }
                     }
-                    .accessibilityIdentifier("aere.thread.menu.tasks")
                 }
+            } label: {
+                PenMark(.more, side: 20, weight: 2.6)
+                    .foregroundStyle(Color.ink)
+                    .frame(width: 36, height: 36)
+                    .background(Color.card, in: .circle)
+                    .overlay { Circle().strokeBorder(Color.ink, lineWidth: 1.9) }
+                    .background {
+                        Circle()
+                            .fill(scheme == .dark ? Color.white.opacity(0.2) : Color.ink)
+                            .offset(x: 2, y: 2)
+                    }
             }
-            Section {
-                if canPin {
-                    Button(action: onTogglePin) {
-                        Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
-                    }
-                    .accessibilityIdentifier("aere.thread.menu.pin")
-                }
-                if let threadLabel, !threadLabel.isEmpty {
-                    Button(action: onCopyID) {
-                        Label("Copy ID", systemImage: "doc.on.doc")
-                    }
-                    .accessibilityIdentifier("aere.thread.menu.copyID")
-                }
-                if canEdit {
-                    Button(action: onRename) {
-                        Label("Rename thread", systemImage: "pencil")
-                    }
-                    .accessibilityIdentifier("aere.thread.menu.rename")
-                }
-            }
-            if canEdit {
-                Section {
-                    Button(action: onToggleResolve) {
-                        Label(isResolved ? "Reopen thread" : "Resolve thread",
-                              systemImage: isResolved ? "arrow.counterclockwise" : "checkmark.circle")
-                    }
-                    .accessibilityIdentifier("aere.thread.menu.resolve")
-                }
-            }
-        } label: {
-            PenMark(.more, side: 20, weight: 2.6)
-                .foregroundStyle(Color.ink)
-                .frame(width: 36, height: 36)
-                .background(Color.card, in: .circle)
-                .overlay { Circle().strokeBorder(Color.ink, lineWidth: 1.9) }
-                .background {
-                    Circle()
-                        .fill(scheme == .dark ? Color.white.opacity(0.2) : Color.ink)
-                        .offset(x: 2, y: 2)
-                }
+            .buttonStyle(.press)
+            .accessibilityIdentifier("aere.thread.menu")
+            .accessibilityLabel("Thread menu")
+            .accessibilityHint(hasMachineTools ? "Shows thread actions and Mac tools" : "Shows tasks, pin, copy ID, rename, and resolve")
         }
-        .buttonStyle(.press)
-        .accessibilityIdentifier("aere.thread.menu")
-        .accessibilityLabel("Thread menu")
-        .accessibilityHint("Shows tasks, pin, copy ID, rename, and resolve")
+    }
+
+    @ViewBuilder private func menuButton(for action: PhoneThreadMenuAction, progress: AgentTaskItem.Progress) -> some View {
+        switch action {
+        case .tasks:
+            Button(action: onOpenTasks) {
+                Label {
+                    Text(verbatim: action.title)
+                    Text(verbatim: progress.menuSubtitle)
+                } icon: {
+                    Image(systemName: action.systemImage)
+                }
+            }
+            .accessibilityIdentifier(action.accessibilityIdentifier)
+        case .pin:
+            Button(action: onTogglePin) {
+                Label(action.title, systemImage: action.systemImage)
+            }
+            .accessibilityIdentifier(action.accessibilityIdentifier)
+        case .copyID:
+            Button(action: onCopyID) {
+                Label(action.title, systemImage: action.systemImage)
+            }
+            .accessibilityIdentifier(action.accessibilityIdentifier)
+        case .rename:
+            Button(action: onRename) {
+                Label(action.title, systemImage: action.systemImage)
+            }
+            .accessibilityIdentifier(action.accessibilityIdentifier)
+        case .resolve:
+            Button(action: onToggleResolve) {
+                Label(action.title, systemImage: action.systemImage)
+            }
+            .accessibilityIdentifier(action.accessibilityIdentifier)
+        case .terminal:
+            Button(action: onOpenTerminal) {
+                Label(action.title, systemImage: action.systemImage)
+            }
+            .accessibilityIdentifier(action.accessibilityIdentifier)
+        case .screen:
+            Button(action: onOpenScreen) {
+                Label(action.title, systemImage: action.systemImage)
+            }
+            .accessibilityIdentifier(action.accessibilityIdentifier)
+        }
     }
 }
 
@@ -339,6 +380,10 @@ struct ThreadTopBar: View {
     let tasks: [AgentTaskItem]
     let canEdit: Bool
     let canPin: Bool
+    let machineName: String
+    let isOnline: Bool
+    let hasTerminal: Bool
+    let hasScreen: Bool
     let rename: ((String) -> Void)?
     let works: (link: PhoneLink, chat: UUID)
     @Binding var showTasksSheet: Bool
@@ -346,6 +391,8 @@ struct ThreadTopBar: View {
     let onCopyID: () -> Void
     let onRename: () -> Void
     let onToggleResolve: () -> Void
+    let onOpenTerminal: () -> Void
+    let onOpenScreen: () -> Void
     let acts: () -> [HoldAct]
 
     @Environment(\.rowButtons) private var buttons
@@ -395,11 +442,17 @@ struct ThreadTopBar: View {
                     tasks: tasks,
                     canEdit: canEdit,
                     canPin: canPin,
+                    machineName: machineName,
+                    isOnline: isOnline,
+                    hasTerminal: hasTerminal,
+                    hasScreen: hasScreen,
                     onOpenTasks: { showTasksSheet = true },
                     onTogglePin: onTogglePin,
                     onCopyID: onCopyID,
                     onRename: onRename,
-                    onToggleResolve: onToggleResolve
+                    onToggleResolve: onToggleResolve,
+                    onOpenTerminal: onOpenTerminal,
+                    onOpenScreen: onOpenScreen
                 )
             }
             .padding(.leading, buttons.isFull ? 14 : max(14, buttons.leading))
