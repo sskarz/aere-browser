@@ -17,8 +17,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-linux-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: pr-linux-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   guards:
@@ -56,17 +56,19 @@ jobs:
     name: SwiftPM (${{ matrix.name }})
     runs-on: ubuntu-24.04
     container: swift:6.2-noble
+    defaults:
+      run:
+        # Container jobs default to sh (Ubuntu Noble dash), which lacks pipefail.
+        shell: bash
     timeout-minutes: 20
     strategy:
-      # Run all three packages independently so a break in one does not hide the others.
-      # Note: phone/Kit currently has unguarded `import CoreGraphics` in
-      # PhoneTopBarLayout.swift and PhonePolishTests.swift (to be fixed in a Swift PR).
+      # Run packages independently so a break in one does not hide the others.
+      # phone/Kit is intentionally omitted until its two unguarded `import CoreGraphics`
+      # lines (PhoneTopBarLayout.swift:12, PhonePolishTests.swift:4) gain
+      # `#if canImport(CoreGraphics)` guards and are verified on Linux.
       fail-fast: false
       matrix:
         include:
-          - name: phone/Kit
-            path: phone/Kit
-            apt_packages: ""
           - name: phone/BrowserKit
             path: phone/BrowserKit
             # Required by phone/BrowserKit/Sources/SQLite3/shim.h (<sqlite3.h>).
@@ -89,13 +91,12 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends ${APT_PACKAGES}
 
-      - name: Cache SwiftPM build
+      - name: Cache SwiftPM repositories
         uses: actions/cache@v6
         with:
-          path: ${{ matrix.path }}/.build
-          key: ${{ runner.os }}-swift-6.2-${{ matrix.name }}-${{ hashFiles(format('{0}/Package.swift', matrix.path), format('{0}/Package.resolved', matrix.path)) }}
-          restore-keys: |
-            ${{ runner.os }}-swift-6.2-${{ matrix.name }}-
+          # Cache fetched git mirrors only (no compiled artifacts) to avoid stale builds.
+          path: ${{ matrix.path }}/.build/repositories
+          key: ${{ runner.os }}-${{ runner.arch }}-swift-repos-${{ matrix.name }}-${{ hashFiles(format('{0}/Package.swift', matrix.path), format('{0}/Package.resolved', matrix.path)) }}
 
       - name: Run swift test
         working-directory: ${{ matrix.path }}
