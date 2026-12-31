@@ -238,22 +238,6 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
     var onOpenSettings: ((ProjectSettingsCard.Section, Bool) -> Void)?
     var onNotice: ((String) -> Void)?
     var onSaved: ((String) -> Void)?
-    /// Optional parent-selection check (e.g. `RemoteProjectView` verifying machine, project, generation, and link identity).
-    var isParentCurrent: (() -> Bool)?
-
-    private var canAct: Bool {
-        if isInvalidated { return false }
-        if let isParentCurrent, !isParentCurrent() {
-            invalidate()
-            return false
-        }
-        return true
-    }
-
-    func matches(machine: UUID?, project: UUID?, link: RemoteMachineLink?) -> Bool {
-        guard let selfLink = self.link, let link else { return false }
-        return selfLink.id == machine && projectID == project && selfLink === link
-    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
