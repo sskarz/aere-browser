@@ -53,13 +53,14 @@ struct ProjectModelsSection: View {
                 .soft()
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            if showsCards {
+            if showsCards, cards.canReset {
                 Button("Use defaults") {
                     Keyboard.putAway()
                     onReset()
                 }
                 .buttonStyle(.inkSmall)
                 .accessibilityLabel("Use AI Agents defaults")
+                .accessibilityIdentifier("aere.project.models.useDefaults")
             }
         }
     }
@@ -87,6 +88,7 @@ struct ProjectModelsSection: View {
                 onCustomize()
             }
             .buttonStyle(.inkSmall)
+            .accessibilityIdentifier("aere.project.models.customize")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -141,21 +143,32 @@ struct ProjectModelsSection: View {
 
     private func coordinatorCard(_ card: ProjectModelCards.Card) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            ViewThatFits(in: .horizontal) {
+            Button {
+                Keyboard.putAway()
+                onPickModel(card)
+            } label: {
                 HStack(spacing: 12) {
                     AgentMark(kind: card.agentKind, side: 32)
-                    coordinatorMeta(card)
-                    modelPill(label: "Model", action: { onPickModel(card) })
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 12) {
-                        AgentMark(kind: card.agentKind, side: 32)
-                        coordinatorMeta(card)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("COORDINATOR")
+                            .font(.system(.caption2, design: .rounded, weight: .heavy))
+                            .soft()
+                        modelValueLine(card.display, isHero: true)
                     }
-                    modelPill(label: "Model", action: { onPickModel(card) })
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    PenMark(.down, side: 12, weight: 2.8)
+                        .soft()
+                        .padding(.leading, 4)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
             }
+            .buttonStyle(.pressRow)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Coordinator model, \(card.agentName)")
+            .accessibilityValue(accessibleModelValue(card.display))
+            .accessibilityIdentifier("aere.project.models.coordinator")
+
             if let effort = card.effort {
                 effortControl(card: card, effort: effort)
             }
@@ -163,26 +176,6 @@ struct ProjectModelsSection: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onInk()
-    }
-
-    private func coordinatorMeta(_ card: ProjectModelCards.Card) -> some View {
-        Button {
-            Keyboard.putAway()
-            onPickModel(card)
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("COORDINATOR")
-                    .font(.system(.caption2, design: .rounded, weight: .heavy))
-                    .soft()
-                modelValueLine(card.display, isHero: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.pressRow)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Coordinator model, \(card.agentName)")
-        .accessibilityValue(accessibleModelValue(card.display))
     }
 
     // MARK: Per-harness Thread card
@@ -211,12 +204,14 @@ struct ProjectModelsSection: View {
                         .soft()
                         .padding(.leading, 2)
                 }
+                .frame(minHeight: 44)
                 .contentShape(.rect)
             }
             .buttonStyle(.pressRow)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(card.agentName) threads model\(card.isPrimary ? ", default" : "")")
             .accessibilityValue(accessibleModelValue(card.display))
+            .accessibilityIdentifier("aere.project.models.thread.\(card.agentKind)")
 
             if let effort = card.effort {
                 effortControl(card: card, effort: effort)
@@ -237,44 +232,30 @@ struct ProjectModelsSection: View {
                     .font(.subheadline.bold())
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .layoutPriority(1)
                 if let badge = display.badge {
                     ModelDisplayChip(text: badge, isGo: display.isGo)
+                        .layoutPriority(0)
                 }
             } else {
                 if let badge = display.badge {
                     ModelDisplayChip(text: badge, isGo: display.isGo)
+                        .layoutPriority(0)
                 }
                 Text(verbatim: display.primary)
                     .font(.footnote.weight(.semibold))
                     .soft()
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .layoutPriority(1)
             }
         }
-    }
-
-    private func modelPill(label: String, action: @escaping () -> Void) -> some View {
-        Button {
-            Keyboard.putAway()
-            action()
-        } label: {
-            HStack(spacing: 5) {
-                Text(verbatim: label)
-                    .font(.footnote.weight(.bold))
-                PenMark(.down, side: 10, weight: 2.8).opacity(0.75)
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
-            .frame(minHeight: 34)
-            .background(Color.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.line, lineWidth: 1.5) }
-        }
-        .buttonStyle(.press)
     }
 
     @ViewBuilder private func effortControl(card: ProjectModelCards.Card, effort: ProjectModelCards.Effort) -> some View {
         if effort.usesInlineBar && !textSize.isAccessibilitySize {
             InlineEffortBar(
+                identifierPrefix: "aere.project.models.effort.\(effort.optionID)",
                 accessibilityPrefix: "\(card.role == "coordinator" ? "Coordinator" : card.agentName) \(effort.title)",
                 choices: effort.choices,
                 selected: effort.selected
@@ -288,20 +269,20 @@ struct ProjectModelsSection: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(verbatim: effort.title)
-                        .font(.caption.weight(.bold))
+                        .font(.footnote.weight(.bold))
                         .soft()
                     Spacer(minLength: 4)
                     Text(verbatim: effort.selectedName)
-                        .font(.caption.weight(.bold))
+                        .font(.footnote.weight(.bold))
                     PenMark(.down, side: 10, weight: 2.6).soft()
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .frame(minHeight: 34)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
                 .background(Color.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.line, lineWidth: 1.5) }
             }
             .buttonStyle(.press)
+            .accessibilityIdentifier("aere.project.models.effort.\(effort.optionID)")
         }
     }
 
@@ -325,16 +306,20 @@ struct DefaultRoleBadge: View {
 }
 
 /// Subtle leading chip inside model rows (`Auto`, `OpenCode Go`, or provider name).
+/// Bounded horizontally so dynamic provider names never crowd out the model label on narrow cards.
 struct ModelDisplayChip: View {
     let text: String
     var isGo = false
 
     var body: some View {
         Text(verbatim: text)
-            .font(.system(size: 10, weight: .heavy, design: .rounded))
+            .font(.system(.caption2, design: .rounded, weight: .heavy))
             .foregroundStyle(isGo ? Color.web : .inkSoft)
+            .lineLimit(1)
+            .truncationMode(.tail)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
+            .frame(maxWidth: 112, alignment: .leading)
             .background((isGo ? Color.web : Color.ink).opacity(isGo ? 0.12 : 0.08),
                         in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             .overlay {
@@ -343,12 +328,12 @@ struct ModelDisplayChip: View {
                         .strokeBorder(Color.web.opacity(0.32), lineWidth: 1)
                 }
             }
-            .fixedSize()
     }
 }
 
 /// Inline segmented Effort bar matching `a16` Option A (`Default` + live harness choices only).
 struct InlineEffortBar: View {
+    var identifierPrefix = "aere.project.models.effort"
     let accessibilityPrefix: String
     let choices: [AgentModelEffort]
     let selected: String?
@@ -375,21 +360,23 @@ struct InlineEffortBar: View {
             if selected != value { onSelect(value) }
         } label: {
             Text(verbatim: title)
-                .font(.system(size: 12, weight: isSelected ? .heavy : .semibold, design: .rounded))
+                .font(.system(.caption, design: .rounded, weight: isSelected ? .heavy : .semibold))
                 .foregroundStyle(isSelected ? Color.card : .inkSoft)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, minHeight: 28)
+                .minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, minHeight: 38)
                 .padding(.horizontal, 4)
                 .background {
                     if isSelected {
                         RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.ink)
                     }
                 }
+                .frame(minHeight: 44)
                 .contentShape(.rect)
         }
         .buttonStyle(.press)
         .accessibilityLabel("\(accessibilityPrefix): \(title)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("\(identifierPrefix).\(value ?? "default")")
     }
 }

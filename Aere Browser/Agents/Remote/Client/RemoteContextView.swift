@@ -1217,6 +1217,11 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
             if !layout.extras.isEmpty {
                 extraModelsGroup.setBlocks(layout.extras.enumerated().map { index, option in
                     var controls: [NSView] = []
+                    if option.choice.map(RemoteOption.isGoModel) == true {
+                        let goBadge = ProjectModelsView.GoBadgeView()
+                        goBadge.isHidden = false
+                        controls.append(goBadge)
+                    }
                     let modelPicker = ScribbleMenuButton.flat(identifier: "aere.remote.projectSettings.extraModel.\(index)",
                                                               title: RemoteContextFormatting.modelOptionTitle(option))
                     modelPicker.usePopUpLook()

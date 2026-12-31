@@ -52,6 +52,11 @@ struct AgentDefaultsScreen: View {
         link.agentsInSettings.filter { link.takesSettings || link.needsSignIn($0.kind) }
     }
 
+    /// Agents the host accepts for global Coordinator/Threads pairing (ready & signed in).
+    private var pairingAgents: [RemoteAgent] {
+        agents.filter { !link.isSignedOut($0.kind) && !link.needsSignIn($0.kind) }
+    }
+
     var body: some View {
         let settings = link.shownSettings
         let defaults = settings?.projectDefaults
@@ -85,7 +90,7 @@ struct AgentDefaultsScreen: View {
             AgentDefaultsPairingSheet(
                 title: ask.title,
                 role: ask.role,
-                agents: agents,
+                agents: pairingAgents,
                 selected: defaults?.agent(for: ask.role)
             ) { chosen in
                 change(.defaultAgent(role: ask.role, agent: chosen))
@@ -174,7 +179,8 @@ struct AgentDefaultsScreen: View {
                               agentName: String, roleInfo: ProjectModelCards.GlobalRoleInfo?,
                               savedModel: String?) -> some View {
         HStack(spacing: 6) {
-            pillButton(accessibilityLabel: "\(title) agent", value: agentPillText) {
+            pillButton(identifier: "aere.settings.aiAgents.pairing.\(role).agent",
+                       accessibilityLabel: "\(title) agent", value: agentPillText) {
                 pairingPicker = PairingAsk(role: role, title: title)
             } label: {
                 HStack(spacing: 5) {
@@ -184,7 +190,8 @@ struct AgentDefaultsScreen: View {
             }
 
             if let info = roleInfo, let option = info.modelOption, !option.offered.isEmpty {
-                pillButton(accessibilityLabel: "\(title) model", value: info.display.primary) {
+                pillButton(identifier: "aere.settings.aiAgents.pairing.\(role).model",
+                           accessibilityLabel: "\(title) model", value: info.display.primary) {
                     roleModelPicker = RoleModelAsk(role: role, roleTitle: title, agentKind: info.agentKind,
                                                    agentName: agentName, option: option,
                                                    selected: savedModel)
@@ -197,7 +204,8 @@ struct AgentDefaultsScreen: View {
                     }
                 }
                 if info.hasEffort, let activeModel = info.activeModel, let effortTitle = info.effortTitle {
-                    pillButton(accessibilityLabel: "\(title) \(effortTitle)", value: info.selectedEffortName) {
+                    pillButton(identifier: "aere.settings.aiAgents.pairing.\(role).effort",
+                               accessibilityLabel: "\(title) \(effortTitle)", value: info.selectedEffortName) {
                         roleEffortPicker = RoleEffortAsk(role: role, roleTitle: title, agentKind: info.agentKind,
                                                          agentName: agentName, model: activeModel,
                                                          title: effortTitle, choices: info.effortChoices,
@@ -263,6 +271,7 @@ struct AgentDefaultsScreen: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.pressRow)
+            .accessibilityIdentifier("aere.settings.aiAgents.agent.\(agent.kind)")
 
             if let record, hasModelOptions {
                 VStack(alignment: .leading, spacing: 8) {
@@ -292,7 +301,8 @@ struct AgentDefaultsScreen: View {
                 .fixedSize()
             Spacer(minLength: 4)
             if let option = info.modelOption {
-                pillButton(accessibilityLabel: "\(agent.name) \(roleTitle) model", value: info.display.primary) {
+                pillButton(identifier: "aere.settings.aiAgents.\(agent.kind).\(role).model",
+                           accessibilityLabel: "\(agent.name) \(roleTitle) model", value: info.display.primary) {
                     roleModelPicker = RoleModelAsk(role: role, roleTitle: roleTitle, agentKind: agent.kind,
                                                    agentName: agent.name, option: option, selected: savedModel)
                 } label: {
@@ -305,7 +315,8 @@ struct AgentDefaultsScreen: View {
                 }
             }
             if info.hasEffort, let activeModel = info.activeModel, let effortTitle = info.effortTitle {
-                pillButton(accessibilityLabel: "\(agent.name) \(roleTitle) \(effortTitle)", value: info.selectedEffortName) {
+                pillButton(identifier: "aere.settings.aiAgents.\(agent.kind).\(role).effort",
+                           accessibilityLabel: "\(agent.name) \(roleTitle) \(effortTitle)", value: info.selectedEffortName) {
                     roleEffortPicker = RoleEffortAsk(role: role, roleTitle: roleTitle, agentKind: agent.kind,
                                                      agentName: agent.name, model: activeModel,
                                                      title: effortTitle, choices: info.effortChoices,
@@ -317,7 +328,7 @@ struct AgentDefaultsScreen: View {
         }
     }
 
-    private func pillButton<Label: View>(accessibilityLabel: String, value: String,
+    private func pillButton<Label: View>(identifier: String, accessibilityLabel: String, value: String,
                                          action: @escaping () -> Void,
                                          @ViewBuilder label: () -> Label) -> some View {
         Button(action: action) {
@@ -326,15 +337,18 @@ struct AgentDefaultsScreen: View {
                     .font(.caption.weight(.bold))
                 PenMark(.down, side: 9, weight: 2.6).opacity(0.65)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .frame(minHeight: 30)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(minHeight: 32)
             .background(Color.paper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.line, lineWidth: 1.5) }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
         }
         .buttonStyle(.press)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(value)
+        .accessibilityIdentifier(identifier)
     }
 
     private func change(_ change: RemoteSettingChange) {

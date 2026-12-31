@@ -93,8 +93,10 @@ nonisolated public struct ProjectModelCards: Equatable, Sendable {
 
         private static func stripParenthetical(_ name: String) -> String {
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let paren = trimmed.range(of: " (") else { return trimmed }
-            let head = String(trimmed[..<paren.lowerBound]).trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasSuffix(")"),
+                  let open = trimmed.range(of: " (", options: .backwards),
+                  open.upperBound < trimmed.endIndex else { return trimmed }
+            let head = String(trimmed[..<open.lowerBound]).trimmingCharacters(in: .whitespaces)
             return head.isEmpty ? trimmed : head
         }
     }
@@ -187,6 +189,8 @@ nonisolated public struct ProjectModelCards: Equatable, Sendable {
     }
 
     public var isCustomized: Bool
+    /// True when the current host can reset every active override (modern `resetModels`, or legacy entries with exact model IDs).
+    public var canReset: Bool
     public var coordinator: Card?
     public var threads: [Card]
 
@@ -216,27 +220,35 @@ nonisolated public struct ProjectModelCards: Equatable, Sendable {
         return "\(coord.agentName) \u{00B7} \(thread.agentName)"
     }
 
-    public init(isCustomized: Bool, coordinator: Card?, threads: [Card]) {
+    public init(isCustomized: Bool, canReset: Bool = true, coordinator: Card?, threads: [Card]) {
         self.isCustomized = isCustomized
+        self.canReset = canReset
         self.coordinator = coordinator
         self.threads = threads
     }
 
     /// Groups flat wire `RemoteProjectSettings.models` + `modelEfforts` into Coordinator + per-harness Thread cards.
-    public static func from(settings: RemoteProjectSettings, agents: [RemoteAgent] = [], threadAgent: String? = nil) -> ProjectModelCards {
+    /// Slots listed in `pendingModelOptions` suppress their previous effort option until a matching snapshot arrives.
+    public static func from(settings: RemoteProjectSettings, agents: [RemoteAgent] = [],
+                            threadAgent: String? = nil, pendingModelOptions: Set<String> = []) -> ProjectModelCards {
         let namesByKind = Dictionary(agents.map { ($0.kind, $0.name) }, uniquingKeysWith: { first, _ in first })
         let hasCustomEffort = settings.modelEfforts?.values.contains { !$0.value.isEmpty } == true
         let isCustomized = settings.usesCustomModels
             ?? (settings.models.contains { !$0.value.isEmpty } || hasCustomEffort)
+        let hasUnclearableLegacyEffort = settings.usesCustomModels == nil && (settings.modelEfforts?.values.contains {
+            !$0.value.isEmpty && ($0.line?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        } ?? false)
+        let canReset = settings.usesCustomModels != nil || !hasUnclearableLegacyEffort
 
         var coordinatorCard: Card?
         var threadOptions: [(option: RemoteOption, kind: String)] = []
 
         for option in settings.models {
             guard let (role, kind) = splitSlot(option.id) else { continue }
+            let suppressEffort = pendingModelOptions.contains(option.id)
             if role == "coordinator", coordinatorCard == nil {
                 coordinatorCard = makeCard(option: option, role: role, kind: kind, namesByKind: namesByKind,
-                                           isPrimary: true, modelEfforts: settings.modelEfforts)
+                                           isPrimary: true, modelEfforts: suppressEffort ? nil : settings.modelEfforts)
             } else if role == "thread" {
                 threadOptions.append((option, kind))
             }
@@ -248,11 +260,13 @@ nonisolated public struct ProjectModelCards: Equatable, Sendable {
         let primaryID = explicitPrimaryID ?? threadOptions.first?.option.id
 
         let threadCards = threadOptions.map { entry in
-            makeCard(option: entry.option, role: "thread", kind: entry.kind, namesByKind: namesByKind,
-                     isPrimary: entry.option.id == primaryID, modelEfforts: settings.modelEfforts)
+            let suppressEffort = pendingModelOptions.contains(entry.option.id)
+            return makeCard(option: entry.option, role: "thread", kind: entry.kind, namesByKind: namesByKind,
+                            isPrimary: entry.option.id == primaryID, modelEfforts: suppressEffort ? nil : settings.modelEfforts)
         }
 
-        return ProjectModelCards(isCustomized: isCustomized, coordinator: coordinatorCard, threads: threadCards)
+        return ProjectModelCards(isCustomized: isCustomized, canReset: canReset,
+                                 coordinator: coordinatorCard, threads: threadCards)
     }
 
     /// Resolves live effort choices advertised by a harness for `modelValue` (never hardcoded).
@@ -272,29 +286,73 @@ nonisolated public struct ProjectModelCards: Equatable, Sendable {
     }
 
     /// Builds resolved model + effort state for a global Coordinator/Threads default slot.
+    /// Prefers exact host-resolved `resolvedModels` + `roleEfforts`; on older hosts that omit them, avoids guessing
+    /// effort for Automatic or unavailable picks so writes can never target the wrong model.
     public static func globalRole(role: String, agent: RemoteAgentSettings.Agent,
                                   defaults: RemoteAgentSettings.ProjectDefaults) -> GlobalRoleInfo {
+        let slot = "\(role).\(agent.kind)"
         let modelOption = agent.options.first { $0.kind == "model" }
         let picked = defaults.model(for: role, agent: agent.kind)
-        let choice = picked.flatMap { value in modelOption?.offered.first { $0.value == value } }
+        let validPickedChoice = picked.flatMap { value in modelOption?.offered.first { $0.value == value } }
+
+        // Modern host supplies exact per-role resolved model ID and matching effort option.
+        if let resolvedModels = defaults.resolvedModels {
+            let resolvedModel = resolvedModels[slot].flatMap { $0.isEmpty ? nil : $0 }
+            let resolvedChoice = resolvedModel.flatMap { value in modelOption?.offered.first { $0.value == value } }
+            let display: DisplayModel
+            if let picked, let validPickedChoice {
+                display = DisplayModel.parse(value: picked, choice: validPickedChoice)
+            } else if let resolvedChoice {
+                let parsed = DisplayModel.parse(value: resolvedChoice.value, choice: resolvedChoice)
+                display = DisplayModel(badge: "Auto", primary: parsed.primary, isGo: parsed.isGo)
+            } else if let resolvedModel {
+                display = DisplayModel.parse(value: resolvedModel, choice: nil)
+            } else {
+                display = DisplayModel(badge: nil, primary: "Automatic", isGo: false)
+            }
+            guard let resolvedModel,
+                  let effortOpt = defaults.roleEfforts?[slot],
+                  effortOpt.line == resolvedModel else {
+                return GlobalRoleInfo(agentKind: agent.kind, display: display, activeModel: resolvedModel,
+                                      modelOption: modelOption, effortTitle: nil, effortChoices: [], selectedEffort: nil)
+            }
+            let liveChoices = effortOpt.choices.filter { !$0.value.isEmpty }.map {
+                AgentModelEffort(value: $0.value, name: $0.name, description: $0.line)
+            }
+            guard !liveChoices.isEmpty else {
+                return GlobalRoleInfo(agentKind: agent.kind, display: display, activeModel: resolvedModel,
+                                      modelOption: modelOption, effortTitle: nil, effortChoices: [], selectedEffort: nil)
+            }
+            let saved = effortOpt.value.isEmpty ? nil : effortOpt.value
+            let selected = saved.flatMap { val in liveChoices.contains { $0.value == val } ? val : nil }
+            return GlobalRoleInfo(agentKind: agent.kind, display: display, activeModel: resolvedModel,
+                                  modelOption: modelOption, effortTitle: effortOpt.name,
+                                  effortChoices: liveChoices, selectedEffort: selected)
+        }
+
+        // Legacy host compatibility fallback: only show effort when an explicit saved pick is offered with its own
+        // per-model `supportedEfforts`. Never guess from the ordinary new-chat model.
         let display: DisplayModel
-        if let picked, choice != nil {
-            display = DisplayModel.parse(value: picked, choice: choice)
+        if let picked, let validPickedChoice {
+            display = DisplayModel.parse(value: picked, choice: validPickedChoice)
         } else if let picked {
             display = DisplayModel.parse(value: picked, choice: nil)
         } else {
             display = DisplayModel(badge: nil, primary: "Automatic", isGo: false)
         }
-        let activeModel = picked ?? modelOption?.value
-        guard let modelOption, let activeModel,
-              let live = liveEffort(for: activeModel, in: modelOption, allOptions: agent.options) else {
-            return GlobalRoleInfo(agentKind: agent.kind, display: display, activeModel: activeModel, modelOption: modelOption,
-                                  effortTitle: nil, effortChoices: [], selectedEffort: nil)
+        guard let picked, !picked.isEmpty,
+              let validPickedChoice,
+              let supported = validPickedChoice.supportedEfforts,
+              !supported.isEmpty else {
+            return GlobalRoleInfo(agentKind: agent.kind, display: display, activeModel: validPickedChoice?.value,
+                                  modelOption: modelOption, effortTitle: nil, effortChoices: [], selectedEffort: nil)
         }
-        let selected = defaults.effort(for: role, agent: agent.kind, model: activeModel)
-            .flatMap { saved in live.choices.contains { $0.value == saved } ? saved : nil }
-        return GlobalRoleInfo(agentKind: agent.kind, display: display, activeModel: activeModel, modelOption: modelOption,
-                              effortTitle: live.name, effortChoices: live.choices, selectedEffort: selected)
+        let effortTitle = agent.options.first(where: \.isEffort)?.name ?? "Reasoning"
+        let selected = defaults.effort(for: role, agent: agent.kind, model: picked)
+            .flatMap { saved in supported.contains { $0.value == saved } ? saved : nil }
+        return GlobalRoleInfo(agentKind: agent.kind, display: display, activeModel: picked,
+                              modelOption: modelOption, effortTitle: effortTitle,
+                              effortChoices: supported, selectedEffort: selected)
     }
 
     private static func makeCard(option: RemoteOption, role: String, kind: String,

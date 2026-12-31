@@ -146,6 +146,12 @@ final class ProjectModelCardsTests: XCTestCase {
             choice: .init(value: "openrouter/kimi-k2", name: "OpenCode Zen / Kimi K2 Thinking (beta)")
         )
         XCTAssertEqual(otherProvider, .init(badge: "OpenCode Zen", primary: "Kimi K2 Thinking", isGo: false))
+
+        let internalParen = ProjectModelCards.DisplayModel.parse(
+            value: "deepseek-r1-distill",
+            choice: .init(value: "deepseek-r1-distill", name: "DeepSeek R1 (Distill) Flash (recommended)")
+        )
+        XCTAssertEqual(internalParen, .init(badge: nil, primary: "DeepSeek R1 (Distill) Flash", isGo: false))
     }
 
     func testDefaultsStateDetectionAndLegacyHostFallback() {
@@ -179,7 +185,82 @@ final class ProjectModelCardsTests: XCTestCase {
                                                choices: [.init(value: "", name: "Default"), .init(value: "high", name: "High")],
                                                line: "opus"),
         ]
-        XCTAssertTrue(ProjectModelCards.from(settings: legacyCustomByEffort, agents: makeAgents()).isCustomized)
+        let legacyEffortCards = ProjectModelCards.from(settings: legacyCustomByEffort, agents: makeAgents())
+        XCTAssertTrue(legacyEffortCards.isCustomized)
+        XCTAssertTrue(legacyEffortCards.canReset, "legacy effort with exact model line can be cleared")
+
+        // Pending model change hides previous model's effort option until matching snapshot arrives.
+        let pendingCards = ProjectModelCards.from(settings: makeProjectSettings(), agents: makeAgents(),
+                                                  pendingModelOptions: ["coordinator.antigravity"])
+        XCTAssertNil(pendingCards.coordinator?.effort)
+        XCTAssertNotNil(pendingCards.threads[0].effort, "unrelated slots stay live")
+
+        // Legacy effort with missing model line cannot be reset over legacy RPC.
+        var unclearableLegacy = legacyDefault
+        unclearableLegacy.modelEfforts = [
+            "coordinator.claude": RemoteOption(id: "coordinator.claude", name: "Effort", kind: "thought_level",
+                                               value: "high",
+                                               choices: [.init(value: "", name: "Default"), .init(value: "high", name: "High")],
+                                               line: nil),
+        ]
+        XCTAssertFalse(ProjectModelCards.from(settings: unclearableLegacy, agents: makeAgents()).canReset)
+    }
+
+    func testGlobalRoleUsesHostResolvedModelsAndNeverGuessesLegacyAutomaticEffort() {
+        let modelOption = RemoteOption(id: "model", name: "Model", kind: "model", value: "haiku", choices: [
+            .init(value: "opus", name: "Opus", supportedEfforts: [.init(value: "high", name: "High")]),
+            .init(value: "sonnet", name: "Sonnet", supportedEfforts: [.init(value: "low", name: "Low")]),
+            .init(value: "haiku", name: "Haiku", supportedEfforts: [.init(value: "medium", name: "Medium")]),
+        ])
+        let agent = RemoteAgentSettings.Agent(kind: "claude", name: "Claude Code", options: [modelOption])
+
+        // Modern host supplies distinct resolved models & efforts per role even while ordinary new chat uses haiku.
+        let hostDefaults = RemoteAgentSettings.ProjectDefaults(
+            coordinatorAgent: "claude",
+            threadAgent: "claude",
+            models: [:],
+            efforts: ["coordinator.claude": ["opus": "high"]],
+            resolvedModels: ["coordinator.claude": "opus", "thread.claude": "sonnet"],
+            roleEfforts: [
+                "coordinator.claude": RemoteOption(id: "coordinator.claude", name: "Thinking", kind: "thought_level",
+                                                   value: "high",
+                                                   choices: [.init(value: "", name: "Default"), .init(value: "high", name: "High")],
+                                                   line: "opus"),
+                "thread.claude": RemoteOption(id: "thread.claude", name: "Thinking", kind: "thought_level",
+                                              value: "",
+                                              choices: [.init(value: "", name: "Default"), .init(value: "low", name: "Low")],
+                                              line: "sonnet"),
+            ]
+        )
+        let coord = ProjectModelCards.globalRole(role: "coordinator", agent: agent, defaults: hostDefaults)
+        XCTAssertEqual(coord.activeModel, "opus")
+        XCTAssertEqual(coord.display, .init(badge: "Auto", primary: "Opus", isGo: false))
+        XCTAssertEqual(coord.effortChoices.map(\.value), ["high"])
+        XCTAssertEqual(coord.selectedEffort, "high")
+
+        let thread = ProjectModelCards.globalRole(role: "thread", agent: agent, defaults: hostDefaults)
+        XCTAssertEqual(thread.activeModel, "sonnet")
+        XCTAssertEqual(thread.display, .init(badge: "Auto", primary: "Sonnet", isGo: false))
+        XCTAssertEqual(thread.effortChoices.map(\.value), ["low"])
+        XCTAssertNil(thread.selectedEffort)
+
+        // Optimistic model change clears stale roleEfforts so the old effort bar cannot fire for the new model.
+        let settings = RemoteAgentSettings(agents: [agent], answersProjects: false, projectDefaults: hostDefaults)
+        let afterModelChange = settings.with(.defaultModel(role: "coordinator", agent: "claude", value: "haiku"))
+        XCTAssertEqual(afterModelChange.projectDefaults?.resolvedModels?["coordinator.claude"], "haiku")
+        XCTAssertNil(afterModelChange.projectDefaults?.roleEfforts?["coordinator.claude"])
+
+        // Optimistic effort change ignores empty model ID and mismatched roleEfforts.line.
+        let afterEmptyModel = settings.with(.defaultEffort(role: "coordinator", agent: "claude", model: "", value: "high"))
+        XCTAssertEqual(afterEmptyModel.projectDefaults, hostDefaults)
+        let afterMismatch = settings.with(.defaultEffort(role: "coordinator", agent: "claude", model: "sonnet", value: "low"))
+        XCTAssertEqual(afterMismatch.projectDefaults?.roleEfforts?["coordinator.claude"]?.value, "high")
+
+        // Legacy host without resolvedModels never guesses haiku's effort for Automatic.
+        let legacyDefaults = RemoteAgentSettings.ProjectDefaults(coordinatorAgent: "claude", threadAgent: "claude", models: [:])
+        let legacyCoord = ProjectModelCards.globalRole(role: "coordinator", agent: agent, defaults: legacyDefaults)
+        XCTAssertFalse(legacyCoord.hasEffort)
+        XCTAssertNil(legacyCoord.activeModel)
     }
 
     func testGlobalRoleResolutionAndInlineBarLimit() {
@@ -254,18 +335,28 @@ final class ProjectModelCardsTests: XCTestCase {
         XCTAssertFalse(link.hasProjectDefaults)
         XCTAssertNil(link.projectDefaults)
 
-        // Newer host sends projectDefaults -> round-trips cleanly.
-        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        // Newer host sends projectDefaults -> PhoneLink.hasProjectDefaults flips true and round-trips cleanly.
         let upgraded = RemoteAgentSettings(
             agents: [.init(kind: "claude", name: "Claude Code", options: [])],
             answersProjects: false,
             projectDefaults: .init(coordinatorAgent: "claude", threadAgent: "codex",
                                    models: ["coordinator.claude": "opus"],
-                                   efforts: ["coordinator.claude": ["opus": "high"]])
+                                   efforts: ["coordinator.claude": ["opus": "high"]],
+                                   resolvedModels: ["coordinator.claude": "opus"])
         )
+        mac[\.agentSettings] = upgraded
+        mac.send(.settings(upgraded))
+        for _ in 0..<50 {
+            if link.hasProjectDefaults { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(link.hasProjectDefaults)
+        XCTAssertEqual(link.projectDefaults?.model(for: "coordinator", agent: "claude"), "opus")
+        XCTAssertEqual(link.projectDefaults?.effort(for: "coordinator", agent: "claude", model: "opus"), "high")
+        XCTAssertEqual(link.projectDefaults?.resolvedModels?["coordinator.claude"], "opus")
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
         let decoded = try decoder.decode(RemoteAgentSettings.self, from: encoder.encode(upgraded))
-        XCTAssertEqual(decoded.projectDefaults?.model(for: "coordinator", agent: "claude"), "opus")
-        XCTAssertEqual(decoded.projectDefaults?.effort(for: "coordinator", agent: "claude", model: "opus"), "high")
+        XCTAssertEqual(decoded.projectDefaults?.resolvedModels?["coordinator.claude"], "opus")
         follow.cancel()
     }
 }

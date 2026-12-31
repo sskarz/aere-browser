@@ -35,6 +35,10 @@ struct ProjectSettingsScreen: View {
     }
     /// How many changes are on their way: what that Mac says meanwhile is from before them.
     @State private var going = 0
+    /// In-flight model changes keyed by slot ID (`"<role>.<agent>"`) to suppress stale effort bars & out-of-order replies.
+    @State private var pendingModelRequests: [String: Int] = [:]
+    /// Monotonic counter so late settings fetches cannot overwrite a newer model/effort change.
+    @State private var settingsRequestID = 0
     @State private var asksForNewChat = false
     /// The folder whose × was pressed.
     @State private var removes: RemoteProjectSettings.Folder?
@@ -71,7 +75,9 @@ struct ProjectSettingsScreen: View {
             // Again when that Mac is back, when an agent there has said its models, when one was picked there, and when the instructions were saved.
             .task(id: "\(isThere) \(isSaving) \(link.agents?.count { link.options(for: $0.kind) != nil } ?? 0) \(found.threadModels?.sorted { $0.key < $1.key }.description ?? "") \(found.threadAgent ?? "")") { if isThere { await look() } }
             // Changed on that Mac, or from another phone, while this is open.
-            .onChange(of: link.setups[project]) { if going == 0, let new = link.setups[project] { take(new) } }
+            .onChange(of: link.setups[project]) {
+                if going == 0, pendingModelRequests.isEmpty, let new = link.setups[project] { take(new) }
+            }
             .onAppear { link.beginSettings(of: project) }
             .onDisappear { link.endSettings(of: project) }
             .sheet(item: $openedModel) { card in
@@ -146,8 +152,13 @@ struct ProjectSettingsScreen: View {
 
     private func look() async {
         isSilent = false
-        guard let new = await link.settings(of: project) else { return isSilent = settings == nil && !Task.isCancelled }
-        guard !Task.isCancelled else { return }
+        settingsRequestID += 1
+        let myID = settingsRequestID
+        guard let new = await link.settings(of: project) else {
+            if myID == settingsRequestID { isSilent = settings == nil && !Task.isCancelled }
+            return
+        }
+        guard !Task.isCancelled, myID == settingsRequestID, pendingModelRequests.isEmpty else { return }
         take(new)
     }
 
@@ -308,7 +319,9 @@ struct ProjectSettingsScreen: View {
     // MARK: Models (`a16` Option A)
 
     @ViewBuilder private func modelsSection(of settings: RemoteProjectSettings, _ found: RemoteProject) -> some View {
-        let cards = ProjectModelCards.from(settings: settings, agents: link.agents ?? [], threadAgent: found.threadAgent)
+        let cards = ProjectModelCards.from(settings: settings, agents: link.agents ?? [],
+                                           threadAgent: found.threadAgent,
+                                           pendingModelOptions: Set(pendingModelRequests.keys))
         ProjectModelsSection(
             cards: cards,
             isExpanded: customizesModels,
@@ -331,52 +344,103 @@ struct ProjectSettingsScreen: View {
     private func resetModels(of settings: RemoteProjectSettings) {
         openedModel = nil
         openedEffort = nil
-        customizesModels = false
+        settingsRequestID += 1
+        let myID = settingsRequestID
+        going += 1
         Task {
+            var resetProblem: String?
             if settings.usesCustomModels != nil {
-                if let problem = await link.resetModels(of: project) { app.editProblem = problem }
+                resetProblem = await link.resetModels(of: project)
             } else {
+                // Legacy host without `resetModels`: clear every non-empty model and effort override explicitly.
                 for option in settings.models where !option.value.isEmpty {
                     if let problem = await link.pick(model: "", for: option.id, in: project) {
-                        app.editProblem = problem
+                        resetProblem = problem
                         break
                     }
                 }
+                if resetProblem == nil, let efforts = settings.modelEfforts {
+                    for (optionID, effortOpt) in efforts where !effortOpt.value.isEmpty {
+                        guard let model = effortOpt.line?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else {
+                            resetProblem = "Update Aere on \(link.name) to reset effort overrides."
+                            break
+                        }
+                        if let problem = await link.pick(effort: "", for: optionID, model: model, in: project) {
+                            resetProblem = problem
+                            break
+                        }
+                    }
+                }
             }
-            if let now = await link.settings(of: project) { self.settings = now }
+            if let resetProblem { app.editProblem = resetProblem }
+            let now = await link.settings(of: project)
+            going -= 1
+            guard myID == settingsRequestID else { return }
+            if let now { self.settings = now }
+            let stillCustom = now.map { ProjectModelCards.from(settings: $0, agents: link.agents ?? []).isCustomized } ?? false
+            customizesModels = resetProblem != nil || stillCustom
         }
     }
 
     private func pickEffort(_ value: String, for optionID: String, model: String) {
-        if var effort = settings?.modelEfforts?[optionID] {
+        guard pendingModelRequests[optionID] == nil,
+              !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if var effort = settings?.modelEfforts?[optionID], effort.line == model {
             effort.value = value
             settings?.modelEfforts?[optionID] = effort
         }
+        settingsRequestID += 1
+        let myID = settingsRequestID
+        going += 1
         Task {
             if let problem = await link.pick(effort: value, for: optionID, model: model, in: project) {
                 app.editProblem = problem
             }
-            if let now = await link.settings(of: project) { settings = now }
+            let now = await link.settings(of: project)
+            going -= 1
+            guard myID == settingsRequestID, pendingModelRequests.isEmpty else { return }
+            if let now { settings = now }
         }
     }
 
-    /// At once, as in the card of a message box.
+    /// At once, as in the card of a message box. Suppresses the previous model's effort option until refreshed.
     private func pick(_ value: String, for option: RemoteOption) {
         openedModel = nil
-        func show(_ value: String) {
+        openedEffort = nil
+        let previousValue = option.value
+        let previousEffort = settings?.modelEfforts?[option.id]
+        func show(_ newValue: String, effort: RemoteOption?) {
             guard let index = settings?.models.firstIndex(where: { $0.id == option.id }) else { return }
-            settings?.models[index].value = value
+            settings?.models[index].value = newValue
+            if let effort {
+                settings?.modelEfforts?[option.id] = effort
+            } else {
+                settings?.modelEfforts?.removeValue(forKey: option.id)
+            }
         }
         // (Picked for another agent than the threads have, it makes that one theirs.)
         let used = link.project(project)?.threadAgent
         guard value != option.value || used != nil && option.id.hasPrefix("thread.") && option.id != "thread.\(used ?? "")" else { return }
-        show(value)
+        settingsRequestID += 1
+        let myID = settingsRequestID
+        pendingModelRequests[option.id] = myID
+        going += 1
+        show(value, effort: nil)
         Task {
-            if let problem = await link.pick(model: value, for: option.id, in: project) {
-                show(option.value)
+            let problem = await link.pick(model: value, for: option.id, in: project)
+            if let problem {
+                if pendingModelRequests[option.id] == myID {
+                    show(previousValue, effort: previousEffort)
+                }
                 app.editProblem = problem
             }
-            if let now = await link.settings(of: project) { settings = now }
+            let now = await link.settings(of: project)
+            going -= 1
+            if pendingModelRequests[option.id] == myID {
+                pendingModelRequests.removeValue(forKey: option.id)
+            }
+            guard myID == settingsRequestID, pendingModelRequests.isEmpty else { return }
+            if let now { settings = now }
         }
     }
 }
