@@ -433,7 +433,7 @@ enum ProjectMemoryTidy {
             let info = try await client.start()
             run.canDeleteSession = info.canDeleteSessions
             guard run.stopped == nil else { return false }
-            let server = try launcher.mcpServer(for: session.id, of: client)
+            let server = try launcher.mcpServer(for: session.id, of: client, kind: run.kind)
             run.agentSessionID = try await client.newSession(AgentChatSessionOptions(mcpServer: server))
             guard run.stopped == nil else { return false }
             let reason = try await client.prompt([.text(prompt(for: run.project))])

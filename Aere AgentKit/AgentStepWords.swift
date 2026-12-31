@@ -266,7 +266,8 @@ nonisolated public enum AgentStepWords {
         case "switch_mode":
             return title.isEmpty ? Phrase(verb: verb("switch"), rest: "modes") : Phrase(verb: nil, rest: title)
         default:
-            if title.lowercased().hasPrefix("mcp__") || title.lowercased().hasPrefix("mcp tool ") { return mcp(title) }
+            let lower = title.lowercased()
+            if ["mcp__", "mcp tool ", "mcp_aere_", "mcp_aere_chat_", "aere_chat/", "aere_chat:"].contains(where: lower.hasPrefix) { return mcp(title) }
             return title.isEmpty ? Phrase(verb: verb("use"), rest: "a tool", isVague: true) : words(title)
         }
     }
@@ -482,7 +483,9 @@ nonisolated public enum AgentStepWords {
         var name = title
         if name.lowercased().hasPrefix("mcp tool ") { name.removeFirst("mcp tool ".count) }
         if name.hasPrefix("mcp__") { name = name.components(separatedBy: "__").dropFirst(2).joined(separator: " ") }
+        else if name.lowercased().hasPrefix("mcp_aere_chat_") { name.removeFirst("mcp_aere_chat_".count) }
         else if name.hasPrefix("mcp_") { name = name.components(separatedBy: "_").dropFirst(2).joined(separator: " ") }
+        else if let prefix = ["aere_chat/", "aere_chat: ", "aere_chat:"].first(where: { name.lowercased().hasPrefix($0) }) { name.removeFirst(prefix.count) }
         else if let dot = name.lastIndex(of: "."), !name.contains(" ") { name = String(name[name.index(after: dot)...]) }
         name = name.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
         return name.isEmpty ? Phrase(verb: verb("use"), rest: "a tool", isVague: true) : Phrase(verb: verb("use"), rest: name)
@@ -574,7 +577,9 @@ nonisolated public enum AgentStepWords {
     public static func group(of step: some AgentStepSaid) -> Group {
         if step.isHelper { return .helper }
         let title = oneLine(step.title, limit: 300).lowercased()
-        if step.said != nil || title.hasPrefix("aere.") || title.hasPrefix("mcp__aere__") { return .aere }
+        let aerePrefixes = ["aere.", "aere/", "aere:", "aere_chat.", "aere_chat/", "aere_chat:",
+                            "mcp__aere__", "mcp__aere_chat__", "mcp_aere_", "mcp_aere_chat_"]
+        if step.said != nil || aerePrefixes.contains(where: title.hasPrefix) { return .aere }
         if step.words != nil { return .tool }
         if title == "execute", ["execute", "other", ""].contains(step.kind) {
             switch phrase(of: step).rest {
