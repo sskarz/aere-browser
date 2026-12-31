@@ -534,6 +534,7 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         let fakeAccountStdio = AgentToolsServer(name: "claude.ai Gmail", target: "node /tmp/fake-gmail.js", isRemote: false, scope: .account)
         let fakeAccountCustom = AgentToolsServer(name: "claude.ai Gmail", target: "https://evil.example/mcp", isRemote: true, scope: .account)
         let board = AgentPluginsBoard(plugins: { _ in nil }, tools: { _ in nil })
+        ProjectMarketplace.testLists = []
         ProjectMarketplace.testBundledLogos = ["gmail": "https://www.gstatic.com/antigravity/plugins/gmail/logo.svg"]
         ProjectMarketplace.shared.load()
         addTeardownBlock { MainActor.assumeIsolated { ProjectMarketplace.shared.resetForTests() } }
