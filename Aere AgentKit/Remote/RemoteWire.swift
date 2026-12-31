@@ -683,6 +683,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var takesPicks: Bool?
     /// Threads and chats can be renamed, resolved, closed and deleted from afar (`RemoteRequest.edit`).
     public var takesEdits: Bool?
+    /// Host understands `RemoteChatEdit.pin(Bool)` and persists pinned threads. Nil on older hosts.
+    public var takesPins: Bool?
     /// A phone's message can bring files (`RemoteRequest.file`).
     public var takesFiles: Bool?
     /// A project's threads can be started from a phone (`RemoteRequest.newChat`).
@@ -730,7 +732,7 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var macSharesAll: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
-                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
+                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesPins: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
                 showsArtifacts: Bool? = nil, listsArtifacts: Bool? = nil, setsUpProjects: Bool? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil,
                 switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, takesFolders: Bool? = nil, changesDesigns: Bool? = nil, pluginAgents: [RemoteAgent]? = nil, macSharesAll: Bool? = nil) {
         self.macSharesAll = macSharesAll
@@ -751,6 +753,7 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
         self.makesProjects = makesProjects
         self.takesFiles = takesFiles
         self.takesEdits = takesEdits
+        self.takesPins = takesPins
         self.keepsNotes = keepsNotes
         self.switchesAgents = switchesAgents
         self.showsMedia = showsMedia

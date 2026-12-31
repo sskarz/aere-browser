@@ -5643,10 +5643,6 @@ final class AgentPaneChat {
             }
         case .toolCall(let raw):
             let call = askedAbout(media.kept(Self.bounded(raw)))
-            if !call.isByHelper, let updated = AgentTaskItem.normalize(toolCall: call, existing: tasks), updated != tasks {
-                tasks = updated
-                NotificationCenter.default.post(name: Self.tasksDidChangeNotification, object: projectKey)
-            }
             // (Thread safety PR 2) Which files a project thread changed (only watched, nothing is stopped).
             if projectSpaceID != nil, !isCoordinator, !isReplayingHistory { ProjectThreadEdits.note(call, of: self) }
             if cardedCalls.contains(call.id) { return }
@@ -5672,10 +5668,6 @@ final class AgentPaneChat {
             }
         case .toolCallUpdate(let raw):
             let call = askedAbout(media.kept(Self.bounded(raw)))
-            if !call.isByHelper, let updated = AgentTaskItem.normalize(toolCall: call, existing: tasks), updated != tasks {
-                tasks = updated
-                NotificationCenter.default.post(name: Self.tasksDidChangeNotification, object: projectKey)
-            }
             // (Thread safety PR 2) Which files a project thread changed (only watched, nothing is stopped).
             if projectSpaceID != nil, !isCoordinator, !isReplayingHistory { ProjectThreadEdits.note(call, of: self) }
             if cardedCalls.contains(call.id) { return }

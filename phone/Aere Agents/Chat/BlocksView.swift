@@ -101,7 +101,7 @@ private struct BlockView: View {
     var body: some View {
         switch block {
         case .heading(let level, let text):
-            Text(inline(text)).font(.system(level <= 2 ? .title2 : .title3, design: .serif, weight: .bold).italic()).fontDesign(.serif).lineSpacing(0).padding(.top, 5).accessibilityAddTraits(.isHeader)
+            inlineView(text).font(.system(level <= 2 ? .title2 : .title3, design: .serif, weight: .bold).italic()).fontDesign(.serif).lineSpacing(0).padding(.top, 5).accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
             inlineView(text)
         case .list(let items):
@@ -248,17 +248,6 @@ private struct CopyButton: View {
 private struct HairlineTagFlowText: View {
     let segments: [PhoneRefs.Segment]
 
-    private enum Token: Identifiable {
-        case text(Int, AttributedString)
-        case tag(Int, PhoneRefs.ThreadInfo, String)
-
-        var id: Int {
-            switch self {
-            case .text(let i, _), .tag(let i, _, _): i
-            }
-        }
-    }
-
     private var tokens: [Token] {
         var out: [Token] = []
         var nextID = 0
@@ -268,38 +257,44 @@ private struct HairlineTagFlowText: View {
                 out.append(.tag(nextID, info, title))
                 nextID += 1
             case .text(let attr):
-                let string = String(attr.characters)
-                var index = string.startIndex
-                while index < string.endIndex {
-                    let isSpace = string[index].isWhitespace
-                    var end = index
-                    while end < string.endIndex && string[end].isWhitespace == isSpace {
-                        end = string.index(after: end)
-                    }
-                    let offsetStart = string.distance(from: string.startIndex, to: index)
-                    let offsetEnd = string.distance(from: string.startIndex, to: end)
-                    let attrStart = attr.characters.index(attr.startIndex, offsetBy: offsetStart)
-                    let attrEnd = attr.characters.index(attr.startIndex, offsetBy: offsetEnd)
-                    let piece = AttributedString(attr[attrStart..<attrEnd])
-                    if isSpace {
-                        // Collapse inter-token whitespace into spacing handled by the flow layout unless leading/trailing punctuation attaches.
-                        if let last = out.last, case .text = last {
-                            // Keep one visual space between adjacent text runs; the flow layout handles wrapping.
-                            out.append(.text(nextID, AttributedString(" ")))
-                            nextID += 1
-                        } else if !out.isEmpty {
-                            out.append(.text(nextID, AttributedString(" ")))
-                            nextID += 1
-                        }
-                    } else {
-                        out.append(.text(nextID, piece))
+                // Single-pass O(n) incremental split preserving every run's rich attributes (links, bold, italic, whitespace, newlines).
+                var idx = attr.startIndex
+                let end = attr.endIndex
+                while idx < end {
+                    let ch = attr.characters[idx]
+                    if ch.isNewline {
+                        let next = attr.characters.index(after: idx)
+                        out.append(.breakLine(nextID))
                         nextID += 1
+                        idx = next
+                        continue
                     }
-                    index = end
+                    let isSpace = ch.isWhitespace
+                    var runEnd = attr.characters.index(after: idx)
+                    while runEnd < end {
+                        let c = attr.characters[runEnd]
+                        if c.isNewline || c.isWhitespace != isSpace { break }
+                        runEnd = attr.characters.index(after: runEnd)
+                    }
+                    out.append(.text(nextID, AttributedString(attr[idx..<runEnd])))
+                    nextID += 1
+                    idx = runEnd
                 }
             }
         }
         return out
+    }
+
+    private enum Token: Identifiable {
+        case text(Int, AttributedString)
+        case tag(Int, PhoneRefs.ThreadInfo, String)
+        case breakLine(Int)
+
+        var id: Int {
+            switch self {
+            case .text(let i, _), .tag(let i, _, _), .breakLine(let i): i
+            }
+        }
     }
 
     var body: some View {
@@ -311,6 +306,10 @@ private struct HairlineTagFlowText: View {
                 case .tag(_, let info, let title):
                     HairlineThreadTag(info: info, title: title)
                         .padding(.horizontal, 2)
+                case .breakLine:
+                    Color.clear
+                        .frame(width: 0, height: 0)
+                        .layoutValue(key: InlineFlowLineBreakKey.self, value: true)
                 }
             }
         }
@@ -406,6 +405,10 @@ private struct ThreadStateMark: View {
     }
 }
 
+private struct InlineFlowLineBreakKey: LayoutValueKey {
+    static let defaultValue = false
+}
+
 /// Lightweight wrapping layout that keeps text chunks and hairline thread pills aligned cleanly on each line.
 private struct InlineTagFlowLayout: Layout {
     var lineSpacing: CGFloat = 5
@@ -442,6 +445,10 @@ private struct InlineTagFlowLayout: Layout {
     private func arrange(maxWidth: CGFloat, subviews: Subviews) -> [Line] {
         var lines: [Line] = [Line()]
         for (idx, subview) in subviews.enumerated() {
+            if subview[InlineFlowLineBreakKey.self] {
+                lines.append(Line())
+                continue
+            }
             let size = subview.sizeThatFits(.unspecified)
             let last = lines.count - 1
             if lines[last].width + size.width > maxWidth, !lines[last].indices.isEmpty {

@@ -126,7 +126,8 @@ public struct PhoneRefs: Equatable, Sendable {
             }
         }
         for run in line.runs {
-            let isCode = code.contains(where: { $0.overlaps(run.range) })
+            let isCode = run.inlinePresentationIntent?.contains(.code) == true
+                || (!code.isEmpty && code.contains(where: { $0.overlaps(run.range) }))
             if let url = run.link {
                 if let label = AereInlineRefs.threadID(inLink: url) {
                     if let info = info(for: label) {
@@ -157,16 +158,17 @@ public struct PhoneRefs: Equatable, Sendable {
                 buffer.append(slice)
                 continue
             }
-            var cursor = words.startIndex
+            var strPos = words.startIndex
+            var attrPos = slice.startIndex
             for match in matches {
-                guard let range = Range(match.range, in: words), range.lowerBound >= cursor else { continue }
-                if range.lowerBound > cursor {
-                    let prefixRange = slice.characters.index(slice.startIndex, offsetBy: words.distance(from: words.startIndex, to: cursor))
-                        ..< slice.characters.index(slice.startIndex, offsetBy: words.distance(from: words.startIndex, to: range.lowerBound))
-                    buffer.append(AttributedString(slice[prefixRange]))
+                guard let range = Range(match.range, in: words), range.lowerBound >= strPos else { continue }
+                let prefixLen = words.distance(from: strPos, to: range.lowerBound)
+                let matchLen = words.distance(from: range.lowerBound, to: range.upperBound)
+                let matchStart = slice.characters.index(attrPos, offsetBy: prefixLen)
+                let matchEnd = slice.characters.index(matchStart, offsetBy: matchLen)
+                if prefixLen > 0 {
+                    buffer.append(AttributedString(slice[attrPos..<matchStart]))
                 }
-                let matchStart = slice.characters.index(slice.startIndex, offsetBy: words.distance(from: words.startIndex, to: range.lowerBound))
-                let matchEnd = slice.characters.index(slice.startIndex, offsetBy: words.distance(from: words.startIndex, to: range.upperBound))
                 switch match.found {
                 case .thread(let label):
                     if let info = info(for: label) {
@@ -186,11 +188,11 @@ public struct PhoneRefs: Equatable, Sendable {
                     part.link = pull.url
                     buffer.append(part)
                 }
-                cursor = range.upperBound
+                strPos = range.upperBound
+                attrPos = matchEnd
             }
-            if cursor < words.endIndex {
-                let tailStart = slice.characters.index(slice.startIndex, offsetBy: words.distance(from: words.startIndex, to: cursor))
-                buffer.append(AttributedString(slice[tailStart..<slice.endIndex]))
+            if attrPos < slice.endIndex {
+                buffer.append(AttributedString(slice[attrPos..<slice.endIndex]))
             }
         }
         flushBuffer()

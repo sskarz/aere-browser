@@ -1081,6 +1081,7 @@ enum ProjectCoordinator {
                                        resolved: old?.resolved ?? false, updatedAt: Date())
         record.resolvedNote = old?.resolvedNote
         record.settledPulls = old?.settledPulls
+        record.isPinned = old?.isPinned
         record.isUnseen = !chat.isCoordinator && !record.resolved && chat.hasUnseenFinish ? true : nil
         record.pickedModel = kept.pickedModel
         record.pickedEffort = kept.pickedEffort

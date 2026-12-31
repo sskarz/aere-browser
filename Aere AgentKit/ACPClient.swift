@@ -1250,13 +1250,13 @@ public actor ACPClient: AgentChatClient {
             forgetEnded(id)
             let call = merged(id, from: update)
             continuation.yield(.toolCall(call))
-            if !Self.isByHelper(update) { recordTasksIfAny(from: update, call: call) }
+            if !call.isByHelper, call.status != .failed { recordTasksIfAny(from: update, call: call) }
             showWrittenPlan(id, update)
         case "tool_call_update":
             guard let id = update["toolCallId"] as? String else { return }
             let call = merged(id, from: update)
             continuation.yield(.toolCallUpdate(call))
-            if !Self.isByHelper(update) { recordTasksIfAny(from: update, call: call) }
+            if !call.isByHelper, call.status != .failed { recordTasksIfAny(from: update, call: call) }
             showWrittenPlan(id, update)
         case "config_option_update":
             let updated = AgentChatConfigParsing.options(update["configOptions"])
@@ -1319,11 +1319,14 @@ public actor ACPClient: AgentChatClient {
     private var createdTaskIDs: [String: String] = [:]
 
     /// Extracts native task updates from a tool call update without changing how the harness runs.
+    /// This is the single authoritative ACP owner; `AgentPaneChat` receives lossless `AgentChatPlanEntry` items with IDs and details intact.
     private func recordTasksIfAny(from update: [String: Any], call: AgentChatToolCall) {
+        guard !call.isByHelper, call.status != .failed else { return }
         let claudeTool = ((update["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any])?["toolName"] as? String
         let toolName = claudeTool ?? (update["name"] as? String) ?? call.title
+        let isTaskCreate = toolName.lowercased().contains("taskcreate")
         var base = trackedTasks
-        if toolName.lowercased().contains("taskcreate"), let priorID = createdTaskIDs[call.id] {
+        if isTaskCreate, let priorID = createdTaskIDs[call.id] {
             base.removeAll { $0.id == priorID }
         }
         let updated: [AgentTaskItem]?
@@ -1335,7 +1338,7 @@ public actor ACPClient: AgentChatClient {
             updated = nil
         }
         guard let updated else { return }
-        if toolName.lowercased().contains("taskcreate"), let added = updated.first(where: { item in !base.contains(where: { $0.id == item.id }) }) {
+        if isTaskCreate, let added = updated.first(where: { item in !base.contains(where: { $0.id == item.id }) }) {
             createdTaskIDs[call.id] = added.id
         }
         guard updated != trackedTasks else { return }
@@ -1470,6 +1473,7 @@ public actor ACPClient: AgentChatClient {
                 toolCalls[gone] = nil
                 shownPlans[gone] = nil
                 planEdits.remove(gone)
+                createdTaskIDs[gone] = nil
             }
         }
         toolCalls[id] = call

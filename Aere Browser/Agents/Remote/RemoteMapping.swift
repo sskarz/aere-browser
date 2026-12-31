@@ -281,6 +281,7 @@ enum RemoteIn {
                                           agentName: thread.agentName, line: thread.line, since: thread.since, group: group,
                                           question: thread.question, isSelected: isSelected)
         row.isUnread = thread.isUnseen ?? false
+        row.isPinned = thread.isPinned == true
         row.branch = thread.branch.map { AgentAttentionCaption.singleLine($0, limit: 200) }.flatMap { $0.isEmpty ? nil : $0 }
         // Only what is a pull request's address, written anew from its parts: a press opens it here.
         row.pullRequests = (thread.pulls ?? []).prefix(RemoteOut.maxPulls).compactMap { text in

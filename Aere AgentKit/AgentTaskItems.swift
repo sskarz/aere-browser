@@ -23,6 +23,7 @@ nonisolated public struct AgentTaskItem: Codable, Equatable, Sendable, Identifia
     public var detail: String?
 
     public static let maxItems = 50
+    public static let maxIDCharacters = 64
     public static let maxTitleCharacters = 200
     public static let maxDetailCharacters = 300
 
@@ -58,17 +59,46 @@ nonisolated public struct AgentTaskItem: Codable, Equatable, Sendable, Identifia
         return String(joined.prefix(limit))
     }
 
-    /// Keeps wire payloads bounded.
+    /// Bounds an ID while adding a deterministic FNV-1a suffix when truncated to avoid collisions.
+    public static func boundedID(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "task" }
+        guard trimmed.count > maxIDCharacters else { return trimmed }
+        var hash: UInt64 = 14695981039346656037
+        for byte in trimmed.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        let suffix = "-\(String(hash & 0xFFFF_FFFF, radix: 16))"
+        let prefixLen = max(1, maxIDCharacters - suffix.count)
+        return String(trimmed.prefix(prefixLen)) + suffix
+    }
+
+    /// Guarantees uniqueness within a checklist so SwiftUI and VoiceOver rows never collide.
+    public static func uniqueID(_ candidate: String, seen: inout Set<String>) -> String {
+        if seen.insert(candidate).inserted { return candidate }
+        var n = 2
+        while true {
+            let suffix = "-\(n)"
+            let base = String(candidate.prefix(max(1, maxIDCharacters - suffix.count)))
+            let next = base + suffix
+            if seen.insert(next).inserted { return next }
+            n += 1
+        }
+    }
+
+    /// Keeps wire payloads bounded with guaranteed unique IDs.
     public static func fitted(_ items: [AgentTaskItem]) -> [AgentTaskItem]? {
         guard !items.isEmpty else { return nil }
+        var seen: Set<String> = []
         return items.prefix(maxItems).map { item in
-            let id = String(item.id.prefix(64))
+            let id = uniqueID(boundedID(item.id), seen: &seen)
             let title = cleanLine(item.title, limit: maxTitleCharacters)
             let detail = item.detail.flatMap { raw -> String? in
                 let cleaned = cleanLine(raw, limit: maxDetailCharacters)
                 return cleaned.isEmpty ? nil : cleaned
             }
-            return AgentTaskItem(id: id.isEmpty ? "task" : id, title: title, status: item.status, detail: detail)
+            return AgentTaskItem(id: id, title: title, status: item.status, detail: detail)
         }
     }
 
@@ -116,16 +146,18 @@ nonisolated public struct AgentTaskItem: Codable, Equatable, Sendable, Identifia
         }
     }
 
-    /// Normalizes ACP `plan` update entries (`content`, `status`, optional `priority`/`activeForm`).
+    /// Normalizes ACP `plan` update entries (`content`, `status`, optional `id`/`activeForm`).
     public static func normalize(planEntries: [[String: Any]]) -> [AgentTaskItem] {
-        planEntries.prefix(maxItems).enumerated().compactMap { index, entry in
+        var seen: Set<String> = []
+        return planEntries.prefix(maxItems).enumerated().compactMap { index, entry in
             guard let rawTitle = (entry["content"] as? String) ?? (entry["step"] as? String) ?? (entry["title"] as? String) else {
                 return nil
             }
             let title = cleanLine(rawTitle)
             guard !title.isEmpty else { return nil }
             guard let status = parseStatus(entry["status"] as? String) else { return nil }
-            let id = (entry["id"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(64)) } ?? "plan-\(index + 1)"
+            let baseID = stringID(entry["id"]).map(boundedID) ?? "plan-\(index + 1)"
+            let id = uniqueID(baseID, seen: &seen)
             let detail = (entry["activeForm"] as? String).map { cleanLine($0, limit: maxDetailCharacters) }
             return AgentTaskItem(id: id, title: title, status: status, detail: detail?.isEmpty == true ? nil : detail)
         }
@@ -136,9 +168,9 @@ nonisolated public struct AgentTaskItem: Codable, Equatable, Sendable, Identifia
     /// - Codex: `update_plan`
     /// - Antigravity: `update_steps`
     /// - OpenCode: `todowrite`
-    /// Returns `nil` if the tool call is not a task/plan update (so unrelated tools are ignored untouched).
+    /// Returns `nil` if the tool call is not a recognized task/plan update (explicit unrelated tool names are never inferred by shape).
     public static func normalize(toolName: String?, rawInput: [String: Any], output: String? = nil, existing: [AgentTaskItem] = []) -> [AgentTaskItem]? {
-        let key = canonicalToolName(toolName, rawInput: rawInput)
+        guard let key = canonicalToolName(toolName, rawInput: rawInput) else { return nil }
         switch key {
         case "todowrite":
             guard let todos = rawInput["todos"] as? [[String: Any]] else { return nil }
@@ -159,9 +191,10 @@ nonisolated public struct AgentTaskItem: Codable, Equatable, Sendable, Identifia
             guard !title.isEmpty else { return nil }
             let status = parseStatus(rawInput["status"] as? String) ?? .pending
             let detail = (rawInput["activeForm"] as? String).map { cleanLine($0, limit: maxDetailCharacters) }
-            let id = extractedTaskID(from: output) ?? (rawInput["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? nextNumericID(in: existing)
+            let rawID = extractedTaskID(from: output) ?? stringID(rawInput["id"]) ?? nextProvisionalID(in: existing)
+            let id = boundedID(rawID)
             var next = existing
-            let item = AgentTaskItem(id: String(id.prefix(64)), title: title, status: status, detail: detail?.isEmpty == true ? nil : detail)
+            let item = AgentTaskItem(id: id, title: title, status: status, detail: detail?.isEmpty == true ? nil : detail)
             if let idx = next.firstIndex(where: { $0.id == item.id }) {
                 next[idx] = item
             } else {
@@ -170,11 +203,12 @@ nonisolated public struct AgentTaskItem: Codable, Equatable, Sendable, Identifia
             return Array(next.prefix(maxItems))
         case "taskupdate":
             guard let rawID = stringID(rawInput["taskId"] ?? rawInput["task_id"] ?? rawInput["id"]) else { return nil }
+            let id = boundedID(rawID)
             var next = existing
             let rawStatus = rawInput["status"] as? String
             if let rawStatus, parseStatus(rawStatus) == nil {
                 // Deleted/cancelled task: remove it from the active checklist.
-                next.removeAll { $0.id == rawID }
+                next.removeAll { $0.id == id }
                 return next
             }
             let updatedTitle = ((rawInput["subject"] as? String) ?? (rawInput["title"] as? String) ?? (rawInput["content"] as? String))
@@ -184,13 +218,13 @@ nonisolated public struct AgentTaskItem: Codable, Equatable, Sendable, Identifia
                 .map { cleanLine($0, limit: maxDetailCharacters) }
                 .flatMap { $0.isEmpty ? nil : $0 }
             let updatedStatus = rawStatus.flatMap(parseStatus)
-            if let idx = next.firstIndex(where: { $0.id == rawID }) {
+            if let idx = next.firstIndex(where: { $0.id == id }) {
                 if let updatedTitle { next[idx].title = updatedTitle }
                 if let updatedStatus { next[idx].status = updatedStatus }
                 if let updatedDetail { next[idx].detail = updatedDetail }
                 return next
             } else if let updatedTitle {
-                next.append(AgentTaskItem(id: String(rawID.prefix(64)), title: updatedTitle, status: updatedStatus ?? .pending, detail: updatedDetail))
+                next.append(AgentTaskItem(id: id, title: updatedTitle, status: updatedStatus ?? .pending, detail: updatedDetail))
                 return Array(next.prefix(maxItems))
             }
             return nil
@@ -218,8 +252,10 @@ nonisolated public struct AgentTaskItem: Codable, Equatable, Sendable, Identifia
                     return known
                 }
             }
+            // Explicit unrelated tool name: never fall back to input-shape inference.
+            return nil
         }
-        // Fallback by unambiguous input shape when a harness omits the tool name in an update title.
+        // Only infer by unambiguous shape when no tool name was supplied.
         if rawInput["todos"] is [[String: Any]] { return "todowrite" }
         if rawInput["steps"] is [[String: Any]] { return "update_steps" }
         if rawInput["plan"] is [[String: Any]] { return "update_plan" }
@@ -228,15 +264,17 @@ nonisolated public struct AgentTaskItem: Codable, Equatable, Sendable, Identifia
     }
 
     private static func normalizeList(_ rawItems: [[String: Any]], textKeys: [String], idPrefix: String) -> [AgentTaskItem] {
-        rawItems.prefix(maxItems).enumerated().compactMap { index, raw in
+        var seen: Set<String> = []
+        return rawItems.prefix(maxItems).enumerated().compactMap { index, raw in
             let rawText = textKeys.compactMap { raw[$0] as? String }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             guard let rawText else { return nil }
             let title = cleanLine(rawText)
             guard !title.isEmpty else { return nil }
             guard let status = parseStatus(raw["status"] as? String) else { return nil }
-            let id = stringID(raw["id"]) ?? "\(idPrefix)-\(index + 1)"
+            let baseID = stringID(raw["id"]).map(boundedID) ?? "\(idPrefix)-\(index + 1)"
+            let id = uniqueID(baseID, seen: &seen)
             let detail = (raw["activeForm"] as? String).map { cleanLine($0, limit: maxDetailCharacters) }
-            return AgentTaskItem(id: String(id.prefix(64)), title: title, status: status, detail: detail?.isEmpty == true ? nil : detail)
+            return AgentTaskItem(id: id, title: title, status: status, detail: detail?.isEmpty == true ? nil : detail)
         }
     }
 
@@ -250,9 +288,15 @@ nonisolated public struct AgentTaskItem: Codable, Equatable, Sendable, Identifia
         return nil
     }
 
-    private static func nextNumericID(in existing: [AgentTaskItem]) -> String {
-        let maxNum = existing.compactMap { Int($0.id) }.max() ?? existing.count
-        return String(maxNum + 1)
+    /// Uses a separate provisional namespace (`tmp-N`) with overflow protection so synthetic IDs never collide with real harness IDs.
+    private static func nextProvisionalID(in existing: [AgentTaskItem]) -> String {
+        let taken = Set(existing.map(\.id))
+        var n = 1
+        while taken.contains("tmp-\(n)") {
+            if n == Int.max { return "tmp-\(UUID().uuidString.prefix(8))" }
+            n += 1
+        }
+        return "tmp-\(n)"
     }
 
     /// Extracts Claude Code's created task id from `TaskCreate` output (JSON `{"id":"3"}` or `"Task #3 created"`).

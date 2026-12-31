@@ -28,6 +28,7 @@ struct ThreadScreen: View {
         let isResolved = thread?.group == "resolved"
         let projectName = isPlain ? nil : link.project(project)?.name
         let canEdit = !isPlain && link.mayEdit(chat)
+        let canPin = !isPlain && link.mayPin(chat)
         ChatView(link: link, project: project, chat: chat, placeholder: "Reply")
             .safeAreaInset(edge: .top, spacing: 0) {
                 if isPlain {
@@ -45,6 +46,7 @@ struct ThreadScreen: View {
                         isResolved: isResolved,
                         tasks: tasks,
                         canEdit: canEdit,
+                        canPin: canPin,
                         rename: app.naming == Naming(chat: chat, place: .top) ? { app.rename(chat, $0, on: link) } : nil,
                         works: (link, chat),
                         showTasksSheet: $showTasksSheet,
@@ -58,6 +60,9 @@ struct ThreadScreen: View {
             }
             .sheet(isPresented: $showTasksSheet) {
                 ThreadTasksSheet(tasks: tasks, threadTitle: title)
+            }
+            .onChange(of: chat) {
+                showTasksSheet = false
             }
             .onChange(of: tasks.isEmpty) {
                 if tasks.isEmpty { showTasksSheet = false }

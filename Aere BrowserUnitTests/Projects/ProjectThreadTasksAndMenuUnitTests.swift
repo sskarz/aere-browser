@@ -28,15 +28,51 @@ final class ProjectThreadTasksAndMenuUnitTests: AereUnitTestCase {
         XCTAssertTrue(pill.isHidden)
     }
 
-    func testTasksPopoverViewHasAccessibilityID() {
+    func testTasksPopoverViewUpdatesInPlaceAndExposesAccessibleRowChildren() {
         let view = ProjectThreadTasksPopoverView(
             tasks: [
-                AgentTaskItem(id: "1", title: "Step 1", status: .completed),
-                AgentTaskItem(id: "2", title: "Step 2", status: .inProgress),
+                AgentTaskItem(id: "1", title: "Step 1", status: .pending),
+                AgentTaskItem(id: "2", title: "Step 2", status: .pending),
             ],
             threadTitle: "Join Aere Keyboard changes"
         )
         XCTAssertEqual(view.accessibilityIdentifier(), "aere.thread.tasks.popover")
+        view.layoutSubtreeIfNeeded()
+        let initialRows = (view.listView.accessibilityChildren() as? [NSAccessibilityElement]) ?? []
+        XCTAssertEqual(initialRows.count, 2)
+        XCTAssertEqual(initialRows[0].accessibilityIdentifier(), "aere.thread.tasks.row.0")
+        XCTAssertEqual(initialRows[0].accessibilityLabel(), "Step 1")
+        XCTAssertEqual(initialRows[0].accessibilityValue() as? String, "To do")
+
+        // Live update while popover stays open
+        view.update(tasks: [
+            AgentTaskItem(id: "1", title: "Step 1", status: .completed),
+            AgentTaskItem(id: "2", title: "Step 2", status: .inProgress),
+        ], threadTitle: "Updated title")
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.threadTitle, "Updated title")
+        let updatedRows = (view.listView.accessibilityChildren() as? [NSAccessibilityElement]) ?? []
+        XCTAssertEqual(updatedRows.count, 2)
+        XCTAssertEqual(updatedRows[0].accessibilityValue() as? String, "Done")
+        XCTAssertEqual(updatedRows[1].accessibilityValue() as? String, "In progress")
+    }
+
+    func testRemoteInRowPreservesIsPinned() {
+        var pinned = RemoteThread(id: UUID(), label: "t1", title: "Pinned", agent: "claude", agentName: "Claude Code")
+        pinned.isPinned = true
+        let row = RemoteIn.row(pinned, isSelected: false)
+        XCTAssertTrue(row.isPinned)
+
+        let unpinned = RemoteThread(id: UUID(), label: "t2", title: "Normal", agent: "codex", agentName: "Codex")
+        XCTAssertFalse(RemoteIn.row(unpinned, isSelected: false).isPinned)
+    }
+
+    func testThreadBarWithNilKeyClearsExtrasWithoutGlobalFallback() {
+        let bar = ProjectThreadBar(frame: NSRect(x: 0, y: 0, width: 480, height: ProjectThreadBar.height))
+        bar.apply(.init(kind: .claude, title: "Old thread", threadID: "t1"))
+        bar.setThreadKey(nil)
+        XCTAssertTrue(bar.pinBadge.isHidden)
+        XCTAssertTrue(bar.tasksPill.isHidden)
     }
 
     func testFocusedHeaderMenuContainsOnlyApprovedItems() {

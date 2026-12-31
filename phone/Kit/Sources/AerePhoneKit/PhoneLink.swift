@@ -229,6 +229,7 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored private var mediaAsks: [String: (chat: UUID, answer: CheckedContinuation<RemoteMedia?, Never>)] = [:]
     /// That Mac lets threads and chats be renamed, resolved, closed and deleted from here.
     private var takesEdits = false
+    private var takesPins = false
     /// That Mac lets its projects be renamed, muted, archived and set up from here.
     private var changesProjects = false
     /// That Mac lets a phone do the rest of what is done with a project there: its folders, tools, icon and memory, and delete it.
@@ -946,6 +947,7 @@ public final class PhoneLink: Identifiable {
                 expectUpdate()
             }
             takesEdits = new.takesEdits ?? false
+            takesPins = new.takesPins ?? false
             forgetEditsThatAreThere()
             changesProjects = new.changesProjects ?? false
             setsUpProjects = new.setsUpProjects ?? false
@@ -1386,8 +1388,19 @@ public final class PhoneLink: Identifiable {
         isFresh && takesEdits && isOnMac(chat) && !gone.contains(chat) && !mac.projects.contains { $0.coordinator?.id == chat }
     }
 
+    public func mayPin(_ chat: UUID) -> Bool {
+        mayEdit(chat) && takesPins && !isPlain(chat)
+    }
+
+    private func isPlain(_ chat: UUID) -> Bool {
+        mac.chats?.contains { $0.id == chat } == true
+    }
+
     /// Shown at once. Returns why that Mac didn't do it, and it is as before then.
     public func edit(_ chat: UUID, _ edit: RemoteChatEdit) async -> String? {
+        if case .pin = edit, !takesPins {
+            return "That Mac\u{2019}s Aere doesn\u{2019}t support pinning threads yet."
+        }
         var what = edit
         if case .rename(let words) = edit {
             let name = RemoteNames.oneLine(words, limit: 80)

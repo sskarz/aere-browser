@@ -59,13 +59,18 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
     }
 
     func testScanLeavesLookalikesAlone() {
-        for text in ["a t2.micro box", "abc#12", "path/t3/x", "color #fff", "issue #12-b", "pt3", "email t3@x.io", "PRO 12"] {
+        for text in ["a t2.micro box", "abc#12", "path/t3/x", "t3/sub", "curl http://example.com/?id=t3",
+                     "color #fff", "issue #12-b", "pt3", "email t3@x.io", "PRO 12", "t12345"] {
             XCTAssertEqual(AereInlineRefs.scan(text, threads: true).filter {
                 if case .thread = $0.found { return true }
                 if case .pullNumber = $0.found { return true }
                 return false
             }, [], text)
         }
+        XCTAssertEqual(AereInlineRefs.scan("See **t3** and *t3*.", threads: true).filter {
+            if case .thread("t3") = $0.found { return true }
+            return false
+        }.count, 2, "markdown emphasis around bare t3 still links")
         XCTAssertEqual(AereInlineRefs.scan("t3 and t4", threads: false), [], "no threads outside a project")
     }
 

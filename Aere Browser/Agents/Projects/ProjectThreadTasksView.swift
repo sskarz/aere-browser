@@ -3,8 +3,8 @@
 //  Aere Browser
 //
 //  Approved `a10` v3 Mac thread header components:
-//  - `ProjectThreadTasksPill`: Live Tasks Progress Pill (`◐ Current task… 2/4` or `✓ 4/4`; hidden when empty)
-//  - `ProjectThreadTasksPopoverView`: Vertical timeline checklist popover with checked strikethrough & active highlight
+//  - `ProjectThreadTasksPill`: Live Tasks Progress Pill (`◐ Current task… 2/4` with animated spinner, or `✓ 4/4`; hidden when empty)
+//  - `ProjectThreadTasksPopoverView`: Live-updating vertical timeline checklist popover with per-row VoiceOver accessibility
 //  - `ProjectThreadHeaderMenuBuilder`: Focused `•••` thread header overflow menu (title header, Tasks, Pin/Unpin,
 //    Copy ID, Rename thread, Show Folder in Finder, Resolve/Reopen thread — NO "Add a reminder", NO "Share link").
 //
@@ -19,9 +19,12 @@ final class ProjectThreadTasksPill: FlippedDrawnView {
     private(set) var tasks: [AgentTaskItem] = []
     var isExpanded = false { didSet { if oldValue != isExpanded { needsDisplay = true } } }
     var onPress: ((NSView) -> Void)?
+    var onSizeChanged: (() -> Void)?
 
     private var isHovered = false { didSet { if oldValue != isHovered { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
+    private var spinTimer: Timer?
+    private var spinAngle: CGFloat = 0
 
     static let height: CGFloat = 28
     static let maxWidth: CGFloat = 240
@@ -38,11 +41,22 @@ final class ProjectThreadTasksPill: FlippedDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    isolated deinit {
+        spinTimer?.invalidate()
+        spinTimer = nil
+    }
+
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateSpinnerState()
+    }
+
     func update(tasks: [AgentTaskItem]) {
         guard tasks != self.tasks else { return }
+        let oldWidth = preferredWidth
         self.tasks = tasks
         isHidden = tasks.isEmpty
         if !tasks.isEmpty {
@@ -54,8 +68,32 @@ final class ProjectThreadTasksPill: FlippedDrawnView {
             toolTip = nil
             setAccessibilityValue(nil)
         }
+        updateSpinnerState()
         invalidateIntrinsicContentSize()
+        if preferredWidth != oldWidth { onSizeChanged?() }
         needsDisplay = true
+    }
+
+    private func updateSpinnerState() {
+        let shouldSpin = window != nil
+            && !isHidden
+            && !tasks.isEmpty
+            && !AgentTaskItem.progress(in: tasks).isComplete
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if shouldSpin, spinTimer == nil {
+            let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.spinAngle = (self.spinAngle + 0.13).truncatingRemainder(dividingBy: 2 * .pi)
+                    self.needsDisplay = true
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            spinTimer = timer
+        } else if !shouldSpin, let timer = spinTimer {
+            timer.invalidate()
+            spinTimer = nil
+        }
     }
 
     var preferredWidth: CGFloat {
@@ -120,7 +158,7 @@ final class ProjectThreadTasksPill: FlippedDrawnView {
         ctx.addPath(pillPath)
         ctx.strokePath()
 
-        // Left status ring / checkmark
+        // Left status ring / spinning arc / checkmark
         let ringRect = CGRect(x: pillRect.minX + 7, y: pillRect.midY - 7, width: 14, height: 14).insetBy(dx: 1, dy: 1)
         if progress.isComplete {
             let good = AereTheme.Swatch.review.cgColor(dark: dark)
@@ -142,9 +180,10 @@ final class ProjectThreadTasksPill: FlippedDrawnView {
             ctx.strokeEllipse(in: ringRect)
             ctx.setStrokeColor(inkColor)
             ctx.setLineCap(.round)
-            let sweep = max(CGFloat(0.2), CGFloat(progress.fraction)) * 2 * .pi
+            let sweep = max(CGFloat(0.24), CGFloat(progress.fraction)) * 2 * .pi
+            let start = -.pi / 2 + spinAngle
             ctx.addArc(center: CGPoint(x: ringRect.midX, y: ringRect.midY), radius: ringRect.width / 2,
-                       startAngle: -.pi / 2, endAngle: -.pi / 2 + sweep, clockwise: false)
+                       startAngle: start, endAngle: start + sweep, clockwise: false)
             ctx.strokePath()
         }
 
@@ -176,13 +215,13 @@ final class ProjectThreadTasksPill: FlippedDrawnView {
     }
 }
 
-// MARK: - Tasks Timeline Popover
+// MARK: - Live-Updating Tasks Timeline Popover
 
 final class ProjectThreadTasksPopoverView: FlippedDrawnView {
-    private let tasks: [AgentTaskItem]
-    private let threadTitle: String
+    private(set) var tasks: [AgentTaskItem]
+    private(set) var threadTitle: String
     private let scroll = NSScrollView()
-    private let listView = TimelineListView()
+    let listView = TimelineListView()
 
     static let popoverWidth: CGFloat = 320
     static let maxHeight: CGFloat = 380
@@ -206,12 +245,27 @@ final class ProjectThreadTasksPopoverView: FlippedDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// Updates the open popover in place when task items or the thread title change live.
+    func update(tasks: [AgentTaskItem], threadTitle: String) {
+        guard tasks != self.tasks || threadTitle != self.threadTitle else { return }
+        self.tasks = tasks
+        self.threadTitle = threadTitle
+        listView.tasks = tasks
+        let rowsHeight = max(60, TimelineListView.height(for: tasks, width: Self.popoverWidth - 36))
+        let totalHeight = min(Self.maxHeight, 56 + rowsHeight + 16)
+        scroll.hasVerticalScroller = rowsHeight + 72 > Self.maxHeight
+        frame.size = NSSize(width: Self.popoverWidth, height: totalHeight)
+        needsLayout = true
+        needsDisplay = true
+    }
+
     override func layout() {
         super.layout()
         let contentWidth = max(0, bounds.width - 36)
         let rowsHeight = TimelineListView.height(for: tasks, width: contentWidth)
         listView.frame = NSRect(x: 0, y: 0, width: contentWidth, height: rowsHeight)
         scroll.frame = NSRect(x: 18, y: 56, width: contentWidth, height: max(0, bounds.height - 64))
+        listView.rebuildAccessibilityChildren()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -258,12 +312,32 @@ final class ProjectThreadTasksPopoverView: FlippedDrawnView {
         ctx.strokePath()
     }
 
-    private final class TimelineListView: FlippedDrawnView {
-        var tasks: [AgentTaskItem] = [] { didSet { needsDisplay = true } }
+    final class TimelineListView: FlippedDrawnView {
+        var tasks: [AgentTaskItem] = [] {
+            didSet {
+                rebuildAccessibilityChildren()
+                needsDisplay = true
+            }
+        }
+        private var rowElements: [NSAccessibilityElement] = []
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            setAccessibilityElement(false)
+            setAccessibilityRole(.list)
+            setAccessibilityLabel("Task checklist")
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
         static func height(for tasks: [AgentTaskItem], width: CGFloat) -> CGFloat {
+            layoutRows(for: tasks, width: width).last?.maxY ?? 0
+        }
+
+        private static func layoutRows(for tasks: [AgentTaskItem], width: CGFloat) -> [CGRect] {
             let textWidth = max(40, width - 32)
             var y: CGFloat = 10
+            var frames: [CGRect] = []
             for (idx, task) in tasks.enumerated() {
                 let font = AereTheme.nsBodyFont(size: 13, weight: task.status == .inProgress ? .bold : .medium)
                 let rect = (task.title as NSString).boundingRect(
@@ -271,9 +345,41 @@ final class ProjectThreadTasksPopoverView: FlippedDrawnView {
                     options: [.usesLineFragmentOrigin, .usesFontLeading],
                     attributes: [.font: font]
                 )
-                y += max(20, ceil(rect.height)) + (idx == tasks.count - 1 ? 6 : 16)
+                let rowHeight = max(20, ceil(rect.height))
+                let stepHeight = rowHeight + (idx == tasks.count - 1 ? 6 : 16)
+                frames.append(CGRect(x: 0, y: y, width: width, height: stepHeight))
+                y += stepHeight
             }
-            return y
+            return frames
+        }
+
+        private static func statusWord(for status: AgentTaskItem.Status) -> String {
+            switch status {
+            case .completed: "Done"
+            case .inProgress: "In progress"
+            case .pending: "To do"
+            }
+        }
+
+        func rebuildAccessibilityChildren() {
+            let frames = Self.layoutRows(for: tasks, width: max(40, bounds.width))
+            rowElements = zip(tasks.enumerated(), frames).map { pair, frame in
+                let (index, task) = pair
+                let element = NSAccessibilityElement()
+                element.setAccessibilityParent(self)
+                element.setAccessibilityRole(.staticText)
+                element.setAccessibilityIdentifier("aere.thread.tasks.row.\(index)")
+                element.setAccessibilityLabel(task.title)
+                element.setAccessibilityValue(Self.statusWord(for: task.status))
+                element.setAccessibilityFrameInParentSpace(frame)
+                return element
+            }
+            setAccessibilityChildren(rowElements)
+        }
+
+        override func accessibilityChildren() -> [Any]? {
+            if rowElements.count != tasks.count { rebuildAccessibilityChildren() }
+            return rowElements
         }
 
         override func draw(_ dirtyRect: NSRect) {

@@ -40,6 +40,7 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
     let renameField = NSTextField(string: "")
     private(set) var isRenaming = false
     private var tasksPopover: NSPopover?
+    private var tasksPopoverView: ProjectThreadTasksPopoverView?
     private var observers: [NSObjectProtocol] = []
 
     static let height: CGFloat = 52
@@ -59,6 +60,7 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
         pinBadge.imageScaling = .scaleProportionallyDown
         pinBadge.isHidden = true
         tasksPill.onPress = { [weak self] _ in self?.toggleTasksPopover() }
+        tasksPill.onSizeChanged = { [weak self] in self?.needsLayout = true }
         usageButton.onPress = { [weak self] view in self?.onUsage?(view) }
         let font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
         titleLabel.font = font
@@ -81,7 +83,7 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
     private func installObservers() {
         observers.append(NotificationCenter.default.addObserver(forName: AgentPaneChat.tasksDidChangeNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                guard let self, (note.object as? UUID) == self.threadKey || self.threadKey == nil else { return }
+                guard let self, let key = self.threadKey, (note.object as? UUID) == key else { return }
                 self.refreshThreadExtras()
             }
         })
@@ -101,21 +103,31 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
     }
 
     func refreshThreadExtras() {
-        let resolvedKey = threadKey ?? model?.threadID.flatMap { id in
-            ProjectSpaces.allChats.first(where: { $0.phase != .closed && ProjectSpaces.threadID(of: $0) == id })?.projectKey
+        // Strictly scoped to the explicit selected thread UUID — never falls back to a global label match.
+        guard let resolvedKey = threadKey else {
+            if !pinBadge.isHidden { pinBadge.isHidden = true; needsLayout = true }
+            if !tasksPill.isHidden {
+                tasksPill.update(tasks: [])
+                closeTasksPopover()
+                needsLayout = true
+            }
+            return
         }
-        let isPinned = resolvedKey.map(ProjectCoordinator.isPinned) ?? false
+        let isPinned = ProjectCoordinator.isPinned(resolvedKey)
         if pinBadge.isHidden == isPinned {
             pinBadge.isHidden = !isPinned
             needsLayout = true
         }
-        let tasks: [AgentTaskItem] = resolvedKey.flatMap { key in
-            ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed })?.tasks
-        } ?? []
+        let tasks = ProjectSpaces.allChats.first(where: { $0.projectKey == resolvedKey && $0.phase != .closed })?.tasks ?? []
         let hadTasks = !tasksPill.isHidden
         tasksPill.update(tasks: tasks)
+        if tasks.isEmpty {
+            closeTasksPopover()
+        } else if let popoverView = tasksPopoverView, let popover = tasksPopover, popover.isShown {
+            popoverView.update(tasks: tasks, threadTitle: model?.title ?? "Tasks")
+            popover.contentSize = popoverView.frame.size
+        }
         if hadTasks != !tasksPill.isHidden {
-            if tasks.isEmpty { closeTasksPopover() }
             needsLayout = true
         }
     }
@@ -136,12 +148,14 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
         popover.delegate = self
         popover.show(relativeTo: tasksPill.bounds, of: tasksPill, preferredEdge: .maxY)
         tasksPopover = popover
+        tasksPopoverView = view
         tasksPill.isExpanded = true
     }
 
     private func closeTasksPopover() {
         tasksPopover?.performClose(nil)
         tasksPopover = nil
+        tasksPopoverView = nil
         tasksPill.isExpanded = false
     }
 
@@ -276,6 +290,7 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
 extension ProjectThreadBar: NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         tasksPopover = nil
+        tasksPopoverView = nil
         tasksPill.isExpanded = false
     }
 }

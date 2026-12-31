@@ -104,6 +104,7 @@ struct ThreadOverflowMenuButton: View {
     let isResolved: Bool
     let tasks: [AgentTaskItem]
     let canEdit: Bool
+    let canPin: Bool
     let onOpenTasks: () -> Void
     let onTogglePin: () -> Void
     let onCopyID: () -> Void
@@ -128,7 +129,7 @@ struct ThreadOverflowMenuButton: View {
                 }
             }
             Section {
-                if canEdit {
+                if canPin {
                     Button(action: onTogglePin) {
                         Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
                     }
@@ -337,6 +338,7 @@ struct ThreadTopBar: View {
     let isResolved: Bool
     let tasks: [AgentTaskItem]
     let canEdit: Bool
+    let canPin: Bool
     let rename: ((String) -> Void)?
     let works: (link: PhoneLink, chat: UUID)
     @Binding var showTasksSheet: Bool
@@ -390,6 +392,7 @@ struct ThreadTopBar: View {
                     isResolved: isResolved,
                     tasks: tasks,
                     canEdit: canEdit,
+                    canPin: canPin,
                     onOpenTasks: { showTasksSheet = true },
                     onTogglePin: onTogglePin,
                     onCopyID: onCopyID,

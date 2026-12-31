@@ -98,9 +98,10 @@ extension RemoteStep {
 }
 
 extension AgentTaskItem {
-    /// Converts `AgentChatPlanEntry` items (Mac & Linux) into shared `AgentTaskItem` rows.
+    /// Converts `AgentChatPlanEntry` items (Mac & Linux) into shared `AgentTaskItem` rows, preserving native IDs and details.
     public nonisolated static func fromPlan(_ entries: [AgentChatPlanEntry]) -> [AgentTaskItem] {
-        entries.prefix(maxItems).enumerated().compactMap { index, entry in
+        var seen: Set<String> = []
+        return entries.prefix(maxItems).enumerated().compactMap { index, entry in
             let title = cleanLine(entry.content)
             guard !title.isEmpty else { return nil }
             let status: Status = switch entry.status {
@@ -108,11 +109,14 @@ extension AgentTaskItem {
             case .inProgress: .inProgress
             case .completed: .completed
             }
-            return AgentTaskItem(id: "plan-\(index + 1)", title: title, status: status)
+            let baseID = entry.id.flatMap { $0.isEmpty ? nil : boundedID($0) } ?? "plan-\(index + 1)"
+            let id = uniqueID(baseID, seen: &seen)
+            let detail = entry.activeForm.map { cleanLine($0, limit: maxDetailCharacters) }.flatMap { $0.isEmpty ? nil : $0 }
+            return AgentTaskItem(id: id, title: title, status: status, detail: detail)
         }
     }
 
-    /// Converts shared `AgentTaskItem` rows back into `AgentChatPlanEntry` items for `AgentChatEvent.plan`.
+    /// Converts shared `AgentTaskItem` rows back into `AgentChatPlanEntry` items losslessly (preserving ID and detail).
     public nonisolated static func toPlanEntries(_ items: [AgentTaskItem]) -> [AgentChatPlanEntry] {
         items.prefix(maxItems).map { item in
             let status: AgentChatPlanEntry.Status = switch item.status {
@@ -120,12 +124,13 @@ extension AgentTaskItem {
             case .inProgress: .inProgress
             case .completed: .completed
             }
-            return AgentChatPlanEntry(content: cleanLine(item.title), status: status)
+            return AgentChatPlanEntry(id: item.id, content: cleanLine(item.title), status: status, activeForm: item.detail)
         }
     }
 
     /// Normalizes a native task/plan `AgentChatToolCall` (when its JSON input is present) into `[AgentTaskItem]`.
     public nonisolated static func normalize(toolCall: AgentChatToolCall, existing: [AgentTaskItem] = []) -> [AgentTaskItem]? {
-        normalize(toolName: toolCall.title, jsonInput: toolCall.input ?? toolCall.detail, output: toolCall.output, existing: existing)
+        guard !toolCall.isByHelper, toolCall.status != .failed else { return nil }
+        return normalize(toolName: toolCall.title, jsonInput: toolCall.input ?? toolCall.detail, output: toolCall.output, existing: existing)
     }
 }

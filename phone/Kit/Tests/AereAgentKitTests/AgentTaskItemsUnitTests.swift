@@ -117,6 +117,42 @@ final class AgentTaskItemsUnitTests: XCTestCase {
     func testUnrelatedToolReturnsNil() {
         XCTAssertNil(AgentTaskItem.normalize(toolName: "read_file", rawInput: ["Path": "/tmp/a.swift"]))
         XCTAssertNil(AgentTaskItem.normalize(toolName: "run_command", rawInput: ["CommandLine": "ls"]))
+        // Explicit unrelated tool name with task-shaped keys must never hijack the checklist.
+        XCTAssertNil(AgentTaskItem.normalize(toolName: "describe_plan", rawInput: ["plan": [["step": "Fake", "status": "pending"]]]))
+        XCTAssertNil(AgentTaskItem.normalize(toolName: "custom_steps", rawInput: ["steps": [["title": "Fake", "status": "done"]]]))
+    }
+
+    func testLongIDsDisambiguateDuplicateIDsUniquifyAndProvisionalNamespaceIsSeparate() {
+        let prefix = String(repeating: "a", count: 70)
+        let id1 = AgentTaskItem.boundedID(prefix + "1")
+        let id2 = AgentTaskItem.boundedID(prefix + "2")
+        XCTAssertLessThanOrEqual(id1.count, AgentTaskItem.maxIDCharacters)
+        XCTAssertLessThanOrEqual(id2.count, AgentTaskItem.maxIDCharacters)
+        XCTAssertNotEqual(id1, id2)
+
+        let dupes = AgentTaskItem.normalize(toolName: "todowrite", rawInput: [
+            "todos": [
+                ["id": "same", "content": "First", "status": "pending"],
+                ["id": "same", "content": "Second", "status": "completed"],
+            ],
+        ])
+        XCTAssertEqual(dupes?.map(\.id), ["same", "same-2"])
+
+        let createdNoID = AgentTaskItem.normalize(toolName: "TaskCreate", rawInput: ["subject": "Temp task"], output: nil, existing: [
+            AgentTaskItem(id: "1", title: "Real task", status: .pending),
+        ])
+        XCTAssertEqual(createdNoID?.count, 2)
+        XCTAssertEqual(createdNoID?[1].id, "tmp-1")
+    }
+
+    func testRemoteProjectsTakesPinsOptionalDecoding() throws {
+        let oldJSON = #"{"projects":[]}"#
+        let old = try JSONDecoder().decode(RemoteProjects.self, from: Data(oldJSON.utf8))
+        XCTAssertNil(old.takesPins)
+
+        let modern = RemoteProjects([], takesEdits: true, takesPins: true)
+        let decoded = try JSONDecoder().decode(RemoteProjects.self, from: JSONEncoder().encode(modern))
+        XCTAssertEqual(decoded.takesPins, true)
     }
 
     func testRemoteStepsRoundTripAndProgress() {

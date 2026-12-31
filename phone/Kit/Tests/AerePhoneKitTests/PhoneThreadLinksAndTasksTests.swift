@@ -99,5 +99,59 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
         let unpinProblem = await link.edit(thread.id, .pin(false))
         XCTAssertNil(unpinProblem)
         XCTAssertNotEqual(link.thread(thread.id)?.isPinned, true)
+
+        // Ensure demo tasks also carry normalized items
+        let demoTasks = [
+            AgentTaskItem(id: "1", title: "Read message", status: .completed),
+            AgentTaskItem(id: "2", title: "Reply", status: .inProgress),
+        ]
+        XCTAssertEqual(AgentTaskItem.progress(in: demoTasks).countText, "1/2")
+    }
+
+    func testPhoneRefsSkipsPlainURLQueryAndPathSuffix() {
+        let refs = PhoneRefs(sampleProject())
+        for text in ["curl http://example.com/?id=t3", "See https://example.com/t3/details", "Check t3/subpath"] {
+            let (line, code) = parsed(text)
+            let segments = refs.segments(in: line, code: code)
+            XCTAssertFalse(segments.contains { if case .thread = $0 { return true }; return false }, text)
+        }
+    }
+
+    func testPhoneRefsPreservesMultiWordLinkWhitespaceAndNewlines() {
+        let refs = PhoneRefs(sampleProject())
+        let (line, code) = parsed("See t3 and [open docs](https://example.com)\nnext line")
+        let segments = refs.segments(in: line, code: code)
+        XCTAssertTrue(segments.contains { if case .thread = $0 { return true }; return false })
+        let reconstructed = segments.compactMap { seg -> String? in
+            if case .text(let attr) = seg { return String(attr.characters) }
+            return nil
+        }.joined()
+        XCTAssertTrue(reconstructed.contains("open docs"), reconstructed)
+        XCTAssertTrue(reconstructed.contains("\n"), reconstructed)
+    }
+
+    @MainActor
+    func testPinRejectedWithoutTakesPinsCapability() async throws {
+        let mac = FakeMac(), keys = InMemoryPhoneKeys()
+        let me = RemoteIdentity(), key = RemoteSSHKey(), kept = PhoneMac(mac.link)
+        _ = keys.save(me.secret, as: "identity")
+        _ = keys.save(key.secret, as: kept.keyName)
+        let project = sampleProject()
+        mac[\.keys] = [key.publicLine]
+        mac[\.allowed] = [me.id]
+        mac[\.projects] = [project]
+        mac[\.takesEdits] = true
+        mac[\.takesPins] = nil
+        let link = PhoneLink(kept, world: mac.world(keys))
+        link.wake()
+        let end = Date().addingTimeInterval(5)
+        while link.projects.isEmpty, Date() < end {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(link.mayEdit(t3ID))
+        XCTAssertFalse(link.mayPin(t3ID))
+        let problem = await link.edit(t3ID, .pin(true))
+        XCTAssertNotNil(problem)
+        XCTAssertNotEqual(link.thread(t3ID)?.isPinned, true, "must not optimistically pin on old hosts")
     }
 }

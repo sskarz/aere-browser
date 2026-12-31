@@ -47,6 +47,7 @@ final class RemoteMachineLink {
         var macSharesAll = false
         var takesPicks = false
         var takesEdits = false
+        var takesPins = false
         var takesFiles = false
         var startsThreads = false
         var makesProjects = false
@@ -69,6 +70,7 @@ final class RemoteMachineLink {
             macSharesAll = projects.macSharesAll ?? false
             takesPicks = projects.takesPicks ?? false
             takesEdits = projects.takesEdits ?? false
+            takesPins = projects.takesPins ?? false
             takesFiles = projects.takesFiles ?? false
             startsThreads = projects.startsThreads ?? false
             makesProjects = projects.makesProjects ?? false
