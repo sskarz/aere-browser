@@ -1612,8 +1612,16 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     }
 
     private func sameTurnArtifactID() -> UUID? {
+        Self.sameTurnArtifactID(in: entries)
+    }
+
+    /// Returns the most recent non-refused artifact card UUID created or updated in the current turn of `entries`.
+    /// Mirrors `AgentQuestionReferences.sameTurnArtifactID(in:)` on iPhone by skipping `RemoteEntry.cardAnswers` (and `joinedTurn`).
+    static func sameTurnArtifactID(in entries: [AgentPaneEntry]) -> UUID? {
         for entry in entries.reversed() {
-            if AgentPaneChat.startsTurn(entry) { return nil }
+            if case .user = entry.kind, !entry.joinedTurn, entry.from != RemoteEntry.cardAnswers {
+                return nil
+            }
             guard case .card(let row) = entry.kind,
                   case .artifact(let artifact) = row.kind,
                   artifact.state != .refused,
