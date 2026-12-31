@@ -429,7 +429,6 @@ extension AgentPaneUnitTests {
                 send({"id": mid, "result": {"account": {"type": "chatgpt"}}})
             elif method == "thread/start":
                 send({"id": mid, "result": {"thread": {"id": "thr-1"}}})
-                send({"method": "turn/started", "params": {"threadId": "thr-1", "turn": {"id": "goal-1"}}})
             elif method == "turn/interrupt":
                 with open(interrupts_path, "a") as f:
                     f.write(json.dumps(params) + "\\n")
@@ -439,6 +438,7 @@ extension AgentPaneUnitTests {
                 send({"id": mid, "result": {"data": []}})
             elif method == "skills/list":
                 send({"id": mid, "result": {"data": []}})
+                send({"method": "turn/started", "params": {"threadId": "thr-1", "turn": {"id": "goal-1"}}})
             elif mid is not None:
                 send({"id": mid, "result": {}})
         """
@@ -507,9 +507,6 @@ extension AgentPaneUnitTests {
                 send({"id": mid, "result": {"account": {"type": "chatgpt"}}})
             elif method == "thread/start":
                 send({"id": mid, "result": {"thread": {"id": "thr-1"}}})
-                send({"method": "turn/started", "params": {"threadId": "thr-1", "turn": {"id": "goal-1"}}})
-                send({"method": "turn/started", "params": {"threadId": "thr-helper", "turn": {"id": "helper-1"}}})
-                send({"method": "turn/completed", "params": {"threadId": "thr-helper", "turn": {"id": "helper-1", "status": "completed"}}})
             elif method == "turn/interrupt":
                 with open(interrupts_path, "a") as f:
                     f.write(json.dumps(params) + "\\n")
@@ -520,6 +517,9 @@ extension AgentPaneUnitTests {
                 send({"id": mid, "result": {"data": []}})
             elif method == "skills/list":
                 send({"id": mid, "result": {"data": []}})
+                send({"method": "turn/started", "params": {"threadId": "thr-1", "turn": {"id": "goal-1"}}})
+                send({"method": "turn/started", "params": {"threadId": "thr-helper", "turn": {"id": "helper-1"}}})
+                send({"method": "turn/completed", "params": {"threadId": "thr-helper", "turn": {"id": "helper-1", "status": "completed"}}})
             elif mid is not None:
                 send({"id": mid, "result": {}})
         """
