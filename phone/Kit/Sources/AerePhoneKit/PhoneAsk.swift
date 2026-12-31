@@ -253,7 +253,8 @@ public struct PhoneAsk: Equatable, Sendable {
     }
 
     private mutating func answers(_ ask: RemoteAsk, _ takesLasting: Bool) {
-        let usable = ask.options.filter { RemotePhoneLimits.mayAnswer(kind: $0.kind) }
+        let hasReservedCollision = ask.options.contains { $0.id == RemoteAsk.alwaysInProjectID }
+        let usable = ask.options.filter { $0.id != RemoteAsk.alwaysInProjectID && RemotePhoneLimits.mayAnswer(kind: $0.kind) }
         let once = usable.filter { $0.kind == "allow_once" }, lasting = takesLasting ? usable.filter { $0.kind == "allow_always" } : []
         allow = isCut ? [] : ask.tool.plan != nil ? usable.filter { once.contains($0) || lasting.contains($0) } : once + lasting
         let canOfferAlwaysInProject = ask.offersAlways == true
@@ -264,7 +265,7 @@ public struct PhoneAsk: Equatable, Sendable {
             && !isHeld
             && ask.machine == nil
             && !once.isEmpty
-            && !ask.options.contains { $0.id == RemoteAsk.alwaysInProjectID }
+            && !hasReservedCollision
         alwaysInProject = canOfferAlwaysInProject
             ? RemoteAsk.Option(id: RemoteAsk.alwaysInProjectID, name: Self.alwaysInProjectTitle, kind: Self.alwaysInProjectKind)
             : nil
@@ -272,7 +273,8 @@ public struct PhoneAsk: Equatable, Sendable {
         denyOptions = (usable.filter { $0.kind == "reject_once" } + usable.filter { $0.kind == "reject_always" })
             .filter { seenDeny.insert($0.id).inserted }
         hasMoreOnTheMac = isCut || ask.options.contains { option in
-            (option.kind.hasPrefix("allow") && !once.contains(option) && !lasting.contains(option))
+            option.id == RemoteAsk.alwaysInProjectID
+                || (option.kind.hasPrefix("allow") && !once.contains(option) && !lasting.contains(option))
                 || (option.kind.hasPrefix("reject") && !denyOptions.contains(option))
         }
     }

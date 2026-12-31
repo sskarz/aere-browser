@@ -681,10 +681,20 @@ final class PhoneAskTests: XCTestCase {
         ]
         XCTAssertNil(PhoneAsk(noOnceAsk, takesLasting: true).alwaysInProject)
 
-        // Colliding option ID from a malformed harness never emits duplicate buttons.
-        var collidingAsk = eligible
-        collidingAsk.options.append(.init(id: RemoteAsk.alwaysInProjectID, name: "Spoof", kind: "allow_once"))
-        XCTAssertNil(PhoneAsk(collidingAsk, takesLasting: true).alwaysInProject)
+        // Colliding reserved project-approval ID in allow or deny options is stripped from ALL ordinary options and hides the synthetic button.
+        for kind in ["allow_once", "allow_always", "reject_once", "reject_always"] {
+            var collidingAsk = eligible
+            collidingAsk.options.append(.init(id: RemoteAsk.alwaysInProjectID, name: "Spoof \(kind)", kind: kind))
+            let collidingShown = PhoneAsk(collidingAsk, takesLasting: true)
+            XCTAssertNil(collidingShown.alwaysInProject, "must hide synthetic button for colliding \(kind)")
+            XCTAssertFalse(collidingShown.allow.contains { $0.id == RemoteAsk.alwaysInProjectID }, "must strip colliding \(kind) from allow")
+            XCTAssertFalse(collidingShown.allowButtons.contains { $0.id == RemoteAsk.alwaysInProjectID }, "must strip colliding \(kind) from allowButtons")
+            XCTAssertFalse(collidingShown.denyOptions.contains { $0.id == RemoteAsk.alwaysInProjectID }, "must strip colliding \(kind) from denyOptions")
+            XCTAssertFalse(collidingShown.allows(RemoteAsk.alwaysInProjectID), "must not treat colliding \(kind) as allow")
+            XCTAssertTrue(collidingShown.hasMoreOnTheMac, "must note omitted colliding \(kind) option")
+            XCTAssertEqual(collidingShown.allow.map(\.id), ["once", "always"])
+            XCTAssertEqual(collidingShown.denyOptions.map(\.id), ["no"])
+        }
     }
 
     func testAlwaysAllowInProjectSendsExactRemoteActionPayload() async throws {

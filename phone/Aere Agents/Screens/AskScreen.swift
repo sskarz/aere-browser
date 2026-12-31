@@ -331,8 +331,13 @@ private struct PermissionView: View {
             let isAlwaysInProject = PhoneAsk.isAlwaysInProject(option)
             // For good is the second thing to press, in the agent's own words: they say how far it goes.
             let isLast = isAlwaysInProject || (PhoneAsk.lasts(option) && !ask.isPlan), isOnly = !isLast && once.count == 1
-            Button { allow(option) } label: { AskButton(key: option.id, words: isOnly && !ask.isPlan && ask.machine == nil ? (ask.isHeld ? option.name.capitalized : "Allow Once") : option.name, icon: asksOwner ? .face : nil, phase: phase, color: isLast ? .ink : .card) }
+            let button = Button { allow(option) } label: { AskButton(key: option.id, words: isOnly && !ask.isPlan && ask.machine == nil ? (ask.isHeld ? option.name.capitalized : "Allow Once") : option.name, icon: asksOwner ? .face : nil, phase: phase, color: isLast ? .ink : .card) }
                 .buttonStyle(InkButton(isPrimary: !isLast)).keyboardShortcut(isOnly && (!ask.isPlan || ask.allow.count == 1) ? KeyboardShortcut(.return, modifiers: .command) : nil).place(isAlwaysInProject ? "always in project" : isLast ? "allow for good" : "allow")
+            if isAlwaysInProject {
+                button.accessibilityIdentifier("aere.ask.alwaysInProject")
+            } else {
+                button
+            }
         }
         ForEach(Array(ask.denyOptions.enumerated()), id: \.offset) { _, option in
             let trimmed = option.name.trimmingCharacters(in: .whitespacesAndNewlines)
