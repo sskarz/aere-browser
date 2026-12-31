@@ -44,9 +44,10 @@ final class AgentQuestionReferencesUnitTests: XCTestCase {
         let all = [a1, a2, a3]
 
         // Indented code blocks referencing existing inventory handles must NOT match.
+        // Because code-block tokens are not explicit prose artifact handles, a same-turn fallback still applies.
         let indented = AgentChatQuestion(text: "Which error happens?\n\n    check a2\n\tverify a3", options: [.init(label: "Retry")])
         XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: indented, in: all))
-        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: indented, in: all, fallbackID: a1.id))
+        XCTAssertEqual(AgentQuestionReferences.linkedArtifact(for: indented, in: all, fallbackID: a1.id), a1)
 
         // Multi-backtick span containing an embedded single backtick must hide matching inventory handle `a2`.
         let multiBacktick = AgentChatQuestion(text: "Use ``label ` a2`` here?", options: [.init(label: "Yes")])

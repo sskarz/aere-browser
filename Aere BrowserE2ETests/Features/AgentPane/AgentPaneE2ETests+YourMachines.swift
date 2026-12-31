@@ -240,6 +240,10 @@ extension AgentPaneE2ETests {
             try? FileManager.default.removeItem(at: storage)
         }
 
+        // (Read at launch, and reset above. Nothing is said before they are read.)
+        AereArtifacts.load(for: try browser.workspace)
+        await AereArtifacts.waitUntilLoaded()
+
         let (_, controller, window, space, _, _) = try await machinesRig()
         let started = await ProjectMCPTools.startThread(.claude, task: "[question] pick a library", in: space, byCoordinator: nil,
                                                         owner: controller.agentPaneController)
@@ -260,7 +264,8 @@ extension AgentPaneE2ETests {
             .saved(page, version: 1, isUpdate: false, note: "")
 
         let (machine, link) = try await addMachine()
-        _ = await waitUntil(timeout: 5) { (link.artifacts[space] ?? []).contains(where: { $0.id == page.id }) }
+        let synced = await waitUntil(timeout: 5) { (link.artifacts[space] ?? []).contains(where: { $0.id == page.id }) }
+        XCTAssertTrue(synced, "host synced artifact list to remote Mac link")
         controller.openRemoteProject(space, on: machine.id, thread: thread.projectKey)
         window.layoutIfNeeded()
         let remoteThread = controller.remotePage.thread
@@ -286,7 +291,8 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(controller.remotePage.isArtifactOpen)
         AereArtifacts.hidden.insert(page.id)
         NotificationCenter.default.post(name: AereArtifacts.changed, object: page.id)
-        _ = await waitUntil(timeout: 5) { !(link.artifacts[space] ?? []).contains(where: { $0.id == page.id }) }
+        let removed = await waitUntil(timeout: 5) { !(link.artifacts[space] ?? []).contains(where: { $0.id == page.id }) }
+        XCTAssertTrue(removed, "host synced artifact removal to remote Mac link")
         card.artifactRow?.openButton.performClick(nil)
         XCTAssertFalse(controller.remotePage.isArtifactOpen, "removed artifact cannot be opened from a stale question card")
 
