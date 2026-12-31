@@ -522,4 +522,143 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertEqual(view.composerCard.replyTo, replyA)
         XCTAssertEqual(view.pendingFiles.first, fileC)
     }
+
+    // MARK: - a9 Option A · Ink Tether (Mac local + remote rendering & layout)
+
+    func testUserRowPreservesMetadataFreeTextAndStripsWithTrustedReplyMetadata() throws {
+        // Without trusted replyTo provenance: NEVER strip or fabricate a trimmed tether.
+        let ambiguous = "Replying to your question:\n> What changed?\n\nHere is my answer."
+        let plainRow = AgentPaneUserRow(entry: AgentPaneEntry(id: 10, kind: .user(text: ambiguous, context: nil)))
+        XCTAssertEqual(plainRow.shownBubbleText, ambiguous)
+        XCTAssertNil(plainRow.quoteChip)
+
+        // With trusted remote wire envelope (even with legacy Markdown drift): strips prefix cleanly and renders tether.
+        let raw = "Replying to Antigravity:\n> ### Already shipped **Beta 60**\n\nYes to your follow ups!"
+        var replied = AgentPaneEntry(id: 11, kind: .user(text: raw, context: nil))
+        replied.replyTo = AgentMessageReply(messageID: AgentMessageReply.discardedMessageID, speaker: "Antigravity", excerpt: "Already shipped Beta 60")
+        replied.hasWireEnvelope = true
+        let row = AgentPaneUserRow(entry: replied)
+        XCTAssertEqual(row.shownBubbleText, "Yes to your follow ups!")
+        let tether = try XCTUnwrap(row.quoteChip)
+        XCTAssertEqual(tether.reply.speaker, "Antigravity")
+        XCTAssertEqual(tether.reply.excerpt, "Already shipped Beta 60")
+        XCTAssertFalse(tether.isTargetAvailable)
+        XCTAssertEqual(tether.accessibilityRole(), .group)
+        XCTAssertFalse(tether.accessibilityPerformPress())
+        XCTAssertTrue(tether.accessibilityLabel()?.contains("trimmed") == true)
+
+        // Sender-attributed wire row: trusted leading reply prefix strips BEFORE prepending the "From …" banner.
+        var attributed = AgentPaneEntry(id: 12, kind: .user(text: "Replying to Codex:\n> ---\n\nThanks", context: nil))
+        attributed.from = "thread t2"
+        attributed.replyTo = AgentMessageReply(messageID: AgentMessageReply.discardedMessageID, speaker: "Codex", excerpt: "")
+        attributed.hasWireEnvelope = true
+        let attributedRow = AgentPaneUserRow(entry: attributed)
+        XCTAssertTrue(attributedRow.shownBubbleText.hasPrefix("From thread t2 (an agent, not the person):"))
+        XCTAssertTrue(attributedRow.shownBubbleText.hasSuffix("\nThanks"))
+        XCTAssertFalse(attributedRow.shownBubbleText.contains("Replying to Codex:"))
+        XCTAssertEqual(attributedRow.quoteChip?.reply.excerpt, "---")
+
+        // Local typed body with bold-wrapped normalized-equal quote stays 100% verbatim at display time too.
+        let reply = AgentMessageReply(messageID: 5, speaker: "Codex", excerpt: "Build status for Friday\u{2026}")
+        let typed = "Replying to Codex:\n> **Build status for Friday\u{2026}**\n\nMy actual answer"
+        let target = AgentPaneEntry(id: 5, kind: .agent(text: "Build status for Friday\u{2026}"))
+        var localEntry = AgentPaneEntry(id: 13, kind: .user(text: typed, context: nil))
+        localEntry.replyTo = reply
+
+        let directRow = AgentPaneUserRow(entry: localEntry)
+        XCTAssertEqual(directRow.shownBubbleText, typed)
+        XCTAssertEqual(directRow.quoteChip?.reply.excerpt, "Build status for Friday\u{2026}")
+
+        let stored = ProjectChatStore.stored([target, localEntry])
+        let restored = ProjectChatStore.kinds(stored)
+        guard case .user(let restoredText, _) = restored[1].kind else {
+            return XCTFail("expected restored user entry")
+        }
+        XCTAssertEqual(restoredText, typed)
+
+        var rebuilt = AgentPaneEntry(id: 13, kind: restored[1].kind)
+        rebuilt.replyTo = restored[1].replyTo
+        let rebuiltRow = AgentPaneUserRow(entry: rebuilt)
+        XCTAssertEqual(rebuiltRow.shownBubbleText, typed)
+        XCTAssertEqual(rebuiltRow.quoteChip?.reply.excerpt, "Build status for Friday\u{2026}")
+
+        // Production remote round-trip: plain host body with attached replyTo keeps `hasReplyEnvelope = false`.
+        let wirePlain = RemoteOut.entry(localEntry)
+        XCTAssertEqual(wirePlain.hasReplyEnvelope, false)
+        let decodedPlain = try JSONDecoder().decode(RemoteEntry.self, from: JSONEncoder().encode(wirePlain))
+        XCTAssertEqual(decodedPlain.hasReplyEnvelope, false)
+        let mappedPlain = RemoteIn.entry(decodedPlain)
+        XCTAssertFalse(mappedPlain.hasWireEnvelope)
+        let remotePlainRow = AgentPaneUserRow(entry: mappedPlain)
+        XCTAssertEqual(remotePlainRow.shownBubbleText, typed)
+        XCTAssertEqual(remotePlainRow.quoteChip?.reply.excerpt, "Build status for Friday\u{2026}")
+
+        // Backwards compatibility: older pre-fix host omitting `hasReplyEnvelope` still strips trusted wire envelope.
+        let legacyJSON = #"{"id":14,"kind":"user","text":"Replying to Codex:\n> Build status for Friday\n\nHi","replyTo":{"messageID":5,"speaker":"Codex","excerpt":"Build status for Friday"}}"#
+        let decodedLegacy = try JSONDecoder().decode(RemoteEntry.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(decodedLegacy.hasReplyEnvelope)
+        let mappedLegacy = RemoteIn.entry(decodedLegacy)
+        XCTAssertTrue(mappedLegacy.hasWireEnvelope)
+        XCTAssertEqual(AgentPaneUserRow(entry: mappedLegacy).shownBubbleText, "Hi")
+    }
+
+    func testTranscriptMarksMissingReplyTargetAsTrimmedAndKeepsLiveTargetNavigable() throws {
+        let target = AgentPaneEntry(id: 1, kind: .agent(text: "Here's where everything stands at 9:52 AM PT"))
+        var liveReplyEntry = AgentPaneEntry(id: 2, kind: .user(text: "Yes, keep going", context: nil))
+        liveReplyEntry.replyTo = AgentMessageReply(messageID: 1, speaker: "Antigravity", excerpt: "Here's where everything stands")
+        var trimmedReplyEntry = AgentPaneEntry(id: 3, kind: .user(text: "Also check docs", context: nil))
+        trimmedReplyEntry.replyTo = AgentMessageReply(messageID: 999, speaker: "Claude Code", excerpt: "Old trimmed message")
+
+        let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 320, height: 600))
+        transcript.reload([target, liveReplyEntry, trimmedReplyEntry])
+
+        let liveRow = try XCTUnwrap(transcript.rows.first { $0.entry.id == 2 } as? AgentPaneUserRow)
+        let liveTether = try XCTUnwrap(liveRow.quoteChip)
+        XCTAssertTrue(liveTether.isTargetAvailable)
+        XCTAssertEqual(liveTether.accessibilityRole(), .button)
+        XCTAssertEqual(liveRow.shownBubbleText, "Yes, keep going")
+
+        let trimmedRow = try XCTUnwrap(transcript.rows.first { $0.entry.id == 3 } as? AgentPaneUserRow)
+        let trimmedTether = try XCTUnwrap(trimmedRow.quoteChip)
+        XCTAssertFalse(trimmedTether.isTargetAvailable)
+        XCTAssertEqual(trimmedTether.accessibilityRole(), .group)
+        XCTAssertFalse(trimmedTether.accessibilityPerformPress())
+        XCTAssertTrue(trimmedTether.accessibilityLabel()?.contains("trimmed") == true)
+    }
+
+    func testRemoteUserEntryWithTrustedReplyStripsWirePrefixAndClampsVeryNarrowWidth() throws {
+        var wire = RemoteEntry(
+            id: 42,
+            kind: "user",
+            text: "Replying to Codex:\n> **Refactor** the `parser` helper first\n\nSounds good, go ahead."
+        )
+        wire.replyTo = AgentMessageReply(messageID: 7, speaker: "Codex", excerpt: "Refactor the parser helper first")
+        let mapped = RemoteIn.entry(wire)
+        XCTAssertEqual(mapped.replyTo, wire.replyTo)
+
+        let narrowWidth: CGFloat = 60
+        let row = AgentPaneUserRow(entry: mapped)
+        let h = row.height(forWidth: narrowWidth)
+        row.frame = NSRect(x: 0, y: 0, width: narrowWidth, height: h)
+        row.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(row.shownBubbleText, "Sounds good, go ahead.")
+        let tether = try XCTUnwrap(row.quoteChip)
+        XCTAssertEqual(tether.reply.excerpt, "Refactor the parser helper first")
+        XCTAssertGreaterThan(tether.frame.width, 0)
+        XCTAssertLessThanOrEqual(tether.frame.maxX, narrowWidth, "tether must not overflow even below 80pt")
+        XCTAssertGreaterThanOrEqual(tether.frame.minX, 0)
+        XCTAssertLessThanOrEqual(tether.frame.maxY, h)
+    }
+
+    func testReplyPulseHighlightWorksWithReduceMotionAndReplacesPreviousLayers() {
+        let row = AgentPaneAgentRow(entry: AgentPaneEntry(id: 5, kind: .agent(text: "Target message")))
+        row.frame = NSRect(x: 0, y: 0, width: 320, height: 60)
+        row.pulseHighlight()
+        row.pulseHighlight()
+        let washCount = row.layer?.sublayers?.filter { $0.name == "aere.replyHighlightWash" }.count ?? 0
+        let edgeCount = row.layer?.sublayers?.filter { $0.name == "aere.replyHighlightEdge" }.count ?? 0
+        XCTAssertEqual(washCount, 1)
+        XCTAssertEqual(edgeCount, 1)
+    }
 }

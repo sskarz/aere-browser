@@ -83,6 +83,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
 
     private(set) var place: Place?
     private weak var link: RemoteMachineLink?
+    /// Shared remote artifact store for artifact cards rendered inside this transcript.
+    var remoteArtifactStore: RemoteArtifactStore? { link.map(RemoteArtifactStore.store(for:)) }
+    var remoteProjectID: UUID? { place?.project }
     private var shown: RemoteChat?
     private var isWatching = false
     private var observers: [NSObjectProtocol] = []

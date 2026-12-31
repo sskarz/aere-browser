@@ -22,6 +22,7 @@ enum RemoteOut {
             out.context = context
             out.from = entry.from
             out.replyTo = entry.replyTo
+            if entry.replyTo != nil { out.hasReplyEnvelope = entry.hasWireEnvelope }
             if entry.foldsAnswer { out.foldsAnswer = true }
             if !entry.attachments.isEmpty {
                 out.files = entry.attachments.map(\.name)
@@ -194,13 +195,23 @@ enum RemoteIn {
         case "agent": kind = .agent(text: remote.text)
         case "activity": kind = .activity(activity(remote.activity ?? RemoteActivity(), clock: clock))
         case "card":
-            if let card = card(remote) { kind = .card(card) } else { kind = .notice(text: remote.text, isProblem: false) }
+            if let card = card(remote) {
+                if case .artifact(var artifact) = card.kind {
+                    artifact.isRemote = true
+                    kind = .card(AgentPaneCard(id: card.id, kind: .artifact(artifact)))
+                } else {
+                    kind = .card(card)
+                }
+            } else {
+                kind = .notice(text: remote.text, isProblem: false)
+            }
         // "notice", and anything a newer Aere adds: its words.
         default: kind = .notice(text: remote.text, isProblem: remote.isProblem ?? false)
         }
         var entry = AgentPaneEntry(id: remote.id, kind: kind)
         entry.from = remote.from
         entry.replyTo = remote.replyTo
+        entry.hasWireEnvelope = remote.hasReplyEnvelope ?? (remote.replyTo != nil)
         entry.joinedTurn = remote.from == RemoteEntry.cardAnswers
         entry.isStreaming = remote.isStreaming ?? false
         entry.isOnCard = remote.isOnCard ?? false

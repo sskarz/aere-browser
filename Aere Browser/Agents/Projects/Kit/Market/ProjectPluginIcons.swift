@@ -13,8 +13,11 @@
 
 import AppKit
 import CryptoKit
+import Dispatch
 import Foundation
 import ImageIO
+import Network
+import Security
 
 @MainActor
 enum ProjectPluginIcons {
@@ -63,6 +66,208 @@ enum ProjectPluginIcons {
         return isPicture(parts.path) && !parts.path.contains("/..")
     }
 
+    // MARK: Explicit allowlisted public favicons (zero arbitrary domains, zero HTML scraping, zero bundled icons)
+
+    nonisolated static let faviconHost = "www.google.com"
+    nonisolated static let faviconPath = "/s2/favicons"
+    /// Exact redirect hosts permitted when resolving a `www.google.com/s2/favicons` request.
+    nonisolated static let faviconRedirectHosts: Set<String> = [
+        "www.google.com", "t0.gstatic.com", "t1.gstatic.com", "t2.gstatic.com", "t3.gstatic.com", "www.gstatic.com",
+    ]
+    /// Exact public domains permitted for live favicon lookup via Google's public favicon service.
+    /// Never uses wildcards, private hosts, or arbitrary user-supplied domains.
+    nonisolated static let approvedFaviconDomains: Set<String> = [
+        // Beta 60 screenshot connectors
+        "docs.anthropic.com", "claude.ai", "composio.dev", "ticktick.com", "uber.com",
+        "sheets.google.com", "slides.google.com", "docs.google.com", "calendar.google.com",
+        "mail.google.com", "drive.google.com", "microsoft365.com", "open.spotify.com",
+        // Common popular public connectors
+        "cloudflare.com", "context7.com", "github.com", "gitlab.com", "slack.com",
+        "linear.app", "notion.so", "figma.com", "stripe.com", "sentry.io",
+        "supabase.com", "vercel.com", "atlassian.com", "dropbox.com", "asana.com",
+        "airtable.com", "discord.com", "zoom.us", "hubspot.com", "intercom.com",
+        "zapier.com", "box.com", "salesforce.com", "zendesk.com", "datadoghq.com",
+        "postman.com", "raycast.com", "todoist.com", "canva.com", "paypal.com",
+        "shopify.com", "miro.com",
+    ]
+
+    /// Exact normalized connector names -> exact domain in `approvedFaviconDomains`.
+    /// Deliberately excludes bare generic words ("docs", "sheets", "slides", "calendar", "drive", "mail").
+    private nonisolated static let nameToFaviconDomain: [String: String] = [
+        "claude docs": "docs.anthropic.com",
+        "claude doc": "docs.anthropic.com",
+        "anthropic docs": "docs.anthropic.com",
+        "claude": "claude.ai",
+        "anthropic": "claude.ai",
+        "composio": "composio.dev",
+        "ticktick": "ticktick.com",
+        "tick tick": "ticktick.com",
+        "uber": "uber.com",
+        "google sheets": "sheets.google.com",
+        "gsheets": "sheets.google.com",
+        "google slides": "slides.google.com",
+        "gslides": "slides.google.com",
+        "google docs": "docs.google.com",
+        "gdocs": "docs.google.com",
+        "microsoft 365": "microsoft365.com",
+        "microsoft365": "microsoft365.com",
+        "m365": "microsoft365.com",
+        "office 365": "microsoft365.com",
+        "office365": "microsoft365.com",
+        "spotify": "open.spotify.com",
+        "google calendar": "calendar.google.com",
+        "gcal": "calendar.google.com",
+        "gmail": "mail.google.com",
+        "google mail": "mail.google.com",
+        "google drive": "drive.google.com",
+        "gdrive": "drive.google.com",
+        "cloudflare": "cloudflare.com",
+        "context7": "context7.com",
+        "github": "github.com",
+        "gitlab": "gitlab.com",
+        "slack": "slack.com",
+        "linear": "linear.app",
+        "notion": "notion.so",
+        "figma": "figma.com",
+        "stripe": "stripe.com",
+        "sentry": "sentry.io",
+        "supabase": "supabase.com",
+        "vercel": "vercel.com",
+        "atlassian": "atlassian.com",
+        "jira": "atlassian.com",
+        "confluence": "atlassian.com",
+        "dropbox": "dropbox.com",
+        "asana": "asana.com",
+        "airtable": "airtable.com",
+        "discord": "discord.com",
+        "zoom": "zoom.us",
+        "hubspot": "hubspot.com",
+        "intercom": "intercom.com",
+        "zapier": "zapier.com",
+        "box": "box.com",
+        "salesforce": "salesforce.com",
+        "zendesk": "zendesk.com",
+        "datadog": "datadoghq.com",
+        "postman": "postman.com",
+        "raycast": "raycast.com",
+        "todoist": "todoist.com",
+        "canva": "canva.com",
+        "paypal": "paypal.com",
+        "shopify": "shopify.com",
+        "miro": "miro.com",
+    ]
+
+    /// Exact approved public MCP/homepage hostnames -> canonical domain in `approvedFaviconDomains`.
+    private nonisolated static let hostToFaviconDomain: [String: String] = [
+        "gmail.mcp.claude.com": "mail.google.com",
+        "gmailmcp.googleapis.com": "mail.google.com",
+        "drive.mcp.claude.com": "drive.google.com",
+        "calendar.mcp.claude.com": "calendar.google.com",
+        "docs.mcp.claude.com": "docs.google.com",
+        "sheets.mcp.claude.com": "sheets.google.com",
+        "slides.mcp.claude.com": "slides.google.com",
+        "mcp.cloudflare.com": "cloudflare.com",
+        "docs.mcp.cloudflare.com": "cloudflare.com",
+        "www.cloudflare.com": "cloudflare.com",
+        "mcp.composio.dev": "composio.dev",
+        "mcp.linear.app": "linear.app",
+        "mcp.notion.com": "notion.so",
+        "mcp.notion.so": "notion.so",
+        "www.notion.so": "notion.so",
+        "mcp.slack.com": "slack.com",
+        "mcp.stripe.com": "stripe.com",
+        "mcp.sentry.dev": "sentry.io",
+        "mcp.figma.com": "figma.com",
+        "api.figma.com": "figma.com",
+        "www.figma.com": "figma.com",
+        "mcp.vercel.com": "vercel.com",
+        "mcp.supabase.com": "supabase.com",
+        "mcp.atlassian.com": "atlassian.com",
+        "www.atlassian.com": "atlassian.com",
+        "mcp.ticktick.com": "ticktick.com",
+        "mcp.uber.com": "uber.com",
+        "www.uber.com": "uber.com",
+        "mcp.spotify.com": "open.spotify.com",
+        "mcp.githubcopilot.com": "github.com",
+        "api.githubcopilot.com": "github.com",
+        "www.microsoft365.com": "microsoft365.com",
+        "www.dropbox.com": "dropbox.com",
+        "www.box.com": "box.com",
+        "www.hubspot.com": "hubspot.com",
+        "www.salesforce.com": "salesforce.com",
+        "www.canva.com": "canva.com",
+        "www.intercom.com": "intercom.com",
+        "www.zendesk.com": "zendesk.com",
+        "www.datadoghq.com": "datadoghq.com",
+        "www.postman.com": "postman.com",
+        "www.raycast.com": "raycast.com",
+        "www.paypal.com": "paypal.com",
+        "www.shopify.com": "shopify.com",
+    ]
+
+    /// True ONLY for a pinned HTTPS Google favicon URL targeting an exact domain in `approvedFaviconDomains`.
+    nonisolated static func isFaviconWeb(_ logo: String) -> Bool {
+        guard let parts = URLComponents(string: logo),
+              parts.scheme == "https",
+              parts.host == faviconHost,
+              parts.path == faviconPath,
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.fragment == nil,
+              let items = parts.queryItems, items.count == 2 else { return false }
+        let dict = Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } }, uniquingKeysWith: { _, _ in "" })
+        guard let domain = dict["domain"], let size = dict["sz"],
+              size == "128" || size == "64",
+              domain == domain.lowercased(),
+              approvedFaviconDomains.contains(domain),
+              LinkSafety.parseAddress(domain) == nil, LinkSafety.refusal(forHost: domain) == nil else { return false }
+        return true
+    }
+
+    /// Builds a pinned live favicon URL ONLY for an exact domain in `approvedFaviconDomains`.
+    nonisolated static func faviconLogo(forDomain domain: String) -> String? {
+        let lower = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let canonical = hostToFaviconDomain[lower] ?? lower
+        guard approvedFaviconDomains.contains(canonical),
+              LinkSafety.parseAddress(canonical) == nil, LinkSafety.refusal(forHost: canonical) == nil else { return nil }
+        var parts = URLComponents()
+        parts.scheme = "https"
+        parts.host = faviconHost
+        parts.path = faviconPath
+        parts.queryItems = [
+            URLQueryItem(name: "domain", value: canonical),
+            URLQueryItem(name: "sz", value: "128"),
+        ]
+        return parts.url?.absoluteString
+    }
+
+    /// Builds a pinned live favicon URL for an exact known public connector name, or `nil`.
+    nonisolated static func faviconLogo(forName name: String) -> String? {
+        let key = normalizedName(name)
+        guard let domain = nameToFaviconDomain[key] else { return nil }
+        return faviconLogo(forDomain: domain)
+    }
+
+    /// Builds a pinned live favicon URL for an exact allowlisted HTTPS homepage URL, or `nil`.
+    nonisolated static func faviconLogo(forHomepage url: URL?) -> String? {
+        guard let url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              let host = parts.host?.lowercased() else { return nil }
+        return faviconLogo(forDomain: host)
+    }
+
+    /// Builds a pinned live favicon URL for an exact allowlisted remote HTTPS MCP endpoint URL, or `nil`.
+    nonisolated static func faviconLogo(forServerTarget target: String, isRemote: Bool) -> String? {
+        guard isRemote else { return nil }
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parts = URLComponents(string: trimmed),
+              parts.scheme?.lowercased() == "https",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              let host = parts.host?.lowercased(),
+              approvedServerHosts.contains(host) else { return nil }
+        return faviconLogo(forDomain: host)
+    }
+
     // MARK: Marketplace name matching and server provenance gating
 
     private nonisolated static let affixWords: Set<String> = ["mcp", "server", "connector", "plugin", "integration"]
@@ -90,6 +295,7 @@ enum ProjectPluginIcons {
         "mcp.githubcopilot.com",
         "api.githubcopilot.com",
         "gmail.mcp.claude.com",
+        "gmailmcp.googleapis.com",
         "drive.mcp.claude.com",
         "calendar.mcp.claude.com",
         "docs.mcp.claude.com",
@@ -168,13 +374,17 @@ enum ProjectPluginIcons {
         return words.joined(separator: " ")
     }
 
-    /// True only when a server may fetch a remote marketplace web logo: account connectors, or remote HTTPS endpoints
-    /// whose **exact** hostname is in `approvedServerHosts` (no userinfo, no explicit port, never wildcard subdomains).
-    /// Local stdio commands and custom/private/unverified endpoints return `false`.
+    /// True only when a server may use remote marketplace/favicon web logos:
+    /// - Must be remote (`isRemote == true`).
+    /// - For `scope == .account`: allows either an empty target placeholder or an HTTPS endpoint whose **exact**
+    ///   hostname is in `approvedServerHosts` (no userinfo, no explicit port). Non-empty unapproved/private/HTTP
+    ///   targets are rejected even when the server name starts with `claude.ai `.
+    /// - For other scopes: requires an HTTPS endpoint whose **exact** hostname is in `approvedServerHosts`.
+    /// Local stdio commands and custom/private/unverified endpoints always return `false`.
     nonisolated static func mayFetchWebLogo(forServerTarget target: String, isRemote: Bool, scope: AgentToolsScope) -> Bool {
-        if scope == .account { return true }
         guard isRemote else { return false }
         let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        if scope == .account, trimmed.isEmpty { return true }
         guard let parts = URLComponents(string: trimmed), parts.scheme?.lowercased() == "https",
               parts.user == nil, parts.password == nil, parts.port == nil,
               let host = parts.host?.lowercased(),
@@ -182,12 +392,12 @@ enum ProjectPluginIcons {
         return approvedServerHosts.contains(host)
     }
 
-    /// Returns `logo` only if it is a file on this Mac or the caller is allowed to fetch a remote marketplace logo.
+    /// Returns `logo` only if it is a file on this Mac or a permitted marketplace / allowlisted favicon web URL.
     /// Web logos are omitted entirely for disallowed rows so a retained face or remote key can never fetch after LRU/disk eviction.
     static func permittedLogo(_ logo: String?, allowWebFetch: Bool) -> String? {
         guard let logo else { return nil }
         if isFile(logo) { return logo }
-        guard isWeb(logo), allowWebFetch else { return nil }
+        guard isWeb(logo) || isFaviconWeb(logo), allowWebFetch else { return nil }
         return logo
     }
 
@@ -230,7 +440,7 @@ enum ProjectPluginIcons {
 
     private static func load(_ logo: String) {
         pruneMissing()
-        guard isFile(logo) || isWeb(logo), !loading.contains(logo), missing[logo] == nil else { return }
+        guard isFile(logo) || isWeb(logo) || isFaviconWeb(logo), !loading.contains(logo), missing[logo] == nil else { return }
         loading.insert(logo)
         Task { @MainActor in
             let icon = await read(logo)
@@ -247,34 +457,37 @@ enum ProjectPluginIcons {
     }
 
     private static func read(_ logo: String) async -> Icon? {
-        guard isWeb(logo) else {
+        let isFavicon = isFaviconWeb(logo)
+        guard isWeb(logo) || isFavicon else {
             return await AgentToolsFiles.offMain {
                 let url = URL(fileURLWithPath: logo)
                 guard let size = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), size.isRegularFile == true, size.fileSize ?? .max <= maxBytes else { return nil }
-                return (try? Data(contentsOf: url)).flatMap(made)
+                return (try? Data(contentsOf: url)).flatMap { made($0, allowSVG: true) }
             }
         }
+        let allowSVG = !isFavicon
         let file = await AgentToolsFiles.offMain { cacheFile(logo) }
-        if let file, let icon = await AgentToolsFiles.offMain({ readCachedIcon(from: file) }) { return icon }
+        if let file, let icon = await AgentToolsFiles.offMain({ readCachedIcon(from: file, allowSVG: allowSVG) }) { return icon }
         guard let url = URL(string: logo), let data = try? await fetch(url) else { return nil }
         return await AgentToolsFiles.offMain {
-            guard let icon = made(data) else { return nil }
+            guard let icon = made(data, allowSVG: allowSVG) else { return nil }
             if let file {
-                writeCachedIcon(data, to: file)
+                writeCachedIcon(data, to: file, allowSVG: allowSVG)
             }
             return icon
         }
     }
 
-    /// Reads a cached marketplace icon from `file`, dropping expired entries and renewing recency on valid hits.
-    nonisolated static func readCachedIcon(from file: URL, maxAge: TimeInterval = maxDiskAge, now: Date = Date()) -> Icon? {
+    /// Reads a cached marketplace or favicon icon from `file`, dropping expired entries and renewing recency on valid hits.
+    /// Pass `allowSVG: false` for favicons so cached bytes are restricted to the bounded ImageIO raster decoder.
+    nonisolated static func readCachedIcon(from file: URL, maxAge: TimeInterval = maxDiskAge, now: Date = Date(), allowSVG: Bool = true) -> Icon? {
         guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .contentModificationDateKey]),
               values.isRegularFile == true, (values.fileSize ?? .max) <= maxBytes else { return nil }
         if let modified = values.contentModificationDate, now.timeIntervalSince(modified) > maxAge {
             try? FileManager.default.removeItem(at: file)
             return nil
         }
-        guard let data = try? Data(contentsOf: file), let icon = made(data) else { return nil }
+        guard let data = try? Data(contentsOf: file), let icon = made(data, allowSVG: allowSVG) else { return nil }
         try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
         return icon
     }
@@ -282,8 +495,8 @@ enum ProjectPluginIcons {
     /// Writes validated icon bytes atomically to `file` and enforces aggregate disk cache budgets.
     @discardableResult
     nonisolated static func writeCachedIcon(_ data: Data, to file: URL, maxFiles: Int = maxDiskFiles, maxTotalBytes: Int = maxDiskBytes,
-                                            maxAge: TimeInterval = maxDiskAge, now: Date = Date()) -> Bool {
-        guard data.count <= maxBytes, made(data) != nil else { return false }
+                                            maxAge: TimeInterval = maxDiskAge, now: Date = Date(), allowSVG: Bool = true) -> Bool {
+        guard data.count <= maxBytes, made(data, allowSVG: allowSVG) != nil else { return false }
         let dir = file.deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -326,10 +539,329 @@ enum ProjectPluginIcons {
         }
     }
 
+    /// True only when a connected peer IP literal classifies strictly as `.publicAddress` (never loopback/private/link-local/etc.).
+    nonisolated static func isPublicPeerAddress(_ address: String) -> Bool {
+        let trimmed = address.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        guard let parsed = LinkSafety.parseAddress(trimmed) else { return false }
+        return LinkSafety.classify(parsed) == .publicAddress
+    }
+
+    /// True only when a favicon request or redirect hop uses HTTPS on an exact host in `faviconRedirectHosts`,
+    /// with no userinfo, no explicit port, and passing `LinkSafety` and `FilterListManager.isAllowedURL`.
+    nonisolated static func isPermittedFaviconRedirect(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil, url.port == nil,
+              let host = url.host?.lowercased(),
+              faviconRedirectHosts.contains(host),
+              LinkSafety.parseAddress(host) == nil, LinkSafety.refusal(forHost: host) == nil,
+              FilterListManager.isAllowedURL(url, allowLoopbackHTTP: false) else { return false }
+        return true
+    }
+
+    /// Converts a validated `LinkSafety.Address` into an `NWEndpoint.Host` IP literal so `NWConnection` never performs a second DNS lookup.
+    nonisolated static func endpointHost(for address: LinkSafety.Address) -> NWEndpoint.Host? {
+        switch address {
+        case .v4(let value):
+            var big = value.bigEndian
+            return withUnsafeBytes(of: &big) { raw in
+                IPv4Address(Data(raw)).map(NWEndpoint.Host.ipv4)
+            }
+        case .v6(let bytes):
+            guard bytes.count == 16 else { return nil }
+            return IPv6Address(Data(bytes)).map(NWEndpoint.Host.ipv6)
+        }
+    }
+
+    /// Resolves `url`'s exact allowlisted host and verifies EVERY returned address is strictly `.publicAddress`,
+    /// returning the hostname (for TLS SNI + X.509 verification) and the IP literal `NWConnection` must connect to directly.
+    nonisolated static func validatedPublicHost(for url: URL) -> (hostname: String, endpointHost: NWEndpoint.Host)? {
+        guard isPermittedFaviconRedirect(url),
+              let host = url.host?.lowercased(),
+              let addresses = LinkSafety.resolve(host), !addresses.isEmpty else { return nil }
+        for address in addresses {
+            guard LinkSafety.classify(address) == .publicAddress else { return nil }
+        }
+        guard let target = endpointHost(for: addresses[0]) else { return nil }
+        return (host, target)
+    }
+
+    /// Resolves `host` off the main actor and returns true only when every address is strictly `.publicAddress`.
+    nonisolated static func resolvesToPublicFaviconHost(_ url: URL) -> Bool {
+        validatedPublicHost(for: url) != nil
+    }
+
+    /// Cookie-free, HTTPS-only favicon fetcher built on `NWConnection` bound directly to the validated public IP literal
+    /// (zero second DNS lookup, closing the DNS-rebinding window) while preserving TLS SNI and X.509 hostname verification
+    /// for the exact allowlisted hostname. Also requires positive `currentPath?.remoteEndpoint` public-IP evidence before
+    /// sending any HTTP bytes, enforces a strict pre-append streaming byte cap, and rejects cookies, redirects off
+    /// `faviconRedirectHosts`, and >3 hops.
+    nonisolated final class PinnedIconFetcher: @unchecked Sendable {
+        enum HTTPParseResult: Equatable {
+            case ok(Data)
+            case redirect(URL)
+        }
+
+        static let maxHeaderBytes = 16 * 1024
+        static let chunkedOverheadAllowance = 32 * 1024
+        private static let queue = DispatchQueue(label: "aere.pluginIcons.pinnedFetch", qos: .utility)
+
+        private let limit: Int
+        private let maxRedirects: Int
+        private let lock = NSLock()
+        private var data = Data()
+        private var failure: Error?
+
+        init(limit: Int, maxRedirects: Int = 3) {
+            self.limit = limit
+            self.maxRedirects = maxRedirects
+        }
+
+        var bufferedByteCountForTests: Int { lock.withLock { data.count } }
+        var hasFailedForTests: Bool { lock.withLock { failure != nil } }
+
+        /// Appends `chunk` only if no prior error occurred and `data.count + chunk.count <= limit` (checked before appending).
+        @discardableResult
+        func appendChunk(_ chunk: Data) -> Bool {
+            lock.withLock {
+                if failure != nil { return false }
+                if chunk.count > limit - data.count {
+                    failure = URLError(.dataLengthExceedsMaximum)
+                    data.removeAll(keepingCapacity: false)
+                    return false
+                }
+                data.append(chunk)
+                return true
+            }
+        }
+
+        /// Rejects empty or non-public peer address lists and clears buffered data on failure.
+        func recordPeerAddresses(_ addresses: [String]) -> Bool {
+            lock.withLock {
+                guard failure == nil, !addresses.isEmpty else {
+                    if failure == nil { failure = URLError(.badURL) }
+                    data.removeAll(keepingCapacity: false)
+                    return false
+                }
+                for address in addresses where !ProjectPluginIcons.isPublicPeerAddress(address) {
+                    failure = URLError(.badURL)
+                    data.removeAll(keepingCapacity: false)
+                    return false
+                }
+                return true
+            }
+        }
+
+        private static func hasControlCharacter(_ string: String) -> Bool {
+            string.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+        }
+
+        static func buildHTTPRequest(for url: URL, hostname: String) -> Data? {
+            guard !hasControlCharacter(hostname),
+                  let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+            let path = parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath
+            let target = parts.percentEncodedQuery.map { "\(path)?\($0)" } ?? path
+            guard !hasControlCharacter(target), target.hasPrefix("/") else { return nil }
+            let request = "GET \(target) HTTP/1.1\r\n"
+                + "Host: \(hostname)\r\n"
+                + "Connection: close\r\n"
+                + "User-Agent: AereBrowser\r\n"
+                + "Accept: image/png,image/webp,image/x-icon,image/*;q=0.8\r\n\r\n"
+            return Data(request.utf8)
+        }
+
+        /// Parses an HTTP/1.0 or HTTP/1.1 response strictly enforcing `maxHeaderBytes` and body `limit` before appending.
+        static func parseHTTPResponse(_ raw: Data, baseURL: URL, limit: Int) -> Result<HTTPParseResult, URLError> {
+            let separator = Data([0x0D, 0x0A, 0x0D, 0x0A])
+            guard let headerRange = raw.range(of: separator),
+                  headerRange.lowerBound <= maxHeaderBytes else {
+                return .failure(URLError(.badServerResponse))
+            }
+            let headerText = String(decoding: raw[..<headerRange.lowerBound], as: UTF8.self)
+            let lines = headerText.components(separatedBy: "\r\n")
+            guard let statusLine = lines.first else { return .failure(URLError(.badServerResponse)) }
+            let statusParts = statusLine.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+            guard statusParts.count >= 2,
+                  statusParts[0] == "HTTP/1.1" || statusParts[0] == "HTTP/1.0",
+                  let statusCode = Int(statusParts[1]) else {
+                return .failure(URLError(.badServerResponse))
+            }
+            var headers: [String: String] = [:]
+            var contentLength: Int?
+            for line in lines.dropFirst() {
+                guard let colon = line.firstIndex(of: ":") else { return .failure(URLError(.badServerResponse)) }
+                let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                if key == "content-length" {
+                    guard let parsed = Int(value), parsed >= 0, parsed <= limit else { return .failure(URLError(.dataLengthExceedsMaximum)) }
+                    if let existing = contentLength, existing != parsed { return .failure(URLError(.badServerResponse)) }
+                    contentLength = parsed
+                }
+                headers[key] = value
+            }
+            if [301, 302, 303, 307, 308].contains(statusCode) {
+                guard let location = headers["location"], !location.isEmpty, !hasControlCharacter(location),
+                      let next = URL(string: location, relativeTo: baseURL)?.absoluteURL else {
+                    return .failure(URLError(.badURL))
+                }
+                return .success(.redirect(next))
+            }
+            guard statusCode == 200 else { return .failure(URLError(.badServerResponse)) }
+            let rawBody = raw[headerRange.upperBound...]
+            if let encoding = headers["transfer-encoding"]?.lowercased() {
+                guard encoding == "chunked" else { return .failure(URLError(.cannotDecodeContentData)) }
+                guard let decoded = decodeChunked(Data(rawBody), limit: limit) else { return .failure(URLError(.dataLengthExceedsMaximum)) }
+                guard !decoded.isEmpty else { return .failure(URLError(.badServerResponse)) }
+                return .success(.ok(decoded))
+            }
+            if let contentLength, rawBody.count != contentLength { return .failure(URLError(.badServerResponse)) }
+            guard rawBody.count <= limit else { return .failure(URLError(.dataLengthExceedsMaximum)) }
+            guard !rawBody.isEmpty else { return .failure(URLError(.badServerResponse)) }
+            return .success(.ok(Data(rawBody)))
+        }
+
+        private static func decodeChunked(_ input: Data, limit: Int) -> Data? {
+            var output = Data()
+            var index = input.startIndex
+            let crlf = Data([0x0D, 0x0A])
+            while index < input.endIndex {
+                guard let lineEnd = input[index...].range(of: crlf) else { return nil }
+                let sizeToken = String(decoding: input[index..<lineEnd.lowerBound], as: UTF8.self)
+                    .split(separator: ";", maxSplits: 1)[0]
+                    .trimmingCharacters(in: .whitespaces)
+                guard let chunkSize = Int(sizeToken, radix: 16), chunkSize >= 0 else { return nil }
+                index = lineEnd.upperBound
+                if chunkSize == 0 { return output }
+                guard chunkSize <= limit - output.count,
+                      input.endIndex - index >= chunkSize + 2 else { return nil }
+                let chunkEnd = input.index(index, offsetBy: chunkSize)
+                guard input[chunkEnd] == 0x0D, input[input.index(after: chunkEnd)] == 0x0A else { return nil }
+                output.append(input[index..<chunkEnd])
+                index = input.index(chunkEnd, offsetBy: 2)
+            }
+            return nil
+        }
+
+        func fetch(url initialURL: URL) async throws -> Data {
+            var currentURL = initialURL
+            for hop in 0...maxRedirects {
+                let target = currentURL
+                guard let resolved = await AgentToolsFiles.offMain({ ProjectPluginIcons.validatedPublicHost(for: target) }) else {
+                    throw URLError(.badURL)
+                }
+                guard let requestBytes = Self.buildHTTPRequest(for: target, hostname: resolved.hostname) else {
+                    throw URLError(.unsupportedURL)
+                }
+                let rawResponse = try await performHop(endpointHost: resolved.endpointHost, hostname: resolved.hostname, requestBytes: requestBytes)
+                switch Self.parseHTTPResponse(rawResponse, baseURL: target, limit: limit) {
+                case .success(.ok(let body)):
+                    return body
+                case .success(.redirect(let nextURL)):
+                    guard hop < maxRedirects, ProjectPluginIcons.isPermittedFaviconRedirect(nextURL) else {
+                        throw URLError(.badURL)
+                    }
+                    currentURL = nextURL
+                case .failure(let error):
+                    throw error
+                }
+            }
+            throw URLError(.httpTooManyRedirects)
+        }
+
+        private func performHop(endpointHost: NWEndpoint.Host, hostname: String, requestBytes: Data) async throws -> Data {
+            let maxRawBytes = Self.maxHeaderBytes + limit + Self.chunkedOverheadAllowance
+            let tls = NWProtocolTLS.Options()
+            sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, hostname)
+            sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+            let tcp = NWProtocolTCP.Options()
+            tcp.connectionTimeout = 8
+            let params = NWParameters(tls: tls, tcp: tcp)
+            let connection = NWConnection(to: .hostPort(host: endpointHost, port: .https), using: params)
+            let hopBuffer = PinnedIconFetcher(limit: maxRawBytes, maxRedirects: 0)
+
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    let doneLock = NSLock()
+                    var finished = false
+                    var timeoutWork: DispatchWorkItem?
+                    func finish(_ result: Result<Data, Error>) {
+                        let shouldResume = doneLock.withLock { () -> Bool in
+                            guard !finished else { return false }
+                            finished = true
+                            return true
+                        }
+                        guard shouldResume else { return }
+                        timeoutWork?.cancel()
+                        connection.cancel()
+                        continuation.resume(with: result)
+                    }
+                    let timer = DispatchWorkItem { finish(.failure(URLError(.timedOut))) }
+                    timeoutWork = timer
+                    Self.queue.asyncAfter(deadline: .now() + 15, execute: timer)
+
+                    func receiveNext() {
+                        connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { content, _, isComplete, error in
+                            if let content, !content.isEmpty {
+                                guard hopBuffer.appendChunk(content) else {
+                                    return finish(.failure(URLError(.dataLengthExceedsMaximum)))
+                                }
+                            }
+                            if let error {
+                                return finish(.failure(error))
+                            }
+                            if isComplete {
+                                let collected = hopBuffer.lock.withLock {
+                                    let out = hopBuffer.data
+                                    hopBuffer.data.removeAll(keepingCapacity: false)
+                                    return out
+                                }
+                                return finish(.success(collected))
+                            }
+                            receiveNext()
+                        }
+                    }
+
+                    connection.stateUpdateHandler = { state in
+                        switch state {
+                        case .ready:
+                            guard case .hostPort(let remoteHost, _) = connection.currentPath?.remoteEndpoint else {
+                                return finish(.failure(URLError(.badURL)))
+                            }
+                            let peer: String? = switch remoteHost {
+                            case .ipv4(let v4): "\(v4)"
+                            case .ipv6(let v6): "\(v6)"
+                            case .name: nil
+                            @unknown default: nil
+                            }
+                            guard let peer, hopBuffer.recordPeerAddresses([peer]) else {
+                                return finish(.failure(URLError(.badURL)))
+                            }
+                            connection.send(content: requestBytes, completion: .contentProcessed { error in
+                                if let error { return finish(.failure(error)) }
+                                receiveNext()
+                            })
+                        case .failed(let error):
+                            finish(.failure(error))
+                        case .cancelled:
+                            finish(.failure(CancellationError()))
+                        default:
+                            break
+                        }
+                    }
+                    connection.start(queue: Self.queue)
+                }
+            } onCancel: {
+                connection.cancel()
+            }
+        }
+    }
+
     private static func fetch(_ url: URL) async throws -> Data {
         if let testFetch { return try await testFetch(url) }
         // (Tests never ask the web, and nothing is fetched while Agents are off.)
         guard !AereLaunchOptions.current.isXCTestHost, AereSettings.shared.agentsEnabled else { throw CancellationError() }
+        if isFaviconWeb(url.absoluteString) {
+            return try await PinnedIconFetcher(limit: SiteIconFetch.maxBytes, maxRedirects: 3).fetch(url: url)
+        }
         return try await ProjectPluginDownload.get(url, limit: maxBytes, staysOnHost: true, tries: 6)
     }
 
@@ -351,12 +883,13 @@ enum ProjectPluginIcons {
     // MARK: Making it small
 
     /// The picture in `data`, no larger than it is ever drawn.
-    nonisolated static func made(_ data: Data) -> Icon? {
+    /// Pass `allowSVG: false` for favicons so untrusted responses and cached bytes stay strictly on the bounded ImageIO raster path.
+    nonisolated static func made(_ data: Data, allowSVG: Bool = true) -> Icon? {
         guard let context = makeContext() else { return nil }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side * 2,
                                         kCGImageSourceCreateThumbnailWithTransform: true]
         if let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0 {
-            guard CGImageSourceGetType(source) as String? == "public.png",
+            guard let type = CGImageSourceGetType(source) as String?, SiteIconFetch.allowedTypes.contains(type),
                   let size = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                   let width = size[kCGImagePropertyPixelWidth] as? Int, let height = size[kCGImagePropertyPixelHeight] as? Int,
                   max(width, height) <= maxPixels,
@@ -364,8 +897,8 @@ enum ProjectPluginIcons {
                   let place = fittedRect(CGSize(width: image.width, height: image.height)) else { return nil }
             context.draw(image, in: place)
         } else {
-            // (Drawings: ImageIO doesn't read them. Nothing else is tried.)
-            guard String(decoding: data.prefix(4096), as: UTF8.self).contains("<svg"), let image = NSImage(data: data), image.isValid,
+            // (Drawings: ImageIO doesn't read them. Never entered for favicons.)
+            guard allowSVG, String(decoding: data.prefix(4096), as: UTF8.self).contains("<svg"), let image = NSImage(data: data), image.isValid,
                   let place = fittedRect(image.size) else { return nil }
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
@@ -478,6 +1011,8 @@ final class ProjectItemPictureView: ScribbleDrawnView {
     enum Face: Equatable {
         case plugin(name: String, logo: String?)
         case glyph(ScribbleGlyph)
+        /// A remote host's icon bytes (or monogram fallback when `image` is nil).
+        case remote(name: String, key: String?, image: NSImage?, isWhole: Bool)
 
         var logo: String? {
             if case .plugin(_, let logo) = self { return logo }
@@ -537,6 +1072,13 @@ final class ProjectItemPictureView: ScribbleDrawnView {
         switch face {
         case .plugin(let name, let logo):
             ProjectPluginPicture.draw(ctx, name, logo: logo, in: tile, dark: dark)
+        case .remote(let name, _, let image, let isWhole):
+            guard ScribblePen.isFiniteRect(tile), tile.width > 0, tile.height > 0 else { break }
+            if let cgImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                ProjectPluginPicture.draw(ctx, image: cgImage, fillsTile: isWhole, in: tile, dark: dark)
+            } else {
+                ProjectPluginPicture.draw(ctx, name, logo: nil, in: tile, dark: dark)
+            }
         case .glyph(let glyph):
             let radius = tile.height * 0.24
             ScribbleFlat.fill(ctx, CGPath(roundedRect: tile, cornerWidth: radius, cornerHeight: radius, transform: nil), .settingsField, dark: dark)
