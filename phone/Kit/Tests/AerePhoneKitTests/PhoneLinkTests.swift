@@ -1136,6 +1136,15 @@ final class PhoneLinkTests: XCTestCase {
         let automatic = RemoteAgentSettings.ProjectDefaults(coordinatorAgent: nil, threadAgent: nil, models: [:])
         XCTAssertEqual(automatic.resolvedAgent(for: "coordinator", fallback: "claude"), "claude")
         XCTAssertEqual(automatic.resolvedAgent(for: "thread", fallback: "claude"), "claude")
+        // Host-resolved automatic Coordinator wins over phone list-order fallback for both roles.
+        let hostAutomatic = RemoteAgentSettings.ProjectDefaults(
+            coordinatorAgent: nil,
+            threadAgent: nil,
+            resolvedCoordinatorAgent: "antigravity",
+            models: [:]
+        )
+        XCTAssertEqual(hostAutomatic.resolvedAgent(for: "coordinator", fallback: "claude"), "antigravity")
+        XCTAssertEqual(hostAutomatic.resolvedAgent(for: "thread", fallback: "claude"), "antigravity")
         page.cancel()
     }
 

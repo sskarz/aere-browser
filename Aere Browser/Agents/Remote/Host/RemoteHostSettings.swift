@@ -16,9 +16,13 @@ enum RemoteHostSettings {
         // One that is signed out offers nothing, but can be given a key.
         let signedOut = AgentPaneAgentKind.allCases.filter { kind in AgentPaneSignInMemory.signedOutInSettings.contains(kind) && !ready.contains { $0.kind == kind.rawValue } }
             .map { RemoteAgent(kind: $0.rawValue, name: AereAgent(kind: $0).displayName, isSignedOut: true) }
+        let resolvedCoordinator = ProjectModels.defaultAgent(for: .coordinator)?.rawValue
+            ?? AgentPaneLastAgent.load().flatMap { last in ready.contains { $0.kind == last.rawValue } ? last.rawValue : nil }
+            ?? ready.first?.kind
         let defaults = RemoteAgentSettings.ProjectDefaults(
             coordinatorAgent: ProjectModels.defaultAgent(for: .coordinator)?.rawValue,
             threadAgent: ProjectModels.defaultAgent(for: .thread)?.rawValue,
+            resolvedCoordinatorAgent: resolvedCoordinator,
             models: ProjectModels.allDefaultPicks(),
             efforts: ProjectModels.allDefaultEfforts()
         )

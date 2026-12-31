@@ -35,16 +35,20 @@ nonisolated public struct RemoteAgentSettings: Codable, Equatable, Sendable {
         /// `RemoteAgent.kind`. Nil: follows the Mac's default.
         public var coordinatorAgent: String?
         public var threadAgent: String?
+        /// Host-resolved automatic Coordinator (`AgentPaneLastAgent` when ready, else first ready agent).
+        /// Nil on older Macs that predate this field.
+        public var resolvedCoordinatorAgent: String?
         /// Keys are `"<role>.<kind>"` (e.g. `"coordinator.claude"`, `"thread.opencode"`). Absent = Automatic / agent's own.
         public var models: [String: String]
         /// Per-role, per-harness, per-model effort defaults: `["coordinator.codex": ["gpt-6": "high"]]`.
         /// Nil on older Macs that predate per-model effort defaults.
         public var efforts: [String: [String: String]]?
 
-        public init(coordinatorAgent: String? = nil, threadAgent: String? = nil, models: [String: String] = [:],
-                    efforts: [String: [String: String]]? = nil) {
+        public init(coordinatorAgent: String? = nil, threadAgent: String? = nil, resolvedCoordinatorAgent: String? = nil,
+                    models: [String: String] = [:], efforts: [String: [String: String]]? = nil) {
             self.coordinatorAgent = coordinatorAgent
             self.threadAgent = threadAgent
+            self.resolvedCoordinatorAgent = resolvedCoordinatorAgent
             self.models = models
             self.efforts = efforts
         }
@@ -54,9 +58,9 @@ nonisolated public struct RemoteAgentSettings: Codable, Equatable, Sendable {
         }
 
         /// Resolves the effective harness for `role`, inheriting the Coordinator's resolved harness when
-        /// Threads is set to "Same as Coordinator" (and falling back to `fallback` when Coordinator is automatic).
+        /// Threads is set to "Same as Coordinator" (using the host's resolved automatic Coordinator when available).
         public func resolvedAgent(for role: String, fallback: String?) -> String? {
-            let coordinator = coordinatorAgent ?? fallback
+            let coordinator = coordinatorAgent ?? resolvedCoordinatorAgent ?? fallback
             return role == "thread" ? (threadAgent ?? coordinator) : coordinator
         }
 

@@ -279,4 +279,65 @@ final class AgentPaneOptionsMemoryUnitTests: XCTestCase {
         XCTAssertTrue(RemoteHostOptions.staleKinds(from: [.opencode], now: base.addingTimeInterval(30)).isEmpty)
         XCTAssertEqual(RemoteHostOptions.staleKinds(from: [.opencode], now: base.addingTimeInterval(65)), [.opencode])
     }
+
+    func testExplicitRequestRequiresPositiveActiveModelMatchAndDefaultsAreModelScoped() {
+        // Empty cached active model ID must NOT satisfy an explicit model request via fallback.
+        let emptyActive = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "", choices: [
+                .init(value: "m-a", name: "Model A"),
+            ]),
+            AgentChatConfigOption(id: "thought_level", name: "Thinking", category: "thought_level", currentValue: "high", choices: [
+                .init(value: "low", name: "Low"),
+                .init(value: "high", name: "High"),
+            ]),
+        ]
+        AgentPaneOptionsMemory.remember(emptyActive, for: .antigravity)
+        XCTAssertNil(AgentPaneOptionsMemory.effortOption(for: .antigravity, model: "m-a"),
+                     "explicit model request requires positive non-empty active model match")
+
+        // Fresh observations (`asDefaults: true`) record confirmed defaults per model ID;
+        // user picks (`asDefaults: false`) never replace confirmed defaults or pair the wrong model.
+        let freshA = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-a", choices: [
+                .init(value: "m-a", name: "Model A"),
+                .init(value: "m-b", name: "Model B"),
+            ]),
+            AgentChatConfigOption(id: "thought_level", name: "Thinking", category: "thought_level", currentValue: "low", choices: [
+                .init(value: "low", name: "Low"),
+                .init(value: "high", name: "High"),
+            ]),
+        ]
+        let pickedB = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-b", choices: [
+                .init(value: "m-a", name: "Model A"),
+                .init(value: "m-b", name: "Model B"),
+            ]),
+            AgentChatConfigOption(id: "thought_level", name: "Thinking", category: "thought_level", currentValue: "max", choices: [
+                .init(value: "medium", name: "Medium"),
+                .init(value: "max", name: "Max"),
+            ]),
+        ]
+        AgentPaneOptionsMemory.remember(freshA, for: .claude, asDefaults: true)
+        AgentPaneOptionsMemory.remember(pickedB, for: .claude, asDefaults: false)
+        XCTAssertEqual(AgentPaneOptionsMemory.confirmedDefaultEffort(for: .claude, model: "m-a"), "low")
+        XCTAssertNil(AgentPaneOptionsMemory.confirmedDefaultEffort(for: .claude, model: "m-b"),
+                     "custom non-default observation must not become confirmed default")
+    }
+
+    func testExplicitSignOutGatesShouldAskAndPersistsAcrossReload() {
+        defer { RemoteHostOptions.resetForTests() }
+        AgentPaneOptionsMemory.clear()
+        RemoteHostOptions.markExplicitSignOut(.codex, true)
+        XCTAssertFalse(RemoteHostOptions.shouldAsk(.codex))
+
+        // Simulate app restart by clearing in-memory cache and reloading from defaults.
+        RemoteHostOptions.reloadExplicitSignOutsForTests()
+        XCTAssertTrue(RemoteHostOptions.explicitlySignedOut.contains(.codex))
+        XCTAssertFalse(RemoteHostOptions.shouldAsk(.codex))
+
+        RemoteHostOptions.markExplicitSignOut(.codex, false)
+        RemoteHostOptions.reloadExplicitSignOutsForTests()
+        XCTAssertFalse(RemoteHostOptions.explicitlySignedOut.contains(.codex))
+        XCTAssertTrue(RemoteHostOptions.shouldAsk(.codex))
+    }
 }

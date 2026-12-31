@@ -363,5 +363,71 @@ extension AgentPaneE2ETests {
         ProjectModels.useEffort(nil, for: .coordinator, .claude, model: "m-b", in: space)
         _ = await waitUntil(timeout: 5) { coordinator.configOptions.first(where: \.isEffort)?.currentValue == "medium" }
         XCTAssertEqual(coordinator.configOptions.first(where: \.isEffort)?.currentValue, "medium")
+
+        // Clearing custom effort during a live model switch carries reset intent through model acknowledgement.
+        ProjectModels.pick("m-a", for: .coordinator, .claude, in: space)
+        ProjectModels.pickEffort("high", for: .coordinator, .claude, model: "m-a", in: space)
+        client.onSetOption = { id, value, opts in
+            if id == "model", value == "m-a" {
+                opts[0].currentValue = "m-a"
+                opts[1] = AgentChatConfigOption(id: "thought_level", name: "Reasoning", category: "thought_level", currentValue: "high", choices: [
+                    .init(value: "low", name: "Low"),
+                    .init(value: "high", name: "High"),
+                ])
+            } else if let idx = opts.firstIndex(where: { $0.id == id }) {
+                opts[idx].currentValue = value
+            }
+        }
+        ProjectModels.pickEffort(nil, for: .coordinator, .claude, model: "m-a", in: space)
+        coordinator.takeProjectModel(clearingEffort: true)
+        _ = await waitUntil(timeout: 5) {
+            self.model(coordinator) == "m-a" && coordinator.configOptions.first(where: \.isEffort)?.currentValue == "low"
+        }
+        XCTAssertEqual(coordinator.configOptions.first(where: \.isEffort)?.currentValue, "low")
+    }
+
+    func testStandaloneStartupAppliesRememberedDisjointEffortAfterModelSwitch() async throws {
+        let rig = paneRig()
+        let modelKey = AgentPaneChat.rememberedKey(.claude, "model")
+        let effortKey = AgentPaneChat.rememberedKey(.claude, "thought_level")
+        AereSettings.shared.defaults.set("m-target", forKey: modelKey)
+        AereSettings.shared.defaults.set("gamma", forKey: effortKey)
+        addTeardownBlock { MainActor.assumeIsolated {
+            AereSettings.shared.defaults.removeObject(forKey: modelKey)
+            AereSettings.shared.defaults.removeObject(forKey: effortKey)
+        } }
+        rig.launcher.optionsByKind[.claude] = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-initial", choices: [
+                .init(value: "m-initial", name: "Initial"),
+                .init(value: "m-target", name: "Target"),
+            ]),
+            AgentChatConfigOption(id: "thought_level", name: "Thinking", category: "thought_level", currentValue: "alpha", choices: [
+                .init(value: "alpha", name: "Alpha"),
+            ]),
+        ]
+        rig.launcher.onClientCreated = { client in
+            client.onSetOption = { id, value, opts in
+                if id == "model", value == "m-target" {
+                    opts = [
+                        AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-target", choices: [
+                            .init(value: "m-initial", name: "Initial"),
+                            .init(value: "m-target", name: "Target"),
+                        ]),
+                        AgentChatConfigOption(id: "thought_level", name: "Thinking", category: "thought_level", currentValue: "delta", choices: [
+                            .init(value: "gamma", name: "Gamma"),
+                            .init(value: "delta", name: "Delta"),
+                        ]),
+                    ]
+                } else if let idx = opts.firstIndex(where: { $0.id == id }) {
+                    opts[idx].currentValue = value
+                }
+            }
+        }
+        let (controller, _) = try paneWindow()
+        let chat = try XCTUnwrap(controller.agentPaneController.startChat(.init(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])))
+        _ = await waitUntil(timeout: 5) {
+            self.model(chat) == "m-target" && chat.configOptions.first(where: \.isEffort)?.currentValue == "gamma"
+        }
+        XCTAssertEqual(chat.configOptions.first(where: \.isEffort)?.currentValue, "gamma")
     }
 }

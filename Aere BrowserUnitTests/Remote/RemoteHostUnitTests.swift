@@ -356,6 +356,19 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertEqual(wiredModel.choices[0].supportedEfforts?.map(\.value), ["low"])
         XCTAssertEqual(wiredModel.choices[0].defaultEffort, "low")
         XCTAssertEqual(wiredModel.choices[1].supportedEfforts, [])
+
+        // Resolved automatic Coordinator round-trips cleanly so phones match host `AgentPaneLastAgent`.
+        let hostDefaults = RemoteAgentSettings.ProjectDefaults(
+            coordinatorAgent: nil,
+            threadAgent: nil,
+            resolvedCoordinatorAgent: "codex",
+            models: [:]
+        )
+        let encodedDefaults = try JSONEncoder().encode(hostDefaults)
+        let decodedDefaults = try JSONDecoder().decode(RemoteAgentSettings.ProjectDefaults.self, from: encodedDefaults)
+        XCTAssertEqual(decodedDefaults.resolvedCoordinatorAgent, "codex")
+        XCTAssertEqual(decodedDefaults.resolvedAgent(for: "coordinator", fallback: "claude"), "codex")
+        XCTAssertEqual(decodedDefaults.resolvedAgent(for: "thread", fallback: "claude"), "codex")
     }
 
     /// The ends of a real connection of this process, as the check reads them from `sshd`.

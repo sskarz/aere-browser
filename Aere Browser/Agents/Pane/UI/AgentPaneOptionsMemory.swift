@@ -24,6 +24,7 @@ enum AgentPaneOptionsMemory {
 
     static func key(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.lastOptions.\(kind.rawValue)" }
     static func modelEffortsKey(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.modelEfforts.\(kind.rawValue)" }
+    static func defaultEffortValuesKey(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.defaultModelEfforts.\(kind.rawValue)" }
     static func fetchedAtKey(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.optionsFetchedAt.\(kind.rawValue)" }
 
     /// How long cached harness options are treated as fresh before a silent background refresh runs
@@ -130,6 +131,11 @@ enum AgentPaneOptionsMemory {
         if let incomingModel, !incomingModel.currentValue.isEmpty,
            incomingModel.choices.first(where: { $0.value == incomingModel.currentValue })?.supportedEfforts == nil {
             if rememberEffort(incomingEffort, for: kind, model: incomingModel.currentValue) { didChangeAny = true }
+            // Only record a harness-reported DEFAULT effort for this model from a fresh session (`asDefaults == true`),
+            // never from a user's custom chat pick.
+            if asDefaults, let incomingEffort, !incomingEffort.currentValue.isEmpty {
+                rememberDefaultEffortValue(incomingEffort.currentValue, for: kind, model: incomingModel.currentValue)
+            }
         }
         if didChangeAny {
             NotificationCenter.default.post(name: didChange, object: kind.rawValue)
@@ -148,6 +154,27 @@ enum AgentPaneOptionsMemory {
         guard let encoded = try? JSONEncoder().encode(map), encoded.count <= maxBytes else { return false }
         defaults.set(encoded, forKey: modelEffortsKey(kind))
         return true
+    }
+
+    private static func rememberDefaultEffortValue(_ value: String, for kind: AgentPaneAgentKind, model: String) {
+        let defaults = AereSettings.shared.defaults
+        var map = (defaults.dictionary(forKey: defaultEffortValuesKey(kind)) as? [String: String]) ?? [:]
+        guard map[model] != value else { return }
+        map[model] = value
+        defaults.set(map, forKey: defaultEffortValuesKey(kind))
+    }
+
+    /// Returns the harness-reported default effort value specifically confirmed for `(kind, model)`
+    /// (from per-model metadata or a fresh `asDefaults: true` observation on that exact model ID), or `nil`.
+    static func confirmedDefaultEffort(for kind: AgentPaneAgentKind, model: String) -> String? {
+        guard !model.isEmpty else { return nil }
+        if let choice = last(for: kind).first(where: \.isModel)?.choices.first(where: { $0.value == model }),
+           let supported = choice.supportedEfforts {
+            guard !supported.isEmpty, let def = choice.defaultEffort, supported.contains(where: { $0.value == def }) else { return nil }
+            return def
+        }
+        let map = AereSettings.shared.defaults.dictionary(forKey: defaultEffortValuesKey(kind)) as? [String: String]
+        return map?[model]
     }
 
     /// Returns the observed ACP per-model effort entry for `(kind, model)`:
@@ -190,10 +217,12 @@ enum AgentPaneOptionsMemory {
             return recorded
         }
 
-        // 3. Fallback to the harness's last live advertised effort option ONLY for the active model itself
-        // (an unobserved different model must return nil until a live probe establishes support).
-        if let resolvedModel, let activeModel = modelOption?.currentValue, !activeModel.isEmpty, resolvedModel != activeModel {
-            return nil
+        // 3. Fallback to the harness's last live advertised effort option ONLY when either no specific model was
+        // requested, or the requested model positively matches a non-empty cached active model ID.
+        if let requested = model, !requested.isEmpty {
+            guard let activeModel = modelOption?.currentValue, !activeModel.isEmpty, requested == activeModel else {
+                return nil
+            }
         }
         guard let baseEffort, !baseEffort.choices.isEmpty else { return nil }
         return baseEffort
@@ -217,9 +246,11 @@ enum AgentPaneOptionsMemory {
         let defaults = AereSettings.shared.defaults
         let hadData = defaults.data(forKey: key(kind)) != nil
             || defaults.data(forKey: modelEffortsKey(kind)) != nil
+            || defaults.dictionary(forKey: defaultEffortValuesKey(kind)) != nil
             || defaults.object(forKey: fetchedAtKey(kind)) != nil
         defaults.removeObject(forKey: key(kind))
         defaults.removeObject(forKey: modelEffortsKey(kind))
+        defaults.removeObject(forKey: defaultEffortValuesKey(kind))
         defaults.removeObject(forKey: fetchedAtKey(kind))
         if hadData { NotificationCenter.default.post(name: didChange, object: kind.rawValue) }
     }
@@ -300,6 +331,7 @@ enum AgentPaneOptionsMemory {
         for kind in AgentPaneAgentKind.allCases {
             AereSettings.shared.defaults.removeObject(forKey: key(kind))
             AereSettings.shared.defaults.removeObject(forKey: modelEffortsKey(kind))
+            AereSettings.shared.defaults.removeObject(forKey: defaultEffortValuesKey(kind))
             AereSettings.shared.defaults.removeObject(forKey: fetchedAtKey(kind))
         }
     }

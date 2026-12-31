@@ -4667,19 +4667,18 @@ final class AgentPaneChat {
             .map { (effortOpt.id, $0) }
     }
 
-    /// Returns the harness-reported default effort for `modelValue` when clearing a custom project effort.
+    /// Returns the harness-reported default effort specifically confirmed for `modelValue` when clearing a custom project effort.
     private func defaultEffortReset(in options: [AgentChatConfigOption], forModel modelValue: String?) -> (id: String, value: String)? {
         guard projectSpaceID != nil, model == nil, let effortOpt = options.first(where: \.isEffort) else { return nil }
         let targetModel = modelValue ?? options.first(where: \.isModel)?.currentValue
+        guard let targetModel, !targetModel.isEmpty else { return nil }
         if let reported = options.first(where: \.isModel)?.choices.first(where: { $0.value == targetModel })?.defaultEffort,
            AgentPaneOptionsMemory.isValid(reported, for: effortOpt) {
             return (effortOpt.id, reported)
         }
-        let cached = AgentPaneOptionsMemory.last(for: choice.kind)
-        if cached.first(where: \.isModel)?.currentValue == targetModel,
-           let cachedDefault = cached.first(where: \.isEffort)?.currentValue,
-           AgentPaneOptionsMemory.isValid(cachedDefault, for: effortOpt) {
-            return (effortOpt.id, cachedDefault)
+        if let confirmed = AgentPaneOptionsMemory.confirmedDefaultEffort(for: choice.kind, model: targetModel),
+           AgentPaneOptionsMemory.isValid(confirmed, for: effortOpt) {
+            return (effortOpt.id, confirmed)
         }
         return nil
     }
@@ -4713,7 +4712,8 @@ final class AgentPaneChat {
                 }
             } else {
                 if beforeFirstList { pendingPicks[ours.id] = nil }  // the box already shows the project's
-                changeOption(ours.id, value: ours.value, keeps: false, onRefusal: onRefusal, reconcileProjectEffort: true)
+                changeOption(ours.id, value: ours.value, keeps: false, onRefusal: onRefusal,
+                             reconcileProjectEffort: true, clearingProjectEffort: shouldResetEffort)
             }
         }
         onChange?(.options)
@@ -4750,7 +4750,7 @@ final class AgentPaneChat {
 
     /// `keeps`: remembered for this agent's next chats (never the permission mode, or a project chat's model).
     private func changeOption(_ id: String, value: String, keeps: Bool, onRefusal: (() -> Void)? = nil,
-                              reconcileProjectEffort: Bool = false) {
+                              reconcileProjectEffort: Bool = false, clearingProjectEffort: Bool = false) {
         let (kind, isInProject) = (choice.kind, projectSpaceID != nil)
         func keep(_ option: AgentChatConfigOption) {
             guard keeps, option.category != "mode", !(option.isModel && isInProject) else { return }
@@ -4810,10 +4810,14 @@ final class AgentPaneChat {
                     self?.configOptions = updated
                     AgentPaneOptionsMemory.remember(updated, for: kind, asDefaults: false, expectedGeneration: self?.optionsGeneration)
                     if let self, reconcileProjectEffort,
-                       updated.first(where: { $0.id == id })?.currentValue == value,
-                       let effort = self.projectEffort(in: updated, forModel: value),
-                       updated.first(where: { $0.id == effort.id })?.currentValue != effort.value {
-                        if let afterEffort = try? await client.setConfigOption(effort.id, value: effort.value), !afterEffort.isEmpty {
+                       updated.first(where: { $0.id == id })?.currentValue == value {
+                        let targetEffort: (id: String, value: String)? =
+                            self.projectEffort(in: updated, forModel: value)
+                            ?? (clearingProjectEffort ? self.defaultEffortReset(in: updated, forModel: value) : nil)
+                        if let effort = targetEffort,
+                           updated.first(where: { $0.id == effort.id })?.currentValue != effort.value,
+                           let afterEffort = try? await client.setConfigOption(effort.id, value: effort.value),
+                           !afterEffort.isEmpty {
                             self.configOptions = afterEffort
                             AgentPaneOptionsMemory.remember(afterEffort, for: kind, asDefaults: false, expectedGeneration: self.optionsGeneration)
                         }
@@ -4881,12 +4885,19 @@ final class AgentPaneChat {
         // Never queue an effort validated only against the initial model alongside a model switch — re-read and validate
         // effort only AFTER the harness confirms the target model.
         let modelOptionID = options.first(where: \.isModel)?.id
-        let effortOptionIDs = Set(options.filter(\.isEffort).map(\.id))
+        let cachedEffortIDs = Set(AgentPaneOptionsMemory.last(for: choice.kind).filter(\.isEffort).map(\.id))
+        let effortOptionIDs = Set(options.filter(\.isEffort).map(\.id)).union(cachedEffortIDs)
         let switchesModel = modelOptionID.map { id in wanted.contains { $0.0 == id } } ?? false
-        var deferredStandaloneEffortValue: String?
+        // Capture standalone effort intent BEFORE initial-model filtering so disjoint choices (or initial models
+        // that advertise no effort option at all) are re-validated only after the target model switch is confirmed.
+        var explicitStandaloneEffortValue: String?
+        var rememberedStandaloneEffortFallback: String?
         if switchesModel {
-            if projectSpaceID == nil, let queued = wanted.first(where: { effortOptionIDs.contains($0.0) }) {
-                deferredStandaloneEffortValue = queued.1
+            if projectSpaceID == nil {
+                explicitStandaloneEffortValue = pendingPicks.first { effortOptionIDs.contains($0.key) }?.value
+                rememberedStandaloneEffortFallback = effortOptionIDs.lazy.compactMap {
+                    AereSettings.shared.defaults.string(forKey: Self.rememberedKey(choice.kind, $0))
+                }.first
             }
             wanted.removeAll { effortOptionIDs.contains($0.0) }
         }
@@ -4938,8 +4949,10 @@ final class AgentPaneChat {
                                     AgentPaneOptionsMemory.remember(afterEffort, for: kind, asDefaults: false, expectedGeneration: self.optionsGeneration)
                                 }
                             }
-                        } else if let desired = deferredStandaloneEffortValue,
-                                  let freshEffort = updated.first(where: \.isEffort),
+                        } else if let freshEffort = updated.first(where: \.isEffort),
+                                  let desired = explicitStandaloneEffortValue
+                                      ?? AereSettings.shared.defaults.string(forKey: Self.rememberedKey(kind, freshEffort.id))
+                                      ?? rememberedStandaloneEffortFallback,
                                   AgentPaneOptionsMemory.isValid(desired, for: freshEffort),
                                   freshEffort.currentValue != desired,
                                   self.pendingPicks[freshEffort.id] == nil {
