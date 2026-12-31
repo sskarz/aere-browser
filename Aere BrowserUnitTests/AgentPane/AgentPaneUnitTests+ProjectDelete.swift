@@ -17,9 +17,9 @@ extension AgentPaneUnitTests {
     func testTheDeleteSheetSaysExactlyWhatGoes() {
         XCTAssertEqual(deleteSummary().deletes, ["The coordinator chat", "3 threads and their chats", "Its reports"])
         XCTAssertEqual(deleteSummary(threads: 1, rules: 1).deletes,
-                       ["The coordinator chat", "1 thread and its chat", "Its reports and the 1 thing threads may do without asking"])
+                       ["The coordinator chat", "1 thread and its chat", "Its reports and the 1 thing agents may do without asking"])
         XCTAssertEqual(deleteSummary(rules: 2, artifacts: (5, 2_400_000)).deletes[2].hasPrefix("5 artifacts ("), true)
-        XCTAssertEqual(deleteSummary(rules: 2).deletes.last, "Its reports and the 2 things threads may do without asking")
+        XCTAssertEqual(deleteSummary(rules: 2).deletes.last, "Its reports and the 2 things agents may do without asking")
         XCTAssertNil(deleteSummary(artifacts: (0, 0)).deletes.first { $0.contains("artifact") }, "no artifacts, no line")
 
         XCTAssertNil(deleteSummary().workingWarning)

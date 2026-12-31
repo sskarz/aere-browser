@@ -96,8 +96,8 @@ enum ProjectDeletion {
             if skills > 0 { lines.append(skills == 1 ? "Its 1 skill" : "Its \(skills) skills") }
             switch allowedRules {
             case 0: lines.append("Its reports")
-            case 1: lines.append("Its reports and the 1 thing threads may do without asking")
-            default: lines.append("Its reports and the \(allowedRules) things threads may do without asking")
+            case 1: lines.append("Its reports and the 1 thing agents may do without asking")
+            default: lines.append("Its reports and the \(allowedRules) things agents may do without asking")
             }
             return lines
         }

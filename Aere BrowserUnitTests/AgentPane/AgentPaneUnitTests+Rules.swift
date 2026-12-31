@@ -436,8 +436,8 @@ extension AgentPaneUnitTests {
             XCTAssertNil(ProjectCoordinator.rule(for: cmdRequest(bad)), bad)
         }
 
-        // Both coordinator and thread honor aere:project and aere:memory even after an agent message,
-        // while coordinator still refuses file/command rules and revoking stops matching immediately.
+        // Both coordinator and thread share all standing rules (aere:project, aere:memory, files, and commands)
+        // equally, while file/command rules still require latestMessageIsThePersons in both.
         let folder = FileManager.default.temporaryDirectory
         let choice = AgentPaneAgentChoice(kind: .antigravity, displayName: "Antigravity", isAvailable: true, unavailableReason: nil, models: [])
         let coordinator = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
@@ -450,11 +450,16 @@ extension AgentPaneUnitTests {
         let statusReq = mcpRequest("update_status", #"{"text":"Working"}"#)
         let memReq = mcpRequest("memory", #"{"command":"view","path":"/memories"}"#)
         let readReq = AgentChatPermissionRequest(id: "r", toolCall: AgentChatToolCall(id: "cr", title: "read", kind: "read", status: .pending, paths: [folder.appendingPathComponent("a.txt").path]),
-                                                 options: [.init(id: "allow", name: "Allow", kind: "allow_once")])
+                                                 options: [.init(id: "allow", name: "Allow", kind: "allow_once"),
+                                                           .init(id: "always", name: "Always allow", kind: "allow_always"),
+                                                           .init(id: "deny", name: "Deny", kind: "reject_once")])
         XCTAssertTrue(ProjectCoordinator.wouldHold(statusReq, in: coordinator))
         XCTAssertTrue(ProjectCoordinator.wouldHold(statusReq, in: thread))
         XCTAssertTrue(ProjectCoordinator.wouldHold(memReq, in: coordinator))
-        XCTAssertFalse(ProjectCoordinator.wouldHold(readReq, in: coordinator))
+        XCTAssertFalse(ProjectCoordinator.wouldHold(readReq, in: coordinator), "no person message yet")
+        coordinator.restoredEntries = [(kind: .user(text: "read it", context: nil), from: nil, note: nil, typed: nil, folds: false)]
+        coordinator.showSavedEntries(drawn: false)
+        XCTAssertTrue(ProjectCoordinator.wouldHold(readReq, in: coordinator), "coordinator and thread share file/command rules")
         XCTAssertNil(ProjectCoordinator.standingAnswer(for: statusReq, in: coordinator))
 
         ProjectCoordinator.allow(ProjectCoordinator.projectToolsRule, in: project)
@@ -463,7 +468,11 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(ProjectCoordinator.standingAnswer(for: statusReq, in: coordinator), "allow")
         XCTAssertEqual(ProjectCoordinator.standingAnswer(for: statusReq, in: thread), "allow")
         XCTAssertEqual(ProjectCoordinator.standingAnswer(for: memReq, in: coordinator), "allow")
-        XCTAssertNil(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator))
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator), "allow")
+        coordinator.restoredEntries = [(kind: .user(text: "note", context: nil), from: "t1", note: nil, typed: nil, folds: false)]
+        coordinator.showSavedEntries(drawn: false)
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator), "file rule still requires latestMessageIsThePersons")
+        ProjectCoordinator.revoke("read", in: project)
 
         ProjectCoordinator.revoke(ProjectCoordinator.projectToolsRule, in: project)
         XCTAssertNil(ProjectCoordinator.standingAnswer(for: statusReq, in: coordinator), "revoking takes effect immediately")
@@ -495,9 +504,14 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(guardedCard.ignoredEarlyPresses, 1)
 
         AgentPanePermissionCard.answerGuardDelay = 0
-        let card = AgentPanePermissionCard(request: statusReq, agentName: "Antigravity", alwaysInProject: "Always allow in this project")
+        let card = AgentPanePermissionCard(request: readReq, agentName: "Antigravity", alwaysInProject: "Always allow in this project")
         var alwaysFired = false
         card.onAlwaysInProject = { alwaysFired = true }
+        let ids = card.buttons.compactMap { $0.button.identifier?.rawValue }
+        XCTAssertTrue(ids.contains("aere.agentPane.permission.allow_once"), "harness Allow once kept")
+        XCTAssertTrue(ids.contains("aere.agentPane.permission.allow_always"), "harness Always allow kept alongside project button")
+        XCTAssertTrue(ids.contains("aere.agentPane.permission.alwaysInProject"), "Always allow in this project exposed")
+        XCTAssertTrue(ids.contains("aere.agentPane.permission.reject_once"), "harness Deny kept")
         let alwaysBtn = card.buttons.first { $0.button.identifier?.rawValue == "aere.agentPane.permission.alwaysInProject" }?.button
         XCTAssertNotNil(alwaysBtn)
         alwaysBtn?.performClick(nil)

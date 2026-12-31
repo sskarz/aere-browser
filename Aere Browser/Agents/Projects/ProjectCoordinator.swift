@@ -610,10 +610,9 @@ enum ProjectCoordinator {
         }
     }
 
-    /// The option a thread's question is answered with on its own, when the person said threads may do that without
+    /// The option a chat's question is answered with on its own, when the person said this project may do that without
     /// asking. (Review) Always the agent's allow-once option, so Aere stays the one gate and taking it back (in
-    /// the project's settings ▸ Allowed) works at once. Nil: the person is asked. Never for the coordinator's
-    /// own questions (those are always asked).
+    /// the project's settings ▸ Allowed) works at once. Nil: the person is asked. Applies to both coordinators and threads.
     static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
         guard !request.isHeld, request.machine == nil, let project = chat.projectSpaceID, let rule = rule(for: request, in: chat),
               allowedKinds(in: project).contains(rule), holds(rule, in: chat) else { return nil }
@@ -621,10 +620,10 @@ enum ProjectCoordinator {
         // Aere thread-update note or a coordinator-assigned task — once the person explicitly grants them, because
         // otherwise every Antigravity coordination call asks. Destructive/cross-boundary calls (`project_setup`,
         // `resolve_thread(stop: true)`, cross-project `message_thread(project:)`, external MCP servers, `goesFurther`)
-        // are excluded in `rule(for:)`; file and command rules stay thread-only and require `latestMessageIsThePersons`.
+        // are excluded in `rule(for:)`; file and command rules require `latestMessageIsThePersons` in both coordinators
+        // and threads.
         if ownToolRules.contains(rule) { return request.options.first { $0.kind == "allow_once" }?.id }
-        guard !chat.isCoordinator else { return nil }
-        // (PR 97 review) A rule holds only while the thread works on the person's own words (its latest message is
+        // (PR 97 review) A rule holds only while the chat works on the person's own words (its latest message is
         // theirs, not an agent's). (SEC-C6) Command rules too, not only kind rules.
         guard chat.latestMessageIsThePersons else { return nil }
         if !rule.hasPrefix("execute:") {
@@ -648,7 +647,6 @@ enum ProjectCoordinator {
         guard !request.isHeld, request.machine == nil, let project = chat.projectSpaceID, let rule = rule(for: request, in: chat),
               request.options.contains(where: { $0.kind == "allow_once" }), holds(rule, in: chat) else { return false }
         if ownToolRules.contains(rule) { return true }
-        guard !chat.isCoordinator else { return false }
         guard whoeverWroteLast || chat.latestMessageIsThePersons else { return false }
         if rule.hasPrefix("execute:") {
             // One that leaves the folder itself would be asked about again the next time.

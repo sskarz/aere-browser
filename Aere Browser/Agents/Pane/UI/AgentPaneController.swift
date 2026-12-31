@@ -2602,9 +2602,7 @@ final class AgentPaneController {
             }
             card = asked
         } else {
-            let offersAlways = chat.projectSpaceID != nil
-                && ProjectCoordinator.wouldHold(request, in: chat)
-                && !request.options.contains(where: { $0.kind == "allow_always" })
+            let offersAlways = chat.projectSpaceID != nil && ProjectCoordinator.wouldHold(request, in: chat)
             card = AgentPanePermissionCard(request: request, agentName: chat.choice.displayName, cwd: chat.sessionWorkingFolder,
                                            alwaysInProject: offersAlways ? "Always allow in this project" : nil)
             card.planView?.markdown.onOpenLink = { [weak self] url in self?.openLink(url) }
