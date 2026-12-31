@@ -514,32 +514,46 @@ final class ProjectLoopFuseUnitTests: AereUnitTestCase {
         let retryReason = latchPair(t1, t2)
         ProjectInbox.noteMessageFuseTripped(retryReason, pair: [t1.projectKey, t2.projectKey], in: project.id)
         let retriedOK = await waitUntil(timeout: 2) { ProjectInbox.lastLoopPhoneDelivered[self.project.id] == true }
-        XCTAssertTrue(retriedOK)
+        guard retriedOK else { return XCTFail("Expected phone alert retry to succeed") }
         XCTAssertEqual(stub.sentCount, 2, "must retry once after initial failure")
         let afterRetry = await waitUntil(timeout: 1) { ProjectInbox.trackedAlertCountsForTests(in: self.project.id).tasks == 0 }
-        XCTAssertTrue(afterRetry, "completed task handle must remove itself")
+        guard afterRetry else { return XCTFail("Expected completed task handle to remove itself") }
 
-        // 2. Deterministic queue-entry signal: delete latched pair while its phone alert waits in queue.
+        // 2. Bounded queue-entry wait + latch that remembers an early release: delete latched pair while its phone alert waits.
+        @MainActor final class QueueGate {
+            private var isOpen = false
+            private var waiters: [CheckedContinuation<Void, Never>] = []
+            func wait() async {
+                guard !isOpen else { return }
+                await withCheckedContinuation { waiters.append($0) }
+            }
+            func open() {
+                guard !isOpen else { return }
+                isOpen = true
+                let pending = waiters
+                waiters.removeAll()
+                pending.forEach { $0.resume() }
+            }
+        }
         ProjectMessageGuard.personWrote(in: project.id)
         stub.sentCount = 0
         stub.sendResults = [true]
-        var releaseGate: CheckedContinuation<Void, Never>?
-        var queueEntered: CheckedContinuation<Void, Never>?
-        RemoteHostAlerts.shared.onQueueEnteredForTests = {
-            queueEntered?.resume()
-            queueEntered = nil
-        }
-        let gate = Task<Void, Never> {
-            await withCheckedContinuation { continuation in releaseGate = continuation }
-        }
+        let gateState = QueueGate()
+        defer { gateState.open() }
+        var enteredQueue = false
+        RemoteHostAlerts.shared.onQueueEnteredForTests = { enteredQueue = true }
+        let gate = Task<Void, Never> { await gateState.wait() }
         RemoteHostAlerts.shared.enqueueWorkForTests(gate)
         let deleteReason = latchPair(t1, t2)
-        await withCheckedContinuation { continuation in
-            queueEntered = continuation
-            ProjectInbox.noteMessageFuseTripped(deleteReason, pair: [t1.projectKey, t2.projectKey], in: project.id)
+        ProjectInbox.noteMessageFuseTripped(deleteReason, pair: [t1.projectKey, t2.projectKey], in: project.id)
+        let didEnterQueue = await waitUntil(timeout: 2) { enteredQueue }
+        guard didEnterQueue else {
+            gateState.open()
+            await RemoteHostAlerts.shared.settled()
+            return XCTFail("Expected phone alert task to enter the RemoteHostAlerts queue")
         }
         ProjectInbox.forget(thread: t1.projectKey, label: "t1", in: project.id)
-        releaseGate?.resume()
+        gateState.open()
         await RemoteHostAlerts.shared.settled()
         let afterDelete = ProjectInbox.trackedAlertCountsForTests(in: project.id)
         XCTAssertEqual(afterDelete.tripKeys, 0)
