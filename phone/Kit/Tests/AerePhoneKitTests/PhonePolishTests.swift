@@ -9,7 +9,7 @@ import UserNotifications
 #endif
 
 final class PhonePolishTests: XCTestCase {
-    private let chat = UUID(), project = UUID()
+    private let chat = UUID(), project = UUID(), otherProject = UUID()
 
     @MainActor private func makeMacs(_ mac: FakeMac, alerts: Bool = true) throws -> PhoneMacs {
         let keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey()
@@ -32,17 +32,42 @@ final class PhonePolishTests: XCTestCase {
     private func makeAlert(
         _ mac: FakeMac,
         title: String = "Claude Code needs your approval",
-        line: String = "It wants to run a command in \u{201C}Site\u{201D}.",
+        line: String = "It wants to do something in \u{201C}Site\u{201D}.",
         project: UUID? = nil,
         chat: UUID? = nil,
         ask: String? = "perm-1",
-        deny: String? = "no"
+        deny: String? = "no",
+        quickAllow: Bool? = true,
+        isTruncated: Bool? = false
     ) -> PhoneAlert {
         PhoneAlert(
-            RemoteAlert(title: title, line: line, project: project ?? self.project, chat: chat ?? self.chat, ask: ask, deny: deny),
+            RemoteAlert(
+                title: title,
+                line: line,
+                project: project ?? self.project,
+                chat: chat ?? self.chat,
+                ask: ask,
+                deny: deny,
+                quickAllow: quickAllow,
+                isTruncated: isTruncated
+            ),
             key: mac.identity.alertKey(for: "phone").name,
             id: "alert-1"
         )
+    }
+
+    /// Context-free non-action approval eligible for `Allow Once` (no command, diff, path, input, or detail omitted from notification).
+    private func makeContextFreeAsk(
+        id: String = "perm-1",
+        title: String = "Confirm step",
+        options: [RemoteAsk.Option] = [
+            .init(id: "always", name: "Always allow", kind: "allow_always"),
+            .init(id: "once", name: "Allow once", kind: "allow_once"),
+            .init(id: "no", name: "Don\u{2019}t allow", kind: "reject_once"),
+        ]
+    ) -> RemoteAsk {
+        let tool = RemoteTool(id: "tool-1", title: title, kind: "other", status: "pending")
+        return RemoteAsk(id: id, tool: tool, options: options)
     }
 
     private func makeExecuteAsk(
@@ -59,9 +84,13 @@ final class PhonePolishTests: XCTestCase {
         return RemoteAsk(id: id, tool: tool, options: options)
     }
 
-    private func makeChat(with ask: RemoteAsk?) -> RemoteChat {
+    private func makeChat(project: UUID? = nil, with ask: RemoteAsk?) -> RemoteChat {
         let state = RemoteChatState(title: "Grid", agent: "claude", agentName: "Claude Code", status: ask == nil ? "ready" : "needsYou", ask: ask)
-        return RemoteChat(id: chat, project: project, revision: 1, state: state, entries: [])
+        return RemoteChat(id: chat, project: project ?? self.project, revision: 1, state: state, entries: [])
+    }
+
+    private func sentAnswers(in mac: FakeMac) -> [RemoteRequest] {
+        mac.requests.filter { if case .answer = $0 { true } else { false } }
     }
 
     // MARK: - Notification Allow Once
@@ -89,41 +118,55 @@ final class PhonePolishTests: XCTestCase {
         XCTAssertTrue(plain?.actions.isEmpty == true)
     }
 
-    func testFillAssignsCategoryBasedOnQuickAllowEligibility() {
+    func testFillAssignsCategoryBasedOnExplicitHostFlags() {
         let mac = FakeMac()
-        let standard = UNMutableNotificationContent()
-        PhoneAlertNote.fill(standard, with: makeAlert(mac))
-        XCTAssertEqual(standard.categoryIdentifier, PhoneAlertNote.permission)
 
-        let plan = UNMutableNotificationContent()
-        PhoneAlertNote.fill(plan, with: makeAlert(mac, title: "Claude Code has a plan for you", line: "Read it in \u{201C}Site\u{201D}."))
-        XCTAssertEqual(plan.categoryIdentifier, PhoneAlertNote.permissionReview)
+        let eligible = UNMutableNotificationContent()
+        PhoneAlertNote.fill(eligible, with: makeAlert(mac, quickAllow: true, isTruncated: false))
+        XCTAssertEqual(eligible.categoryIdentifier, PhoneAlertNote.permission)
+
+        let legacyHost = UNMutableNotificationContent()
+        PhoneAlertNote.fill(legacyHost, with: makeAlert(mac, quickAllow: nil, isTruncated: nil))
+        XCTAssertEqual(legacyHost.categoryIdentifier, PhoneAlertNote.permissionReview)
+
+        let ineligible = UNMutableNotificationContent()
+        PhoneAlertNote.fill(ineligible, with: makeAlert(mac, quickAllow: false, isTruncated: false))
+        XCTAssertEqual(ineligible.categoryIdentifier, PhoneAlertNote.permissionReview)
+
+        let truncated = UNMutableNotificationContent()
+        PhoneAlertNote.fill(truncated, with: makeAlert(mac, quickAllow: true, isTruncated: true))
+        XCTAssertEqual(truncated.categoryIdentifier, PhoneAlertNote.permissionReview)
 
         let question = UNMutableNotificationContent()
-        PhoneAlertNote.fill(question, with: makeAlert(mac, title: "Claude Code has a question", line: "\u{201C}Which?\u{201D}", deny: nil))
+        PhoneAlertNote.fill(question, with: makeAlert(mac, title: "Claude Code has a question", line: "\u{201C}Which?\u{201D}", deny: nil, quickAllow: false, isTruncated: false))
         XCTAssertEqual(question.categoryIdentifier, PhoneAlertNote.plain)
     }
     #endif
 
-    func testAllowsQuickAllowPreflightFiltersRiskyAndTruncatedAlerts() {
-        let standard = RemoteAlert(title: "Claude Code needs your approval", line: "It wants to run a command in \u{201C}Site\u{201D}.", project: project, chat: chat, ask: "perm-1", deny: "no")
-        XCTAssertTrue(PhoneAlertNote.allowsQuickAllow(standard))
-        XCTAssertEqual(PhoneAlertNote.categoryIdentifier(for: standard), PhoneAlertNote.permission)
+    func testAllowsQuickAllowRequiresExplicitHostEligibilityAndNoTruncation() {
+        let eligible = RemoteAlert(
+            title: "Claude Code needs your approval",
+            line: "It wants to confirm a step.",
+            project: project,
+            chat: chat,
+            ask: "perm-1",
+            deny: "no",
+            quickAllow: true,
+            isTruncated: false
+        )
+        XCTAssertTrue(PhoneAlertNote.allowsQuickAllow(eligible))
+        XCTAssertEqual(PhoneAlertNote.categoryIdentifier(for: eligible), PhoneAlertNote.permission)
 
         let rejected: [RemoteAlert] = [
-            RemoteAlert(title: "Claude Code has a question", line: "Pick one.", project: project, chat: chat, ask: "q-1", deny: nil),
-            RemoteAlert(title: "Claude Code has a plan for you", line: "Read it in \u{201C}Site\u{201D}.", project: project, chat: chat, ask: "p-1", deny: "no"),
-            RemoteAlert(title: "Claude Code held a step back", line: "It wanted to run a command.", project: project, chat: chat, ask: "h-1", deny: "no"),
-            RemoteAlert(title: "Claude Code wants to work on Mac Studio", line: "In \u{201C}Site\u{201D}.", project: project, chat: chat, ask: "m-1", deny: "no"),
-            RemoteAlert(title: "Claude Code needs your approval", line: "It wants to delete something in \u{201C}Site\u{201D}.", project: project, chat: chat, ask: "d-1", deny: "no"),
-            RemoteAlert(title: "Claude Code needs your approval", line: "Always allow npm install", project: project, chat: chat, ask: "a-1", deny: "no"),
-            RemoteAlert(title: "Claude Code needs your approval", line: "It wants to run a command\u{2026}", project: project, chat: chat, ask: "t-1", deny: "no"),
-            RemoteAlert(title: "Claude Code needs your approval", line: "It wants to run a command...", project: project, chat: chat, ask: "t-2", deny: "no"),
-            RemoteAlert(title: "Claude Code needs your approval", line: String(repeating: "a", count: RemoteAlert.maxLineCharacters), project: project, chat: chat, ask: "t-3", deny: "no"),
-            RemoteAlert(title: String(repeating: "b", count: RemoteAlert.maxTitleCharacters), line: "It wants to run a command.", project: project, chat: chat, ask: "t-4", deny: "no"),
-            RemoteAlert(title: "Claude Code needs your approval", line: "It wants to run a command.", project: nil, chat: chat, ask: "n-1", deny: "no"),
-            RemoteAlert(title: "Claude Code needs your approval", line: "It wants to run a command.", project: project, chat: nil, ask: "n-2", deny: "no"),
-            RemoteAlert(title: "Claude Code needs your approval", line: "It wants to run a command.", project: project, chat: chat, ask: nil, deny: "no"),
+            RemoteAlert(title: "Approval", line: "Legacy host", project: project, chat: chat, ask: "l-1", deny: "no", quickAllow: nil, isTruncated: nil),
+            RemoteAlert(title: "Approval", line: "Missing truncated flag", project: project, chat: chat, ask: "l-2", deny: "no", quickAllow: true, isTruncated: nil),
+            RemoteAlert(title: "Approval", line: "Missing quickAllow flag", project: project, chat: chat, ask: "l-3", deny: "no", quickAllow: nil, isTruncated: false),
+            RemoteAlert(title: "Approval", line: "Host disallowed", project: project, chat: chat, ask: "d-1", deny: "no", quickAllow: false, isTruncated: false),
+            RemoteAlert(title: "Approval", line: "Host marked truncated", project: project, chat: chat, ask: "t-1", deny: "no", quickAllow: true, isTruncated: true),
+            RemoteAlert(title: "Question", line: "Pick one.", project: project, chat: chat, ask: "q-1", deny: nil, quickAllow: true, isTruncated: false),
+            RemoteAlert(title: "Approval", line: "No project", project: nil, chat: chat, ask: "n-1", deny: "no", quickAllow: true, isTruncated: false),
+            RemoteAlert(title: "Approval", line: "No chat", project: project, chat: nil, ask: "n-2", deny: "no", quickAllow: true, isTruncated: false),
+            RemoteAlert(title: "Approval", line: "No ask", project: project, chat: chat, ask: nil, deny: "no", quickAllow: true, isTruncated: false),
         ]
         for alert in rejected {
             XCTAssertFalse(PhoneAlertNote.allowsQuickAllow(alert), "Expected rejection for: \(alert.title) | \(alert.line)")
@@ -131,136 +174,265 @@ final class PhonePolishTests: XCTestCase {
         }
     }
 
-    @MainActor func testQuickAllowOptionRejectsUnsafeOrAmbiguousLiveAsks() {
-        let standard = makeExecuteAsk()
-        XCTAssertEqual(PhoneMacs.quickAllowOption(for: standard)?.id, "once")
+    @MainActor func testQuickAllowOptionRequiresContextFreeApprovalAndRejectsCommandsAndRiskyAsks() {
+        let contextFree = makeContextFreeAsk()
+        XCTAssertEqual(PhoneMacs.quickAllowOption(for: contextFree)?.id, "once")
+
+        // Shell commands and any kind whose notification omits material approval context must be reviewed in-app.
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: makeExecuteAsk()))
+        for kind in ["execute", "edit", "delete", "move", "read", "search", "fetch"] {
+            var ask = makeContextFreeAsk()
+            ask.tool.kind = kind
+            XCTAssertNil(PhoneMacs.quickAllowOption(for: ask), "Expected nil for kind: \(kind)")
+        }
+
+        // Any non-empty input, detail, changes, or paths omits context from notification.
+        var withInput = makeContextFreeAsk()
+        withInput.tool.input = #"{"target":"prod"}"#
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: withInput))
+
+        var withDetail = makeContextFreeAsk()
+        withDetail.tool.detail = "Deletes cached data"
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: withDetail))
+
+        var withPaths = makeContextFreeAsk()
+        withPaths.tool.paths = ["/etc/hosts"]
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: withPaths))
+
+        var withChanges = makeContextFreeAsk()
+        withChanges.tool.changes = [.init(path: "a.swift", old: "1", new: "2")]
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: withChanges))
 
         // Only allow_always -> never pick it.
-        let alwaysOnly = makeExecuteAsk(options: [
+        let alwaysOnly = makeContextFreeAsk(options: [
             .init(id: "always", name: "Always allow", kind: "allow_always"),
             .init(id: "no", name: "Don\u{2019}t allow", kind: "reject_once"),
         ])
         XCTAssertNil(PhoneMacs.quickAllowOption(for: alwaysOnly))
 
         // Ambiguous multiple allow_once options -> require in-app review.
-        let ambiguous = makeExecuteAsk(options: [
+        let ambiguous = makeContextFreeAsk(options: [
             .init(id: "once-a", name: "Allow once", kind: "allow_once"),
             .init(id: "once-b", name: "Allow in chat", kind: "allow_once"),
         ])
         XCTAssertNil(PhoneMacs.quickAllowOption(for: ambiguous))
 
         // Mislabelled allow_once containing "always" -> require in-app review.
-        let trickyName = makeExecuteAsk(options: [
+        let trickyName = makeContextFreeAsk(options: [
             .init(id: "once", name: "Always allow in folder", kind: "allow_once"),
         ])
         XCTAssertNil(PhoneMacs.quickAllowOption(for: trickyName))
 
-        // Plan -> nil.
-        var planAsk = makeExecuteAsk()
+        // Plan, held back, remote machine, cut, and question -> nil.
+        var planAsk = makeContextFreeAsk()
         planAsk.tool.plan = "# Plan\n1. Step"
         XCTAssertNil(PhoneMacs.quickAllowOption(for: planAsk))
 
-        // Held back -> nil.
-        var heldAsk = makeExecuteAsk()
+        var heldAsk = makeContextFreeAsk()
         heldAsk.isHeld = true
         XCTAssertNil(PhoneMacs.quickAllowOption(for: heldAsk))
 
-        // Remote machine -> nil.
-        var machineAsk = makeExecuteAsk()
+        var machineAsk = makeContextFreeAsk()
         machineAsk.machine = "Mac Studio"
         XCTAssertNil(PhoneMacs.quickAllowOption(for: machineAsk))
 
-        // Delete -> nil.
-        var deleteAsk = makeExecuteAsk()
-        deleteAsk.tool.kind = "delete"
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: deleteAsk))
-
-        // Cut / truncated -> nil.
-        var cutAsk = makeExecuteAsk()
+        var cutAsk = makeContextFreeAsk()
         cutAsk.tool.isCut = true
         XCTAssertNil(PhoneMacs.quickAllowOption(for: cutAsk))
 
-        // Execute missing input -> nil (PhoneAsk marks it cut).
-        var missingInput = makeExecuteAsk()
-        missingInput.tool.input = nil
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: missingInput))
-
-        // Question -> nil.
-        var questionAsk = makeExecuteAsk()
+        var questionAsk = makeContextFreeAsk()
         questionAsk.question = AgentChatQuestion(text: "Which?", options: [.init(label: "A", detail: nil)], allowsOther: false)
         XCTAssertNil(PhoneMacs.quickAllowOption(for: questionAsk))
 
-        // Codex permission grant (valid and with unknown key) -> nil.
-        let grantTool = {
-            var tool = RemoteTool(id: "g-1", title: "Permissions", kind: "other", status: "pending")
-            tool.input = #"{"fileSystem":{"write":["/tmp"]}}"#
-            return tool
-        }()
-        let grantAsk = RemoteAsk(id: "g-1", tool: grantTool, options: [.init(id: "once", name: "Allow", kind: "allow_once")])
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: grantAsk))
+        // Codex permission grants (valid and with unknown key) -> nil.
+        var grantTool = RemoteTool(id: "g-1", title: "Permissions", kind: "other", status: "pending")
+        grantTool.input = #"{"fileSystem":{"write":["/tmp"]}}"#
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: RemoteAsk(id: "g-1", tool: grantTool, options: [.init(id: "once", name: "Allow", kind: "allow_once")])))
 
         var unknownGrantTool = grantTool
         unknownGrantTool.input = #"{"network":{"enabled":true},"futureField":1}"#
-        let unknownGrantAsk = RemoteAsk(id: "g-2", tool: unknownGrantTool, options: [.init(id: "once", name: "Allow", kind: "allow_once")])
-        XCTAssertNil(PhoneMacs.quickAllowOption(for: unknownGrantAsk))
+        XCTAssertNil(PhoneMacs.quickAllowOption(for: RemoteAsk(id: "g-2", tool: unknownGrantTool, options: [.init(id: "once", name: "Allow", kind: "allow_once")])))
     }
 
-    @MainActor func testAllowOnceSendsOnlySingleUseAnswerAndClosesLink() async throws {
+    @MainActor func testAllowOnceOwnerConfirmationDefaultOptOutAndCancel() async throws {
         let mac = FakeMac()
-        mac[\.chats] = [chat: makeChat(with: makeExecuteAsk())]
+        mac[\.chats] = [chat: makeChat(with: makeContextFreeAsk())]
         let macs = try makeMacs(mac)
 
-        let outcome = await macs.allowOnce(makeAlert(mac), within: 5)
-        XCTAssertEqual(outcome, .allowed)
-        guard case .answer(_, let to, "perm-1", "once", nil)? = mac.requests.last(where: { $0.pressID != nil }) else {
+        // Default requires owner confirmation and fails closed with zero answers sent.
+        let defaultOutcome = await macs.allowOnce(makeAlert(mac), within: 5)
+        guard case .needsReview = defaultOutcome else { return XCTFail("Expected needsReview, got \(defaultOutcome)") }
+        XCTAssertTrue(sentAnswers(in: mac).isEmpty)
+
+        // Enabled confirmation in background refuses without waking the Mac or sending anything.
+        let bgOutcome = await macs.allowOnce(
+            makeAlert(mac),
+            within: 5,
+            requiresOwnerConfirmation: true,
+            isForeground: false,
+            confirmOwner: { _ in XCTFail("Should not prompt in background"); return .yes }
+        )
+        guard case .needsReview = bgOutcome else { return XCTFail("Expected needsReview, got \(bgOutcome)") }
+        XCTAssertEqual(mac.connections, 0)
+        XCTAssertTrue(sentAnswers(in: mac).isEmpty)
+
+        // Cancelled confirmation (.no) -> zero answers sent.
+        let cancelled = await macs.allowOnce(
+            makeAlert(mac),
+            within: 5,
+            requiresOwnerConfirmation: true,
+            isForeground: true,
+            confirmOwner: { _ in .no }
+        )
+        guard case .needsReview = cancelled else { return XCTFail("Expected needsReview, got \(cancelled)") }
+        XCTAssertTrue(sentAnswers(in: mac).isEmpty)
+
+        // Missing passcode (.noPasscode) -> zero answers sent.
+        let noPasscode = await macs.allowOnce(
+            makeAlert(mac),
+            within: 5,
+            requiresOwnerConfirmation: true,
+            isForeground: true,
+            confirmOwner: { _ in .noPasscode }
+        )
+        guard case .needsReview = noPasscode else { return XCTFail("Expected needsReview, got \(noPasscode)") }
+        XCTAssertTrue(sentAnswers(in: mac).isEmpty)
+
+        // Successful confirmation -> zero answers sent BEFORE confirmOwner returns .yes, then sends allow_once.
+        var sawConfirm = false
+        let confirmed = await macs.allowOnce(
+            makeAlert(mac),
+            within: 5,
+            requiresOwnerConfirmation: true,
+            isForeground: true,
+            confirmOwner: { [weak self] _ in
+                guard let self else { return .no }
+                sawConfirm = true
+                XCTAssertTrue(self.sentAnswers(in: mac).isEmpty, "No answer may reach the Mac before confirmation succeeds")
+                return .yes
+            }
+        )
+        XCTAssertTrue(sawConfirm)
+        XCTAssertEqual(confirmed, .allowed)
+        XCTAssertEqual(sentAnswers(in: mac).count, 1)
+        guard case .answer(_, let to, "perm-1", "once", nil)? = sentAnswers(in: mac).last else {
             return XCTFail("Expected single-use allow_once answer, got: \(mac.requests)")
         }
         XCTAssertEqual(to, chat)
         XCTAssertEqual(macs.links[0].state, .off)
+
+        // Explicit opt-out skips confirmOwner and sends single-use allow_once.
+        var optOutCalledConfirm = false
+        let optedOut = await macs.allowOnce(
+            makeAlert(mac),
+            within: 5,
+            requiresOwnerConfirmation: false,
+            isForeground: false,
+            confirmOwner: { _ in optOutCalledConfirm = true; return .no }
+        )
+        XCTAssertFalse(optOutCalledConfirm)
+        XCTAssertEqual(optedOut, .allowed)
+        XCTAssertEqual(sentAnswers(in: mac).count, 2)
     }
 
-    @MainActor func testAllowOnceFailsClosedForUnreachablePlanChangedGoneAndWrongKey() async throws {
+    @MainActor func testAllowOnceFailsClosedForWrongProjectChangedGoneUnreachableAndWrongKey() async throws {
         let mac = FakeMac()
-        mac[\.chats] = [chat: makeChat(with: makeExecuteAsk())]
+        mac[\.chats] = [chat: makeChat(project: project, with: makeContextFreeAsk())]
         let macs = try makeMacs(mac)
 
-        // Preflight blocks plan alert without waking the link.
-        let planAlert = makeAlert(mac, title: "Claude Code has a plan for you", line: "Read it in \u{201C}Site\u{201D}.")
-        let planPreflight = await macs.allowOnce(planAlert, within: 0.3)
-        guard case .needsReview = planPreflight else { return XCTFail("Expected needsReview, got \(planPreflight)") }
+        // Legacy/ineligible/truncated alerts blocked without waking the link.
+        for badAlert in [
+            makeAlert(mac, quickAllow: nil, isTruncated: nil),
+            makeAlert(mac, quickAllow: false, isTruncated: false),
+            makeAlert(mac, quickAllow: true, isTruncated: true),
+        ] {
+            guard case .needsReview = await macs.allowOnce(badAlert, within: 0.3, requiresOwnerConfirmation: false) else {
+                return XCTFail("Expected needsReview for ineligible alert")
+            }
+        }
         XCTAssertEqual(mac.connections, 0)
 
         // Wrong key (spoofed Mac).
         let stranger = PhoneAlert(makeAlert(mac).alert, key: "wrong", id: "x")
-        guard case .failed = await macs.allowOnce(stranger, within: 0.3) else { return XCTFail("Expected failed for wrong key") }
+        guard case .failed = await macs.allowOnce(stranger, within: 0.3, requiresOwnerConfirmation: false) else {
+            return XCTFail("Expected failed for wrong key")
+        }
 
         // Unreachable Mac.
         mac[\.reachable] = false
-        guard case .failed = await macs.allowOnce(makeAlert(mac), within: 0.3) else { return XCTFail("Expected failed when unreachable") }
+        guard case .failed = await macs.allowOnce(makeAlert(mac), within: 0.3, requiresOwnerConfirmation: false) else {
+            return XCTFail("Expected failed when unreachable")
+        }
         mac[\.reachable] = true
 
-        // Request ID changed on host -> needsReview, no answer sent.
-        mac[\.chats] = [chat: makeChat(with: makeExecuteAsk(id: "perm-2"))]
-        guard case .needsReview = await macs.allowOnce(makeAlert(mac, ask: "perm-1"), within: 5) else {
+        // Wrong project ID (notification project != watched chat's project) -> needsReview, zero answers sent.
+        guard case .needsReview = await macs.allowOnce(makeAlert(mac, project: otherProject), within: 5, requiresOwnerConfirmation: false) else {
+            return XCTFail("Expected needsReview for mismatched project ID")
+        }
+        XCTAssertTrue(sentAnswers(in: mac).isEmpty)
+
+        // Request ID changed on host -> needsReview, zero answers sent.
+        mac[\.chats] = [chat: makeChat(with: makeContextFreeAsk(id: "perm-2"))]
+        guard case .needsReview = await macs.allowOnce(makeAlert(mac, ask: "perm-1"), within: 5, requiresOwnerConfirmation: false) else {
             return XCTFail("Expected needsReview when request changed")
         }
-        XCTAssertFalse(mac.requests.contains { if case .answer = $0 { true } else { false } })
+        XCTAssertTrue(sentAnswers(in: mac).isEmpty)
 
-        // Live request is a plan -> needsReview, no answer sent.
-        var planAsk = makeExecuteAsk(id: "perm-1")
-        planAsk.tool.plan = "# Plan"
-        mac[\.chats] = [chat: makeChat(with: planAsk)]
-        guard case .needsReview = await macs.allowOnce(makeAlert(mac, ask: "perm-1"), within: 5) else {
-            return XCTFail("Expected needsReview for live plan")
+        // Live shell command -> needsReview, zero answers sent.
+        mac[\.chats] = [chat: makeChat(with: makeExecuteAsk(id: "perm-1"))]
+        guard case .needsReview = await macs.allowOnce(makeAlert(mac, ask: "perm-1"), within: 5, requiresOwnerConfirmation: false) else {
+            return XCTFail("Expected needsReview for live execute command")
         }
-        XCTAssertFalse(mac.requests.contains { if case .answer = $0 { true } else { false } })
+        XCTAssertTrue(sentAnswers(in: mac).isEmpty)
 
-        // Request already gone -> failed, no answer sent.
+        // Request already gone -> failed, zero answers sent.
         mac[\.chats] = [chat: makeChat(with: nil)]
-        guard case .failed = await macs.allowOnce(makeAlert(mac, ask: "perm-1"), within: 5) else {
+        guard case .failed = await macs.allowOnce(makeAlert(mac, ask: "perm-1"), within: 5, requiresOwnerConfirmation: false) else {
             return XCTFail("Expected failed when request is gone")
         }
-        XCTAssertFalse(mac.requests.contains { if case .answer = $0 { true } else { false } })
+        XCTAssertTrue(sentAnswers(in: mac).isEmpty)
+    }
+
+    @MainActor func testAllowOnceExpiryBeforeSendVsAwaitingAck() async throws {
+        let mac = FakeMac()
+        mac[\.chats] = [chat: makeChat(with: makeContextFreeAsk())]
+        let macs = try makeMacs(mac)
+
+        // Expiry BEFORE send (pre-cancelled task): confirmed unsent (.failed), didStartSending == false, zero answers sent.
+        let beforeSend = PhoneMacs.QuickAllowSendState()
+        let cancelledTask = Task { @MainActor in
+            await macs.allowOnce(
+                makeAlert(mac),
+                within: 5,
+                requiresOwnerConfirmation: false,
+                sendState: beforeSend
+            )
+        }
+        cancelledTask.cancel()
+        let preResult = await cancelledTask.value
+        guard case .failed = preResult else { return XCTFail("Expected confirmed .failed before send, got \(preResult)") }
+        XCTAssertFalse(beforeSend.didStartSending)
+        XCTAssertTrue(sentAnswers(in: mac).isEmpty)
+
+        // Expiry / connection drop WHILE awaiting ack: unknown outcome (.uncertain), didStartSending == true.
+        mac[\.answersPresses] = false
+        let awaitingAck = PhoneMacs.QuickAllowSendState()
+        let inFlight = Task { @MainActor in
+            await macs.allowOnce(
+                makeAlert(mac),
+                within: 5,
+                requiresOwnerConfirmation: false,
+                sendState: awaitingAck
+            )
+        }
+        let deadline = Date().addingTimeInterval(3)
+        while !awaitingAck.didStartSending, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(awaitingAck.didStartSending)
+        mac.drop(.lost)
+        let ackResult = await inFlight.value
+        guard case .uncertain = ackResult else { return XCTFail("Expected .uncertain while awaiting ack, got \(ackResult)") }
     }
 
     // MARK: - Appearance preference

@@ -171,10 +171,55 @@ final class RemoteHostAlerts {
     static func alert(_ chat: AgentPaneChat) -> RemoteAlert? {
         guard let request = chat.pendingPermission else { return nil }
         let words = words(request, in: chat)
-        return RemoteAlert(title: AgentAttentionCaption.singleLine(words.title, limit: RemoteAlert.maxTitleCharacters),
-                           line: AgentAttentionCaption.singleLine(words.line, limit: RemoteAlert.maxLineCharacters),
-                           project: chat.projectSpaceID ?? RemoteWire.noProject, chat: chat.projectKey, ask: request.id,
-                           deny: request.question == nil ? request.options.first { $0.kind == "reject_once" }?.id : nil)
+        let title = AgentAttentionCaption.singleLine(words.title, limit: RemoteAlert.maxTitleCharacters)
+        let line = AgentAttentionCaption.singleLine(words.line, limit: RemoteAlert.maxLineCharacters)
+        let rawTitle = words.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawLine = words.line.trimmingCharacters(in: .whitespacesAndNewlines)
+        let call = request.toolCall
+        let isTruncated = title.count < rawTitle.count
+            || line.count < rawLine.count
+            || call.isInputCut
+            || call.areChangesCut
+            || call.goesFurther
+            || call.title.count >= 299
+        let quickAllow = !isTruncated && isContextFreeForQuickAllow(request)
+        return RemoteAlert(
+            title: title,
+            line: line,
+            project: chat.projectSpaceID ?? RemoteWire.noProject,
+            chat: chat.projectKey,
+            ask: request.id,
+            deny: request.question == nil ? request.options.first { $0.kind == "reject_once" }?.id : nil,
+            quickAllow: quickAllow,
+            isTruncated: isTruncated
+        )
+    }
+
+    /// Only context-free non-action approvals may opt into lock-screen/long-press `Allow Once`.
+    /// Commands, edits, deletes, moves, reads, searches, fetches, plans, held steps, remote machines, questions,
+    /// and any request carrying input/detail/diffs/paths omit material context from the notification and require in-app review.
+    static func isContextFreeForQuickAllow(_ request: AgentChatPermissionRequest) -> Bool {
+        let call = request.toolCall
+        guard request.question == nil,
+              request.machine == nil,
+              !request.isHeld,
+              call.plan == nil,
+              !call.isInputCut,
+              !call.areChangesCut,
+              !call.goesFurther,
+              call.diffs.isEmpty,
+              call.paths.isEmpty else {
+            return false
+        }
+        let omittedKinds: Set<String> = ["execute", "edit", "delete", "move", "read", "search", "fetch"]
+        guard !omittedKinds.contains(call.kind.lowercased()) else { return false }
+        let input = (call.input ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = (call.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let emptyValues: Set<String> = ["", "{}", "[]", "null", "\"\""]
+        guard emptyValues.contains(input), emptyValues.contains(detail) else { return false }
+        let once = request.options.filter { $0.kind == "allow_once" }
+        guard once.count == 1, !once[0].name.lowercased().contains("always") else { return false }
+        return true
     }
 
     /// This Mac's own notifications say the same (`ProjectInbox.questionWaiting`).

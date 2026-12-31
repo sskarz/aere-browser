@@ -27,15 +27,33 @@ nonisolated public struct RemoteAlert: Codable, Equatable, Sendable {
     /// The question it is about, and its option that says no, if it has one.
     public var ask: String?
     public var deny: String?
+    /// Explicit host verdict that the notification shows all material approval context needed for `Allow Once` (never raw commands/inputs).
+    /// `nil` (older hosts) or `false` requires opening the app to review.
+    public var quickAllow: Bool?
+    /// Explicit flag indicating the notification summary or underlying request was shortened/truncated.
+    /// `nil` (older hosts) or `true` requires opening the app to review.
+    public var isTruncated: Bool?
     public var at: Date
 
-    public init(title: String, line: String, project: UUID? = nil, chat: UUID? = nil, ask: String? = nil, deny: String? = nil, at: Date = Date()) {
+    public init(
+        title: String,
+        line: String,
+        project: UUID? = nil,
+        chat: UUID? = nil,
+        ask: String? = nil,
+        deny: String? = nil,
+        quickAllow: Bool? = nil,
+        isTruncated: Bool? = nil,
+        at: Date = Date()
+    ) {
         self.title = title
         self.line = line
         self.project = project
         self.chat = chat
         self.ask = ask
         self.deny = deny
+        self.quickAllow = quickAllow
+        self.isTruncated = isTruncated
         self.at = at
     }
 

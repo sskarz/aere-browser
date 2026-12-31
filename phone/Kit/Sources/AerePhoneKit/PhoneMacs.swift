@@ -285,29 +285,46 @@ public final class PhoneMacs {
     /// Result of answering `Allow Once` from a notification.
     public enum QuickAllowOutcome: Equatable, Sendable {
         case allowed
-        /// Not safe to approve from a notification (plan, held-back, remote machine, delete, grant, truncated, or ambiguous options).
+        /// Not safe to approve from a notification or owner confirmation did not succeed. Zero answer was sent.
         case needsReview(String)
-        /// Mac unreachable, request gone, or host returned an error.
+        /// Confirmed not sent / rejected before taking effect (unreachable, wrong key, request gone, explicit host refusal, or expired before send).
         case failed(String)
+        /// The answer may already have been sent (e.g. background task expired or connection dropped while awaiting acknowledgment). Check in-app before retrying.
+        case uncertain(String)
     }
 
-    /// Returns the single safe `allow_once` option for a live `RemoteAsk`, or `nil` when the prompt requires in-app review.
-    /// Never returns `allow_always` or options on plans, held-back steps, remote-machine prompts, deletes, grants, questions, or truncated prompts.
+    public enum OwnerCheck: Equatable, Sendable {
+        case yes, no, noPasscode
+    }
+
+    /// Tracks whether `allowOnce` has handed the answer to `link.press` so background expiration can distinguish unsent failure from unknown outcome.
+    @MainActor public final class QuickAllowSendState {
+        public fileprivate(set) var didStartSending = false
+        public init() {}
+    }
+
+    /// Returns the single safe `allow_once` option for a live `RemoteAsk` when the notification did NOT omit material approval context,
+    /// or `nil` when the prompt requires in-app review.
+    /// Rejects shell commands (`execute`), file/network/delete actions (`edit`, `delete`, `move`, `read`, `search`, `fetch`),
+    /// non-empty inputs/details/changes/paths (including Codex permission grants), plans, held steps, remote machines, questions, truncated prompts,
+    /// `allow_always`, and ambiguous multiple `allow_once` options.
     public static func quickAllowOption(for ask: RemoteAsk) -> RemoteAsk.Option? {
         guard ask.question == nil,
               ask.machine == nil,
               ask.isHeld != true,
               ask.tool.plan == nil,
-              ask.tool.isCut != true else {
+              ask.tool.isCut != true,
+              ask.tool.changes?.isEmpty != false,
+              ask.tool.paths?.isEmpty != false else {
             return nil
         }
         let kind = ask.tool.kind.lowercased()
-        guard kind != "delete" else { return nil }
-        let whole = (ask.tool.input ?? ask.tool.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if kind == "other" {
-            if PhoneAsk.permissionGrantLines(from: whole) != nil { return nil }
-            if let dict = RemoteAskText.object(whole), dict["fileSystem"] != nil || dict["network"] != nil { return nil }
-        }
+        let omittedKinds: Set<String> = ["execute", "edit", "delete", "move", "read", "search", "fetch"]
+        guard !omittedKinds.contains(kind) else { return nil }
+        let input = (ask.tool.input ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = (ask.tool.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let emptyValues: Set<String> = ["", "{}", "[]", "null", "\"\""]
+        guard emptyValues.contains(input), emptyValues.contains(detail) else { return nil }
         let phoneAsk = PhoneAsk(ask, takesLasting: false)
         guard !phoneAsk.isCut, !phoneAsk.isPlan, !phoneAsk.isHeld, phoneAsk.machine == nil else { return nil }
         let once = phoneAsk.allow.filter { $0.kind == "allow_once" && RemotePhoneLimits.mayAnswer(kind: $0.kind) }
@@ -315,16 +332,29 @@ public final class PhoneMacs {
         return option
     }
 
-    /// Sends a single-use `allow_once` answer for a standard permission alert after verifying the live request on the Mac.
-    /// Always fails closed to `.needsReview` or `.failed` so plans, high-risk, lasting, or truncated requests must be reviewed in the app.
-    public func allowOnce(_ opened: PhoneAlert, within seconds: Double) async -> QuickAllowOutcome {
+    /// Sends a single-use `allow_once` answer for an explicitly eligible permission alert after verifying the live request,
+    /// matching project ID, and honoring the owner-confirmation setting.
+    /// Defaults to requiring owner confirmation and failing closed (`confirmOwner = { _ in .no }`).
+    public func allowOnce(
+        _ opened: PhoneAlert,
+        within seconds: Double,
+        requiresOwnerConfirmation: Bool = true,
+        isForeground: Bool = true,
+        confirmOwner: @escaping @MainActor (String) async -> OwnerCheck = { _ in .no },
+        sendState: QuickAllowSendState? = nil
+    ) async -> QuickAllowOutcome {
         readAgain()
         guard PhoneAlertNote.allowsQuickAllow(opened.alert) else {
             return .needsReview("Open Aere Agents to review this request.")
         }
         guard let link = link(of: opened) else { return .failed("That Mac isn\u{2019}t on this iPhone any more.") }
-        guard let chat = opened.alert.chat, let askID = opened.alert.ask else {
+        guard let expectedProject = opened.alert.project,
+              let chat = opened.alert.chat,
+              let askID = opened.alert.ask else {
             return .needsReview("Open Aere Agents to review this request.")
+        }
+        if requiresOwnerConfirmation, !isForeground {
+            return .needsReview("Open Aere Agents to confirm and review this request.")
         }
         declining[link.id, default: 0] += 1
         defer {
@@ -334,15 +364,22 @@ public final class PhoneMacs {
         link.wake()
         let end = Date().addingTimeInterval(seconds)
         while !link.isOn, Date() < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
-        guard link.isOn, !Task.isCancelled else { return .failed("\(link.name) couldn\u{2019}t be reached, so it still waits.") }
+        guard !Task.isCancelled else { return .failed("Timed out before sending. Open Aere Agents to review it.") }
+        guard link.isOn else { return .failed("\(link.name) couldn\u{2019}t be reached, so it still waits.") }
 
         link.watch(chat)
         defer { link.unwatch(chat) }
         while link.chats[chat] == nil, !link.gone.contains(chat), Date() < end, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(50))
         }
-        guard !Task.isCancelled else { return .failed("\(link.name) didn\u{2019}t answer in time.") }
-        guard !link.gone.contains(chat), let liveAsk = link.chats[chat]?.state.ask else {
+        guard !Task.isCancelled else { return .failed("Timed out before sending. Open Aere Agents to review it.") }
+        guard !link.gone.contains(chat), let liveChat = link.chats[chat] else {
+            return .failed("That request is no longer waiting.")
+        }
+        guard liveChat.project == expectedProject else {
+            return .needsReview("That request doesn\u{2019}t match this project. Open Aere Agents to review it.")
+        }
+        guard let liveAsk = liveChat.state.ask else {
             return .failed("That request is no longer waiting.")
         }
         guard liveAsk.id == askID else {
@@ -351,12 +388,40 @@ public final class PhoneMacs {
         guard let option = Self.quickAllowOption(for: liveAsk) else {
             return .needsReview("Open Aere Agents to review this request.")
         }
+
+        if requiresOwnerConfirmation {
+            switch await confirmOwner("Allow this on \(link.name)") {
+            case .yes:
+                break
+            case .no:
+                return .needsReview("Open Aere Agents to review this request.")
+            case .noPasscode:
+                return .needsReview("This iPhone has no passcode, so anyone holding it could allow this. Set one in Settings first.")
+            }
+            guard !Task.isCancelled else { return .failed("Timed out before sending. Open Aere Agents to review it.") }
+            // Re-verify the watched chat/project/request after confirmation (the agent may have moved on while confirming).
+            guard !link.gone.contains(chat),
+                  let freshChat = link.chats[chat],
+                  freshChat.project == expectedProject,
+                  let freshAsk = freshChat.state.ask,
+                  freshAsk.id == askID,
+                  let freshOption = Self.quickAllowOption(for: freshAsk),
+                  freshOption.id == option.id else {
+                return .needsReview("The request changed. Open Aere Agents to review it.")
+            }
+        }
+
+        guard !Task.isCancelled else { return .failed("Timed out before sending. Open Aere Agents to review it.") }
+        guard link.isOn else { return .failed("\(link.name) couldn\u{2019}t be reached, so it still waits.") }
         let late = Task { try? await Task.sleep(for: .seconds(max(1, end.timeIntervalSinceNow))); if !Task.isCancelled, !isAwake { link.sleep() } }
         defer { late.cancel() }
-        if let problem = await link.press({ .answer(id: $0, chat: chat, request: askID, option: option.id, words: nil) }) {
-            return .failed(problem)
+        sendState?.didStartSending = true
+        let problem = await link.press { .answer(id: $0, chat: chat, request: askID, option: option.id, words: nil) }
+        guard let problem else { return .allowed }
+        if problem == link.unsure || Task.isCancelled {
+            return .uncertain("Delivery couldn\u{2019}t be confirmed. Open Aere Agents to check whether it was already allowed before trying again.")
         }
-        return .allowed
+        return .failed(problem)
     }
 
     /// The person's No on an alert, with the app not on screen: gets the line to that Mac, says it, and lets go again. Returns why it

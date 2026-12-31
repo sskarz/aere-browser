@@ -193,18 +193,46 @@ final class Alerts: NSObject {
         }
         switch action {
         case PhoneAlertNote.allowOnceAction:
+            let requiresOwner = Owner.isAsked
+            let isForeground = UIApplication.shared.applicationState == .active
             guard PhoneAlertNote.allowsQuickAllow(opened.alert) else {
                 app.open(opened)
-                sayOpenToReview(opened, why: "Open Aere Agents to review this request.")
+                sayPlain(opened, title: "Open to review", why: "Open Aere Agents to review this request.")
                 return
             }
-            let allow = Task { await app.macs.allowOnce(opened, within: 20) }
+            // When owner confirmation is enabled (default), never approve from background without foreground review + confirmation.
+            guard !requiresOwner || isForeground else {
+                app.open(opened)
+                sayPlain(opened, title: "Open to review", why: "Open Aere Agents to confirm and review this request.")
+                return
+            }
+            let sendState = PhoneMacs.QuickAllowSendState()
+            let allow = Task {
+                await app.macs.allowOnce(
+                    opened,
+                    within: 20,
+                    requiresOwnerConfirmation: requiresOwner,
+                    isForeground: isForeground,
+                    confirmOwner: { reason in
+                        switch await Owner.confirm(reason) {
+                        case .yes: .yes
+                        case .no: .no
+                        case .noPasscode: .noPasscode
+                        }
+                    },
+                    sendState: sendState
+                )
+            }
             let extra = ExtraTime()
             extra.id = UIApplication.shared.beginBackgroundTask { [weak self] in
                 allow.cancel()
                 if extra.isStillOn {
                     app.open(opened)
-                    self?.sayItDidntArrive(opened, title: "Your Allow Once didn\u{2019}t arrive", why: "The Mac didn\u{2019}t answer in time.")
+                    if sendState.didStartSending {
+                        self?.sayPlain(opened, title: "Check whether it was allowed", why: "Delivery couldn\u{2019}t be confirmed. Open Aere Agents before trying again.")
+                    } else {
+                        self?.sayPlain(opened, title: "Your Allow Once wasn\u{2019}t sent", why: "Timed out before sending. Open Aere Agents to review it.")
+                    }
                 }
                 extra.end()
             }
@@ -215,10 +243,13 @@ final class Alerts: NSObject {
                     break
                 case .needsReview(let why):
                     app.open(opened)
-                    sayOpenToReview(opened, why: why)
+                    sayPlain(opened, title: "Open to review", why: why)
                 case .failed(let why):
                     app.open(opened)
-                    sayItDidntArrive(opened, title: "Your Allow Once didn\u{2019}t arrive", why: why)
+                    sayPlain(opened, title: "Your Allow Once wasn\u{2019}t sent", why: why)
+                case .uncertain(let why):
+                    app.open(opened)
+                    sayPlain(opened, title: "Check whether it was allowed", why: why)
                 }
             }
             extra.end()
@@ -228,11 +259,11 @@ final class Alerts: NSObject {
             let extra = ExtraTime()
             extra.id = UIApplication.shared.beginBackgroundTask { [weak self] in
                 no.cancel()
-                if extra.isStillOn { self?.sayItDidntArrive(opened, title: "Your No didn\u{2019}t arrive", why: "The Mac didn\u{2019}t answer in time.") }
+                if extra.isStillOn { self?.sayPlain(opened, title: "Check whether your No arrived", why: "The Mac didn\u{2019}t answer in time.") }
                 extra.end()
             }
             let problem = await no.value
-            if extra.isStillOn, let problem { sayItDidntArrive(opened, title: "Your No didn\u{2019}t arrive", why: problem) }
+            if extra.isStillOn, let problem { sayPlain(opened, title: "Your No didn\u{2019}t arrive", why: problem) }
             extra.end()
         case UNNotificationDefaultActionIdentifier:
             app.open(opened)
@@ -251,19 +282,11 @@ final class Alerts: NSObject {
         }
     }
 
-    private func sayOpenToReview(_ opened: PhoneAlert, why: String) {
+    /// Plain tap-to-review notification (never exposes `Allow Once` / `Don't Allow` on review, timeout, or uncertain-delivery follow-ups).
+    private func sayPlain(_ opened: PhoneAlert, title: String, why: String) {
         let content = UNMutableNotificationContent()
         PhoneAlertNote.fill(content, with: opened)
         content.categoryIdentifier = PhoneAlertNote.plain
-        content.title = "Open to review"
-        content.body = "\(why)\n\(opened.alert.title): \(opened.alert.line)"
-        content.sound = .default
-        center.add(UNNotificationRequest(identifier: opened.id, content: content, trigger: nil))
-    }
-
-    private func sayItDidntArrive(_ opened: PhoneAlert, title: String, why: String) {
-        let content = UNMutableNotificationContent()
-        PhoneAlertNote.fill(content, with: opened)
         content.title = title
         content.body = "\(why)\n\(opened.alert.title): \(opened.alert.line)"
         content.sound = .default

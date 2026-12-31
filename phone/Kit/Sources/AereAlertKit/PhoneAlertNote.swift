@@ -19,29 +19,16 @@ public enum PhoneAlertNote {
     public static let allowOnceAction = "aere.allowOnce"
     public static let denyAction = "aere.deny"
 
-    /// Pre-flight filter for whether a notification may expose the lock-screen/long-press `Allow Once` action.
-    /// Plans, held-back steps, remote-machine prompts, deletes, `"Always allow"`, questions, and truncated text always require in-app review.
+    /// Explicit host eligibility check for whether a notification may expose `Allow Once`.
+    /// Requires explicit `quickAllow == true` and `isTruncated == false` from the host — never guesses from display-text suffixes.
+    /// Older hosts (nil flags), commands, and requests whose notification omits material approval context fail closed to in-app review.
     public static func allowsQuickAllow(_ alert: RemoteAlert) -> Bool {
-        guard alert.project != nil, alert.chat != nil, alert.ask != nil, alert.deny != nil else { return false }
-        let title = alert.title.lowercased()
-        let line = alert.line.lowercased()
-        if title.contains("has a question")
-            || title.contains("has a plan")
-            || title.contains("held a step back")
-            || title.contains("wants to work on") {
-            return false
-        }
-        if line.contains("always allow")
-            || line.contains("it wants to delete")
-            || line.contains("it wanted to") {
-            return false
-        }
-        if alert.title.count >= RemoteAlert.maxTitleCharacters
-            || alert.line.count >= RemoteAlert.maxLineCharacters
-            || alert.title.hasSuffix("\u{2026}")
-            || alert.title.hasSuffix("...")
-            || alert.line.hasSuffix("\u{2026}")
-            || alert.line.hasSuffix("...") {
+        guard alert.project != nil,
+              alert.chat != nil,
+              alert.ask != nil,
+              alert.deny != nil,
+              alert.quickAllow == true,
+              alert.isTruncated == false else {
             return false
         }
         return true
