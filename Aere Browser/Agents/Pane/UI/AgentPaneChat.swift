@@ -4896,7 +4896,7 @@ final class AgentPaneChat {
             if projectSpaceID == nil {
                 explicitStandaloneEffortValue = pendingPicks.first { effortOptionIDs.contains($0.key) }?.value
                 rememberedStandaloneEffortFallback = effortOptionIDs.lazy.compactMap {
-                    AereSettings.shared.defaults.string(forKey: Self.rememberedKey(choice.kind, $0))
+                    AereSettings.shared.defaults.string(forKey: Self.rememberedKey(self.choice.kind, $0))
                 }.first
             }
             wanted.removeAll { effortOptionIDs.contains($0.0) }
