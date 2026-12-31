@@ -32,7 +32,12 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     private var lastPlace: NSRect?
     private let titleLabel = NSTextField(wrappingLabelWithString: "")
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
+    private var detailScroll: NSScrollView?
+    private var buttonsScroll: NSScrollView?
+    private var buttonsHost: NSView?
     private var detailIsProse = false
+    /// Shows all requested permission grant lines (scrollable when tall) alongside `reason`.
+    private var grantWords: NSAttributedString?
     /// The plan it asks to approve, when it does.
     let planView: AgentPaneApprovalPlanView?
     /// The agent's options, in its order (a question's choices, then Skip: `AgentPaneQuestionCard` sets them).
@@ -54,7 +59,9 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     /// The words again at the chat's size.
     func resize() {
         titleLabel.font = AereTheme.nsBodyFont(size: style.sized(15), weight: .semibold)
-        if let heldWords { detailLabel.attributedStringValue = style.sized(heldWords) } else { detailLabel.font = detailFont }
+        if let heldWords { detailLabel.attributedStringValue = style.sized(heldWords) }
+        else if let grantWords { detailLabel.attributedStringValue = style.sized(grantWords) }
+        else { detailLabel.font = detailFont }
         for case let button as AgentQuestionChoiceButton in buttons.map(\.button) { button.scale = style.scale }
         if let planView {
             var plan = AgentPaneStyle.side
@@ -94,6 +101,14 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         }
         if let machine = request.machine {
             showMachine(machine)
+            return
+        }
+        if let grantLines = AgentPanePermissionText.permissionGrantLines(request.toolCall) {
+            showPermissionGrant(agentName: agentName, lines: grantLines)
+            return
+        }
+        if request.toolCall.isInputCut && request.toolCall.goesFurther && request.toolCall.kind == "other" {
+            showPermissionGrant(agentName: agentName, lines: "")
             return
         }
         // (2026-12-14) Aere's own tools (ask_person, start_thread…) and JSON arguments read as words, not raw JSON.
@@ -191,9 +206,80 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         addButtons()
     }
 
+    /// Shows the full requested `fileSystem`/`network` grant lines alongside any untrusted `reason`.
+    /// Nothing is truncated; long grants scroll inside `detailScroll`, and cut requests only offer reject options.
+    private func showPermissionGrant(agentName: String, lines: String) {
+        let call = request.toolCall
+        let title = "\(agentName) asks: \(call.title)"
+        ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
+        setAccessibilityValue(title + "\n" + lines)
+        titleLabel.stringValue = title
+        titleLabel.font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
+        titleLabel.textColor = AereTheme.Swatch.ink.nsColor
+        titleLabel.maximumNumberOfLines = Self.mostLines
+        let words = NSMutableAttributedString(string: lines, attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+            .foregroundColor: AereTheme.Swatch.ink.nsColor,
+        ])
+        if call.detailIsReason, let reason = call.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+            let apart = NSMutableParagraphStyle()
+            if words.length > 0 { apart.paragraphSpacingBefore = 6 }
+            words.append(NSAttributedString(string: (words.length > 0 ? "\n" : "") + reason, attributes: [
+                .font: AereTheme.nsBodyFont(size: 13),
+                .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+                .paragraphStyle: apart,
+            ]))
+        }
+        if call.isInputCut || call.areChangesCut {
+            let apart = NSMutableParagraphStyle()
+            if words.length > 0 { apart.paragraphSpacingBefore = 6 }
+            words.append(NSAttributedString(string: (words.length > 0 ? "\n" : "") + "There is more to it than Aere can show, so it can’t be allowed here.", attributes: [
+                .font: AereTheme.nsBodyFont(size: 13),
+                .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+                .paragraphStyle: apart,
+            ]))
+        }
+        detailLabel.attributedStringValue = words
+        detailLabel.maximumNumberOfLines = 0
+        detailLabel.lineBreakMode = .byCharWrapping
+        detailLabel.isHidden = false
+        grantWords = words
+        detailLabel.toolTip = words.string
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.documentView = detailLabel
+        detailScroll = scroll
+        [titleLabel, scroll].forEach(addSubview)
+        addButtons()
+    }
+
     private func addButtons() {
+        let onlyReject = request.toolCall.isInputCut || request.toolCall.areChangesCut
+        let visibleOptions = onlyReject && request.toolCall.kind == "other" && grantWords != nil
+            ? request.options.filter { $0.kind.hasPrefix("reject") }
+            : request.options
+        let useScroll = visibleOptions.count > 6
+        let container: NSView
+        if useScroll {
+            let scroll = NSScrollView()
+            scroll.drawsBackground = false
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
+            scroll.borderType = .noBorder
+            let host = FlippedDrawnView(frame: .zero)
+            scroll.documentView = host
+            addSubview(scroll)
+            buttonsScroll = scroll
+            buttonsHost = host
+            container = host
+        } else {
+            container = self
+        }
         var used: [String: Int] = [:]
-        for option in request.options.prefix(6) {
+        for option in visibleOptions {
             let base = Self.slug(option.kind.isEmpty ? option.id : option.kind)
             used[base, default: 0] += 1
             let id = "aere.agentPane.permission.\(base)\(used[base]! > 1 ? ".\(used[base]!)" : "")"
@@ -208,7 +294,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             ScribbleLabels.identify(button, id, label: button.title)
             button.target = self
             button.action = #selector(pressed(_:))
-            addSubview(button)
+            container.addSubview(button)
             buttons.append((option, button))
         }
     }
@@ -283,9 +369,21 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     private func heightWithoutPlan(forWidth width: CGFloat) -> CGFloat {
         let inner = Self.inner(width)
         let titleHeight = titleLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height
-        let detailHeight = detailLabel.isHidden ? 0 : detailLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height + 6
-        return Self.margins.top + 14 + titleHeight + detailHeight + 14 + placedButtons(inner: inner).height + 14 + Self.margins.bottom
+        let detailHeight: CGFloat
+        if detailLabel.isHidden {
+            detailHeight = 0
+        } else if detailScroll != nil {
+            let full = detailLabel.sizeThatFits(NSSize(width: inner, height: .greatestFiniteMagnitude)).height
+            detailHeight = min(full, Self.tallest * max(1, style.scale)) + 6
+        } else {
+            detailHeight = detailLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height + 6
+        }
+        let buttonsHeight = placedButtons(inner: inner).height
+        let shownButtons = buttonsScroll != nil ? min(buttonsHeight, Self.maxButtonsHeight) : buttonsHeight
+        return Self.margins.top + 14 + titleHeight + detailHeight + 14 + shownButtons + 14 + Self.margins.bottom
     }
+
+    private static let maxButtonsHeight: CGFloat = 240
 
     /// The most lines of a command, and the fewest in a chat too low for them.
     private static let mostLines = 8, leastLines = 3
@@ -355,9 +453,18 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         y += titleHeight
         if !detailLabel.isHidden {
             y += 6
-            let h = detailLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height
-            detailLabel.frame = NSRect(x: left, y: y, width: inner, height: h)
-            y += h
+            if let detailScroll {
+                let full = detailLabel.sizeThatFits(NSSize(width: inner, height: .greatestFiniteMagnitude)).height
+                let h = min(full, Self.tallest * max(1, style.scale))
+                detailScroll.frame = NSRect(x: left, y: y, width: inner, height: h)
+                detailLabel.frame = NSRect(x: 0, y: 0, width: inner, height: max(h, full))
+                detailScroll.hasVerticalScroller = full > h + 0.5
+                y += h
+            } else {
+                let h = detailLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height
+                detailLabel.frame = NSRect(x: left, y: y, width: inner, height: h)
+                y += h
+            }
         }
         let placed = placedButtons(inner: inner)
         if let planView {
@@ -367,8 +474,18 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             y = planView.frame.maxY
         }
         y += 14
-        for (button, frame) in zip(buttons, placed.frames) {
-            button.button.frame = frame.offsetBy(dx: left, dy: y)
+        if let buttonsScroll, let buttonsHost {
+            let shown = min(placed.height, max(Self.rowHeight, sheetRect.maxY - 14 - y))
+            buttonsScroll.frame = NSRect(x: left, y: y, width: inner, height: shown)
+            buttonsHost.frame = NSRect(x: 0, y: 0, width: inner, height: max(shown, placed.height))
+            buttonsScroll.hasVerticalScroller = placed.height > shown + 0.5
+            for (button, frame) in zip(buttons, placed.frames) {
+                button.button.frame = frame
+            }
+        } else {
+            for (button, frame) in zip(buttons, placed.frames) {
+                button.button.frame = frame.offsetBy(dx: left, dy: y)
+            }
         }
         needsDisplay = true
     }
@@ -578,6 +695,50 @@ enum AgentPanePermissionText {
             return "Type into \(running)  (in \((folder as NSString).abbreviatingWithTildeInPath)): \(text)"
         }
         return input.isEmpty ? call.title : call.title + "  " + readable(input, limit: AgentChatToolCall.maxInputCharacters)
+    }
+
+    /// Formats a Codex `item/permissions/requestApproval` grant profile (`fileSystem` / `network`) in full for display.
+    /// Reads `call.input` when `call.detail` holds the agent's untrusted `reason`, else `call.detail`.
+    static func permissionGrantLines(_ call: AgentChatToolCall) -> String? {
+        guard call.goesFurther, call.kind == "other" else { return nil }
+        let raw = (call.detailIsReason ? call.input : (call.input ?? call.detail)) ?? ""
+        guard let dict = strictJSONObject(raw), !dict.isEmpty,
+              Set(dict.keys).isSubset(of: ["fileSystem", "network"]) else { return nil }
+        var lines: [String] = []
+        if let network = dict["network"] as? [String: Any],
+           let rawEnabled = network["enabled"] as? NSNumber,
+           CFGetTypeID(rawEnabled as CFTypeRef) == CFBooleanGetTypeID(),
+           rawEnabled.boolValue {
+            lines.append("Network: enabled")
+        }
+        if let fs = dict["fileSystem"] as? [String: Any] {
+            for path in (fs["read"] as? [String]) ?? [] { lines.append("Read: \(path)") }
+            for path in (fs["write"] as? [String]) ?? [] { lines.append("Write: \(path)") }
+            for entry in (fs["entries"] as? [[String: Any]]) ?? [] {
+                let access = (entry["access"] as? String) ?? "access"
+                lines.append("Entry (\(access)): \(formatEntryPath(entry["path"]))")
+            }
+            if let rawDepth = fs["globScanMaxDepth"] as? NSNumber,
+               CFGetTypeID(rawDepth as CFTypeRef) != CFBooleanGetTypeID(),
+               rawDepth.intValue >= 1 {
+                lines.append("Glob scan max depth: \(rawDepth.intValue)")
+            }
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    private static func formatEntryPath(_ raw: Any?) -> String {
+        guard let path = raw as? [String: Any], let type = path["type"] as? String else { return "" }
+        switch type {
+        case "path": return (path["path"] as? String) ?? ""
+        case "glob_pattern": return (path["pattern"] as? String) ?? ""
+        case "special":
+            guard let value = path["value"] as? [String: Any], let kind = value["kind"] as? String else { return "" }
+            if let subpath = value["subpath"] as? String, !subpath.isEmpty { return "\(kind): \(subpath)" }
+            return kind
+        default:
+            return ""
+        }
     }
 
     static func present(_ call: AgentChatToolCall, agentName: String, cwd: String? = nil) -> Shown {

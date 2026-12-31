@@ -107,9 +107,14 @@ public actor CodexAppServerClient: AgentChatClient {
     private var threadIsNew = false
     private var askedForDays: Date?
     private var chosenEffort: String?
+    private var configServiceTier: String?
     private var chosenServiceTier: String?
     /// The person picked a speed tier explicitly (otherwise Codex keeps its own config default).
     private var serviceTierPicked = false
+    /// A non-default service tier is active on the thread (reported by Codex or sent on a prior turn).
+    private var serviceTierSent = false
+    /// Set when switching to a model that lacks the sticky tier previously sent on the thread.
+    private var serviceTierNeedsReset = false
     private var configOptions: [AgentChatConfigOption] = []
     /// What pays, on the account Codex is signed in to.
     private var pay: AgentPay?
@@ -606,8 +611,12 @@ public actor CodexAppServerClient: AgentChatClient {
     private func adoptThread(_ thread: [String: Any], options: AgentChatSessionOptions) async {
         chosenModel = (thread["model"] as? String) ?? options.model
         chosenEffort = thread["reasoningEffort"] as? String
-        chosenServiceTier = (thread["serviceTier"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let rawTier = (thread["serviceTier"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        configServiceTier = rawTier
+        chosenServiceTier = rawTier
         serviceTierPicked = false
+        serviceTierSent = rawTier != nil && rawTier != Self.defaultServiceTierID
+        serviceTierNeedsReset = false
         configApproval = thread["approvalPolicy"].flatMap { $0 is NSNull ? nil : $0 }
         configSandbox = thread["sandbox"]
         configReviewer = thread["approvalsReviewer"] as? String
@@ -834,7 +843,7 @@ public actor CodexAppServerClient: AgentChatClient {
             }
             // Live Codex `model/list` lists only non-standard tiers (e.g. "priority" / "Fast"); Standard is represented by nil / "default".
             if !choices.contains(where: { $0.value == Self.defaultServiceTierID }) {
-                choices.insert(.init(value: Self.defaultServiceTierID, name: "Standard", description: "Standard speed"), at: 0)
+                choices.insert(.init(value: Self.defaultServiceTierID, name: "Standard", description: nil), at: 0)
             }
             let shownTier: String
             if let chosenServiceTier, choices.contains(where: { $0.value == chosenServiceTier }) {
@@ -857,10 +866,13 @@ public actor CodexAppServerClient: AgentChatClient {
         case Self.modelOptionID:
             guard let model = models.first(where: { $0.id == value }) else { throw AgentChatError.protocolError("\(value) isn't a Codex model here.") }
             chosenModel = value
-            if let chosenServiceTier, chosenServiceTier != Self.defaultServiceTierID,
-               !model.serviceTiers.contains(where: { $0.id == chosenServiceTier }) {
+            let tierUnsupported = chosenServiceTier.map { tier in
+                tier != Self.defaultServiceTierID && !model.serviceTiers.contains(where: { $0.id == tier })
+            } ?? false
+            if tierUnsupported || (model.serviceTiers.isEmpty && (serviceTierSent || (chosenServiceTier != nil && chosenServiceTier != Self.defaultServiceTierID))) {
                 self.chosenServiceTier = nil
                 serviceTierPicked = false
+                if serviceTierSent { serviceTierNeedsReset = true }
             }
         case Self.effortOptionID:
             guard let model = models.first(where: { $0.id == chosenModel }) ?? models.first,
@@ -875,6 +887,7 @@ public actor CodexAppServerClient: AgentChatClient {
             }
             chosenServiceTier = value
             serviceTierPicked = true
+            serviceTierNeedsReset = false
         case Self.permissionOptionID:
             if value == Self.ownPermissionsID {
                 guard configPermission == Self.ownPermissionsID || configPermission == nil else {
@@ -937,7 +950,15 @@ public actor CodexAppServerClient: AgentChatClient {
         ]
         if let chosenModel, !models.isEmpty { params["model"] = chosenModel }
         if let chosenEffort, !models.isEmpty { params["effort"] = chosenEffort }
-        if serviceTierPicked, let chosenServiceTier, !models.isEmpty { params["serviceTier"] = chosenServiceTier }
+        if serviceTierPicked, let chosenServiceTier, !models.isEmpty {
+            params["serviceTier"] = chosenServiceTier
+            serviceTierSent = chosenServiceTier != Self.defaultServiceTierID
+            serviceTierNeedsReset = false
+        } else if serviceTierNeedsReset {
+            params["serviceTier"] = Self.defaultServiceTierID
+            serviceTierSent = false
+            serviceTierNeedsReset = false
+        }
         try await closeAgain(threadID)
         params.merge(try permissionParams()) { _, new in new }
         params.merge(folderParams()) { _, new in new }
@@ -1966,7 +1987,8 @@ public actor CodexAppServerClient: AgentChatClient {
             if ["additionalPermissions", "networkApprovalContext"].contains(where: { params[$0].map { !($0 is NSNull) } ?? false })
                 || (params["kind"] as? String).map({ $0 != "command" }) ?? false { call.goesFurther = true }
             call.giveReason(params["reason"] as? String)
-            let choices = Self.approvalChoices(from: params["availableDecisions"], allowAmendments: true)
+            let isHumanCommand = (params["kind"] as? String) == "humanCommand"
+            let choices = Self.approvalChoices(from: params["availableDecisions"], allowAmendments: !isHumanCommand, isHumanCommand: isHumanCommand)
             ask(id: id, kind: .command, call: call, options: choices.options, decisions: choices.decisions)
         case "item/fileChange/requestApproval":
             let itemID = (params["itemId"] as? String) ?? "file"
@@ -2017,10 +2039,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 return
             }
             let itemID = (params["itemId"] as? String) ?? "permissions-\(askRun)-\(nextPermission)"
-            var call = tools[itemID] ?? AgentChatToolCall(id: itemID, title: "", kind: "other", status: .pending)
-            call.title = Self.permissionsTitle(granted)
-            call.kind = "other"
-            call.status = .pending
+            var call = AgentChatToolCall(id: itemID, title: Self.permissionsTitle(granted), kind: "other", status: .pending)
             call.goesFurther = true
             call.take(input: granted)
             call.giveReason(params["reason"] as? String)
@@ -2065,15 +2084,32 @@ public actor CodexAppServerClient: AgentChatClient {
         "decline": "decline",
     ]
 
+    private nonisolated static let humanCommandOptions: [AgentChatPermissionRequest.Option] = [
+        .init(id: "accept", name: "Allow", kind: "allow_once"),
+        .init(id: "decline", name: "Don't allow", kind: "reject_once"),
+        .init(id: "cancel", name: "Don't allow and stop", kind: "reject_once"),
+    ]
+
+    private nonisolated static let humanCommandDecisions: [String: Any] = [
+        "accept": "accept",
+        "decline": "decline",
+        "cancel": "cancel",
+    ]
+
+    /// Upper bound on non-reject options built from Codex's `availableDecisions` (reject options are always preserved).
+    public nonisolated static let maxApprovalDecisions = 16
+    /// Matches `AgentPanePermissionCard`'s visible button title limit so persistent amendment rules are never truncated (#2399).
+    public nonisolated static let maxAmendmentLabelCharacters = 90
+
     /// Builds ordered permission options and exact JSON-RPC `decision` payloads from Codex's `availableDecisions`.
-    /// Falls back to `commandOptions` when absent, empty, or containing no valid entries.
-    nonisolated static func approvalChoices(from raw: Any?, allowAmendments: Bool) -> (options: [AgentChatPermissionRequest.Option], decisions: [String: Any]) {
-        guard let entries = raw as? [Any], !entries.isEmpty else {
-            return (commandOptions, defaultCommandDecisions)
-        }
+    /// Falls back to `commandOptions` (or `humanCommandOptions` when `isHumanCommand`) when absent, empty, or containing no valid entries.
+    nonisolated static func approvalChoices(from raw: Any?, allowAmendments: Bool, isHumanCommand: Bool = false) -> (options: [AgentChatPermissionRequest.Option], decisions: [String: Any]) {
+        let fallback = isHumanCommand ? (humanCommandOptions, humanCommandDecisions) : (commandOptions, defaultCommandDecisions)
+        guard let entries = raw as? [Any], !entries.isEmpty else { return fallback }
         var options: [AgentChatPermissionRequest.Option] = []
         var decisions: [String: Any] = [:]
         var used: [String: Int] = [:]
+        var nonRejectCount = 0
         func uniqueID(_ base: String) -> String {
             let count = (used[base] ?? 0) + 1
             used[base] = count
@@ -2083,13 +2119,17 @@ public actor CodexAppServerClient: AgentChatClient {
             if let word = entry as? String {
                 switch word {
                 case "accept":
+                    guard !isHumanCommand || !used.keys.contains("accept"), nonRejectCount < Self.maxApprovalDecisions else { continue }
                     let id = uniqueID("accept")
                     options.append(.init(id: id, name: "Allow", kind: "allow_once"))
                     decisions[id] = "accept"
+                    nonRejectCount += 1
                 case "acceptForSession":
+                    guard !isHumanCommand, nonRejectCount < Self.maxApprovalDecisions else { continue }
                     let id = uniqueID("acceptForSession")
                     options.append(.init(id: id, name: "Allow for this chat", kind: "allow_always"))
                     decisions[id] = "acceptForSession"
+                    nonRejectCount += 1
                 case "decline":
                     let id = uniqueID("decline")
                     options.append(.init(id: id, name: "Don't allow", kind: "reject_once"))
@@ -2101,44 +2141,102 @@ public actor CodexAppServerClient: AgentChatClient {
                 default:
                     break
                 }
-            } else if allowAmendments, let object = entry as? [String: Any] {
+            } else if allowAmendments, !isHumanCommand, let object = entry as? [String: Any] {
                 if let wrapper = object["acceptWithExecpolicyAmendment"] as? [String: Any],
                    let prefix = wrapper["execpolicy_amendment"] as? [String], !prefix.isEmpty,
-                   prefix.allSatisfy({ !$0.isEmpty }) {
+                   prefix.allSatisfy({ !$0.isEmpty }), nonRejectCount < Self.maxApprovalDecisions {
+                    let rawJoined = prefix.joined(separator: " ")
+                    let label = "Allow and remember \"\(rawJoined)\""
+                    guard AgentChatText.line(rawJoined) == rawJoined, label.count <= Self.maxAmendmentLabelCharacters else { continue }
                     let id = uniqueID("acceptWithExecpolicyAmendment")
-                    let shown = String(AgentChatText.line(prefix.joined(separator: " ")).prefix(80))
-                    options.append(.init(id: id, name: "Allow and remember \"\(shown)\"", kind: "allow_always"))
+                    options.append(.init(id: id, name: label, kind: "allow_always"))
                     decisions[id] = ["acceptWithExecpolicyAmendment": ["execpolicy_amendment": prefix]]
+                    nonRejectCount += 1
                 } else if let wrapper = object["applyNetworkPolicyAmendment"] as? [String: Any],
                           let rule = wrapper["network_policy_amendment"] as? [String: Any],
                           let action = rule["action"] as? String, action == "allow" || action == "deny",
                           let host = rule["host"] as? String, !host.isEmpty {
+                    let isAllow = action == "allow"
+                    guard !isAllow || nonRejectCount < Self.maxApprovalDecisions else { continue }
+                    let label = isAllow ? "Always allow \(host)" : "Always deny \(host)"
+                    guard AgentChatText.line(host) == host, label.count <= Self.maxAmendmentLabelCharacters else { continue }
                     let id = uniqueID("applyNetworkPolicyAmendment")
-                    let cleanHost = String(AgentChatText.line(host).prefix(80))
-                    let title = action == "allow" ? "Always allow \(cleanHost)" : "Always deny \(cleanHost)"
-                    options.append(.init(id: id, name: title, kind: action == "allow" ? "allow_always" : "reject_always"))
+                    options.append(.init(id: id, name: label, kind: isAllow ? "allow_always" : "reject_always"))
                     decisions[id] = ["applyNetworkPolicyAmendment": ["network_policy_amendment": ["action": action, "host": host]]]
+                    if isAllow { nonRejectCount += 1 }
                 }
             }
         }
-        guard !options.isEmpty else { return (commandOptions, defaultCommandDecisions) }
+        guard !options.isEmpty else { return fallback }
         return (options, decisions)
     }
 
-    /// Keeps only schema-valid keys (`fileSystem`, `network`) of a Codex `RequestPermissionProfile`.
+    private nonisolated static func isRealBool(_ value: Any) -> Bool {
+        guard let number = value as? NSNumber else { return false }
+        return CFGetTypeID(number as CFTypeRef) == CFBooleanGetTypeID()
+    }
+
+    private nonisolated static func isRealPositiveInt(_ value: Any) -> Bool {
+        guard let number = value as? NSNumber, CFGetTypeID(number as CFTypeRef) != CFBooleanGetTypeID() else { return false }
+        let doubleValue = number.doubleValue
+        return doubleValue.isFinite && doubleValue >= 1 && floor(doubleValue) == doubleValue && doubleValue <= Double(Int.max)
+    }
+
+    private nonisolated static func isValidFileSystemEntry(_ raw: Any) -> Bool {
+        guard let entry = raw as? [String: Any],
+              Set(entry.keys).isSubset(of: ["access", "path"]),
+              let access = entry["access"] as? String, ["read", "write", "deny"].contains(access),
+              let path = entry["path"] as? [String: Any],
+              let type = path["type"] as? String else { return false }
+        switch type {
+        case "path":
+            guard Set(path.keys).isSubset(of: ["type", "path"]),
+                  let value = path["path"] as? String, !value.isEmpty else { return false }
+            return true
+        case "glob_pattern":
+            guard Set(path.keys).isSubset(of: ["type", "pattern"]),
+                  let pattern = path["pattern"] as? String, !pattern.isEmpty else { return false }
+            return true
+        case "special":
+            guard Set(path.keys).isSubset(of: ["type", "value"]),
+                  let value = path["value"] as? [String: Any],
+                  Set(value.keys).isSubset(of: ["kind", "subpath"]),
+                  let kind = value["kind"] as? String, !kind.isEmpty else { return false }
+            if let subpath = value["subpath"], !(subpath is NSNull), !(subpath is String) { return false }
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Keeps only schema-valid keys and element types of a Codex `RequestPermissionProfile`.
     nonisolated static func sanitizedPermissions(_ raw: Any?) -> [String: Any]? {
         guard let dict = raw as? [String: Any] else { return nil }
         var out: [String: Any] = [:]
-        if let network = dict["network"] as? [String: Any], let enabled = network["enabled"] as? Bool {
-            out["network"] = ["enabled": enabled]
+        if let network = dict["network"] as? [String: Any],
+           let rawEnabled = network["enabled"], isRealBool(rawEnabled),
+           (rawEnabled as? Bool) == true {
+            out["network"] = ["enabled": true]
         }
         if let fs = dict["fileSystem"] as? [String: Any] {
             var cleanFS: [String: Any] = [:]
-            for key in ["entries", "read", "write"] {
-                if let list = fs[key] as? [Any], !list.isEmpty { cleanFS[key] = list }
+            for key in ["read", "write"] {
+                if let list = fs[key] as? [Any], !list.isEmpty,
+                   let strings = list as? [String], strings.allSatisfy({ !$0.isEmpty }) {
+                    cleanFS[key] = strings
+                }
             }
-            if let depth = fs["globScanMaxDepth"] as? Int, depth >= 1 { cleanFS["globScanMaxDepth"] = depth }
-            if !cleanFS.isEmpty { out["fileSystem"] = cleanFS }
+            if let entries = fs["entries"] as? [Any], !entries.isEmpty,
+               entries.allSatisfy(isValidFileSystemEntry) {
+                cleanFS["entries"] = entries
+            }
+            if let rawDepth = fs["globScanMaxDepth"], isRealPositiveInt(rawDepth),
+               let depth = (rawDepth as? NSNumber)?.intValue {
+                cleanFS["globScanMaxDepth"] = depth
+            }
+            if cleanFS["read"] != nil || cleanFS["write"] != nil || cleanFS["entries"] != nil {
+                out["fileSystem"] = cleanFS
+            }
         }
         return out.isEmpty ? nil : out
     }

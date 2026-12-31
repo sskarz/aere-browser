@@ -124,6 +124,8 @@ CONFIG = "--config" in args
 LEGACY = "--legacy-models" in args
 CODEX_MODELS = "--models" in args
 CODEX_SERVICE_TIERS = "--service-tiers" in args
+THREAD_SERVICE_TIER = arg_value("--thread-tier")
+DEFAULT_SERVICE_TIER = arg_value("--default-tier")
 # The model Codex's own config gives a new thread (`--thread-model gpt-6.1-sol` = a model this account can't use).
 THREAD_MODEL = arg_value("--thread-model") or "fake"
 THREAD_PROVIDER = arg_value("--provider") or "openai"
@@ -783,8 +785,17 @@ def acp_answer(msg, text, blocks):
                                                    {"const": "web", "title": "Web"}]}},
                 "question_1_custom": {"type": "string", "title": "Other"}}}}, timeout=60)
         acp_message("elicitation: " + json.dumps(reply.get("result", {}), sort_keys=True))
-    elif "modeupdate" in text:
+    elif "modeupdate-bogus" in text:
         acp_update({"sessionUpdate": "current_mode_update", "currentModeId": "bogus"})
+        acp_message("bogus sent")
+    elif "modeupdate-dup" in text:
+        acp_update({"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+        acp_update({"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+        acp_message("dup sent")
+    elif "modeupdate-id" in text:
+        acp_update({"sessionUpdate": "current_mode_update", "modeId": "acceptEdits"})
+        acp_message("modeId sent")
+    elif "modeupdate" in text:
         acp_update({"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
         acp_message("modeupdate sent")
     elif "permission" in text:
@@ -1217,6 +1228,30 @@ def cx_prompt(msg):
     elif "grantperm-empty" in text:
         answer = ask("item/permissions/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": "gp0", "cwd": "/tmp", "startedAtMs": 3, "permissions": {}}, timeout=30)
         delta("grantperm-empty: " + json.dumps(answer.get("result", {}), sort_keys=True))
+    elif "grantperm-cut" in text:
+        big = ["/tmp/" + ("a" * 500) + str(i) for i in range(150)]
+        answer = ask("item/permissions/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": "gpc", "cwd": "/tmp", "startedAtMs": 3, "permissions": {"fileSystem": {"write": big}}}, timeout=30)
+        delta("grantperm-cut: " + json.dumps(answer.get("result", {}), sort_keys=True))
+    elif "grantperm-stale" in text:
+        cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "startedAtMs": 2, "item": {"type": "fileChange", "id": "gp1", "status": "inProgress", "changes": [{"path": "/tmp/stale.txt", "kind": "update", "diff": "+stale"}]}})
+        answer = ask("item/permissions/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": "gp1", "cwd": "/tmp", "startedAtMs": 3, "permissions": {"network": {"enabled": True}}}, timeout=30)
+        delta("grantperm-stale: " + json.dumps(answer.get("result", {}), sort_keys=True))
+    elif "grantperm-storm" in text:
+        threads = []
+        results = []
+        lock = threading.Lock()
+        def fire(i):
+            a = ask("item/permissions/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": f"gs{i}", "cwd": "/tmp", "startedAtMs": 3, "permissions": {"network": {"enabled": True}}}, timeout=30)
+            with lock:
+                results.append(a.get("result", {}))
+        for i in range(17):
+            t = threading.Thread(target=fire, args=(i,))
+            t.start()
+            threads.append(t)
+        for t in threads:
+            t.join(35)
+        empty = sum(1 for r in results if not r.get("permissions"))
+        delta(f"grantperm-storm: total={len(results)} empty={empty}")
     elif "grantperm" in text:
         answer = ask("item/permissions/requestApproval", {
             "threadId": thread, "turnId": turn_id, "itemId": "gp1", "cwd": "/tmp", "startedAtMs": 3,
@@ -1224,6 +1259,20 @@ def cx_prompt(msg):
             "permissions": {"network": {"enabled": True}, "fileSystem": {"read": ["/tmp/in"], "write": ["/tmp/out"]}, "ignoredExtra": "nope"}},
             timeout=30)
         delta("grantperm: " + json.dumps(answer.get("result", {}), sort_keys=True))
+    elif "decisions-human" in text:
+        answer = ask("item/commandExecution/requestApproval", {
+            "threadId": thread, "turnId": turn_id, "itemId": "dh1", "command": "approve release", "kind": "humanCommand", "cwd": "/tmp", "startedAtMs": 3}, timeout=30)
+        delta("decisions-human: " + json.dumps(answer.get("result", {}), sort_keys=True))
+    elif "decisions-file" in text:
+        answer = ask("item/fileChange/requestApproval", {
+            "threadId": thread, "turnId": turn_id, "itemId": "df1", "cwd": "/tmp", "startedAtMs": 3,
+            "availableDecisions": [
+                "accept",
+                {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["rm"]}},
+                "decline",
+                "cancel",
+            ]}, timeout=30)
+        delta("decisions-file: " + json.dumps(answer.get("result", {}), sort_keys=True))
     elif "decisions" in text:
         answer = ask("item/commandExecution/requestApproval", {
             "threadId": thread, "turnId": turn_id, "itemId": "d1", "command": "curl https://example.com", "cwd": "/tmp", "startedAtMs": 3,
@@ -1441,6 +1490,7 @@ def codex_main():
             state["thread"] = new_session_id("thr") if SESSIONS_FILE else "thr-1"
             send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": params.get("cwd", "/"),
                                               "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}, **REVIEWER,
+                                              **({"serviceTier": THREAD_SERVICE_TIER} if THREAD_SERVICE_TIER else {}),
                                               **({"activePermissionProfile": {"id": "mine", "extends": ":read-only"}} if PROFILES else {})}})
         elif method in ("turn/start", "thread/settings/update") and "--network-refused" in args and (msg["params"].get("sandboxPolicy") or {}).get("networkAccess"):
             state["refused"] = state.get("refused", 0) + 1
@@ -1529,7 +1579,9 @@ def codex_main():
                  "defaultReasoningEffort": "high", "isDefault": True,
                  **({"serviceTiers": [{"id": "priority", "name": "Fast", "description": "2x speed, increased usage"},
                                       {"id": "ultrafast", "name": "Ultra Fast", "description": "Lowest latency"}],
-                     "defaultServiceTier": None} if CODEX_SERVICE_TIERS else {})},
+                     "defaultServiceTier": DEFAULT_SERVICE_TIER} if CODEX_SERVICE_TIERS else {})},
+                *([{"id": "gpt-plain", "model": "gpt-plain", "displayName": "GPT Plain", "description": "No tiers", "hidden": False,
+                    "supportedReasoningEfforts": [], "isDefault": False}] if CODEX_SERVICE_TIERS else []),
                 {"id": "gpt-secret", "model": "gpt-secret", "displayName": "Hidden", "hidden": True,
                  "supportedReasoningEfforts": [], "isDefault": False}]
             if not params.get("includeHidden"):
