@@ -327,8 +327,8 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
 
         // A partial read does not falsely satisfy ArtifactDesignEdits.unseen after a person edit.
         let board = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: nil, profileID: profile))
-        let baseData = try XCTUnwrap(ArtifactFiles.data(board.id, version: 2, file: ArtifactDesign.file, storage: scratch))
-        let baseSHA = try XCTUnwrap(AereArtifacts.version(2, of: board.id)?.sha256)
+        let baseData = try XCTUnwrap(ArtifactFiles.data(board.id, version: board.latestVersion, file: ArtifactDesign.file, storage: scratch))
+        let baseSHA = try XCTUnwrap(AereArtifacts.version(board.latestVersion, of: board.id)?.sha256)
         _ = try await ArtifactDesignEdits.save(
             board.id,
             ArtifactDesign.Change(design: baseData, files: ["phone.html": Data("<p>Edited by person</p>".utf8)]),

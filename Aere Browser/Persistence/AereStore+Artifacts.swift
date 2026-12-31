@@ -108,7 +108,7 @@ extension AereStore {
     }
 
     /// v35 (Artifact standards Phase 1): optional `based_on` lineage columns on `artifacts`.
-    static func addArtifactLineageColumns(_ db: SQLiteConnection) throws {
+    nonisolated static func addArtifactLineageColumns(_ db: SQLiteConnection) throws {
         var existing = Set<String>()
         try db.query("SELECT name FROM pragma_table_info('artifacts')") { row in
             if let name = row.string(0) { existing.insert(name) }

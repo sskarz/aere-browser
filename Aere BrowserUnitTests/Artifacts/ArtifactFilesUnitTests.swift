@@ -271,20 +271,20 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
 
         let text = String(repeating: "x", count: 60_000) + String(repeating: "y", count: 15_000)
         let page1 = ArtifactFiles.slice(text, offset: 0, limit: 100_000)
-        XCTAssertEqual((page1.offset, page1.end, page1.total), (0, 60_000, 75_000))
+        XCTAssertEqual([page1.offset, page1.end, page1.total], [0, 60_000, 75_000])
         XCTAssertTrue(page1.isTruncated)
         XCTAssertTrue(page1.text.hasSuffix("\n… chars 0..60000 of 75000; pass offset: 60000 for more"))
         let page2 = ArtifactFiles.slice(text, offset: page1.end, limit: nil)
-        XCTAssertEqual((page2.offset, page2.end, page2.total), (60_000, 75_000, 75_000))
+        XCTAssertEqual([page2.offset, page2.end, page2.total], [60_000, 75_000, 75_000])
         XCTAssertFalse(page2.isTruncated)
         XCTAssertTrue(page2.text.hasSuffix("\n… chars 60000..75000 of 75000 (end)"))
         XCTAssertEqual(String(page1.text.prefix(60_000)) + String(page2.text.prefix(15_000)), text)
 
         let small = ArtifactFiles.slice("0123456789", offset: -5, limit: 0)
-        XCTAssertEqual((small.offset, small.end), (0, 1))
+        XCTAssertEqual([small.offset, small.end], [0, 1])
         XCTAssertTrue(small.text.hasPrefix("0\n"))
         let pastEnd = ArtifactFiles.slice("abc", offset: 99, limit: 10)
-        XCTAssertEqual((pastEnd.offset, pastEnd.end, pastEnd.total), (3, 3, 3))
+        XCTAssertEqual([pastEnd.offset, pastEnd.end, pastEnd.total], [3, 3, 3])
         XCTAssertTrue(pastEnd.text.contains("chars 3..3 of 3 (end)"))
     }
 

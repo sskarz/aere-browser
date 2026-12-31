@@ -410,22 +410,22 @@ enum ArtifactMCPTools {
                 })
             }
             if case .saved(let current, let version) = done { ArtifactDesignEdits.saved(current, version: version, by: maker.chatKey, turn: turn) }
+            let diag: String
+            if var settled = settledBox.withLock({ $0 }) {
+                if let awaitedWidthless { settled.widthless = awaitedWidthless }
+                else if file != nil || isPage { settled.widthless = [] }
+                diag = diagnostics(settled)
+            } else {
+                diag = payload.map(diagnostics) ?? ""
+            }
             switch done {
             case .unchanged(let current):
                 if current.title != artifact.title { return text("Renamed \(current.handle) to \"\(current.title)\" (still v\(current.latestVersion)).") }
                 if current.summary != artifact.summary { return text("Saved \(current.handle)'s new summary (still v\(current.latestVersion)).") }
-                return text("No change: \(current.handle) is already this (v\(current.latestVersion)).")
+                return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag)
             case .saved(let current, let version):
                 ticket.saved(current, version: version, isUpdate: true, note: whole, joins: into == version)
                 announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
-                let diag: String
-                if var settled = settledBox.withLock({ $0 }) {
-                    if let awaitedWidthless { settled.widthless = awaitedWidthless }
-                    else if file != nil || isPage { settled.widthless = [] }
-                    diag = diagnostics(settled)
-                } else {
-                    diag = payload.map(diagnostics) ?? ""
-                }
                 return text("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now." + diag)
             }
         } catch let slip as EditSlip {
@@ -553,14 +553,14 @@ enum ArtifactMCPTools {
                 savedBox.withLock { $0 = payload }
                 return payload
             }
+            let diag = savedBox.withLock { $0 }.map(diagnostics) ?? ""
             switch done {
             case .unchanged(let current):
-                return text("No change: \(current.handle) is already this (v\(current.latestVersion)).")
+                return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag)
             case .saved(let current, let version):
                 ArtifactDesignEdits.saved(current, version: version, by: maker.chatKey, turn: turn)
                 ticket.saved(current, version: version, isUpdate: true, note: whole, joins: into == version)
                 announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
-                let diag = savedBox.withLock { $0 }.map(diagnostics) ?? ""
                 return text("Saved \(current.handle) v\(version) (\(edits.count) edit\(edits.count == 1 ? "" : "s"): \(note))." + diag)
             }
         } catch let slip as EditSlip {
