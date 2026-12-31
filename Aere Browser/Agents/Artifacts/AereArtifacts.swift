@@ -278,6 +278,7 @@ enum AereArtifacts {
                        basedOn: (artifactID: UUID, version: Int)? = nil) async throws -> AereArtifact {
         try ArtifactFiles.check(payload)
         await waitUntilLoaded()
+        if let why = sourceRefusal(basedOn, maker: maker, kind: kind) { throw ArtifactRefusal(why) }
         let scope = scopeKey(maker.projectID, maker.profileID)
         let size = Int64(payload.bytes)
         if all.values.filter({ scopeKey($0.projectID, $0.profileID) == scope }).count + (creating[scope] ?? 0) >= ArtifactLimits.perProject {
@@ -324,6 +325,10 @@ enum AereArtifacts {
             removeFiles(id)
             throw ArtifactRefusal("The \(deletedProfiles.contains(maker.profileID) ? "profile" : "project") was deleted.")
         }
+        if let why = sourceRefusal(basedOn, maker: maker, kind: kind) {
+            removeFiles(id)
+            throw ArtifactRefusal(why)
+        }
         let version = AereArtifactVersion(artifactID: artifact.id, version: 1, madeBy: maker.label, madeByAgent: maker.agent,
                                           note: "", payload: payload, sha256: hash, at: now)
         artifact.updatedAt = Date()
@@ -334,6 +339,20 @@ enum AereArtifacts {
         setToRemove(id, false)
         post(artifact.id)
         return artifact
+    }
+
+    private static func sourceRefusal(_ basedOn: (artifactID: UUID, version: Int)?, maker: ArtifactMaker, kind: ArtifactKind) -> String? {
+        guard let basedOn else { return nil }
+        guard let source = artifact(basedOn.artifactID),
+              source.profileID == maker.profileID,
+              source.projectID == maker.projectID,
+              (maker.projectID != nil || maker.owns(source)) else {
+            return "The source artifact is no longer available."
+        }
+        guard source.kind == kind, version(basedOn.version, of: source.id) != nil else {
+            return "The source artifact version is no longer available."
+        }
+        return nil
     }
 
     static let storageFull = "Aere’s artifact storage is full (2 GB). Ask the person to delete some artifacts."

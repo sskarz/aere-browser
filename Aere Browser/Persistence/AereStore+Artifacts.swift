@@ -74,8 +74,6 @@ extension AereStore {
             thumbnail BLOB,
             created_at REAL NOT NULL,
             updated_at REAL NOT NULL,
-            based_on_artifact_id TEXT,
-            based_on_version INTEGER,
             UNIQUE (profile_id, project_id, number)
         );
         -- (UNIQUE above takes every NULL project as a different one.)

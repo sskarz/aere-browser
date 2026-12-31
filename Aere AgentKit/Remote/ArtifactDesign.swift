@@ -265,7 +265,10 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
                 }
             }
         }
-        if isSlides { lineUp() }
+        if isSlides {
+            for index in frames.indices { frames[index].covers = nil }
+            lineUp()
+        }
         for item in isSlides ? [] : Self.items(raw["notes"], Most.notes) {
             func at(_ key: String) -> Double { Self.whole(Self.number(item[key], -Most.place, Most.place) ?? 0) }
             notes.append(Note(id: Self.free(item["id"]?.text.flatMap { Self.isID($0) ? $0 : nil } ?? "note", &taken), x: at("x"), y: at("y"),
@@ -408,7 +411,10 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         let given = Self.line(.string(name ?? ""), Most.name)
         frames.append(Frame(id: Self.free(Self.id(from: plain), &taken), name: given.isEmpty ? plain.prefix(1).uppercased() + plain.dropFirst() : given, file: file,
                             width: width, x: frames.map { $0.x + $0.width + Self.gap }.max() ?? 0, y: frames.map(\.y).min() ?? 0, height: height, awaitsPlace: frames.contains { $0.awaitsWidth }))
-        if isSlides { lineUp() }
+        if isSlides {
+            for index in frames.indices { frames[index].covers = nil }
+            lineUp()
+        }
         return true
     }
 

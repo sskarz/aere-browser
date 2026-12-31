@@ -294,6 +294,25 @@ nonisolated enum ArtifactFiles {
         return ArtifactPayload(files: files, entry: ArtifactDesign.file, widthless: widthless, diagnostics: diag)
     }
 
+    /// Non-throwing save-time diagnostics for an existing design/slide draft (used by exact `based_on` forks).
+    static func designDiagnostics(files: [String: Data], isSlides: Bool) -> ArtifactDiagnostics {
+        let droppedKeys = ArtifactDesign.droppedKeys(in: files[ArtifactDesign.file])
+        var design = ArtifactDesign(handedOver: files)
+        if design.isSlides != isSlides {
+            design.isSlides = isSlides
+            design = ArtifactDesign(reading: design.data)
+        }
+        let referenced = Set(design.frames.map(\.file))
+        let unreferencedHTML = files.keys.filter { ArtifactDesign.isFile($0) && !referenced.contains($0) }.sorted()
+        return ArtifactDiagnostics(
+            droppedKeys: droppedKeys,
+            overlaps: design.overlappingFrames(),
+            brokenLinks: brokenLinks(in: files),
+            unreferencedHTML: unreferencedHTML,
+            missingColorScheme: missingColorScheme(in: files, design: design)
+        )
+    }
+
     /// Static HTML diagnostics for non-design `page` payloads.
     static func htmlDiagnostics(files: [String: Data], design: ArtifactDesign? = nil) -> ArtifactDiagnostics {
         ArtifactDiagnostics(
@@ -402,6 +421,11 @@ nonisolated enum ArtifactFiles {
                                content: String?, path rawPath: String?, workingBase: URL?, roots: [URL],
                                storage: URL) throws -> ArtifactPayload {
         let base = try payload(of: baseID, version: baseVersion, entry: baseEntry, storage: storage)
+        if content == nil && rawPath == nil {
+            let diag = kind.isDesign ? designDiagnostics(files: base.files, isSlides: kind == .slides)
+                : kind == .page ? htmlDiagnostics(files: base.files) : ArtifactDiagnostics()
+            return ArtifactPayload(files: base.files, entry: base.entry, diagnostics: diag)
+        }
         var merged = base.files
         if let content {
             guard content.utf8.count <= ArtifactLimits.contentCharacters else {
@@ -441,6 +465,9 @@ nonisolated enum ArtifactFiles {
                 throw ArtifactRefusal("Nothing at \(rawPath).")
             }
             if isDirectory.boolValue {
+                if kind == .diagram || kind == .image {
+                    throw ArtifactRefusal("A \(kind.rawValue) is one file: pass its path, not a folder.")
+                }
                 let overlay = try readFolderFiles(resolved, roots: resolvedRoots)
                 for (rel, data) in overlay { merged[rel] = data }
             } else {
@@ -550,8 +577,16 @@ nonisolated enum ArtifactFiles {
     }
 
     private static func readFolderFiles(_ folder: URL, roots: [URL]) throws -> [String: Data] {
-        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
-                                                          options: [], errorHandler: nil) else {
+        var enumerationError: Error?
+        guard let walker = FileManager.default.enumerator(
+            at: folder,
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: [],
+            errorHandler: { _, error in
+                enumerationError = error
+                return false
+            }
+        ) else {
             throw ArtifactRefusal("Couldn't read that folder.")
         }
         // First pass: count and size everything, so an oversized folder is refused before anything is read.
@@ -585,6 +620,9 @@ nonisolated enum ArtifactFiles {
             guard total <= ArtifactLimits.versionBytes else {
                 throw ArtifactRefusal("That folder is over 25 MB, the limit for one version.")
             }
+        }
+        if let enumerationError {
+            throw ArtifactRefusal("Couldn't read inside that folder: \(enumerationError.localizedDescription)")
         }
         var files: [String: Data] = [:]
         var left = ArtifactLimits.versionBytes

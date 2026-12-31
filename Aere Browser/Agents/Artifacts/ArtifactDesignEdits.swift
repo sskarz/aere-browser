@@ -29,6 +29,7 @@ enum ArtifactDesignEdits {
         turns = [:]
         persons = [:]
         seen = [:]
+        readRanges = [:]
         sittingEnds = 10 * 60
     }
 
@@ -114,6 +115,8 @@ enum ArtifactDesignEdits {
     private static var persons: [UUID: (version: Int, files: [String: Int], count: Int)] = [:]
     /// What each chat has read of those: the count of a file it has seen.
     private static var seen: [String: [String: Int]] = [:]
+    /// Merged character ranges read per `artifact|chat|file`, reset whenever version or person-change revision changes.
+    private static var readRanges: [String: (version: Int, change: Int, total: Int, ranges: [Range<Int>])] = [:]
 
     private static func changedByPerson(_ files: [String], of id: UUID, version: Int) {
         var known = persons[id] ?? (version: 0, files: [:], count: 0)
@@ -142,6 +145,58 @@ enum ArtifactDesignEdits {
         }.value
         guard (persons[id]?.version ?? 0) < last.version else { return }
         changedByPerson(changed, of: id, version: last.version)
+    }
+
+    /// Captures the person-change revision for `file` before a disk read so concurrent edits cannot be falsely marked seen.
+    static func revision(of artifact: AereArtifact, version: Int, file: String) async -> Int? {
+        guard artifact.kind.isTypedIn, version == AereArtifacts.artifact(artifact.id)?.latestVersion else { return nil }
+        await learn(artifact.id)
+        return persons[artifact.id]?.files[file] ?? 0
+    }
+
+    /// Records that `chat` read character slice `offset..<end` of `total` in `file` at `version`.
+    /// Marks `file` seen as soon as the merged slices cover `0..<total` (works for both short reads with small limits
+    /// and multi-page reads of files longer than 60,000 characters), provided the person-change revision didn't advance.
+    static func recordRead(_ artifact: AereArtifact, version: Int, file: String, offset: Int, end: Int, total: Int,
+                           expectedRevision: Int?, by chat: UUID) async {
+        guard artifact.kind.isTypedIn, version == AereArtifacts.artifact(artifact.id)?.latestVersion else { return }
+        let (id, storage) = (artifact.id, AereArtifacts.storage)
+        await learn(id)
+        guard let known = persons[id] else { return }
+        let currentRevision = known.files[file] ?? 0
+        if let expectedRevision, currentRevision != expectedRevision { return }
+        let clampedStart = max(0, min(offset, total))
+        let clampedEnd = max(clampedStart, min(end, total))
+        let key = "\(id)|\(chat)|\(file)"
+        var merged: [Range<Int>]
+        if let existing = readRanges[key], existing.version == version, existing.change == currentRevision, existing.total == total {
+            merged = mergeRanges(existing.ranges + (clampedStart < clampedEnd ? [clampedStart..<clampedEnd] : []))
+        } else {
+            merged = clampedStart < clampedEnd ? [clampedStart..<clampedEnd] : []
+        }
+        readRanges[key] = (version, currentRevision, total, merged)
+        let isCovered = total == 0 || (merged.count == 1 && merged[0] == 0..<total)
+        guard isCovered else { return }
+        var files = [file]
+        if file == ArtifactDesign.file {
+            let there = Set(await Task.detached { ArtifactFiles.list(id, version: version, storage: storage).map(\.path) }.value)
+            files += known.files.keys.filter { !there.contains($0) }
+        }
+        for covered in files { seen["\(id)|\(chat)", default: [:]][covered] = known.files[covered] }
+    }
+
+    /// Merges overlapping or adjacent integer ranges into sorted disjoint ranges.
+    nonisolated static func mergeRanges(_ ranges: [Range<Int>]) -> [Range<Int>] {
+        let sorted = ranges.filter { $0.lowerBound < $0.upperBound }.sorted { $0.lowerBound < $1.lowerBound }
+        var out: [Range<Int>] = []
+        for range in sorted {
+            if let last = out.last, range.lowerBound <= last.upperBound {
+                out[out.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                out.append(range)
+            }
+        }
+        return out
     }
 
     /// The chat reads `file` of the design. (Before the file itself is: a change that comes in between counts as not seen.) Its design.json also

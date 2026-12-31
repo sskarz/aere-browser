@@ -113,7 +113,7 @@ const Design = (() => {
       right = Math.max(right, frame.x + frame.width + gap);
       design.frames.push(frame);
     }
-    if (design.isSlides) { design.pages = []; lineUp(design); }
+    if (design.isSlides) { design.pages = []; design.frames.forEach((frame) => { delete frame.covers; }); lineUp(design); }
     else if (design.pages.length >= 2) {
       const fallback = design.pages[0];
       for (const frame of design.frames) {

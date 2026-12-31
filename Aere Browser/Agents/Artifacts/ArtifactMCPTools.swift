@@ -189,33 +189,46 @@ enum ArtifactMCPTools {
     // agent: it gets the sentence, the step shows as failed in "Used N tools", and no card asks the person to care.
 
     /// Parses a `based_on` reference like `"a13"` or `"a13@v2"` into its canonical handle and optional pinned version.
+    /// Accepts only an optional single `a`/`A` prefix and an optional `@` with optional single `v`/`V` prefix.
     nonisolated static func parseBasedOn(_ raw: String) -> (name: String, version: Int?)? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let parts = trimmed.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
-        let name = String(parts[0]).trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else { return nil }
-        let digits = name.lowercased().drop { $0 == "a" }
-        guard let number = Int(digits), number > 0 else { return nil }
-        if parts.count == 1 { return ("a\(number)", nil) }
-        let versionRaw = parts[1].trimmingCharacters(in: .whitespaces).lowercased().drop { $0 == "v" }
-        guard let version = Int(versionRaw), version > 0 else { return nil }
-        return ("a\(number)", version)
+        guard let match = trimmed.wholeMatch(of: #/^[aA]?([1-9][0-9]*)(?:@[vV]?([1-9][0-9]*))?$/#) else { return nil }
+        guard let number = Int(match.1), number > 0 else { return nil }
+        if let verPart = match.2 {
+            guard let version = Int(verPart), version > 0 else { return nil }
+            return ("a\(number)", version)
+        }
+        return ("a\(number)", nil)
+    }
+
+    private static func strictInt(_ value: Any?) -> Int? {
+        guard let value else { return nil }
+        if let int = value as? Int { return int }
+        if let number = value as? NSNumber {
+            guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            let double = number.doubleValue
+            guard double.isFinite, double.rounded(.towardZero) == double,
+                  double >= Double(Int.min), double <= Double(Int.max) else { return nil }
+            return Int(double)
+        }
+        return nil
     }
 
     private static func resolveBasedOn(_ raw: String, kind: ArtifactKind, _ maker: ArtifactMaker) -> Result<(artifact: AereArtifact, version: AereArtifactVersion), ArtifactRefusal> {
         guard let parsed = parseBasedOn(raw) else {
             return .failure(ArtifactRefusal("based_on must be an artifact id in this project, like a4 or a4@v2."))
         }
+        let scope = maker.projectID != nil ? "in this project" : "here"
+        let missing = ArtifactRefusal("No artifact \(parsed.name) \(scope). list_artifacts shows them.")
         guard let base = AereArtifacts.artifact(named: parsed.name, projectID: maker.projectID, profileID: maker.profileID) else {
-            if let gone = AereArtifacts.deletedHandle(parsed.name, projectID: maker.projectID, profileID: maker.profileID) {
+            // Only reveal deleted handles inside a project where all agents share one artifact namespace.
+            if maker.projectID != nil, let gone = AereArtifacts.deletedHandle(parsed.name, projectID: maker.projectID, profileID: maker.profileID) {
                 return .failure(ArtifactRefusal("\(gone) was deleted by the person."))
             }
-            let scope = maker.projectID != nil ? "in this project" : "here"
-            return .failure(ArtifactRefusal("No artifact \(parsed.name) \(scope). list_artifacts shows them."))
+            return .failure(missing)
         }
         if maker.projectID == nil, !maker.owns(base) {
-            return .failure(ArtifactRefusal("\(base.handle) was made in another chat; a chat outside projects can only use its own."))
+            return .failure(missing)
         }
         guard base.kind == kind else {
             return .failure(ArtifactRefusal("\(base.handle) is a \(base.kind.rawValue); use kind: \(base.kind.rawValue) with based_on."))
@@ -279,8 +292,9 @@ enum ArtifactMCPTools {
                 + "card in your chat and \(place). Refer to it as \(artifact.handle)."
             if basedOn != nil, arguments["content"] == nil, arguments["path"] == nil {
                 let files = payload.files.keys.sorted()
-                let shown = files.prefix(20).joined(separator: ", ") + (files.count > 20 ? " and \(files.count - 20) more" : "")
-                said += " Files: \(shown)."
+                let shown = files.prefix(20).map { safeDiagnosticToken($0, limit: 120) }
+                let extra = files.count > 20 ? "\n… and \(files.count - 20) more" : ""
+                said += "\nFiles:\n" + AgentBridgeFormat.untrusted(shown.joined(separator: "\n") + extra)
             }
             said += diagnostics(payload)
             if kind.usesCanvas, !wantsOpen { _ = ArtifactCards.open(artifact.id, from: chat, byItself: true) }
@@ -293,6 +307,10 @@ enum ArtifactMCPTools {
         }
     }
 
+    private static func safeDiagnosticToken(_ text: String, limit: Int = 80) -> String {
+        AgentAttentionCaption.singleLine(text, limit: limit)
+    }
+
     /// How wide the frames are that nobody gave a width (a page that is narrow only in its CSS stands in the middle of a wide one). A fact: what follows is the agent's.
     static func widths(_ payload: ArtifactPayload) -> String {
         let names = payload.widthless
@@ -301,35 +319,45 @@ enum ArtifactMCPTools {
         return " Shown 1280 wide, as neither design.json nor the page's viewport gives a width: \(shown)."
     }
 
-    /// Purely factual save-time diagnostics: widths, dropped `design.json` keys, frame overlaps, broken links,
-    /// unreferenced HTML files, and color-scheme parity hint. Facts only: what follows is the agent's.
+    /// Purely factual save-time diagnostics wrapped in an untrusted fence so artifact-authored names, keys,
+    /// and link targets cannot impersonate Aere instructions.
     static func diagnostics(_ payload: ArtifactPayload) -> String {
-        var out = widths(payload)
+        var lines: [String] = []
+        if !payload.widthless.isEmpty {
+            let shown = payload.widthless.prefix(12).map { safeDiagnosticToken($0, limit: 80) }.joined(separator: ", ")
+                + (payload.widthless.count > 12 ? " and \(payload.widthless.count - 12) more" : "")
+            lines.append("Shown 1280 wide, as neither design.json nor the page's viewport gives a width: \(shown).")
+        }
         let diag = payload.diagnostics
         if !diag.droppedKeys.isEmpty {
-            let shown = diag.droppedKeys.prefix(12).joined(separator: ", ") + (diag.droppedKeys.count > 12 ? " and \(diag.droppedKeys.count - 12) more" : "")
-            out += " Dropped unrecognized keys in design.json: \(shown)."
+            let shown = diag.droppedKeys.prefix(12).map { safeDiagnosticToken($0, limit: 80) }.joined(separator: ", ")
+                + (diag.droppedKeys.count > 12 ? " and \(diag.droppedKeys.count - 12) more" : "")
+            lines.append("Dropped unrecognized keys in design.json: \(shown).")
         }
         for overlap in diag.overlaps.prefix(6) {
-            let whereText = overlap.page.map { "on \($0)" } ?? "on canvas"
+            let whereText = overlap.page.map { "on \(safeDiagnosticToken($0, limit: 60))" } ?? "on canvas"
             let at = if let x = overlap.x, let y = overlap.y { " at (\(Int(x)),\(Int(y)))" } else { "" }
-            out += " Overlapping frames \(whereText): \(overlap.files.joined(separator: ", ")) overlap\(at)."
+            let files = overlap.files.map { safeDiagnosticToken($0, limit: 80) }.joined(separator: ", ")
+            lines.append("Estimated overlapping frames \(whereText) (auto-height frames assumed 800 tall): \(files) overlap\(at).")
         }
         if diag.overlaps.count > 6 {
-            out += " (\(diag.overlaps.count - 6) more overlapping frame groups.)"
+            lines.append("(\(diag.overlaps.count - 6) more estimated overlapping frame groups.)")
         }
         if !diag.brokenLinks.isEmpty {
-            let shown = diag.brokenLinks.prefix(10).joined(separator: ", ") + (diag.brokenLinks.count > 10 ? " and \(diag.brokenLinks.count - 10) more" : "")
-            out += " Broken links: \(shown)."
+            let shown = diag.brokenLinks.prefix(10).map { safeDiagnosticToken($0, limit: 120) }.joined(separator: ", ")
+                + (diag.brokenLinks.count > 10 ? " and \(diag.brokenLinks.count - 10) more" : "")
+            lines.append("Broken links: \(shown).")
         }
         if !diag.unreferencedHTML.isEmpty {
-            let shown = diag.unreferencedHTML.prefix(12).joined(separator: ", ") + (diag.unreferencedHTML.count > 12 ? " and \(diag.unreferencedHTML.count - 12) more" : "")
-            out += " Unreferenced HTML files: \(shown)."
+            let shown = diag.unreferencedHTML.prefix(12).map { safeDiagnosticToken($0, limit: 80) }.joined(separator: ", ")
+                + (diag.unreferencedHTML.count > 12 ? " and \(diag.unreferencedHTML.count - 12) more" : "")
+            lines.append("HTML files unused as frames: \(shown).")
         }
         if diag.missingColorScheme {
-            out += " No prefers-color-scheme or theme/appearance dial/attribute detected alongside hardcoded colors."
+            lines.append("No prefers-color-scheme, color-scheme: light dark, theme/mode dial, or theme attribute detected in scanned files alongside hardcoded colors.")
         }
-        return out
+        guard !lines.isEmpty else { return "" }
+        return "\nDiagnostics (from artifact files):\n" + AgentBridgeFormat.untrusted(lines.joined(separator: "\n"))
     }
 
     /// What is wrong with how `content` and `path` were given, before anything is read.
@@ -420,8 +448,8 @@ enum ArtifactMCPTools {
             }
             switch done {
             case .unchanged(let current):
-                if current.title != artifact.title { return text("Renamed \(current.handle) to \"\(current.title)\" (still v\(current.latestVersion)).") }
-                if current.summary != artifact.summary { return text("Saved \(current.handle)'s new summary (still v\(current.latestVersion)).") }
+                if current.title != artifact.title { return text("Renamed \(current.handle) to \"\(current.title)\" (still v\(current.latestVersion))." + (hasContent ? diag : "")) }
+                if current.summary != artifact.summary { return text("Saved \(current.handle)'s new summary (still v\(current.latestVersion))." + (hasContent ? diag : "")) }
                 return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag)
             case .saved(let current, let version):
                 ticket.saved(current, version: version, isUpdate: true, note: whole, joins: into == version)
@@ -608,13 +636,12 @@ enum ArtifactMCPTools {
         }
         if arguments["picture"] as? Bool == true, artifact.kind != .image { return await look(artifact, version, file: arguments["file"] as? String) }
         let file = (arguments["file"] as? String) ?? version.entry
-        let rawOffset = (arguments["offset"] as? NSNumber)?.intValue
-        let rawLimit = (arguments["limit"] as? NSNumber)?.intValue
-        let isFullReadRequest = (rawOffset ?? 0) <= 0 && (rawLimit ?? ArtifactLimits.readCharacters) >= ArtifactLimits.readCharacters
+        if let raw = arguments["offset"], strictInt(raw) == nil { return error("offset must be an integer.") }
+        if let raw = arguments["limit"], strictInt(raw) == nil { return error("limit must be an integer.") }
+        let rawOffset = strictInt(arguments["offset"])
+        let rawLimit = strictInt(arguments["limit"])
+        let expectedRevision = await ArtifactDesignEdits.revision(of: artifact, version: number, file: file)
         let storage = AereArtifacts.storage
-        if isFullReadRequest {
-            await ArtifactDesignEdits.read(artifact, version: number, file: file, by: maker.chatKey)
-        }
         let id = artifact.id, isImage = artifact.kind == .image
         // (R1-5) The read, and the decode, count or picture of a file of up to 20 MB, all off the main thread.
         let (files, found) = await Task.detached { () -> ([(path: String, bytes: Int)], ReadBody?) in
@@ -623,9 +650,14 @@ enum ArtifactMCPTools {
             if isImage, let png = ArtifactFiles.scaledPNG(data) { return (files, .picture(png.base64EncodedString())) }
             guard let body = String(data: data, encoding: .utf8) else { return (files, .notText) }
             let sliced = ArtifactFiles.slice(body, offset: rawOffset, limit: rawLimit)
-            return (files, .text(sliced.text))
+            return (files, .text(sliced))
         }.value
         guard let found else { return error("\(artifact.handle) v\(number) has no file \(file).") }
+        if case .text(let sliced) = found {
+            await ArtifactDesignEdits.recordRead(artifact, version: number, file: file,
+                                                 offset: sliced.offset, end: sliced.end, total: sliced.total,
+                                                 expectedRevision: expectedRevision, by: maker.chatKey)
+        }
         let history = AereArtifacts.versions(of: artifact.id).map { item in
             "v\(item.version) · by \(item.madeBy) · \(AgentsSideRowView.ago(item.createdAt)) ago" + (item.note.isEmpty ? "" : " · \(item.note)")
         }.joined(separator: "\n")
@@ -642,8 +674,8 @@ enum ArtifactMCPTools {
             return ["content": [["type": "text", "text": head + footer], ["type": "image", "data": png, "mimeType": "image/png"]]]
         case .notText:
             return error("\(file) isn't text.")
-        case .text(let body):
-            return text(head + "\n\n" + AgentBridgeFormat.untrusted(body) + footer)
+        case .text(let sliced):
+            return text(head + "\n\n" + AgentBridgeFormat.untrusted(sliced.text) + footer)
         }
     }
 
@@ -682,7 +714,7 @@ enum ArtifactMCPTools {
     /// What `read_artifact` found in the file, made ready off the main thread.
     private nonisolated enum ReadBody: Sendable {
         case picture(String)
-        case text(String)
+        case text(ArtifactTextSlice)
         case notText
     }
 
