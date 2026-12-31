@@ -40,13 +40,28 @@ final class PermissionFormattingMacUnitTests: AereUnitTestCase {
         card.layoutSubtreeIfNeeded()
 
         let shown = card.detailDisplayedText
-        XCTAssertTrue(shown.contains("FOO=1 npm run build"), shown)
-        XCTAssertTrue(shown.contains("&& curl -s https://example.org"), shown)
-        XCTAssertTrue(shown.contains("| grep ok;"), shown)
-        XCTAssertTrue(shown.contains("echo end"), shown)
+        XCTAssertTrue(shown.contains("FOO=1 npm run build && curl -s https://example.org | grep ok; echo end"), shown)
         XCTAssertTrue(shown.contains("Extra \"timeout\": 30"), shown)
         XCTAssertEqual(card.detailMaximumNumberOfLines, 0)
         XCTAssertTrue(card.buttons.contains { $0.option.kind == "allow_once" })
+    }
+
+    func testOriginalToggleShowsCompleteEscapedOriginalAndShortEscapedJSONUsesRichView() {
+        let detail = #"{"msg":"hi\u202Eworld"}"#
+        let call = AgentChatToolCall(id: "esc1", title: "ShortTool", kind: "other", status: .pending, detail: detail)
+        let card = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "p-esc", toolCall: call, options: options), agentName: "Codex")
+        card.frame = card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 480))
+        card.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(card.detailMaximumNumberOfLines, 0, "short JSON with escapes must use scrollable decoded view")
+        XCTAssertTrue(card.detailDisplayedText.contains("\"msg\": hi⟨U+202E⟩world"), card.detailDisplayedText)
+        let toggle = card.rawToggleButton
+        XCTAssertNotNil(toggle)
+        XCTAssertEqual(toggle?.title, "Original")
+        card.toggleOriginalPressed()
+        XCTAssertTrue(card.isShowingOriginal)
+        XCTAssertEqual(toggle?.title, "Formatted")
+        XCTAssertEqual(card.detailDisplayedText, detail)
     }
 
     func testDuplicateKeyAndBidiJSONShowsWarningsNeutralizesOverridesAndWithholdsAllow() {

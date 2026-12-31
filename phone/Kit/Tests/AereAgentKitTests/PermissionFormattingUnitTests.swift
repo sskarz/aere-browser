@@ -290,34 +290,65 @@ final class PermissionFormattingUnitTests: XCTestCase {
         let cmd = #"FOO=1 npm run build --configuration=Release --very-long-flag-name=/tmp/a/b/c/d && curl -fsSL https://example.org/a | grep "x && y" | head -n 5; echo done 2>&1"#
         let shell = PermissionDetailFormatter.formatShell(cmd)
         XCTAssertFalse(shell.isTruncated)
-        let lines = shell.lines.map(\.text)
-        XCTAssertGreaterThanOrEqual(lines.count, 4)
-        XCTAssertTrue(lines[0].hasPrefix("FOO=1 npm run build"))
-        XCTAssertTrue(lines.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("&& curl") })
-        XCTAssertTrue(lines.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("| grep \"x && y\"") }, "quoted && is never split")
-        XCTAssertTrue(lines.contains { $0.contains("2>&1") })
-
-        // Every critical substring stays intact.
-        let flat = lines.joined(separator: " ")
-        for piece in ["FOO=1", "npm", "build", "--configuration=Release", "--very-long-flag-name=/tmp/a/b/c/d", "curl", "grep \"x && y\"", "head -n 5", "echo done", "2>&1"] {
-            XCTAssertTrue(flat.contains(piece), "missing \(piece) in \(flat)")
-        }
+        XCTAssertFalse(shell.isUncertain)
+        // Lossless exact round-trip: highlighting never drops, reorders, or rewrites source characters.
+        XCTAssertEqual(shell.lines.map(\.text).joined(separator: "\n"), cmd)
+        let tokens = shell.lines.flatMap(\.tokens)
+        XCTAssertTrue(tokens.contains { $0.kind == .envVar && $0.text == "FOO=1" })
+        XCTAssertTrue(tokens.contains { $0.kind == .command && $0.text == "npm" })
+        XCTAssertTrue(tokens.contains { $0.kind == .operator && $0.text == "&&" })
+        XCTAssertTrue(tokens.contains { $0.kind == .string && $0.text == "\"x && y\"" })
+        XCTAssertTrue(tokens.contains { $0.kind == .redirect && $0.text == "2>&1" })
     }
 
     func testShellHeredocAndSubshellStayIntact() {
-        let cmd = """
-        cat <<'EOF' > /tmp/out.sh
-        echo a && echo b | cat
-        rm -rf /tmp/foo; echo end
-        EOF
-        echo $(ls && pwd) && echo after
-        """
+        let cmd = "cat <<-'EOF' > /tmp/out.sh\n\techo a && echo b | cat\n\tEOF\necho $(ls && pwd) && echo after"
         let shell = PermissionDetailFormatter.formatShell(cmd)
+        XCTAssertFalse(shell.isUncertain, "<<- tab-stripped terminator must be recognized from original tabs before escaping")
         let lines = shell.lines.map(\.text)
-        XCTAssertTrue(lines.contains("echo a && echo b | cat"), "heredoc body must never be split")
-        XCTAssertTrue(lines.contains("rm -rf /tmp/foo; echo end"), "heredoc body must never be split")
-        XCTAssertTrue(lines.contains { $0.contains("echo $(ls && pwd)") }, "subshell operators stay together")
-        XCTAssertTrue(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "&& echo after" })
+        XCTAssertEqual(lines[1], "⟨U+0009⟩echo a && echo b | cat")
+        XCTAssertEqual(lines[2], "⟨U+0009⟩EOF")
+        XCTAssertTrue(lines[3].contains("echo $(ls && pwd)"))
+        XCTAssertTrue(shell.lines[1].tokens.allSatisfy { $0.kind == .heredoc })
+        XCTAssertTrue(shell.lines[2].tokens.allSatisfy { $0.kind == .heredoc })
+        XCTAssertTrue(shell.lines[3].tokens.contains { $0.kind == .command && $0.text == "echo" })
+    }
+
+    func testShellWithSiblingFieldsRendersBothAndRespectsAggregateCap() {
+        let limits = PermissionDetailFormatter.Limits(maxInputBytes: 64 * 1024, maxStringChars: 4_000, maxOutputChars: 120)
+        let pad = String(repeating: "z", count: 100)
+        let detail = #"{"command":"echo ok","note":""# + pad + #""}"#
+        let formatted = PermissionDetailFormatter.formatToolCall(title: "Run", kind: "execute", detail: detail, limits: limits)
+        XCTAssertEqual(formatted.kind, .shell)
+        XCTAssertEqual(formatted.fields.count, 1)
+        let full = formatted.rendered(maxChars: 1_000)
+        XCTAssertTrue(full.text.contains("echo ok"))
+        XCTAssertTrue(full.text.contains("Extra \"note\": \(pad)"))
+        let capped = formatted.rendered(maxChars: 120)
+        XCTAssertTrue(capped.wasTruncated)
+        XCTAssertFalse(capped.isComplete)
+        XCTAssertTrue(capped.text.contains("Truncated"))
+    }
+
+    func testExactTrailingWhitespaceIsPreservedInPathsAndShell() {
+        let pathDetail = PermissionDetailFormatter.formatToolCall(title: "Read", kind: "read", detail: "/tmp/file.txt ")
+        XCTAssertEqual(pathDetail.fields.first?.value, "/tmp/file.txt ")
+
+        let shellDetail = PermissionDetailFormatter.formatToolCall(title: "Run", kind: "execute", detail: "echo hi \\\n")
+        XCTAssertEqual(shellDetail.shell?.lines.map(\.text), ["echo hi \\", ""])
+
+        // formatJSON checks maxInputBytes before trimming/scanning.
+        let tinyLimits = PermissionDetailFormatter.Limits(maxInputBytes: 32, maxOutputChars: 64)
+        let padded = String(repeating: " ", count: 64) + "{}"
+        let json = PermissionDetailFormatter.formatJSON(padded, limits: tinyLimits)
+        XCTAssertTrue(json.isTruncated)
+        XCTAssertTrue(json.isMalformed)
+
+        // Independent title byte cap.
+        let bigTitle = String(repeating: "t", count: 64)
+        let cappedTitle = PermissionDetailFormatter.formatToolCall(title: bigTitle, kind: "other", detail: "{}", limits: tinyLimits)
+        XCTAssertTrue(cappedTitle.isTruncated)
+        XCTAssertFalse(cappedTitle.isComplete)
     }
 
     func testShellSanitizesBidiOverridesInsideCommands() {

@@ -102,15 +102,20 @@ extension Keyboard {
         field.setMarkedText(nil, selectedRange: NSRange(location: 0, length: 0))
     }
 
-    /// Inserts a literal newline only into the focused, editable multiline `UITextView` (never claiming handled on
-    /// single-line fields, unresolved responders, or while composing).
+    /// Inserts a literal newline only into the focused, editable multiline `UITextView` (letting UIKit run its
+    /// normal editing/delegate path, and reporting `true` only when the edit actually took effect).
     @discardableResult
     static func insertLine() -> Bool {
         guard !isComposing, let textView = field as? UITextView, textView.isEditable else { return false }
-        let allowed = textView.delegate?.textView?(textView, shouldChangeTextIn: textView.selectedRange, replacementText: "\n") ?? true
-        guard allowed else { return false }
+        let beforeText = textView.text ?? ""
+        let beforeRange = textView.selectedRange
         textView.insertText("\n")
-        textView.scrollRangeToVisible(textView.selectedRange)
+        let afterText = textView.text ?? ""
+        let afterRange = textView.selectedRange
+        let movedPastReplacedNewline = beforeRange.length > 0 && afterRange.length == 0 && afterRange.location == beforeRange.location + 1
+        let inserted = afterText != beforeText || movedPastReplacedNewline
+        guard inserted else { return false }
+        textView.scrollRangeToVisible(afterRange)
         return true
     }
 }

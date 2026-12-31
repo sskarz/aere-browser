@@ -147,28 +147,28 @@ nonisolated public enum PermissionDetailFormatter {
         }
 
         /// Renders multi-line text together with whether the aggregate output fit within `maxChars`.
+        /// Always includes BOTH `shell` and sibling `fields` so nothing is exempted from display or the cap.
         public func rendered(maxChars: Int = Limits.default.maxOutputChars) -> RenderResult {
             var lines: [String] = []
             if let shell {
                 lines.append(shell.renderedText())
-            } else {
-                let quotesKeys: Bool
-                switch kind {
-                case .json, .mcpEnvelope: quotesKeys = true
-                default: quotesKeys = false
-                }
-                for field in fields {
-                    let prefix = formattedLabel(for: field, quotesRegularKeys: quotesKeys)
-                    if field.isMultiline || field.value.contains("\n") {
-                        lines.append("\(prefix):")
-                        for line in field.value.split(separator: "\n", omittingEmptySubsequences: false) {
-                            lines.append(line.isEmpty ? "" : "  " + line)
-                        }
-                    } else if field.value.isEmpty {
-                        lines.append("\(prefix): (empty)")
-                    } else {
-                        lines.append("\(prefix): \(field.value)")
+            }
+            let quotesKeys: Bool
+            switch kind {
+            case .json, .mcpEnvelope: quotesKeys = true
+            default: quotesKeys = false
+            }
+            for field in fields {
+                let prefix = formattedLabel(for: field, quotesRegularKeys: quotesKeys)
+                if field.isMultiline || field.value.contains("\n") {
+                    lines.append("\(prefix):")
+                    for line in field.value.split(separator: "\n", omittingEmptySubsequences: false) {
+                        lines.append(line.isEmpty ? "" : "  " + line)
                     }
+                } else if field.value.isEmpty {
+                    lines.append("\(prefix): (empty)")
+                } else {
+                    lines.append("\(prefix): \(field.value)")
                 }
             }
             for warning in warnings {
@@ -511,11 +511,21 @@ nonisolated public enum PermissionDetailFormatter {
         home: String? = nil,
         limits: Limits = .default
     ) -> FormattedDetail {
-        // Enforce byte budget before trimming, parsing, or sanitizing.
-        let sourceRaw = input ?? detail ?? ""
-        if sourceRaw.utf8.count > limits.maxInputBytes {
-            let bounded = sanitizeBounded(sourceRaw, preserveNewlines: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
-            let extra = sourceRaw.utf8.count - limits.maxInputBytes
+        // Enforce byte budgets independently on title, input, and detail BEFORE trimming, parsing, or sanitizing.
+        if title.utf8.count > limits.maxInputBytes {
+            let bounded = sanitizeBounded(title, preserveNewlines: false, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
+            let extra = title.utf8.count - limits.maxInputBytes
+            return FormattedDetail(
+                kind: .plain,
+                fields: bounded.text.isEmpty ? [] : [Field(label: "Title", value: bounded.text)],
+                warnings: ["\u{26A0} Truncated (+\(extra) more bytes not shown)"],
+                isTruncated: true,
+                isMalformed: true
+            )
+        }
+        if let input, input.utf8.count > limits.maxInputBytes {
+            let bounded = sanitizeBounded(input, preserveNewlines: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
+            let extra = input.utf8.count - limits.maxInputBytes
             return FormattedDetail(
                 kind: .plain,
                 fields: bounded.text.isEmpty ? [] : [Field(label: "Raw", value: bounded.text, isMultiline: bounded.text.contains("\n"))],
@@ -524,6 +534,19 @@ nonisolated public enum PermissionDetailFormatter {
                 isMalformed: true
             )
         }
+        if let detail, detail.utf8.count > limits.maxInputBytes {
+            let bounded = sanitizeBounded(detail, preserveNewlines: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
+            let extra = detail.utf8.count - limits.maxInputBytes
+            return FormattedDetail(
+                kind: .plain,
+                fields: bounded.text.isEmpty ? [] : [Field(label: "Raw", value: bounded.text, isMultiline: bounded.text.contains("\n"))],
+                warnings: ["\u{26A0} Truncated (+\(extra) more bytes not shown)"],
+                isTruncated: true,
+                isMalformed: true
+            )
+        }
+        let sourceRaw = input ?? detail ?? ""
+        // Trimmed copies are used ONLY for syntax/tool recognition, never to replace exact source whitespace in display.
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let raw = sourceRaw.trimmingCharacters(in: .whitespacesAndNewlines)
         let lowerKind = kind.lowercased()
@@ -620,8 +643,9 @@ nonisolated public enum PermissionDetailFormatter {
                 }
                 return formatParsedJSON(parsed, kind: .json, limits: limits)
             }
-            let commandText = trimmedRaw.isEmpty ? trimmedTitle : trimmedRaw
-            if commandText.isEmpty {
+            // Preserve exact untrimmed source whitespace/newlines/tabs for non-JSON shell commands.
+            let commandText = raw.isEmpty ? title : sourceRaw
+            if commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && commandText.isEmpty {
                 return FormattedDetail(kind: .empty)
             }
             let shell = formatShell(commandText, limits: limits)
@@ -645,9 +669,9 @@ nonisolated public enum PermissionDetailFormatter {
             return formatParsedJSON(parsed, kind: .json, limits: limits)
         }
 
-        // 6. Plain text / file path fallback.
+        // 6. Plain text / file path fallback (preserve exact untrimmed source bytes/whitespace).
         if isFileKind(lowerKind) {
-            let pathSource = raw.isEmpty ? trimmedTitle : raw
+            let pathSource = sourceRaw.isEmpty ? title : sourceRaw
             let boundedPath = sanitizeBounded(pathSource, preserveNewlines: false, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
             return FormattedDetail(
                 kind: .plain,
@@ -656,7 +680,7 @@ nonisolated public enum PermissionDetailFormatter {
                 isTruncated: boundedPath.wasTruncated
             )
         }
-        let bounded = sanitizeBounded(raw, preserveNewlines: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
+        let bounded = sanitizeBounded(sourceRaw, preserveNewlines: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
         return FormattedDetail(
             kind: .plain,
             fields: bounded.text.isEmpty ? [] : [Field(label: "Detail", value: bounded.text, isMultiline: bounded.text.contains("\n"))],
@@ -685,7 +709,19 @@ nonisolated public enum PermissionDetailFormatter {
     }
 
     /// Formats an arbitrary JSON string (object, array, scalar, malformed, or truncated).
+    /// Enforces `maxInputBytes` BEFORE trimming or scanning.
     public static func formatJSON(_ raw: String, limits: Limits = .default) -> FormattedDetail {
+        if raw.utf8.count > limits.maxInputBytes {
+            let bounded = sanitizeBounded(raw, preserveNewlines: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
+            let extra = raw.utf8.count - limits.maxInputBytes
+            return FormattedDetail(
+                kind: .json,
+                fields: bounded.text.isEmpty ? [] : [Field(label: "Raw", value: bounded.text, isMultiline: bounded.text.contains("\n"))],
+                warnings: ["\u{26A0} Truncated (+\(extra) more bytes not shown)"],
+                isTruncated: true,
+                isMalformed: true
+            )
+        }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if isEmptyJSONLiteral(trimmed) {
             return FormattedDetail(kind: .empty)
@@ -1961,90 +1997,106 @@ nonisolated public enum PermissionDetailFormatter {
         }
     }
 
-    /// Formats a shell command into readable, syntax-tagged lines without dropping, reordering, or altering any token.
-    /// Keeps quote/subshell state across physical lines, treats `#` as a comment only at an unquoted word start, and
-    /// falls back to neutral styling without reflow whenever shell semantics are uncertain.
+    /// Formats a shell command into exact, lossless, syntax-tagged physical lines without dropping, reordering,
+    /// inserting newlines, or altering any whitespace. Syntax (including `<<-` tab-stripped heredoc terminators,
+    /// quotes, subshells, and word-start `#` comments) is recognized from the original code units BEFORE escaping
+    /// each token for display.
     public static func formatShell(_ command: String, limits: Limits = .default) -> FormattedShell {
-        let bounded = sanitizeBounded(
-            command,
-            preserveNewlines: true,
-            maxOutputScalars: limits.maxOutputChars,
-            maxInputBytes: limits.maxInputBytes
-        )
-        var warnings: [String] = []
-        if bounded.wasTruncated {
-            warnings.append(truncationWarning)
-        }
+        let byteTruncated = command.utf8.count > limits.maxInputBytes
+        let boundedSource = byteTruncated
+            ? String(decoding: command.utf8.prefix(limits.maxInputBytes), as: UTF8.self)
+            : command
+        var wasTruncated = byteTruncated
+        var emittedScalars = 0
 
-        let rawLines = bounded.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let rawLines = boundedSource.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var outLines: [ShellLine] = []
         var pendingHeredocs: [HeredocDelimiter] = []
         var state = ShellLexerState()
         var isUncertain = false
 
-        for rawLine in rawLines {
+        func escapeToken(_ text: String) -> String {
+            let remaining = max(0, limits.maxOutputChars - emittedScalars)
+            if remaining == 0 {
+                wasTruncated = true
+                return ""
+            }
+            let bounded = sanitizeBounded(text, preserveNewlines: true, maxOutputScalars: remaining)
+            emittedScalars += bounded.text.unicodeScalars.count
+            if bounded.wasTruncated { wasTruncated = true }
+            return bounded.text
+        }
+
+        for (lineIndex, rawLine) in rawLines.enumerated() {
+            if lineIndex > 0 {
+                emittedScalars += 1
+                if emittedScalars > limits.maxOutputChars {
+                    wasTruncated = true
+                    break
+                }
+            }
             if let active = pendingHeredocs.first {
+                // Recognize `<<-` tab stripping on the ORIGINAL unescaped line before escaping for display.
                 let candidate = active.stripTabs ? String(rawLine.drop(while: { $0 == "\t" })) : rawLine
-                outLines.append(ShellLine(indent: 0, tokens: [ShellToken(kind: .heredoc, text: rawLine)]))
+                let escaped = escapeToken(rawLine)
+                outLines.append(ShellLine(indent: 0, tokens: escaped.isEmpty ? [] : [ShellToken(kind: .heredoc, text: escaped)]))
                 if candidate == active.name {
                     pendingHeredocs.removeFirst()
                 }
+                if wasTruncated && emittedScalars >= limits.maxOutputChars { break }
                 continue
             }
 
             let wasMidConstruct = state.isInsideQuotedOrSubshell
-            let parsed = splitAndTokenizeShellLine(rawLine, wrapColumn: limits.shellWrapColumn, state: &state)
+            let parsed = tokenizeShellLineLossless(rawLine, state: &state)
             if wasMidConstruct || state.isInsideQuotedOrSubshell {
                 isUncertain = true
             }
-            outLines.append(contentsOf: parsed.lines)
+            let escapedTokens = parsed.tokens.compactMap { token -> ShellToken? in
+                let escaped = escapeToken(token.text)
+                return escaped.isEmpty && !token.text.isEmpty ? nil : ShellToken(kind: token.kind, text: escaped)
+            }
+            outLines.append(ShellLine(indent: 0, tokens: escapedTokens))
             pendingHeredocs.append(contentsOf: parsed.heredocs)
+            if wasTruncated && emittedScalars >= limits.maxOutputChars { break }
         }
 
+        var warnings: [String] = []
+        if wasTruncated {
+            warnings.append(truncationWarning)
+        }
         if state.isInsideQuotedOrSubshell || !pendingHeredocs.isEmpty {
             isUncertain = true
         }
         if isUncertain {
             // Preserve exact original lines with neutral styling whenever quoting/backticks/subshells span lines or stay open.
-            let neutralLines = rawLines.map { ShellLine(indent: 0, tokens: $0.isEmpty ? [] : [ShellToken(kind: .plain, text: $0)]) }
-            return FormattedShell(lines: neutralLines, isTruncated: bounded.wasTruncated, isUncertain: true, warnings: warnings)
+            let neutralLines = outLines.map { line -> ShellLine in
+                let merged = line.tokens.map(\.text).joined()
+                return ShellLine(indent: 0, tokens: merged.isEmpty ? [] : [ShellToken(kind: .plain, text: merged)])
+            }
+            return FormattedShell(lines: neutralLines, isTruncated: wasTruncated, isUncertain: true, warnings: warnings)
         }
 
-        return FormattedShell(lines: outLines, isTruncated: bounded.wasTruncated, isUncertain: false, warnings: warnings)
+        return FormattedShell(lines: outLines, isTruncated: wasTruncated, isUncertain: false, warnings: warnings)
     }
 
-    private static func splitAndTokenizeShellLine(_ line: String, wrapColumn: Int, state: inout ShellLexerState) -> (lines: [ShellLine], heredocs: [HeredocDelimiter]) {
-        if line.isEmpty { return ([ShellLine(indent: 0, tokens: [])], []) }
+    private static func tokenizeShellLineLossless(_ line: String, state: inout ShellLexerState) -> (tokens: [ShellToken], heredocs: [HeredocDelimiter]) {
+        if line.isEmpty { return ([], []) }
         let hadOpenConstruct = state.isInsideQuotedOrSubshell
         let rawTokens = lexShellLine(line, state: &state)
         if hadOpenConstruct || state.isInsideQuotedOrSubshell {
-            return ([ShellLine(indent: 0, tokens: [ShellToken(kind: .plain, text: line)])], [])
+            return ([ShellToken(kind: .plain, text: line)], [])
         }
         var heredocs: [HeredocDelimiter] = []
-        var lines: [ShellLine] = []
-        var current: [ShellToken] = []
-        var currentIndent = 0
-        var currentLength = 0
+        var tokens: [ShellToken] = []
         var expectsCommand = true
         var subshellDepth = 0
-
-        func flushLine() {
-            while let last = current.last, last.kind == .plain, last.text.allSatisfy({ $0 == " " || $0 == "\t" }) {
-                current.removeLast()
-            }
-            if !current.isEmpty {
-                lines.append(ShellLine(indent: currentIndent, tokens: current))
-            }
-            current = []
-            currentLength = 0
-        }
 
         var idx = 0
         while idx < rawTokens.count {
             let raw = rawTokens[idx]
             let text = raw.text
 
-            // Track paren depth for unquoted `$(...)` / `(...)` so operators inside subshells stay on one line.
             if raw.kind == .plain {
                 for ch in text {
                     if ch == "(" { subshellDepth += 1 }
@@ -2052,7 +2104,7 @@ nonisolated public enum PermissionDetailFormatter {
                 }
             }
 
-            // Track heredoc declarations (`<<EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"`).
+            // Track heredoc declarations (`<<EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"`) from original code units.
             if raw.kind == .redirect, text == "<<" || text == "<<-" {
                 let stripTabs = text == "<<-"
                 var look = idx + 1
@@ -2060,45 +2112,20 @@ nonisolated public enum PermissionDetailFormatter {
                     look += 1
                 }
                 if look < rawTokens.count {
-                    let delimRaw = rawTokens[look].text
-                    let delim = unquoteHeredocDelimiter(delimRaw)
+                    let delim = unquoteHeredocDelimiter(rawTokens[look].text)
                     if !delim.isEmpty {
                         heredocs.append(HeredocDelimiter(name: delim, stripTabs: stripTabs))
                     }
                 }
             }
 
-            // Pipeline / chain operators split onto continuation lines (only at top level outside `$(...)`).
-            if subshellDepth == 0, raw.kind == .operator, ["&&", "||", "|", "|&"].contains(text) {
-                if !current.isEmpty {
-                    flushLine()
-                }
-                currentIndent = 2
-                current.append(raw)
-                current.append(ShellToken(kind: .plain, text: " "))
-                currentLength = currentIndent + text.count + 1
+            if subshellDepth == 0, raw.kind == .operator, ["&&", "||", "|", "|&", ";"].contains(text) {
+                tokens.append(raw)
                 expectsCommand = true
-                // Skip immediate whitespace after the operator.
                 idx += 1
-                while idx < rawTokens.count, rawTokens[idx].kind == .plain, rawTokens[idx].text.allSatisfy({ $0 == " " || $0 == "\t" }) {
-                    idx += 1
-                }
                 continue
             }
 
-            if subshellDepth == 0, raw.kind == .operator, text == ";" {
-                current.append(raw)
-                flushLine()
-                currentIndent = 0
-                expectsCommand = true
-                idx += 1
-                while idx < rawTokens.count, rawTokens[idx].kind == .plain, rawTokens[idx].text.allSatisfy({ $0 == " " || $0 == "\t" }) {
-                    idx += 1
-                }
-                continue
-            }
-
-            // Classify command / envVar / flag / path / variable.
             var classified = raw
             if raw.kind == .plain, !text.allSatisfy({ $0 == " " || $0 == "\t" }) {
                 if expectsCommand {
@@ -2116,30 +2143,10 @@ nonisolated public enum PermissionDetailFormatter {
                     classified.kind = .path
                 }
             }
-
-            // Soft-wrap long command lines before flags so every flag and path stays readable.
-            if classified.kind == .flag,
-               currentLength > wrapColumn / 2,
-               currentLength + text.count > wrapColumn,
-               !current.isEmpty {
-                flushLine()
-                currentIndent = 4
-                currentLength = currentIndent
-            }
-
-            // Skip leading blank token right after a soft wrap.
-            if current.isEmpty, classified.kind == .plain, text.allSatisfy({ $0 == " " || $0 == "\t" }), currentIndent > 0 {
-                idx += 1
-                continue
-            }
-
-            current.append(classified)
-            currentLength += text.count
+            tokens.append(classified)
             idx += 1
         }
-
-        flushLine()
-        return (lines.isEmpty ? [ShellLine(indent: 0, tokens: [ShellToken(kind: .plain, text: line)])] : lines, heredocs)
+        return (tokens, heredocs)
     }
 
     private static func lexShellLine(_ line: String, state: inout ShellLexerState) -> [ShellToken] {
